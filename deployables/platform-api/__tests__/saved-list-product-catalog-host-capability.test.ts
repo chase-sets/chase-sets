@@ -5,16 +5,24 @@ import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processin
 import { createPlatformApiHost } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
 
-const captured = vi.hoisted(() => ({ ports: undefined as Readonly<Record<string, unknown>> | undefined }));
+const fixture = vi.hoisted(() => ({
+  ports: undefined as Readonly<Record<string, unknown>> | undefined,
+  catalogPool: undefined as ReturnType<typeof createPlatformApiPools>["catalog"] | undefined,
+  hasPlatformCatalogPool: false,
+}));
 vi.mock("@chase-sets/platform-runtime/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@chase-sets/platform-runtime/api")>();
   return {
     ...actual,
     createApiHost: (registry, hostName, options) => {
-      captured.ports = options.hostPorts;
-      // All production profiles include Catalog. Omit only its registry entry for the no-pool control.
-      const entries = options.pools.catalog ? registry : registry.filter((entry) => entry.contextName !== "catalog");
-      return actual.createApiHost(entries, hostName, options);
+      fixture.ports = options.hostPorts;
+      fixture.hasPlatformCatalogPool = options.pools.catalog !== undefined;
+      // The platform has already composed the ports. Supply a fixture pool for
+      // the runtime's required Catalog subscriptions without changing those ports.
+      return actual.createApiHost(registry, hostName, {
+        ...options,
+        pools: { ...options.pools, catalog: options.pools.catalog ?? fixture.catalogPool },
+      });
     },
   } satisfies typeof actual;
 });
@@ -45,9 +53,9 @@ const context: EventStoreContext = {
 
 describe("Saved List Product Catalog host capability", () => {
   it.each([
-    { mounted: true, code: "product-not-found" },
-    { mounted: false, code: "catalog-unavailable" },
-  ])("sets the real Collections lookup behavior with Catalog mounted=$mounted", async ({ mounted, code }) => {
+    { hasCatalogPool: true, code: "product-not-found" },
+    { hasCatalogPool: false, code: "catalog-unavailable" },
+  ])("uses the Collections lookup with Catalog pool=$hasCatalogPool", async ({ hasCatalogPool, code }) => {
     const pools = createPlatformApiPools({
       runtimeProfile: "public",
       sharedDatabaseUrl: "postgresql://localhost/shared",
@@ -55,27 +63,29 @@ describe("Saved List Product Catalog host capability", () => {
       port: 6182,
     });
     try {
-      captured.ports = undefined;
+      fixture.ports = undefined;
+      fixture.catalogPool = pools.catalog;
       const query = vi.spyOn(pools.catalog, "query").mockResolvedValue({ rows: [] });
       const runtime = createPlatformApiHost({
         runtimeProfile: "public",
-        pools: mounted ? pools : { ...pools, catalog: undefined },
+        pools: hasCatalogPool ? pools : { ...pools, catalog: undefined },
         hostPorts: {
           capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
           processorGateway: createFakePaymentProcessorGateway(),
         },
       });
-      expect(runtime.mountedContexts.some((entry) => entry.contextName === "catalog")).toBe(mounted);
-      expect(captured.ports).toBeDefined();
-      if (mounted) {
-        expect(captured.ports).toHaveProperty("savedListProductCatalog.resolveProduct", expect.any(Function));
+      expect(fixture.hasPlatformCatalogPool).toBe(hasCatalogPool);
+      expect(runtime.mountedContexts.some((entry) => entry.contextName === "catalog")).toBe(true);
+      expect(fixture.ports).toBeDefined();
+      if (hasCatalogPool) {
+        expect(fixture.ports).toHaveProperty("savedListProductCatalog.resolveProduct", expect.any(Function));
       } else {
-        expect(captured.ports).not.toHaveProperty("savedListProductCatalog");
+        expect(fixture.ports).not.toHaveProperty("savedListProductCatalog");
       }
 
       const collections = runtime.services.collections as CollectionsServices;
       await expect(collections.discovery.addProduct(input, context)).rejects.toMatchObject({ code });
-      if (mounted) {
+      if (hasCatalogPool) {
         expect(query).toHaveBeenCalledExactlyOnceWith(
           expect.stringContaining("catalog_admin_catalog_item_detail_pages"),
           [input.product.catalogItemId],
@@ -84,6 +94,7 @@ describe("Saved List Product Catalog host capability", () => {
         expect(query).not.toHaveBeenCalled();
       }
     } finally {
+      fixture.catalogPool = undefined;
       await closePlatformApiPools(pools);
     }
   });
