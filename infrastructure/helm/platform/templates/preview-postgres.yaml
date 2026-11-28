@@ -60,7 +60,7 @@ spec:
             failureThreshold: 12
           volumeMounts:
             - name: postgres-data
-              mountPath: /var/lib/postgresql/data
+              mountPath: /var/lib/postgresql
           {{- with .Values.previewPostgres.resources }}
           resources:
 {{ toYaml . | nindent 12 }}

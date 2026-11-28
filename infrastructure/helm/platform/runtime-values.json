@@ -403,8 +403,8 @@
   "previewPostgres": {
     "enabled": false,
     "image": {
-      "repository": "pgvector/pgvector",
-      "tag": "pg16",
+      "repository": "ghcr.io/chase-sets/ci-mirror-pgvector-18",
+      "tag": "pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
       "pullPolicy": "IfNotPresent"
     },
     "service": {

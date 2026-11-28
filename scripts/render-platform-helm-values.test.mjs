@@ -490,7 +490,10 @@ describe("render platform Helm values", () => {
       // Must match local dev and CI DB-test containers: the discovery schema
       // bootstrap requires the pgvector extension, which postgres:*-alpine
       // images do not ship.
-      image: { repository: "pgvector/pgvector", tag: "pg16" },
+      image: {
+        repository: "ghcr.io/chase-sets/ci-mirror-pgvector-18",
+        tag: "pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
+      },
       service: { port: 5432 },
       secretName: "chase-sets-preview-postgres",
       storage: { emptyDir: {} },

@@ -4082,7 +4082,7 @@ describe("DigitalOcean platform configuration", () => {
     const dbProfileJob = workflowJob(platformPrWorkflow, "db-tests");
     expect(dbProfileJob).toContain("timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
     expect(dbProfileJob).toContain(
-      "image: ghcr.io/chase-sets/ci-mirror-pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a",
+      "image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
     );
     expect(dbProfileJob).toContain("TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres");
     expect(dbProfileJob).toContain("target_max_locks_per_transaction=512");
@@ -4727,6 +4727,10 @@ describe("DigitalOcean platform configuration", () => {
     // the component workloads (which render them through the podSpec helper).
     expect(previewPostgresTemplate).toContain(".Values.global.nodeSelector");
     expect(previewPostgresTemplate).toContain(".Values.global.tolerations");
+  });
+
+  it("mounts preview storage at the PostgreSQL 18 image volume", () => {
+    expect(previewPostgresTemplate).toMatch(/name: postgres-data\s+mountPath: \/var\/lib\/postgresql\s*$/m);
   });
 
   it("#10022: snapshots preview Postgres after the smokes and captures server diagnostics only after a successful deploy", () => {
