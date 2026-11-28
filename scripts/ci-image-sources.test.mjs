@@ -150,13 +150,14 @@ function publishableRegistry(
 }
 
 describe("committed CI image source map", () => {
-  it("pins exactly the six required-CI sources by sha256 with GHCR mirrors", () => {
+  it("pins the required CI sources and the PostgreSQL 18 rollout image by sha256 with GHCR mirrors", () => {
     const sources = loadImageSources();
     expect(sources.map((entry) => `${entry.source}:${entry.tag}`)).toEqual([
       "docker.io/library/node:24-bookworm-slim",
       "docker.io/docker/dockerfile:1",
       "docker.io/moby/buildkit:buildx-stable-1",
       "docker.io/pgvector/pgvector:pg16",
+      "docker.io/pgvector/pgvector:pg18",
       "docker.io/rhysd/actionlint:1.7.12",
       "docker.io/alpine/helm:3.15.4",
     ]);
