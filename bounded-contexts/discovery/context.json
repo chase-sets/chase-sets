@@ -41,7 +41,6 @@
     "market-support",
     "realtime-support",
     "request-support",
-    "route-support",
     "runtime-support",
     "shell-support",
     "ui-support",
@@ -1221,11 +1220,6 @@
       "purpose": "Provide reusable request parsing and context-local API client assets shared by discovery-owned features and composition seams.",
       "expectedConsumers": ["saved-list-addition", "search"],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide item-detail route loader/action modules that compose Discovery item reads with command-side Marketplace, Inventory, and Checkout clients.",
-      "expectedConsumers": ["routes"]
     },
     "realtime-support": {
       "classification": "support",
