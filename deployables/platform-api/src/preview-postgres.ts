@@ -5,7 +5,7 @@ const PREVIEW_POSTGRES_READY_TIMEOUT_MS = 120_000;
 const PREVIEW_POSTGRES_READY_RETRY_DELAY_MS = 2_000;
 
 // Preview in-cluster Postgres extensions per context database. The pgvector
-// extension is not marked trusted, so the
+// packaging in pgvector/pgvector:pg16 is not marked trusted, so the
 // non-superuser preview context role cannot CREATE EXTENSION itself. The
 // admin provisioning phase installs required extensions with the superuser
 // connection, which turns the schema's own CREATE EXTENSION IF NOT EXISTS
