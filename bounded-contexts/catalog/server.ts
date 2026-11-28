@@ -5,6 +5,7 @@ export {
   type CatalogProductSelection,
   type CatalogProductSelectionResolution,
 } from "./support/request-support/product-selection";
+export { createCatalogSavedListProductLookup } from "./support/request-support/saved-list-product-lookup";
 export { seedCatalogDatabase as bootstrapCatalogDatabase } from "./support/authoring-support/seed";
 export {
   catalogIntegrationSeedRequirements,
