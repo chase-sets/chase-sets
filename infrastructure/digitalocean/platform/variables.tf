@@ -333,7 +333,7 @@ variable "observability_otlp_headers" {
 
 variable "postgres_version" {
   type        = string
-  default     = "16"
+  default     = "18"
   description = "Major version of the production managed Postgres cluster."
 }
 

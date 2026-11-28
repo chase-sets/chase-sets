@@ -2569,7 +2569,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformVariables).toMatch(
       /variable "staging_postgres_version" \{\s*type\s*=\s*string\s*default\s*=\s*"18"/,
     );
-    expect(platformVariables).toMatch(/variable "postgres_version" \{\s*type\s*=\s*string\s*default\s*=\s*"16"/);
+    expect(platformVariables).toMatch(/variable "postgres_version" \{\s*type\s*=\s*string\s*default\s*=\s*"18"/);
   });
 
   it("restores the lock-verified Terraform provider cache before every Platform Deploy init", () => {
