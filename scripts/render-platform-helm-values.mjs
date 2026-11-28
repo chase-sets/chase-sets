@@ -549,6 +549,11 @@ export function buildPlatformHelmPreviewValues() {
         .map((name) => [name, { resources: previewResources(name) }]),
     ),
     previewPostgres: {
+      // Keep the disposable preview database on the verified pgvector mirror without changing the shared values.
+      image: {
+        repository: "ghcr.io/chase-sets/ci-mirror-pgvector-18",
+        tag: "pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
+      },
       resources: previewResources("previewPostgres"),
     },
   };
