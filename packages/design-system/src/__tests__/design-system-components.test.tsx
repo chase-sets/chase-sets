@@ -72,8 +72,6 @@ import { Reveal, Stagger, ViewTransition } from "../motion/primitives";
 import { ChaseSetsLogo, chaseSetsLogoSvg } from "../brand/chase-sets-logo";
 import {
   AdminShell,
-  CommerceActionBar,
-  CommerceBottomSheet,
   CommerceSheet,
   MarketStatusBadge,
   MarketplaceFacetRail,
@@ -1613,55 +1611,6 @@ describe("design system components", () => {
     expect(badgeMarkup).toContain("Chase Sets");
     expect(badgeMarkup).toContain("Verified");
     expect(badgeMarkup).toContain("<svg");
-  });
-
-  it("renders commerce action bars with optional intent controls", () => {
-    const markup = renderToString(
-      <CommerceActionBar
-        intentControl={
-          <SegmentedControl
-            fullWidth
-            aria-label="Choose intent"
-            items={[
-              { value: "buy", label: "Buy" },
-              { value: "sell", label: "Sell" },
-            ]}
-            value="buy"
-          />
-        }
-        summary="Raw / Near Mint"
-        primaryAction={<button type="button">Buy</button>}
-        secondaryAction={<button type="button">Make offer</button>}
-      />,
-    );
-
-    expect(markup).toContain("Choose intent");
-    expect(markup).toContain("Raw / Near Mint");
-    expect(markup).toContain("Make offer");
-  });
-
-  it("renders commerce bottom sheets with form footer actions", () => {
-    render(
-      <ChaseRoot>
-        <CommerceBottomSheet
-          open
-          title="Buy selected product"
-          description="Raw / Near Mint"
-          footer={
-            <Button form="commerce-form" type="submit">
-              Buy now
-            </Button>
-          }
-        >
-          <form id="commerce-form">Quantity</form>
-        </CommerceBottomSheet>
-      </ChaseRoot>,
-    );
-
-    const bottomSheet = screen.getByRole("dialog", { name: "Buy selected product" });
-    expect(within(bottomSheet).getByText("Quantity")).toBeTruthy();
-    expect(within(bottomSheet).getByRole("button", { name: "Buy now" })).toBeTruthy();
-    expect(within(bottomSheet).getByText("Quantity").parentElement?.className).toContain("panel-edge-scroll-area");
   });
 
   it("renders responsive commerce and edit sheets", () => {

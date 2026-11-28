@@ -13,7 +13,6 @@ import {
   Card,
   DetailPanel,
   DetailConfidenceModule,
-  FormPanel,
   Inset,
   KeyValueList,
   MarketplaceDashboardPanel,
@@ -1141,7 +1140,6 @@ describe("composed Card intent", () => {
       CategoryTile: "elevated",
       FeatureCard: "elevated",
       TokenSwatch: "tinted",
-      FormPanel: "tinted",
     };
     const roots = productionCardEmitters().roots;
     expect(roots.map(({ owner }) => owner.split("#")[1]).sort()).toEqual(Object.keys(intent).sort());
@@ -1196,10 +1194,6 @@ describe("composed Card intent", () => {
       rootElement(<MarketplaceDashboardPanel title="Operations" metrics={[{ label: "Ready", value: "1" }]} />)
         .className,
     ).toBe(cardElevationMatrix.tinted.default);
-  });
-
-  it("renders FormPanel in its own tinted furniture cell without glow", () => {
-    expect(rootElement(<FormPanel glow>Form content</FormPanel>).className).toBe(cardElevationMatrix.tinted.default);
   });
 
   it("renders OfferCard in its own elevated entity cell", () => {

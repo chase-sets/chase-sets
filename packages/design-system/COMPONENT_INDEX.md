@@ -4,7 +4,7 @@
 
 This index is generated from the root `@chase-sets/design-system` export surface and the production consumer inventory used by `scripts/check-design-system-dead-exports.mjs`.
 
-- Runtime exports indexed: 351
+- Runtime exports indexed: 348
 - Source modules covered: 129
 - Example consumers scan: production files under `bounded-contexts/` and `deployables/`, excluding tests
 
@@ -80,8 +80,6 @@ This index is generated from the root `@chase-sets/design-system` export surface
 | `ColorModeToggle` | `packages/design-system/src/theme/provider.tsx` | Purpose not documented; symbol name suggests: Color Mode Toggle. | `No production consumer yet.` |
 | `Combobox` | `packages/design-system/src/components/forms/combobox.tsx` | Purpose not documented; symbol name suggests: Combobox. | `bounded-contexts/catalog/features/catalog-items/ui/catalog-item-detail-page.tsx` |
 | `CommentsSheet` | `packages/design-system/src/patterns/commerce-overlays.tsx` | Purpose not documented; symbol name suggests: Comments Sheet. | `No production consumer yet.` |
-| `CommerceActionBar` | `packages/design-system/src/patterns/commerce-overlays.tsx` | Purpose not documented; symbol name suggests: Commerce Action Bar. | `No production consumer yet.` |
-| `CommerceBottomSheet` | `packages/design-system/src/patterns/commerce-overlays.tsx` | Purpose not documented; symbol name suggests: Commerce Bottom Sheet. | `No production consumer yet.` |
 | `CommerceSheet` | `packages/design-system/src/patterns/commerce-overlays.tsx` | Purpose not documented; symbol name suggests: Commerce Sheet. | `bounded-contexts/discovery/features/saved-list-addition/ui/add-to-saved-list.tsx` |
 | `ComparisonModule` | `packages/design-system/src/components/commerce/detail.tsx` | Purpose not documented; symbol name suggests: Comparison Module. | `bounded-contexts/commercial-terms/features/home/ui/commercial-terms-home-page.tsx` |
 | `ConditionBadge` | `packages/design-system/src/patterns/app-shells/commerce-atoms.tsx` | Purpose not documented; symbol name suggests: Condition Badge. | `No production consumer yet.` |
@@ -126,7 +124,6 @@ This index is generated from the root `@chase-sets/design-system` export surface
 | `formatMarketplaceNumber` | `packages/design-system/src/components/commerce/shared.tsx` | Purpose not documented; symbol name suggests: format Marketplace Number. | `bounded-contexts/checkout/features/sessions/ui/checkout-start-summary.tsx` |
 | `formatProductOptionsAriaLabel` | `packages/design-system/src/components/data-display/product-options.tsx` | Purpose not documented; symbol name suggests: format Product Options Aria Label. | `No production consumer yet.` |
 | `formatProductOptionsText` | `packages/design-system/src/components/data-display/product-options.tsx` | Purpose not documented; symbol name suggests: format Product Options Text. | `No production consumer yet.` |
-| `FormPanel` | `packages/design-system/src/patterns/commerce-overlays.tsx` | Purpose not documented; symbol name suggests: Form Panel. | `No production consumer yet.` |
 | `FormRow` | `packages/design-system/src/primitives/layout.tsx` | Side-by-side form fields. | `No production consumer yet.` |
 | `FormSection` | `packages/design-system/src/components/forms/fieldset.tsx` | Purpose not documented; symbol name suggests: Form Section. | `No production consumer yet.` |
 | `FullPage` | `packages/design-system/src/components/feedback/panel-interactions.tsx` | Purpose not documented; symbol name suggests: Full Page. | `No production consumer yet.` |
