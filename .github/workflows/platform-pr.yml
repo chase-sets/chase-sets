@@ -443,7 +443,7 @@ jobs:
             discovery=bounded-contexts/discovery
             target="$RUNNER_TEMP/discovery-suggestion-parity"
             (
-              cd "$discovery/features/search/suggestion-backend"
+              cd "$discovery/features/search/read-model/suggestion-backend"
               cargo test --locked --target-dir "$target"
               cargo build --locked --target-dir "$target" --example suggestion_parity
             )

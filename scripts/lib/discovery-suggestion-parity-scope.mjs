@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const search = "bounded-contexts/discovery/features/search/";
 const patterns = [
-  /^suggestion-backend\/(?!.*\.md$)/,
+  /^read-model\/suggestion-backend\/(?!.*\.md$)/,
   /^api\/(?:route(?:\.test)?|runtime)\.ts$/,
   /^domain\/(?:normalization|protected-search-tokens|query-vocabulary-policy|search-synonyms)\.ts$/,
   /^read-model\/(?:queries(?:\.db\.test)?|schema|suggestions(?:\.test)?)\.ts$/,
@@ -13,7 +13,7 @@ const patterns = [
 const support =
   /^bounded-contexts\/discovery\/support\/(?:client-support\/contracts|item-support\/route|runtime-support\/services)\.ts$/;
 const cargoConfiguration =
-  /^(?:bounded-contexts\/(?:discovery\/(?:features\/(?:search\/)?)?)?)?(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
+  /^(?:bounded-contexts\/(?:discovery\/(?:features\/(?:search\/(?:read-model\/)?)?)?)?)?(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
 const discoveryTestConfiguration =
   /^bounded-contexts\/discovery\/(?:package\.json|tests\/(?:vitest\.config\.mjs|test-support\/vitest-setup\.ts))$/;
 

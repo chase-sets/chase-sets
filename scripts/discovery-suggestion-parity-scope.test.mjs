@@ -9,12 +9,13 @@ const search = "bounded-contexts/discovery/features/search/";
 
 describe("Discovery suggestion parity scope", () => {
   it.each([
-    "suggestion-backend/Cargo.toml",
-    "suggestion-backend/Cargo.lock",
-    "suggestion-backend/rust-toolchain.toml",
-    "suggestion-backend/.cargo/config.toml",
-    "suggestion-backend/src/lib.rs",
-    "suggestion-backend/examples/suggestion_parity.rs",
+    "read-model/suggestion-backend/Cargo.toml",
+    "read-model/suggestion-backend/Cargo.lock",
+    "read-model/suggestion-backend/rust-toolchain.toml",
+    "read-model/suggestion-backend/.cargo/config.toml",
+    "read-model/suggestion-backend/src/lib.rs",
+    "read-model/suggestion-backend/examples/suggestion_parity.rs",
+    "read-model/.cargo/config.toml",
     "api/route.ts",
     "api/runtime.ts",
     "domain/normalization.ts",
@@ -56,8 +57,9 @@ describe("Discovery suggestion parity scope", () => {
   });
 
   it.each([
-    search + "suggestion-backend/README.md",
-    search + "suggestion-backend-copy/src/lib.rs",
+    search + "read-model/suggestion-backend/README.md",
+    search + "read-model/suggestion-backend-copy/src/lib.rs",
+    search + "suggestion-backend/src/lib.rs",
     search + "read-model/suggestions.ts.bak",
     "bounded-contexts/discovery/context.json",
     "deployables/corten-pilot/marketplace/src/search.rs",
