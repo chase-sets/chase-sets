@@ -133,12 +133,10 @@ import {
   type PublicPolicySource,
 } from "@chase-sets/public-presence/server";
 import {
-  getPlatformGmvSeries,
+  createPlatformMarketAnalyticsReads,
   getPlatformKpiSummary,
-  getPlatformLiquiditySummary,
   getSellerCohortGmvSummary,
   getSellerCohortWeeklyGmv,
-  getTopCatalogItemsByGmv,
   bulkRepriceIngestionPolicy,
   marketAnalyticsDisplayPolicy,
   marketEstimatePolicy,
@@ -398,12 +396,7 @@ export function createPlatformApiHost(
     () => runtime?.services.marketplace as MarketplaceServices | undefined,
   );
   const opsMarketAnalyticsCrossContext: OpsMarketAnalyticsCrossContextPort | undefined = pricingPool
-    ? {
-        getPlatformGmvSeries: (params) => getPlatformGmvSeries(pricingPool, params),
-        getPlatformKpiSummary: (params) => getPlatformKpiSummary(pricingPool, params),
-        getPlatformLiquiditySummary: (params) => getPlatformLiquiditySummary(pricingPool, params),
-        getTopCatalogItemsByGmv: (params) => getTopCatalogItemsByGmv(pricingPool, params),
-      }
+    ? createPlatformMarketAnalyticsReads(pricingPool)
     : undefined;
   const commercialTermsResolver = commercialTermsPool
     ? createCommercialTermsResolver({

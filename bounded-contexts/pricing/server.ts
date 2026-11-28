@@ -38,12 +38,7 @@ export type {
 export type { PricingRecommendationServices } from "./features/recommendations/api/runtime";
 export type { RepricingEngineServices } from "./features/repricing-engine/api/runtime";
 export type { BulkRepriceIngestionServices } from "./features/bulk-reprice-ingestion/api/runtime";
-/**
- * Platform-wide market analytics reads: imported by the platform-api
- * composition root to build platform-operations' `opsMarketAnalyticsCrossContext`
- * host port, bound to pricing's own database pool there -- platform-operations
- * never queries pricing's tables directly.
- */
+export { createPlatformMarketAnalyticsReads } from "./features/market-rollups/api/runtime";
 export {
   getPlatformGmvSeries,
   getPlatformGmvForMonth,
