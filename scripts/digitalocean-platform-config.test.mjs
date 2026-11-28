@@ -2562,6 +2562,16 @@ function providerCacheWiringErrors(
 }
 
 describe("DigitalOcean platform configuration", () => {
+  it("sets managed Postgres major versions independently without allowing cluster replacement", () => {
+    const cluster = platformMain.split('resource "digitalocean_database_cluster" "postgres" {')[1].split("\n}")[0];
+    expect(cluster).toMatch(/version\s*=\s*local\.is_staging \? var\.staging_postgres_version : var\.postgres_version/);
+    expect(cluster).toMatch(/prevent_destroy\s*=\s*true/);
+    expect(platformVariables).toMatch(
+      /variable "staging_postgres_version" \{\s*type\s*=\s*string\s*default\s*=\s*"18"/,
+    );
+    expect(platformVariables).toMatch(/variable "postgres_version" \{\s*type\s*=\s*string\s*default\s*=\s*"16"/);
+  });
+
   it("restores the lock-verified Terraform provider cache before every Platform Deploy init", () => {
     const result = providerCacheWiringErrors(parse(platformProductionWorkflow));
     process.stdout.write(`Platform Deploy provider cache: scanned=${result.scanned}/total=${result.total}\n`);

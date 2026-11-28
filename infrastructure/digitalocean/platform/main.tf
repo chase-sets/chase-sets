@@ -18,7 +18,7 @@ resource "digitalocean_database_cluster" "postgres" {
 
   name             = "${local.name_prefix}-postgres"
   engine           = "pg"
-  version          = var.postgres_version
+  version          = local.is_staging ? var.staging_postgres_version : var.postgres_version
   size             = local.database_size
   region           = var.data_region
   node_count       = var.database_node_count
