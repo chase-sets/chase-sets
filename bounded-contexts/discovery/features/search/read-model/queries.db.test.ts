@@ -15,6 +15,7 @@ import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vo
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
 import suggestionParity from "./suggestion-parity.fixture.json";
+import { readRustSuggestions } from "./suggestion-parity.test-support";
 import { suggestDiscoveryItems } from "./suggestions";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
@@ -46,6 +47,7 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 };
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
+const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
 let pool: PgTransactionalPool;
 
 async function seedItems(): Promise<void> {
@@ -90,6 +92,9 @@ async function walkAllPages(
 describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreaker ties", () => {
   beforeAll(async () => {
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery cursor-pagination DB lane.");
+    if (rustParityExecutable && !["localhost", "127.0.0.1"].includes(new URL(databaseBaseUrl).hostname)) {
+      throw new Error("Rust suggestion parity requires the disposable loopback Postgres service.");
+    }
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "cursor_pagination");
     await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
     const pools = createMultiContextTestPools(databaseUrls);
@@ -147,13 +152,23 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       for (const { name, query, limit, ids } of suggestionParity.requests) {
         const params = new URLSearchParams({ q: query });
         if (limit !== null) params.set("limit", limit);
-        const response = await app.request(`/suggest?${params}`);
+        const path = `/suggest?${params}`;
+        const response = await app.request(path);
         expect(response.status, name).toBe(200);
-        expect(await response.json(), name).toEqual({
+        const current: unknown = await response.json();
+        expect(current, name).toEqual({
           items: ids.map((id) => expectedItems.get(id)!),
           count: ids.length,
         });
+        if (rustParityExecutable) {
+          expect(
+            await readRustSuggestions(rustParityExecutable, pool, path, suggestionParity.expansions),
+            name,
+          ).toEqual(current);
+        }
       }
+      if (rustParityExecutable)
+        console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
     } finally {
       await pool.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [fixtureIds]);
     }

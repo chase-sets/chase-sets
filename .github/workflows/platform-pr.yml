@@ -440,8 +440,16 @@ jobs:
           set -euo pipefail
           selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
           if [[ "$selected" == "true" ]]; then
-            cd bounded-contexts/discovery/features/search/suggestion-backend
-            cargo test --locked
+            discovery=bounded-contexts/discovery
+            target="$RUNNER_TEMP/discovery-suggestion-parity"
+            (
+              cd "$discovery/features/search/suggestion-backend"
+              cargo test --locked --target-dir "$target"
+              cargo build --locked --target-dir "$target" --example suggestion_parity
+            )
+            DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
+              pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
+                features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
           fi
 
       - name: Upload bootstrap DB evidence including failures

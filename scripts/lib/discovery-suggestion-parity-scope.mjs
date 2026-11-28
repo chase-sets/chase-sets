@@ -8,12 +8,14 @@ const patterns = [
   /^api\/(?:route(?:\.test)?|runtime)\.ts$/,
   /^domain\/(?:normalization|protected-search-tokens|query-vocabulary-policy|search-synonyms)\.ts$/,
   /^read-model\/(?:queries(?:\.db\.test)?|schema|suggestions(?:\.test)?)\.ts$/,
-  /^read-model\/suggestion-parity\.fixture\.json$/,
+  /^read-model\/suggestion-parity\.(?:fixture\.json|test-support\.ts)$/,
 ];
 const support =
   /^bounded-contexts\/discovery\/support\/(?:client-support\/contracts|item-support\/route|runtime-support\/services)\.ts$/;
 const cargoConfiguration =
-  /^(?:bounded-contexts\/(?:discovery\/(?:features\/(?:search\/)?)?)?)?(?:rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
+  /^(?:bounded-contexts\/(?:discovery\/(?:features\/(?:search\/)?)?)?)?(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/;
+const discoveryTestConfiguration =
+  /^bounded-contexts\/discovery\/(?:package\.json|tests\/(?:vitest\.config\.mjs|test-support\/vitest-setup\.ts))$/;
 
 export function touchesDiscoverySuggestionParity(files) {
   return files.some(
@@ -22,6 +24,7 @@ export function touchesDiscoverySuggestionParity(files) {
       file === "scripts/lib/discovery-suggestion-parity-scope.mjs" ||
       support.test(file) ||
       cargoConfiguration.test(file) ||
+      discoveryTestConfiguration.test(file) ||
       (file.startsWith(search) && patterns.some((pattern) => pattern.test(file.slice(search.length)))),
   );
 }

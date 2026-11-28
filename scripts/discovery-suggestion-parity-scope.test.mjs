@@ -14,7 +14,7 @@ describe("Discovery suggestion parity scope", () => {
     "suggestion-backend/rust-toolchain.toml",
     "suggestion-backend/.cargo/config.toml",
     "suggestion-backend/src/lib.rs",
-    "suggestion-backend/tests/postgres_parity.rs",
+    "suggestion-backend/examples/suggestion_parity.rs",
     "api/route.ts",
     "api/runtime.ts",
     "domain/normalization.ts",
@@ -26,6 +26,7 @@ describe("Discovery suggestion parity scope", () => {
     "read-model/schema.ts",
     "read-model/suggestions.ts",
     "read-model/suggestion-parity.fixture.json",
+    "read-model/suggestion-parity.test-support.ts",
   ])("enrolls %s in the required DB job and its Rust step", (file) => {
     const changedFiles = [search + file];
     expect(touchesDiscoverySuggestionParity(changedFiles)).toBe(true);
@@ -38,7 +39,12 @@ describe("Discovery suggestion parity scope", () => {
   it.each([
     "rust-toolchain.toml",
     ".cargo/config.toml",
+    "Cargo.toml",
+    "bounded-contexts/discovery/Cargo.lock",
     "bounded-contexts/discovery/rust-toolchain",
+    "bounded-contexts/discovery/package.json",
+    "bounded-contexts/discovery/tests/vitest.config.mjs",
+    "bounded-contexts/discovery/tests/test-support/vitest-setup.ts",
     "bounded-contexts/discovery/support/runtime-support/services.ts",
     "bounded-contexts/discovery/support/item-support/route.ts",
     "bounded-contexts/discovery/support/client-support/contracts.ts",
