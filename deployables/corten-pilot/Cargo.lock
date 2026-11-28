@@ -175,7 +175,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "corten-macros"
 version = "0.3.0"
-source = "git+https://github.com/corten-run/corten?rev=8178187f5500c6cfb7e29037c048940cf62ea396#8178187f5500c6cfb7e29037c048940cf62ea396"
+source = "git+https://github.com/corten-run/corten?rev=a6ce406fb12ae19696dfcaf3a39768de7726e68b#a6ce406fb12ae19696dfcaf3a39768de7726e68b"
 
 [[package]]
 name = "corten-pilot-admin"
@@ -273,7 +273,7 @@ dependencies = [
 [[package]]
 name = "corten-run"
 version = "0.3.0"
-source = "git+https://github.com/corten-run/corten?rev=8178187f5500c6cfb7e29037c048940cf62ea396#8178187f5500c6cfb7e29037c048940cf62ea396"
+source = "git+https://github.com/corten-run/corten?rev=a6ce406fb12ae19696dfcaf3a39768de7726e68b#a6ce406fb12ae19696dfcaf3a39768de7726e68b"
 dependencies = [
  "brotli",
  "bytes",
@@ -306,7 +306,7 @@ dependencies = [
 [[package]]
 name = "corten-ui"
 version = "0.3.0"
-source = "git+https://github.com/corten-run/corten?rev=8178187f5500c6cfb7e29037c048940cf62ea396#8178187f5500c6cfb7e29037c048940cf62ea396"
+source = "git+https://github.com/corten-run/corten?rev=a6ce406fb12ae19696dfcaf3a39768de7726e68b#a6ce406fb12ae19696dfcaf3a39768de7726e68b"
 dependencies = [
  "corten-run",
 ]
