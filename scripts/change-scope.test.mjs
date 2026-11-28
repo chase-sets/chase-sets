@@ -973,6 +973,7 @@ async function importChangeScopeVariant(source, e2eSpecifier) {
     "./lib/repo.mjs",
     "./lib/risk-policy-v1.mjs",
     "./lib/context-proof-sets.mjs",
+    "./lib/discovery-suggestion-parity-scope.mjs",
   ]) {
     const quoted = JSON.stringify(specifier);
     if (!source.includes(quoted)) throw new Error(`Mutant source no longer imports ${specifier}`);

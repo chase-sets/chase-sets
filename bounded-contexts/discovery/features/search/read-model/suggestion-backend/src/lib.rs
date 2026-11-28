@@ -1,0 +1,172 @@
+mod query;
+
+use std::collections::HashSet;
+
+pub use query::Vocabulary;
+use query::{QueryPlan, SuggestionQuery};
+use serde::{Deserialize, Serialize};
+
+const SERVED_SET_CODES: &str = "
+    SELECT candidate.set_code FROM unnest($1::text[]) AS candidate(set_code)
+    WHERE EXISTS (SELECT 1 FROM discovery_search_items AS item WHERE item.set_code = candidate.set_code)";
+
+const SUGGESTIONS: &str = "
+    SELECT catalog_item_id, title, subtitle, slug,
+           CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
+    FROM discovery_search_items
+    WHERE status = $1
+      AND (search_text @@ to_tsquery('english', $2) OR search_text_simple @@ to_tsquery('simple', $3))
+    ORDER BY (ts_rank(search_text, to_tsquery('english', $2)) + ts_rank(search_text_simple, to_tsquery('simple', $3))) DESC,
+             title ASC, catalog_item_id ASC
+    LIMIT $4";
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestion {
+    pub catalog_item_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub slug: String,
+    pub category: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Suggestions {
+    pub items: Vec<Suggestion>,
+    pub count: usize,
+}
+
+#[derive(Deserialize)]
+pub struct SuggestionRow {
+    pub catalog_item_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub slug: String,
+    pub category: Option<String>,
+}
+
+/// The candidate supplies fixed SQL and typed bindings, but grants no database access.
+pub trait SuggestionRead {
+    type Error;
+
+    fn served_set_codes(
+        &mut self,
+        sql: &'static str,
+        candidates: &[String],
+    ) -> Result<Vec<String>, Self::Error>;
+
+    fn suggestions(
+        &mut self,
+        sql: &'static str,
+        bindings: (&str, &str, &str, i64),
+    ) -> Result<Vec<SuggestionRow>, Self::Error>;
+}
+
+/// The existing GET route accepts the first `q` and `limit` query values.
+/// The host still owns routing, policy resolution, and error translation.
+pub fn get_suggestions<R: SuggestionRead>(
+    read: &mut R,
+    uri: &http::Uri,
+    vocabulary: &Vocabulary,
+) -> Result<Suggestions, R::Error> {
+    let mut query = None;
+    let mut limit = None;
+    for (key, value) in form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "q" if query.is_none() => query = Some(value),
+            "limit" if limit.is_none() => limit = Some(value),
+            _ => {}
+        }
+    }
+    suggest(
+        read,
+        query.as_deref().unwrap_or_default(),
+        limit.as_deref(),
+        vocabulary,
+    )
+}
+
+fn suggest<R: SuggestionRead>(
+    read: &mut R,
+    query: &str,
+    limit: Option<&str>,
+    vocabulary: &Vocabulary,
+) -> Result<Suggestions, R::Error> {
+    let query = SuggestionQuery::parse(query, limit);
+    let candidates = query.set_code_candidates();
+    let mut served_codes = HashSet::new();
+    if !candidates.is_empty() {
+        served_codes.extend(read.served_set_codes(SERVED_SET_CODES, &candidates)?);
+    }
+    let Some(QueryPlan {
+        english,
+        simple,
+        limit,
+    }) = query.plan(&served_codes, vocabulary)
+    else {
+        return Ok(Suggestions {
+            items: Vec::new(),
+            count: 0,
+        });
+    };
+
+    let items: Vec<_> = read
+        .suggestions(SUGGESTIONS, ("active", &english, &simple, limit))?
+        .into_iter()
+        .map(|row| Suggestion {
+            catalog_item_id: row.catalog_item_id,
+            title: row.title,
+            subtitle: row.subtitle,
+            slug: row.slug,
+            category: row.category,
+        })
+        .collect();
+    Ok(Suggestions {
+        count: items.len(),
+        items,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Unavailable;
+
+    impl SuggestionRead for Unavailable {
+        type Error = &'static str;
+
+        fn served_set_codes(
+            &mut self,
+            _: &'static str,
+            _: &[String],
+        ) -> Result<Vec<String>, Self::Error> {
+            Err("projection unavailable")
+        }
+
+        fn suggestions(
+            &mut self,
+            _: &'static str,
+            _: (&str, &str, &str, i64),
+        ) -> Result<Vec<SuggestionRow>, Self::Error> {
+            Err("projection unavailable")
+        }
+    }
+
+    #[test]
+    fn blank_needs_no_projection_but_a_read_failure_is_not_empty_success() {
+        let vocabulary = Vocabulary::new();
+        let blank = "/suggest?q=".parse().unwrap();
+        let nonblank = "/suggest?q=ember".parse().unwrap();
+        assert_eq!(
+            get_suggestions(&mut Unavailable, &blank, &vocabulary)
+                .unwrap()
+                .count,
+            0
+        );
+        assert_eq!(
+            get_suggestions(&mut Unavailable, &nonblank, &vocabulary),
+            Err("projection unavailable")
+        );
+    }
+}

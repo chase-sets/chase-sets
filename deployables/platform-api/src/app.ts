@@ -26,7 +26,6 @@ import {
   createSavedListAnalyticsRecorder,
   type CollectionsHostPorts,
   type SavedListInventoryImportBatchCreator,
-  type SavedListProductCatalog,
 } from "@chase-sets/collections/server";
 import type { TcgplayerMarketObservationRequestSource } from "@chase-sets/tcgplayer-market-observations";
 import {
@@ -50,10 +49,10 @@ import {
   catalogApiPermissionMiddleware,
   catalogRealtimeManifest,
   createCatalogProviderConnectionsReadSource,
+  createCatalogSavedListProductLookup,
   type CatalogServices,
   type CatalogOperatorAuthority,
   catalogRealtimeTopicPolicyManifest,
-  resolveCatalogProductSelection,
 } from "@chase-sets/catalog/server";
 import {
   pricingRealtimeManifest,
@@ -473,22 +472,8 @@ export function createPlatformApiHost(
   const rateLimitPolicyResolver = platformOperationsPool
     ? createRateLimitPolicyResolver(platformOperationsPool)
     : undefined;
-  const savedListProductCatalog: SavedListProductCatalog | undefined = catalogPool
-    ? {
-        resolveProduct: async (selection) => {
-          const resolved = await resolveCatalogProductSelection(catalogPool, selection);
-          return {
-            availability: resolved.availability,
-            product: resolved.product
-              ? {
-                  catalogItemId: resolved.product.catalogItemId,
-                  productId: resolved.product.productId,
-                  selectedOptions: resolved.product.selectedOptions,
-                }
-              : null,
-          };
-        },
-      }
+  const savedListProductCatalog: CollectionsHostPorts["savedListProductCatalog"] = catalogPool
+    ? createCatalogSavedListProductLookup(catalogPool)
     : undefined;
   const configuredRegistrationAdmission = (options.hostPorts as Record<string, unknown> | undefined)
     ?.registrationAdmission as Record<string, unknown> | undefined;

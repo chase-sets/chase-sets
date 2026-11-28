@@ -9,10 +9,14 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as discoveryModule } from "../../../index";
+import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
+import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
-import { queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
+import suggestionParity from "./suggestion-parity.fixture.json";
+import { readRustSuggestions } from "./suggestion-parity.test-support";
+import { suggestDiscoveryItems } from "./suggestions";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
@@ -43,6 +47,7 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 };
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
+const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
 let pool: PgTransactionalPool;
 
 async function seedItems(): Promise<void> {
@@ -87,6 +92,9 @@ async function walkAllPages(
 describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreaker ties", () => {
   beforeAll(async () => {
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery cursor-pagination DB lane.");
+    if (rustParityExecutable && !["localhost", "127.0.0.1"].includes(new URL(databaseBaseUrl).hostname)) {
+      throw new Error("Rust suggestion parity requires the disposable loopback Postgres service.");
+    }
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "cursor_pagination");
     await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
     const pools = createMultiContextTestPools(databaseUrls);
@@ -98,6 +106,72 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
 
   afterAll(async () => {
     if (pool) await closeMultiContextTestPools({ discovery: pool });
+  });
+
+  it("matches the seeded suggestion HTTP contract across rank, vocabulary, and Unicode cases", async () => {
+    const fixtureVocabulary = decodeQueryVocabulary({ expansions: suggestionParity.expansions });
+    const unused = async (): Promise<never> => {
+      throw new Error("The suggestion route must not use another search operation.");
+    };
+    const app = discoveryItemSearchRoutes({
+      suggestItems: (query, limit) => suggestDiscoveryItems(pool, query, fixtureVocabulary, limit),
+      searchItems: unused,
+      previewBulkAdd: unused,
+      rebuildSearchIndex: unused,
+      projectors: [],
+    });
+
+    const fixtureIds = suggestionParity.rows.map(({ catalogItemId }) => catalogItemId);
+    const expectedItems = new Map(
+      suggestionParity.rows.map(({ catalogItemId, title, subtitle, slug, category }) => [
+        catalogItemId,
+        { catalogItemId, title, subtitle, slug, category },
+      ]),
+    );
+    try {
+      for (const row of suggestionParity.rows) {
+        await pool.query(
+          `INSERT INTO discovery_search_items
+             (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, setweight(to_tsvector('english', $8), $10::"char"),
+                   setweight(to_tsvector('simple', $9), $10::"char"))`,
+          [
+            row.catalogItemId,
+            row.title,
+            row.subtitle,
+            row.slug,
+            JSON.stringify(row.category === null ? [] : [row.category]),
+            row.setCode,
+            row.status,
+            row.english,
+            row.simple,
+            row.weight,
+          ],
+        );
+      }
+      for (const { name, query, limit, ids } of suggestionParity.requests) {
+        const params = new URLSearchParams({ q: query });
+        if (limit !== null) params.set("limit", limit);
+        const path = `/suggest?${params}`;
+        const response = await app.request(path);
+        expect(response.status, name).toBe(200);
+        const current: unknown = await response.json();
+        expect(current, name).toEqual({
+          items: ids.map((id) => expectedItems.get(id)!),
+          count: ids.length,
+        });
+        if (rustParityExecutable) {
+          expect(
+            await readRustSuggestions(rustParityExecutable, pool, path, suggestionParity.expansions),
+            name,
+          ).toEqual(current);
+        }
+      }
+      if (rustParityExecutable)
+        console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
+    } finally {
+      await pool.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [fixtureIds]);
+    }
   });
 
   const cases: readonly { sort: string; search?: string }[] = [
