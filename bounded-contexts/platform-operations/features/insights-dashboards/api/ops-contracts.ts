@@ -4,10 +4,8 @@
  * structurally rather than importing them, the same way every other
  * cross-context port in this bounded context avoids a direct dependency on
  * the source context's package (see `allowedContextDependencies: []` in
- * context.json) -- the `opsMarketAnalyticsCrossContext` host port is
- * assembled in the platform-api composition root, which DOES import pricing
- * and settlement directly, and hands platform-operations only these
- * function-shaped ports.
+ * context.json). The platform-api composition root supplies Pricing's
+ * function-shaped reads as the `opsMarketAnalyticsCrossContext` host port.
  */
 
 export type OpsGranularity = "daily" | "weekly" | "monthly";
