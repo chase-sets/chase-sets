@@ -105,6 +105,11 @@ export function registerMarketplaceInteractionTests() {
 
         await page.goBack();
         await expect(page).toHaveURL((url) => url.searchParams.get(formKey) === "chc_seed_form_raw");
+        // Back commits the URL before Corten redraws and the browser restores scroll.
+        await page.evaluate(() => window.navigation.transition?.finished);
+        const raw = page.getByRole("region", { name: "Choose options" }).getByRole("link", { name: /^Raw\b/ });
+        await expect(raw).toHaveAttribute("aria-current", "true");
+        await expect(offers).toHaveAttribute("aria-current", "page");
         const sales = bookLink(page, "Sales");
         previousY = await activateBelowFold(page, sales);
         await expect(sales).toHaveAttribute("aria-current", "page");

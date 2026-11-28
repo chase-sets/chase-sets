@@ -318,6 +318,15 @@ describe("render platform Helm values", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
 
+  it("pins the disposable preview database to the PostgreSQL 18 pgvector mirror", () => {
+    const { sources } = JSON.parse(readFileSync(path.join(repoRoot, "scripts/ci-image-sources.json"), "utf8"));
+    const { mirror, tag, digest } = sources.find(({ id }) => id === "pgvector-18");
+    expect(buildPlatformHelmPreviewValues().previewPostgres.image).toEqual({
+      repository: mirror,
+      tag: `${tag}@${digest}`,
+    });
+  });
+
   // public-web left the preview with its retirement; the Corten public app serves the public site.
   it("reserves the D5-R measured peaks with equal memory limits for all five preview workloads", () => {
     const values = buildPlatformHelmPreviewValues();
@@ -487,10 +496,10 @@ describe("render platform Helm values", () => {
     });
     expect(values.previewPostgres).toMatchObject({
       enabled: false,
-      // Must match local dev and CI DB-test containers: the discovery schema
-      // bootstrap requires the pgvector extension, which postgres:*-alpine
-      // images do not ship.
-      image: { repository: "pgvector/pgvector", tag: "pg16" },
+      image: {
+        repository: "pgvector/pgvector",
+        tag: "pg16",
+      },
       service: { port: 5432 },
       secretName: "chase-sets-preview-postgres",
       storage: { emptyDir: {} },

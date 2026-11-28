@@ -30,6 +30,7 @@ const resourceSpecs = {
     kindLabel: "com.docker.compose.volume",
     expectedKinds: new Set([
       "chase-sets-postgres-dev-data",
+      "chase-sets-postgres-18-dev-data",
       "chase-sets-prometheus-dev-data",
       "chase-sets-loki-dev-data",
       "chase-sets-tempo-dev-data",

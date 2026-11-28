@@ -48,6 +48,15 @@ pnpm run dev
 platform control database and per-context databases, and runs platform
 bootstrap scripts with sandbox database URLs.
 
+PostgreSQL 18 uses a new sandbox volume, `chase-sets-postgres-18-dev-data`,
+mounted at `/var/lib/postgresql`. The old PostgreSQL 16 volume is left
+untouched; a fresh bootstrap does not migrate its databases. If you need
+existing local data, stop application writes and make a logical backup
+with the PostgreSQL 16 sandbox before switching. Restore into the new
+sandbox and verify the data before retiring the old volume. Do not point
+PostgreSQL 18 at a PostgreSQL 16 data directory or run sandbox cleanup to
+perform an upgrade.
+
 `pnpm run dev` runs the full local system for the current sandbox. Focused
 targets are also sandbox-aware:
 

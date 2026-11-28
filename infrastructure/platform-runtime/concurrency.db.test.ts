@@ -1721,10 +1721,11 @@ describe("platform runtime Postgres concurrency guards", () => {
       { column_name: "version", data_type: "integer", is_nullable: "NO", column_default: null },
     ]);
 
+    // Column nullability is checked above. PostgreSQL 18 also records it in pg_constraint.
     const constraints = await pools.platform.query<{ definition: string }>(
       `SELECT pg_get_constraintdef(oid) AS definition
        FROM pg_constraint
-       WHERE conrelid = 'evidence_window'::regclass`,
+       WHERE conrelid = 'evidence_window'::regclass AND contype <> 'n'`,
     );
     expect(constraints.rows.map((row) => row.definition).join("\n")).toMatch(/PRIMARY KEY \(window_id\)/);
     expect(constraints.rows).toHaveLength(8);

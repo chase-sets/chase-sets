@@ -84,7 +84,7 @@ jobs:
       alert_status: ${{ steps.alert-status.outputs.status }}
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

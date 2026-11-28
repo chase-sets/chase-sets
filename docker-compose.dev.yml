@@ -5,7 +5,7 @@ x-sandbox-labels: &sandbox-labels
 
 services:
   postgres:
-    image: ghcr.io/chase-sets/ci-mirror-pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+    image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     command:
       [
         "postgres",
@@ -24,7 +24,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: postgres
     volumes:
-      - chase-sets-postgres-dev-data:/var/lib/postgresql/data
+      - chase-sets-postgres-18-dev-data:/var/lib/postgresql
 
   otel-collector:
     profiles: ["observability"]
@@ -100,7 +100,7 @@ services:
       - tempo
 
 volumes:
-  chase-sets-postgres-dev-data:
+  chase-sets-postgres-18-dev-data:
     labels: *sandbox-labels
   chase-sets-prometheus-dev-data:
     labels: *sandbox-labels

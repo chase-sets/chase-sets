@@ -1253,7 +1253,8 @@ describe("required-CI image guard", () => {
     ],
     [
       "a Hub DB service in platform-pr.yml",
-      () => plant(".github/workflows/platform-pr.yml", `image: ${pinned.pgvector}`, "image: pgvector/pgvector:pg16"),
+      () =>
+        plant(".github/workflows/platform-pr.yml", `image: ${pinned["pgvector-18"]}`, "image: pgvector/pgvector:pg16"),
       /job 'db-tests' service 'postgres' \(job service\): 'pgvector\/pgvector:pg16' is refused/,
     ],
     [
@@ -1308,12 +1309,12 @@ describe("required-CI image guard", () => {
     ],
     [
       "a Hub Compose smoke postgres",
-      () => plant("docker-compose.pr-smoke.yml", `image: ${pinned.pgvector}`, "image: pgvector/pgvector:pg16"),
+      () => plant("docker-compose.pr-smoke.yml", `image: ${pinned["pgvector-18"]}`, "image: pgvector/pgvector:pg16"),
       /docker-compose\.pr-smoke\.yml service 'postgres' \(Compose service\): 'pgvector\/pgvector:pg16' is refused/,
     ],
     [
       "a Hub E2E sandbox postgres launched only by scripts",
-      () => plant("docker-compose.dev.yml", `image: ${pinned.pgvector}`, "image: pgvector/pgvector:pg16"),
+      () => plant("docker-compose.dev.yml", `image: ${pinned["pgvector-18"]}`, "image: pgvector/pgvector:pg16"),
       /docker-compose\.dev\.yml service 'postgres' \(Compose service\): 'pgvector\/pgvector:pg16' is refused/,
     ],
     [
@@ -1334,7 +1335,10 @@ describe("required-CI image guard", () => {
     const launched = check().candidates.find(
       (candidate) => candidate.location === "docker-compose.dev.yml service 'postgres'",
     );
-    expect(launched).toMatchObject({ status: "pinned", reference: pinned.pgvector });
+    expect(launched).toMatchObject({ status: "pinned", reference: pinned["pgvector-18"] });
+    const compose = YAML.parse(readRepoFile("docker-compose.dev.yml"));
+    expect(compose.services.postgres.volumes).toEqual(["chase-sets-postgres-18-dev-data:/var/lib/postgresql"]);
+    expect(compose.volumes).toHaveProperty("chase-sets-postgres-18-dev-data");
     const withoutLaunchers = check({
       "scripts/lib/sandbox.mjs": null,
       "scripts/dev-system.mjs": null,
