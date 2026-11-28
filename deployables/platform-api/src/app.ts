@@ -129,7 +129,7 @@ import {
 } from "@chase-sets/platform-operations/server";
 import {
   betaWavePolicy,
-  findAdmittedWaitlistSignupByEmail,
+  createAdmittedWaitlistSignupLookup,
   type PublicPolicySource,
 } from "@chase-sets/public-presence/server";
 import {
@@ -472,12 +472,7 @@ export function createPlatformApiHost(
     ?.registrationAdmission as Record<string, unknown> | undefined;
   const registrationAdmission = {
     ...(configuredRegistrationAdmission ?? {}),
-    ...(publicPresencePool
-      ? {
-          findAdmittedWaitlistSignupByEmail: (email: string) =>
-            findAdmittedWaitlistSignupByEmail(publicPresencePool, email),
-        }
-      : {}),
+    ...(publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : {}),
   };
   const policyConsoleCrossContextSources: PolicyConsoleCrossContextPort["sources"][number][] = [];
   if (paymentsPool) {
