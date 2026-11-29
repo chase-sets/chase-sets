@@ -65,12 +65,13 @@ function compose(runtimeProfile: "public" | "landing", onPort?: (port: SavedList
 
 describe("Saved List Inventory import host capability", () => {
   it("rejects before runtime assignment and delegates after Inventory mounts", async () => {
-    const beforeMount = vi.fn((port: SavedListInventoryImportBatchCreator) =>
-      expect(port(params, context)).rejects.toThrow(unavailable),
-    );
+    const beforeMountAssertions: Promise<unknown>[] = [];
+    const beforeMount = vi.fn((port: SavedListInventoryImportBatchCreator) => {
+      beforeMountAssertions.push(expect(port(params, context)).rejects.toThrow(unavailable));
+    });
     const { runtime, port, unexpectedDbCall } = compose("public", beforeMount);
     expect(beforeMount).toHaveBeenCalledExactlyOnceWith(port);
-    await beforeMount.mock.results[0]?.value;
+    await Promise.all(beforeMountAssertions);
     expect(runtime.mountedContexts.map((entry) => entry.contextName)).toEqual(
       expect.arrayContaining(["inventory", "collections"]),
     );
