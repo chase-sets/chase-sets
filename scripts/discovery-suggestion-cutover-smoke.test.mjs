@@ -32,7 +32,8 @@ function fixture(override = () => undefined) {
     expect(url.pathname).toBe(path);
     if (init.method === "HEAD") return new Response(null, { headers: { "content-type": "application/json" } });
     expect(init.method).toBe("GET");
-    const q = url.searchParams.get("q");
+    const query = /(?:^|&)q=([^&]*)/.exec(url.search.slice(1))?.[1];
+    const q = query === undefined ? null : new URLSearchParams(`q=${query}`).get("q");
     const items =
       q === " " ? [] : q === options.setCodeQuery || url.searchParams.has("limit") ? rows.slice(0, 1) : rows;
     return Response.json({ items, count: items.length });
@@ -58,8 +59,10 @@ describe("pre-switch Discovery suggestion smoke", () => {
       ["18081", path, options.query, null, "GET"],
       ["18080", path, options.query, "1", "GET"],
       ["18080", path, " ", null, "GET"],
+      ["18080", path, " ", null, "GET"],
       ["18080", path, options.query, null, "HEAD"],
       ["18081", path, options.query, "1", "GET"],
+      ["18081", path, " ", null, "GET"],
       ["18081", path, " ", null, "GET"],
       ["18081", path, options.query, null, "HEAD"],
       ["18080", neighbor, null, null, "GET"],
@@ -70,6 +73,8 @@ describe("pre-switch Discovery suggestion smoke", () => {
     expect(
       fetcher.mock.calls.every(([, init]) => init.redirect === "error" && init.signal instanceof AbortSignal),
     ).toBe(true);
+    const rawQueries = fetcher.mock.calls.map(([url]) => url.search).filter((query) => query.startsWith("?%71=%20&"));
+    expect(rawQueries).toEqual(["?%71=%20&q=ember+%26+ash&q=+", "?%71=%20&q=ember+%26+ash&q=+"]);
   });
 
   it.each(["https://example.com:8080", "http://127.0.0.2:18081", "http://127.0.0.1:18081/path", options.incumbent])(
@@ -116,6 +121,15 @@ describe("pre-switch Discovery suggestion smoke", () => {
         : undefined,
     );
     await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/^Candidate limit/);
+  });
+
+  it.each(["incumbent", "candidate"])("refuses changed query precedence on the %s", async (badSide) => {
+    const fetcher = fixture((side, url) =>
+      side === badSide && url.search.startsWith("?%71=%20&") ? Response.json({ items: [], count: 0 }) : undefined,
+    );
+    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(
+      /query precedence did not preserve the first literal search/,
+    );
   });
 
   it.each([

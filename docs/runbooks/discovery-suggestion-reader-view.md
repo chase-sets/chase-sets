@@ -116,9 +116,11 @@ node scripts/discovery-suggestion-cutover-smoke.mjs \
 The command uses only GET and HEAD. It refuses non-loopback origins or
 redirects, checks both services are the intended sides, compares the full
 ordered JSON results of both queries, verifies a one-result limit preserves
-the first header result, and checks blank and HEAD. The neighboring bulk-cart
-preview must continue to answer only on the incumbent. The command prints
-counts or failure labels, not catalog results or request values.
+the first header result, and checks blank and HEAD. It also verifies that an
+earlier encoded name and a later duplicate do not override the first literal
+`q` parameter. The neighboring bulk-cart preview must continue to answer only
+on the incumbent. The command prints counts or failure labels, not catalog
+results or request values.
 
 This is pre-switch evidence, not an ingress or canary test. Changing only
 public ingress cannot move the two Marketplace Corten callers: both use

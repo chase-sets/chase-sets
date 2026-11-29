@@ -100,6 +100,11 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   if (current.count < 2) throw new Error("Use a query with at least two incumbent suggestions to test the limit.");
 
   const limitedPath = suggestionPath + "?" + new URLSearchParams({ q: query, limit: "1" });
+  // The incumbent prefers a literal name over an earlier encoded alias, then
+  // chooses the first literal occurrence rather than the last. Blank decoys
+  // make either wrong choice visible without depending on another catalog row.
+  const repeatedQuery = new URLSearchParams([["q", query], ["q", " "]]);
+  const ambiguousPath = suggestionPath + "?%71=%20&" + repeatedQuery;
   for (const [side, origin] of [
     ["Incumbent", incumbent],
     ["Candidate", candidate],
@@ -107,6 +112,10 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
     const limited = await read(origin, limitedPath, "GET", 200, `${side} limited read`, suggestions);
     if (!isDeepStrictEqual(limited, { items: current.items.slice(0, 1), count: 1 })) {
       throw new Error(`${side} limit did not preserve the first ranked result.`);
+    }
+    const ambiguous = await read(origin, ambiguousPath, "GET", 200, `${side} query precedence`, suggestions);
+    if (!isDeepStrictEqual(ambiguous, current)) {
+      throw new Error(`${side} query precedence did not preserve the first literal search.`);
     }
     const empty = await read(origin, suggestionPath + "?q=%20", "GET", 200, `${side} blank read`, suggestions);
     if (empty.count !== 0) throw new Error(`${side} blank read was not empty.`);
@@ -158,7 +167,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       setCodeExpectedSlug: values["set-code-expected-slug"],
     });
     console.log(
-      `Discovery suggestions matched (${count} header results); set-code, limit, blank, HEAD and boundary checks passed.`,
+      `Discovery suggestions matched (${count} header results); set-code, limit, query precedence, blank, HEAD and boundary checks passed.`,
     );
   } catch (error) {
     console.error(error.code?.startsWith("ERR_PARSE_ARGS") ? "Invalid Discovery smoke arguments." : error.message);
