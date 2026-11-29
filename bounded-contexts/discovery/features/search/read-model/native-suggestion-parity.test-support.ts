@@ -3,7 +3,7 @@ import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   createCertificates,
   startSentinel,
@@ -11,18 +11,27 @@ import {
   type TlsProxy,
 } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { withNativeProbe } from "./native-suggestion-probe.test-support";
+import {
+  discoverySuggestionReaderViewExistsSql,
+  discoverySuggestionReaderViewLockKey,
+  installDiscoverySuggestionReaderView,
+  lockDiscoverySuggestionReaderViewLifecycle,
+} from "./suggestion-reader-view";
 
 type Sample = Readonly<{ path: string; response: unknown }>;
 
 export async function proveNativeSuggestions(options: {
   executable: string;
   setup: PgTransactionalPool;
+  owner: PgTransactionalPool;
   backend: { host: string; port: number };
   database: string;
   samples: readonly Sample[];
   vocabulary: Readonly<Record<string, string>>;
+  exerciseRebuild: (assertRead: (samples: readonly Sample[]) => Promise<void>) => Promise<void>;
 }) {
   const setup: PgTransactionalPool = options.setup;
+  const owner: PgTransactionalPool = options.owner;
   const { database, backend } = options;
   if (
     !["localhost", "127.0.0.1"].includes(backend.host) ||
@@ -31,12 +40,27 @@ export async function proveNativeSuggestions(options: {
     throw new Error("Native suggestion parity requires its generated loopback fixture.");
   }
   expect((await setup.query("SELECT current_database() AS database")).rows).toEqual([{ database }]);
+  expect((await owner.query("SELECT current_user AS owner, current_database() AS database")).rows).toEqual([
+    { owner: database, database },
+  ]);
+  expect((await owner.query(discoverySuggestionReaderViewExistsSql)).rows).toEqual([{ installed: false }]);
   const role = `suggest_reader_${randomUUID().replaceAll("-", "")}`;
   const password = randomUUID();
   const directory = await mkdtemp(join(tmpdir(), "discovery-native-reader-"));
+  let installed = false;
   try {
     const certs = await createCertificates(directory);
     const ca = join(directory, "digitalocean-managed-postgres-ca.pem");
+    await withPgTransaction(owner, async (db) => {
+      await installDiscoverySuggestionReaderView(db);
+      // The second connection cannot acquire this lock until the owner's
+      // installation commits, including the window when the view was absent.
+      const lock = await setup.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS acquired", [
+        discoverySuggestionReaderViewLockKey,
+      ]);
+      expect(lock.rows).toEqual([{ acquired: false }]);
+    });
+    installed = true;
     // This LOGIN must be visible to another connection; unlike SET LOCAL ROLE,
     // a role created in a rolled-back transaction cannot exercise database login.
     await setup.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`).catch(() => {
@@ -44,9 +68,7 @@ export async function proveNativeSuggestions(options: {
     });
     try {
       await setup.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
-      await setup.query(`GRANT SELECT
-        (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
-        ON public.discovery_search_items TO ${role}`);
+      await setup.query(`GRANT SELECT ON public.discovery_suggestion_items TO ${role}`);
       const sentinel = await startSentinel();
       const proxies: TlsProxy[] = [];
       try {
@@ -60,7 +82,13 @@ export async function proveNativeSuggestions(options: {
         const b = await open(certs.serverB);
         const wrongName = await open(certs.serverWrongName);
         await withNativeProbe(options.executable, directory, sentinel.port, async (probe) => {
-          async function through(proxy: TlsProxy, secret: string, expected: "read" | "login-refusal" | "no-socket") {
+          async function through(
+            proxy: TlsProxy,
+            secret: string,
+            expected: "read" | "login-refusal" | "no-socket",
+            samples = options.samples,
+            retainedLogin?: "open" | "reuse",
+          ) {
             const previous = proxy.connections();
             const url = new URL(`postgresql://localhost:${proxy.port}/${database}`);
             url.username = role;
@@ -74,12 +102,14 @@ export async function proveNativeSuggestions(options: {
               database_url: url.href,
               reader_role: role,
               database,
-              uris: options.samples.map(({ path }) => path),
+              uris: samples.map(({ path }) => path),
               vocabulary: options.vocabulary,
+              reuse_connection: retainedLogin !== undefined,
             });
-            if (expected === "read") expect(await result).toEqual(options.samples.map(({ response }) => response));
+            if (expected === "read") expect(await result).toEqual(samples.map(({ response }) => response));
             else await expect(result).rejects.toThrow(/^verified login refused$/);
-            if (expected === "no-socket") expect(proxy.connections()).toBe(previous);
+            if (expected === "no-socket" || retainedLogin === "reuse") expect(proxy.connections()).toBe(previous);
+            else if (retainedLogin === "open") expect(proxy.connections()).toBe(previous + 1);
             else expect(proxy.connections()).toBeGreaterThan(previous);
           }
           await through(a, password, "no-socket");
@@ -91,6 +121,12 @@ export async function proveNativeSuggestions(options: {
           await copyFile(certs.caB, ca);
           await through(b, password, "read");
           await through(a, password, "login-refusal");
+          let retainedLogin: "open" | "reuse" = "open";
+          await options.exerciseRebuild(async (samples) => {
+            await through(b, password, "read", samples);
+            await through(b, password, "read", samples, retainedLogin);
+            retainedLogin = "reuse";
+          });
         });
         expect(sentinel.connections()).toBe(0);
       } finally {
@@ -98,11 +134,20 @@ export async function proveNativeSuggestions(options: {
       }
     } finally {
       // Only grants to this newly created random role, and only in this database.
-      await setup.query(`REVOKE ALL PRIVILEGES ON TABLE public.discovery_search_items FROM ${role}`);
+      await setup.query(`REVOKE ALL PRIVILEGES ON public.discovery_suggestion_items FROM ${role}`);
       await setup.query(`REVOKE USAGE ON SCHEMA public FROM ${role}`);
       await setup.query(`DROP ROLE ${role}`);
     }
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    try {
+      if (installed) {
+        await withPgTransaction(owner, async (db) => {
+          await lockDiscoverySuggestionReaderViewLifecycle(db);
+          await db.query("DROP VIEW public.discovery_suggestion_items");
+        });
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 }

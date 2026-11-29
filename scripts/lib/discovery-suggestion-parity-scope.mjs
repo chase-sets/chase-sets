@@ -7,7 +7,7 @@ const patterns = [
   /^read-model\/suggestion-backend\/(?!.*\.md$)/,
   /^api\/(?:route(?:\.test)?|runtime)\.ts$/,
   /^domain\/(?:normalization|protected-search-tokens|query-vocabulary-policy|search-synonyms)\.ts$/,
-  /^read-model\/(?:queries(?:\.db\.test)?|schema|suggestions(?:\.test)?)\.ts$/,
+  /^read-model\/(?:projection|queries(?:\.db\.test)?|schema|suggestion-reader-view|suggestions(?:\.test)?)\.ts$/,
   /^read-model\/suggestion-parity\.(?:fixture\.json|test-support\.ts)$/,
   /^read-model\/native-suggestion-(?:parity|probe)\.test-support\.ts$/,
 ];

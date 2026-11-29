@@ -26,6 +26,8 @@ describe("Discovery suggestion parity scope", () => {
     "domain/query-vocabulary-policy.ts",
     "domain/search-synonyms.ts",
     "read-model/queries.ts",
+    "read-model/projection.ts",
+    "read-model/suggestion-reader-view.ts",
     "read-model/queries.db.test.ts",
     "read-model/schema.ts",
     "read-model/suggestions.ts",

@@ -35,6 +35,7 @@ import { createMarketplaceSlug, createSlugBase, rememberSlugRedirect } from "../
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { fieldFacetSortMetadata } from "./facet-ordering";
 import { extractStructuredCardNumber, extractStructuredSetCode } from "./natural-key-extraction";
+import { discoverySuggestionReaderViewSql, lockDiscoverySuggestionReaderView } from "./suggestion-reader-view";
 
 const ITEM_STREAM_PREFIX = "catalog.item-";
 const BLUEPRINT_STREAM_PREFIX = "catalog.blueprint-";
@@ -1305,6 +1306,9 @@ export async function rebuildDiscoverySearchIndex(
   // for final freshness preservation + paired cutover inside the caller-owned
   // transaction. Population leaves checkpoints alone; projection reset owns its
   // checkpoint changes in that same transaction.
+  // Readers take the view lock before the table lock. Lock in that order too,
+  // or they can deadlock with the later CREATE OR REPLACE VIEW.
+  const readerViewLocked = await lockDiscoverySuggestionReaderView(db);
   await db.query(`LOCK TABLE ${SEARCH_INDEX_TABLE}, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE`);
   await db.query(
     `UPDATE discovery_search_items_rebuild AS shadow
@@ -1332,6 +1336,9 @@ export async function rebuildDiscoverySearchIndex(
   await db.query(
     `ALTER TABLE discovery_search_item_identity_terms_previous RENAME TO discovery_search_item_identity_terms_rebuild`,
   );
+  // Rename does not retarget a view's relation dependency. Bind it to the new
+  // serving generation before this same transaction publishes either swap.
+  if (readerViewLocked) await db.query(discoverySuggestionReaderViewSql);
 }
 
 async function refreshItemsByBlueprint(

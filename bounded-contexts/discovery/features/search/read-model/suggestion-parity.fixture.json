@@ -1,5 +1,6 @@
 {
   "expansions": {
+    "drf": "draftproof",
     "ember": "emberdrake",
     "zard": "charizard"
   },
@@ -50,6 +51,18 @@
       "simple": "emberdrake",
       "weight": "A",
       "status": "draft",
+      "setCode": "drf"
+    },
+    {
+      "catalogItemId": "cat_parity_draft_code_decoy",
+      "title": "Draftproof 7/14",
+      "subtitle": null,
+      "slug": "draftproof-numbered-decoy",
+      "category": null,
+      "english": "draftproof 7/14",
+      "simple": "draftproof 7 14",
+      "weight": "D",
+      "status": "active",
       "setCode": null
     },
     {
@@ -120,6 +133,18 @@
       "query": "zard 4/102",
       "limit": null,
       "ids": ["cat_parity_set_code"]
+    },
+    {
+      "name": "the draft-only code alias expands without a card number",
+      "query": "drf",
+      "limit": null,
+      "ids": ["cat_parity_draft_code_decoy"]
+    },
+    {
+      "name": "a set code only on a draft still blocks synonym expansion",
+      "query": "drf 7/14",
+      "limit": null,
+      "ids": []
     },
     { "name": "Latin diacritic folding", "query": "Évo", "limit": null, "ids": ["cat_parity_latin"] },
     { "name": "CJK substring matches indexed bigrams", "query": "リザード", "limit": null, "ids": ["cat_parity_cjk"] },
