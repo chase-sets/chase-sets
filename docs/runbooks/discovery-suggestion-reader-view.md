@@ -121,6 +121,13 @@ must contain exactly the Deployment and ClusterIP Service, with no bootstrap
 hook, RBAC, ingress, or other workload. The staging cluster must be verified
 before the host deploys the proof.
 
+No ingress means the render adds no public route. A separate Helm release
+and ClusterIP are not a network isolation boundary. The host needs to verify
+applicable staging network policies or mesh behavior and the existing paths
+from the proof pod to the managed database over TLS and to the collector on
+port 4318. If those paths are not available under existing policy, stop for
+separate approval rather than opening network access during the rehearsal.
+
 The renderer requires an exact Discovery image digest from the platform
 registry and the current staging managed-Postgres CA digest. It uses the
 existing platform image pull secret. The only application Secret reference is the
@@ -187,9 +194,17 @@ kubectl --context "$verified_staging_context" --namespace chase-sets-platform ge
 This readback prints only the selected pod identity and image ID. It does
 not verify the login, the collector, or the suggestion contract.
 
-On two distinct loopback ports, the host can forward the incumbent platform
-API and the isolated Rust service, respectively. Use stable staging search
-words with at least two default suggestions, including the expected slug.
+With the existing staging `pods/portforward` permission, forward directly
+to the approved incumbent API pod and the candidate pod from the readback.
+Bind explicitly to `127.0.0.1`, using local port 18080 for the incumbent and
+18081 for the candidate (pod port 8080). Do not forward the candidate Service
+instead: that would not bind the comparison to the verified pod. A successful
+forward proves neither Postgres reachability nor collector delivery. Repeat
+the exact image and pod UID readback after the comparison; if the candidate UID
+changed, do not use the receipt and repeat against the replacement pod.
+
+Use stable staging search words with at least two default suggestions,
+including the expected slug.
 Also choose a different query with a real alphabetic set code and collector
 number, such as `SET 4/102`, with a known result. That shape exercises the
 indexed set-code membership query, not only text ranking:
