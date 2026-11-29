@@ -22,14 +22,14 @@ export function createServiceProxy(): unknown {
   });
 }
 
-export function createRouteInventoryRuntime() {
+export function createRouteInventoryRuntime(serviceOverrides: Readonly<Record<string, unknown>> = {}) {
   const mountedContexts = apiContextRegistry
     .filter((entry) => entry.manifest.apiDeployables?.includes("platform-api"))
     .map((entry) => ({
       contextName: entry.contextName,
       mountRole: activeMountRole,
       module: entry.module,
-      services: createServiceProxy(),
+      services: serviceOverrides[entry.contextName] ?? createServiceProxy(),
       pool: createServiceProxy(),
       projectionHandlerSets: [],
     }));

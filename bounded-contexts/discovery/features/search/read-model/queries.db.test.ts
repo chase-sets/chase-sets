@@ -9,13 +9,15 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { module as discoveryModule } from "../../../index";
 import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
-import { proveNativeSuggestions } from "./native-suggestion-parity.test-support";
+import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
+import { rebuildDiscoverySearchIndex } from "./projection";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
 import suggestionParity from "./suggestion-parity.fixture.json";
 import { readRustSuggestions } from "./suggestion-parity.test-support";
@@ -51,7 +53,11 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
-// One opt-in runs both comparisons. A missing native binary must fail the test.
+const imageId = process.env.DISCOVERY_SUGGESTION_PARITY_IMAGE_ID;
+if (imageId !== undefined && !rustParityExecutable) {
+  throw new Error("Packaged Discovery parity requires DISCOVERY_SUGGESTION_PARITY_BIN.");
+}
+// One opt-in runs all three comparisons. Missing native binaries must fail.
 const nativeParityExecutable = rustParityExecutable
   ? join(
       dirname(rustParityExecutable),
@@ -218,9 +224,15 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
             rebuildSearchIndex: unused,
             projectors: [],
           });
-          for (const { name, query, limit, ids } of suggestionParity.requests) {
-            const params = new URLSearchParams({ q: query });
-            if (limit !== null) params.set("limit", limit);
+          for (const request of suggestionParity.requests) {
+            const { name, ids } = request;
+            const params =
+              typeof request.rawQuery === "string"
+                ? request.rawQuery
+                : new URLSearchParams({
+                    q: request.query,
+                    ...(request.limit !== null ? { limit: request.limit } : {}),
+                  }).toString();
             const path = `/suggest?${params}`;
             const response = await app.request(path);
             expect(response.status, name).toBe(200);
@@ -242,15 +254,49 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
           console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
         if (nativeParityExecutable) {
           if (!paritySetupPool || !nativeTarget) throw new Error("Missing native suggestion fixture.");
+          const policy = createPolicyResolver({ db: pool });
           await proveNativeSuggestions({
             ...nativeTarget,
             executable: nativeParityExecutable,
+            httpExecutable: join(
+              dirname(nativeParityExecutable),
+              process.platform === "win32" ? "corten_suggestion_parity.exe" : "corten_suggestion_parity",
+            ),
+            serviceExecutable: join(
+              dirname(dirname(nativeParityExecutable)),
+              process.platform === "win32" ? "corten-discovery-api.exe" : "corten-discovery-api",
+            ),
+            imageId,
             setup: paritySetupPool,
+            owner: pool,
             samples,
             vocabulary: suggestionParity.expansions,
+            exerciseRebuild,
+            async readHonoAt(path, atMs) {
+              const app = discoveryItemSearchRoutes({
+                suggestItems: async (query, limit) => {
+                  const { value } = await policy.resolvePolicy(queryVocabularyPolicy, {
+                    at: new Date(atMs).toISOString(),
+                  });
+                  return suggestDiscoveryItems(pool, query, value, limit);
+                },
+                searchItems: unused,
+                previewBulkAdd: unused,
+                rebuildSearchIndex: unused,
+                projectors: [],
+              });
+              const response = await app.request(path);
+              expect(response.status).toBe(200);
+              return response.json();
+            },
           });
           console.info(
-            `Native reader login matched Hono on ${samples.length} cases; TLS, password and grants checked.`,
+            `Native view reader and Corten HTTP matched Hono on ${samples.length} cases and at vocabulary policy boundaries.`,
+          );
+          console.info(
+            imageId
+              ? "Packaged Corten image retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect."
+              : "Corten loopback listener retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect.",
           );
         }
       } finally {
@@ -259,6 +305,112 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     },
     nativeParityExecutable ? 120_000 : undefined,
   );
+
+  async function exerciseRebuild(
+    assertRead: (samples: readonly { path: string; response: unknown }[]) => Promise<void>,
+    assertViewPublication: (expected: SuggestionViewPublication) => Promise<void>,
+  ) {
+    const id = "cat_suggestion_rebuild_probe";
+
+    async function generations(db: PgQueryable) {
+      const result = await db.query<{
+        items: string;
+        terms: string;
+        view: string;
+        retired_items: string;
+        retired_terms: string;
+      }>(`SELECT 'public.discovery_search_items'::regclass::oid::text AS items,
+            'public.discovery_search_item_identity_terms'::regclass::oid::text AS terms,
+            'public.discovery_suggestion_items'::regclass::oid::text AS view,
+            'public.discovery_search_items_rebuild'::regclass::oid::text AS retired_items,
+            'public.discovery_search_item_identity_terms_rebuild'::regclass::oid::text AS retired_terms`);
+      expect(result.rows).toHaveLength(1);
+      return result.rows[0]!;
+    }
+
+    const vocabulary = decodeQueryVocabulary({ expansions: suggestionParity.expansions });
+    const unused = async (): Promise<never> => {
+      throw new Error("The suggestion route must not use another search operation.");
+    };
+    const app = discoveryItemSearchRoutes({
+      suggestItems: (query, limit) => suggestDiscoveryItems(pool, query, vocabulary, limit),
+      searchItems: unused,
+      previewBulkAdd: unused,
+      rebuildSearchIndex: unused,
+      projectors: [],
+    });
+    async function assertOnlyView(title: string) {
+      const path = "/suggest?q=Card";
+      const current = await app.request(path);
+      expect(current.status).toBe(200);
+      const response: unknown = await current.json();
+      expect(response).toMatchObject({ items: [{ catalogItemId: id, title }], count: 1 });
+      // Fresh logins check denial on both generations; the serving listener
+      // must also match the Hono response without reconnecting.
+      await assertRead([{ path, response }]);
+    }
+
+    try {
+      // Start with a real owner projection; the rebuild also creates the
+      // retired relation that the view-only login must not be able to read.
+      await pool.query(
+        `INSERT INTO discovery_search_catalog_items (catalog_item_id, title, status, updated_at)
+           VALUES ($1, 'Previous Card', 'active', '2026-07-23T01:00:00.000Z')`,
+        [id],
+      );
+      await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+      const before = await generations(pool);
+      await assertOnlyView("Previous Card");
+
+      // Keep the source change outside the transaction under test. The
+      // interrupted rebuild must not publish its new projected title.
+      await pool.query("UPDATE discovery_search_catalog_items SET title = 'New Card' WHERE catalog_item_id = $1", [id]);
+      const interrupted = new Error("interrupt after both swaps and the view rebind");
+      await expect(
+        withPgTransaction(pool, async (db) => {
+          await rebuildDiscoverySearchIndex(db, {
+            onShadowReady: () => assertViewPublication({ kind: "readable", title: "Previous Card" }),
+          });
+          const proposed = await generations(db);
+          expect(proposed.items).not.toBe(before.items);
+          expect(proposed.terms).not.toBe(before.terms);
+          expect(proposed.view).toBe(before.view);
+          expect(proposed.retired_items).toBe(before.items);
+          expect(proposed.retired_terms).toBe(before.terms);
+          expect((await db.query("SELECT title FROM public.discovery_suggestion_items")).rows).toEqual([
+            { title: "New Card" },
+          ]);
+          await assertViewPublication({ kind: "locked" });
+          throw interrupted;
+        }),
+      ).rejects.toBe(interrupted);
+      expect(await generations(pool)).toEqual(before);
+      await assertOnlyView("Previous Card");
+
+      await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+      const committed = await generations(pool);
+      expect(committed.items).not.toBe(before.items);
+      expect(committed.terms).not.toBe(before.terms);
+      expect(committed.view).toBe(before.view);
+      expect(committed.retired_items).toBe(before.items);
+      expect(committed.retired_terms).toBe(before.terms);
+      await assertOnlyView("New Card");
+
+      // The next rebuild must be free to drop the retired generation;
+      // an unchanged view OID alone does not prove its dependency moved.
+      await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+      const next = await generations(pool);
+      expect(next.items).not.toBe(committed.items);
+      expect(next.view).toBe(before.view);
+      expect(next.retired_items).toBe(committed.items);
+      expect(next.retired_terms).toBe(committed.terms);
+      await assertOnlyView("New Card");
+    } finally {
+      await pool.query("DELETE FROM discovery_search_catalog_items WHERE catalog_item_id = $1", [id]);
+      await pool.query("DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1", [id]);
+      await seedItems();
+    }
+  }
 
   const cases: readonly { sort: string; search?: string }[] = [
     { sort: "relevance", search: "charizard" },

@@ -11,7 +11,7 @@ name = "platform"
 [dependencies]
 bytes.workspace = true
 corten.workspace = true
-corten-ui.workspace = true
+corten-ui = { workspace = true, optional = true }
 futures-util.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
@@ -29,6 +29,9 @@ tracing-subscriber = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
 
 [features]
+# Web apps use exported design tokens and components; API services do not.
+default = ["web-ui"]
+web-ui = ["dep:corten-ui"]
 # OpenTelemetry export (`telemetry`), for an app replacing a React host that exported it.
 otlp = [
     "dep:opentelemetry",

@@ -152,15 +152,21 @@ describe("managed Postgres Rust client recognition", () => {
   const consumerSql = `${consumerDir}/src/lib.rs`;
   const consumerSource = `${consumerDir}/src/postgres.rs`;
   const consumerExample = `${consumerDir}/examples/native_suggestion_parity.rs`;
+  const adapterDir = "deployables/corten-pilot/discovery-api";
+  const adapterManifest = `${adapterDir}/Cargo.toml`;
+  const adapterLibrary = `${adapterDir}/src/lib.rs`;
+  const adapterMain = `${adapterDir}/src/main.rs`;
+  const adapterExample = `${adapterDir}/examples/corten_suggestion_parity.rs`;
   const rawRustClient = [
     "pub async fn raw_connect(url: &str) {",
     "    let _ = tokio_postgres::connect(url, tokio_postgres::NoTls).await;",
     "}",
   ].join("\n");
 
-  function nativeFiles() {
+  function nativeFiles(includeAdapter = false) {
     const repo = new URL("../../", import.meta.url);
     const paths = [ownerManifest, ownerSource, consumerManifest, consumerSql, consumerSource, consumerExample];
+    if (includeAdapter) paths.push(adapterManifest, adapterLibrary, adapterMain, adapterExample);
     return Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")]));
   }
 
@@ -184,6 +190,51 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
     expect(member(report, consumerSource)?.class).toBe("rust-validated-seam-consumer");
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
+  });
+
+  it("recognizes the exact Corten adapter only through the bound Discovery reader", () => {
+    const report = scanNativeFixture(nativeFiles(true));
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, adapterManifest)?.class).toBe("rust-bound-manifest");
+    for (const path of [adapterLibrary, adapterMain, adapterExample]) {
+      expect(member(report, path)?.class).toBe("rust-validated-seam-consumer");
+    }
+  });
+
+  it("refuses the intact adapter when its Cargo path does not resolve to the verified reader", () => {
+    const files = nativeFiles(true);
+    const relocatedDir = consumerDir.replace("/discovery/", "/relocated/");
+    for (const path of [consumerManifest, consumerSql, consumerSource, consumerExample]) {
+      files[path.replace(consumerDir, relocatedDir)] = files[path];
+      delete files[path];
+    }
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, consumerManifest.replace(consumerDir, relocatedDir))?.class).toBe("rust-bound-manifest");
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
+  });
+
+  it("refuses the adapter when only its shared HTTP-to-reader code changes", () => {
+    const files = nativeFiles(true);
+    const original = files[adapterLibrary];
+    files[adapterLibrary] = original.replace("reader.read(&uri, at_ms?", "reader.read(&uri, at_ms? + 1");
+    expect(files[adapterLibrary]).not.toBe(original);
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
+  });
+
+  it("does not admit a raw client added next to the reviewed adapter example", () => {
+    const sibling = `${adapterDir}/examples/raw.rs`;
+    const report = scanNativeFixture({ ...nativeFiles(true), [sibling]: rawRustClient });
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, adapterExample)?.class).toBe("rust-validated-seam-consumer");
+    expectUnrecognizedRust(report, sibling);
   });
 
   it("refuses a raw Rust driver in an unrelated tracked crate even with a validated owner present", () => {
@@ -226,10 +277,13 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
   });
 
-  it("refuses both consumers when only the executed SQL changes", () => {
-    const files = nativeFiles();
+  it.each([
+    ["rank limit", "LIMIT $4", "LIMIT ($4 + 1)"],
+    ["set-code probe bound", "candidate.set_code LIMIT 1", "candidate.set_code LIMIT 2"],
+  ])("refuses the consumers and adapter when only the executed SQL changes: %s", (_name, before, after) => {
+    const files = nativeFiles(true);
     const original = files[consumerSql];
-    files[consumerSql] = original.replace("LIMIT $4", "LIMIT ($4 + 1)");
+    files[consumerSql] = original.replace(before, after);
     expect(files[consumerSql]).not.toBe(original);
 
     const report = scanNativeFixture(files);
@@ -238,6 +292,7 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, consumerManifest);
     expectUnrecognizedRust(report, consumerSource);
     expectUnrecognizedRust(report, consumerExample);
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
   });
 
   it.each(["missing", "unvalidated"])("refuses both consumers when the Cargo path owner is %s", (target) => {

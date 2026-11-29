@@ -176,6 +176,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Remote Dev](./runbooks/remote-dev.md): disposable DigitalOcean preview sessions.
 - [Social Login Operations](./runbooks/social-login-operations.md): Google and Facebook provider setup, callback URLs, smoke tests, and secret rotation.
 - [DigitalOcean Platform Deployment](./runbooks/digitalocean-platform-deployment.md): current DOKS deployment workflow, durable Terraform state ownership, recovery, and destructive-plan approval boundaries; [ADR 0018](./adr/0018-doks-compute-runtime.md) records the pre-launch compute migration decision.
+- [Discovery Suggestion Reader View](./runbooks/discovery-suggestion-reader-view.md): restricted read access and the rebuild and rollback order for the Discovery suggestion view.
 - [DigitalOcean DOKS Foundation](../infrastructure/digitalocean/doks/README.md): ADR 0018-aligned DOKS cluster, node-pool, and DOCR integration Terraform scaffold; #4044 remains open until live DigitalOcean evidence is recorded.
 - [DOKS Platform Operations](./runbooks/doks-platform-operations.md): Kubernetes operator runbook for rollout status, diagnostics, rollback, runtime Secret rotation, ingress, certificates, and bootstrap-hook drills.
 - [Credential Rotation](./runbooks/credential-rotation.md): credential inventory, daily credential age and liveness levels, alert response, and the rotation GitHub App.

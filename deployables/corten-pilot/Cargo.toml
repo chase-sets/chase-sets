@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["admin", "marketplace", "platform", "public"]
+members = ["admin", "discovery-api", "marketplace", "platform", "public"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,7 +12,7 @@ publish = false
 # forward as main moves; see README.md, "Corten pin".
 corten = { git = "https://github.com/corten-run/corten", rev = "0ef89bfd14f3731873c99731369028e3b3ef6d44", package = "corten-run", features = ["compress", "json", "zones"] }
 corten-ui = { git = "https://github.com/corten-run/corten", rev = "0ef89bfd14f3731873c99731369028e3b3ef6d44" }
-platform = { package = "corten-pilot-platform", path = "platform" }
+platform = { package = "corten-pilot-platform", path = "platform", default-features = false }
 percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false }
 bytes = "1"

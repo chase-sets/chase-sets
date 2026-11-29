@@ -1,0 +1,51 @@
+# Discovery suggestions service
+
+This binary serves only the Discovery suggestions API, plus Corten's runtime
+and health paths. It is not part of a deployed image or routed in any
+environment. At cutover, only GET and HEAD at the exact public suggestions
+path may be moved here. Leave other paths and methods with the existing API
+unless their contract is separately migrated.
+
+The service takes only `DISCOVERY_SUGGESTION_DATABASE_URL` for its login. It
+does not use the platform API's database URL or fall back to a different role.
+Startup verifies TLS and login before listening, with a five-second deadline.
+`/health/live` checks the HTTP process. `/health/ready` must be able to read
+the projected columns from both restricted views without fetching rows.
+It returns HTTP 503 if either read fails or the combined check exceeds
+Corten's 800 ms readiness deadline. That deadline does not apply to the
+suggestion handler. A lost connection ends the process; a future deployment
+must restart it rather than leave it serving on an unusable connection.
+
+The disposable parity fixture tests each missing grant through the router and
+compares successful reads to Hono. It also starts the server on a loopback
+listener to verify readiness, the Hono GET result, a bodyless HEAD, consistent
+reads across rebuilds without reconnecting, and exit after a database
+disconnect. This does not verify live ingress or rollout. Stale vocabulary use is
+logged without policy contents and measured by the existing
+`chase_sets_platform_policy_stale_served_age_ms` histogram. Verify export
+from the deployed service before moving traffic. The two public methods at the
+suggestions route keep the existing HTTP request counter and duration
+histogram, labeled only by method, route and status class.
+When tracing is enabled, the service joins a valid incoming W3C trace, as
+the incumbent API does. Trace context affects observability only.
+
+`Dockerfile.corten-discovery-api` packages the standalone release binary as
+a non-root image, without Node or a shell in the runtime. The API uses the
+shared platform observability without its `web-ui` feature, so building the
+service does not require exporting design tokens from the web apps. The build
+checks static linkage and refuses to start with only the generic database variable,
+with networking disabled. The trust root for the restricted Postgres login
+must still be mounted at the approved connector path; system CA certificates
+are not used in its place. No deploy workflow currently builds or runs this
+image. Platform PR's existing DB Profile Tests (other) job builds and tests the
+local image on packaging or serving input changes. It does not publish it.
+The job checks that the exact built image defaults to the non-root service
+user and the expected binary before exercising its listener.
+
+On a Linux runner with a local Docker daemon, pass the built image's exact
+`sha256:` image ID as `DISCOVERY_SUGGESTION_PARITY_IMAGE_ID` when invoking
+the existing disposable DB parity test. This replaces the loopback binary
+check with a container serving on the same loopback interfaces. The test
+never pulls an image. It mounts only the generated public CA, passes the
+generated login by environment, and uses the production image's default
+entrypoint and user. This checks the artifact, not the live ingress.

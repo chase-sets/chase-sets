@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyChanges } from "./change-scope.mjs";
 import {
+  shouldRunDiscoverySuggestionImage,
   shouldRunDiscoverySuggestionParity,
   touchesDiscoverySuggestionParity,
 } from "./lib/discovery-suggestion-parity-scope.mjs";
@@ -24,8 +25,14 @@ describe("Discovery suggestion parity scope", () => {
     "domain/normalization.ts",
     "domain/protected-search-tokens.ts",
     "domain/query-vocabulary-policy.ts",
+    "domain/query-vocabulary-default.json",
+    "domain/query-vocabulary-parity.fixture.json",
     "domain/search-synonyms.ts",
     "read-model/queries.ts",
+    "read-model/projection.ts",
+    "read-model/suggestion-reader-view.ts",
+    "read-model/suggestion-vocabulary-reader-view.ts",
+    "read-model/suggestion-vocabulary-reader-view.test-support.ts",
     "read-model/queries.db.test.ts",
     "read-model/schema.ts",
     "read-model/suggestions.ts",
@@ -67,8 +74,24 @@ describe("Discovery suggestion parity scope", () => {
     "infrastructure/event-core-postgres/managed-postgres-tls.test-support.ts",
     "infrastructure/event-core-postgres/pool.ts",
     "infrastructure/event-core-postgres/package.json",
+    "infrastructure/platform-policy/queries.ts",
+    "infrastructure/platform-policy/cache.ts",
+    "infrastructure/platform-policy/resolver.ts",
+    "infrastructure/platform-policy/schema.ts",
     "scripts/check-structure/managed-postgres-client-policy.mjs",
     "scripts/check-structure/managed-postgres-client-policy.test.mjs",
+    "deployables/corten-pilot/discovery-api/src/lib.rs",
+    "deployables/corten-pilot/discovery-api/src/main.rs",
+    "deployables/corten-pilot/discovery-api/examples/corten_suggestion_parity.rs",
+    "deployables/corten-pilot/discovery-api/Cargo.toml",
+    "deployables/corten-pilot/platform/src/telemetry.rs",
+    "deployables/corten-pilot/platform/src/lib.rs",
+    "deployables/corten-pilot/platform/src/api.rs",
+    "deployables/corten-pilot/platform/Cargo.toml",
+    "deployables/corten-pilot/Cargo.toml",
+    "deployables/corten-pilot/Cargo.lock",
+    "deployables/corten-pilot/rust-toolchain.toml",
+    "deployables/corten-pilot/.cargo/config.toml",
   ])("also enrolls external inputs and runner wiring: %s", (file) => {
     expect(shouldRunDiscoverySuggestionParity(JSON.stringify([file]))).toBe(true);
     expect(classifyChanges({ changedFiles: [file] }).dbTestsRequired).toBe(true);
@@ -81,6 +104,8 @@ describe("Discovery suggestion parity scope", () => {
     search + "read-model/suggestions.ts.bak",
     "bounded-contexts/discovery/context.json",
     "deployables/corten-pilot/marketplace/src/search.rs",
+    "deployables/corten-pilot/discovery-api/README.md",
+    "deployables/corten-pilot/discovery-api-copy/src/lib.rs",
     "docs/readme.md",
     "infrastructure/event-core-postgres/native/README.md",
     "infrastructure/event-core-postgres/native-copy/src/lib.rs",
@@ -91,5 +116,44 @@ describe("Discovery suggestion parity scope", () => {
 
   it.each(["", undefined, "not JSON", "[]", "[null]"])("runs when the change set is unavailable: %s", (files) => {
     expect(shouldRunDiscoverySuggestionParity(files)).toBe(true);
+  });
+});
+
+describe("Discovery suggestion packaged parity scope", () => {
+  it.each([
+    "Dockerfile.corten-discovery-api",
+    "Dockerfile.corten-discovery-api.dockerignore",
+    ".github/workflows/platform-pr.yml",
+    "scripts/lib/discovery-suggestion-parity-scope.mjs",
+    search + "domain/query-vocabulary-default.json",
+    search + "read-model/suggestion-backend/src/postgres.rs",
+    search + "read-model/suggestion-backend/src/unicode17.rs",
+    search + "read-model/suggestion-backend/Cargo.toml",
+    "infrastructure/event-core-postgres/native/src/lib.rs",
+    "infrastructure/event-core-postgres/native/Cargo.toml",
+    "deployables/corten-pilot/discovery-api/src/main.rs",
+    "deployables/corten-pilot/platform/src/api.rs",
+    "deployables/corten-pilot/admin/Cargo.toml",
+    "deployables/corten-pilot/Cargo.lock",
+  ])("builds and exercises the package on %s", (file) => {
+    const files = [file];
+    expect(shouldRunDiscoverySuggestionImage(JSON.stringify(files))).toBe(true);
+    expect(touchesDiscoverySuggestionParity(files)).toBe(true);
+    expect(classifyChanges({ changedFiles: files }).dbTestsRequired).toBe(true);
+  });
+
+  it.each([
+    "Dockerfile",
+    "Dockerfile.corten-marketplace",
+    search + "api/route.ts",
+    search + "read-model/queries.db.test.ts",
+    search + "read-model/suggestion-backend/examples/native_suggestion_parity.rs",
+    "deployables/corten-pilot/admin/src/main.rs",
+  ])("does not add the image build for %s", (file) => {
+    expect(shouldRunDiscoverySuggestionImage(JSON.stringify([file]))).toBe(false);
+  });
+
+  it.each(["", undefined, "not JSON", "[]", "[null]"])("builds when the change set is unavailable: %s", (files) => {
+    expect(shouldRunDiscoverySuggestionImage(files)).toBe(true);
   });
 });

@@ -442,6 +442,7 @@ jobs:
           if [[ "$selected" == "true" ]]; then
             discovery=bounded-contexts/discovery
             target="$RUNNER_TEMP/discovery-suggestion-parity"
+            node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
             (
               cd infrastructure/event-core-postgres/native
               cargo test --locked --target-dir "$target"
@@ -449,9 +450,36 @@ jobs:
             (
               cd "$discovery/features/search/read-model/suggestion-backend"
               cargo test --locked --target-dir "$target"
-              cargo test --locked --target-dir "$target" --features native-postgres --example native_suggestion_parity
+              cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
               cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
             )
+            (
+              cd deployables/corten-pilot
+              cargo test --locked --target-dir "$target" -p corten-discovery-api --lib --bins --tests --example corten_suggestion_parity
+              cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
+            )
+            unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
+            image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
+            if [[ "$image_selected" == "true" ]]; then
+              docker=(docker --host unix:///var/run/docker.sock)
+              tag=chase-sets-discovery-suggestion:pr-validation
+              "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
+              image_id="$("${docker[@]}" image inspect --format '{{.Id}}' "$tag")"
+              if ! [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+                echo "Discovery suggestion build did not produce an exact local image ID." >&2
+                exit 1
+              fi
+              runtime_config="$("${docker[@]}" image inspect --format '{{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
+              if [[ "$runtime_config" != '65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]; then
+                echo "Discovery suggestion image must default to the non-root service user and binary." >&2
+                exit 1
+              fi
+              export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
+              echo "Testing local Discovery suggestion image $image_id."
+            elif [[ "$image_selected" != "false" ]]; then
+              echo "Discovery image proof selection did not return true or false." >&2
+              exit 1
+            fi
             DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
               pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
                 features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'

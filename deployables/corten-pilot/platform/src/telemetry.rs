@@ -18,13 +18,13 @@
 use std::{collections::HashMap, io::IsTerminal, sync::OnceLock};
 
 use corten::{
-    http::{Request, Response},
+    http::{HeaderMap, Request, Response},
     middleware::{MatchedPath, Middleware, Next},
 };
 pub use opentelemetry::{KeyValue, metrics::Counter};
 use opentelemetry::{
     global,
-    propagation::Injector,
+    propagation::{Extractor, Injector, TextMapPropagator as _},
     trace::{TraceContextExt as _, TracerProvider as _},
 };
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
@@ -226,14 +226,66 @@ impl<S> tower::Layer<S> for Spans {
     type Service = Spanned<S>;
 
     fn layer(&self, inner: S) -> Spanned<S> {
-        Spanned(inner)
+        Spanned { inner, accept_remote_parent: false }
+    }
+}
+
+/// For an API behind a traced caller. Leave the existing web-app layer's
+/// incoming propagation policy unchanged.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpansWithRemoteParent;
+
+impl<S> tower::Layer<S> for SpansWithRemoteParent {
+    type Service = Spanned<S>;
+
+    fn layer(&self, inner: S) -> Spanned<S> {
+        Spanned { inner, accept_remote_parent: true }
+    }
+}
+
+struct IncomingHeaders<'a>(&'a HeaderMap);
+
+// Match the incumbent W3C parser's wire shape before handing context to the
+// SDK. The SDK accepts undersized hex fields and a trailing separator on v00.
+fn valid_trace_parent_wire(value: &str) -> bool {
+    let value = value.strip_prefix([' ', '\t']).unwrap_or(value);
+    let mut parts = value.splitn(5, '-');
+    let (Some(version), Some(trace), Some(parent), Some(flags)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let extension = parts.next();
+    let flags = if extension.is_none() { flags.strip_suffix([' ', '\t']).unwrap_or(flags) } else { flags };
+    let hex = |field: &str, width| {
+        field.len() == width && field.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    hex(version, 2)
+        && version != "ff"
+        && hex(trace, 32)
+        && hex(parent, 16)
+        && hex(flags, 2)
+        && (version != "00" || extension.is_none())
+}
+
+impl Extractor for IncomingHeaders<'_> {
+    fn get(&self, key: &str) -> Option<&str> {
+        let values = self.0.get_all(key);
+        let mut values = values.iter();
+        let first = values.next()?.to_str().ok()?;
+        (values.next().is_none() && (key != "traceparent" || valid_trace_parent_wire(first))).then_some(first)
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        self.0.keys().map(|key| key.as_str()).collect()
     }
 }
 
 /// The service [`Spans`] makes: the request's span, named by its method until [`Traced`] names it
 /// by its route, with the answer's status, and an error for a 5xx.
 #[derive(Clone, Debug)]
-pub struct Spanned<S>(S);
+pub struct Spanned<S> {
+    inner: S,
+    accept_remote_parent: bool,
+}
 
 impl<S> tower::Service<Request> for Spanned<S>
 where
@@ -245,7 +297,7 @@ where
     type Future = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response, S::Error>> + Send>>;
 
     fn poll_ready(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), S::Error>> {
-        self.0.poll_ready(cx)
+        self.inner.poll_ready(cx)
     }
 
     fn call(&mut self, req: Request) -> Self::Future {
@@ -259,7 +311,14 @@ where
             http.route = Empty,
             http.response.status_code = Empty,
         );
-        let answer = self.0.call(req).instrument(span.clone());
+        if self.accept_remote_parent {
+            let parent = TraceContextPropagator::new()
+                .extract_with_context(&opentelemetry::Context::new(), &IncomingHeaders(req.headers()));
+            if parent.span().span_context().is_valid() {
+                let _ = span.set_parent(parent);
+            }
+        }
+        let answer = self.inner.call(req).instrument(span.clone());
         Box::pin(async move {
             let res = answer.await?;
             let status = res.status();
@@ -330,6 +389,8 @@ pub fn counter(cell: &'static OnceLock<Counter<u64>>, name: &'static str) -> &'s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use corten::http::Body;
+    use tower::{Layer as _, ServiceExt as _};
 
     fn config(vars: &[(&str, &str)]) -> Option<Config> {
         let vars: HashMap<String, String> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
@@ -370,6 +431,46 @@ mod tests {
             ("OTEL_TRACES_SAMPLER_ARG", "0.25"),
         ]);
         assert_eq!(ratio.unwrap().sampler, Sampling::Ratio(0.25));
+    }
+
+    #[tokio::test]
+    async fn only_the_opt_in_server_span_joins_an_unambiguous_w3c_parent() {
+        const TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+        const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        let provider = SdkTracerProvider::builder().build();
+        let tracer = provider.tracer("parent-propagation-test");
+        let subscriber = tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(tracer));
+        let _subscriber = tracing::subscriber::set_default(subscriber);
+
+        for (opt_in, headers, joins) in [
+            (true, &[PARENT][..], true),
+            (true, &["01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"][..], true),
+            (false, &[PARENT][..], false),
+            (true, &[PARENT, PARENT][..], false),
+            (true, &["malformed"][..], false),
+            (true, &["0-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"][..], false),
+            (true, &["00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1"][..], false),
+            (true, &["00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-"][..], false),
+            (true, &["00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01"][..], false),
+            (true, &[][..], false),
+        ] {
+            let inner = tower::service_fn(|_: Request| async {
+                let context = tracing::Span::current().context();
+                let span = context.span();
+                assert!(span.span_context().is_valid());
+                let trace_id = span.span_context().trace_id().to_string();
+                Ok::<_, std::convert::Infallible>(
+                    Response::builder().header("x-test-trace-id", trace_id).body(Body::empty()).unwrap(),
+                )
+            });
+            let layer = if opt_in { SpansWithRemoteParent.layer(inner) } else { Spans.layer(inner) };
+            let mut request = Request::builder().uri("/api/marketplace/items/suggest");
+            for header in headers {
+                request = request.header("traceparent", *header);
+            }
+            let response = layer.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.headers()["x-test-trace-id"] == TRACE_ID, joins);
+        }
     }
 
     /// The exporters, started inside the runtime as `main` starts them, send each signal to its

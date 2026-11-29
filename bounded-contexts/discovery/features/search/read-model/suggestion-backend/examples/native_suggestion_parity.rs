@@ -1,5 +1,5 @@
 //! Disposable DB-profile fixture. Never accept a real host or a provisioner login.
-use chase_sets_discovery_suggestions::{Suggestions, Vocabulary, native_suggestions};
+use chase_sets_discovery_suggestions::{NativeSuggestionReader, Suggestions};
 use chase_sets_managed_postgres::{ManagedClient, connect};
 use serde::Deserialize;
 use std::{
@@ -15,7 +15,7 @@ struct Fixture {
     reader_role: String,
     database: String,
     uris: Vec<String>,
-    vocabulary: Vocabulary,
+    policy_at_ms: i64,
 }
 
 fn generated(name: &str, prefix: &str, hex_len: usize) -> bool {
@@ -38,7 +38,7 @@ fn disposable(input: &Fixture) -> bool {
 }
 
 async fn compare(
-    client: &ManagedClient,
+    client: ManagedClient,
     fixture: &Fixture,
 ) -> Result<Vec<Suggestions>, &'static str> {
     let pg = client.client();
@@ -51,21 +51,88 @@ async fn compare(
     {
         return Err("not the disposable reader session");
     }
-    // Check ACLs in autocommit: a failed statement must not mask the next refusal.
-    for sql in [
-        "SELECT lowest_price_amount FROM public.discovery_search_items LIMIT 0",
-        "UPDATE public.discovery_search_items SET title = title WHERE false",
-    ] {
+    // PostgreSQL rejects this UNION view's UPDATE before checking grants.
+    // Check effective UPDATE separately, including column-level privileges.
+    let can_update: bool = pg
+        .query_one(
+            "SELECT has_any_column_privilege('public.discovery_suggestion_items', 'UPDATE')",
+            &[],
+        )
+        .await
+        .map_err(|_| "cannot inspect reader update privilege")?
+        .try_get(0)
+        .map_err(|_| "cannot inspect reader update privilege")?;
+    if can_update {
+        return Err("reader has update privilege");
+    }
+    // Check refusals in autocommit: one failure must not mask the next.
+    let retired: bool = pg
+        .query_one(
+            "SELECT to_regclass('public.discovery_search_items_rebuild') IS NOT NULL",
+            &[],
+        )
+        .await
+        .map_err(|_| "cannot identify retired generation")?
+        .try_get(0)
+        .map_err(|_| "cannot identify retired generation")?;
+    let denied = [
+        (
+            "SELECT title FROM public.discovery_search_items LIMIT 0",
+            "42501",
+        ),
+        (
+            "UPDATE public.discovery_suggestion_items SET title = title WHERE false",
+            "55000",
+        ),
+        (
+            "SELECT lowest_price_amount FROM public.discovery_suggestion_items LIMIT 0",
+            "42703",
+        ),
+        (
+            "SELECT value FROM public.platform_policy_documents LIMIT 0",
+            "42501",
+        ),
+        (
+            "SELECT value FROM public.platform_policy_document_history LIMIT 0",
+            "42501",
+        ),
+        (
+            "UPDATE public.discovery_suggestion_vocabulary_candidates SET value = value WHERE false",
+            "42501",
+        ),
+    ];
+    for (sql, code) in denied.into_iter().chain(retired.then_some((
+        "SELECT title FROM public.discovery_search_items_rebuild LIMIT 0",
+        "42501",
+    ))) {
         let refused = pg.execute(sql, &[]).await.err();
-        if refused.as_ref().and_then(|e| e.code()).map(|c| c.code()) != Some("42501") {
+        if refused.as_ref().and_then(|e| e.code()).map(|c| c.code()) != Some(code) {
             return Err("reader privilege refusal missing");
         }
     }
+    let non_public_details: bool = pg
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM public.discovery_suggestion_items
+              WHERE status IS DISTINCT FROM 'active'
+                AND (catalog_item_id IS NOT NULL OR title IS NOT NULL OR subtitle IS NOT NULL
+                  OR slug IS NOT NULL OR category_names IS NOT NULL OR search_text IS NOT NULL
+                  OR search_text_simple IS NOT NULL OR status IS NOT NULL))",
+            &[],
+        )
+        .await
+        .map_err(|_| "cannot inspect reader row visibility")?
+        .try_get(0)
+        .map_err(|_| "cannot inspect reader row visibility")?;
+    if non_public_details {
+        return Err("reader saw non-active item details");
+    }
+    let reader = NativeSuggestionReader::new(client);
     let mut responses = Vec::new();
     for uri in &fixture.uris {
         let uri = uri.parse().map_err(|_| "invalid fixture URI")?;
         responses.push(
-            native_suggestions(client, &uri, &fixture.vocabulary)
+            reader
+                .read(&uri, fixture.policy_at_ms, |_| {})
                 .await
                 .map_err(|_| "suggestions read failed")?,
         );
@@ -81,8 +148,7 @@ async fn run(fixture: Fixture) -> Result<Vec<Suggestions>, &'static str> {
         .await
         .map_err(|_| "verified login refused")?;
     let driver = tokio::spawn(driver);
-    let responses = compare(&client, &fixture).await;
-    drop(client);
+    let responses = compare(client, &fixture).await;
     driver
         .await
         .map_err(|_| "connection task failed")?
@@ -124,7 +190,7 @@ mod tests {
             reader_role: role.clone(),
             database: db.into(),
             uris: vec!["/suggest?q=cards".into()],
-            vocabulary: Vocabulary::default(),
+            policy_at_ms: 0,
         };
         assert!(disposable(&fixture(url.clone())));
         for refused in [
