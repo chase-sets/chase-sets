@@ -34,8 +34,8 @@ import {
   createAuthenticityFeePolicyResolver,
   createCheckoutProcessingFeePolicyResolver,
   createCommercialTermsResolver,
+  createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
-  type CommercialTermsAccountSource,
   type CommercialTermsResolver,
 } from "@chase-sets/commercial-terms/server";
 import {
@@ -67,6 +67,7 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   identityTermsOfServicePolicy,
+  type IdentityServices,
 } from "@chase-sets/identity/server";
 import type { WalletFundingEligibilityResolver } from "@chase-sets/payments/server";
 import { cardAuthenticationPolicy, walletFundingLimitsPolicy } from "@chase-sets/payments/server";
@@ -395,7 +396,7 @@ export function createPlatformApiHost(
     ? createCommercialTermsResolver({
         db: commercialTermsPool,
         accountSource: createIdentityCommercialTermsAccountSource(
-          () => runtime?.services.identity as ReturnType<typeof identityModule.createServices> | undefined,
+          () => (runtime?.services.identity as IdentityServices | undefined)?.accounts,
         ),
       })
     : undefined;
@@ -886,27 +887,6 @@ function requirePricingCommercialTermsResolver(resolver: CommercialTermsResolver
     throw new Error("Pricing cannot be mounted without the Commercial Terms resolver host port.");
   }
   return resolver;
-}
-
-function createIdentityCommercialTermsAccountSource(
-  getIdentityServices: () => ReturnType<typeof identityModule.createServices> | undefined,
-): CommercialTermsAccountSource {
-  return {
-    getAccount: async (accountId) => {
-      const account = await getIdentityServices()?.accounts.getAccountState(accountId);
-      if (!account?.id || !account.accountType) {
-        return null;
-      }
-
-      return {
-        account_id: String(account.id),
-        account_type: account.accountType,
-        status: account.status,
-        founders_window_started_at: account.foundersWindow?.startedAt ?? null,
-        founders_window_ends_at: account.foundersWindow?.endsAt ?? null,
-      };
-    },
-  };
 }
 
 export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatformApiOptions = {}) {

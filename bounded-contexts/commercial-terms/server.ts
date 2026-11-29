@@ -20,6 +20,7 @@ export type {
   ResolvedListingTermsSession,
 } from "./features/resolutions/read-model/resolve";
 export type { CommercialTermsAccountSource } from "./features/resolutions/read-model/resolve";
+export { createIdentityCommercialTermsAccountSource } from "./features/resolutions/integrations/account-source/identity-account-source";
 
 export function createCommercialTermsServer(deps: Readonly<{ db: PgQueryable }>) {
   return createCommercialTermsResolver(deps);
