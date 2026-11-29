@@ -270,6 +270,14 @@
     "consumer": "Inventory recovery composition",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/support/runtime-support/services.ts": {
+    "families": ["import-create"],
+    "authority": "Collections owner-authorized Saved List snapshot and Inventory trusted actor context",
+    "attempt": "caller requestId through recovered Inventory import-create service",
+    "read": "private first acceptance receipt and durable validation job",
+    "consumer": "Collections to Inventory host port",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/support/runtime-support/seed.ts": {
     "families": [
       "hold-create",
@@ -365,14 +373,6 @@
     "read": "browser storage.getItem",
     "consumer": "not Inventory",
     "status": "unrelated"
-  },
-  "deployables/platform-api/src/app.ts": {
-    "families": ["import-create"],
-    "authority": "Collections owner-authorized Saved List snapshot and Inventory trusted actor context",
-    "attempt": "caller requestId through recovered Inventory import-create service",
-    "read": "private first acceptance receipt and durable validation job",
-    "consumer": "Collections to Inventory host port",
-    "status": "cutover"
   },
   "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts": {
     "families": ["item-read"],

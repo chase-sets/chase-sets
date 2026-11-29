@@ -90,15 +90,12 @@ export function createInventorySavedListImportBatchCreator(
     const services = getInventoryServices();
     const importBatches =
       services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
-    const createBatch =
-      importBatches && typeof importBatches === "object" && "createSavedListImportBatch" in importBatches
-        ? importBatches.createSavedListImportBatch
-        : undefined;
-    if (!isSavedListImportBatchCreator(createBatch)) {
-      throw new Error("Inventory Saved List import service is unavailable.");
+    if (importBatches && typeof importBatches === "object" && "createSavedListImportBatch" in importBatches) {
+      const createBatch = importBatches.createSavedListImportBatch;
+      if (isSavedListImportBatchCreator(createBatch)) return createBatch(params, context);
     }
 
-    return createBatch(params, context);
+    throw new Error("Inventory Saved List import service is unavailable.");
   };
 }
 
