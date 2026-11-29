@@ -57,6 +57,8 @@ async function proveNativeSuggestionStallRecovery(
 
   const reader = await observe("", 0);
   expect(reader.state).toBe("idle");
+  const blankUrl = new URL(url);
+  blankUrl.search = "";
   const phases = [
     {
       name: "cold vocabulary / framework deadline",
@@ -89,11 +91,25 @@ async function proveNativeSuggestionStallRecovery(
       const pending = fetch(url, { redirect: "error", signal: AbortSignal.any([deadline, cleanup.signal]) })
         .then(async (response) => {
           const elapsed = Math.round(performance.now() - started);
-          await response.body?.cancel();
+          let problemStatus: number | null = null;
+          if (phase.frameworkDeadline && response.status === 503) {
+            const problem: unknown = await response.json();
+            if (
+              typeof problem === "object" &&
+              problem !== null &&
+              "status" in problem &&
+              typeof problem.status === "number"
+            ) {
+              problemStatus = problem.status;
+            }
+          } else {
+            await response.body?.cancel();
+          }
           return {
             kind: "http" as const,
             status: response.status,
             contentType: response.headers.get("content-type"),
+            problemStatus,
             elapsed,
           };
         })
@@ -111,12 +127,23 @@ async function proveNativeSuggestionStallRecovery(
             state: "active",
             blocked: true,
           });
+        // A stalled database read must not hold up the no-database response.
+        const blank = await fetch(blankUrl, { redirect: "error", signal: AbortSignal.timeout(3_000) });
+        expect(blank.status).toBe(200);
+        expect(await blank.json()).toEqual({ items: [], count: 0 });
+        expect(await observe(phase.statement, blocker)).toEqual({
+          pid: reader.pid,
+          state: "active",
+          blocked: true,
+        });
+
         const outcome = await pending;
         if (phase.frameworkDeadline) {
           expect(outcome).toMatchObject({
             kind: "http",
             status: 503,
             contentType: expect.stringMatching(/^application\/problem\+json(?:;|$)/),
+            problemStatus: 503,
           });
         } else {
           expect(outcome.kind).toBe("caller timeout");
