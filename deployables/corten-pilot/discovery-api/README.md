@@ -26,6 +26,8 @@ logged without policy contents and measured by the existing
 from the deployed service before moving traffic. The two public methods at the
 suggestions route keep the existing HTTP request counter and duration
 histogram, labeled only by method, route and status class.
+When tracing is enabled, the service joins a valid incoming W3C trace, as
+the incumbent API does. Trace context affects observability only.
 
 `Dockerfile.corten-discovery-api` packages the standalone release binary as
 a non-root image, without Node or a shell in the runtime. The build checks
