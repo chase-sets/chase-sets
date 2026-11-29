@@ -84,7 +84,7 @@ it.each(["public", "proof"] as const)(
     const anonymous = await app.request(root + "/suggest?q=ember&q=ignored&limit=2");
     expect(anonymous.status).toBe(200);
     expect(await anonymous.json()).toEqual({ items, count: 1 });
-    expect(suggestItems.mock.calls).toEqual([["ember", 2]]);
+    expect(suggestItems.mock.calls).toEqual([["ember", 2, { signal: expect.any(AbortSignal) }]]);
     suggestItems.mockClear();
 
     resolveActor.mockClear();
@@ -96,7 +96,7 @@ it.each(["public", "proof"] as const)(
     expect(resolveActor.mock.calls.map(([request]) => request.headers.get("Authorization"))).toContain(authorization);
     expect(isActiveGrant).toHaveBeenCalledWith(grantActor.accountId, grantActor.agentGrant?.grantId);
     expect(isActiveGrant.mock.invocationCallOrder[0]).toBeLessThan(suggestItems.mock.invocationCallOrder[0]!);
-    expect(suggestItems.mock.calls).toEqual([["ember", 2]]);
+    expect(suggestItems.mock.calls).toEqual([["ember", 2, { signal: expect.any(AbortSignal) }]]);
 
     const bulk = await app.request(root + "/bulk-cart-preview");
     expect(bulk.status).toBe(200);
@@ -114,8 +114,8 @@ it.each(["public", "proof"] as const)(
     expect(head.headers.get("content-type")).toContain("application/json");
     expect(await head.text()).toBe("");
     expect(suggestItems.mock.calls).toEqual([
-      ["ember", 2],
-      ["ember", 2],
+      ["ember", 2, { signal: expect.any(AbortSignal) }],
+      ["ember", 2, { signal: expect.any(AbortSignal) }],
     ]);
 
     const write = await app.request(root + "/suggest?q=ember", { method: "POST" });

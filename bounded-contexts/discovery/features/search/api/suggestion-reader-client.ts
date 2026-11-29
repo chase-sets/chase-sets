@@ -2,8 +2,13 @@ import type { DiscoverySearchSuggestion } from "../../../support/client-support/
 import { clampDiscoverySearchSuggestionLimit } from "../domain/normalization";
 
 const SUGGESTION_PATH = "/api/marketplace/items/suggest";
+const MARKETPLACE_CALLER_TIMEOUT_MS = 10_000;
 
-export function createDiscoverySuggestionReader(origin: string, send: (request: Request) => Promise<Response>) {
+export function createDiscoverySuggestionReader(
+  origin: string,
+  send: (request: Request) => Promise<Response>,
+  timeoutMs: number,
+) {
   const destination = URL.parse(origin);
   if (
     !destination ||
@@ -12,16 +17,26 @@ export function createDiscoverySuggestionReader(origin: string, send: (request: 
   ) {
     throw new Error("Invalid Discovery suggestion reader origin");
   }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs >= MARKETPLACE_CALLER_TIMEOUT_MS) {
+    throw new Error("Invalid Discovery suggestion reader timeout");
+  }
 
-  return async function readSuggestions(query: string, limit?: number): Promise<DiscoverySearchSuggestion[]> {
+  return async function readSuggestions(
+    query: string,
+    limit?: number,
+    options?: Readonly<{ signal: AbortSignal }>,
+  ): Promise<DiscoverySearchSuggestion[]> {
     const url = new URL(SUGGESTION_PATH, destination);
     const boundedLimit = clampDiscoverySearchSuggestionLimit(limit);
     url.searchParams.set("q", query);
     url.searchParams.set("limit", String(boundedLimit));
 
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const signal = options ? AbortSignal.any([options.signal, deadline]) : deadline;
     try {
+      signal.throwIfAborted();
       const response = await send(
-        new Request(url, { credentials: "omit", redirect: "error", headers: { accept: "application/json" } }),
+        new Request(url, { credentials: "omit", redirect: "error", headers: { accept: "application/json" }, signal }),
       );
       const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
       if (response.status !== 200 || mediaType !== "application/json") {
@@ -29,6 +44,7 @@ export function createDiscoverySuggestionReader(origin: string, send: (request: 
       }
 
       const document: unknown = await response.json();
+      signal.throwIfAborted();
       if (
         !isRecord(document) ||
         !Array.isArray(document.items) ||

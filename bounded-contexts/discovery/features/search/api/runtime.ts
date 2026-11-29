@@ -57,7 +57,11 @@ export type DiscoverySearchInvocationResult = DiscoverySearchResult &
   }>;
 
 export type DiscoveryItemSearchServices = Readonly<{
-  suggestItems: (query: string, limit?: number) => Promise<DiscoverySearchSuggestion[]>;
+  suggestItems: (
+    query: string,
+    limit?: number,
+    options?: Readonly<{ signal: AbortSignal }>,
+  ) => Promise<DiscoverySearchSuggestion[]>;
   searchItems: (
     params?: DiscoverySearchParams,
     options?: Readonly<{ signal?: AbortSignal; correlationId?: string }>,
