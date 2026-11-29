@@ -1,10 +1,24 @@
+import { once } from "node:events";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySuggestionReader, type DiscoveryServices } from "@chase-sets/discovery/server";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
+import { createPlatformDiscoverySuggestionReader } from "../src/discovery-suggestion-reader";
 import { createRouteInventoryRuntime, createServiceProxy } from "./route-inventory-test-support";
+
+beforeAll(() => {
+  vi.stubEnv("OBSERVABILITY_ENABLED", "true");
+  vi.stubEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1");
+  vi.stubEnv("OTEL_EXPORTER_OTLP_HEADERS", "");
+  vi.stubEnv("OTEL_PROPAGATORS", "tracecontext,baggage");
+  vi.stubEnv("OTEL_TRACES_SAMPLER", "parentbased_traceidratio");
+  vi.stubEnv("OTEL_TRACES_SAMPLER_ARG", "1");
+});
+
+afterAll(() => vi.unstubAllEnvs());
 
 it.each([
   { runtimeProfile: "public", backend: "incumbent" },
@@ -201,3 +215,52 @@ it.each([
     expect(projection).not.toHaveBeenCalled();
   },
 );
+
+it("attributes the selected reader's wire request without forwarding caller baggage or credentials", async () => {
+  const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+  const incomingSpanId = "00f067aa0ba902b7";
+  const traceparent = `00-${traceId}-${incomingSpanId}-01`;
+  const captured: IncomingHttpHeaders[] = [];
+  const server = createServer((request, response) => {
+    captured.push(request.headers);
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ items: [], count: 0 }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected an IPv4 loopback test server");
+    const projection = vi.fn(async () => {
+      throw new Error("The selected reader must not query the incumbent projection or policy");
+    });
+    const suggestionReader = createPlatformDiscoverySuggestionReader(`http://127.0.0.1:${address.port}`, 5_000);
+    const discovery = discoveryModule.createServices({ query: projection } as never, { suggestionReader });
+    const app = Reflect.apply(buildPlatformApiApp, undefined, [
+      createRouteInventoryRuntime({ discovery }),
+      { runtimeProfile: "public", resolveActor: async () => null, readConsistency: { timeoutMs: 0 } },
+    ]);
+    const result = await app.request("/api/marketplace/items/suggest?q=ember", {
+      headers: {
+        traceparent,
+        baggage: "synthetic-private=caller-value",
+        authorization: "Bearer synthetic-actor",
+        cookie: "synthetic=session",
+      },
+    });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ items: [], count: 0 });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.traceparent).toMatch(new RegExp(`^00-${traceId}-[0-9a-f]{16}-01$`));
+    expect(captured[0]?.traceparent).not.toBe(traceparent);
+    expect(captured[0]?.baggage).toBeUndefined();
+    expect(captured[0]?.authorization).toBeUndefined();
+    expect(captured[0]?.cookie).toBeUndefined();
+    expect(projection).not.toHaveBeenCalled();
+  } finally {
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
+});

@@ -794,6 +794,10 @@ export function attachActiveTraceContext(eventContext: EventStoreContext): Event
   };
 }
 
+export function fetchWithoutTraceBaggage(request: Request): Promise<Response> {
+  return context.with(propagation.deleteBaggage(context.active()), () => fetch(request));
+}
+
 export function createHonoObservabilityMiddleware(logger = getObservabilityRuntime().logger) {
   return async function observabilityMiddleware(
     c: {
