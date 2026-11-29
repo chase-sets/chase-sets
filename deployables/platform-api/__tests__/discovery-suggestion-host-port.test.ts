@@ -72,9 +72,16 @@ it("selects suggestions through the declared host port and returns to the incumb
   expect(send).toHaveBeenCalledTimes(2);
   expect(projection).not.toHaveBeenCalled();
 
+  send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const unavailable = await selected.request(path);
+  expect(unavailable.status).toBe(500);
+  expect(await unavailable.json()).toEqual({ error: { code: "internal_error", message: "Internal server error." } });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(projection).not.toHaveBeenCalled();
+
   const rollback = await build().request(path);
   expect(rollback.status).toBe(200);
   expect(await rollback.json()).toEqual({ items: [incumbent], count: 1 });
   expect(projection.mock.calls.some(([sql]) => sql.includes("FROM discovery_search_items"))).toBe(true);
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
 });

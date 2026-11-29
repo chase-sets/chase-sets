@@ -111,6 +111,7 @@ import {
   type PlatformApiListingPhotoStorageConfig,
 } from "./config";
 import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiStartup } from "./database-pools";
+import { createPlatformDiscoverySuggestionReader } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
 import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
 import {
@@ -392,6 +393,9 @@ await runPlatformApiStartup(runtimePools, async () => {
       evidenceWindowProviderWrite,
       securityLifetimes: config.authSecurityLifetimes,
       searchEmbeddingConfig: config.discoverySearchEmbeddings,
+      ...(config.discoverySuggestionReaderOrigin
+        ? { suggestionReader: createPlatformDiscoverySuggestionReader(config.discoverySuggestionReaderOrigin, 5_000) }
+        : {}),
       searchTelemetry: {
         recordSearchQuery: recordDiscoverySearchQuerySignal,
         recordQueryEmbeddingLoad: recordDiscoveryQueryEmbeddingLoad,
