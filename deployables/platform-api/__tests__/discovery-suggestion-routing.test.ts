@@ -1,12 +1,19 @@
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import { module as discoveryModule } from "@chase-sets/discovery";
+import { createDiscoverySuggestionReader, type DiscoveryServices } from "@chase-sets/discovery/server";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import { expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 import { createRouteInventoryRuntime, createServiceProxy } from "./route-inventory-test-support";
 
-it.each(["public", "proof"] as const)(
-  "keeps the suggestion, bulk preview, and item routes distinct in %s",
-  async (runtimeProfile) => {
+it.each([
+  { runtimeProfile: "public", backend: "incumbent" },
+  { runtimeProfile: "proof", backend: "incumbent" },
+  { runtimeProfile: "public", backend: "reader" },
+  { runtimeProfile: "proof", backend: "reader" },
+] as const)(
+  "keeps the suggestion, bulk preview, and item routes distinct in $runtimeProfile with $backend",
+  async ({ runtimeProfile, backend }) => {
     const items = [{ catalogItemId: "item-1", slug: "ember", title: "Ember", subtitle: null, category: null }];
     const preview = {
       totalMatches: 0,
@@ -17,7 +24,16 @@ it.each(["public", "proof"] as const)(
       lines: [],
       skippedItems: [],
     };
-    const suggestItems = vi.fn(async (_query: string, _limit?: number) => items);
+    const projection = vi.fn(async () => {
+      throw new Error("The selected reader must not query the incumbent projection or policy");
+    });
+    const send = vi.fn(async (_request: Request) => Response.json({ items, count: 1 }));
+    const suggestionReader = createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000);
+    const suggestItems = vi.fn<DiscoveryServices["items"]["search"]["suggestItems"]>(
+      backend === "reader"
+        ? discoveryModule.createServices({ query: projection } as never, { suggestionReader }).items.search.suggestItems
+        : async () => items,
+    );
     const previewBulkAdd = vi.fn(async () => preview);
     const getItemDetail = vi.fn(async (_id: string) => null);
     const grantActor: ResolvedActor = {
@@ -81,10 +97,14 @@ it.each(["public", "proof"] as const)(
     expect(suggestItems).not.toHaveBeenCalled();
     expect(isActiveGrant).not.toHaveBeenCalled();
 
-    const anonymous = await app.request(root + "/suggest?q=ember&q=ignored&limit=2");
+    const anonymous = await app.request(root + "/suggest?q=ember&q=ignored&limit=1000000000000000000000");
     expect(anonymous.status).toBe(200);
     expect(await anonymous.json()).toEqual({ items, count: 1 });
-    expect(suggestItems.mock.calls).toEqual([["ember", 2, { signal: expect.any(AbortSignal) }]]);
+    expect(suggestItems.mock.calls).toEqual([["ember", 1e21, { signal: expect.any(AbortSignal) }]]);
+    if (backend === "reader") {
+      expect(new URL(send.mock.calls[0]![0].url).search).toBe("?q=ember&limit=8");
+      send.mockClear();
+    }
     suggestItems.mockClear();
 
     resolveActor.mockClear();
@@ -97,6 +117,9 @@ it.each(["public", "proof"] as const)(
     expect(isActiveGrant).toHaveBeenCalledWith(grantActor.accountId, grantActor.agentGrant?.grantId);
     expect(isActiveGrant.mock.invocationCallOrder[0]).toBeLessThan(suggestItems.mock.invocationCallOrder[0]!);
     expect(suggestItems.mock.calls).toEqual([["ember", 2, { signal: expect.any(AbortSignal) }]]);
+    if (backend === "reader") {
+      expect(isActiveGrant.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]!);
+    }
 
     const bulk = await app.request(root + "/bulk-cart-preview");
     expect(bulk.status).toBe(200);
@@ -142,9 +165,12 @@ it.each(["public", "proof"] as const)(
     expect(staleHead.status).toBe(503);
     expect(await staleHead.text()).toBe("");
     expect(suggestItems).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(backend === "reader" ? 2 : 0);
 
     catalogPosition = "42";
-    const current = await app.request(root + "/suggest?q=ember", { headers });
+    const current = await app.request(root + "/suggest?q=ember", {
+      headers: { ...headers, Authorization: authorization, Cookie: "synthetic=session" },
+    });
     expect(current.status).toBe(200);
     expect(await current.json()).toEqual({ items, count: 1 });
     expect(suggestItems).toHaveBeenCalledTimes(3);
@@ -155,9 +181,23 @@ it.each(["public", "proof"] as const)(
     expect(await currentHead.text()).toBe("");
     expect(suggestItems).toHaveBeenCalledTimes(4);
 
-    suggestItems.mockRejectedValueOnce(new Error("internal detail"));
+    if (backend === "reader") {
+      expect(
+        send.mock.calls.map(([request]) => [request.method, new URL(request.url).search, [...request.headers]]),
+      ).toEqual([
+        ["GET", "?q=ember&limit=2", [["accept", "application/json"]]],
+        ["GET", "?q=ember&limit=2", [["accept", "application/json"]]],
+        ["GET", "?q=ember&limit=8", [["accept", "application/json"]]],
+        ["GET", "?q=ember&limit=8", [["accept", "application/json"]]],
+      ]);
+      send.mockResolvedValueOnce(new Response("internal detail", { status: 503 }));
+    } else {
+      suggestItems.mockRejectedValueOnce(new Error("internal detail"));
+    }
     const failure = await app.request(root + "/suggest?q=ember");
     expect(failure.status).toBe(500);
     expect(await failure.json()).toEqual({ error: { code: "internal_error", message: "Internal server error." } });
+    expect(send).toHaveBeenCalledTimes(backend === "reader" ? 5 : 0);
+    expect(projection).not.toHaveBeenCalled();
   },
 );
