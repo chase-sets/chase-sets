@@ -5,7 +5,7 @@ import {
   createPricingRequestApiClient,
   PricingApiError,
   type ProductMarketStatsSnapshotResponse,
-} from "../../../support/request-support/api-client";
+} from "./api-client";
 
 const product = { catalogItemId: "cat_1", productId: "prod_1" };
 const range = { ...product, from: "2026-06-01", to: "2026-07-01", currencyCode: "USD" };
