@@ -1,6 +1,6 @@
 use super::{
-    SERVED_SET_CODES, SUGGESTIONS, SuggestionRead, SuggestionRow, Suggestions, Vocabulary,
-    get_suggestions,
+    NATIVE_SERVED_SET_CODES, NATIVE_SUGGESTIONS, SuggestionRead, SuggestionRow, Suggestions,
+    Vocabulary, get_suggestions,
 };
 use chase_sets_managed_postgres::ManagedClient;
 
@@ -21,7 +21,7 @@ impl SuggestionRead for Reader<'_> {
     ) -> Result<Vec<String>, Self::Error> {
         self.0
             .client()
-            .query(SERVED_SET_CODES, &[&candidates])
+            .query(NATIVE_SERVED_SET_CODES, &[&candidates])
             .await
             .map_err(|_| NativeReadError::Query)?
             .iter()
@@ -35,7 +35,7 @@ impl SuggestionRead for Reader<'_> {
     ) -> Result<Vec<SuggestionRow>, Self::Error> {
         self.0
             .client()
-            .query(SUGGESTIONS, &[&status, &english, &simple, &limit])
+            .query(NATIVE_SUGGESTIONS, &[&status, &english, &simple, &limit])
             .await
             .map_err(|_| NativeReadError::Query)?
             .iter()

@@ -10,19 +10,40 @@ pub use query::Vocabulary;
 use query::{QueryPlan, SuggestionQuery};
 use serde::{Deserialize, Serialize};
 
-pub const SERVED_SET_CODES: &str = "
+// Keep the compatibility fixture's SQL bytes, parameter order and ranking
+// unchanged. Only the native login uses the narrower projection.
+macro_rules! served_set_codes_sql {
+    ($relation:literal) => {
+        concat!(
+            "
     SELECT candidate.set_code FROM unnest($1::text[]) AS candidate(set_code)
-    WHERE EXISTS (SELECT 1 FROM discovery_search_items AS item WHERE item.set_code = candidate.set_code)";
+    WHERE EXISTS (SELECT 1 FROM ",
+            $relation,
+            " AS item WHERE item.set_code = candidate.set_code)"
+        )
+    };
+}
 
-pub const SUGGESTIONS: &str = "
+macro_rules! suggestions_sql {
+    ($relation:literal) => {
+        concat!("
     SELECT catalog_item_id, title, subtitle, slug,
            CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
-    FROM discovery_search_items
+    FROM ", $relation, "
     WHERE status = $1
       AND (search_text @@ to_tsquery('english', $2) OR search_text_simple @@ to_tsquery('simple', $3))
     ORDER BY (ts_rank(search_text, to_tsquery('english', $2)) + ts_rank(search_text_simple, to_tsquery('simple', $3))) DESC,
              title ASC, catalog_item_id ASC
-    LIMIT $4";
+    LIMIT $4")
+    };
+}
+
+pub const SERVED_SET_CODES: &str = served_set_codes_sql!("discovery_search_items");
+pub const SUGGESTIONS: &str = suggestions_sql!("discovery_search_items");
+#[cfg(feature = "native-postgres")]
+const NATIVE_SERVED_SET_CODES: &str = served_set_codes_sql!("public.discovery_suggestion_items");
+#[cfg(feature = "native-postgres")]
+const NATIVE_SUGGESTIONS: &str = suggestions_sql!("public.discovery_suggestion_items");
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

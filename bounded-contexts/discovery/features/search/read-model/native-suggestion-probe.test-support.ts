@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 
 type Probe = (input: unknown) => Promise<unknown>;
 
-/** Each request opens a fresh connection in one Rust process; no real credentials are inherited. */
+/** Drive fresh or retained loopback logins in one Rust process with no inherited credentials. */
 export async function withNativeProbe(
   executable: string,
   directory: string,

@@ -107,10 +107,10 @@ const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
   owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
   consumerManifest: "057a67c74be141f17294d7feb295db9ff37ce9709fd0badcc3b5875f23e6ed6a",
-  consumerSql: "2a1a67a8192dcf56772172e71d8439a86e1a035210ba39e06141f4fadc93cafd",
+  consumerSql: "9a518388b89a573bf5a3c463a6afcd1e507a1748d3feb7999e2f6b4cfc08df7a",
   consumers: {
-    "src/postgres.rs": "f6d298c39c2592431da88386ad87373c50ddcd4e7c011a0239859dd6945d7c62",
-    "examples/native_suggestion_parity.rs": "6c07d1152ee7bb4f9af88e6bb8ccbcf820e2df490fec578534053705d928fef6",
+    "src/postgres.rs": "02313411ded0d99faa911f42a529fe850d94e4fd0aab3bf82f6713a05f6f728a",
+    "examples/native_suggestion_parity.rs": "d989d49f7eeb84fc6fee27c43411f2d5cc5bc89d73cebd643fa42a1c9975278f",
   },
 };
 const rustDriver =
