@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
     error::Error,
-    io::{self, BufRead, Write},
+    io::{self, Write},
 };
 
-type Failure = Box<dyn Error>;
+type Failure = Box<dyn Error + Send + Sync>;
 
 #[derive(Deserialize)]
 struct Request {
@@ -22,12 +22,12 @@ struct SetCodeRow {
     set_code: String,
 }
 
-struct StdioFixture<'a> {
-    input: io::StdinLock<'a>,
-    output: io::StdoutLock<'a>,
+struct StdioFixture {
+    input: io::Stdin,
+    output: io::Stdout,
 }
 
-impl StdioFixture<'_> {
+impl StdioFixture {
     fn send(&mut self, value: impl Serialize) -> Result<(), Failure> {
         serde_json::to_writer(&mut self.output, &value)?;
         writeln!(self.output)?;
@@ -52,15 +52,15 @@ impl StdioFixture<'_> {
     }
 }
 
-impl SuggestionRead for StdioFixture<'_> {
+impl SuggestionRead for StdioFixture {
     type Error = Failure;
 
-    fn served_set_codes(&mut self, candidates: &[String]) -> Result<Vec<String>, Failure> {
+    async fn served_set_codes(&mut self, candidates: &[String]) -> Result<Vec<String>, Failure> {
         let rows = self.query::<SetCodeRow>("set_codes", SERVED_SET_CODES, (candidates,))?;
         Ok(rows.into_iter().map(|row| row.set_code).collect())
     }
 
-    fn suggestions(
+    async fn suggestions(
         &mut self,
         bindings: (&str, &str, &str, i64),
     ) -> Result<Vec<SuggestionRow>, Failure> {
@@ -68,12 +68,13 @@ impl SuggestionRead for StdioFixture<'_> {
     }
 }
 
-fn main() -> Result<(), Failure> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Failure> {
     let mut fixture = StdioFixture {
-        input: io::stdin().lock(),
-        output: io::stdout().lock(),
+        input: io::stdin(),
+        output: io::stdout(),
     };
     let request: Request = fixture.receive()?;
-    let answer = get_suggestions(&mut fixture, &request.uri.parse()?, &request.vocabulary)?;
+    let answer = get_suggestions(&mut fixture, &request.uri.parse()?, &request.vocabulary).await?;
     fixture.send(json!({"kind": "result", "value": answer}))
 }

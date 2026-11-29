@@ -117,13 +117,22 @@ fn transport(ca: &Path) -> Result<MakeRustlsConnect, ConnectionError> {
     Ok(MakeRustlsConnect::new(tls))
 }
 
+/// Constructed only after the verified handshake and database login succeed.
+pub struct ManagedClient(Client);
+
+impl ManagedClient {
+    pub fn client(&self) -> &Client {
+        &self.0
+    }
+}
+
 /// The caller owns the connection driver's lifetime and must poll it.
 /// Errors never carry the connection string, provider text, or certificate material.
 pub async fn connect(
     input: &str,
 ) -> Result<
     (
-        Client,
+        ManagedClient,
         impl Future<Output = Result<(), ConnectionError>> + Send + 'static + use<>,
     ),
     ConnectionError,
@@ -142,7 +151,7 @@ pub async fn connect(
         .connect(transport(&ca)?)
         .await
         .map_err(|_| ConnectionError::ConnectionFailed)?;
-    Ok((client, async move {
+    Ok((ManagedClient(client), async move {
         driver.await.map_err(|_| ConnectionError::ConnectionFailed)
     }))
 }

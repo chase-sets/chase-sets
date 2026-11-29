@@ -1,4 +1,8 @@
+#[cfg(feature = "native-postgres")]
+mod postgres;
 mod query;
+#[cfg(feature = "native-postgres")]
+pub use postgres::{NativeReadError, native_suggestions};
 
 use std::collections::HashSet;
 
@@ -56,17 +60,20 @@ pub struct SuggestionRow {
 pub trait SuggestionRead {
     type Error;
 
-    fn served_set_codes(&mut self, candidates: &[String]) -> Result<Vec<String>, Self::Error>;
+    fn served_set_codes(
+        &mut self,
+        candidates: &[String],
+    ) -> impl Future<Output = Result<Vec<String>, Self::Error>> + Send;
 
     fn suggestions(
         &mut self,
         bindings: (&str, &str, &str, i64),
-    ) -> Result<Vec<SuggestionRow>, Self::Error>;
+    ) -> impl Future<Output = Result<Vec<SuggestionRow>, Self::Error>> + Send;
 }
 
 /// The existing GET route accepts the first `q` and `limit` query values.
 /// The host still owns routing, policy resolution, and error translation.
-pub fn get_suggestions<R: SuggestionRead>(
+pub async fn get_suggestions<R: SuggestionRead>(
     read: &mut R,
     uri: &http::Uri,
     vocabulary: &Vocabulary,
@@ -86,9 +93,10 @@ pub fn get_suggestions<R: SuggestionRead>(
         limit.as_deref(),
         vocabulary,
     )
+    .await
 }
 
-fn suggest<R: SuggestionRead>(
+async fn suggest<R: SuggestionRead>(
     read: &mut R,
     query: &str,
     limit: Option<&str>,
@@ -98,7 +106,7 @@ fn suggest<R: SuggestionRead>(
     let candidates = query.set_code_candidates();
     let mut served_codes = HashSet::new();
     if !candidates.is_empty() {
-        served_codes.extend(read.served_set_codes(&candidates)?);
+        served_codes.extend(read.served_set_codes(&candidates).await?);
     }
     let Some(QueryPlan {
         english,
@@ -113,7 +121,8 @@ fn suggest<R: SuggestionRead>(
     };
 
     let items: Vec<_> = read
-        .suggestions(("active", &english, &simple, limit))?
+        .suggestions(("active", &english, &simple, limit))
+        .await?
         .into_iter()
         .map(|row| Suggestion {
             catalog_item_id: row.catalog_item_id,
@@ -138,11 +147,11 @@ mod tests {
     impl SuggestionRead for Unavailable {
         type Error = &'static str;
 
-        fn served_set_codes(&mut self, _: &[String]) -> Result<Vec<String>, Self::Error> {
+        async fn served_set_codes(&mut self, _: &[String]) -> Result<Vec<String>, Self::Error> {
             Err("projection unavailable")
         }
 
-        fn suggestions(
+        async fn suggestions(
             &mut self,
             _: (&str, &str, &str, i64),
         ) -> Result<Vec<SuggestionRow>, Self::Error> {
@@ -150,19 +159,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn blank_needs_no_projection_but_a_read_failure_is_not_empty_success() {
+    #[tokio::test]
+    async fn blank_needs_no_projection_but_a_read_failure_is_not_empty_success() {
         let vocabulary = Vocabulary::new();
         let blank = "/suggest?q=".parse().unwrap();
         let nonblank = "/suggest?q=ember".parse().unwrap();
         assert_eq!(
             get_suggestions(&mut Unavailable, &blank, &vocabulary)
+                .await
                 .unwrap()
                 .count,
             0
         );
         assert_eq!(
-            get_suggestions(&mut Unavailable, &nonblank, &vocabulary),
+            get_suggestions(&mut Unavailable, &nonblank, &vocabulary).await,
             Err("projection unavailable")
         );
     }
