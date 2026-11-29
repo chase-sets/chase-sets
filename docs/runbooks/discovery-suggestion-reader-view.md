@@ -169,30 +169,38 @@ After the separately approved apply, read back the pod using the verified
 staging context explicitly. Set `published_image` to the immutable staging
 image reference used in the render and `platform_manifest_digest` to the
 published manifest digest for the pod's architecture, not the image config
-digest or an enclosing index. Use the one returned pod for the candidate port
-forward. If the pod is replaced, repeat this readback and the comparison.
+digest or an enclosing index. Set `managed_postgres_ca_sha256` to the approved
+CA digest passed to the values renderer. Use the one returned pod for the
+candidate port forward. If the pod is replaced, repeat this readback and the
+comparison.
 
 ```sh
 set -o pipefail
 kubectl --context "$verified_staging_context" --namespace chase-sets-platform get pods \
   --selector 'app.kubernetes.io/instance=discovery-suggestion-proof,app.kubernetes.io/component=discovery-suggestion-corten' \
-  -o json | jq -er --arg image "$published_image" --arg digest "$platform_manifest_digest" '
-  if ($digest | test("^sha256:[0-9a-f]{64}$") | not) then error("Expected a manifest digest") else
+  -o json | jq -er --arg image "$published_image" --arg digest "$platform_manifest_digest" \
+  --arg ca "$managed_postgres_ca_sha256" '
+  if ($digest | test("^sha256:[0-9a-f]{64}$") | not) then error("Expected a manifest digest")
+  elif ($ca | test("^[0-9a-f]{64}$") | not) then error("Expected a CA checksum")
+  else
     [ .items[]
       | select(.metadata.deletionTimestamp == null and .status.phase == "Running")
       | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
+      | select(.metadata.annotations["chase-sets.com/managed-postgres-ca-sha256"] == $ca)
       | select(any(.spec.containers[]?; .name == "discovery-suggestion-corten" and .image == $image))
       | .metadata as $pod
       | .status.containerStatuses[]?
       | select(.name == "discovery-suggestion-corten" and .ready == true
           and ((.imageID // "") | endswith($digest)))
       | {podName: $pod.name, podUID: $pod.uid, imageID}
-    ] | if length == 1 then .[0] else error("Expected one ready pod for the approved image") end
+    ] | if length == 1 then .[0] else error("Expected one ready pod for the approved image and CA checksum") end
   end'
 ```
 
-This readback prints only the selected pod identity and image ID. It does
-not verify the login, the collector, or the suggestion contract.
+This readback prints only the selected pod identity and image ID. The
+annotation proves the checksum declared by the pod template, not the mounted
+CA bytes or a TLS login against them. It does not verify the collector or the
+suggestion contract.
 
 With the existing staging `pods/portforward` permission, forward directly
 to the approved incumbent API pod and the candidate pod from the readback.
