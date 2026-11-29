@@ -183,6 +183,10 @@ describe("isolated Discovery suggestions staging release", () => {
     expect(service.metadata.name).toContain("discovery-suggestion-proof");
     expect(service.spec.type).toBe("ClusterIP");
     const { spec, metadata } = deployment.spec.template;
+    expect(metadata.labels).toMatchObject({
+      "app.kubernetes.io/instance": "discovery-suggestion-proof",
+      "app.kubernetes.io/component": name,
+    });
     expect(spec.automountServiceAccountToken).toBe(false);
     expect(spec.serviceAccountName).toBe("default");
     expect(spec.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
@@ -197,6 +201,8 @@ describe("isolated Discovery suggestions staging release", () => {
       }),
     ]);
     const [container] = spec.containers;
+    expect(spec.containers).toHaveLength(1);
+    expect(container.name).toBe(name);
     expect(container.image).toBe(input.image);
     expect(container).not.toHaveProperty("command");
     expect(container).not.toHaveProperty("args");

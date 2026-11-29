@@ -199,45 +199,34 @@ image reference used in the render and `platform_manifest_digest` to the
 published manifest digest for the pod's architecture, not the image config
 digest or an enclosing index. Set `managed_postgres_ca_sha256` to the approved
 CA digest passed to the values renderer. Use the one returned pod for the
-candidate port forward. If the pod is replaced, repeat this readback and the
-comparison.
+candidate port forward. A pod replacement or container restart invalidates
+the comparison; repeat on the current container.
 
 ```sh
 set -o pipefail
-kubectl --context "$verified_staging_context" --namespace chase-sets-platform get pods \
-  --selector 'app.kubernetes.io/instance=discovery-suggestion-proof,app.kubernetes.io/component=discovery-suggestion-corten' \
-  -o json | jq -er --arg image "$published_image" --arg digest "$platform_manifest_digest" \
-  --arg ca "$managed_postgres_ca_sha256" '
-  if ($digest | test("^sha256:[0-9a-f]{64}$") | not) then error("Expected a manifest digest")
-  elif ($ca | test("^[0-9a-f]{64}$") | not) then error("Expected a CA checksum")
-  else
-    [ .items[]
-      | select(.metadata.deletionTimestamp == null and .status.phase == "Running")
-      | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
-      | select(.metadata.annotations["chase-sets.com/managed-postgres-ca-sha256"] == $ca)
-      | select(any(.spec.containers[]?; .name == "discovery-suggestion-corten" and .image == $image))
-      | .metadata as $pod
-      | .status.containerStatuses[]?
-      | select(.name == "discovery-suggestion-corten" and .ready == true
-          and ((.imageID // "") | endswith($digest)))
-      | {podName: $pod.name, podUID: $pod.uid, imageID}
-    ] | if length == 1 then .[0] else error("Expected one ready pod for the approved image and CA checksum") end
-  end'
+read_candidate_pod() {
+  kubectl --context "$verified_staging_context" --namespace chase-sets-platform get pods \
+    --selector 'app.kubernetes.io/instance=discovery-suggestion-proof,app.kubernetes.io/component=discovery-suggestion-corten' \
+    -o json | node scripts/discovery-suggestion-rehearsal-pod.mjs \
+      --image "$published_image" --platform-manifest-digest "$platform_manifest_digest" \
+      --ca-sha256 "$managed_postgres_ca_sha256"
+}
+candidate_before="$(read_candidate_pod)" || exit 1
+candidate_pod="$(printf '%s\n' "$candidate_before" | jq -er .podName)" || exit 1
 ```
 
-This readback prints only the selected pod identity and image ID. The
-annotation proves the checksum declared by the pod template, not the mounted
-CA bytes or a TLS login against them. It does not verify the collector or the
-suggestion contract.
+This readback refuses more than one selected pod, including an old pod still
+terminating, and prints only pod and container identity, the image ID, and the
+restart count. The annotation proves the checksum declared by the pod template,
+not the mounted CA bytes or a TLS login against them. It does not verify the
+collector or the suggestion contract.
 
 With the existing staging `pods/portforward` permission, forward directly
 to the approved incumbent API pod and the candidate pod from the readback.
 Bind explicitly to `127.0.0.1`, using local port 18080 for the incumbent and
 18081 for the candidate (pod port 8080). Do not forward the candidate Service
 instead: that would not bind the comparison to the verified pod. A successful
-forward proves neither Postgres reachability nor collector delivery. Repeat
-the exact image and pod UID readback after the comparison; if the candidate UID
-changed, do not use the receipt and repeat against the replacement pod.
+forward proves neither Postgres reachability nor collector delivery.
 
 Use stable staging search words with at least two default suggestions,
 including the expected slug.
@@ -250,7 +239,18 @@ separate plan check:
 node scripts/discovery-suggestion-cutover-smoke.mjs \
   --incumbent http://127.0.0.1:18080 --candidate http://127.0.0.1:18081 \
   --query '<known catalog words>' --expected-slug '<expected slug>' \
-  --set-code-query '<set code and collector number>' --set-code-expected-slug '<expected set-code slug>'
+  --set-code-query '<set code and collector number>' --set-code-expected-slug '<expected set-code slug>' || exit 1
+```
+
+Read back the same candidate after the comparison. Accept the smoke result only
+if the full receipt is unchanged, including the container ID and restart count:
+
+```sh
+candidate_after="$(read_candidate_pod)" || exit 1
+test "$candidate_before" = "$candidate_after" || {
+  printf '%s\n' 'Discovery rehearsal container changed; discard the comparison.' >&2
+  exit 1
+}
 ```
 
 The command uses only GET and HEAD. It refuses non-loopback origins or
