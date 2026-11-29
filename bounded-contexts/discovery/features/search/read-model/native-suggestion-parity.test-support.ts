@@ -22,7 +22,8 @@ export async function proveNativeSuggestions(options: {
   samples: readonly Sample[];
   vocabulary: Readonly<Record<string, string>>;
 }) {
-  const { setup, database, backend } = options;
+  const setup: PgTransactionalPool = options.setup;
+  const { database, backend } = options;
   if (
     !["localhost", "127.0.0.1"].includes(backend.host) ||
     !/^cursor_pagination_discovery_[0-9a-f]{8}$/.test(database)

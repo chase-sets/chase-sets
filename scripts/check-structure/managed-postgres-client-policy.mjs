@@ -15,6 +15,7 @@
 // fails on any INDETERMINATE or unsafe member. No directory walk, basename or
 // path vocabulary decides a class.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,7 @@ export const MANAGED_AUTHORITY = "managed-authority";
 const JS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const GRAMMAR_BY_EXTENSION = new Map([
   ...JS_EXTENSIONS.map((extension) => [extension, "javascript"]),
+  [".rs", "rust"],
   [".sh", "shell"],
   [".bash", "shell"],
   [".ps1", "shell"],
@@ -97,6 +99,59 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
   `(?<![\\w./-])(?:${CLI_NAMES}|tokio_postgres|psycopg2?|asyncpg|libpq)(?![\\w./-])|postgres(?:ql)?://|\\bsslmode\\b|\\brejectUnauthorized\\b`,
   "u",
 );
+// No general Rust program analysis is claimed here. Admit only the reviewed
+// connector (including its TLS/config implementation) and the two reviewed
+// uses of its ManagedClient. A new binding, program or client needs review.
+// Pins cover complete sources, not tokens that could survive in dead code.
+const nativeProof = {
+  ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
+  owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
+  consumerManifest: "057a67c74be141f17294d7feb295db9ff37ce9709fd0badcc3b5875f23e6ed6a",
+  consumers: {
+    "src/postgres.rs": "f6d298c39c2592431da88386ad87373c50ddcd4e7c011a0239859dd6945d7c62",
+    "examples/native_suggestion_parity.rs": "6c07d1152ee7bb4f9af88e6bb8ccbcf820e2df490fec578534053705d928fef6",
+  },
+};
+const rustDriver =
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b/u;
+const cargoDriver = /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|postgres|sqlx|diesel)(?![\w-])/u;
+
+function rustDigest(file) {
+  return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
+}
+
+function markRustBindings(files) {
+  const owners = [];
+  const consumers = [];
+  for (const file of files.values()) {
+    if (file.grammar !== "rust-client-manifest") continue;
+    const dir = path.posix.dirname(file.path);
+    const digest = rustDigest(file);
+    if (digest === nativeProof.ownerManifest) {
+      const source = files.get(path.posix.join(dir, "src/lib.rs"));
+      if (rustDigest(source) === nativeProof.owner) owners.push({ file, source, dir });
+    } else if (digest === nativeProof.consumerManifest) {
+      consumers.push({ file, dir });
+    }
+  }
+  if (owners.length !== 1) return;
+  const owner = owners[0];
+  owner.source.rustClass = "rust-validated-seam-owner";
+  owner.file.rustClass = "rust-bound-manifest";
+  for (const { file, dir } of consumers) {
+    // Only parse this declaration in an exact, recognized Cargo manifest.
+    // A crate named like the trust owner is not proof of a binding to it.
+    const dependency = /^chase-sets-managed-postgres = \{ path = "([^"]+)"/mu.exec(file.text)?.[1];
+    if (!dependency || path.posix.normalize(path.posix.join(dir, dependency)) !== owner.dir) continue;
+    let complete = true;
+    for (const [target, expected] of Object.entries(nativeProof.consumers)) {
+      const source = files.get(path.posix.join(dir, target));
+      if (rustDigest(source) === expected) source.rustClass = "rust-validated-seam-consumer";
+      else complete = false;
+    }
+    if (complete) file.rustClass = "rust-bound-manifest";
+  }
+}
 // A path string is followed only where it is executed or loaded: inside the
 // arguments of a process, loader or URL call, or as a dispatch-table value in a
 // module that starts Node child processes.
@@ -115,6 +170,7 @@ export function scanManagedPostgresClientPolicy({ repoRoot = process.cwd(), head
   for (const entry of entries) files.set(entry.path, readEntry(repoRoot, entry));
   const context = { ...buildResolutionContext(files, tracked), repoRoot, ignored: new Map() };
   for (const file of files.values()) analyze(file, context);
+  markRustBindings(files);
   markOwners(files);
   markAuthority(files);
   const reach = {
@@ -213,6 +269,7 @@ function readEntry(repoRoot, entry) {
 
 function grammarOf(filePath, text) {
   const base = path.posix.basename(filePath);
+  if (base === "Cargo.toml" && cargoDriver.test(text)) return "rust-client-manifest";
   if (/\.d\.[cm]?ts$/u.test(base)) return "declaration";
   const extension = path.posix.extname(base).toLowerCase() || (base.startsWith(".") ? base : "");
   if (GRAMMAR_BY_EXTENSION.has(extension)) return GRAMMAR_BY_EXTENSION.get(extension);
@@ -1106,6 +1163,13 @@ function classify(file, reach) {
   const base = { path: file.path, grammar: file.grammar };
   if (!file.readable) return { ...base, class: "INDETERMINATE", reasons: ["unreadable-tracked-file"] };
   if (file.grammar === "data") return { ...base, class: "data-only" };
+  if (file.grammar === "rust" || file.grammar === "rust-client-manifest") {
+    if (file.rustClass) return { ...base, class: file.rustClass };
+    if (file.grammar === "rust-client-manifest" || rustDriver.test(file.text) || GENERIC_CLIENT_SHAPE.test(file.text)) {
+      return { ...base, class: "INDETERMINATE", reasons: ["unrecognized-rust-client"], reachability: [] };
+    }
+    return { ...base, class: "no-client" };
+  }
   const nodes = [file, ...file.subNodes.values()];
   if (file.grammar === "unsupported") {
     return file.genericShape
