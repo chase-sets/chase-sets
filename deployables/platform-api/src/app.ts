@@ -107,13 +107,13 @@ import {
   marketplaceSellerBehavioralMetricsPolicy,
 } from "@chase-sets/marketplace/server";
 import {
+  createOfferEconomicsCrossContext,
   createRateLimitPolicyResolver,
   createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
   deriveWakeAttentionItems,
   normalizeProjectionOperationsSnapshot,
   normalizeWakeStatusSnapshot,
-  type OfferEconomicsCrossContextPort,
   platformOperationsRealtimeManifest,
   platformOperationsRealtimeTopicPolicyManifest,
   rateLimitPolicy,
@@ -403,28 +403,22 @@ export function createPlatformApiHost(
   if (checkoutPool && !commercialTermsResolver) {
     throw new Error("Checkout requires a Commercial Terms resolver backed by the Commercial Terms database.");
   }
-  const standardScheduleResolver = commercialTermsPool
-    ? createStandardScheduleResolver(commercialTermsPool)
-    : undefined;
-  // Offer-economics monitor: locked-fee cohort (marketplace) + cohort
-  // GMV/platform GMV (pricing) + published standard schedule (commercial
-  // terms) + protection reserve facts (settlement). Requires all four pools; degrades to the runtime's own
-  // all-zero fallback (see offer-economics-runtime.ts) if any is absent
-  // rather than partially wiring an inconsistent port.
-  const offerEconomicsCrossContext: OfferEconomicsCrossContextPort | undefined =
-    marketplacePool && pricingPool && settlementPool && standardScheduleResolver
+  const offerEconomicsCrossContext = createOfferEconomicsCrossContext({
+    marketplace: marketplacePool
+      ? { getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params) }
+      : undefined,
+    pricing: pricingPool
       ? {
-          getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params),
           getSellerCohortGmvSummary: (params) => getSellerCohortGmvSummary(pricingPool, params),
           getSellerCohortWeeklyGmv: (params) => getSellerCohortWeeklyGmv(pricingPool, params),
-          getPlatformGmvSummary: async (params) => {
-            const summary = await getPlatformKpiSummary(pricingPool, params);
-            return { gmvAmount: summary.gmvAmount };
-          },
-          resolveStandardScheduleTerms: (params) => standardScheduleResolver.resolveStandardScheduleTerms(params),
-          getProtectionReserveSummary: (params) => getProtectionReserveSummary(settlementPool, params),
+          getPlatformKpiSummary: (params) => getPlatformKpiSummary(pricingPool, params),
         }
-      : undefined;
+      : undefined,
+    commercialTerms: commercialTermsPool ? createStandardScheduleResolver(commercialTermsPool) : undefined,
+    settlement: settlementPool
+      ? { getProtectionReserveSummary: (params) => getProtectionReserveSummary(settlementPool, params) }
+      : undefined,
+  });
   // Reads the Membership aggregate through the Identity services this host composes; Auth carries it on its
   // identity port and native MCP consumes it from there.
   const operatorAuthority = createIdentityOperatorAuthority({

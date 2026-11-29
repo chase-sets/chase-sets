@@ -90,6 +90,7 @@ export type {
   OpsMarketAnalyticsCrossContextPort,
   OpsTopCatalogItem,
 } from "./features/insights-dashboards/api/ops-contracts";
+export { createOfferEconomicsCrossContext } from "./features/offer-economics/api/cross-context";
 export type {
   OfferEconomicsCrossContextPort,
   OfferEconomicsLockedFeeCohortSummary,
