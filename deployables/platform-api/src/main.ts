@@ -158,7 +158,6 @@ await runPlatformApiStartup(runtimePools, async () => {
     evidenceWindowRegistration && config.stripeEffectiveMode === "test"
       ? createEvidenceWindowCorrelation(evidenceWindowRegistration)
       : createNullEvidenceWindowCorrelation();
-
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(pools.control);
   const paymentProcessorGateway =
     config.paymentProcessor.kind === "stripe"
