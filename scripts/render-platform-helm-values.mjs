@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseArgs as parseOptions } from "node:util";
 import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 
 export const chartValuesRelativePath = "infrastructure/helm/platform/values.yaml";
@@ -959,7 +960,32 @@ function parseArgs(args) {
 }
 
 function main() {
-  const result = syncPlatformHelmValues(parseArgs(process.argv.slice(2)));
+  const args = process.argv.slice(2);
+  if (args[0] === "--discovery-suggestion-staging") {
+    let options;
+    try {
+      ({ values: options } = parseOptions({
+        args: args.slice(1),
+        options: {
+          image: { type: "string", multiple: true },
+          "managed-postgres-ca-sha256": { type: "string", multiple: true },
+        },
+      }));
+      if (options.image?.length !== 1 || options["managed-postgres-ca-sha256"]?.length !== 1) throw new Error();
+    } catch {
+      throw new Error(
+        `Usage: ${generatedBy} --discovery-suggestion-staging --image <registry digest> --managed-postgres-ca-sha256 <hex digest>`,
+      );
+    }
+    const values = buildDiscoverySuggestionStagingReleaseValues({
+      environment: "staging",
+      image: options.image[0],
+      managedPostgresCaSha256: options["managed-postgres-ca-sha256"][0],
+    });
+    process.stdout.write(`${renderYaml(values)}\n`);
+    return;
+  }
+  const result = syncPlatformHelmValues(parseArgs(args));
   console.log(result.checked ? "Platform Helm values are current." : "Platform Helm values generated.");
 }
 

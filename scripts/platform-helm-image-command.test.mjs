@@ -9,7 +9,7 @@ const image = "registry.example.invalid/reader@sha256:" + "a".repeat(64);
 const prefix = `components.${name}`;
 const nativeHelm = spawnSync("helm", ["version", "--short"], { encoding: "utf8" }).status === 0;
 
-function render(extra = [], release = "image-command") {
+function render(extra = [], release = "image-command", input) {
   const args = ["template", release, chart, ...extra];
   const result = spawnSync(
     nativeHelm ? "helm" : "docker",
@@ -18,6 +18,7 @@ function render(extra = [], release = "image-command") {
       : [
           "run",
           "--rm",
+          ...(input ? ["-i"] : []),
           "-v",
           `${process.cwd()}:/repo:ro`,
           "-w",
@@ -25,7 +26,7 @@ function render(extra = [], release = "image-command") {
           "ghcr.io/chase-sets/ci-mirror-helm:3.15.4@sha256:105741fa6621ed9a3ea944066de78bb27d4b9bb93a56ce8e7cb4d621e1e4bbf2",
           ...args,
         ],
-    { encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
+    { encoding: "utf8", input, maxBuffer: 2 * 1024 * 1024 },
   );
   if (result.error) throw result.error;
   return result;
@@ -136,22 +137,44 @@ describe("isolated Discovery suggestions staging release", () => {
     expect(() => buildDiscoverySuggestionStagingReleaseValues({ ...input, ...override })).toThrow(reason);
   });
 
-  function releaseArgs() {
-    return Object.entries(buildDiscoverySuggestionStagingReleaseValues(input)).flatMap(([key, value]) => [
-      "--set-json",
-      `${key}=${JSON.stringify(value)}`,
-    ]);
+  const cliArgs = ["--image", input.image, "--managed-postgres-ca-sha256", digest];
+  function renderValues(args = cliArgs) {
+    return spawnSync(
+      process.execPath,
+      ["scripts/render-platform-helm-values.mjs", "--discovery-suggestion-staging", ...args],
+      { encoding: "utf8" },
+    );
   }
 
+  it.each([
+    ["missing digest", cliArgs.slice(0, 2)],
+    ["duplicate image", [...cliArgs, "--image", input.image]],
+    ["unknown option", [...cliArgs, "--production"]],
+    ["extra argument", [...cliArgs, "unexpected-input-marker"]],
+  ])("rejects %s before emitting values", (_scenario, args) => {
+    const result = renderValues(args);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Usage:");
+    expect(result.stderr).not.toContain("unexpected-input-marker");
+  });
+
   it("refuses to install the proof in the main platform release", () => {
-    const result = render(releaseArgs(), "chase-sets-platform");
+    const values = renderValues();
+    expect(values.status, values.stderr).toBe(0);
+    const result = render(["--values", "-"], "chase-sets-platform", values.stdout);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("these values require the separate Helm release discovery-suggestion-proof");
   });
 
   it("renders only the internal service and restricted deployment in its own release", () => {
     const name = "discovery-suggestion-corten";
-    const enabled = documents(render(releaseArgs(), "discovery-suggestion-proof"));
+    const values = renderValues();
+    expect(values.status, values.stderr).toBe(0);
+    expect(parseAllDocuments(values.stdout).map((document) => document.toJS())).toEqual([
+      buildDiscoverySuggestionStagingReleaseValues(input),
+    ]);
+    const enabled = documents(render(["--values", "-"], "discovery-suggestion-proof", values.stdout));
     const deployment = component(enabled, "Deployment", name);
     const service = component(enabled, "Service", name);
     expect(enabled).toHaveLength(2);

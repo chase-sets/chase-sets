@@ -38,6 +38,7 @@ deployed view's search plan and latency before enabling traffic; filtering
 through a security-barrier view can change index use. No production login,
 grant, ingress change or rollback is authorized by this runbook. The hosted
 fixture uses a generated login and disposable database.
+
 ## Staging service comparison
 
 Only after the host has verified the writer and view lifecycle, use the
@@ -47,8 +48,18 @@ with its own image so Kubernetes can start it without a shell. Do not use the
 platform API's database URL.
 
 The staging values renderer is not connected to a deployment workflow. Render
-them with the base chart in the staging `chase-sets-platform` namespace under
-the separate Helm release `discovery-suggestion-proof`. Do not layer them into
+and inspect the manifests offline before asking the host to apply them:
+
+```sh
+set -o pipefail
+node scripts/render-platform-helm-values.mjs --discovery-suggestion-staging \
+  --image '<Discovery image digest reference>' --managed-postgres-ca-sha256 '<staging CA digest>' | \
+  helm template discovery-suggestion-proof infrastructure/helm/platform \
+    --namespace chase-sets-platform --values -
+```
+
+This prints manifests and neither connects to a cluster nor writes values files.
+Do not layer these values into
 the normal staging release or add the proof to its atomic wait. The chart
 refuses these values under a different release name, and the separate render
 must contain exactly the Deployment and ClusterIP Service, with no bootstrap
