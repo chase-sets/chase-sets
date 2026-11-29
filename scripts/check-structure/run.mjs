@@ -255,6 +255,13 @@ const approvedCrossContextTypeContracts = new Map([
     },
   ],
   [
+    "@chase-sets/channels/server",
+    {
+      importer: /^bounded-contexts\/pricing\/features\/economics\/api\/channel-connection-identity-reader\.ts$/,
+      symbols: new Set(["ChannelConnectionServices"]),
+    },
+  ],
+  [
     "@chase-sets/commercial-terms/server",
     {
       importer:

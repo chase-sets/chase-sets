@@ -66,6 +66,7 @@ export type {
   RollupGranularity,
 } from "./support/request-support/api-client";
 export { pricingRealtimeManifest } from "./support/realtime-support/topics";
+export { createChannelConnectionIdentityReader } from "./features/economics/api/channel-connection-identity-reader";
 export { economicsPolicy, type EconomicsPolicyValue } from "./features/economics/domain/policy";
 export { toEconomicsForPricingGoal } from "./features/economics/domain/resolution";
 export { economicsFactNames } from "./features/economics/domain/contracts";
