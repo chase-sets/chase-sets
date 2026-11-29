@@ -56,11 +56,16 @@ database URL. Neither view nor any ACL is installed by starting the service.
 
 Give the service a ClusterIP and no ingress. Set `useImageDefaultCommand: true`
 with its own image so Kubernetes can start it without a shell. Hosted PR proof
-uses a local image ID and does not publish an image. Before applying the
-staging release, record the reviewed source revision, the approved publish
-run and its registry digest. Use that digest in the render and verify it
-against the running pod's image ID; a PR-local image ID or mutable tag is not
-a release receipt.
+uses a local image ID and does not publish an image. A separate host-approved
+publisher must build `Dockerfile.corten-discovery-api` from the reviewed
+revision and pass the same registry write admission used by the Corten pilot
+images before pushing to `chase-sets-corten-discovery-api`. Image publication
+needs no database credentials and must not apply the staging release. Before
+applying, record the reviewed source revision, the approved publish run and
+the registry digest it resolved. Render using that digest and verify the
+running pod's image ID matches the artifact the registry served for its
+platform; for an image index, record the platform manifest digest as well.
+A PR-local image ID or mutable tag is not a release receipt.
 
 The staging values renderer is not connected to a deployment workflow. Render
 and inspect the manifests offline before asking the host to apply them:

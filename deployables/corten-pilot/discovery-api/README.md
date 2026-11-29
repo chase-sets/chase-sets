@@ -11,9 +11,10 @@ does not use the platform API's database URL or fall back to a different role.
 Startup verifies TLS and login before listening, with a five-second deadline.
 `/health/live` checks the HTTP process. `/health/ready` must be able to read
 the projected columns from both restricted views without fetching rows.
-It returns unavailable if either read fails or times out. A lost connection
-ends the process; a future deployment must restart it rather than leave it
-serving on an unusable connection.
+It returns HTTP 503 if either read fails or the combined check exceeds
+Corten's 800 ms readiness deadline. That deadline does not apply to the
+suggestion handler. A lost connection ends the process; a future deployment
+must restart it rather than leave it serving on an unusable connection.
 
 The disposable parity fixture tests each missing grant through the router and
 compares successful reads to Hono. It also starts the server on a loopback
