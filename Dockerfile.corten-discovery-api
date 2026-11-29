@@ -19,6 +19,7 @@ COPY bounded-contexts/discovery/features/search/domain/query-vocabulary-default.
 COPY infrastructure/event-core-postgres/native/ infrastructure/event-core-postgres/native/
 
 WORKDIR /app/deployables/corten-pilot
+# Keep musl-gcc for C objects; Debian's musl-gcc specs do not implement -static-pie.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     set -eu; \
@@ -26,14 +27,20 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     target_env="$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"; \
     cc_env="$(printf '%s' "$target" | tr -- '-' '_')"; \
     rustup target add "$target"; \
-    env "CARGO_TARGET_${target_env}_LINKER=musl-gcc" "CC_${cc_env}=musl-gcc" \
+    host="$(rustc -vV | sed -n 's/^host: //p')"; \
+    linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
+    test -x "$linker"; \
+    env "CARGO_TARGET_${target_env}_LINKER=$linker" \
+      "CARGO_TARGET_${target_env}_RUSTFLAGS=-C linker-flavor=ld.lld -C link-self-contained=yes" \
+      "CC_${cc_env}=musl-gcc" \
       cargo build --release --locked --target "$target" -p corten-discovery-api --bin corten-discovery-api; \
     install -D -m 0555 "target/$target/release/corten-discovery-api" /out/corten-discovery-api; \
     readelf -l /out/corten-discovery-api > /tmp/discovery-program-headers; \
     readelf -d /out/corten-discovery-api > /tmp/discovery-dynamic-entries; \
-    if grep -q INTERP /tmp/discovery-program-headers || grep -q NEEDED /tmp/discovery-dynamic-entries; then \
-      echo "Discovery service is not statically linked" >&2; exit 1; \
-    fi
+    dynamic=0; \
+    if grep INTERP /tmp/discovery-program-headers >&2; then dynamic=1; fi; \
+    if grep NEEDED /tmp/discovery-dynamic-entries >&2; then dynamic=1; fi; \
+    test "$dynamic" -eq 0
 
 RUN --network=none set -eu; \
     status=0; \

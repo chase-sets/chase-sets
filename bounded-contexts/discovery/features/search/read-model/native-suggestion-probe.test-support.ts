@@ -78,6 +78,33 @@ export async function withNativeProbe(
 const dockerHost = ["--host", "unix:///var/run/docker.sock"];
 const run = promisify(execFile);
 
+type FixtureLogin = Readonly<{ port: number; database: string; role: string; password: string }>;
+
+export function fixtureCaPath(directory: string) {
+  return join(directory, "digitalocean-managed-postgres-ca.pem");
+}
+
+/** Construct the disposable URI and mount from the same inputs; Rust owns parsing it. */
+export function disposableSuggestionLogin(directory: string, { port, database, role, password }: FixtureLogin) {
+  if (
+    !isAbsolute(directory) ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    !password ||
+    !/^suggest_reader_[0-9a-f]{32}$/.test(role) ||
+    !/^cursor_pagination_discovery_[0-9a-f]{8}$/.test(database)
+  ) {
+    throw new Error("Expected a disposable native service target.");
+  }
+  const ca = fixtureCaPath(directory);
+  const url = new URL(`postgresql://localhost:${port}/${database}`);
+  url.username = role;
+  url.password = password;
+  url.search = new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: ca }).toString();
+  return { url, ca };
+}
+
 /** The local Linux runner and the packaged service must share the fixture's loopback sockets. */
 export function imageProbeArgs(image: string, container: string, ca: string) {
   if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw new Error("Expected the exact local Discovery image ID.");
@@ -116,31 +143,21 @@ export function imageProbeArgs(image: string, container: string, ca: string) {
 /** Run the actual service, with no ambient credentials and an ephemeral loopback port. */
 export async function proveNativeSuggestionListener(
   executable: string,
-  databaseUrl: URL,
+  login: FixtureLogin,
   directory: string,
   exercise: (base: URL) => Promise<void>,
   disconnect: () => Promise<void>,
   image?: string,
 ) {
-  if (
-    !isAbsolute(executable) ||
-    databaseUrl.protocol !== "postgresql:" ||
-    databaseUrl.hostname !== "localhost" ||
-    !databaseUrl.port ||
-    !databaseUrl.password ||
-    !/^suggest_reader_[0-9a-f]{32}$/.test(databaseUrl.username) ||
-    !/^\/cursor_pagination_discovery_[0-9a-f]{8}$/.test(databaseUrl.pathname)
-  ) {
-    throw new Error("Expected a disposable native service target.");
-  }
+  if (!isAbsolute(executable)) throw new Error("Expected an absolute Discovery probe executable.");
+  const { url: databaseUrl, ca } = disposableSuggestionLogin(directory, login);
   const container = image === undefined ? undefined : `discovery-suggestion-parity-${randomUUID().replaceAll("-", "")}`;
   const dockerEnv = { PATH: process.env.PATH };
   let command = executable;
   let args: string[] = [];
   if (image !== undefined && container) {
     if (process.platform !== "linux") throw new Error("The packaged Discovery proof requires a local Linux runner.");
-    const ca = join(directory, "digitalocean-managed-postgres-ca.pem");
-    if ((await realpath(ca)) !== ca || databaseUrl.searchParams.get("sslrootcert") !== ca) {
+    if ((await realpath(ca)) !== ca) {
       throw new Error("Expected the generated Discovery fixture CA mount.");
     }
     args = imageProbeArgs(image, container, ca);
