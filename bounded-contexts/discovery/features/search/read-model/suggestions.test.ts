@@ -1,6 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it } from "vitest";
-import { DISCOVERY_SEARCH_SUGGESTION_LIMIT } from "../domain/normalization";
 import { suggestDiscoveryItems } from "./suggestions";
 import { queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 
@@ -84,7 +83,7 @@ describe("suggestDiscoveryItems", () => {
     expect(calls[0]?.sql).toContain("catalog_item_id, title, subtitle, slug");
     expect(calls[0]?.sql).toContain("search_text_simple @@ to_tsquery('simple', $3)");
     expect(calls[0]?.sql).toContain("ts_rank(search_text_simple");
-    expect(calls[0]?.values).toEqual(["active", "Mega & Char:*", "Mega & Char:*", DISCOVERY_SEARCH_SUGGESTION_LIMIT]);
+    expect(calls[0]?.values).toEqual(["active", "Mega & Char:*", "Mega & Char:*", 8]);
   });
 
   it("enforces the strict result cap", async () => {
@@ -92,6 +91,6 @@ describe("suggestDiscoveryItems", () => {
 
     await suggestDiscoveryItems(db, "char", queryVocabulary, 10_000);
 
-    expect(calls[0]?.values.at(-1)).toBe(DISCOVERY_SEARCH_SUGGESTION_LIMIT);
+    expect(calls[0]?.values.at(-1)).toBe(8);
   });
 });

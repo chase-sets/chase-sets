@@ -504,9 +504,12 @@ describe("discovery item search routes", () => {
   });
 
   it("cancels the selected transport when the incoming suggestion request aborts", async () => {
-    const started = Promise.withResolvers<AbortSignal>();
+    let resolveStarted!: (signal: AbortSignal) => void;
+    const started = new Promise<AbortSignal>((resolve) => {
+      resolveStarted = resolve;
+    });
     const send = vi.fn((request: Request) => {
-      started.resolve(request.signal);
+      resolveStarted(request.signal);
       return new Promise<Response>((_resolve, reject) => {
         request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
       });
@@ -522,7 +525,7 @@ describe("discovery item search routes", () => {
     const request = new Request("http://platform.invalid/suggest?q=mew", { signal: controller.signal });
     const result = app.fetch(request);
 
-    const downstream = await started.promise;
+    const downstream = await started;
     const reason = new Error("private caller diagnostic");
     controller.abort(reason);
     expect(downstream.reason).toBe(reason);

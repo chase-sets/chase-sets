@@ -10,6 +10,7 @@ import {
   SpanKind,
   SpanStatusCode,
   context,
+  createContextKey,
   metrics,
   propagation,
   trace,
@@ -87,6 +88,7 @@ const DISCOVERY_SEARCH_ERROR_CLASSES = new Set([
 
 const OBSERVABILITY_SCOPE_NAME = "@chase-sets/observability";
 const tracer = trace.getTracer(OBSERVABILITY_SCOPE_NAME);
+const originOnlyFetchContextKey = createContextKey("chase-sets.origin-only-fetch");
 const requestCounter = lazyCounter("chase_sets_http_server_requests_total");
 const requestDuration = lazyHistogram("chase_sets_http_server_request_duration_ms", {
   unit: "ms",
@@ -682,6 +684,9 @@ export function startObservability(config = loadObservabilityConfig()): Observab
     instrumentations: [
       getNodeAutoInstrumentations({
         "@opentelemetry/instrumentation-fs": { enabled: false },
+        "@opentelemetry/instrumentation-undici": {
+          ignoreRequestHook: () => context.active().getValue(originOnlyFetchContextKey) === true,
+        },
       }),
     ],
   });
@@ -794,8 +799,45 @@ export function attachActiveTraceContext(eventContext: EventStoreContext): Event
   };
 }
 
-export function fetchWithoutTraceBaggage(request: Request): Promise<Response> {
-  return context.with(propagation.deleteBaggage(context.active()), () => fetch(request));
+export async function fetchWithOriginOnlyTrace(request: Request): Promise<Response> {
+  const parent = propagation.deleteBaggage(context.active());
+  const destination = new URL(request.url);
+  const span = tracer.startSpan(
+    "HTTP client (origin only)",
+    {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        "http.request.method": request.method,
+        "server.address": destination.hostname,
+        "server.port": destination.port ? Number(destination.port) : undefined,
+        "url.scheme": destination.protocol.slice(0, -1),
+      },
+    },
+    parent,
+  );
+  const traceContext = trace.setSpan(parent, span);
+  const carrier: Record<string, string> = {};
+  propagation.inject(traceContext, carrier);
+  const headers = new Headers(request.headers);
+  for (const name of ["traceparent", "tracestate"]) {
+    const value = carrier[name];
+    headers.delete(name);
+    if (value) headers.set(name, value);
+  }
+  headers.delete("baggage");
+  try {
+    const response = await context.with(traceContext.setValue(originOnlyFetchContextKey, true), () =>
+      fetch(request, { headers }),
+    );
+    span.setAttribute("http.response.status_code", response.status);
+    if (response.status >= 400) span.setStatus({ code: SpanStatusCode.ERROR });
+    return response;
+  } catch (error) {
+    span.setStatus({ code: SpanStatusCode.ERROR });
+    throw error;
+  } finally {
+    span.end();
+  }
 }
 
 export function createHonoObservabilityMiddleware(logger = getObservabilityRuntime().logger) {

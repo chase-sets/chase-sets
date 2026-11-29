@@ -16,7 +16,7 @@ const HAS_CJK_PATTERN = new RegExp(`[${CJK_CLASS}]`, "u");
  */
 export const DISCOVERY_SEARCH_QUERY_MAX_CODE_POINTS = 256;
 export const DISCOVERY_SEARCH_SUGGESTION_QUERY_MAX_CODE_POINTS = 80;
-export const DISCOVERY_SEARCH_SUGGESTION_LIMIT = 8;
+const DISCOVERY_SEARCH_SUGGESTION_LIMIT = 8;
 
 export function clampDiscoverySearchSuggestionLimit(value = DISCOVERY_SEARCH_SUGGESTION_LIMIT): number {
   if (!Number.isFinite(value)) {
