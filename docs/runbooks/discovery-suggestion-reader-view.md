@@ -166,14 +166,15 @@ from the manifest render:
    read the metadata. Require `immutable: true` and the expected nonempty
    key. Keep the resulting name, UID and resource version as
    `approved_reader_secret_metadata` for the comparison. The template checks
-   that a data map exists before indexing it. It emits nothing if either
-   requirement fails and never prints Secret data:
+   that a data map exists before indexing it and requires all three metadata
+   fields to be nonempty. It emits nothing if any requirement fails and never
+   prints Secret data:
 
    ```sh
    read_reader_secret_metadata() {
      kubectl --context "$verified_staging_context" --namespace chase-sets-platform \
        get secret "$reader_secret_name" \
-       -o go-template='{{if and .immutable .data (index .data "DISCOVERY_SUGGESTION_DATABASE_URL")}}{{.metadata.name}} {{.metadata.uid}} {{.metadata.resourceVersion}}{{end}}'
+       -o go-template='{{if and .immutable .data (index .data "DISCOVERY_SUGGESTION_DATABASE_URL") .metadata .metadata.name .metadata.uid .metadata.resourceVersion}}{{.metadata.name}} {{.metadata.uid}} {{.metadata.resourceVersion}}{{end}}'
    }
    approved_reader_secret_metadata="$(read_reader_secret_metadata)" || exit 1
    test -n "$approved_reader_secret_metadata" || exit 1
