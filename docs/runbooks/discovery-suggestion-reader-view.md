@@ -38,3 +38,342 @@ deployed view's search plan and latency before enabling traffic; filtering
 through a security-barrier view can change index use. No production login,
 grant, ingress change or rollback is authorized by this runbook. The hosted
 fixture uses a generated login and disposable database.
+
+### Compatible writer receipt
+
+[Platform Deploy 46250443913](https://github.com/chase-sets/chase-sets/actions/runs/46250443913)
+passed staging and production for `3a338b32687a8c9cd1c999ceaaaaa07d89582579`.
+The staging job logged successful rollouts of both platform API and worker.
+That release contains the compatible writer from
+[#12202 Keep the restricted Discovery suggestion reader working across rebuilds](https://github.com/chase-sets/chase-sets/pull/12202)
+with no intervening changes to the Discovery read model or native connector.
+This is deployment evidence for the normal workloads, not evidence that the
+views or grants exist or that a rebuild has run in staging. Before installing
+either view, the host must recheck the then-active writer revision and any
+separately dispatched rebuild job or operator runner.
+
+## Staging service comparison
+
+Only after the host has verified the writer and view lifecycle, use the
+isolated Rust service revision with its restricted login. This service also
+requires `public.discovery_suggestion_vocabulary_candidates`; the rebuild proof
+for the item view does not install or verify that second view in staging.
+Before starting the service, have the host separately approve the vocabulary
+view's definition, owner and grants. The definition must expose only active
+Discovery query vocabulary revisions, including their effective windows and
+tie-breaking fields. Verify the scoped login sees no unrelated or draft
+policies, has SELECT on the two views but not the backing item or policy
+tables (including policy history), and cannot update either view. Check
+effective privileges, not only explicit grants. Do not use the platform API's
+database URL. Neither view nor any ACL is installed by starting the service.
+
+Give the service a ClusterIP and no ingress. Set `useImageDefaultCommand: true`
+with its own image so Kubernetes can start it without a shell. Hosted PR proof
+uses a local image ID and does not publish an image. A separate host-approved
+publisher must build `Dockerfile.corten-discovery-api` from the reviewed
+revision and pass the same registry write admission used by the Corten pilot
+images before pushing to `chase-sets-corten-discovery-api`. Image publication
+needs no database credentials and must not apply the staging release. Before
+applying, record the reviewed source revision, the approved publish run and
+the registry digest it resolved. Render using that digest and verify the
+running pod's image ID matches the artifact the registry served for its
+platform; for an image index, record the platform manifest digest as well.
+A PR-local image ID or mutable tag is not a release receipt.
+
+The `build-corten-pilot-images` job in
+`.github/workflows/platform-production.yml` only publishes admin, marketplace,
+and public. Its registry admission is the pattern, not a Discovery publisher.
+Keep this candidate out of the existing release matrix and deploy gates.
+For a separate host-approved publication:
+
+1. Check out the approved merge commit and tie its tree to the hosted image
+   and disposable TLS/HTTP proof, for example by matching the successful
+   merge group's tree. Record the source SHA and proof run. Use
+   `<registry>/chase-sets-corten-discovery-api:<source-sha>` as the publication
+   tag, not as the staging image reference.
+2. Use the existing `platform-registry-mutation` exclusion for the registry
+   write. The host must choose a window with no active or pending registry
+   mutation; joining the group with a pending release can displace it.
+   Inside the exclusion, set `registry_name` to the registry name in the
+   host-approved publication target above. If the target does not match, stop.
+
+   ```sh
+   : "${registry_name:?Set the host-approved registry name}"
+   node scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry="$registry_name" || exit 1
+   ```
+
+   The command is a point-in-time check, not a lock. Platform
+   Registry Cleanup selects tags only in `chase-sets-platform`, but starts
+   garbage collection on the registry, so a separate repository is not
+   independent of that operation. Do not overwrite an existing tag. Reuse
+   its digest only when the prior publish receipt ties it to the same source,
+   Dockerfile, and target platform; otherwise stop for operator review.
+3. Resolve the registry manifest to `sha256:...` and keep the reference,
+   publisher receipt, and tested source SHA together. A publish rebuild is a
+   different artifact from the CI-local image unless the artifact digests
+   establish otherwise. After the isolated staging apply, match the running
+   pod's platform manifest to the publication record and run the loopback
+   checks below against that pod before considering a traffic change.
+
+The staging values renderer is not connected to a deployment workflow. Render
+and inspect the manifests offline before asking the host to apply them:
+
+```sh
+set -o pipefail
+node scripts/render-platform-helm-values.mjs --discovery-suggestion-staging \
+  --image '<Discovery image digest reference>' --managed-postgres-ca-sha256 '<staging CA digest>' \
+  --reader-secret-name "$reader_secret_name" | \
+  helm template discovery-suggestion-proof infrastructure/helm/platform \
+    --namespace chase-sets-platform --values -
+```
+
+This prints manifests and neither connects to a cluster nor writes values files.
+Do not layer these values into
+the normal staging release or add the proof to its atomic wait. The chart
+refuses these values under a different release name, and the separate render
+must contain exactly the Deployment and ClusterIP Service, with no bootstrap
+hook, RBAC, ingress, or other workload. The staging cluster must be verified
+before the host deploys the proof.
+
+No ingress means the render adds no public route. A separate Helm release
+and ClusterIP are not a network isolation boundary. The host needs to verify
+applicable staging network policies or mesh behavior and the existing paths
+from the proof pod to the managed database over TLS and to the collector on
+port 4318. If those paths are not available under existing policy, stop for
+separate approval rather than opening network access during the rehearsal.
+
+The renderer requires an exact Discovery image digest from the platform
+registry, the current staging managed-Postgres CA digest, and
+`reader_secret_name` set to the approved immutable Secret for this credential
+revision. The name is `discovery-suggestion-reader-` followed by 16 lowercase
+hex digits chosen for that revision, not a stable alias or a hash of the
+credential. It uses the existing platform image pull secret. The only
+application Secret reference is the `DISCOVERY_SUGGESTION_DATABASE_URL` key
+in that dedicated Secret. The host must provision it separately for the
+restricted login. Use a DNS
+host and the connector's required options `sslmode=verify-full`,
+`uselibpqcompat=true` and
+`sslrootcert=/var/run/secrets/chase-sets/managed-postgres/ca.crt`.
+The pod mounts just the CA file from the platform runtime Secret and does not
+mount a Kubernetes identity token. Its probes use `/health/ready` and
+`/health/live`, respectively. Once integrated, the approved staging rollout
+must prove the exact candidate image and signals from the existing collector.
+
+Before the isolated apply, record a staging credential readback separately
+from the manifest render:
+
+1. Use the explicitly verified staging context and approved Secret name to
+   read the metadata. Require `immutable: true` and the expected nonempty
+   key. Keep the resulting name, UID and resource version as
+   `approved_reader_secret_metadata` for the comparison. The template emits
+   nothing if either requirement fails, and never prints Secret data:
+
+   ```sh
+   read_reader_secret_metadata() {
+     kubectl --context "$verified_staging_context" --namespace chase-sets-platform \
+       get secret "$reader_secret_name" \
+       -o go-template='{{if and .immutable (index .data "DISCOVERY_SUGGESTION_DATABASE_URL")}}{{.metadata.name}} {{.metadata.uid}} {{.metadata.resourceVersion}}{{end}}'
+   }
+   approved_reader_secret_metadata="$(read_reader_secret_metadata)" || exit 1
+   test -n "$approved_reader_secret_metadata" || exit 1
+   ```
+2. Using that exact credential revision and the candidate's approved CA, have
+   the host verify a native TLS login and confirm `current_user`,
+   `session_user` and `current_database()` match the planned restricted role
+   and staging database. Readiness alone does not prove which login was used.
+   Do not print the connection string or copy the Secret into a receipt.
+3. For that role, verify effective `SELECT` on the two serving views and no
+   write privilege, including column grants. Check both table generations
+   and the policy backing and history tables for denied reads. Check inherited
+   grants and roles reachable through `SET ROLE`; denial in an updatable or
+   non-updatable view is not a substitute for checking its ACL. Keep actual
+   rejected write attempts in the disposable proof, not in staging.
+4. Tie the receipt to the candidate image digest and the Secret revision
+   used for rollout. A credential change requires a new immutable Secret
+   name, verification of that revision, and a new proof pod. Do not replace
+   the Secret under the same name or reuse the old comparison.
+
+The disposable verification and the Helm render do not satisfy this
+readback. If it is missing or does not match, do not apply the proof release
+or switch callers.
+
+### Set-code plan evidence
+
+Using the separately approved staging reader connection, inspect the exact
+`NATIVE_SERVED_SET_CODES` statement from the reviewed
+`suggestion-backend/src/lib.rs` with `EXPLAIN (FORMAT JSON)`, binding the same
+`text[]` argument the connector sends. Capture the plan for a known bare code
+from the planned set-code smoke and for an absent code. This shows the
+planner's choice, not which branches executed. Do not substitute the
+incumbent's query against the base table, use the owner connection, run
+`EXPLAIN ANALYZE`, or change planner settings to force the expected plan.
+
+Check that the lateral existence probe has a `set_code` index condition on
+the active generation, not an unbounded scan to deduplicate the security
+barrier view. The shadow table copies indexes, but their names can differ
+after the swap. Identify the index by its relation and leading key, and
+repeat the check after the approved rebuild. Retain the plan shape, relation
+and index identity, and whether the condition was present; do not paste
+connection strings, raw query values or catalog output into the receipt.
+If the default plan is not acceptable, stop before switching traffic rather
+than relying on a matching HTTP result or one fast sample.
+
+After the separately approved apply, read back the pod using the verified
+staging context explicitly. Set `published_image` to the immutable staging
+image reference used in the render and `platform_manifest_digest` to the
+published manifest digest for the pod's architecture, not the image config
+digest or an enclosing index. Set `managed_postgres_ca_sha256` to the approved
+CA digest passed to the values renderer. Use the one returned pod for the
+candidate port forward. A pod replacement or container restart invalidates
+the comparison; repeat on the current container.
+
+```sh
+set -o pipefail
+read_candidate_pod() {
+  current_reader_secret_metadata="$(read_reader_secret_metadata)" || return 1
+  test -n "$current_reader_secret_metadata" || return 1
+  test "$current_reader_secret_metadata" = "$approved_reader_secret_metadata" || return 1
+  kubectl --context "$verified_staging_context" --namespace chase-sets-platform get pods \
+    --selector 'app.kubernetes.io/instance=discovery-suggestion-proof,app.kubernetes.io/component=discovery-suggestion-corten' \
+    -o json | node scripts/discovery-suggestion-rehearsal-pod.mjs \
+      --image "$published_image" --platform-manifest-digest "$platform_manifest_digest" \
+      --ca-sha256 "$managed_postgres_ca_sha256" --reader-secret-name "$reader_secret_name"
+}
+candidate_before="$(read_candidate_pod)" || exit 1
+candidate_pod="$(printf '%s\n' "$candidate_before" | jq -er .podName)" || exit 1
+```
+
+This readback refuses more than one selected pod, including an old pod still
+terminating, or a pod whose exact reader Secret name/key differs from the
+approval. It prints only pod and container identity, the image ID, the restart
+count and the reference name/key. The metadata check separately refuses a
+missing, mutable or replaced Secret. The annotation proves the checksum declared by the pod template,
+not the mounted CA bytes or a TLS login against them. It does not verify the
+collector or the suggestion contract.
+
+With the existing staging `pods/portforward` permission, forward directly
+to the approved incumbent API pod and the candidate pod from the readback.
+Bind explicitly to `127.0.0.1`, using local port 18080 for the incumbent and
+18081 for the candidate (pod port 8080). Do not forward the candidate Service
+instead: that would not bind the comparison to the verified pod. A successful
+forward proves neither Postgres reachability nor collector delivery.
+
+Use stable staging search words with at least two default suggestions,
+including the expected slug.
+Also choose a different query with a real alphabetic set code and collector
+number, such as `SET 4/102`, with a known result. That shape exercises the
+set-code membership query, not only text ranking. Verify index use with the
+separate plan check:
+
+```sh
+node scripts/discovery-suggestion-cutover-smoke.mjs \
+  --incumbent http://127.0.0.1:18080 --candidate http://127.0.0.1:18081 \
+  --query '<known catalog words>' --expected-slug '<expected slug>' \
+  --set-code-query '<set code and collector number>' --set-code-expected-slug '<expected set-code slug>' || exit 1
+```
+
+Read back the same candidate after the comparison. Accept the smoke result only
+if the full receipt is unchanged, including the container ID and restart count:
+
+```sh
+candidate_after="$(read_candidate_pod)" || exit 1
+test "$candidate_before" = "$candidate_after" || {
+  printf '%s\n' 'Discovery rehearsal container changed; discard the comparison.' >&2
+  exit 1
+}
+```
+
+The command uses only GET and HEAD. It refuses non-loopback origins or
+redirects, checks both services are the intended sides, compares the full
+ordered JSON results of both queries, verifies the one-result and oversized
+limits preserve the first result and the default response respectively, and
+checks blank and HEAD. Record the oversized case as parity for the chosen
+query. To claim the eight-result cap itself, independently establish that
+more than eight rows match and record that both sides return exactly eight.
+The smoke also verifies that an
+earlier encoded name and a later duplicate do not override the first literal
+`q` parameter. The neighboring bulk-cart preview must continue to answer only
+on the incumbent. The command prints counts or failure labels, not catalog
+results or request values.
+
+Use `--trace-receipts` when the host can read the collector output. The
+comparison sends a fresh sampled W3C `traceparent` for each suggestion request
+and prints only its trace ID, method, fixed probe label, and elapsed
+milliseconds after the full comparison passes. Elapsed time includes the
+loopback forward and response validation. Keep the incumbent and candidate
+samples for both ordinary and set-code GETs, but do not treat one smoke sample
+as an index-plan check or a latency SLO. Look up the nonblank Candidate GET
+and HEAD by trace ID:
+they must have a server span from the isolated Discovery service carrying the
+suggestion route and the expected status. An absent span or a span from only
+the incumbent is not backend-attributed proof. The trace ID is a lookup key,
+not proof by itself.
+
+### Ending the isolated comparison
+
+Capture the image, pod, credential revision and parity receipts before
+removing the candidate. Record a failed comparison as failed; removing the
+candidate does not clear it. Stop the two local port forwards. The host owns
+removal of the isolated `discovery-suggestion-proof` release in the verified
+staging context. Read back that its Deployment, pods and ClusterIP Service
+are gone and that the normal platform release still serves suggestions and
+the neighboring route. No ingress rollback should be necessary because this
+comparison does not attach an ingress or select the candidate for callers.
+
+The isolated Helm release does not own the `discovery-suggestion-reader`
+Secret, the reader role, or the serving views. The host must separately
+decide whether to retain the scoped credential for an approved follow-up or
+retire it after confirming there are no consumers. Do not drop the views as
+part of Helm cleanup. Removing a view is a separate database action that
+requires the lifecycle lock and the rollback checks above.
+
+This is pre-switch evidence, not an ingress or canary test. Changing only
+public ingress cannot move the Marketplace Corten calls: they use
+`ListingCreate::suggest` against the internal platform API. The header calls
+it anonymously from `search.rs`. The signed-in picker in `listing_new.rs`
+also serves Add Inventory (`inventory_list.rs`) and the import repair drawer
+(`imports.rs`). An ingress-only swap would leave these calls on TypeScript.
+
+1. Verify an unauthenticated GET and a bodyless HEAD at the public
+   `/api/marketplace/items/suggest` path. A nonblank query with a known
+   result must reach the selected backend. Also check that a neighboring
+   item or bulk preview still reaches its existing handler.
+2. On the anonymous Marketplace header, enter a nonblank query and verify
+   the expected suggestion points to its item page. An empty result does
+   not prove a successful read: `/search/suggest` intentionally returns
+   an empty list if its upstream request fails.
+3. As a signed-in seller, search the catalog picker at
+   `/account/listings/new` using words, not a catalog item ID. An exact ID
+   uses Inventory instead of Discovery. Verify a known item appears using
+   the picker's GET search only; do not POST the listing form.
+4. Use the same text lookup in Add Inventory at `/account/inventory`.
+   Verify the picker shows the expected item and the surrounding inventory
+   still loads. Do not submit Add Inventory or record an offline sale.
+5. In an existing seller import with an unresolved row, open
+   `/account/inventory/imports/{batch}?resolveRowId={row}` and use Find with
+   search words. Verify the expected item appears in the drawer and the row
+   remains unresolved. Do not upload, apply a fix, or commit the batch. If
+   no suitable row exists, record the missing receipt rather than creating
+   one as part of this read check.
+
+The remaining TypeScript header, listing, and Inventory components
+reference the same API contract in source. That census is not evidence
+that those React components are still served. The import check above is
+the Corten GET, not the held Catalog UAT or a provider call.
+
+For a separately approved cutover, prefer reversible backend selection in the
+existing suggestion handler after the platform API's authentication and
+read-consistency middleware. A GET or HEAD with a freshness receipt may match
+the existing `/items/:id` declaration before routing to `/items/suggest`;
+the API route fixture asserts that neither method reads suggestions on a
+stale receipt and that both resume once the projection catches up. Preserve
+that behavior instead of sending receipts or caller credentials to the
+isolated service. If the selected backend receives an already parsed numeric
+limit over HTTP, clamp it before serialization. For example, a decimal
+`1000000000000000000000` reaches the incumbent cap of eight, but naively
+serializing the parsed JavaScript number as `1e+21` makes the native
+decimal-prefix parser read one. Correlate each nonblank check with a
+backend-attributed trace or counter; a matching response alone could be
+from the TypeScript backend. Keep neighboring routes and
+unsupported methods on the incumbent contract; roll back by selecting the
+incumbent backend and verifying the same paths.
