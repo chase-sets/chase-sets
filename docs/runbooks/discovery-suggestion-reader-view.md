@@ -298,10 +298,11 @@ part of Helm cleanup. Removing a view is a separate database action that
 requires the lifecycle lock and the rollback checks above.
 
 This is pre-switch evidence, not an ingress or canary test. Changing only
-public ingress cannot move the two Marketplace Corten callers: both use
+public ingress cannot move the Marketplace Corten calls: they use
 `ListingCreate::suggest` against the internal platform API. The header calls
-it anonymously from `search.rs`; the signed-in picker calls it from
-`listing_new.rs`. An ingress-only swap would leave both calls on TypeScript.
+it anonymously from `search.rs`. The signed-in picker in `listing_new.rs`
+also serves Add Inventory (`inventory_list.rs`) and the import repair drawer
+(`imports.rs`). An ingress-only swap would leave these calls on TypeScript.
 
 1. Verify an unauthenticated GET and a bodyless HEAD at the public
    `/api/marketplace/items/suggest` path. A nonblank query with a known
@@ -315,11 +316,20 @@ it anonymously from `search.rs`; the signed-in picker calls it from
    `/account/listings/new` using words, not a catalog item ID. An exact ID
    uses Inventory instead of Discovery. Verify a known item appears using
    the picker's GET search only; do not POST the listing form.
+4. Use the same text lookup in Add Inventory at `/account/inventory`.
+   Verify the picker shows the expected item and the surrounding inventory
+   still loads. Do not submit Add Inventory or record an offline sale.
+5. In an existing seller import with an unresolved row, open
+   `/account/inventory/imports/{batch}?resolveRowId={row}` and use Find with
+   search words. Verify the expected item appears in the drawer and the row
+   remains unresolved. Do not upload, apply a fix, or commit the batch. If
+   no suitable row exists, record the missing receipt rather than creating
+   one as part of this read check.
 
 The remaining TypeScript header, listing, and Inventory components
 reference the same API contract in source. That census is not evidence
-that those components are still served. Confirm a live importer before
-counting one as a separate deployed caller.
+that those React components are still served. The import check above is
+the Corten GET, not the held Catalog UAT or a provider call.
 
 For a separately approved cutover, prefer reversible backend selection in the
 existing suggestion handler after the platform API's authentication and
