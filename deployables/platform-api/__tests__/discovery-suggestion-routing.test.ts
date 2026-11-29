@@ -1,3 +1,4 @@
+import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import { expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 import { createRouteInventoryRuntime, createServiceProxy } from "./route-inventory-test-support";
@@ -18,6 +19,7 @@ it.each(["public", "proof"] as const)(
     const suggestItems = vi.fn(async (_query: string, _limit?: number) => items);
     const previewBulkAdd = vi.fn(async () => preview);
     const getItemDetail = vi.fn(async (_id: string) => null);
+    const resolveActor = vi.fn(async () => null);
     const unused = createServiceProxy();
     const runtime = createRouteInventoryRuntime({
       discovery: {
@@ -29,7 +31,25 @@ it.each(["public", "proof"] as const)(
         googleShoppingSync: unused,
       },
     });
-    const app = Reflect.apply(buildPlatformApiApp, undefined, [runtime, { runtimeProfile }]);
+    let catalogPosition = "7";
+    const projectionName = "discovery-item-detail-projection";
+    const projectionGroups = runtime.projectionGroups.map((group) =>
+      group.targetContextName === "discovery" && group.projectionName === projectionName
+        ? {
+            ...group,
+            subscriptionRunners: [
+              {
+                sourceContextName: "catalog",
+                refreshStatus: async () => ({ lastGlobalPosition: catalogPosition, state: "running" }),
+              },
+            ],
+          }
+        : group,
+    );
+    const app = Reflect.apply(buildPlatformApiApp, undefined, [
+      { ...runtime, projectionGroups },
+      { runtimeProfile, resolveActor, readConsistency: { timeoutMs: 0 } },
+    ]);
     const root = "/api/marketplace/items";
 
     const blank = await app.request(root + "/suggest?q=%20");
@@ -37,10 +57,12 @@ it.each(["public", "proof"] as const)(
     expect(await blank.json()).toEqual({ items: [], count: 0 });
     expect(suggestItems).not.toHaveBeenCalled();
 
+    resolveActor.mockClear();
     const suggestion = await app.request(root + "/suggest?q=ember&q=ignored&limit=2");
     expect(suggestion.status).toBe(200);
     expect(await suggestion.json()).toEqual({ items, count: 1 });
     expect(suggestItems.mock.calls).toEqual([["ember", 2]]);
+    expect(resolveActor).toHaveBeenCalled();
 
     const bulk = await app.request(root + "/bulk-cart-preview");
     expect(bulk.status).toBe(200);
@@ -65,6 +87,28 @@ it.each(["public", "proof"] as const)(
     const write = await app.request(root + "/suggest?q=ember", { method: "POST" });
     expect(write.status).toBe(404);
     expect(suggestItems).toHaveBeenCalledTimes(2);
+
+    // The item-detail freshness declaration currently also matches /items/suggest.
+    const receipt = encodeFreshWriteReceipt({
+      observedAtMs: Date.now(),
+      sources: [{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }],
+    });
+    const headers = { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt };
+    const stale = await app.request(root + "/suggest?q=ember", { headers });
+    expect(stale.status).toBe(503);
+    expect(await stale.json()).toMatchObject({
+      error: {
+        code: "projection_freshness_timeout",
+        pending: [{ targetContextName: "discovery", projectionName, lastGlobalPosition: "7" }],
+      },
+    });
+    expect(suggestItems).toHaveBeenCalledTimes(2);
+
+    catalogPosition = "42";
+    const current = await app.request(root + "/suggest?q=ember", { headers });
+    expect(current.status).toBe(200);
+    expect(await current.json()).toEqual({ items, count: 1 });
+    expect(suggestItems).toHaveBeenCalledTimes(3);
 
     suggestItems.mockRejectedValueOnce(new Error("internal detail"));
     const failure = await app.request(root + "/suggest?q=ember");
