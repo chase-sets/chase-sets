@@ -30,6 +30,7 @@ export type {
   OwnSaleSellerCurrency,
 } from "./features/own-sale-observations/read-model/queries";
 export { createPricingRequestApiClient } from "./support/request-support/api-client";
+export { createPricingHostPorts } from "./support/runtime-support/host-ports";
 export type { PricingHostPorts, PricingServices } from "./support/runtime-support/services";
 export type {
   PricingEvaluationAuthority,
