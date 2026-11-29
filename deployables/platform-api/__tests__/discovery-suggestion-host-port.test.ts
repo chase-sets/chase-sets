@@ -1,7 +1,6 @@
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
-import { loadConfig } from "../src/config";
 import { apiContextRegistry } from "../src/context-registry";
 import { buildDiscoverySuggestionHostPorts } from "../src/discovery-suggestion-reader";
 
@@ -16,14 +15,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("selects suggestions through the staging startup wiring and returns to the incumbent when omitted", async () => {
+it("selects suggestions through the startup host ports and returns to the incumbent when omitted", async () => {
   vi.stubEnv("OBSERVABILITY_ENABLED", "false");
-  vi.stubEnv("DATABASE_URL", "postgresql://localhost/chase_sets");
-  vi.stubEnv("PLATFORM_CONTROL_DATABASE_URL", "postgresql://localhost/control");
-  vi.stubEnv("PLATFORM_INTERNAL_AUTH_SECRET", "synthetic-platform-internal-auth-secret");
-  vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "staging");
-  vi.stubEnv("CHASE_SETS_RUNTIME_PROFILE", "public");
-  vi.stubEnv("STRIPE_CONNECT_WEBHOOK_SECRET", "whsec_staging_connect_test");
   const projection = vi.fn(async (statement: string) => {
     const rows =
       statement.includes("FROM discovery_search_items") && statement.includes("LIMIT $4")
@@ -42,9 +35,7 @@ it("selects suggestions through the staging startup wiring and returns to the in
   const send = vi.fn(async (_request: Request) => Response.json({ items: [candidate], count: 1 }));
   vi.stubGlobal("fetch", send);
 
-  function build(readerOrigin: string | undefined) {
-    vi.stubEnv("DISCOVERY_SUGGESTION_READER_ORIGIN", readerOrigin);
-    const config = loadConfig();
+  function build(discoverySuggestionReaderOrigin: string | undefined) {
     const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
     const emptyPool = { query, connect: async () => ({ query, release: () => {} }) };
     const discoveryPool = { query: projection, connect: async () => ({ query: projection, release: () => {} }) };
@@ -59,7 +50,7 @@ it("selects suggestions through the staging startup wiring and returns to the in
       hostPorts: {
         capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
         processorGateway: createFakePaymentProcessorGateway(),
-        ...buildDiscoverySuggestionHostPorts(config),
+        ...buildDiscoverySuggestionHostPorts({ discoverySuggestionReaderOrigin }),
       },
     });
     return buildPlatformApiApp(runtime, { runtimeProfile: "public", resolveActor: async () => null });
