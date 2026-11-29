@@ -242,7 +242,6 @@ import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { listActivePolicyDocuments } from "@chase-sets/platform-policy/queries";
 import type { JsonValue } from "@chase-sets/primitives/json";
-import type { AccountId, OfferId } from "@chase-sets/primitives/typed-ids";
 import { apiContextRegistry } from "./context-registry";
 import {
   createChannelActionAttentionSourceFromReadModel,
@@ -252,6 +251,7 @@ import {
 import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
   createMarketplaceChannelInboundClampCapability,
+  createMarketplaceOfferAcceptanceTermsSource,
   type MarketplaceChannelInboundClampCapability,
   type MarketplaceChannelInboundClampPort,
   type MarketplaceServices,
@@ -733,8 +733,8 @@ export function createPlatformApiHost(
           }
         : {}),
       offerAcceptanceTermsSource: createMarketplaceOfferAcceptanceTermsSource(
-        () => runtime?.services.marketplace as MarketplaceServices | undefined,
-      ),
+        () => (runtime?.services.marketplace as MarketplaceServices | undefined)?.offers,
+      ) satisfies CheckoutOfferAcceptanceTermsSource,
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
@@ -857,24 +857,6 @@ function lazyPolicyConsoleWritePort(
     revisePolicyDocument: (definition, documentId, params, context) =>
       requirePolicies().revisePolicyDocument(definition, documentId, params, context),
     resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
-  };
-}
-
-export function createMarketplaceOfferAcceptanceTermsSource(
-  getMarketplaceServices: () => MarketplaceServices | undefined,
-): CheckoutOfferAcceptanceTermsSource {
-  return {
-    previewOfferAcceptanceTerms: async ({ offerId, sellerAccountId, listingId }) => {
-      const offers = getMarketplaceServices()?.offers;
-      if (!offers) {
-        throw new Error("Marketplace Offer acceptance terms are unavailable.");
-      }
-      return offers.previewOfferAcceptanceTerms({
-        offerId: offerId as OfferId,
-        sellerAccountId: sellerAccountId as AccountId,
-        listingId,
-      });
-    },
   };
 }
 
