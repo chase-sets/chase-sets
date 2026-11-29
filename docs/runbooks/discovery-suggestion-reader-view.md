@@ -235,8 +235,12 @@ results or request values.
 
 Use `--trace-receipts` when the host can read the collector output. The
 comparison sends a fresh sampled W3C `traceparent` for each suggestion request
-and prints only its trace ID, method, and fixed probe label after the full
-comparison passes. Look up the nonblank Candidate GET and HEAD by trace ID:
+and prints only its trace ID, method, fixed probe label, and elapsed
+milliseconds after the full comparison passes. Elapsed time includes the
+loopback forward and response validation. Keep the incumbent and candidate
+samples for both ordinary and set-code GETs, but do not treat one smoke sample
+as an index-plan check or a latency SLO. Look up the nonblank Candidate GET
+and HEAD by trace ID:
 they must have a server span from the isolated Discovery service carrying the
 suggestion route and the expected status. An absent span or a span from only
 the incumbent is not backend-attributed proof. The trace ID is a lookup key,

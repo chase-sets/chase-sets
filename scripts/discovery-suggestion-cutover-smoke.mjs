@@ -56,6 +56,7 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   async function read(origin, path, method, status, label, inspect) {
     const traceId =
       options.recordTrace && path.startsWith(suggestionPath + "?") ? randomUUID().replaceAll("-", "") : null;
+    const startedAt = traceId ? performance.now() : 0;
     try {
       const response = await fetcher(new URL(path, origin), {
         method,
@@ -74,7 +75,8 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
         return;
       }
       const result = await inspect(response);
-      if (traceId) options.recordTrace({ label, method, traceId });
+      if (traceId)
+        options.recordTrace({ label, method, traceId, elapsedMs: Math.round(performance.now() - startedAt) });
       return result;
     } catch {
       // Do not echo URLs, query terms, response data, or transport error details.
@@ -111,7 +113,10 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   // The incumbent prefers a literal name over an earlier encoded alias, then
   // chooses the first literal occurrence rather than the last. Blank decoys
   // make either wrong choice visible without depending on another catalog row.
-  const repeatedQuery = new URLSearchParams([["q", query], ["q", " "]]);
+  const repeatedQuery = new URLSearchParams([
+    ["q", query],
+    ["q", " "],
+  ]);
   const ambiguousPath = suggestionPath + "?%71=%20&" + repeatedQuery;
   for (const [side, origin] of [
     ["Incumbent", incumbent],

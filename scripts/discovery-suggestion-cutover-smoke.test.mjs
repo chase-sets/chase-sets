@@ -83,7 +83,7 @@ describe("pre-switch Discovery suggestion smoke", () => {
     expect(rawQueries).toEqual(["?%71=%20&q=ember+%26+ash&q=+", "?%71=%20&q=ember+%26+ash&q=+"]);
   });
 
-  it("can disclose only fresh trace identities and fixed request labels for collector readback", async () => {
+  it("discloses fresh trace identities, fixed labels and elapsed time without request values", async () => {
     const fetcher = fixture();
     const recordTrace = vi.fn();
     await expect(smokeDiscoverySuggestionCutover({ ...options, recordTrace }, fetcher)).resolves.toBe(2);
@@ -101,7 +101,9 @@ describe("pre-switch Discovery suggestion smoke", () => {
         label: expect.stringMatching(url.origin === options.candidate ? /^Candidate / : /^Incumbent /),
         method: init.method,
         traceId,
+        elapsedMs: expect.any(Number),
       });
+      expect(Number.isInteger(receipt.elapsedMs) && receipt.elapsedMs >= 0).toBe(true);
       expect(JSON.stringify(receipt)).not.toContain(options.query);
     }
     expect(traceIds.size).toBe(readCalls.length);
@@ -265,6 +267,11 @@ describe("pre-switch Discovery suggestion smoke", () => {
         .map((line) => JSON.parse(line.slice(prefix.length)));
       expect(requests).toHaveLength(16);
       expect(receipts).toHaveLength(12);
+      expect(receipts.filter(({ label }) => label.endsWith("set-code read")).map(({ label }) => label)).toEqual([
+        "Incumbent set-code read",
+        "Candidate set-code read",
+      ]);
+      expect(receipts.every(({ elapsedMs }) => Number.isInteger(elapsedMs) && elapsedMs >= 0)).toBe(true);
       expect(receipts.map(({ traceId, method }) => [traceId, method])).toEqual(
         requests
           .filter(({ url }) => url.pathname === path)
