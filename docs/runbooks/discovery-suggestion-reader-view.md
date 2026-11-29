@@ -81,8 +81,9 @@ must contain exactly the Deployment and ClusterIP Service, with no bootstrap
 hook, RBAC, ingress, or other workload. The staging cluster must be verified
 before the host deploys the proof.
 
-The renderer requires an exact Discovery image digest and the current staging
-managed-Postgres CA digest. The only application Secret reference is the
+The renderer requires an exact Discovery image digest from the platform
+registry and the current staging managed-Postgres CA digest. It uses the
+existing platform image pull secret. The only application Secret reference is the
 `DISCOVERY_SUGGESTION_DATABASE_URL` key in `discovery-suggestion-reader`.
 The host must provision it separately for the restricted login. Use a DNS
 host and the connector's required options `sslmode=verify-full`,

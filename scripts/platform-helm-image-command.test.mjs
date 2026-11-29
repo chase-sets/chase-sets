@@ -132,6 +132,7 @@ describe("isolated Discovery suggestions staging release", () => {
     [{ environment: "preview" }, /staging-only/],
     [{ image: "registry.digitalocean.com/chase-sets/chase-sets-corten-discovery-api:latest" }, /registry digest/],
     [{ image: input.image.replace("corten-discovery-api", "platform") }, /registry digest/],
+    [{ image: input.image.replace("/chase-sets/", "/another-registry/") }, /platform registry/],
     [{ managedPostgresCaSha256: "" }, /CA digest/],
   ])("refuses an unsupported staging rollout input: %j", (override, reason) => {
     expect(() => buildDiscoverySuggestionStagingReleaseValues({ ...input, ...override })).toThrow(reason);
@@ -184,6 +185,7 @@ describe("isolated Discovery suggestions staging release", () => {
     const { spec, metadata } = deployment.spec.template;
     expect(spec.automountServiceAccountToken).toBe(false);
     expect(spec.serviceAccountName).toBe("default");
+    expect(spec.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
     expect(metadata.annotations["chase-sets.com/managed-postgres-ca-sha256"]).toBe(digest);
     expect(spec.volumes).toEqual([
       expect.objectContaining({

@@ -477,12 +477,14 @@ export const discoverySuggestionStagingReleaseName = "discovery-suggestion-proof
 // staging rollout. The proof worker must not hold the main rollout's wait.
 export function buildDiscoverySuggestionStagingReleaseValues({ environment, image, managedPostgresCaSha256 } = {}) {
   if (environment !== "staging") throw new Error("The isolated Discovery suggestions deployment is staging-only.");
+  const { registry, registryName } = readPlatformRuntimeValues(repoRoot).global.image;
+  const imagePrefix = `${registry}/${registryName}/chase-sets-corten-discovery-api@sha256:`;
   if (
-    !/^registry\.digitalocean\.com\/[a-z0-9][a-z0-9-]*\/chase-sets-corten-discovery-api@sha256:[a-f0-9]{64}$/.test(
-      image,
-    )
+    typeof image !== "string" ||
+    !image.startsWith(imagePrefix) ||
+    !/^[a-f0-9]{64}$/.test(image.slice(imagePrefix.length))
   ) {
-    throw new Error("An exact Discovery suggestions registry digest is required.");
+    throw new Error("An exact Discovery suggestions registry digest from the platform registry is required.");
   }
   if (!/^[a-f0-9]{64}$/.test(managedPostgresCaSha256)) {
     throw new Error("The current staging managed Postgres CA digest is required.");
