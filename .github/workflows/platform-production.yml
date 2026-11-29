@@ -1796,6 +1796,7 @@ jobs:
           terraform show -json tfplan > artifacts/terraform-plans/staging-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
+          node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload staging Terraform plan
@@ -3972,6 +3973,7 @@ jobs:
           terraform show -json tfplan > artifacts/terraform-plans/production-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/production-tfplan.json --title="Production Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
+          node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/production-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload production Terraform plan
