@@ -3,8 +3,9 @@ import { Hono } from "hono";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { createId, type AccountId, type TenantId, type UserId } from "@chase-sets/primitives/typed-ids";
 import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
+import { identitySeedIds } from "@chase-sets/identity/server";
 import * as inventoryServer from "@chase-sets/inventory/server";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { isChannelsServices } from "@chase-sets/channels/server";
@@ -72,7 +73,7 @@ describe("channels-services-production-ports", () => {
     expect(createServices.mock.calls[0]?.[1]?.channelSaleRecorder).toBeUndefined();
   });
 
-  it("binds the API's Inventory sale recorder once per command with the command account and both pools", async ({
+  it("binds the API's Inventory sale recorder once per command with generated and legacy seed accounts", async ({
     onTestFinished,
   }) => {
     createStoreFixture();
@@ -121,7 +122,7 @@ describe("channels-services-production-ports", () => {
     expect(bindRecorder).not.toHaveBeenCalled();
 
     const first: inventoryServer.RecordExternalChannelSaleCommand = {
-      accountId: "acc_synthetic_first",
+      accountId: createId("acc"),
       inventoryItemId: "synthetic-item",
       storageLocationId: "synthetic-location",
       saleKey: {
@@ -132,7 +133,7 @@ describe("channels-services-production-ports", () => {
       },
       requestedQuantity: 1,
     };
-    const second = { ...first, accountId: "acc_synthetic_second" };
+    const second = { ...first, accountId: identitySeedIds.demo.accountId };
     await expect(channelSaleRecorder(first)).resolves.toBe(outcome);
     await expect(channelSaleRecorder(second)).rejects.toBe(failure);
 

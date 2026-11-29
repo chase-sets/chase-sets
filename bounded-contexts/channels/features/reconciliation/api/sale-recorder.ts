@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { ChannelReconciliationRuntimeDependencies } from "../domain/contracts";
 
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
@@ -12,10 +12,10 @@ export function createChannelsApiExternalChannelSaleRecorder(
 ): RecordExternalChannelSale {
   return async (command) =>
     bindRecorder({
-      tenantId: "tnt_channels_api" as TenantId,
+      tenantId: "tnt_channels_api",
       audit: {
-        performedByUserId: "usr_channels_api" as UserId,
-        forAccountId: command.accountId as AccountId,
+        performedByUserId: "usr_channels_api",
+        forAccountId: parseTypedId(command.accountId, "acc"),
       },
     })(command);
 }
