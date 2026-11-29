@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -7,7 +8,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as discoveryModule } from "../../../index";
 import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
@@ -49,6 +50,44 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
 let pool: PgTransactionalPool;
+
+// Only the opt-in, loopback parity run needs a role. Roll back its creation
+// along with its grants so no cluster-wide role survives this comparison.
+async function withSuggestionParityReader(compare: (reader: PgQueryable) => Promise<void>) {
+  if (!rustParityExecutable) return compare(pool);
+  const role = `suggest_reader_${randomUUID().replaceAll("-", "")}`;
+  const reader = await pool.connect();
+  let rollbackError: unknown;
+  try {
+    await reader.query("BEGIN");
+    await reader.query(`CREATE ROLE ${role} NOLOGIN`);
+    await reader.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+    await reader.query(`GRANT SELECT
+      (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
+      ON public.discovery_search_items TO ${role}`);
+    await reader.query(`SET LOCAL ROLE ${role}`);
+    expect((await reader.query("SELECT current_user")).rows).toEqual([{ current_user: role }]);
+    for (const denied of [
+      "SELECT lowest_price_amount FROM public.discovery_search_items LIMIT 0",
+      "UPDATE public.discovery_search_items SET title = 'not written' WHERE false",
+    ]) {
+      await reader.query("SAVEPOINT permission_probe");
+      await expect(reader.query(denied)).rejects.toMatchObject({ code: "42501" });
+      await reader.query("ROLLBACK TO SAVEPOINT permission_probe");
+      await reader.query("RELEASE SAVEPOINT permission_probe");
+    }
+    await compare(reader);
+  } finally {
+    try {
+      await reader.query("ROLLBACK");
+    } catch (error) {
+      rollbackError = error;
+      throw error;
+    } finally {
+      reader.release(rollbackError);
+    }
+  }
+}
 
 async function seedItems(): Promise<void> {
   await pool.query("DELETE FROM discovery_search_items", []);
@@ -113,14 +152,6 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     const unused = async (): Promise<never> => {
       throw new Error("The suggestion route must not use another search operation.");
     };
-    const app = discoveryItemSearchRoutes({
-      suggestItems: (query, limit) => suggestDiscoveryItems(pool, query, fixtureVocabulary, limit),
-      searchItems: unused,
-      previewBulkAdd: unused,
-      rebuildSearchIndex: unused,
-      projectors: [],
-    });
-
     const fixtureIds = suggestionParity.rows.map(({ catalogItemId }) => catalogItemId);
     const expectedItems = new Map(
       suggestionParity.rows.map(({ catalogItemId, title, subtitle, slug, category }) => [
@@ -149,24 +180,33 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
           ],
         );
       }
-      for (const { name, query, limit, ids } of suggestionParity.requests) {
-        const params = new URLSearchParams({ q: query });
-        if (limit !== null) params.set("limit", limit);
-        const path = `/suggest?${params}`;
-        const response = await app.request(path);
-        expect(response.status, name).toBe(200);
-        const current: unknown = await response.json();
-        expect(current, name).toEqual({
-          items: ids.map((id) => expectedItems.get(id)!),
-          count: ids.length,
+      await withSuggestionParityReader(async (reader) => {
+        const app = discoveryItemSearchRoutes({
+          suggestItems: (query, limit) => suggestDiscoveryItems(reader, query, fixtureVocabulary, limit),
+          searchItems: unused,
+          previewBulkAdd: unused,
+          rebuildSearchIndex: unused,
+          projectors: [],
         });
-        if (rustParityExecutable) {
-          expect(
-            await readRustSuggestions(rustParityExecutable, pool, path, suggestionParity.expansions),
-            name,
-          ).toEqual(current);
+        for (const { name, query, limit, ids } of suggestionParity.requests) {
+          const params = new URLSearchParams({ q: query });
+          if (limit !== null) params.set("limit", limit);
+          const path = `/suggest?${params}`;
+          const response = await app.request(path);
+          expect(response.status, name).toBe(200);
+          const current: unknown = await response.json();
+          expect(current, name).toEqual({
+            items: ids.map((id) => expectedItems.get(id)!),
+            count: ids.length,
+          });
+          if (rustParityExecutable) {
+            expect(
+              await readRustSuggestions(rustParityExecutable, reader, path, suggestionParity.expansions),
+              name,
+            ).toEqual(current);
+          }
         }
-      }
+      });
       if (rustParityExecutable)
         console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
     } finally {
