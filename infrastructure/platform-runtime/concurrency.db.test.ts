@@ -2443,6 +2443,8 @@ describe("busy-group-pass-attribution Postgres", () => {
       wakeLoop = createWorkerRunnerLoop({
         ...loopOptions,
         workerId: `attribution-wake-${fixture.shape}`,
+        // Match platform-worker: standard and bulk wakes cannot occupy the hot lane's slot.
+        reservedRunnerSlots: 1,
         runners: createProjectionWakeSchedulerRunners({
           workerId: `attribution-wake-${fixture.shape}`,
           controlPlane,
