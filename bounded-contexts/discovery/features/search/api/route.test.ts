@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createDiscoveryItemSearchRuntime, type DiscoveryItemSearchServices } from "./runtime";
 import { discoveryItemSearchRoutes } from "./route";
+import { createDiscoverySuggestionReader } from "./suggestion-reader-client";
 import { DISCOVERY_SEARCH_QUERY_MAX_CODE_POINTS } from "../domain/normalization";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { Hono } from "hono";
@@ -433,6 +434,73 @@ describe("discovery item search routes", () => {
       ],
       count: 1,
     });
+  });
+
+  it("runs an injected suggestion reader through the incumbent GET and HEAD contracts", async () => {
+    const item = { catalogItemId: "cat_rust", title: "Mew", subtitle: null, slug: "mew", category: null };
+    const send = vi.fn(async (_request: Request) => Response.json({ items: [item], count: 1 }));
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const policy = vi.fn(resolveQueryVocabulary);
+    const app = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(
+        { db: { query }, eventStore: {} as never, checkpointStore: {} as never },
+        {
+          resolveQueryVocabulary: policy,
+          suggestionReader: createDiscoverySuggestionReader("http://discovery-reader.invalid", send),
+        },
+      ),
+    );
+    const path = "/suggest?q=mew&q=ignored&limit=1000000000000000000000&limit=1";
+    const headers = { authorization: "Bearer synthetic-actor", cookie: "synthetic=session" };
+    const get = await app.request(path, { headers });
+    expect(get.status).toBe(200);
+    expect(await get.json()).toEqual({ items: [item], count: 1 });
+    const head = await app.request(path, { method: "HEAD", headers });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect((await app.request("/suggest?q=%20")).status).toBe(200);
+    expect((await app.request(path, { method: "POST" })).status).toBe(404);
+
+    expect(
+      send.mock.calls.map(([request]) => [request.method, new URL(request.url).search, [...request.headers]]),
+    ).toEqual([
+      ["GET", "?q=mew&limit=8", [["accept", "application/json"]]],
+      ["GET", "?q=mew&limit=8", [["accept", "application/json"]]],
+    ]);
+    expect(query).not.toHaveBeenCalled();
+    expect(policy).not.toHaveBeenCalled();
+  });
+
+  it("uses the incumbent without a reader port but does not retry there after a candidate refusal", async () => {
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const policy = vi.fn(resolveQueryVocabulary);
+    const deps = { db: { query }, eventStore: {} as never, checkpointStore: {} as never };
+    const send = vi.fn(async () => new Response(null, { status: 503 }));
+    const selected = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(deps, {
+        resolveQueryVocabulary: policy,
+        suggestionReader: createDiscoverySuggestionReader("http://discovery-reader.invalid", send),
+      }),
+    );
+    const failure = vi.fn((_error: Error) => new Response(null, { status: 500 }));
+    selected.onError(failure);
+    const path = "/suggest?q=mew";
+
+    expect((await selected.request(path)).status).toBe(500);
+    expect(failure.mock.calls[0]?.[0].message).toBe("Discovery suggestion reader returned no usable response");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(query).not.toHaveBeenCalled();
+    expect(policy).not.toHaveBeenCalled();
+
+    const incumbent = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(deps, { resolveQueryVocabulary: policy }),
+    );
+    const result = await incumbent.request(path);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ items: [], count: 0 });
+    expect(policy).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("forwards synonym suggestion text unchanged", async () => {
