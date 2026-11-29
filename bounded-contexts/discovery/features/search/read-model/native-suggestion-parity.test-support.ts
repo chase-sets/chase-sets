@@ -217,7 +217,10 @@ export async function proveNativeSuggestions(options: {
           const path = "/suggest?q=zard";
           const atMs = Date.now();
           const activated = await Promise.all(
-            [path, unicode17AliasPath].map(async (path) => ({ path, response: await options.readHonoAt(path, atMs) })),
+            [path, unicode17AliasPath, "/suggest?q=syntheticalias"].map(async (path) => ({
+              path,
+              response: await options.readHonoAt(path, atMs),
+            })),
           );
           for (const { response } of activated) {
             expect(response).toMatchObject({
