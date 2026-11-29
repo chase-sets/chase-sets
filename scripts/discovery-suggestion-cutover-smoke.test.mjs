@@ -16,6 +16,7 @@ const options = {
 };
 const path = "/api/marketplace/items/suggest";
 const neighbor = "/api/marketplace/items/bulk-cart-preview";
+const cappedLimit = "1000000000000000000000";
 const rows = [
   { catalogItemId: "item-1", category: null, slug: "ember", subtitle: null, title: "Ember" },
   { catalogItemId: "item-2", category: "Cards", slug: "ash", subtitle: "First edition", title: "Ash" },
@@ -40,7 +41,7 @@ function fixture(override = () => undefined) {
     const query = /(?:^|&)q=([^&]*)/.exec(url.search.slice(1))?.[1];
     const q = query === undefined ? null : new URLSearchParams(`q=${query}`).get("q");
     const items =
-      q === " " ? [] : q === options.setCodeQuery || url.searchParams.has("limit") ? rows.slice(0, 1) : rows;
+      q === " " ? [] : q === options.setCodeQuery || url.searchParams.get("limit") === "1" ? rows.slice(0, 1) : rows;
     return Response.json({ items, count: items.length });
   });
 }
@@ -63,10 +64,12 @@ describe("pre-switch Discovery suggestion smoke", () => {
       ["18080", path, options.query, null, "GET"],
       ["18081", path, options.query, null, "GET"],
       ["18080", path, options.query, "1", "GET"],
+      ["18080", path, options.query, cappedLimit, "GET"],
       ["18080", path, " ", null, "GET"],
       ["18080", path, " ", null, "GET"],
       ["18080", path, options.query, null, "HEAD"],
       ["18081", path, options.query, "1", "GET"],
+      ["18081", path, options.query, cappedLimit, "GET"],
       ["18081", path, " ", null, "GET"],
       ["18081", path, " ", null, "GET"],
       ["18081", path, options.query, null, "HEAD"],
@@ -88,7 +91,7 @@ describe("pre-switch Discovery suggestion smoke", () => {
     const recordTrace = vi.fn();
     await expect(smokeDiscoverySuggestionCutover({ ...options, recordTrace }, fetcher)).resolves.toBe(2);
     const readCalls = fetcher.mock.calls.filter(([url]) => url.pathname === path);
-    expect(readCalls).toHaveLength(12);
+    expect(readCalls).toHaveLength(14);
     expect(recordTrace).toHaveBeenCalledTimes(readCalls.length);
     const traceIds = new Set();
     for (const [index, [url, init]] of readCalls.entries()) {
@@ -154,6 +157,17 @@ describe("pre-switch Discovery suggestion smoke", () => {
         : undefined,
     );
     await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/^Candidate limit/);
+  });
+
+  it("refuses a candidate that turns a large finite limit into one", async () => {
+    const fetcher = fixture((side, url) =>
+      side === "candidate" && url.searchParams.get("limit") === cappedLimit
+        ? Response.json({ items: rows.slice(0, 1), count: 1 })
+        : undefined,
+    );
+    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(
+      /^Candidate large limit did not cap at the default\.$/,
+    );
   });
 
   it.each(["incumbent", "candidate"])("refuses changed query precedence on the %s", async (badSide) => {
@@ -265,8 +279,8 @@ describe("pre-switch Discovery suggestion smoke", () => {
         .split(/\r?\n/u)
         .filter((line) => line.startsWith(prefix))
         .map((line) => JSON.parse(line.slice(prefix.length)));
-      expect(requests).toHaveLength(16);
-      expect(receipts).toHaveLength(12);
+      expect(requests).toHaveLength(18);
+      expect(receipts).toHaveLength(14);
       expect(receipts.filter(({ label }) => label.endsWith("set-code read")).map(({ label }) => label)).toEqual([
         "Incumbent set-code read",
         "Candidate set-code read",

@@ -255,8 +255,9 @@ node scripts/discovery-suggestion-cutover-smoke.mjs \
 
 The command uses only GET and HEAD. It refuses non-loopback origins or
 redirects, checks both services are the intended sides, compares the full
-ordered JSON results of both queries, verifies a one-result limit preserves
-the first header result, and checks blank and HEAD. It also verifies that an
+ordered JSON results of both queries, verifies the one-result and oversized
+limits preserve the first result and default cap respectively, and checks
+blank and HEAD. It also verifies that an
 earlier encoded name and a later duplicate do not override the first literal
 `q` parameter. The neighboring bulk-cart preview must continue to answer only
 on the incumbent. The command prints counts or failure labels, not catalog
@@ -324,7 +325,11 @@ the existing `/items/:id` declaration before routing to `/items/suggest`;
 the API route fixture asserts that neither method reads suggestions on a
 stale receipt and that both resume once the projection catches up. Preserve
 that behavior instead of sending receipts or caller credentials to the
-isolated service. Correlate each nonblank check with a
+isolated service. If the selected backend receives an already parsed numeric
+limit over HTTP, clamp it before serialization. For example, a decimal
+`1000000000000000000000` reaches the incumbent cap of eight, but naively
+serializing the parsed JavaScript number as `1e+21` makes the native
+decimal-prefix parser read one. Correlate each nonblank check with a
 backend-attributed trace or counter; a matching response alone could be
 from the TypeScript backend. Keep neighboring routes and
 unsupported methods on the incumbent contract; roll back by selecting the

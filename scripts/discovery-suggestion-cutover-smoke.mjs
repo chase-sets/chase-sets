@@ -110,6 +110,9 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   if (current.count < 2) throw new Error("Use a query with at least two incumbent suggestions to test the limit.");
 
   const limitedPath = suggestionPath + "?" + new URLSearchParams({ q: query, limit: "1" });
+  // A typed backend adapter must not stringify this parsed Number as "1e+21":
+  // a downstream decimal-prefix parser reads that as one, not the default cap.
+  const cappedPath = suggestionPath + "?" + new URLSearchParams({ q: query, limit: "1000000000000000000000" });
   // The incumbent prefers a literal name over an earlier encoded alias, then
   // chooses the first literal occurrence rather than the last. Blank decoys
   // make either wrong choice visible without depending on another catalog row.
@@ -126,6 +129,8 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
     if (!isDeepStrictEqual(limited, { items: current.items.slice(0, 1), count: 1 })) {
       throw new Error(`${side} limit did not preserve the first ranked result.`);
     }
+    const capped = await read(origin, cappedPath, "GET", 200, `${side} capped read`, suggestions);
+    if (!isDeepStrictEqual(capped, current)) throw new Error(`${side} large limit did not cap at the default.`);
     const ambiguous = await read(origin, ambiguousPath, "GET", 200, `${side} query precedence`, suggestions);
     if (!isDeepStrictEqual(ambiguous, current)) {
       throw new Error(`${side} query precedence did not preserve the first literal search.`);
