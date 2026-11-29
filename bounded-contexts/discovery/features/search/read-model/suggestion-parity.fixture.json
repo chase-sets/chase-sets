@@ -127,6 +127,26 @@
       "limit": "2.9",
       "ids": ["cat_parity_rank", "cat_parity_a"]
     },
+    {
+      "name": "the 80-code-point boundary preserves the matching synonym and drops the suffix",
+      "rawQuery": "q=+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++embermismatch",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "literal query and limit names outrank percent-encoded spellings",
+      "rawQuery": "%71=zard&q=ember&%6Cimit=1&limit=3",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "malformed contiguous escape does not turn into a leading digit",
+      "rawQuery": "q=ember&limit=%31%FF",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "percent-encoded names still work when no literal spelling is present",
+      "rawQuery": "%71=ember&%6Cimit=+2",
+      "ids": ["cat_parity_rank", "cat_parity_a"]
+    },
     { "name": "limit clamps to one", "query": "emberd", "limit": "-9", "ids": ["cat_parity_rank"] },
     {
       "name": "set code blocks synonym expansion",

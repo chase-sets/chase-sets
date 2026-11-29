@@ -75,6 +75,9 @@ async fn main() -> Result<(), Failure> {
         output: io::stdout(),
     };
     let request: Request = fixture.receive()?;
-    let answer = get_suggestions(&mut fixture, &request.uri.parse()?, &request.vocabulary).await?;
+    let answer = get_suggestions(&mut fixture, &request.uri.parse()?, || {
+        std::future::ready(Ok(&request.vocabulary))
+    })
+    .await?;
     fixture.send(json!({"kind": "result", "value": answer}))
 }

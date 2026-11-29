@@ -226,10 +226,13 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
   });
 
-  it("refuses both consumers when only the executed SQL changes", () => {
+  it.each([
+    ["rank limit", "LIMIT $4", "LIMIT ($4 + 1)"],
+    ["set-code probe bound", "candidate.set_code LIMIT 1", "candidate.set_code LIMIT 2"],
+  ])("refuses both consumers when only the executed SQL changes: %s", (_name, before, after) => {
     const files = nativeFiles();
     const original = files[consumerSql];
-    files[consumerSql] = original.replace("LIMIT $4", "LIMIT ($4 + 1)");
+    files[consumerSql] = original.replace(before, after);
     expect(files[consumerSql]).not.toBe(original);
 
     const report = scanNativeFixture(files);

@@ -42,11 +42,21 @@ struct Token {
 }
 
 pub struct SuggestionQuery {
+    pub(super) blank: bool,
     tokens: Vec<Token>,
     limit: i64,
 }
 
 impl SuggestionQuery {
+    pub(super) fn is_vocabulary_key(key: &str) -> bool {
+        if key.chars().count() > 32 {
+            return false;
+        }
+        let query = Self::parse(key, None);
+        matches!(query.tokens.as_slice(), [token] if token.raw == key && !token.digit_bearing)
+            && normalize_word(key).to_lowercase() == key
+    }
+
     pub fn parse(query: &str, limit: Option<&str>) -> Self {
         let bounded: String = query.chars().take(MAX_QUERY_CODE_POINTS).collect();
         let mut tokens = Vec::new();
@@ -67,6 +77,7 @@ impl SuggestionQuery {
             }
         }
         Self {
+            blank: bounded.chars().all(js_whitespace),
             tokens,
             limit: parse_limit(limit),
         }
@@ -145,7 +156,7 @@ impl SuggestionQuery {
     }
 }
 
-fn js_whitespace(ch: char) -> bool {
+pub(super) fn js_whitespace(ch: char) -> bool {
     matches!(ch, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}'
         | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}'
         | '\u{3000}' | '\u{feff}')
@@ -167,7 +178,7 @@ fn fold_latin_marks(value: &str) -> String {
     LATIN_MARKS.replace_all(&decomposed, "$1").nfc().collect()
 }
 
-fn normalize_word(value: &str) -> String {
+pub(super) fn normalize_word(value: &str) -> String {
     NON_WORD
         .replace_all(&fold_latin_marks(value), " ")
         .trim()
