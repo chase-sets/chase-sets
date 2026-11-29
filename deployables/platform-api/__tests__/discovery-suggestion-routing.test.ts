@@ -58,7 +58,7 @@ it.each(["public", "proof"] as const)(
     expect(suggestItems).not.toHaveBeenCalled();
 
     resolveActor.mockClear();
-    const suggestion = await app.request(root + "/suggest?q=ember&q=ignored&limit=2");
+    const suggestion = await app.request(root + "/suggest?%71=ignored&q=ember&q=last&%6Cimit=1&limit=2junk");
     expect(suggestion.status).toBe(200);
     expect(await suggestion.json()).toEqual({ items, count: 1 });
     expect(suggestItems.mock.calls).toEqual([["ember", 2]]);
