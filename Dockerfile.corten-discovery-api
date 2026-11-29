@@ -27,7 +27,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cc_env="$(printf '%s' "$target" | tr -- '-' '_')"; \
     rustup target add "$target"; \
     env "CARGO_TARGET_${target_env}_LINKER=musl-gcc" "CC_${cc_env}=musl-gcc" \
-      cargo build --release --locked --target "$target" --bin corten-discovery-api; \
+      cargo build --release --locked --target "$target" -p corten-discovery-api --bin corten-discovery-api; \
     install -D -m 0555 "target/$target/release/corten-discovery-api" /out/corten-discovery-api; \
     readelf -l /out/corten-discovery-api > /tmp/discovery-program-headers; \
     readelf -d /out/corten-discovery-api > /tmp/discovery-dynamic-entries; \

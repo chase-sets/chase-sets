@@ -12,7 +12,7 @@ publish = false
 # forward as main moves; see README.md, "Corten pin".
 corten = { git = "https://github.com/corten-run/corten", rev = "29bfe8256d601401fc43ed0b78929a21d0ad8c2f", package = "corten-run", features = ["compress", "json", "zones"] }
 corten-ui = { git = "https://github.com/corten-run/corten", rev = "29bfe8256d601401fc43ed0b78929a21d0ad8c2f" }
-platform = { package = "corten-pilot-platform", path = "platform" }
+platform = { package = "corten-pilot-platform", path = "platform", default-features = false }
 percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false }
 bytes = "1"

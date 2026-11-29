@@ -30,8 +30,10 @@ When tracing is enabled, the service joins a valid incoming W3C trace, as
 the incumbent API does. Trace context affects observability only.
 
 `Dockerfile.corten-discovery-api` packages the standalone release binary as
-a non-root image, without Node or a shell in the runtime. The build checks
-static linkage and refuses to start with only the generic database variable,
+a non-root image, without Node or a shell in the runtime. The API uses the
+shared platform observability without its `web-ui` feature, so building the
+service does not require exporting design tokens from the web apps. The build
+checks static linkage and refuses to start with only the generic database variable,
 with networking disabled. The trust root for the restricted Postgres login
 must still be mounted at the approved connector path; system CA certificates
 are not used in its place. No deploy workflow currently builds or runs this
