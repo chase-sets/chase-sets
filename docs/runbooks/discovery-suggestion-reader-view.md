@@ -120,19 +120,35 @@ the first header result, and checks blank and HEAD. The neighboring bulk-cart
 preview must continue to answer only on the incumbent. The command prints
 counts or failure labels, not catalog results or request values.
 
-This is pre-switch evidence, not an ingress or canary test. The Marketplace
-Corten client sends suggestion reads to the internal platform API, including
-the anonymous header and signed-in seller item picker. Changing only public
-ingress cannot move those callers.
+This is pre-switch evidence, not an ingress or canary test. Changing only
+public ingress cannot move the two Marketplace Corten callers: both use
+`ListingCreate::suggest` against the internal platform API.
+
+1. Verify an unauthenticated GET and a bodyless HEAD at the public
+   `/api/marketplace/items/suggest` path. A nonblank query with a known
+   result must reach the selected backend. Also check that a neighboring
+   item or bulk preview still reaches its existing handler.
+2. On the anonymous Marketplace header, enter a nonblank query and verify
+   the expected suggestion points to its item page. An empty result does
+   not prove a successful read: `/search/suggest` intentionally returns
+   an empty list if its upstream request fails.
+3. As a signed-in seller, search the catalog picker at
+   `/account/listings/new` using words, not a catalog item ID. An exact ID
+   uses Inventory instead of Discovery. Verify a known item appears using
+   the picker's GET search only; do not POST the listing form.
+
+The remaining TypeScript header, listing, and Inventory components
+reference the same API contract in source. That census is not evidence
+that those components are still served. Confirm a live importer before
+counting one as a separate deployed caller.
 
 For a separately approved cutover, prefer reversible backend selection in the
 existing suggestion handler after the platform API's authentication and
 read-consistency middleware. A GET or HEAD with a freshness receipt may match
 the existing `/items/:id` declaration before routing to `/items/suggest`;
 preserve and verify that behavior instead of sending receipts or caller
-credentials to the isolated service. Verify public GET and HEAD, the anonymous
-header and the signed-in seller picker, and confirm which backend answered.
-An empty header result alone is not proof: the header also returns no
-suggestions when the upstream read fails. Keep neighboring routes and
+credentials to the isolated service. Correlate each nonblank check with a
+backend-attributed trace or counter; a matching response alone could be
+from the TypeScript backend. Keep neighboring routes and
 unsupported methods on the incumbent contract; roll back by selecting the
 incumbent backend and verifying the same paths.
