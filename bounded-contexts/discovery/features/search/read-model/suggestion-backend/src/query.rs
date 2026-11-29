@@ -3,8 +3,12 @@ use std::{
     sync::LazyLock,
 };
 
+#[path = "unicode17.rs"]
+mod unicode17;
+
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization as _;
+use unicode17::{LATIN, LETTER, MARK, NUMBER};
 
 pub const MAX_QUERY_CODE_POINTS: usize = 80;
 pub const MAX_SUGGESTIONS: i64 = 8;
@@ -13,14 +17,19 @@ const TSQUERY_PHRASE: &str = " <-> ";
 const TSQUERY_AND: &str = " & ";
 
 static SAFE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[./-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*").unwrap()
+    let start = format!("[{LETTER}{NUMBER}]");
+    let rest = format!("[{LETTER}{MARK}{NUMBER}]*");
+    Regex::new(&format!("{start}{rest}(?:[./-]{start}{rest})*")).unwrap()
 });
-static HAS_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{N}").unwrap());
-static SET_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}[\p{L}\p{M}]*$").unwrap());
+static HAS_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("[{NUMBER}]")).unwrap());
+static SET_CODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("^[{LETTER}][{LETTER}{MARK}]*$")).unwrap());
 static COLLECTOR_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\p{N}+\p{L}?(?:/\p{N}+)?$").unwrap());
-static LATIN_MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\p{Latin})\p{M}+").unwrap());
-static NON_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}]+").unwrap());
+    LazyLock::new(|| Regex::new(&format!("^[{NUMBER}]+[{LETTER}]?(?:/[{NUMBER}]+)?$")).unwrap());
+static LATIN_MARKS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("([{LATIN}])[{MARK}]+")).unwrap());
+static NON_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("[^{LETTER}{NUMBER}]+")).unwrap());
 // Keep the legacy range starting at U+8C48, not U+F900. The current index was built with it.
 static CJK_RUN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\u{3000}-\u{303f}\u{3040}-\u{309f}\u{30a0}-\u{30ff}\u{3400}-\u{4dbf}\u{4e00}-\u{9fff}\u{8c48}-\u{faff}\u{ff00}-\u{ffef}\u{ac00}-\u{d7af}]+").unwrap()

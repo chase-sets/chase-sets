@@ -4,6 +4,7 @@
     "document": { "expansions": { "sq": "\uFEFFSquirtle  ", "リザードン": "Charizard" } },
     "expected": { "sq": "Squirtle", "リザードン": "Charizard" }
   },
+  { "document": { "expansions": { "𞛀": "charizard" } }, "expected": { "𞛀": "charizard" } },
   { "document": null, "expected": null },
   { "document": {}, "expected": null },
   { "document": [{}], "expected": null },
