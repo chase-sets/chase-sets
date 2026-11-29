@@ -50,6 +50,21 @@ describe("channel-reconciliation-real-composition-contract", () => {
     expect(worker).not.toMatch(/channelSaleRecorder[\s\S]{0,120}\bthrow\b/);
   });
 
+  it("keeps API sale attribution in Channels rather than the API host", () => {
+    const server = source("bounded-contexts/channels/server.ts");
+    const host = source("deployables/platform-api/src/app.ts");
+    expect(
+      server.includes(
+        'export { createChannelsApiExternalChannelSaleRecorder } from "./features/reconciliation/api/sale-recorder"',
+      ),
+      "Channels server must export the API sale recorder",
+    ).toBe(true);
+    expect(host.includes("createChannelsApiExternalChannelSaleRecorder("), "the API host must use the export").toBe(
+      true,
+    );
+    expect(host.match(/\b(?:tnt_channels_api|usr_channels_api|createPlatformApiChannelSaleRecorder)\b/g)).toBeNull();
+  });
+
   it("keeps the queue-owned hold interface required and checks both actual admission paths", () => {
     const contracts = source("bounded-contexts/channels/features/outbound-sync/domain/contracts.ts");
     const inline = source("bounded-contexts/channels/features/outbound-sync/api/runtime.ts");

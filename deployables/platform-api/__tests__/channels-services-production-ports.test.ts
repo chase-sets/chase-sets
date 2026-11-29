@@ -5,7 +5,7 @@ import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-pos
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
-import { createStorageLocationAuthority } from "@chase-sets/inventory/server";
+import * as inventoryServer from "@chase-sets/inventory/server";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { isChannelsServices } from "@chase-sets/channels/server";
 import { module as channelsModule } from "@chase-sets/channels";
@@ -45,7 +45,7 @@ function createStoreFixture() {
 }
 
 describe("channels-services-production-ports", () => {
-  it("the API host without an Inventory pool reaches the named Channels createServices guard", () => {
+  it("the API host without an Inventory pool reaches the named Channels createServices guard", ({ onTestFinished }) => {
     createStoreFixture();
     const unavailable = async (): Promise<never> => {
       throw new Error("composition must not query storage");
@@ -55,6 +55,9 @@ describe("channels-services-production-ports", () => {
       apiContextRegistry.filter((entry) => entry.contextName !== "inventory").map((entry) => [entry.contextName, pool]),
     );
     const createServices = vi.spyOn(channelsModule, "createServices");
+    onTestFinished(() => {
+      createServices.mockRestore();
+    });
     expect(() =>
       createPlatformApiHost({
         pools,
@@ -65,8 +68,86 @@ describe("channels-services-production-ports", () => {
         },
       }),
     ).toThrow("Channels reconciliation requires the typed Inventory channelSaleRecorder host port.");
-    expect(createServices).toHaveBeenCalled();
-    createServices.mockRestore();
+    expect(createServices).toHaveBeenCalledTimes(1);
+    expect(createServices.mock.calls[0]?.[1]?.channelSaleRecorder).toBeUndefined();
+  });
+
+  it("binds the API's Inventory sale recorder once per command with the command account and both pools", async ({
+    onTestFinished,
+  }) => {
+    createStoreFixture();
+    const unavailable = async (): Promise<never> => {
+      throw new Error("sale recorder composition must not query storage");
+    };
+    const pool = { query: unavailable, connect: unavailable };
+    const inventoryPool = { ...pool };
+    const marketplacePool = { ...pool };
+    const pools = {
+      ...Object.fromEntries(apiContextRegistry.map((entry) => [entry.contextName, pool])),
+      inventory: inventoryPool,
+      marketplace: marketplacePool,
+    };
+    const createServices = vi.spyOn(channelsModule, "createServices");
+    const bindRecorder = vi.spyOn(inventoryServer, "createInventoryExternalChannelSaleRecorderForPool");
+    onTestFinished(() => {
+      createServices.mockRestore();
+      bindRecorder.mockRestore();
+    });
+
+    const outcome: inventoryServer.RecordExternalChannelSaleOutcome = {
+      code: "external-channel-sale-history-invalid",
+      saleStreamId: "synthetic-sale-stream",
+      reason: "empty-existing-stream",
+      eventIndex: null,
+    };
+    const failure = new Error("synthetic Inventory sale recorder failure");
+    const record = vi
+      .fn<inventoryServer.RecordExternalChannelSale>()
+      .mockResolvedValueOnce(outcome)
+      .mockRejectedValueOnce(failure);
+    bindRecorder.mockReturnValue(record);
+
+    createPlatformApiHost({
+      pools,
+      runtimeProfile: "public",
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        processorGateway: createFakePaymentProcessorGateway(),
+      },
+    });
+    expect(createServices).toHaveBeenCalledTimes(1);
+    const channelSaleRecorder = createServices.mock.calls[0]?.[1]?.channelSaleRecorder;
+    if (!channelSaleRecorder) throw new Error("Expected the mounted Channels sale recorder port.");
+    expect(bindRecorder).not.toHaveBeenCalled();
+
+    const first: inventoryServer.RecordExternalChannelSaleCommand = {
+      accountId: "acc_synthetic_first",
+      inventoryItemId: "synthetic-item",
+      storageLocationId: "synthetic-location",
+      saleKey: {
+        version: "v1",
+        providerKey: "tcgplayer",
+        sellerEnvironmentLineage: "synthetic-lineage",
+        orderLineIdentity: "synthetic-order-line",
+      },
+      requestedQuantity: 1,
+    };
+    const second = { ...first, accountId: "acc_synthetic_second" };
+    await expect(channelSaleRecorder(first)).resolves.toBe(outcome);
+    await expect(channelSaleRecorder(second)).rejects.toBe(failure);
+
+    expect(bindRecorder).toHaveBeenCalledTimes(2);
+    expect(record).toHaveBeenCalledTimes(2);
+    for (const [index, command] of [first, second].entries()) {
+      const [writePool, context, consumerPool] = bindRecorder.mock.calls[index]!;
+      expect(writePool).toBe(inventoryPool);
+      expect(consumerPool).toBe(marketplacePool);
+      expect(context).toEqual({
+        tenantId: "tnt_channels_api",
+        audit: { performedByUserId: "usr_channels_api", forAccountId: command.accountId },
+      });
+      expect(record.mock.calls[index]?.[0]).toBe(command);
+    }
   });
 
   it.each(["platform-api", "platform-worker", "bootstrap"] as const)(
@@ -97,7 +178,7 @@ describe("channels-services-production-ports", () => {
                 channelConnectionIdentityReader: { resolve: async () => null },
                 channelSaleRecorder: createPlatformChannelSaleRecorder(pool),
                 storageLocationAuthority: {
-                  resolve: createStorageLocationAuthority(pool).resolveStorageLocationAuthority,
+                  resolve: inventoryServer.createStorageLocationAuthority(pool).resolveStorageLocationAuthority,
                 },
               },
             })
