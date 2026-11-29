@@ -91,9 +91,13 @@ For a separate host-approved publication:
    merge group's tree. Record the source SHA and proof run. Use
    `<registry>/chase-sets-corten-discovery-api:<source-sha>` as the publication
    tag, not as the staging image reference.
-2. Reuse `scripts/digitalocean-registry-gc-gate.mjs assert-writable` before a
-   registry write. Do not overwrite an existing tag. Reuse its digest only
-   when the prior publish receipt ties that digest to the same source,
+2. Use the existing `platform-registry-mutation` exclusion for the registry
+   write and run `scripts/digitalocean-registry-gc-gate.mjs assert-writable`
+   inside it. The command is a point-in-time check, not a lock. Platform
+   Registry Cleanup selects tags only in `chase-sets-platform`, but starts
+   garbage collection on the registry, so a separate repository is not
+   independent of that operation. Do not overwrite an existing tag. Reuse
+   its digest only when the prior publish receipt ties it to the same source,
    Dockerfile, and target platform; otherwise stop for operator review.
 3. Resolve the registry manifest to `sha256:...` and keep the reference,
    publisher receipt, and tested source SHA together. A publish rebuild is a
