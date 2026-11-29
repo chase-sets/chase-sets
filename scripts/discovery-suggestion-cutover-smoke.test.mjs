@@ -152,11 +152,11 @@ describe("pre-switch Discovery suggestion smoke", () => {
     );
   });
 
-  it("checks actual HEAD bytes, including a payload sent after the header block", async () => {
-    const header =
-      "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n";
+  const headHeaders = (fields) => `HTTP/1.1 200 OK\r\n${fields}\r\nConnection: close\r\n\r\n`;
+  const validHead = headHeaders("Content-Type: application/json\r\nContent-Length: 15");
+
+  async function withRawHead(candidateReply, exercise) {
     const requests = [];
-    let candidatePayload = "none";
     const servers = ["incumbent", "candidate"].map((side) =>
       createRawServer((socket) => {
         socket.on("error", () => {});
@@ -165,9 +165,8 @@ describe("pre-switch Discovery suggestion smoke", () => {
           request += chunk.toString("latin1");
           if (!request.endsWith("\r\n\r\n")) return;
           requests.push(request);
-          if (side === "incumbent" || candidatePayload === "none") socket.end(header);
-          else if (candidatePayload === "inline") socket.end(header + "do-not-emit");
-          else socket.write(header, () => setTimeout(() => socket.end("do-not-emit"), 20));
+          if (side === "incumbent") socket.end(validHead);
+          else candidateReply(socket);
         });
       }),
     );
@@ -188,24 +187,83 @@ describe("pre-switch Discovery suggestion smoke", () => {
             init,
           ),
         );
-      await expect(run()).resolves.toBe(2);
-      const headReceipts = recordTrace.mock.calls.map(([receipt]) => receipt).filter(({ method }) => method === "HEAD");
-      expect(requests).toHaveLength(2);
-      expect(headReceipts).toHaveLength(2);
-      for (const [index, request] of requests.entries()) {
-        expect(request).toMatch(/^HEAD \/api\/marketplace\/items\/suggest\?q=ember\+%26\+ash HTTP\/1\.1\r\n/);
-        expect(request).toContain("\r\nConnection: close\r\n");
-        expect(request).toMatch(
-          new RegExp(`\\r\\ntraceparent: 00-${headReceipts[index].traceId}-[0-9a-f]{16}-01\\r\\n`),
-        );
-      }
-      for (candidatePayload of ["inline", "delayed"]) {
-        await expect(run()).rejects.toThrow(/^Candidate HEAD failed\.$/);
-      }
+      await exercise({ run, requests, recordTrace });
     } finally {
       await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
     }
+  }
+
+  it("accepts actual bodyless HEAD responses with nonzero Content-Length and preserves trace headers", async () => {
+    await withRawHead(
+      (socket) => socket.end(validHead),
+      async ({ run, requests, recordTrace }) => {
+        await expect(run()).resolves.toBe(2);
+        const headReceipts = recordTrace.mock.calls
+          .map(([receipt]) => receipt)
+          .filter(({ method }) => method === "HEAD");
+        expect(requests).toHaveLength(2);
+        expect(headReceipts).toHaveLength(2);
+        for (const [index, request] of requests.entries()) {
+          expect(request).toMatch(/^HEAD \/api\/marketplace\/items\/suggest\?q=ember\+%26\+ash HTTP\/1\.1\r\n/);
+          expect(request).toContain("\r\nConnection: close\r\n");
+          expect(request).toMatch(
+            new RegExp(`\\r\\ntraceparent: 00-${headReceipts[index].traceId}-[0-9a-f]{16}-01\\r\\n`),
+          );
+        }
+      },
+    );
   });
+
+  it.each([
+    ["nonnumeric Content-Length", "Content-Type: application/json\r\nContent-Length: nope"],
+    ["overflowing Content-Length", "Content-Type: application/json\r\nContent-Length: 18446744073709551616"],
+    ["conflicting framing", "Content-Type: application/json\r\ncontent-length: 15\r\nTransfer-Encoding: chunked"],
+    ["repeated Content-Length", "Content-Type: application/json\r\nContent-Length: 15\r\nContent-Length: 15"],
+    ["wrong media type", "Content-Type: text/plain\r\nContent-Length: 15"],
+    ["repeated media type", "Content-Type: application/json\r\nContent-Type: application/json"],
+    ["oversized header", "Content-Type: application/json\r\nX-Large: " + "a".repeat(16_384)],
+  ])("refuses a wire HEAD with %s", async (_scenario, fields) => {
+    await withRawHead(
+      (socket) => socket.end(headHeaders(fields)),
+      async ({ run }) => {
+        await expect(run()).rejects.toThrow(/^Candidate HEAD failed\.$/);
+      },
+    );
+  });
+
+  it("accepts a bodyless HEAD advertising Transfer-Encoding alone", async () => {
+    await withRawHead(
+      (socket) => socket.end(headHeaders("Content-Type: application/json\r\nTransfer-Encoding: chunked")),
+      async ({ run }) => {
+        await expect(run()).resolves.toBe(2);
+      },
+    );
+  });
+
+  it.each(["inline", "delayed"])("refuses a wire HEAD with an %s payload", async (delivery) => {
+    await withRawHead(
+      (socket) => {
+        if (delivery === "inline") socket.end(validHead + "do-not-emit");
+        else socket.write(validHead, () => setTimeout(() => socket.end("do-not-emit"), 20));
+      },
+      async ({ run }) => {
+        await expect(run()).rejects.toThrow(/^Candidate HEAD failed\.$/);
+      },
+    );
+  });
+
+  it("times out a bodyless HEAD that never reaches EOF", async () => {
+    await withRawHead(
+      (socket) => {
+        const fixtureLimit = setTimeout(() => socket.end(), 7_000);
+        socket.once("close", () => clearTimeout(fixtureLimit));
+        socket.write(validHead);
+      },
+      async ({ run }) => {
+        await expect(run()).rejects.toThrow(/^Candidate HEAD failed\.$/);
+      },
+    );
+  }, 10_000);
 
   it("refuses a candidate that ignores limit, even if default ranks match", async () => {
     const fetcher = fixture((side, url) =>

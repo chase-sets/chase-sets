@@ -8,6 +8,7 @@ const neighborPath = "/api/marketplace/items/bulk-cart-preview";
 const expectedFields = ["catalogItemId", "category", "slug", "subtitle", "title"];
 const requestTimeoutMs = 4_000;
 const maxHeadBytes = 16_384;
+const maxContentLength = (1n << 64n) - 1n;
 const jsonContentType = /^application\/json(?:\s*;|$)/i;
 
 function loopbackOrigin(address) {
@@ -70,11 +71,21 @@ function readWireHead(url, { headers, signal, origin }) {
       const [statusLine, ...headerLines] = pending.subarray(0, headerEnd).toString("latin1").split("\r\n");
       if (!/^HTTP\/1\.1 200(?: [\t\x20-\x7e\x80-\xff]*)?$/.test(statusLine)) return finish(false);
       const contentTypes = [];
+      let hasContentLength = false;
+      let hasTransferEncoding = false;
       for (const line of headerLines) {
         const field = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+):[ \t]*([\t\x20-\x7e\x80-\xff]*)$/.exec(line);
         if (!field) return finish(false);
-        if (field[1].toLowerCase() === "content-type") contentTypes.push(field[2].trimEnd());
+        const name = field[1].toLowerCase();
+        const value = field[2].replace(/[ \t]+$/, "");
+        if (name === "content-type") contentTypes.push(value);
+        if (name === "content-length") {
+          if (hasContentLength || !/^[0-9]+$/.test(value) || BigInt(value) > maxContentLength) return finish(false);
+          hasContentLength = true;
+        }
+        if (name === "transfer-encoding") hasTransferEncoding = true;
       }
+      if (hasContentLength && hasTransferEncoding) return finish(false);
       if (contentTypes.length !== 1 || !jsonContentType.test(contentTypes[0])) return finish(false);
       pending = null;
       complete = true;
