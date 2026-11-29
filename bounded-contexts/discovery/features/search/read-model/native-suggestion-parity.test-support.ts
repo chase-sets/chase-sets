@@ -10,7 +10,12 @@ import {
   startTlsProxy,
   type TlsProxy,
 } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
-import { proveNativeSuggestionListener, withNativeProbe } from "./native-suggestion-probe.test-support";
+import {
+  disposableSuggestionLogin,
+  fixtureCaPath,
+  proveNativeSuggestionListener,
+  withNativeProbe,
+} from "./native-suggestion-probe.test-support";
 import {
   discoverySuggestionReaderViewExistsSql,
   discoverySuggestionReaderViewLockKey,
@@ -65,7 +70,7 @@ export async function proveNativeSuggestions(options: {
   let installed = false;
   try {
     const certs = await createCertificates(directory);
-    const ca = join(directory, "digitalocean-managed-postgres-ca.pem");
+    const ca = fixtureCaPath(directory);
     await withPgTransaction(owner, async (db: PgQueryable) => {
       await installDiscoverySuggestionReaderView(db);
       // A second connection cannot cross the lifecycle lock before commit.
@@ -130,17 +135,7 @@ export async function proveNativeSuggestions(options: {
         const a = await open(certs.serverA);
         const b = await open(certs.serverB);
         const wrongName = await open(certs.serverWrongName);
-        function loginUrl(proxy: TlsProxy, secret: string) {
-          const url = new URL(`postgresql://localhost:${proxy.port}/${database}`);
-          url.username = role;
-          url.password = secret;
-          url.search = new URLSearchParams({
-            sslmode: "verify-full",
-            uselibpqcompat: "true",
-            sslrootcert: ca,
-          }).toString();
-          return url;
-        }
+        const login = (proxy: TlsProxy, secret: string) => ({ port: proxy.port, database, role, password: secret });
         await withNativeProbe(options.executable, directory, sentinel.port, async (probe) => {
           async function through(
             proxy: TlsProxy,
@@ -152,7 +147,7 @@ export async function proveNativeSuggestions(options: {
           ) {
             const previous = proxy.connections();
             const result = read({
-              database_url: loginUrl(proxy, secret).href,
+              database_url: disposableSuggestionLogin(directory, login(proxy, secret)).url.href,
               reader_role: role,
               database,
               uris: samples.map(({ path }) => path),
@@ -226,7 +221,7 @@ export async function proveNativeSuggestions(options: {
           try {
             await proveNativeSuggestionListener(
               options.serviceExecutable,
-              loginUrl(connection, password),
+              login(connection, password),
               directory,
               async (base) => {
                 const request = (path: string, method = "GET") =>
