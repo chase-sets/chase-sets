@@ -1,6 +1,6 @@
 //! Test transport only. SQL goes to the DB-profile fixture over stdio, and its rows come back here.
 use chase_sets_discovery_suggestions::{
-    SuggestionRead, SuggestionRow, Vocabulary, get_suggestions,
+    SERVED_SET_CODES, SUGGESTIONS, SuggestionRead, SuggestionRow, Vocabulary, get_suggestions,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -55,21 +55,16 @@ impl StdioFixture<'_> {
 impl SuggestionRead for StdioFixture<'_> {
     type Error = Failure;
 
-    fn served_set_codes(
-        &mut self,
-        sql: &'static str,
-        candidates: &[String],
-    ) -> Result<Vec<String>, Failure> {
-        let rows = self.query::<SetCodeRow>("set_codes", sql, (candidates,))?;
+    fn served_set_codes(&mut self, candidates: &[String]) -> Result<Vec<String>, Failure> {
+        let rows = self.query::<SetCodeRow>("set_codes", SERVED_SET_CODES, (candidates,))?;
         Ok(rows.into_iter().map(|row| row.set_code).collect())
     }
 
     fn suggestions(
         &mut self,
-        sql: &'static str,
         bindings: (&str, &str, &str, i64),
     ) -> Result<Vec<SuggestionRow>, Failure> {
-        self.query("suggestions", sql, bindings)
+        self.query("suggestions", SUGGESTIONS, bindings)
     }
 }
 

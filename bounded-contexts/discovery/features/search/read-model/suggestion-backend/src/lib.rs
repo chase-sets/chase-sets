@@ -6,11 +6,11 @@ pub use query::Vocabulary;
 use query::{QueryPlan, SuggestionQuery};
 use serde::{Deserialize, Serialize};
 
-const SERVED_SET_CODES: &str = "
+pub const SERVED_SET_CODES: &str = "
     SELECT candidate.set_code FROM unnest($1::text[]) AS candidate(set_code)
     WHERE EXISTS (SELECT 1 FROM discovery_search_items AS item WHERE item.set_code = candidate.set_code)";
 
-const SUGGESTIONS: &str = "
+pub const SUGGESTIONS: &str = "
     SELECT catalog_item_id, title, subtitle, slug,
            CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
     FROM discovery_search_items
@@ -45,19 +45,21 @@ pub struct SuggestionRow {
     pub category: Option<String>,
 }
 
-/// The candidate supplies fixed SQL and typed bindings, but grants no database access.
+/// The adapter owns statement selection; callers supply only the bindings.
+///
+/// ```compile_fail
+/// use chase_sets_discovery_suggestions::SuggestionRead;
+/// fn arbitrary<R: SuggestionRead>(reader: &mut R, sql: &'static str) {
+///     let _ = reader.served_set_codes(sql, &[]);
+/// }
+/// ```
 pub trait SuggestionRead {
     type Error;
 
-    fn served_set_codes(
-        &mut self,
-        sql: &'static str,
-        candidates: &[String],
-    ) -> Result<Vec<String>, Self::Error>;
+    fn served_set_codes(&mut self, candidates: &[String]) -> Result<Vec<String>, Self::Error>;
 
     fn suggestions(
         &mut self,
-        sql: &'static str,
         bindings: (&str, &str, &str, i64),
     ) -> Result<Vec<SuggestionRow>, Self::Error>;
 }
@@ -96,7 +98,7 @@ fn suggest<R: SuggestionRead>(
     let candidates = query.set_code_candidates();
     let mut served_codes = HashSet::new();
     if !candidates.is_empty() {
-        served_codes.extend(read.served_set_codes(SERVED_SET_CODES, &candidates)?);
+        served_codes.extend(read.served_set_codes(&candidates)?);
     }
     let Some(QueryPlan {
         english,
@@ -111,7 +113,7 @@ fn suggest<R: SuggestionRead>(
     };
 
     let items: Vec<_> = read
-        .suggestions(SUGGESTIONS, ("active", &english, &simple, limit))?
+        .suggestions(("active", &english, &simple, limit))?
         .into_iter()
         .map(|row| Suggestion {
             catalog_item_id: row.catalog_item_id,
@@ -136,17 +138,12 @@ mod tests {
     impl SuggestionRead for Unavailable {
         type Error = &'static str;
 
-        fn served_set_codes(
-            &mut self,
-            _: &'static str,
-            _: &[String],
-        ) -> Result<Vec<String>, Self::Error> {
+        fn served_set_codes(&mut self, _: &[String]) -> Result<Vec<String>, Self::Error> {
             Err("projection unavailable")
         }
 
         fn suggestions(
             &mut self,
-            _: &'static str,
             _: (&str, &str, &str, i64),
         ) -> Result<Vec<SuggestionRow>, Self::Error> {
             Err("projection unavailable")
