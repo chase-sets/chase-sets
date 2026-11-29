@@ -19,14 +19,14 @@ export function createOfferEconomicsCrossContext({
   if (!marketplace || !pricing || !commercialTerms || !settlement) return undefined;
 
   return {
-    getLockedFeeListingCohortSummary: marketplace.getLockedFeeListingCohortSummary,
-    getSellerCohortGmvSummary: pricing.getSellerCohortGmvSummary,
-    getSellerCohortWeeklyGmv: pricing.getSellerCohortWeeklyGmv,
+    getLockedFeeListingCohortSummary: (params) => marketplace.getLockedFeeListingCohortSummary(params),
+    getSellerCohortGmvSummary: (params) => pricing.getSellerCohortGmvSummary(params),
+    getSellerCohortWeeklyGmv: (params) => pricing.getSellerCohortWeeklyGmv(params),
     getPlatformGmvSummary: async (params) => {
       const summary = await pricing.getPlatformKpiSummary(params);
       return { gmvAmount: summary.gmvAmount };
     },
     resolveStandardScheduleTerms: (params) => commercialTerms.resolveStandardScheduleTerms(params),
-    getProtectionReserveSummary: settlement.getProtectionReserveSummary,
+    getProtectionReserveSummary: (params) => settlement.getProtectionReserveSummary(params),
   };
 }

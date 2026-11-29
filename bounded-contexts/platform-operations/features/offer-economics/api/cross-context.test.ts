@@ -24,24 +24,31 @@ function fixture() {
   };
 }
 
+function resolveFrom<T>(source: object, result: T) {
+  return function (this: unknown) {
+    expect(this).toBe(source);
+    return Promise.resolve(result);
+  };
+}
+
 describe("Offer Economics cross-context assembly", () => {
-  it("forwards the exact requests and producer promises, projecting only platform GMV from KPIs", async () => {
+  it("preserves source receivers, request and promise identity, and projects only platform GMV from KPIs", async () => {
     const sources = fixture();
     const range = { from: "2026-07-01", to: "2026-07-12" };
     const cohortRange = { ...range, sellerAccountIds: ["acc_synthetic"] };
     const scheduleRequest = { accountType: "business", effectiveAt: "2026-07-12T12:00:00.000Z" };
     const reads = [
-      sources.marketplace.getLockedFeeListingCohortSummary.mockResolvedValue({
-        listingsCreatedCount: 5,
-        lockedSellerAccountIds: cohortRange.sellerAccountIds,
-        weeklyListingsCreated: [],
-      }),
-      sources.pricing.getSellerCohortGmvSummary.mockResolvedValue({
-        gmvAmount: "300.00",
-        tradeCount: 2,
-        unitVolume: 2,
-      }),
-      sources.pricing.getSellerCohortWeeklyGmv.mockResolvedValue([]),
+      sources.marketplace.getLockedFeeListingCohortSummary.mockImplementation(
+        resolveFrom(sources.marketplace, {
+          listingsCreatedCount: 5,
+          lockedSellerAccountIds: cohortRange.sellerAccountIds,
+          weeklyListingsCreated: [],
+        }),
+      ),
+      sources.pricing.getSellerCohortGmvSummary.mockImplementation(
+        resolveFrom(sources.pricing, { gmvAmount: "300.00", tradeCount: 2, unitVolume: 2 }),
+      ),
+      sources.pricing.getSellerCohortWeeklyGmv.mockImplementation(resolveFrom(sources.pricing, [])),
       sources.commercialTerms.resolveStandardScheduleTerms.mockResolvedValue({
         accountType: "business",
         marketplaceSalesFeePercentageBps: 900,
@@ -50,13 +57,15 @@ describe("Offer Economics cross-context assembly", () => {
         scheduleLabel: "Business Default",
         resolvedAt: scheduleRequest.effectiveAt,
       }),
-      sources.settlement.getProtectionReserveSummary.mockResolvedValue({
-        contributionAmount: "10.00",
-        allowanceAmount: "9.00",
-        overageAmount: "1.00",
-        reversalAmount: "0.00",
-        coveredOrderCount: 1,
-      }),
+      sources.settlement.getProtectionReserveSummary.mockImplementation(
+        resolveFrom(sources.settlement, {
+          contributionAmount: "10.00",
+          allowanceAmount: "9.00",
+          overageAmount: "1.00",
+          reversalAmount: "0.00",
+          coveredOrderCount: 1,
+        }),
+      ),
     ] as const;
 
     const port = createOfferEconomicsCrossContext(sources);
