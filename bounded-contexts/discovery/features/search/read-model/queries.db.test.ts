@@ -50,13 +50,15 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
 let pool: PgTransactionalPool;
+let paritySetupPool: PgTransactionalPool | undefined;
 
 // Only the opt-in, loopback parity run needs a role. Roll back its creation
 // along with its grants so no cluster-wide role survives this comparison.
 async function withSuggestionParityReader(compare: (reader: PgQueryable) => Promise<void>) {
   if (!rustParityExecutable) return compare(pool);
+  if (!paritySetupPool) throw new Error("The disposable suggestion parity database has not been provisioned.");
   const role = `suggest_reader_${randomUUID().replaceAll("-", "")}`;
-  const reader = await pool.connect();
+  const reader = await paritySetupPool.connect();
   let rollbackError: unknown;
   try {
     await reader.query("BEGIN");
@@ -141,10 +143,17 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, pool);
     await seedItems();
+    if (rustParityExecutable) {
+      // The generated database owner cannot create roles. Use the loopback
+      // fixture's provisioner, targeting only this suite's generated database.
+      const adminUrl = new URL(databaseBaseUrl);
+      adminUrl.pathname = new URL(databaseUrls.discovery).pathname;
+      paritySetupPool = createMultiContextTestPools({ discovery: adminUrl.toString() }).discovery;
+    }
   }, 120_000);
 
   afterAll(async () => {
-    if (pool) await closeMultiContextTestPools({ discovery: pool });
+    await closeMultiContextTestPools({ discovery: pool, paritySetup: paritySetupPool });
   });
 
   it("matches the seeded suggestion HTTP contract across rank, vocabulary, and Unicode cases", async () => {
