@@ -67,6 +67,28 @@ running pod's image ID matches the artifact the registry served for its
 platform; for an image index, record the platform manifest digest as well.
 A PR-local image ID or mutable tag is not a release receipt.
 
+The `build-corten-pilot-images` job in
+`.github/workflows/platform-production.yml` only publishes admin, marketplace,
+and public. Its registry admission is the pattern, not a Discovery publisher.
+Keep this candidate out of the existing release matrix and deploy gates.
+For a separate host-approved publication:
+
+1. Check out the approved merge commit and tie its tree to the hosted image
+   and disposable TLS/HTTP proof, for example by matching the successful
+   merge group's tree. Record the source SHA and proof run. Use
+   `<registry>/chase-sets-corten-discovery-api:<source-sha>` as the publication
+   tag, not as the staging image reference.
+2. Reuse `scripts/digitalocean-registry-gc-gate.mjs assert-writable` before a
+   registry write. Do not overwrite an existing tag. Reuse its digest only
+   when the prior publish receipt ties that digest to the same source,
+   Dockerfile, and target platform; otherwise stop for operator review.
+3. Resolve the registry manifest to `sha256:...` and keep the reference,
+   publisher receipt, and tested source SHA together. A publish rebuild is a
+   different artifact from the CI-local image unless the artifact digests
+   establish otherwise. After the isolated staging apply, match the running
+   pod's platform manifest to the publication record and run the loopback
+   checks below against that pod before considering a traffic change.
+
 The staging values renderer is not connected to a deployment workflow. Render
 and inspect the manifests offline before asking the host to apply them:
 
