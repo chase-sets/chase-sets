@@ -10,8 +10,8 @@ publish = false
 [workspace.dependencies]
 # Pinned to a Corten revision on purpose: it follows Corten's main, past the 0.3.0 release. Move it
 # forward as main moves; see README.md, "Corten pin".
-corten = { git = "https://github.com/corten-run/corten", rev = "0ef89bfd14f3731873c99731369028e3b3ef6d44", package = "corten-run", features = ["compress", "json", "zones"] }
-corten-ui = { git = "https://github.com/corten-run/corten", rev = "0ef89bfd14f3731873c99731369028e3b3ef6d44" }
+corten = { git = "https://github.com/corten-run/corten", rev = "70423ce29c2882dde899feda97fc3e97668b8b01", package = "corten-run", features = ["compress", "json", "zones"] }
+corten-ui = { git = "https://github.com/corten-run/corten", rev = "70423ce29c2882dde899feda97fc3e97668b8b01" }
 platform = { package = "corten-pilot-platform", path = "platform", default-features = false }
 percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false }
