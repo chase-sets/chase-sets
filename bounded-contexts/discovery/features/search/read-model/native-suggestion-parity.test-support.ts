@@ -83,7 +83,7 @@ export async function proveNativeSuggestions(options: {
           await db.query("SET LOCAL statement_timeout = '3s'");
           const read = () => db.query("SELECT title FROM public.discovery_suggestion_items WHERE status = 'active'");
           if (expected.kind === "readable") {
-            expect((await read).rows).toEqual([{ title: expected.title }]);
+            expect((await read()).rows).toEqual([{ title: expected.title }]);
           } else {
             await db.query("SAVEPOINT publication_probe");
             await expect(read()).rejects.toMatchObject({ code: "55P03" });
