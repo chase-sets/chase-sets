@@ -47,8 +47,15 @@ macro_rules! suggestions_sql {
 
 pub const SERVED_SET_CODES: &str = served_set_codes_sql!("discovery_search_items");
 pub const SUGGESTIONS: &str = suggestions_sql!("discovery_search_items");
+// A semi-join can scan and deduplicate the entire restricted UNION view.
+// The lateral limit keeps this an indexable existence probe per candidate.
 #[cfg(feature = "native-postgres")]
-const NATIVE_SERVED_SET_CODES: &str = served_set_codes_sql!("public.discovery_suggestion_items");
+const NATIVE_SERVED_SET_CODES: &str = "
+    SELECT candidate.set_code FROM unnest($1::text[]) AS candidate(set_code)
+    JOIN LATERAL (
+        SELECT 1 FROM public.discovery_suggestion_items AS item
+        WHERE item.set_code = candidate.set_code LIMIT 1
+    ) AS present ON true";
 #[cfg(feature = "native-postgres")]
 const NATIVE_SUGGESTIONS: &str = suggestions_sql!("public.discovery_suggestion_items");
 
