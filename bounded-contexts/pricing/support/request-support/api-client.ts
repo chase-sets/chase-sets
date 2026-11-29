@@ -10,11 +10,7 @@ import type {
   PublicMarketPageData,
   PublicMarketPageSitemapEntry,
 } from "../../features/public-market-pages/read-model/queries";
-import type {
-  GetProductRollupSeriesParams,
-  ProductRollupSeriesPoint,
-} from "../../features/market-rollups/read-model/queries";
-import type { ProductMarketStatsSnapshotResponse } from "../../features/market-rollups/api/runtime";
+import { createMarketRollupsClient } from "../../features/market-rollups/api/client";
 import type { RepricingPolicyState } from "../../features/repricing-policies/domain/domain";
 import type { RepricingHaltState } from "../../features/repricing-policies/domain/halt";
 import {
@@ -282,32 +278,7 @@ export function createPricingApiClient({
         }),
       );
     },
-    async getProductRollupSeries(
-      params: GetProductRollupSeriesParams,
-    ): Promise<{ items: readonly ProductRollupSeriesPoint[] }> {
-      return parseJsonResponse(
-        await client["market-rollups"][":catalogItemId"][":productId"].series.$get({
-          param: { catalogItemId: params.catalogItemId, productId: params.productId },
-          query: {
-            from: params.from,
-            to: params.to,
-            currencyCode: params.currencyCode,
-            ...(params.granularity ? { granularity: params.granularity } : {}),
-          },
-          header: headers,
-        }),
-      );
-    },
-    async getProductMarketStatsSnapshot(
-      params: Readonly<{ catalogItemId: string; productId: string }>,
-    ): Promise<ProductMarketStatsSnapshotResponse> {
-      return parseJsonResponse(
-        await client["market-rollups"][":catalogItemId"][":productId"].stats.$get({
-          param: { catalogItemId: params.catalogItemId, productId: params.productId },
-          header: headers,
-        }),
-      );
-    },
+    ...createMarketRollupsClient(client["market-rollups"], headers, parseJsonResponse),
     /** Public, unauthenticated -- returns null on 404 rather than throwing. */
     async getPublicMarketPage(slug: string): Promise<PublicMarketPageData | null> {
       const response = await client.public["market-pages"][":slug"].$get({
