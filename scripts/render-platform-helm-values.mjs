@@ -2,6 +2,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseArgs as parseOptions } from "node:util";
+import {
+  discoverySuggestionReaderSecretKey,
+  requireDiscoverySuggestionReaderSecretName,
+} from "./discovery-suggestion-rehearsal-pod.mjs";
 import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 
 export const chartValuesRelativePath = "infrastructure/helm/platform/values.yaml";
@@ -470,6 +475,78 @@ export function buildPlatformHelmStagingValues(options = {}) {
   };
 }
 
+export const discoverySuggestionStagingReleaseName = "discovery-suggestion-proof";
+
+// These values render a separate release, never an overlay of the main
+// staging rollout. The proof worker must not hold the main rollout's wait.
+export function buildDiscoverySuggestionStagingReleaseValues({
+  environment,
+  image,
+  managedPostgresCaSha256,
+  readerSecretName,
+} = {}) {
+  if (environment !== "staging") throw new Error("The isolated Discovery suggestions deployment is staging-only.");
+  const { registry, registryName } = readPlatformRuntimeValues(repoRoot).global.image;
+  const imagePrefix = `${registry}/${registryName}/chase-sets-corten-discovery-api@sha256:`;
+  if (
+    typeof image !== "string" ||
+    !image.startsWith(imagePrefix) ||
+    !/^[a-f0-9]{64}$/.test(image.slice(imagePrefix.length))
+  ) {
+    throw new Error("An exact Discovery suggestions registry digest from the platform registry is required.");
+  }
+  if (!/^[a-f0-9]{64}$/.test(managedPostgresCaSha256)) {
+    throw new Error("The current staging managed Postgres CA digest is required.");
+  }
+  requireDiscoverySuggestionReaderSecretName(readerSecretName);
+  return {
+    global: {
+      requiredReleaseName: discoverySuggestionStagingReleaseName,
+      managedPostgresCaSha256,
+      serviceAccount: { create: false },
+      rbac: { create: false },
+    },
+    components: {
+      ...Object.fromEntries(componentOrder.map((name) => [name, { enabled: false }])),
+      "discovery-suggestion-corten": {
+        enabled: true,
+        kind: "service",
+        image,
+        replicas: 1,
+        useImageDefaultCommand: true,
+        automountServiceAccountToken: false,
+        managedPostgresCa: true,
+        env: [
+          { name: "DEPLOYMENT_ENVIRONMENT", value: "staging" },
+          {
+            name: discoverySuggestionReaderSecretKey,
+            secret: true,
+            secretName: readerSecretName,
+          },
+          { name: "OBSERVABILITY_ENABLED", value: "true" },
+          {
+            name: "OTEL_EXPORTER_OTLP_ENDPOINT",
+            value: `http://${platformHelmReleaseName}-${platformHelmChartName}-observability-collector:4318`,
+          },
+          {
+            name: "OTEL_RESOURCE_ATTRIBUTES",
+            value: "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=staging",
+          },
+        ],
+        port: 8080,
+        service: { type: "ClusterIP", port: 8080 },
+        healthPath: "/health/ready",
+        livenessPath: "/health/live",
+        readinessProbe: { timeoutSeconds: 3 },
+        resources: {
+          requests: { cpu: "50m", memory: "64Mi" },
+          limits: { cpu: "500m", memory: "256Mi" },
+        },
+      },
+    },
+  };
+}
+
 // Production runs two 2 vCPU / 4 GiB runtime nodes (1900m CPU / 3074892Ki
 // memory allocatable each). Every app pod was previously BestEffort, so the
 // scheduler had nothing to balance and the 58056846 cutover stacked all five
@@ -895,7 +972,39 @@ function parseArgs(args) {
 }
 
 function main() {
-  const result = syncPlatformHelmValues(parseArgs(process.argv.slice(2)));
+  const args = process.argv.slice(2);
+  if (args[0] === "--discovery-suggestion-staging") {
+    let options;
+    try {
+      ({ values: options } = parseOptions({
+        args: args.slice(1),
+        options: {
+          image: { type: "string", multiple: true },
+          "managed-postgres-ca-sha256": { type: "string", multiple: true },
+          "reader-secret-name": { type: "string", multiple: true },
+        },
+      }));
+      if (
+        options.image?.length !== 1 ||
+        options["managed-postgres-ca-sha256"]?.length !== 1 ||
+        options["reader-secret-name"]?.length !== 1
+      )
+        throw new Error();
+    } catch {
+      throw new Error(
+        `Usage: ${generatedBy} --discovery-suggestion-staging --image <registry digest> --managed-postgres-ca-sha256 <hex digest> --reader-secret-name <revision-specific name>`,
+      );
+    }
+    const values = buildDiscoverySuggestionStagingReleaseValues({
+      environment: "staging",
+      image: options.image[0],
+      managedPostgresCaSha256: options["managed-postgres-ca-sha256"][0],
+      readerSecretName: options["reader-secret-name"][0],
+    });
+    process.stdout.write(`${renderYaml(values)}\n`);
+    return;
+  }
+  const result = syncPlatformHelmValues(parseArgs(args));
   console.log(result.checked ? "Platform Helm values are current." : "Platform Helm values generated.");
 }
 
