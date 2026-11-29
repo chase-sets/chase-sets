@@ -39,6 +39,19 @@ through a security-barrier view can change index use. No production login,
 grant, ingress change or rollback is authorized by this runbook. The hosted
 fixture uses a generated login and disposable database.
 
+### Compatible writer receipt
+
+[Platform Deploy 46250443913](https://github.com/chase-sets/chase-sets/actions/runs/46250443913)
+passed staging and production for `3a338b32687a8c9cd1c999ceaaaaa07d89582579`.
+The staging job logged successful rollouts of both platform API and worker.
+That release contains the compatible writer from
+[#12202 Keep the restricted Discovery suggestion reader working across rebuilds](https://github.com/chase-sets/chase-sets/pull/12202)
+with no intervening changes to the Discovery read model or native connector.
+This is deployment evidence for the normal workloads, not evidence that the
+views or grants exist or that a rebuild has run in staging. Before installing
+either view, the host must recheck the then-active writer revision and any
+separately dispatched rebuild job or operator runner.
+
 ## Staging service comparison
 
 Only after the host has verified the writer and view lifecycle, use the
