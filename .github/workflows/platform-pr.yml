@@ -448,6 +448,7 @@ jobs:
             )
             (
               cd "$discovery/features/search/read-model/suggestion-backend"
+              node ./generate-unicode17.mjs --check
               cargo test --locked --target-dir "$target"
               cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
               cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity

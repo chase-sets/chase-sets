@@ -245,12 +245,33 @@ impl<S> tower::Layer<S> for SpansWithRemoteParent {
 
 struct IncomingHeaders<'a>(&'a HeaderMap);
 
+// Match the incumbent W3C parser's wire shape before handing context to the
+// SDK. The SDK accepts undersized hex fields and a trailing separator on v00.
+fn valid_trace_parent_wire(value: &str) -> bool {
+    let value = value.strip_prefix([' ', '\t']).unwrap_or(value);
+    let mut parts = value.splitn(5, '-');
+    let (Some(version), Some(trace), Some(parent), Some(flags)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let extension = parts.next();
+    let flags = if extension.is_none() { flags.strip_suffix([' ', '\t']).unwrap_or(flags) } else { flags };
+    let hex = |field: &str, width| {
+        field.len() == width && field.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    hex(version, 2)
+        && version != "ff"
+        && hex(trace, 32)
+        && hex(parent, 16)
+        && hex(flags, 2)
+        && (version != "00" || extension.is_none())
+}
+
 impl Extractor for IncomingHeaders<'_> {
     fn get(&self, key: &str) -> Option<&str> {
         let values = self.0.get_all(key);
         let mut values = values.iter();
         let first = values.next()?.to_str().ok()?;
-        values.next().is_none().then_some(first)
+        (values.next().is_none() && (key != "traceparent" || valid_trace_parent_wire(first))).then_some(first)
     }
 
     fn keys(&self) -> Vec<&str> {
@@ -423,9 +444,14 @@ mod tests {
 
         for (opt_in, headers, joins) in [
             (true, &[PARENT][..], true),
+            (true, &["01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"][..], true),
             (false, &[PARENT][..], false),
             (true, &[PARENT, PARENT][..], false),
             (true, &["malformed"][..], false),
+            (true, &["0-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"][..], false),
+            (true, &["00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1"][..], false),
+            (true, &["00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-"][..], false),
+            (true, &["00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01"][..], false),
             (true, &[][..], false),
         ] {
             let inner = tower::service_fn(|_: Request| async {

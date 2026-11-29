@@ -30,6 +30,8 @@ type Sample = Readonly<{ path: string; response: unknown }>;
 export type SuggestionViewPublication = Readonly<{ kind: "readable"; title: string } | { kind: "locked" }>;
 const firstRevisionAt = "2026-01-01T00:00:00.000Z";
 const nextRevisionAt = "2026-06-01T00:00:00.000Z";
+const unicode17Alias = "\u{1e6c0}";
+const unicode17AliasPath = `/suggest?${new URLSearchParams({ q: unicode17Alias })}`;
 
 export async function proveNativeSuggestions(options: {
   executable: string;
@@ -90,7 +92,7 @@ export async function proveNativeSuggestions(options: {
           ...policyDocuments,
           queryVocabularyPolicy.policyKey,
           { expansions: options.vocabulary },
-          { expansions: { ...options.vocabulary, parityalias: "charizard" } },
+          { expansions: { ...options.vocabulary, parityalias: "charizard", [unicode17Alias]: "charizard" } },
           firstRevisionAt,
           nextRevisionAt,
         ],
@@ -170,14 +172,20 @@ export async function proveNativeSuggestions(options: {
           await through(a, password, "login-refusal");
           const aliasPath = "/suggest?q=parityalias";
           const switchAt = Date.parse(nextRevisionAt);
-          const before = await options.readHonoAt(aliasPath, switchAt - 1);
-          expect(before).toEqual({ items: [], count: 0 });
-          await through(b, password, "read", [{ path: aliasPath, response: before }], switchAt - 1);
-          const after = await options.readHonoAt(aliasPath, switchAt);
+          const paths = [aliasPath, unicode17AliasPath, "/suggest?q=charizard"];
+          const samplesAt = (atMs: number) =>
+            Promise.all(paths.map(async (path) => ({ path, response: await options.readHonoAt(path, atMs) })));
+          const before = await samplesAt(switchAt - 1);
+          const after = await samplesAt(switchAt);
+          for (const { response } of before.slice(0, 2)) expect(response).toEqual({ items: [], count: 0 });
+          for (const { response } of after) {
+            expect(response).toMatchObject({ items: expect.arrayContaining([expect.any(Object)]) });
+          }
+          expect(after[2]).toEqual(before[2]);
+          await through(b, password, "read", before, switchAt - 1);
           const fallback = await options.readHonoAt("/suggest?q=zard", Date.parse(firstRevisionAt) - 1);
-          expect(after).not.toEqual(before);
-          expect(fallback).not.toEqual(before);
-          await through(b, password, "read", [{ path: aliasPath, response: after }], switchAt);
+          expect(fallback).not.toEqual({ items: [], count: 0 });
+          await through(b, password, "read", after, switchAt);
           await through(
             b,
             password,
@@ -196,8 +204,8 @@ export async function proveNativeSuggestions(options: {
             }
             await through(b, password, "read", options.samples, Date.parse(firstRevisionAt), http);
             await through(b, randomUUID(), "login-refusal", options.samples, Date.parse(firstRevisionAt), http);
-            await through(b, password, "read", [{ path: aliasPath, response: before }], switchAt - 1, http);
-            await through(b, password, "read", [{ path: aliasPath, response: after }], switchAt, http);
+            await through(b, password, "read", before, switchAt - 1, http);
+            await through(b, password, "read", after, switchAt, http);
             await assertServing(async (samples) => {
               await through(b, password, "read", samples);
               await through(b, password, "read", samples, Date.parse(firstRevisionAt), http);
@@ -207,10 +215,15 @@ export async function proveNativeSuggestions(options: {
         async function assertServing(assertFreshRead: (samples: readonly Sample[]) => Promise<void>) {
           // Compare before rebuilding, while the test's actual ranked rows still exist.
           const path = "/suggest?q=zard";
-          const current = await options.readHonoAt(path, Date.now());
-          expect(current).toMatchObject({
-            items: expect.arrayContaining([expect.objectContaining({ title: expect.any(String) })]),
-          });
+          const atMs = Date.now();
+          const activated = await Promise.all(
+            [path, unicode17AliasPath].map(async (path) => ({ path, response: await options.readHonoAt(path, atMs) })),
+          );
+          for (const { response } of activated) {
+            expect(response).toMatchObject({
+              items: expect.arrayContaining([expect.objectContaining({ title: expect.any(String) })]),
+            });
+          }
           const connection = await startTlsProxy(certs.serverB, backend);
           let disconnected = false;
           async function disconnect() {
@@ -230,10 +243,12 @@ export async function proveNativeSuggestions(options: {
                 expect(ready.status).toBe(200);
                 await ready.text();
                 const url = `/api/marketplace/items${path}`;
-                const get = await request(url);
-                expect(get.status).toBe(200);
-                expect(get.headers.get("content-type")).toContain("application/json");
-                expect(await get.json()).toEqual(current);
+                for (const { path, response } of activated) {
+                  const get = await request(`/api/marketplace/items${path}`);
+                  expect(get.status).toBe(200);
+                  expect(get.headers.get("content-type")).toContain("application/json");
+                  expect(await get.json()).toEqual(response);
+                }
                 const head = await request(url, "HEAD");
                 expect(head.status).toBe(200);
                 expect(head.headers.get("content-type")).toContain("application/json");

@@ -127,6 +127,7 @@ describe("Discovery suggestion packaged parity scope", () => {
     "scripts/lib/discovery-suggestion-parity-scope.mjs",
     search + "domain/query-vocabulary-default.json",
     search + "read-model/suggestion-backend/src/postgres.rs",
+    search + "read-model/suggestion-backend/src/unicode17.rs",
     search + "read-model/suggestion-backend/Cargo.toml",
     "infrastructure/event-core-postgres/native/src/lib.rs",
     "infrastructure/event-core-postgres/native/Cargo.toml",
