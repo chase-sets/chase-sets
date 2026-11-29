@@ -104,11 +104,22 @@ it.each(["public", "proof"] as const)(
     });
     expect(suggestItems).toHaveBeenCalledTimes(2);
 
+    const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
+    expect(staleHead.status).toBe(503);
+    expect(await staleHead.text()).toBe("");
+    expect(suggestItems).toHaveBeenCalledTimes(2);
+
     catalogPosition = "42";
     const current = await app.request(root + "/suggest?q=ember", { headers });
     expect(current.status).toBe(200);
     expect(await current.json()).toEqual({ items, count: 1 });
     expect(suggestItems).toHaveBeenCalledTimes(3);
+
+    const currentHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
+    expect(currentHead.status).toBe(200);
+    expect(currentHead.headers.get("content-type")).toContain("application/json");
+    expect(await currentHead.text()).toBe("");
+    expect(suggestItems).toHaveBeenCalledTimes(4);
 
     suggestItems.mockRejectedValueOnce(new Error("internal detail"));
     const failure = await app.request(root + "/suggest?q=ember");

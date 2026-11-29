@@ -133,7 +133,9 @@ not proof by itself.
 
 This is pre-switch evidence, not an ingress or canary test. Changing only
 public ingress cannot move the two Marketplace Corten callers: both use
-`ListingCreate::suggest` against the internal platform API.
+`ListingCreate::suggest` against the internal platform API. The header calls
+it anonymously from `search.rs`; the signed-in picker calls it from
+`listing_new.rs`. An ingress-only swap would leave both calls on TypeScript.
 
 1. Verify an unauthenticated GET and a bodyless HEAD at the public
    `/api/marketplace/items/suggest` path. A nonblank query with a known
@@ -157,8 +159,10 @@ For a separately approved cutover, prefer reversible backend selection in the
 existing suggestion handler after the platform API's authentication and
 read-consistency middleware. A GET or HEAD with a freshness receipt may match
 the existing `/items/:id` declaration before routing to `/items/suggest`;
-preserve and verify that behavior instead of sending receipts or caller
-credentials to the isolated service. Correlate each nonblank check with a
+the API route fixture asserts that neither method reads suggestions on a
+stale receipt and that both resume once the projection catches up. Preserve
+that behavior instead of sending receipts or caller credentials to the
+isolated service. Correlate each nonblank check with a
 backend-attributed trace or counter; a matching response alone could be
 from the TypeScript backend. Keep neighboring routes and
 unsupported methods on the incumbent contract; roll back by selecting the
