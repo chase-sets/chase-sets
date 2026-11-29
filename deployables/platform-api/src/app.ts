@@ -190,7 +190,6 @@ import {
   type ReadinessCheck,
 } from "@chase-sets/platform-runtime/health";
 import { createApiHost, resolveApiHostMounts, type ApiHostRuntime } from "@chase-sets/platform-runtime/api";
-import { createPlatformApiInventoryDraftListingConsumer } from "./inventory-draft-listing-consumer";
 import {
   createEvidenceWindowRegistrationRoutes,
   createEvidenceWindowSourceAdmissionMiddleware,
@@ -250,6 +249,7 @@ import {
 } from "@chase-sets/channels/server";
 import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
+  bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
   type MarketplaceServices,
@@ -308,8 +308,10 @@ export function createPlatformApiHost(
     }>,
 ): ApiHostRuntime & Readonly<{ initializeListingAuthority: () => Promise<void> }> {
   let runtime: ApiHostRuntime | null = null;
-  const inventoryDraftListingConsumer = createPlatformApiInventoryDraftListingConsumer(
-    () => runtime?.services.marketplace as MarketplaceServices | undefined,
+  const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer(
+    () =>
+      (runtime?.services.marketplace as Pick<MarketplaceServices, "inventoryDraftListingConsumer"> | undefined)
+        ?.inventoryDraftListingConsumer,
   );
   const runtimeProfile = options.runtimeProfile ?? "public";
   const commercialTermsPool = getPlatformApiPool(options.pools["commercial-terms"]);
