@@ -1,20 +1,15 @@
-import type { IdentityServices } from "@chase-sets/identity/server";
+import type { CommercialAccountType } from "../../../../support/runtime-support/common";
 import type { CommercialTermsAccountSource } from "../../read-model/resolve";
 
-type ReadIdentityAccount = IdentityServices["accounts"]["getAccountState"];
-type IdentityAccountState = NonNullable<Awaited<ReturnType<ReadIdentityAccount>>>;
-type FoundersWindow = NonNullable<IdentityAccountState["foundersWindow"]>;
-
-type IdentityAccount = Pick<IdentityAccountState, "id" | "accountType" | "status"> &
-  Readonly<{
-    foundersWindow?: Readonly<{
-      startedAt?: FoundersWindow["startedAt"] | null;
-      endsAt?: FoundersWindow["endsAt"] | null;
-    }> | null;
-  }>;
+type IdentityAccount = Readonly<{
+  id: string | null;
+  accountType: CommercialAccountType | null;
+  status: string;
+  foundersWindow?: Readonly<{ startedAt?: string | null; endsAt?: string | null }> | null;
+}>;
 
 type IdentityAccountReader = Readonly<{
-  getAccountState: (...args: Parameters<ReadIdentityAccount>) => Promise<IdentityAccount | null>;
+  getAccountState: (accountId: string) => Promise<IdentityAccount | null>;
 }>;
 
 export function createIdentityCommercialTermsAccountSource(
