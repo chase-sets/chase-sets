@@ -1,4 +1,3 @@
-import type { ChannelConnectionServices } from "@chase-sets/channels/server";
 import { createChannelConnectionIdentityReader } from "../../features/economics/api/channel-connection-identity-reader";
 import type { PricingHostPorts } from "./services";
 
@@ -9,7 +8,7 @@ export function createPricingHostPorts({
 }: Readonly<{
   hasPricingPool: boolean;
   commercialTermsResolver: PricingHostPorts["commercialTermsResolver"] | undefined;
-  getChannelConnections: () => Pick<ChannelConnectionServices, "getConnection"> | undefined;
+  getChannelConnections: Parameters<typeof createChannelConnectionIdentityReader>[0];
 }>): Pick<PricingHostPorts, "commercialTermsResolver" | "channelConnectionIdentityReader"> | undefined {
   if (!hasPricingPool) return undefined;
   if (!commercialTermsResolver) {
