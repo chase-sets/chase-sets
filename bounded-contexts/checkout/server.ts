@@ -15,6 +15,7 @@ export {
   type CheckoutCommandAttemptResolvedState,
 } from "./features/command-attempts/api/contracts";
 export { ACCOUNT_SELL_LIST_ADD_LINE_HANDOFF } from "./support/request-support/account-sell-list-handoffs";
+export { createSellerCheckoutOwners } from "./features/sell-list/api/seller-checkout-owners";
 export { createCheckoutUcpHandlers } from "./support/ucp-support/checkout";
 export {
   appendAnonymousCartCookie,

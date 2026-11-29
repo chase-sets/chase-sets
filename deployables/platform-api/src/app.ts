@@ -4,7 +4,6 @@ import { createCheckoutClosedMiddleware } from "./middleware/checkout-closed";
 import { module as authModule } from "@chase-sets/auth";
 import type { ShipmentGroupAdmissionAuthority } from "@chase-sets/order-groups";
 import type { module as fulfillmentModule } from "@chase-sets/fulfillment";
-import type { module as checkoutModule } from "@chase-sets/checkout";
 import {
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
@@ -18,6 +17,7 @@ import {
 import {
   createCheckoutUcpHandlers,
   createCheckoutInventoryReservationAuthority,
+  createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
   type CheckoutOfferAcceptanceTermsSource,
 } from "@chase-sets/checkout/server";
@@ -724,7 +724,13 @@ export function createPlatformApiHost(
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
       ...(commercialTermsResolver ? { commercialTermsResolver } : {}),
       ...(fulfillmentPool && settlementPool
-        ? { sellerCheckoutOwners: createPlatformSellerCheckoutOwners(fulfillmentPool, settlementPool) }
+        ? {
+            sellerCheckoutOwners: createSellerCheckoutOwners({
+              readRisk: createSellerCheckoutRiskReader(settlementPool),
+              readFulfillment: createSellerCheckoutReadinessReader(fulfillmentPool),
+              shipping: createSellerShippingSetupServices({ pool: fulfillmentPool }),
+            }),
+          }
         : {}),
       offerAcceptanceTermsSource: createMarketplaceOfferAcceptanceTermsSource(
         () => runtime?.services.marketplace as MarketplaceServices | undefined,
@@ -818,16 +824,6 @@ function createPublicPolicySource<Value>(
       };
     },
   };
-}
-
-function createPlatformSellerCheckoutOwners(fulfillmentPool: PgTransactionalPool, settlementPool: PgTransactionalPool) {
-  const shipping = createSellerShippingSetupServices({ pool: fulfillmentPool });
-  return {
-    readRisk: createSellerCheckoutRiskReader(settlementPool),
-    readFulfillment: createSellerCheckoutReadinessReader(fulfillmentPool),
-    resolveOrigin: shipping.resolveOrigin,
-    invalidateAnonymousOwner: shipping.invalidateAnonymousOwner,
-  } satisfies NonNullable<NonNullable<Parameters<typeof checkoutModule.createServices>[1]>["sellerCheckoutOwners"]>;
 }
 
 function getPlatformApiPool(value: unknown): PgTransactionalPool | undefined {
