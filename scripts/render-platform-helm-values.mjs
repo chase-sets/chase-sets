@@ -3,6 +3,10 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseOptions } from "node:util";
+import {
+  discoverySuggestionReaderSecretKey,
+  requireDiscoverySuggestionReaderSecretName,
+} from "./discovery-suggestion-rehearsal-pod.mjs";
 import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 
 export const chartValuesRelativePath = "infrastructure/helm/platform/values.yaml";
@@ -475,7 +479,12 @@ export const discoverySuggestionStagingReleaseName = "discovery-suggestion-proof
 
 // These values render a separate release, never an overlay of the main
 // staging rollout. The proof worker must not hold the main rollout's wait.
-export function buildDiscoverySuggestionStagingReleaseValues({ environment, image, managedPostgresCaSha256 } = {}) {
+export function buildDiscoverySuggestionStagingReleaseValues({
+  environment,
+  image,
+  managedPostgresCaSha256,
+  readerSecretName,
+} = {}) {
   if (environment !== "staging") throw new Error("The isolated Discovery suggestions deployment is staging-only.");
   const { registry, registryName } = readPlatformRuntimeValues(repoRoot).global.image;
   const imagePrefix = `${registry}/${registryName}/chase-sets-corten-discovery-api@sha256:`;
@@ -489,6 +498,7 @@ export function buildDiscoverySuggestionStagingReleaseValues({ environment, imag
   if (!/^[a-f0-9]{64}$/.test(managedPostgresCaSha256)) {
     throw new Error("The current staging managed Postgres CA digest is required.");
   }
+  requireDiscoverySuggestionReaderSecretName(readerSecretName);
   return {
     global: {
       requiredReleaseName: discoverySuggestionStagingReleaseName,
@@ -509,9 +519,9 @@ export function buildDiscoverySuggestionStagingReleaseValues({ environment, imag
         env: [
           { name: "DEPLOYMENT_ENVIRONMENT", value: "staging" },
           {
-            name: "DISCOVERY_SUGGESTION_DATABASE_URL",
+            name: discoverySuggestionReaderSecretKey,
             secret: true,
-            secretName: "discovery-suggestion-reader",
+            secretName: readerSecretName,
           },
           { name: "OBSERVABILITY_ENABLED", value: "true" },
           {
@@ -971,18 +981,25 @@ function main() {
         options: {
           image: { type: "string", multiple: true },
           "managed-postgres-ca-sha256": { type: "string", multiple: true },
+          "reader-secret-name": { type: "string", multiple: true },
         },
       }));
-      if (options.image?.length !== 1 || options["managed-postgres-ca-sha256"]?.length !== 1) throw new Error();
+      if (
+        options.image?.length !== 1 ||
+        options["managed-postgres-ca-sha256"]?.length !== 1 ||
+        options["reader-secret-name"]?.length !== 1
+      )
+        throw new Error();
     } catch {
       throw new Error(
-        `Usage: ${generatedBy} --discovery-suggestion-staging --image <registry digest> --managed-postgres-ca-sha256 <hex digest>`,
+        `Usage: ${generatedBy} --discovery-suggestion-staging --image <registry digest> --managed-postgres-ca-sha256 <hex digest> --reader-secret-name <revision-specific name>`,
       );
     }
     const values = buildDiscoverySuggestionStagingReleaseValues({
       environment: "staging",
       image: options.image[0],
       managedPostgresCaSha256: options["managed-postgres-ca-sha256"][0],
+      readerSecretName: options["reader-secret-name"][0],
     });
     process.stdout.write(`${renderYaml(values)}\n`);
     return;

@@ -8,14 +8,18 @@ const options = {
   image: `${repository}@sha256:${"a".repeat(64)}`,
   manifestDigest: `sha256:${"b".repeat(64)}`,
   caSha256: "c".repeat(64),
+  readerSecretName: "discovery-suggestion-reader-0123456789abcdef",
 };
 const component = "discovery-suggestion-corten";
+const secretKey = "DISCOVERY_SUGGESTION_DATABASE_URL";
 const receipt = {
   podName: "discovery-suggestion-proof-zzzzz",
   podUID: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
   imageID: `${repository}@${options.manifestDigest}`,
   containerID: `containerd://${"d".repeat(64)}`,
   restartCount: 0,
+  readerSecretName: options.readerSecretName,
+  readerSecretKey: secretKey,
 };
 
 function fixture() {
@@ -32,7 +36,21 @@ function fixture() {
           },
           annotations: { "chase-sets.com/managed-postgres-ca-sha256": options.caSha256 },
         },
-        spec: { containers: [{ name: component, image: options.image, env: [{ name: "DO_NOT_EMIT" }] }] },
+        spec: {
+          containers: [
+            {
+              name: component,
+              image: options.image,
+              env: [
+                {
+                  name: secretKey,
+                  valueFrom: { secretKeyRef: { name: options.readerSecretName, key: secretKey } },
+                },
+                { name: "DO_NOT_EMIT", value: "synthetic-do-not-echo" },
+              ],
+            },
+          ],
+        },
         status: {
           phase: "Running",
           conditions: [{ type: "Ready", status: "True" }],
@@ -82,6 +100,23 @@ describe("Discovery rehearsal pod readback", () => {
   });
 
   it.each([
+    ["another revision", { name: "discovery-suggestion-reader-fedcba9876543210" }],
+    ["another name", { name: "unrelated-reader-0123456789abcdef" }],
+    ["the wrong key", { key: "OTHER_DATABASE_URL" }],
+    ["an optional reference", { optional: true }],
+  ])("refuses a pod that points at %s", (_, changes) => {
+    const pods = fixture();
+    Object.assign(pods.items[0].spec.containers[0].env[0].valueFrom.secretKeyRef, changes);
+    expect(() => discoverySuggestionRehearsalPod(pods, options)).toThrow("does not match the approved reader Secret");
+  });
+
+  it.each([undefined, "discovery-suggestion-reader"])("refuses an unversioned approval: %s", (readerSecretName) => {
+    expect(() => discoverySuggestionRehearsalPod(fixture(), { ...options, readerSecretName })).toThrow(
+      "revision-specific",
+    );
+  });
+
+  it.each([
     ["wrong namespace", (pod) => (pod.metadata.namespace = "other")],
     ["wrong release", (pod) => (pod.metadata.labels["app.kubernetes.io/instance"] = "platform")],
     ["wrong CA", (pod) => (pod.metadata.annotations["chase-sets.com/managed-postgres-ca-sha256"] = "bad")],
@@ -109,6 +144,8 @@ describe("Discovery rehearsal pod readback", () => {
       options.manifestDigest,
       "--ca-sha256",
       options.caSha256,
+      "--reader-secret-name",
+      options.readerSecretName,
     ];
     const run = (input) => spawnSync(process.execPath, args, { input, encoding: "utf8" });
     const good = run(JSON.stringify(fixture()));

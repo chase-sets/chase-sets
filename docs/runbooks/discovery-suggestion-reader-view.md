@@ -94,9 +94,15 @@ For a separate host-approved publication:
 2. Use the existing `platform-registry-mutation` exclusion for the registry
    write. The host must choose a window with no active or pending registry
    mutation; joining the group with a pending release can displace it.
-   Inside the exclusion, run
-   `scripts/digitalocean-registry-gc-gate.mjs assert-writable`. The command is
-   a point-in-time check, not a lock. Platform
+   Inside the exclusion, set `registry_name` to the registry name in the
+   host-approved publication target above. If the target does not match, stop.
+
+   ```sh
+   : "${registry_name:?Set the host-approved registry name}"
+   node scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry="$registry_name" || exit 1
+   ```
+
+   The command is a point-in-time check, not a lock. Platform
    Registry Cleanup selects tags only in `chase-sets-platform`, but starts
    garbage collection on the registry, so a separate repository is not
    independent of that operation. Do not overwrite an existing tag. Reuse
@@ -115,7 +121,8 @@ and inspect the manifests offline before asking the host to apply them:
 ```sh
 set -o pipefail
 node scripts/render-platform-helm-values.mjs --discovery-suggestion-staging \
-  --image '<Discovery image digest reference>' --managed-postgres-ca-sha256 '<staging CA digest>' | \
+  --image '<Discovery image digest reference>' --managed-postgres-ca-sha256 '<staging CA digest>' \
+  --reader-secret-name "$reader_secret_name" | \
   helm template discovery-suggestion-proof infrastructure/helm/platform \
     --namespace chase-sets-platform --values -
 ```
@@ -136,10 +143,14 @@ port 4318. If those paths are not available under existing policy, stop for
 separate approval rather than opening network access during the rehearsal.
 
 The renderer requires an exact Discovery image digest from the platform
-registry and the current staging managed-Postgres CA digest. It uses the
-existing platform image pull secret. The only application Secret reference is the
-`DISCOVERY_SUGGESTION_DATABASE_URL` key in `discovery-suggestion-reader`.
-The host must provision it separately for the restricted login. Use a DNS
+registry, the current staging managed-Postgres CA digest, and
+`reader_secret_name` set to the approved immutable Secret for this credential
+revision. The name is `discovery-suggestion-reader-` followed by 16 lowercase
+hex digits chosen for that revision, not a stable alias or a hash of the
+credential. It uses the existing platform image pull secret. The only
+application Secret reference is the `DISCOVERY_SUGGESTION_DATABASE_URL` key
+in that dedicated Secret. The host must provision it separately for the
+restricted login. Use a DNS
 host and the connector's required options `sslmode=verify-full`,
 `uselibpqcompat=true` and
 `sslrootcert=/var/run/secrets/chase-sets/managed-postgres/ca.crt`.
@@ -151,8 +162,21 @@ must prove the exact candidate image and signals from the existing collector.
 Before the isolated apply, record a staging credential readback separately
 from the manifest render:
 
-1. Confirm the live Secret in the intended namespace has the expected key.
-   Record its name, UID and resource version from metadata, not its data.
+1. Use the explicitly verified staging context and approved Secret name to
+   read the metadata. Require `immutable: true` and the expected nonempty
+   key. Keep the resulting name, UID and resource version as
+   `approved_reader_secret_metadata` for the comparison. The template emits
+   nothing if either requirement fails, and never prints Secret data:
+
+   ```sh
+   read_reader_secret_metadata() {
+     kubectl --context "$verified_staging_context" --namespace chase-sets-platform \
+       get secret "$reader_secret_name" \
+       -o go-template='{{if and .immutable (index .data "DISCOVERY_SUGGESTION_DATABASE_URL")}}{{.metadata.name}} {{.metadata.uid}} {{.metadata.resourceVersion}}{{end}}'
+   }
+   approved_reader_secret_metadata="$(read_reader_secret_metadata)" || exit 1
+   test -n "$approved_reader_secret_metadata" || exit 1
+   ```
 2. Using that exact credential revision and the candidate's approved CA, have
    the host verify a native TLS login and confirm `current_user`,
    `session_user` and `current_database()` match the planned restricted role
@@ -165,8 +189,9 @@ from the manifest render:
    non-updatable view is not a substitute for checking its ACL. Keep actual
    rejected write attempts in the disposable proof, not in staging.
 4. Tie the receipt to the candidate image digest and the Secret revision
-   used for rollout. If the Secret changes before the comparison, verify the
-   new revision and recreate the proof pod before accepting its evidence.
+   used for rollout. A credential change requires a new immutable Secret
+   name, verification of that revision, and a new proof pod. Do not replace
+   the Secret under the same name or reuse the old comparison.
 
 The disposable verification and the Helm render do not satisfy this
 readback. If it is missing or does not match, do not apply the proof release
@@ -205,19 +230,24 @@ the comparison; repeat on the current container.
 ```sh
 set -o pipefail
 read_candidate_pod() {
+  current_reader_secret_metadata="$(read_reader_secret_metadata)" || return 1
+  test -n "$current_reader_secret_metadata" || return 1
+  test "$current_reader_secret_metadata" = "$approved_reader_secret_metadata" || return 1
   kubectl --context "$verified_staging_context" --namespace chase-sets-platform get pods \
     --selector 'app.kubernetes.io/instance=discovery-suggestion-proof,app.kubernetes.io/component=discovery-suggestion-corten' \
     -o json | node scripts/discovery-suggestion-rehearsal-pod.mjs \
       --image "$published_image" --platform-manifest-digest "$platform_manifest_digest" \
-      --ca-sha256 "$managed_postgres_ca_sha256"
+      --ca-sha256 "$managed_postgres_ca_sha256" --reader-secret-name "$reader_secret_name"
 }
 candidate_before="$(read_candidate_pod)" || exit 1
 candidate_pod="$(printf '%s\n' "$candidate_before" | jq -er .podName)" || exit 1
 ```
 
 This readback refuses more than one selected pod, including an old pod still
-terminating, and prints only pod and container identity, the image ID, and the
-restart count. The annotation proves the checksum declared by the pod template,
+terminating, or a pod whose exact reader Secret name/key differs from the
+approval. It prints only pod and container identity, the image ID, the restart
+count and the reference name/key. The metadata check separately refuses a
+missing, mutable or replaced Secret. The annotation proves the checksum declared by the pod template,
 not the mounted CA bytes or a TLS login against them. It does not verify the
 collector or the suggestion contract.
 

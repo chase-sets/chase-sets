@@ -5,8 +5,17 @@ import { pathToFileURL } from "node:url";
 const component = "discovery-suggestion-corten";
 const release = "discovery-suggestion-proof";
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
+export const discoverySuggestionReaderSecretKey = "DISCOVERY_SUGGESTION_DATABASE_URL";
 
-export function discoverySuggestionRehearsalPod(pods, { image, manifestDigest, caSha256 }) {
+export function requireDiscoverySuggestionReaderSecretName(name) {
+  if (typeof name !== "string" || !/^discovery-suggestion-reader-[a-f0-9]{16}$/.test(name)) {
+    throw new Error("Expected the approved revision-specific Discovery reader Secret name.");
+  }
+  return name;
+}
+
+export function discoverySuggestionRehearsalPod(pods, { image, manifestDigest, caSha256, readerSecretName }) {
+  requireDiscoverySuggestionReaderSecretName(readerSecretName);
   const imageMatch = /^(?<repository>[a-z0-9./-]+\/chase-sets-corten-discovery-api)@sha256:[a-f0-9]{64}$/.exec(image);
   if (!imageMatch || !digestPattern.test(manifestDigest) || !/^[a-f0-9]{64}$/.test(caSha256)) {
     throw new Error("Expected the approved image reference, platform manifest digest and CA checksum.");
@@ -49,12 +58,27 @@ export function discoverySuggestionRehearsalPod(pods, { image, manifestDigest, c
     throw new Error("The selected rehearsal pod does not match the approved running image and CA checksum.");
   }
 
+  const readerEnv = (container.env ?? []).filter((entry) => entry?.name === discoverySuggestionReaderSecretKey);
+  const [credential] = readerEnv;
+  const ref = credential?.valueFrom?.secretKeyRef;
+  if (
+    readerEnv.length !== 1 ||
+    credential.value != null ||
+    ref?.name !== readerSecretName ||
+    ref.key !== discoverySuggestionReaderSecretKey ||
+    (ref.optional != null && ref.optional !== false)
+  ) {
+    throw new Error("The selected rehearsal pod does not match the approved reader Secret reference.");
+  }
+
   return {
     podName: metadata.name,
     podUID: metadata.uid,
     imageID,
     containerID: status.containerID,
     restartCount: status.restartCount,
+    readerSecretName: ref.name,
+    readerSecretKey: ref.key,
   };
 }
 
@@ -65,16 +89,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         image: { type: "string" },
         "platform-manifest-digest": { type: "string" },
         "ca-sha256": { type: "string" },
+        "reader-secret-name": { type: "string" },
       },
     });
     const receipt = discoverySuggestionRehearsalPod(JSON.parse(readFileSync(0, "utf8")), {
       image: values.image,
       manifestDigest: values["platform-manifest-digest"],
       caSha256: values["ca-sha256"],
+      readerSecretName: values["reader-secret-name"],
     });
     console.log(JSON.stringify(receipt));
   } catch {
-    console.error("Discovery rehearsal pod readback refused. Check the JSON and the exact approved image and CA.");
+    console.error(
+      "Discovery rehearsal pod readback refused. Check the JSON, approved image and CA, and reader Secret reference.",
+    );
     process.exitCode = 1;
   }
 }

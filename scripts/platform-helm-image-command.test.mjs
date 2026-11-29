@@ -125,6 +125,7 @@ describe("isolated Discovery suggestions staging release", () => {
     environment: "staging",
     image: `registry.digitalocean.com/chase-sets/chase-sets-corten-discovery-api@sha256:${"c".repeat(64)}`,
     managedPostgresCaSha256: digest,
+    readerSecretName: "discovery-suggestion-reader-0123456789abcdef",
   };
 
   it.each([
@@ -134,11 +135,20 @@ describe("isolated Discovery suggestions staging release", () => {
     [{ image: input.image.replace("corten-discovery-api", "platform") }, /registry digest/],
     [{ image: input.image.replace("/chase-sets/", "/another-registry/") }, /platform registry/],
     [{ managedPostgresCaSha256: "" }, /CA digest/],
+    [{ readerSecretName: "discovery-suggestion-reader" }, /revision-specific/],
+    [{ readerSecretName: "unrelated-reader-0123456789abcdef" }, /revision-specific/],
   ])("refuses an unsupported staging rollout input: %j", (override, reason) => {
     expect(() => buildDiscoverySuggestionStagingReleaseValues({ ...input, ...override })).toThrow(reason);
   });
 
-  const cliArgs = ["--image", input.image, "--managed-postgres-ca-sha256", digest];
+  const cliArgs = [
+    "--image",
+    input.image,
+    "--managed-postgres-ca-sha256",
+    digest,
+    "--reader-secret-name",
+    input.readerSecretName,
+  ];
   function renderValues(args = cliArgs) {
     return spawnSync(
       process.execPath,
@@ -148,7 +158,9 @@ describe("isolated Discovery suggestions staging release", () => {
   }
 
   it.each([
-    ["missing digest", cliArgs.slice(0, 2)],
+    ["missing digest", [...cliArgs.slice(0, 2), ...cliArgs.slice(4)]],
+    ["missing reader Secret", cliArgs.slice(0, 4)],
+    ["duplicate reader Secret", [...cliArgs, "--reader-secret-name", input.readerSecretName]],
     ["duplicate image", [...cliArgs, "--image", input.image]],
     ["unknown option", [...cliArgs, "--production"]],
     ["extra argument", [...cliArgs, "unexpected-input-marker"]],
@@ -213,7 +225,7 @@ describe("isolated Discovery suggestions staging release", () => {
     expect(container.env.filter(({ valueFrom }) => valueFrom)).toEqual([
       {
         name: "DISCOVERY_SUGGESTION_DATABASE_URL",
-        valueFrom: { secretKeyRef: { name: "discovery-suggestion-reader", key: "DISCOVERY_SUGGESTION_DATABASE_URL" } },
+        valueFrom: { secretKeyRef: { name: input.readerSecretName, key: "DISCOVERY_SUGGESTION_DATABASE_URL" } },
       },
     ]);
     expect(container.env).toContainEqual({

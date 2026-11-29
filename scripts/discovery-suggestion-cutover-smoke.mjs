@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { createConnection } from "node:net";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 const suggestionPath = "/api/marketplace/items/suggest";
 const neighborPath = "/api/marketplace/items/bulk-cart-preview";
 const expectedFields = ["catalogItemId", "category", "slug", "subtitle", "title"];
+const requestTimeoutMs = 4_000;
+const maxHeadBytes = 16_384;
+const jsonContentType = /^application\/json(?:\s*;|$)/i;
 
 function loopbackOrigin(address) {
   const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/?$/.exec(address ?? "")?.[1];
@@ -32,7 +36,55 @@ function validSuggestions(value) {
   );
 }
 
-export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) {
+// Fetch strips HEAD payloads. Read until EOF on a dedicated connection so bytes
+// arriving after the header block cannot pass as a bodyless response.
+function readWireHead(url, { headers, signal, origin }) {
+  const target = new URL(loopbackOrigin(origin));
+  if (url.origin !== target.origin) throw new Error("Invalid HEAD destination");
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port: Number(target.port || "80") });
+    let pending = Buffer.alloc(0);
+    let complete = false;
+    function finish(valid) {
+      signal.removeEventListener("abort", abort);
+      socket.destroy();
+      if (valid) resolve();
+      else reject(new Error("Invalid wire HEAD response"));
+    }
+    const abort = () => finish(false);
+    signal.addEventListener("abort", abort, { once: true });
+    socket.on("error", abort);
+    socket.once("close", abort);
+    socket.once("connect", () => {
+      const trace = headers ? `traceparent: ${headers.traceparent}\r\n` : "";
+      socket.write(
+        `HEAD ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n${trace}\r\n`,
+      );
+    });
+    socket.on("data", (chunk) => {
+      if (complete || pending.length + chunk.length > maxHeadBytes) return finish(false);
+      pending = Buffer.concat([pending, chunk]);
+      const headerEnd = pending.indexOf("\r\n\r\n");
+      if (headerEnd === -1) return;
+      if (headerEnd + 4 !== pending.length) return finish(false);
+      const [statusLine, ...headerLines] = pending.subarray(0, headerEnd).toString("latin1").split("\r\n");
+      if (!/^HTTP\/1\.1 200(?: [\t\x20-\x7e\x80-\xff]*)?$/.test(statusLine)) return finish(false);
+      const contentTypes = [];
+      for (const line of headerLines) {
+        const field = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+):[ \t]*([\t\x20-\x7e\x80-\xff]*)$/.exec(line);
+        if (!field) return finish(false);
+        if (field[1].toLowerCase() === "content-type") contentTypes.push(field[2].trimEnd());
+      }
+      if (contentTypes.length !== 1 || !jsonContentType.test(contentTypes[0])) return finish(false);
+      pending = null;
+      complete = true;
+    });
+    socket.once("end", () => finish(complete));
+    if (signal.aborted) abort();
+  });
+}
+
+export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch, head = readWireHead) {
   const incumbent = loopbackOrigin(options.incumbent);
   const candidate = loopbackOrigin(options.candidate);
   if (incumbent === candidate) throw new Error("Give the incumbent and candidate different loopback ports.");
@@ -58,14 +110,21 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
       options.recordTrace && path.startsWith(suggestionPath + "?") ? randomUUID().replaceAll("-", "") : null;
     const startedAt = traceId ? performance.now() : 0;
     try {
-      const response = await fetcher(new URL(path, origin), {
-        method,
-        redirect: "error",
-        signal: AbortSignal.timeout(4_000),
-        ...(traceId
-          ? { headers: { traceparent: `00-${traceId}-${randomUUID().replaceAll("-", "").slice(0, 16)}-01` } }
-          : {}),
-      });
+      const url = new URL(path, origin);
+      const signal = AbortSignal.timeout(requestTimeoutMs);
+      const headers = traceId
+        ? { traceparent: `00-${traceId}-${randomUUID().replaceAll("-", "").slice(0, 16)}-01` }
+        : undefined;
+      const receipt = () => {
+        if (traceId)
+          options.recordTrace({ label, method, traceId, elapsedMs: Math.round(performance.now() - startedAt) });
+      };
+      if (method === "HEAD") {
+        await head(url, { method, redirect: "error", signal, headers, origin });
+        receipt();
+        return;
+      }
+      const response = await fetcher(url, { method, redirect: "error", signal, headers });
       if (response.status !== status) {
         await response.body?.cancel();
         throw new Error("Unexpected status");
@@ -75,8 +134,7 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
         return;
       }
       const result = await inspect(response);
-      if (traceId)
-        options.recordTrace({ label, method, traceId, elapsedMs: Math.round(performance.now() - startedAt) });
+      receipt();
       return result;
     } catch {
       // Do not echo URLs, query terms, response data, or transport error details.
@@ -85,7 +143,7 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   }
 
   async function json(response) {
-    if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+    if (!jsonContentType.test(response.headers.get("content-type") ?? "")) {
       await response.body?.cancel();
       throw new Error("Unexpected media type");
     }
@@ -137,14 +195,7 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
     }
     const empty = await read(origin, suggestionPath + "?q=%20", "GET", 200, `${side} blank read`, suggestions);
     if (empty.count !== 0) throw new Error(`${side} blank read was not empty.`);
-    await read(origin, path, "HEAD", 200, `${side} HEAD`, async (response) => {
-      if (
-        !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") ||
-        (await response.text()) !== ""
-      ) {
-        throw new Error("Invalid HEAD response");
-      }
-    });
+    await read(origin, path, "HEAD", 200, `${side} HEAD`);
   }
   const neighbor = neighborPath + "?" + new URLSearchParams({ search: query });
   await read(incumbent, neighbor, "GET", 200, "Incumbent neighboring route", async (response) => {

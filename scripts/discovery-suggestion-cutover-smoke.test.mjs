@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createServer as createRawServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import { smokeDiscoverySuggestionCutover } from "./discovery-suggestion-cutover-smoke.mjs";
+import { smokeDiscoverySuggestionCutover as smoke } from "./discovery-suggestion-cutover-smoke.mjs";
 
 const options = {
   incumbent: "http://127.0.0.1:18080",
@@ -21,6 +22,14 @@ const rows = [
   { catalogItemId: "item-1", category: null, slug: "ember", subtitle: null, title: "Ember" },
   { catalogItemId: "item-2", category: "Cards", slug: "ash", subtitle: "First edition", title: "Ash" },
 ];
+
+function smokeDiscoverySuggestionCutover(input, fetcher) {
+  return smoke(input, fetcher, async (url, init) => {
+    const response = await fetcher(url, init);
+    if (response.status !== 200 || response.headers.get("content-type") !== "application/json")
+      throw new Error("Unexpected synthetic HEAD response");
+  });
+}
 
 function fixture(override = () => undefined) {
   return vi.fn(async (url, init) => {
@@ -143,11 +152,59 @@ describe("pre-switch Discovery suggestion smoke", () => {
     );
   });
 
-  it("refuses a nonempty HEAD body and failure details are sanitized", async () => {
-    const fetcher = fixture((side, _url, init) =>
-      side === "candidate" && init.method === "HEAD" ? Response.json({ unsafeOutputMarker: true }) : undefined,
+  it("checks actual HEAD bytes, including a payload sent after the header block", async () => {
+    const header =
+      "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n";
+    const requests = [];
+    let candidatePayload = "none";
+    const servers = ["incumbent", "candidate"].map((side) =>
+      createRawServer((socket) => {
+        socket.on("error", () => {});
+        let request = "";
+        socket.on("data", (chunk) => {
+          request += chunk.toString("latin1");
+          if (!request.endsWith("\r\n\r\n")) return;
+          requests.push(request);
+          if (side === "incumbent" || candidatePayload === "none") socket.end(header);
+          else if (candidatePayload === "inline") socket.end(header + "do-not-emit");
+          else socket.write(header, () => setTimeout(() => socket.end("do-not-emit"), 20));
+        });
+      }),
     );
-    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/^Candidate HEAD failed\.$/);
+    try {
+      await Promise.all(
+        servers.map((server) => {
+          server.listen(0, "127.0.0.1");
+          return once(server, "listening");
+        }),
+      );
+      const [incumbent, candidate] = servers.map((server) => `http://127.0.0.1:${server.address().port}`);
+      const fetcher = fixture();
+      const recordTrace = vi.fn();
+      const run = () =>
+        smoke({ ...options, incumbent, candidate, recordTrace }, (url, init) =>
+          fetcher(
+            new URL(url.pathname + url.search, url.origin === incumbent ? options.incumbent : options.candidate),
+            init,
+          ),
+        );
+      await expect(run()).resolves.toBe(2);
+      const headReceipts = recordTrace.mock.calls.map(([receipt]) => receipt).filter(({ method }) => method === "HEAD");
+      expect(requests).toHaveLength(2);
+      expect(headReceipts).toHaveLength(2);
+      for (const [index, request] of requests.entries()) {
+        expect(request).toMatch(/^HEAD \/api\/marketplace\/items\/suggest\?q=ember\+%26\+ash HTTP\/1\.1\r\n/);
+        expect(request).toContain("\r\nConnection: close\r\n");
+        expect(request).toMatch(
+          new RegExp(`\\r\\ntraceparent: 00-${headReceipts[index].traceId}-[0-9a-f]{16}-01\\r\\n`),
+        );
+      }
+      for (candidatePayload of ["inline", "delayed"]) {
+        await expect(run()).rejects.toThrow(/^Candidate HEAD failed\.$/);
+      }
+    } finally {
+      await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+    }
   });
 
   it("refuses a candidate that ignores limit, even if default ranks match", async () => {
