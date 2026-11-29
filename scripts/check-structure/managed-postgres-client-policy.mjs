@@ -107,7 +107,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
   owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
-  consumerManifest: "f40f4b0482c61ba26b638bddc014a07266e5c3ef0f30aa5b81e610ff3fce796d",
+  consumerManifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
   consumerSql: "87799167474b519cae9d825f5c8ab9793a8881b89625d0af9dd7122359c523a6",
   consumers: {
     "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
