@@ -92,8 +92,11 @@ For a separate host-approved publication:
    `<registry>/chase-sets-corten-discovery-api:<source-sha>` as the publication
    tag, not as the staging image reference.
 2. Use the existing `platform-registry-mutation` exclusion for the registry
-   write and run `scripts/digitalocean-registry-gc-gate.mjs assert-writable`
-   inside it. The command is a point-in-time check, not a lock. Platform
+   write. The host must choose a window with no active or pending registry
+   mutation; joining the group with a pending release can displace it.
+   Inside the exclusion, run
+   `scripts/digitalocean-registry-gc-gate.mjs assert-writable`. The command is
+   a point-in-time check, not a lock. Platform
    Registry Cleanup selects tags only in `chase-sets-platform`, but starts
    garbage collection on the registry, so a separate repository is not
    independent of that operation. Do not overwrite an existing tag. Reuse
