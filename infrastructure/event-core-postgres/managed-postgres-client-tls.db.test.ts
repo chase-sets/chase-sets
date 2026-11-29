@@ -1,13 +1,10 @@
-import { execFile as execFileCallback, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import tls from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -18,8 +15,14 @@ import {
   managedPostgresRunnerCaPath,
 } from "./pool";
 import type { PgTransactionalPool } from "./types";
+import {
+  createCertificates,
+  startSentinel,
+  startTlsProxy,
+  type Certificates,
+  type TlsProxy,
+} from "./managed-postgres-tls.test-support";
 
-const execFile = promisify(execFileCallback);
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
@@ -48,16 +51,6 @@ if (adminDatabaseUrl && process.env.CI && !podCaWritable) {
 const itPod = podCaWritable ? it : it.skip;
 
 const secretMarkers = ["tls-client-secret-marker", "postgresql://", "BEGIN CERTIFICATE", "sslrootcert"];
-
-type Certificates = Readonly<{
-  caA: string;
-  caB: string;
-  serverA: Readonly<{ cert: string; key: string }>;
-  serverB: Readonly<{ cert: string; key: string }>;
-  serverWrongName: Readonly<{ cert: string; key: string }>;
-}>;
-
-type TlsProxy = Readonly<{ port: number; connections: () => number; close: () => Promise<void> }>;
 
 type ScriptModule = Record<string, (databaseUrl: string) => Promise<pg.Client | PgTransactionalPool>>;
 // The seam returns a pg.Pool; this package types it by its transactional surface.
@@ -413,150 +406,4 @@ async function withAdminClient<T>(operation: (client: pg.Client) => Promise<T>):
   } finally {
     await client.end();
   }
-}
-
-async function createCertificates(directory: string): Promise<Certificates> {
-  const path = (name: string) => join(directory, name);
-  const authority = async (name: string) => {
-    await runOpenSsl([
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      path(`${name}.key`),
-      "-out",
-      path(`${name}.pem`),
-      "-subj",
-      `/CN=${name}`,
-      "-days",
-      "1",
-    ]);
-    return path(`${name}.pem`);
-  };
-  const server = async (name: string, authorityName: string, dnsName: string) => {
-    await writeFile(path(`${name}.ext`), `subjectAltName=DNS:${dnsName}\n`);
-    await runOpenSsl([
-      "req",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      path(`${name}.key`),
-      "-out",
-      path(`${name}.csr`),
-      "-subj",
-      `/CN=${dnsName}`,
-    ]);
-    await runOpenSsl([
-      "x509",
-      "-req",
-      "-in",
-      path(`${name}.csr`),
-      "-CA",
-      path(`${authorityName}.pem`),
-      "-CAkey",
-      path(`${authorityName}.key`),
-      "-CAcreateserial",
-      "-out",
-      path(`${name}.pem`),
-      "-days",
-      "1",
-      "-extfile",
-      path(`${name}.ext`),
-    ]);
-    return { cert: path(`${name}.pem`), key: path(`${name}.key`) };
-  };
-  const caA = await authority("synthetic-managed-ca-a");
-  const caB = await authority("synthetic-managed-ca-b");
-  return {
-    caA,
-    caB,
-    serverA: await server("server-a", "synthetic-managed-ca-a", "localhost"),
-    serverB: await server("server-b", "synthetic-managed-ca-b", "localhost"),
-    serverWrongName: await server("server-wrong-name", "synthetic-managed-ca-a", "wrong-name.invalid"),
-  };
-}
-
-async function runOpenSsl(args: string[]) {
-  const executable =
-    process.env.OPENSSL_PATH ??
-    (process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\openssl.exe" : "openssl");
-  await execFile(executable, args, { windowsHide: true, maxBuffer: 1024 * 1024 });
-}
-
-// A disposable TLS terminator in front of the loopback test Postgres: it answers
-// the SSLRequest, presents the synthetic server certificate and pipes bytes.
-async function startTlsProxy(
-  certificate: Readonly<{ cert: string; key: string }>,
-  backend: Readonly<{ host: string; port: number }>,
-): Promise<TlsProxy> {
-  const secureContext = tls.createSecureContext({
-    cert: await readFile(certificate.cert),
-    key: await readFile(certificate.key),
-  });
-  const sockets = new Set<net.Socket>();
-  let connections = 0;
-  const server = net.createServer((socket) => {
-    connections += 1;
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    socket.on("error", () => socket.destroy());
-    socket.once("data", (request) => {
-      if (!Buffer.isBuffer(request) || request.length !== 8 || request.readInt32BE(4) !== 80877103) {
-        socket.destroy();
-        return;
-      }
-      socket.write("S");
-      const secureSocket = new tls.TLSSocket(socket, { isServer: true, secureContext });
-      secureSocket.on("error", () => secureSocket.destroy());
-      const backendSocket = net.createConnection(backend);
-      sockets.add(backendSocket);
-      backendSocket.on("close", () => sockets.delete(backendSocket));
-      backendSocket.on("error", () => secureSocket.destroy());
-      secureSocket.on("close", () => backendSocket.destroy());
-      secureSocket.pipe(backendSocket);
-      backendSocket.pipe(secureSocket);
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("TLS proxy did not bind a TCP port.");
-  return {
-    port: address.port,
-    connections: () => connections,
-    close: async () => {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
-}
-
-async function startSentinel(): Promise<TlsProxy> {
-  let connections = 0;
-  const sockets = new Set<net.Socket>();
-  const server = net.createServer((socket) => {
-    connections += 1;
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    socket.destroy();
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Sentinel did not bind a TCP port.");
-  return {
-    port: address.port,
-    connections: () => connections,
-    close: async () => {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
 }
