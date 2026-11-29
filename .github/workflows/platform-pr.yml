@@ -443,9 +443,14 @@ jobs:
             discovery=bounded-contexts/discovery
             target="$RUNNER_TEMP/discovery-suggestion-parity"
             (
+              cd infrastructure/event-core-postgres/native
+              cargo test --locked --target-dir "$target"
+            )
+            (
               cd "$discovery/features/search/read-model/suggestion-backend"
               cargo test --locked --target-dir "$target"
-              cargo build --locked --target-dir "$target" --example suggestion_parity
+              cargo test --locked --target-dir "$target" --features native-postgres --example native_suggestion_parity
+              cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
             )
             DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
               pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \

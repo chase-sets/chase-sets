@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -50,7 +51,13 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
-const nativeParityExecutable = process.env.DISCOVERY_NATIVE_SUGGESTION_PARITY_BIN;
+// One opt-in runs both comparisons. A missing native binary must fail the test.
+const nativeParityExecutable = rustParityExecutable
+  ? join(
+      dirname(rustParityExecutable),
+      process.platform === "win32" ? "native_suggestion_parity.exe" : "native_suggestion_parity",
+    )
+  : undefined;
 let pool: PgTransactionalPool;
 let paritySetupPool: PgTransactionalPool | undefined;
 let nativeTarget: { database: string; backend: { host: string; port: number } } | undefined;
@@ -138,7 +145,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery cursor-pagination DB lane.");
     const backend = new URL(databaseBaseUrl);
     if (
-      (rustParityExecutable || nativeParityExecutable) &&
+      rustParityExecutable &&
       (!["localhost", "127.0.0.1"].includes(backend.hostname) || backend.search || backend.hash)
     ) {
       throw new Error("Rust suggestion parity requires the disposable loopback Postgres service.");
@@ -150,7 +157,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, pool);
     await seedItems();
-    if (rustParityExecutable || nativeParityExecutable) {
+    if (rustParityExecutable) {
       // The generated database owner cannot create roles. Use the loopback
       // fixture's provisioner, targeting only this suite's generated database.
       const adminUrl = new URL(databaseBaseUrl);
