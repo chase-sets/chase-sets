@@ -8,6 +8,7 @@ const options = {
   expectedSlug: "ember",
 };
 const path = "/api/marketplace/items/suggest";
+const neighbor = "/api/marketplace/items/bulk-cart-preview";
 const rows = [
   { catalogItemId: "item-1", category: null, slug: "ember", subtitle: null, title: "Ember" },
   { catalogItemId: "item-2", category: "Cards", slug: "ash", subtitle: "First edition", title: "Ash" },
@@ -20,13 +21,16 @@ function fixture(override = () => undefined) {
     if (result !== undefined) return result;
     if (side === "incumbent" && url.pathname === "/api/health/live") return new Response("ok");
     if (side === "candidate" && url.pathname === "/health/ready") return new Response("ready");
-    if (side === "candidate" && url.pathname === "/api/marketplace/items/bulk-cart-preview") {
-      return new Response("not found", { status: 404 });
+    if (url.pathname === neighbor) {
+      expect(url.searchParams.get("search")).toBe(options.query);
+      return side === "incumbent"
+        ? Response.json({ lines: [], skippedItems: [] })
+        : new Response("not found", { status: 404 });
     }
     expect(url.pathname).toBe(path);
     if (init.method === "HEAD") return new Response(null, { headers: { "content-type": "application/json" } });
     expect(init.method).toBe("GET");
-    const items = url.searchParams.get("q") === " " ? [] : rows;
+    const items = url.searchParams.get("q") === " " ? [] : url.searchParams.has("limit") ? rows.slice(0, 1) : rows;
     return Response.json({ items, count: items.length });
   });
 }
@@ -36,17 +40,26 @@ describe("pre-switch Discovery suggestion smoke", () => {
     const fetcher = fixture();
     await expect(smokeDiscoverySuggestionCutover(options, fetcher)).resolves.toBe(2);
     expect(
-      fetcher.mock.calls.map(([url, init]) => [url.port, url.pathname, url.searchParams.get("q"), init.method]),
+      fetcher.mock.calls.map(([url, init]) => [
+        url.port,
+        url.pathname,
+        url.searchParams.get("q"),
+        url.searchParams.get("limit"),
+        init.method,
+      ]),
     ).toEqual([
-      ["18080", "/api/health/live", null, "GET"],
-      ["18081", "/health/ready", null, "GET"],
-      ["18080", path, options.query, "GET"],
-      ["18081", path, options.query, "GET"],
-      ["18080", path, " ", "GET"],
-      ["18080", path, options.query, "HEAD"],
-      ["18081", path, " ", "GET"],
-      ["18081", path, options.query, "HEAD"],
-      ["18081", "/api/marketplace/items/bulk-cart-preview", null, "GET"],
+      ["18080", "/api/health/live", null, null, "GET"],
+      ["18081", "/health/ready", null, null, "GET"],
+      ["18080", path, options.query, null, "GET"],
+      ["18081", path, options.query, null, "GET"],
+      ["18080", path, options.query, "1", "GET"],
+      ["18080", path, " ", null, "GET"],
+      ["18080", path, options.query, null, "HEAD"],
+      ["18081", path, options.query, "1", "GET"],
+      ["18081", path, " ", null, "GET"],
+      ["18081", path, options.query, null, "HEAD"],
+      ["18080", neighbor, null, null, "GET"],
+      ["18081", neighbor, null, null, "GET"],
     ]);
     expect(
       fetcher.mock.calls.every(([, init]) => init.redirect === "error" && init.signal instanceof AbortSignal),
@@ -88,5 +101,30 @@ describe("pre-switch Discovery suggestion smoke", () => {
       side === "candidate" && init.method === "HEAD" ? Response.json({ unsafeOutputMarker: true }) : undefined,
     );
     await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/^Candidate HEAD failed\.$/);
+  });
+
+  it("refuses a candidate that ignores limit, even if default ranks match", async () => {
+    const fetcher = fixture((side, url) =>
+      side === "candidate" && url.searchParams.get("limit") === "1"
+        ? Response.json({ items: rows, count: 2 })
+        : undefined,
+    );
+    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/^Candidate limit/);
+  });
+
+  it("requires a query that distinguishes honoring the limit from ignoring it", async () => {
+    const fetcher = fixture((_side, url) =>
+      url.pathname === path ? Response.json({ items: rows.slice(0, 1), count: 1 }) : undefined,
+    );
+    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(
+      /at least two incumbent suggestions/,
+    );
+  });
+
+  it.each(["incumbent", "candidate"])("refuses a bad neighboring-route response from the %s", async (badSide) => {
+    const fetcher = fixture((side, url) =>
+      side === badSide && url.pathname === neighbor ? Response.json({ unexpected: true }) : undefined,
+    );
+    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/neighboring route failed/);
   });
 });

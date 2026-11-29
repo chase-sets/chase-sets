@@ -68,8 +68,8 @@ mount a Kubernetes identity token. Its probes use `/health/ready` and
 must prove the exact candidate image and signals from the existing collector.
 
 On two distinct loopback ports, the host can forward the incumbent platform
-API and the isolated Rust service, respectively. Use a stable, known staging
-catalog match with the expected slug in the default results:
+API and the isolated Rust service, respectively. Use stable staging search
+words with at least two default suggestions, including the expected slug:
 
 ```sh
 node scripts/discovery-suggestion-cutover-smoke.mjs \
@@ -79,7 +79,9 @@ node scripts/discovery-suggestion-cutover-smoke.mjs \
 
 The command uses only GET and HEAD. It refuses non-loopback origins or
 redirects, checks both services are the intended sides, compares the full
-ordered JSON result, and checks blank, HEAD and a neighboring route. It prints
+ordered JSON result, verifies a one-result limit preserves the first item,
+and checks blank and HEAD. The neighboring bulk-cart preview must continue to
+answer only on the incumbent. The command prints
 counts or failure labels, not catalog results or request values.
 
 This is pre-switch evidence, not an ingress or canary test. The Marketplace

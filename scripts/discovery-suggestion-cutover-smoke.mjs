@@ -2,6 +2,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 const suggestionPath = "/api/marketplace/items/suggest";
+const neighborPath = "/api/marketplace/items/bulk-cart-preview";
 const expectedFields = ["catalogItemId", "category", "slug", "subtitle", "title"];
 
 function loopbackOrigin(address) {
@@ -67,7 +68,11 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
       await response.body?.cancel();
       throw new Error("Unexpected media type");
     }
-    const value = await response.json();
+    return response.json();
+  }
+
+  async function suggestions(response) {
+    const value = await json(response);
     if (!validSuggestions(value)) throw new Error("Invalid suggestion response");
     return value;
   }
@@ -75,18 +80,24 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   const path = suggestionPath + "?" + new URLSearchParams({ q: query });
   await read(incumbent, "/api/health/live", "GET", 200, "Incumbent platform API liveness");
   await read(candidate, "/health/ready", "GET", 200, "Candidate readiness");
-  const current = await read(incumbent, path, "GET", 200, "Incumbent suggestion read", json);
-  const replacement = await read(candidate, path, "GET", 200, "Candidate suggestion read", json);
+  const current = await read(incumbent, path, "GET", 200, "Incumbent suggestion read", suggestions);
+  const replacement = await read(candidate, path, "GET", 200, "Candidate suggestion read", suggestions);
   if (!current.items.some((item) => item.slug === expectedSlug)) {
     throw new Error("The known result was absent from the incumbent suggestions.");
   }
   if (!isDeepStrictEqual(current, replacement)) throw new Error("Suggestion fields or rank differ.");
+  if (current.count < 2) throw new Error("Use a query with at least two incumbent suggestions to test the limit.");
 
+  const limitedPath = suggestionPath + "?" + new URLSearchParams({ q: query, limit: "1" });
   for (const [side, origin] of [
     ["Incumbent", incumbent],
     ["Candidate", candidate],
   ]) {
-    const empty = await read(origin, suggestionPath + "?q=%20", "GET", 200, `${side} blank read`, json);
+    const limited = await read(origin, limitedPath, "GET", 200, `${side} limited read`, suggestions);
+    if (!isDeepStrictEqual(limited, { items: current.items.slice(0, 1), count: 1 })) {
+      throw new Error(`${side} limit did not preserve the first ranked result.`);
+    }
+    const empty = await read(origin, suggestionPath + "?q=%20", "GET", 200, `${side} blank read`, suggestions);
     if (empty.count !== 0) throw new Error(`${side} blank read was not empty.`);
     await read(origin, path, "HEAD", 200, `${side} HEAD`, async (response) => {
       if (
@@ -97,7 +108,14 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
       }
     });
   }
-  await read(candidate, "/api/marketplace/items/bulk-cart-preview", "GET", 404, "Candidate neighboring route");
+  const neighbor = neighborPath + "?" + new URLSearchParams({ search: query });
+  await read(incumbent, neighbor, "GET", 200, "Incumbent neighboring route", async (response) => {
+    const preview = await json(response);
+    if (!Array.isArray(preview?.lines) || !Array.isArray(preview?.skippedItems)) {
+      throw new Error("Invalid bulk-cart preview response");
+    }
+  });
+  await read(candidate, neighbor, "GET", 404, "Candidate neighboring route");
   return current.count;
 }
 
@@ -112,7 +130,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       },
     });
     const count = await smokeDiscoverySuggestionCutover({ ...values, expectedSlug: values["expected-slug"] });
-    console.log(`Discovery suggestions matched (${count} results); blank, HEAD, readiness and neighbor checks passed.`);
+    console.log(`Discovery suggestions matched (${count} results); limit, blank, HEAD and boundary checks passed.`);
   } catch (error) {
     console.error(error.code?.startsWith("ERR_PARSE_ARGS") ? "Invalid Discovery smoke arguments." : error.message);
     process.exitCode = 1;
