@@ -2,6 +2,7 @@ import { definePolicy, type PolicyDefinition } from "@chase-sets/platform-policy
 import type { JsonValue } from "@chase-sets/primitives/json";
 import { normalizeSimpleSearchText } from "./normalization";
 import { tokenizeSearchText } from "./protected-search-tokens";
+import queryVocabularyDefault from "./query-vocabulary-default.json";
 
 /**
  * The Query Vocabulary: the buyer shorthand a search word may stand for, each
@@ -19,13 +20,7 @@ export const EMPTY_QUERY_VOCABULARY: QueryVocabulary = frozenQueryVocabulary({})
 
 // Reviewed buyer vocabulary: sealed-product abbreviations, franchise shorthand,
 // and the Charizard nickname.
-const defaultQueryVocabulary: QueryVocabulary = frozenQueryVocabulary({
-  etb: "elite trainer box",
-  bb: "booster box",
-  pkmn: "pokemon",
-  zard: "charizard",
-  ygo: "yu-gi-oh",
-});
+const defaultQueryVocabulary: QueryVocabulary = frozenQueryVocabulary(queryVocabularyDefault.expansions);
 
 const MAX_QUERY_VOCABULARY_ENTRIES = 200;
 const MAX_QUERY_VOCABULARY_WORD_LENGTH = 32;

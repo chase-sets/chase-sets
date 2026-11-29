@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodePolicyValue } from "@chase-sets/platform-policy/define-policy";
 import type { JsonValue } from "@chase-sets/primitives/json";
+import vocabularyParity from "./query-vocabulary-parity.fixture.json";
 import { classifyProtectedSearchTokens } from "./protected-search-tokens";
 import {
   decodeQueryVocabulary,
@@ -19,6 +20,13 @@ const expansionsOf = (count: number) =>
   );
 
 describe("Query Vocabulary policy", () => {
+  it("accepts and refuses the shared native reader documents", () => {
+    for (const { document, expected } of vocabularyParity) {
+      const decode = () => decodeQueryVocabulary(document as JsonValue);
+      if (expected === null) expect(decode).toThrow(QueryVocabularyPolicyError);
+      else expect(decode().expansions).toEqual(expected);
+    }
+  });
   it("declares the Discovery key and the five expansions in force before the policy existed", () => {
     expect(queryVocabularyPolicy.policyKey).toBe("discovery.query-vocabulary");
     expect(queryVocabularyPolicy.contextName).toBe("discovery");

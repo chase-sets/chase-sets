@@ -470,6 +470,70 @@ export function buildPlatformHelmStagingValues(options = {}) {
   };
 }
 
+export const discoverySuggestionStagingReleaseName = "discovery-suggestion-proof";
+
+// These values render a separate release, never an overlay of the main
+// staging rollout. The proof worker must not hold the main rollout's wait.
+export function buildDiscoverySuggestionStagingReleaseValues({ environment, image, managedPostgresCaSha256 } = {}) {
+  if (environment !== "staging") throw new Error("The isolated Discovery suggestions deployment is staging-only.");
+  if (
+    !/^registry\.digitalocean\.com\/[a-z0-9][a-z0-9-]*\/chase-sets-corten-discovery-api@sha256:[a-f0-9]{64}$/.test(
+      image,
+    )
+  ) {
+    throw new Error("An exact Discovery suggestions registry digest is required.");
+  }
+  if (!/^[a-f0-9]{64}$/.test(managedPostgresCaSha256)) {
+    throw new Error("The current staging managed Postgres CA digest is required.");
+  }
+  return {
+    global: {
+      requiredReleaseName: discoverySuggestionStagingReleaseName,
+      managedPostgresCaSha256,
+      serviceAccount: { create: false },
+      rbac: { create: false },
+    },
+    components: {
+      ...Object.fromEntries(componentOrder.map((name) => [name, { enabled: false }])),
+      "discovery-suggestion-corten": {
+        enabled: true,
+        kind: "service",
+        image,
+        replicas: 1,
+        useImageDefaultCommand: true,
+        automountServiceAccountToken: false,
+        managedPostgresCa: true,
+        env: [
+          { name: "DEPLOYMENT_ENVIRONMENT", value: "staging" },
+          {
+            name: "DISCOVERY_SUGGESTION_DATABASE_URL",
+            secret: true,
+            secretName: "discovery-suggestion-reader",
+          },
+          { name: "OBSERVABILITY_ENABLED", value: "true" },
+          {
+            name: "OTEL_EXPORTER_OTLP_ENDPOINT",
+            value: `http://${platformHelmReleaseName}-${platformHelmChartName}-observability-collector:4318`,
+          },
+          {
+            name: "OTEL_RESOURCE_ATTRIBUTES",
+            value: "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=staging",
+          },
+        ],
+        port: 8080,
+        service: { type: "ClusterIP", port: 8080 },
+        healthPath: "/health/ready",
+        livenessPath: "/health/live",
+        readinessProbe: { timeoutSeconds: 3 },
+        resources: {
+          requests: { cpu: "50m", memory: "64Mi" },
+          limits: { cpu: "500m", memory: "256Mi" },
+        },
+      },
+    },
+  };
+}
+
 // Production runs two 2 vCPU / 4 GiB runtime nodes (1900m CPU / 3074892Ki
 // memory allocatable each). Every app pod was previously BestEffort, so the
 // scheduler had nothing to balance and the 58056846 cutover stacked all five

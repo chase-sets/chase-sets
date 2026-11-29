@@ -10,6 +10,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { module as discoveryModule } from "../../../index";
 import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
@@ -52,7 +53,11 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
-// One opt-in runs both comparisons. A missing native binary must fail the test.
+const imageId = process.env.DISCOVERY_SUGGESTION_PARITY_IMAGE_ID;
+if (imageId !== undefined && !rustParityExecutable) {
+  throw new Error("Packaged Discovery parity requires DISCOVERY_SUGGESTION_PARITY_BIN.");
+}
+// One opt-in runs all three comparisons. Missing native binaries must fail.
 const nativeParityExecutable = rustParityExecutable
   ? join(
       dirname(rustParityExecutable),
@@ -219,9 +224,15 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
             rebuildSearchIndex: unused,
             projectors: [],
           });
-          for (const { name, query, limit, ids } of suggestionParity.requests) {
-            const params = new URLSearchParams({ q: query });
-            if (limit !== null) params.set("limit", limit);
+          for (const request of suggestionParity.requests) {
+            const { name, ids } = request;
+            const params =
+              typeof request.rawQuery === "string"
+                ? request.rawQuery
+                : new URLSearchParams({
+                    q: request.query,
+                    ...(request.limit !== null ? { limit: request.limit } : {}),
+                  }).toString();
             const path = `/suggest?${params}`;
             const response = await app.request(path);
             expect(response.status, name).toBe(200);
@@ -243,17 +254,49 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
           console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
         if (nativeParityExecutable) {
           if (!paritySetupPool || !nativeTarget) throw new Error("Missing native suggestion fixture.");
+          const policy = createPolicyResolver({ db: pool });
           await proveNativeSuggestions({
             ...nativeTarget,
             executable: nativeParityExecutable,
+            httpExecutable: join(
+              dirname(nativeParityExecutable),
+              process.platform === "win32" ? "corten_suggestion_parity.exe" : "corten_suggestion_parity",
+            ),
+            serviceExecutable: join(
+              dirname(dirname(nativeParityExecutable)),
+              process.platform === "win32" ? "corten-discovery-api.exe" : "corten-discovery-api",
+            ),
+            imageId,
             setup: paritySetupPool,
             owner: pool,
             samples,
             vocabulary: suggestionParity.expansions,
             exerciseRebuild,
+            async readHonoAt(path, atMs) {
+              const app = discoveryItemSearchRoutes({
+                suggestItems: async (query, limit) => {
+                  const { value } = await policy.resolvePolicy(queryVocabularyPolicy, {
+                    at: new Date(atMs).toISOString(),
+                  });
+                  return suggestDiscoveryItems(pool, query, value, limit);
+                },
+                searchItems: unused,
+                previewBulkAdd: unused,
+                rebuildSearchIndex: unused,
+                projectors: [],
+              });
+              const response = await app.request(path);
+              expect(response.status).toBe(200);
+              return response.json();
+            },
           });
           console.info(
-            `Native view reader matched Hono on ${samples.length} cases; fresh and retained logins matched across rebuild rollback, commit and repeat commit.`,
+            `Native view reader and Corten HTTP matched Hono on ${samples.length} cases and at vocabulary policy boundaries.`,
+          );
+          console.info(
+            imageId
+              ? "Packaged Corten image retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect."
+              : "Corten loopback listener retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect.",
           );
         }
       } finally {
@@ -302,8 +345,8 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       expect(current.status).toBe(200);
       const response: unknown = await current.json();
       expect(response).toMatchObject({ items: [{ catalogItemId: id, title }], count: 1 });
-      // Both fresh and retained native logins read the current Hono
-      // response and check denial on both actual generation relations.
+      // Fresh logins check denial on both generations; the serving listener
+      // must also match the Hono response without reconnecting.
       await assertRead([{ path, response }]);
     }
 

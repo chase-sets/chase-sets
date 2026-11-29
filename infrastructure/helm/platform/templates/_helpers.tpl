@@ -225,12 +225,29 @@ affinity:
 {{- define "chase-sets-platform.podSpec" -}}
 {{- $root := .root -}}
 {{- $component := .component -}}
+{{- with $root.Values.global.requiredReleaseName -}}
+{{- if ne $root.Release.Name . -}}
+{{- fail (printf "these values require the separate Helm release %s" .) -}}
+{{- end -}}
+{{- end -}}
 {{- $managedPostgresCa := and $component.managedPostgresCa $root.Values.global.managedPostgresCaSha256 -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
+{{- if and (hasKey $component "useImageDefaultCommand") (not (kindIs "bool" $component.useImageDefaultCommand)) -}}
+{{- fail "useImageDefaultCommand must be a boolean" -}}
+{{- end -}}
+{{- if and $component.useImageDefaultCommand (or (ne $component.kind "service") (not (kindIs "string" $component.image)) (not (trim $component.image)) (hasKey $component "command")) -}}
+{{- fail "useImageDefaultCommand requires a service with its own image and no command override" -}}
+{{- end -}}
 {{- if $isQuiesceJob }}
 serviceAccountName: {{ include "chase-sets-platform.bootstrapQuiesceServiceAccountName" $root }}
 {{- else }}
 serviceAccountName: {{ include "chase-sets-platform.serviceAccountName" $root }}
+{{- end }}
+{{- if hasKey $component "automountServiceAccountToken" }}
+{{- if not (kindIs "bool" $component.automountServiceAccountToken) }}
+{{- fail "automountServiceAccountToken must be a boolean" }}
+{{- end }}
+automountServiceAccountToken: {{ $component.automountServiceAccountToken }}
 {{- end }}
 {{ include "chase-sets-platform.imagePullSecrets" $root }}
 {{- with $root.Values.global.nodeSelector }}
@@ -258,15 +275,17 @@ containers:
     image: {{ include "chase-sets-platform.image" $root | quote }}
     {{- end }}
     imagePullPolicy: {{ $root.Values.global.image.pullPolicy | quote }}
+    {{- if not $component.useImageDefaultCommand }}
     command:
       - "sh"
       - "-lc"
     args:
-      {{- if and (eq $component.kind "job") $component.job.quiesce.enabled }}
+      {{- if $isQuiesceJob }}
       - {{ printf "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- %s" $component.command | quote }}
       {{- else }}
       - {{ $component.command | quote }}
       {{- end }}
+    {{- end }}
     {{- if $component.port }}
     ports:
       - name: http

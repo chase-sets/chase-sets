@@ -1,10 +1,17 @@
 #[cfg(feature = "native-postgres")]
 mod postgres;
 mod query;
+mod request_query;
+mod vocabulary;
 #[cfg(feature = "native-postgres")]
-pub use postgres::{NativeReadError, native_suggestions};
+mod vocabulary_cache;
+#[cfg(feature = "native-postgres")]
+pub use postgres::{NativeConnectError, NativeReadError, NativeSuggestionReader};
+pub use vocabulary::{InvalidVocabulary, decode_stored_vocabulary};
+#[cfg(feature = "native-postgres")]
+pub use vocabulary_cache::VocabularyCache;
 
-use std::collections::HashSet;
+use std::{borrow::Borrow, collections::HashSet};
 
 pub use query::Vocabulary;
 use query::{QueryPlan, SuggestionQuery};
@@ -92,38 +99,30 @@ pub trait SuggestionRead {
     ) -> impl Future<Output = Result<Vec<SuggestionRow>, Self::Error>> + Send;
 }
 
-/// The existing GET route accepts the first `q` and `limit` query values.
-/// The host still owns routing, policy resolution, and error translation.
-pub async fn get_suggestions<R: SuggestionRead>(
+/// The existing GET route prefers literal `q` and `limit` names over aliases.
+/// The host supplies the active policy. Blank bounded queries don't read it;
+/// nonblank queries read it once, before either projection operation.
+pub async fn get_suggestions<R, V, F>(
     read: &mut R,
     uri: &http::Uri,
-    vocabulary: &Vocabulary,
-) -> Result<Suggestions, R::Error> {
-    let mut query = None;
-    let mut limit = None;
-    for (key, value) in form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
-        match key.as_ref() {
-            "q" if query.is_none() => query = Some(value),
-            "limit" if limit.is_none() => limit = Some(value),
-            _ => {}
-        }
+    resolve_vocabulary: impl FnOnce() -> F,
+) -> Result<Suggestions, R::Error>
+where
+    R: SuggestionRead,
+    V: Borrow<Vocabulary>,
+    F: Future<Output = Result<V, R::Error>>,
+{
+    let raw_query = uri.query().unwrap_or_default();
+    let query = request_query::parameter(raw_query, "q");
+    let limit = request_query::parameter(raw_query, "limit");
+    let query = SuggestionQuery::parse(query.as_deref().unwrap_or_default(), limit.as_deref());
+    if query.blank {
+        return Ok(Suggestions {
+            items: Vec::new(),
+            count: 0,
+        });
     }
-    suggest(
-        read,
-        query.as_deref().unwrap_or_default(),
-        limit.as_deref(),
-        vocabulary,
-    )
-    .await
-}
-
-async fn suggest<R: SuggestionRead>(
-    read: &mut R,
-    query: &str,
-    limit: Option<&str>,
-    vocabulary: &Vocabulary,
-) -> Result<Suggestions, R::Error> {
-    let query = SuggestionQuery::parse(query, limit);
+    let vocabulary = resolve_vocabulary().await?;
     let candidates = query.set_code_candidates();
     let mut served_codes = HashSet::new();
     if !candidates.is_empty() {
@@ -133,7 +132,7 @@ async fn suggest<R: SuggestionRead>(
         english,
         simple,
         limit,
-    }) = query.plan(&served_codes, vocabulary)
+    }) = query.plan(&served_codes, vocabulary.borrow())
     else {
         return Ok(Suggestions {
             items: Vec::new(),
@@ -181,19 +180,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn blank_needs_no_projection_but_a_read_failure_is_not_empty_success() {
-        let vocabulary = Vocabulary::new();
-        let blank = "/suggest?q=".parse().unwrap();
-        let nonblank = "/suggest?q=ember".parse().unwrap();
+    async fn blank_bounded_query_needs_neither_policy_nor_projection() {
+        for url in [
+            "/suggest".to_owned(),
+            "/suggest?q=%EF%BB%BF&q=ember".to_owned(),
+            format!("/suggest?q={}ember", "+".repeat(80)),
+        ] {
+            let answer = get_suggestions(
+                &mut Unavailable,
+                &url.parse().unwrap(),
+                || -> std::future::Ready<Result<Vocabulary, &'static str>> {
+                    panic!("blank query invoked the policy resolver");
+                },
+            )
+            .await
+            .unwrap();
+            assert!(answer.items.is_empty());
+            assert_eq!(answer.count, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn every_nonblank_query_propagates_a_policy_failure_before_a_projection_failure() {
+        for url in ["/suggest?q=ember", "/suggest?q=%21", "/suggest?q=OP+123"] {
+            assert_eq!(
+                get_suggestions(&mut Unavailable, &url.parse().unwrap(), || async {
+                    Err::<Vocabulary, _>("policy unavailable")
+                })
+                .await,
+                Err("policy unavailable")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_projection_failure_after_policy_resolution_is_not_empty_success() {
         assert_eq!(
-            get_suggestions(&mut Unavailable, &blank, &vocabulary)
-                .await
-                .unwrap()
-                .count,
-            0
-        );
-        assert_eq!(
-            get_suggestions(&mut Unavailable, &nonblank, &vocabulary).await,
+            get_suggestions(
+                &mut Unavailable,
+                &"/suggest?q=ember".parse().unwrap(),
+                || async { Ok(Vocabulary::new()) }
+            )
+            .await,
             Err("projection unavailable")
         );
     }

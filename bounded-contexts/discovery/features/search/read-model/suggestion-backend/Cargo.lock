@@ -99,7 +99,6 @@ name = "chase-sets-discovery-suggestions"
 version = "0.1.0"
 dependencies = [
  "chase-sets-managed-postgres",
- "form_urlencoded",
  "http",
  "regex",
  "serde",
