@@ -76,6 +76,7 @@ export type {
   PolicyConsoleCrossContextSource,
   PolicyConsoleWritePort,
 } from "./features/policy-console/api/contracts";
+export { createSupportReferenceLookupCrossContext } from "./features/support-reference-lookup/api/cross-context";
 export type {
   SupportReferenceLookupCrossContextPort,
   SupportReferenceLookupResult,
