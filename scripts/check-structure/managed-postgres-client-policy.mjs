@@ -110,7 +110,7 @@ const nativeProof = {
   consumerSql: "9a518388b89a573bf5a3c463a6afcd1e507a1748d3feb7999e2f6b4cfc08df7a",
   consumers: {
     "src/postgres.rs": "02313411ded0d99faa911f42a529fe850d94e4fd0aab3bf82f6713a05f6f728a",
-    "examples/native_suggestion_parity.rs": "60991e702a271006307fa0a59fd17fbca9a8b890d377e570f2bcf2380a91e3f8",
+    "examples/native_suggestion_parity.rs": "d989d49f7eeb84fc6fee27c43411f2d5cc5bc89d73cebd643fa42a1c9975278f",
   },
 };
 const rustDriver =

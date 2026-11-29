@@ -53,7 +53,21 @@ async fn compare(
     {
         return Err("not the disposable reader session");
     }
-    // Check ACLs in autocommit: a failed statement must not mask the next refusal.
+    // PostgreSQL rejects this UNION view's UPDATE before checking grants.
+    // Check effective UPDATE separately, including column-level privileges.
+    let can_update: bool = pg
+        .query_one(
+            "SELECT has_any_column_privilege('public.discovery_suggestion_items', 'UPDATE')",
+            &[],
+        )
+        .await
+        .map_err(|_| "cannot inspect reader update privilege")?
+        .try_get(0)
+        .map_err(|_| "cannot inspect reader update privilege")?;
+    if can_update {
+        return Err("reader has update privilege");
+    }
+    // Check refusals in autocommit: one failure must not mask the next.
     let retired: bool = pg
         .query_one(
             "SELECT to_regclass('public.discovery_search_items_rebuild') IS NOT NULL",
@@ -70,7 +84,7 @@ async fn compare(
         ),
         (
             "UPDATE public.discovery_suggestion_items SET title = title WHERE false",
-            "42501",
+            "55000",
         ),
         (
             "SELECT lowest_price_amount FROM public.discovery_suggestion_items LIMIT 0",
