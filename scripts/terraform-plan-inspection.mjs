@@ -151,6 +151,20 @@ function isPostgresClusterAddress(resource) {
   );
 }
 
+function excludesPostgresCluster(rows) {
+  return (
+    Array.isArray(rows) &&
+    rows.every(
+      (row) =>
+        isObject(row) &&
+        typeof row.address === "string" &&
+        row.address.length > 0 &&
+        row.address === row.address.trim() &&
+        !isPostgresClusterAddress(row),
+    )
+  );
+}
+
 export function assertPostgresMajorUnchanged(plan) {
   const fail = (reason) => {
     throw new Error(`Cannot apply Terraform plan for ${POSTGRES_CLUSTER_ADDRESS}: ${reason}.`);
@@ -211,7 +225,7 @@ export function assertPostgresMajorUnchanged(plan) {
       before !== null ||
       cluster.previous_address !== undefined ||
       (plan.prior_state !== undefined && !isObject(priorRoot)) ||
-      ![prior, drift].every((rows) => Array.isArray(rows) && !rows.some(isPostgresClusterAddress))
+      ![prior, drift].every(excludesPostgresCluster)
     ) {
       fail("cluster creation does not prove a fresh bootstrap");
     }
@@ -223,8 +237,13 @@ export function assertPostgresMajorUnchanged(plan) {
   if (before.version !== after.version) {
     fail("in-place PostgreSQL major version changes are not allowed in Platform Deploy");
   }
-  if (!knownTerraformId(before.id) || before.id !== after.id || !knownAfter("id")) {
-    fail("existing cluster identity is missing, unknown, or changed");
+  if (
+    typeof before.id !== "string" ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(before.id) ||
+    before.id !== after.id ||
+    !knownAfter("id")
+  ) {
+    fail("existing cluster identity is missing, unknown, invalid, or changed");
   }
 }
 

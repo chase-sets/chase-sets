@@ -33,7 +33,7 @@ function resourceChange(address, actions) {
 }
 
 const postgresAddress = "digitalocean_database_cluster.postgres";
-const existingPostgres = { id: "synthetic-cluster", version: "18" };
+const existingPostgres = { id: "00000000-0000-4000-8000-00000000000a", version: "18" };
 
 function postgresChange(change = {}) {
   return {
@@ -104,13 +104,27 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     ["malformed unknown mask", { after_unknown: { version: "false" } }],
     ["missing before", { before: null }],
     ["malformed existing version", { before: { ...existingPostgres, version: "18 " } }],
-    ["changed identity", { after: { ...existingPostgres, id: "synthetic-other-cluster" } }],
+    ["changed identity", { after: { ...existingPostgres, id: "00000000-0000-4000-8000-00000000000b" } }],
+    ["changed identity spelling", { after: { ...existingPostgres, id: existingPostgres.id.toUpperCase() } }],
     ["unknown identity", { after_unknown: { id: true } }],
     ["unsupported action", { actions: ["read"] }],
     ["ambiguous action", { actions: ["update", "create"] }],
   ])("fails closed on %s", (_name, change) => {
     expect(() => assertPostgresMajorUnchanged(savedPlan(postgresChange(change)))).toThrow(
       /^Cannot apply Terraform plan for /,
+    );
+  });
+
+  it.each([
+    ["non-UUID", "update", "synthetic-cluster"],
+    ["whitespace-padded UUID", "no-op", ` ${existingPostgres.id} `],
+    ["UUID with a final newline", "update", `${existingPostgres.id}\n`],
+    ["numeric ID", "no-op", 1],
+  ])("rejects matching existing IDs with invalid syntax: %s", (_name, action, id) => {
+    const cluster = { ...existingPostgres, id };
+    const plan = savedPlan(postgresChange({ actions: [action], before: cluster, after: cluster }));
+    expect(() => assertPostgresMajorUnchanged(plan)).toThrow(
+      "existing cluster identity is missing, unknown, invalid, or changed",
     );
   });
 
@@ -139,8 +153,16 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     const plan = savedPlan(fresh);
     const priorState = (resources) => ({ values: { root_module: { resources } } });
     expect(() => assertPostgresMajorUnchanged(plan)).not.toThrow();
+    expect(() => assertPostgresMajorUnchanged({ ...plan, prior_state: { values: { root_module: {} } } })).not.toThrow();
     expect(() =>
-      assertPostgresMajorUnchanged({ ...plan, prior_state: priorState([{ address: "terraform_data.other" }]) }),
+      assertPostgresMajorUnchanged({ ...plan, prior_state: priorState([]), resource_drift: [] }),
+    ).not.toThrow();
+    expect(() =>
+      assertPostgresMajorUnchanged({
+        ...plan,
+        prior_state: priorState([{ address: "terraform_data.other" }]),
+        resource_drift: [{ address: "terraform_data.other" }],
+      }),
     ).not.toThrow();
     const rejects = [
       savedPlan({ ...fresh, change: { ...fresh.change, before: undefined } }),
@@ -154,6 +176,16 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     for (const rejected of rejects) {
       expect(() => assertPostgresMajorUnchanged(rejected)).toThrow(/^Cannot apply Terraform plan for /);
     }
+    for (const inventory of [null, {}, [null], [{}], [[]], [{ address: 1 }], [{ address: "" }], [{ address: " " }]]) {
+      for (const extra of [{ prior_state: priorState(inventory) }, { resource_drift: inventory }]) {
+        expect(() => assertPostgresMajorUnchanged({ ...plan, ...extra })).toThrow(
+          "cluster creation does not prove a fresh bootstrap",
+        );
+      }
+    }
+    expect(() =>
+      assertPostgresMajorUnchanged({ ...plan, resource_drift: [{ address: ` ${postgresAddress} ` }] }),
+    ).toThrow("cluster creation does not prove a fresh bootstrap");
   });
 
   it.each([[["delete"]], [["delete", "create"]], [["create", "delete"]]])(
@@ -212,14 +244,17 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     const show = `terraform show -json tfplan > ${jsonPath}`;
     const guard = `node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged ${jsonPath}`;
     const lines = plan.run.split("\n");
-    expect(lines).toEqual(expect.arrayContaining(["set -euo pipefail", show, guard]));
+    const savedPlanIndex = lines.findIndex((line) => /^terraform plan -out=tfplan(?: |$)/.test(line));
+    expect(lines.includes("set -euo pipefail")).toBe(true);
+    expect(savedPlanIndex).toBeGreaterThanOrEqual(0);
+    expect(lines.indexOf(show)).toBeGreaterThan(savedPlanIndex);
     expect(lines.indexOf(guard)).toBeGreaterThan(lines.indexOf(show));
     expect(plan["continue-on-error"]).toBeUndefined();
     expect(applyIndex).toBeGreaterThan(planIndex);
     expect(apply.if).toBe(plan.if);
     expect(apply.if).toBe("env.SHOULD_DEPLOY != 'false'");
     expect(apply["working-directory"]).toBe(plan["working-directory"]);
-    expect(apply.run).toContain("terraform apply -auto-approve tfplan");
+    expect(/^terraform apply -auto-approve tfplan(?: |$)/m.test(apply.run)).toBe(true);
   });
 });
 
