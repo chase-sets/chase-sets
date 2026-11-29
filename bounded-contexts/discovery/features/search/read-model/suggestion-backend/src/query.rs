@@ -3,8 +3,12 @@ use std::{
     sync::LazyLock,
 };
 
+#[path = "unicode17.rs"]
+mod unicode17;
+
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization as _;
+use unicode17::{LATIN, LETTER, MARK, NUMBER};
 
 pub const MAX_QUERY_CODE_POINTS: usize = 80;
 pub const MAX_SUGGESTIONS: i64 = 8;
@@ -13,14 +17,19 @@ const TSQUERY_PHRASE: &str = " <-> ";
 const TSQUERY_AND: &str = " & ";
 
 static SAFE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[./-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*").unwrap()
+    let start = format!("[{LETTER}{NUMBER}]");
+    let rest = format!("[{LETTER}{MARK}{NUMBER}]*");
+    Regex::new(&format!("{start}{rest}(?:[./-]{start}{rest})*")).unwrap()
 });
-static HAS_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{N}").unwrap());
-static SET_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}[\p{L}\p{M}]*$").unwrap());
+static HAS_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("[{NUMBER}]")).unwrap());
+static SET_CODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("^[{LETTER}][{LETTER}{MARK}]*$")).unwrap());
 static COLLECTOR_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\p{N}+\p{L}?(?:/\p{N}+)?$").unwrap());
-static LATIN_MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\p{Latin})\p{M}+").unwrap());
-static NON_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}]+").unwrap());
+    LazyLock::new(|| Regex::new(&format!("^[{NUMBER}]+[{LETTER}]?(?:/[{NUMBER}]+)?$")).unwrap());
+static LATIN_MARKS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("([{LATIN}])[{MARK}]+")).unwrap());
+static NON_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("[^{LETTER}{NUMBER}]+")).unwrap());
 // Keep the legacy range starting at U+8C48, not U+F900. The current index was built with it.
 static CJK_RUN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\u{3000}-\u{303f}\u{3040}-\u{309f}\u{30a0}-\u{30ff}\u{3400}-\u{4dbf}\u{4e00}-\u{9fff}\u{8c48}-\u{faff}\u{ff00}-\u{ffef}\u{ac00}-\u{d7af}]+").unwrap()
@@ -42,11 +51,21 @@ struct Token {
 }
 
 pub struct SuggestionQuery {
+    pub(super) blank: bool,
     tokens: Vec<Token>,
     limit: i64,
 }
 
 impl SuggestionQuery {
+    pub(super) fn is_vocabulary_key(key: &str) -> bool {
+        if key.chars().count() > 32 {
+            return false;
+        }
+        let query = Self::parse(key, None);
+        matches!(query.tokens.as_slice(), [token] if token.raw == key && !token.digit_bearing)
+            && normalize_word(key).to_lowercase() == key
+    }
+
     pub fn parse(query: &str, limit: Option<&str>) -> Self {
         let bounded: String = query.chars().take(MAX_QUERY_CODE_POINTS).collect();
         let mut tokens = Vec::new();
@@ -67,6 +86,7 @@ impl SuggestionQuery {
             }
         }
         Self {
+            blank: bounded.chars().all(js_whitespace),
             tokens,
             limit: parse_limit(limit),
         }
@@ -145,7 +165,7 @@ impl SuggestionQuery {
     }
 }
 
-fn js_whitespace(ch: char) -> bool {
+pub(super) fn js_whitespace(ch: char) -> bool {
     matches!(ch, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}'
         | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}'
         | '\u{3000}' | '\u{feff}')
@@ -167,7 +187,7 @@ fn fold_latin_marks(value: &str) -> String {
     LATIN_MARKS.replace_all(&decomposed, "$1").nfc().collect()
 }
 
-fn normalize_word(value: &str) -> String {
+pub(super) fn normalize_word(value: &str) -> String {
     NON_WORD
         .replace_all(&fold_latin_marks(value), " ")
         .trim()

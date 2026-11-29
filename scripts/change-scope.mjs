@@ -190,7 +190,10 @@ const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The Corten pilot check is required for the apps, their build and export files, the action,
 // and the sources that feed the marketplace route and analytics exports.
 const cortenPilotCheckPatterns = [
-  /^deployables\/corten-pilot\/(?:admin|marketplace|platform|public)\/(?!.*\.md$)/,
+  /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
+  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
+  /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,

@@ -184,7 +184,10 @@ function expectedCortenPublicBrowser(changedFiles) {
 
 // The pilot check follows its own source and export inputs.
 const cortenPilotCheckPaths = [
-  /^deployables\/corten-pilot\/(?:admin|marketplace|platform|public)\/(?!.*\.md$)/,
+  /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
+  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
+  /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
@@ -4742,13 +4745,19 @@ describe("change-scope", () => {
     expect(scope.deployRequired).toBe(false);
   });
 
-  it("requires the Corten pilot check for Discovery's rail analytics vocabulary on its own", () => {
-    const prefix = "bounded-contexts/discovery/features/item-detail/domain/";
-    const select = (file) =>
-      classifyChanges({ changedFiles: [prefix + file], workspaces: [] }).cortenPilotCheckRequired;
+  it("requires the Corten pilot check for Discovery export and serving inputs on their own", () => {
+    const itemDetail = "bounded-contexts/discovery/features/item-detail/domain/";
+    const search = "bounded-contexts/discovery/features/search/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
 
-    expect(select("rail-analytics-vocabulary.json")).toBe(true);
-    expect(select("rail-analytics-vocabulary-example.json")).toBe(false);
+    expect(select(itemDetail + "rail-analytics-vocabulary.json")).toBe(true);
+    expect(select(itemDetail + "rail-analytics-vocabulary-example.json")).toBe(false);
+    expect(select(search + "domain/query-vocabulary-default.json")).toBe(true);
+    expect(select(search + "read-model/suggestion-backend/src/postgres.rs")).toBe(true);
+    expect(select(search + "read-model/suggestion-backend/examples/native_suggestion_parity.rs")).toBe(false);
+    expect(select("infrastructure/event-core-postgres/native/src/lib.rs")).toBe(true);
+    expect(select("deployables/corten-pilot/discovery-api/src/lib.rs")).toBe(true);
+    expect(select("deployables/corten-pilot/discovery-api/README.md")).toBe(false);
   });
 
   it("routes Helm chart changes through ordinary staged deployment without a docker image", () => {

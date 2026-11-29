@@ -1,0 +1,61 @@
+# syntax=ghcr.io/chase-sets/ci-mirror-dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends build-essential ca-certificates curl git musl-tools pkg-config \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV CARGO_HOME=/usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup
+ENV PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
+  && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.93.1 \
+  && rm /tmp/rustup-init.sh
+
+WORKDIR /app
+COPY deployables/corten-pilot/ deployables/corten-pilot/
+COPY bounded-contexts/discovery/features/search/read-model/suggestion-backend/ bounded-contexts/discovery/features/search/read-model/suggestion-backend/
+COPY bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json bounded-contexts/discovery/features/search/domain/
+COPY infrastructure/event-core-postgres/native/ infrastructure/event-core-postgres/native/
+
+WORKDIR /app/deployables/corten-pilot
+# Keep musl-gcc for C objects; Debian's musl-gcc specs do not implement -static-pie.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    set -eu; \
+    target="$(uname -m)-unknown-linux-musl"; \
+    target_env="$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"; \
+    cc_env="$(printf '%s' "$target" | tr -- '-' '_')"; \
+    rustup target add "$target"; \
+    host="$(rustc -vV | sed -n 's/^host: //p')"; \
+    linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
+    test -x "$linker"; \
+    env "CARGO_TARGET_${target_env}_LINKER=$linker" \
+      "CARGO_TARGET_${target_env}_RUSTFLAGS=-C linker-flavor=ld.lld -C link-self-contained=yes" \
+      "CC_${cc_env}=musl-gcc" \
+      cargo build --release --locked --target "$target" -p corten-discovery-api --bin corten-discovery-api; \
+    install -D -m 0555 "target/$target/release/corten-discovery-api" /out/corten-discovery-api; \
+    readelf -l /out/corten-discovery-api > /tmp/discovery-program-headers; \
+    readelf -d /out/corten-discovery-api > /tmp/discovery-dynamic-entries; \
+    dynamic=0; \
+    if grep INTERP /tmp/discovery-program-headers >&2; then dynamic=1; fi; \
+    if grep NEEDED /tmp/discovery-dynamic-entries >&2; then dynamic=1; fi; \
+    test "$dynamic" -eq 0
+
+RUN --network=none set -eu; \
+    status=0; \
+    env -i DATABASE_URL=wrong-login-marker /out/corten-discovery-api \
+      > /tmp/discovery-startup-out 2> /tmp/discovery-startup-err || status="$?"; \
+    test "$status" -eq 1; \
+    test ! -s /tmp/discovery-startup-out; \
+    grep -q MissingLogin /tmp/discovery-startup-err; \
+    ! grep -q wrong-login-marker /tmp/discovery-startup-err
+
+FROM scratch AS runtime
+COPY --from=build /out/corten-discovery-api /usr/local/bin/corten-discovery-api
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+USER 65532:65532
+ENV HOST=0.0.0.0
+ENV PORT=8080
+EXPOSE 8080
+CMD ["/usr/local/bin/corten-discovery-api"]

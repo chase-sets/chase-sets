@@ -86,6 +86,38 @@ function createServices(): DiscoveryItemSearchServices {
 }
 
 describe("discovery item search routes", () => {
+  it("skips vocabulary for a bounded blank suggestion, but propagates its failure on every nonblank request", async () => {
+    const unavailable = new Error("fixture policy unavailable");
+    const policy = vi.fn(async () => {
+      throw unavailable;
+    });
+    const projection = vi.fn(async () => {
+      throw new Error("the failed policy must not reach the projection");
+    });
+    const app = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(
+        { db: { query: projection }, eventStore: {} as never, checkpointStore: {} as never },
+        { resolveQueryVocabulary: policy },
+      ),
+    );
+    app.onError((error, c) => {
+      expect(error).toBe(unavailable);
+      return c.text("fixture policy unavailable", 500);
+    });
+    for (const path of ["/suggest", "/suggest?q=%EF%BB%BF&q=ember", "/suggest?q=" + "+".repeat(80) + "ember"]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ items: [], count: 0 });
+    }
+    expect(policy).not.toHaveBeenCalled();
+    for (const q of ["ember", "%21", "OP+123"]) {
+      policy.mockClear();
+      expect((await app.request("/suggest?q=" + q)).status).toBe(500);
+      expect(policy).toHaveBeenCalledTimes(1);
+    }
+    expect(projection).not.toHaveBeenCalled();
+  });
+
   it("exposes corrected mode through the real runtime and HTTP route without raw query telemetry", async () => {
     const statements: string[] = [];
     const db: PgQueryable = {

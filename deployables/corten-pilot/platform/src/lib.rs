@@ -6,8 +6,10 @@
 pub mod api;
 pub mod auth;
 pub mod brand_mark;
+#[cfg(feature = "web-ui")]
 pub mod chart;
 // Written by scripts/export.mjs, as `export.mjs --check` compares it.
+#[cfg(feature = "web-ui")]
 #[rustfmt::skip]
 pub mod glyphs;
 pub mod jobs;
@@ -17,11 +19,14 @@ pub mod numeric_value;
 pub mod post_write;
 pub mod realtime;
 pub mod receipt;
+#[cfg(feature = "web-ui")]
 pub mod search;
 pub mod section;
 pub mod session;
 pub mod surface;
 #[cfg(feature = "otlp")]
 pub mod telemetry;
+#[cfg(feature = "web-ui")]
 pub mod theme;
+#[cfg(feature = "web-ui")]
 pub mod ui;
