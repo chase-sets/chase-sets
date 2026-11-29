@@ -4,6 +4,7 @@ import type {
   SupportReferenceLookupResult,
   SupportReferenceLookupSource,
 } from "./contracts";
+import { t } from "./localization/translator";
 
 type Lookup<Result> = (db: PgQueryable, input: string) => Promise<Result | null>;
 type IdentifiedLookups<Row> = Readonly<{ lookupByReference: Lookup<Row>; lookupById: Lookup<Row> }>;
@@ -98,7 +99,9 @@ function adaptOrderingSupportLookup(
     entityType: "order",
     displayReference: row.display_reference || null,
     status: row.status,
-    summary: `Order ${row.display_reference || row.order_id}`,
+    summary: t("support.features.supportReferenceLookup.api.summary.order", {
+      reference: row.display_reference || row.order_id,
+    }),
     adminHref: null,
   };
 }
@@ -115,7 +118,9 @@ function adaptFulfillmentSupportLookup(
     entityType: "shipment",
     displayReference: row.display_reference || null,
     status: row.status,
-    summary: `Shipment ${row.display_reference || row.shipment_id}`,
+    summary: t("support.features.supportReferenceLookup.api.summary.shipment", {
+      reference: row.display_reference || row.shipment_id,
+    }),
     adminHref: null,
   };
 }
@@ -132,7 +137,9 @@ function adaptSettlementSupportLookup(
     entityType: "payout",
     displayReference: row.display_reference || null,
     status: row.status,
-    summary: `Payout ${row.display_reference || row.payout_id}`,
+    summary: t("support.features.supportReferenceLookup.api.summary.payout", {
+      reference: row.display_reference || row.payout_id,
+    }),
     adminHref: null,
   };
 }
@@ -149,7 +156,9 @@ function adaptSettlementWalletAdjustmentSupportLookup(
     entityType: "wallet-adjustment",
     displayReference: row.display_reference || null,
     status: row.status,
-    summary: `Wallet adjustment ${row.display_reference || row.adjustment_id}`,
+    summary: t("support.features.supportReferenceLookup.api.summary.walletAdjustment", {
+      reference: row.display_reference || row.adjustment_id,
+    }),
     adminHref: null,
   };
 }
@@ -166,8 +175,12 @@ function adaptCheckoutSupportLookup(result: CheckoutReferenceFields | null): Sup
     status: result.state,
     summary:
       result.type === "buy-checkout-session"
-        ? `Checkout session ${result.supportReference}`
-        : `Sell list confirmation ${result.supportReference}`,
+        ? t("support.features.supportReferenceLookup.api.summary.checkoutSession", {
+            reference: result.supportReference,
+          })
+        : t("support.features.supportReferenceLookup.api.summary.sellListConfirmation", {
+            reference: result.supportReference,
+          }),
     adminHref: null,
   };
 }
