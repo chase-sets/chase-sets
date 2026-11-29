@@ -121,6 +121,30 @@ mount a Kubernetes identity token. Its probes use `/health/ready` and
 `/health/live`, respectively. Once integrated, the approved staging rollout
 must prove the exact candidate image and signals from the existing collector.
 
+Before the isolated apply, record a staging credential readback separately
+from the manifest render:
+
+1. Confirm the live Secret in the intended namespace has the expected key.
+   Record its name, UID and resource version from metadata, not its data.
+2. Using that exact credential revision and the candidate's approved CA, have
+   the host verify a native TLS login and confirm `current_user`,
+   `session_user` and `current_database()` match the planned restricted role
+   and staging database. Readiness alone does not prove which login was used.
+   Do not print the connection string or copy the Secret into a receipt.
+3. For that role, verify effective `SELECT` on the two serving views and no
+   write privilege, including column grants. Check both table generations
+   and the policy backing and history tables for denied reads. Check inherited
+   grants and roles reachable through `SET ROLE`; denial in an updatable or
+   non-updatable view is not a substitute for checking its ACL. Keep actual
+   rejected write attempts in the disposable proof, not in staging.
+4. Tie the receipt to the candidate image digest and the Secret revision
+   used for rollout. If the Secret changes before the comparison, verify the
+   new revision and recreate the proof pod before accepting its evidence.
+
+The disposable verification and the Helm render do not satisfy this
+readback. If it is missing or does not match, do not apply the proof release
+or switch callers.
+
 On two distinct loopback ports, the host can forward the incumbent platform
 API and the isolated Rust service, respectively. Use stable staging search
 words with at least two default suggestions, including the expected slug.
