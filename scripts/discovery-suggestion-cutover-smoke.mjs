@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
@@ -53,11 +54,16 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   }
 
   async function read(origin, path, method, status, label, inspect) {
+    const traceId =
+      options.recordTrace && path.startsWith(suggestionPath + "?") ? randomUUID().replaceAll("-", "") : null;
     try {
       const response = await fetcher(new URL(path, origin), {
         method,
         redirect: "error",
         signal: AbortSignal.timeout(4_000),
+        ...(traceId
+          ? { headers: { traceparent: `00-${traceId}-${randomUUID().replaceAll("-", "").slice(0, 16)}-01` } }
+          : {}),
       });
       if (response.status !== status) {
         await response.body?.cancel();
@@ -67,7 +73,9 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
         await response.body?.cancel();
         return;
       }
-      return await inspect(response);
+      const result = await inspect(response);
+      if (traceId) options.recordTrace({ label, method, traceId });
+      return result;
     } catch {
       // Do not echo URLs, query terms, response data, or transport error details.
       throw new Error(`${label} failed.`);
@@ -158,17 +166,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         "expected-slug": { type: "string" },
         "set-code-query": { type: "string" },
         "set-code-expected-slug": { type: "string" },
+        "trace-receipts": { type: "boolean", default: false },
       },
     });
+    const receipts = [];
     const count = await smokeDiscoverySuggestionCutover({
       ...values,
       expectedSlug: values["expected-slug"],
       setCodeQuery: values["set-code-query"],
       setCodeExpectedSlug: values["set-code-expected-slug"],
+      recordTrace: values["trace-receipts"] ? (receipt) => receipts.push(receipt) : undefined,
     });
     console.log(
       `Discovery suggestions matched (${count} header results); set-code, limit, query precedence, blank, HEAD and boundary checks passed.`,
     );
+    for (const receipt of receipts) console.log("Discovery suggestion trace " + JSON.stringify(receipt));
   } catch (error) {
     console.error(error.code?.startsWith("ERR_PARSE_ARGS") ? "Invalid Discovery smoke arguments." : error.message);
     process.exitCode = 1;

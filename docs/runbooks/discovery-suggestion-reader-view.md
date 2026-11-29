@@ -122,6 +122,15 @@ earlier encoded name and a later duplicate do not override the first literal
 on the incumbent. The command prints counts or failure labels, not catalog
 results or request values.
 
+Use `--trace-receipts` when the host can read the collector output. The
+comparison sends a fresh sampled W3C `traceparent` for each suggestion request
+and prints only its trace ID, method, and fixed probe label after the full
+comparison passes. Look up the nonblank Candidate GET and HEAD by trace ID:
+they must have a server span from the isolated Discovery service carrying the
+suggestion route and the expected status. An absent span or a span from only
+the incumbent is not backend-attributed proof. The trace ID is a lookup key,
+not proof by itself.
+
 This is pre-switch evidence, not an ingress or canary test. Changing only
 public ingress cannot move the two Marketplace Corten callers: both use
 `ListingCreate::suggest` against the internal platform API.

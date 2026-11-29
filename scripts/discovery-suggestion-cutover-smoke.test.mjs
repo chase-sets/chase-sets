@@ -73,8 +73,34 @@ describe("pre-switch Discovery suggestion smoke", () => {
     expect(
       fetcher.mock.calls.every(([, init]) => init.redirect === "error" && init.signal instanceof AbortSignal),
     ).toBe(true);
+    expect(fetcher.mock.calls.every(([, init]) => init.headers === undefined)).toBe(true);
     const rawQueries = fetcher.mock.calls.map(([url]) => url.search).filter((query) => query.startsWith("?%71=%20&"));
     expect(rawQueries).toEqual(["?%71=%20&q=ember+%26+ash&q=+", "?%71=%20&q=ember+%26+ash&q=+"]);
+  });
+
+  it("can disclose only fresh trace identities and fixed request labels for collector readback", async () => {
+    const fetcher = fixture();
+    const recordTrace = vi.fn();
+    await expect(smokeDiscoverySuggestionCutover({ ...options, recordTrace }, fetcher)).resolves.toBe(2);
+    const readCalls = fetcher.mock.calls.filter(([url]) => url.pathname === path);
+    expect(readCalls).toHaveLength(12);
+    expect(recordTrace).toHaveBeenCalledTimes(readCalls.length);
+    const traceIds = new Set();
+    for (const [index, [url, init]] of readCalls.entries()) {
+      expect(Object.keys(init.headers)).toEqual(["traceparent"]);
+      const traceId = /^00-([0-9a-f]{32})-[0-9a-f]{16}-01$/.exec(init.headers.traceparent)?.[1];
+      expect(traceId).toBeDefined();
+      traceIds.add(traceId);
+      const [receipt] = recordTrace.mock.calls[index];
+      expect(receipt).toEqual({
+        label: expect.stringMatching(url.origin === options.candidate ? /^Candidate / : /^Incumbent /),
+        method: init.method,
+        traceId,
+      });
+      expect(JSON.stringify(receipt)).not.toContain(options.query);
+    }
+    expect(traceIds.size).toBe(readCalls.length);
+    expect(fetcher.mock.calls.filter(([url]) => url.pathname !== path).every(([, init]) => !init.headers)).toBe(true);
   });
 
   it.each(["https://example.com:8080", "http://127.0.0.2:18081", "http://127.0.0.1:18081/path", options.incumbent])(
