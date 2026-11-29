@@ -57,7 +57,7 @@ async fn run() -> Result<(), Stop> {
     drop(target);
     let report_stale = telemetry::stale_vocabulary_reporter();
     let app = native_app(reader, now_ms, report_stale)
-        .layer(platform::telemetry::Spans)
+        .layer(platform::telemetry::SpansWithRemoteParent)
         .layer(telemetry::HttpRequests::for_service())
         .middleware(platform::telemetry::Traced);
     serve_with_driver(corten::serve(app), driver).await

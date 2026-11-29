@@ -128,6 +128,11 @@
       "ids": ["cat_parity_rank", "cat_parity_a"]
     },
     {
+      "name": "the 80-code-point boundary preserves the matching synonym and drops the suffix",
+      "rawQuery": "q=+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++embermismatch",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
       "name": "literal query and limit names outrank percent-encoded spellings",
       "rawQuery": "%71=zard&q=ember&%6Cimit=1&limit=3",
       "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]

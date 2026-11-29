@@ -26,6 +26,8 @@ logged without policy contents and measured by the existing
 from the deployed service before moving traffic. The two public methods at the
 suggestions route keep the existing HTTP request counter and duration
 histogram, labeled only by method, route and status class.
+When tracing is enabled, the service joins a valid incoming W3C trace, as
+the incumbent API does. Trace context affects observability only.
 
 `Dockerfile.corten-discovery-api` packages the standalone release binary as
 a non-root image, without Node or a shell in the runtime. The build checks
@@ -35,6 +37,8 @@ must still be mounted at the approved connector path; system CA certificates
 are not used in its place. No deploy workflow currently builds or runs this
 image. Platform PR's existing DB Profile Tests (other) job builds and tests the
 local image on packaging or serving input changes. It does not publish it.
+The job checks that the exact built image defaults to the non-root service
+user and the expected binary before exercising its listener.
 
 On a Linux runner with a local Docker daemon, pass the built image's exact
 `sha256:` image ID as `DISCOVERY_SUGGESTION_PARITY_IMAGE_ID` when invoking
