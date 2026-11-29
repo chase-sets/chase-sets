@@ -1,11 +1,9 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { DiscoverySearchSuggestion } from "../../../support/client-support/contracts";
-import { truncateDiscoverySearchSuggestionQuery } from "../domain/normalization";
+import { clampDiscoverySearchSuggestionLimit, truncateDiscoverySearchSuggestionQuery } from "../domain/normalization";
 import type { QueryVocabulary } from "../domain/query-vocabulary-policy";
 import { buildSearchSynonymQueries } from "../domain/search-synonyms";
 import { lookupServedSearchSetCodes } from "./queries";
-
-export const DISCOVERY_SEARCH_SUGGESTION_LIMIT = 8;
 
 type DiscoverySearchSuggestionRow = Readonly<{
   catalog_item_id: string;
@@ -19,7 +17,7 @@ export async function suggestDiscoveryItems(
   db: PgQueryable,
   query: string,
   queryVocabulary: QueryVocabulary,
-  requestedLimit = DISCOVERY_SEARCH_SUGGESTION_LIMIT,
+  requestedLimit?: number,
 ): Promise<DiscoverySearchSuggestion[]> {
   const queries = await buildSearchSynonymQueries(
     truncateDiscoverySearchSuggestionQuery(query),
@@ -31,7 +29,7 @@ export async function suggestDiscoveryItems(
     return [];
   }
 
-  const limit = clampSuggestionLimit(requestedLimit);
+  const limit = clampDiscoverySearchSuggestionLimit(requestedLimit);
   const result = await db.query<DiscoverySearchSuggestionRow>(
     `SELECT catalog_item_id, title, subtitle, slug,
             CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
@@ -52,12 +50,4 @@ export async function suggestDiscoveryItems(
     slug: row.slug,
     category: row.category,
   }));
-}
-
-function clampSuggestionLimit(value: number): number {
-  if (!Number.isFinite(value)) {
-    return DISCOVERY_SEARCH_SUGGESTION_LIMIT;
-  }
-
-  return Math.max(1, Math.min(Math.trunc(value), DISCOVERY_SEARCH_SUGGESTION_LIMIT));
 }

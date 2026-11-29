@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it } from "vitest";
-import { DISCOVERY_SEARCH_SUGGESTION_LIMIT, suggestDiscoveryItems } from "./suggestions";
+import { DISCOVERY_SEARCH_SUGGESTION_LIMIT } from "../domain/normalization";
+import { suggestDiscoveryItems } from "./suggestions";
 import { queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
