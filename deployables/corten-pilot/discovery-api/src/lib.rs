@@ -3,7 +3,8 @@
 
 use chase_sets_discovery_suggestions::{NativeReadError, NativeSuggestionReader, Suggestions};
 use corten::http::{StatusCode, Uri};
-use corten::{App, Json, JsonResponse, Route, Routes, ToJson, get};
+use corten::prelude::get;
+use corten::{App, Json, JsonResponse, Route, Routes, ToJson};
 use std::sync::Arc;
 use std::time::Duration;
 

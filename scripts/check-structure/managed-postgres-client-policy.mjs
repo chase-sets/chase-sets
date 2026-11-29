@@ -100,8 +100,9 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
   "u",
 );
 // No general Rust program analysis is claimed here. Admit only the reviewed
-// connector (including its TLS/config implementation) and the two reviewed
-// uses of its ManagedClient. A new binding, program or client needs review.
+// connector (including its TLS/config implementation), Discovery's reviewed
+// ManagedClient uses, and the HTTP adapter bound to that specific reader.
+// A new binding, program or client needs review.
 // Pins cover complete sources, not tokens that could survive in dead code.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
@@ -112,10 +113,17 @@ const nativeProof = {
     "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
     "examples/native_suggestion_parity.rs": "2362d4aa613cdb4b4c2836b4c9f8532c0a75c3812216c1afbc2f691a47e90542",
   },
+  adapterManifest: "aea224a95129819a2116a7fec657974a70dc71fd0e5e9f0bd8fe05efea3ac295",
+  adapters: {
+    "src/lib.rs": "57533f9f715d8e5eeef937531aa410c69fc5dab77e7c9e26c80f3de7a3fb70ed",
+    "src/main.rs": "0a71063806ea0d4ab5f0e0bb861513c1ba45ba8b6fad4f78d432bed2cc7c3b5b",
+    "examples/corten_suggestion_parity.rs": "299a7b076f82a0f84444c1e30e052c00339b7092c3b7020ba5d0ad4dbdb21825",
+  },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b/u;
-const cargoDriver = /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|postgres|sqlx|diesel)(?![\w-])/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNativeSuggestionReader\s*::\s*open\b/u;
+const cargoDriver =
+  /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
 function rustDigest(file) {
   return file?.readable && createHash("sha256").update(file.text.replaceAll("\r\n", "\n")).digest("hex");
@@ -124,6 +132,7 @@ function rustDigest(file) {
 function markRustBindings(files) {
   const owners = [];
   const consumers = [];
+  const adapters = [];
   for (const file of files.values()) {
     if (file.grammar !== "rust-client-manifest") continue;
     const dir = path.posix.dirname(file.path);
@@ -133,12 +142,15 @@ function markRustBindings(files) {
       if (rustDigest(source) === nativeProof.owner) owners.push({ file, source, dir });
     } else if (digest === nativeProof.consumerManifest) {
       consumers.push({ file, dir });
+    } else if (digest === nativeProof.adapterManifest) {
+      adapters.push({ file, dir });
     }
   }
   if (owners.length !== 1) return;
   const owner = owners[0];
   owner.source.rustClass = "rust-validated-seam-owner";
   owner.file.rustClass = "rust-bound-manifest";
+  const boundReaders = new Set();
   for (const { file, dir } of consumers) {
     // Only parse this declaration in an exact, recognized Cargo manifest.
     // A crate named like the trust owner is not proof of a binding to it.
@@ -152,7 +164,23 @@ function markRustBindings(files) {
       if (rustDigest(source) === expected) source.rustClass = "rust-validated-seam-consumer";
       else complete = false;
     }
-    if (complete) file.rustClass = "rust-bound-manifest";
+    if (complete) {
+      file.rustClass = "rust-bound-manifest";
+      boundReaders.add(dir);
+    }
+  }
+  for (const { file, dir } of adapters) {
+    // The exact adapter manifest opts in to native-postgres. Its path must
+    // resolve to a complete reader proof, not just a crate with the same name.
+    const dependency = /^chase-sets-discovery-suggestions = \{ path = "([^"]+)"/mu.exec(file.text)?.[1];
+    if (!dependency || !boundReaders.has(path.posix.normalize(path.posix.join(dir, dependency)))) continue;
+    const targets = Object.entries(nativeProof.adapters).map(([target, expected]) => ({
+      source: files.get(path.posix.join(dir, target)),
+      expected,
+    }));
+    if (targets.some(({ source, expected }) => rustDigest(source) !== expected)) continue;
+    file.rustClass = "rust-bound-manifest";
+    for (const { source } of targets) source.rustClass = "rust-validated-seam-consumer";
   }
 }
 // A path string is followed only where it is executed or loaded: inside the

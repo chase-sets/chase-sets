@@ -23,3 +23,4 @@
 **/secure
 **/node_modules
 **/target
+deployables/corten-pilot/platform/tokens/tokens.resolver.json
