@@ -268,6 +268,24 @@ suggestion route and the expected status. An absent span or a span from only
 the incumbent is not backend-attributed proof. The trace ID is a lookup key,
 not proof by itself.
 
+### Ending the isolated comparison
+
+Capture the image, pod, credential revision and parity receipts before
+removing the candidate. Record a failed comparison as failed; removing the
+candidate does not clear it. Stop the two local port forwards. The host owns
+removal of the isolated `discovery-suggestion-proof` release in the verified
+staging context. Read back that its Deployment, pods and ClusterIP Service
+are gone and that the normal platform release still serves suggestions and
+the neighboring route. No ingress rollback should be necessary because this
+comparison does not attach an ingress or select the candidate for callers.
+
+The isolated Helm release does not own the `discovery-suggestion-reader`
+Secret, the reader role, or the serving views. The host must separately
+decide whether to retain the scoped credential for an approved follow-up or
+retire it after confirming there are no consumers. Do not drop the views as
+part of Helm cleanup. Removing a view is a separate database action that
+requires the lifecycle lock and the rollback checks above.
+
 This is pre-switch evidence, not an ingress or canary test. Changing only
 public ingress cannot move the two Marketplace Corten callers: both use
 `ListingCreate::suggest` against the internal platform API. The header calls
