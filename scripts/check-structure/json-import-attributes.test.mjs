@@ -857,6 +857,29 @@ describe("findContextRootExportViolation", () => {
 });
 
 describe("approved cross-context type contracts", () => {
+  it("allows the Channels connection service type only at the Pricing identity reader", () => {
+    const reader = "bounded-contexts/pricing/features/economics/api/channel-connection-identity-reader.ts";
+    const specifier = "@chase-sets/channels/server";
+    const typeImport = `import type { ChannelConnectionServices } from "${specifier}";`;
+
+    expect(isApprovedCrossContextTypeContractImport(reader, specifier, typeImport)).toBe(true);
+    expect(isApprovedCrossContextTypeContractImport(reader, specifier, typeImport.replace(" type", ""))).toBe(false);
+    expect(
+      isApprovedCrossContextTypeContractImport(
+        reader,
+        specifier,
+        typeImport.replace("ChannelConnectionServices", "ChannelsServices"),
+      ),
+    ).toBe(false);
+    expect(
+      isApprovedCrossContextTypeContractImport(
+        "bounded-contexts/pricing/features/economics/api/services.ts",
+        specifier,
+        typeImport,
+      ),
+    ).toBe(false);
+  });
+
   it("accepts only the registered public type contracts at their Economics consumers", () => {
     expect(
       isApprovedCrossContextTypeContractImport(

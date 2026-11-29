@@ -57,10 +57,10 @@ import {
 import {
   pricingRealtimeManifest,
   createBuyerOfferPricing,
-  type ChannelConnectionIdentityReader,
+  createChannelConnectionIdentityReader,
   type PricingHostPorts,
 } from "@chase-sets/pricing/server";
-import { isChannelsServices, connectorAuditMiddleware, type ChannelsServices } from "@chase-sets/channels/server";
+import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
 import {
@@ -699,7 +699,7 @@ export function createPlatformApiHost(
         commercialTermsResolver: requirePricingCommercialTermsResolver(commercialTermsResolver),
         channelConnectionIdentityReader: createChannelConnectionIdentityReader(() => {
           const services = runtime?.services.channels;
-          return isChannelsServices(services) ? services : undefined;
+          return isChannelsServices(services) ? services.connections : undefined;
         }),
       }
     : undefined;
@@ -910,23 +910,6 @@ function lazyPolicyConsoleWritePort(
     revisePolicyDocument: (definition, documentId, params, context) =>
       requirePolicies().revisePolicyDocument(definition, documentId, params, context),
     resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
-  };
-}
-
-function createChannelConnectionIdentityReader(
-  getServices: () => ChannelsServices | undefined,
-): ChannelConnectionIdentityReader {
-  return {
-    resolve: async (input) => {
-      const connection = await getServices()?.connections.getConnection(input);
-      return connection
-        ? {
-            connectionId: connection.connectionId,
-            providerKey: connection.providerKey,
-            environment: connection.environment,
-          }
-        : null;
-    },
   };
 }
 
