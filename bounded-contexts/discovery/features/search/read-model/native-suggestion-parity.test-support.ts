@@ -33,6 +33,8 @@ const firstRevisionAt = "2026-01-01T00:00:00.000Z";
 const nextRevisionAt = "2026-06-01T00:00:00.000Z";
 const unicode17Alias = "\u{1e6c0}";
 const unicode17AliasPath = `/suggest?${new URLSearchParams({ q: unicode17Alias })}`;
+const rankingStatement = "ts_rank(search_text,";
+const rankingRelation = "FROM public.discovery_suggestion_items";
 
 async function proveNativeSuggestionStallRecovery(
   setup: PgQueryable,
@@ -55,6 +57,19 @@ async function proveNativeSuggestionStallRecovery(
     return rows[0]!;
   }
 
+  async function observeRecovery(after: string) {
+    const { rows } = await setup.query<{ pid: number; state: string; fresh_ranking_read: boolean }>(
+      `SELECT pid, state, COALESCE(query_start > $2::timestamptz
+         AND strpos(query, $3::text) > 0
+         AND strpos(query, $4::text) > 0, false) AS fresh_ranking_read
+       FROM pg_stat_activity
+       WHERE datname = current_database() AND usename = $1::text AND backend_type = 'client backend'`,
+      [role, after, rankingStatement, rankingRelation],
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  }
+
   const reader = await observe("", 0);
   expect(reader.state).toBe("idle");
   const blankUrl = new URL(url);
@@ -71,7 +86,7 @@ async function proveNativeSuggestionStallRecovery(
     {
       name: "ranking query / caller deadline",
       lock: lockDiscoverySuggestionReaderViewSql,
-      statement: "ts_rank(search_text,",
+      statement: rankingStatement,
       callerMs: 10_000,
       minimumMs: 9_000,
       frameworkDeadline: false,
@@ -145,6 +160,8 @@ async function proveNativeSuggestionStallRecovery(
             contentType: expect.stringMatching(/^application\/problem\+json(?:;|$)/),
             problemStatus: 503,
           });
+          // Keep the framework deadline distinct from the 40s transport fallback.
+          expect(outcome.elapsed).toBeLessThanOrEqual(33_000);
         } else {
           expect(outcome.kind).toBe("caller timeout");
         }
@@ -159,10 +176,14 @@ async function proveNativeSuggestionStallRecovery(
       }
     });
 
+    // Compare on the database's clock at full precision, after the lock is released.
+    const { rows } = await setup.query<{ after_release: string }>("SELECT clock_timestamp()::text AS after_release");
+    const afterRelease = rows[0]!.after_release;
+    expect(await observeRecovery(afterRelease)).toMatchObject({ pid: reader.pid, fresh_ranking_read: false });
     const recovered = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(3_000) });
     expect(recovered.status).toBe(200);
     expect(await recovered.json()).toEqual(expected);
-    expect(await observe(phase.statement, 0)).toEqual({ pid: reader.pid, state: "idle", blocked: false });
+    expect(await observeRecovery(afterRelease)).toEqual({ pid: reader.pid, state: "idle", fresh_ranking_read: true });
     expect(connections()).toBe(1);
     console.log(
       `Discovery disposable ${phase.name}: HTTP settled in ${observation.elapsed}ms, SQL ${observation.stillBlocked ? "still blocked" : "idle"} before release, same session recovered.`,
