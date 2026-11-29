@@ -256,8 +256,11 @@ node scripts/discovery-suggestion-cutover-smoke.mjs \
 The command uses only GET and HEAD. It refuses non-loopback origins or
 redirects, checks both services are the intended sides, compares the full
 ordered JSON results of both queries, verifies the one-result and oversized
-limits preserve the first result and default cap respectively, and checks
-blank and HEAD. It also verifies that an
+limits preserve the first result and the default response respectively, and
+checks blank and HEAD. Record the oversized case as parity for the chosen
+query. To claim the eight-result cap itself, independently establish that
+more than eight rows match and record that both sides return exactly eight.
+The smoke also verifies that an
 earlier encoded name and a later duplicate do not override the first literal
 `q` parameter. The neighboring bulk-cart preview must continue to answer only
 on the incumbent. The command prints counts or failure labels, not catalog
