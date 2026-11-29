@@ -42,10 +42,25 @@ fixture uses a generated login and disposable database.
 ## Staging service comparison
 
 Only after the host has verified the writer and view lifecycle, use the
-isolated Rust service revision with its restricted login. Give the service a
-ClusterIP and no ingress. Set `useImageDefaultCommand: true` for the service
-with its own image so Kubernetes can start it without a shell. Do not use the
-platform API's database URL.
+isolated Rust service revision with its restricted login. This service also
+requires `public.discovery_suggestion_vocabulary_candidates`; the rebuild proof
+for the item view does not install or verify that second view in staging.
+Before starting the service, have the host separately approve the vocabulary
+view's definition, owner and grants. The definition must expose only active
+Discovery query vocabulary revisions, including their effective windows and
+tie-breaking fields. Verify the scoped login sees no unrelated or draft
+policies, has SELECT on the two views but not the backing item or policy
+tables (including policy history), and cannot update either view. Check
+effective privileges, not only explicit grants. Do not use the platform API's
+database URL. Neither view nor any ACL is installed by starting the service.
+
+Give the service a ClusterIP and no ingress. Set `useImageDefaultCommand: true`
+with its own image so Kubernetes can start it without a shell. Hosted PR proof
+uses a local image ID and does not publish an image. Before applying the
+staging release, record the reviewed source revision, the approved publish
+run and its registry digest. Use that digest in the render and verify it
+against the running pod's image ID; a PR-local image ID or mutable tag is not
+a release receipt.
 
 The staging values renderer is not connected to a deployment workflow. Render
 and inspect the manifests offline before asking the host to apply them:
