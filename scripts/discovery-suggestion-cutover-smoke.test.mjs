@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { smokeDiscoverySuggestionCutover } from "./discovery-suggestion-cutover-smoke.mjs";
 
@@ -200,4 +205,79 @@ describe("pre-switch Discovery suggestion smoke", () => {
     );
     await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/neighboring route failed/);
   });
+
+  it("prints matching wire trace receipts on success, but none if the CLI refuses a redirect", async () => {
+    const requests = [];
+    let redirectCandidate = false;
+    const fetcher = fixture((side, url) =>
+      redirectCandidate && side === "candidate" && url.pathname === path
+        ? new Response(null, { status: 302, headers: { location: "/must-not-follow" } })
+        : undefined,
+    );
+    const servers = ["incumbent", "candidate"].map((side) =>
+      createServer(async (request, response) => {
+        const url = new URL(request.url, options[side]);
+        requests.push({ url, method: request.method, headers: request.headers });
+        try {
+          const result = await fetcher(url, { method: request.method });
+          response.writeHead(result.status, Object.fromEntries(result.headers));
+          response.end(await result.text());
+        } catch {
+          response.writeHead(500).end();
+        }
+      }),
+    );
+    try {
+      await Promise.all(
+        servers.map((server) => {
+          server.listen(0, "127.0.0.1");
+          return once(server, "listening");
+        }),
+      );
+      const [incumbent, candidate] = servers.map((server) => `http://127.0.0.1:${server.address().port}`);
+      const run = () =>
+        promisify(execFile)(
+          process.execPath,
+          [
+            fileURLToPath(new URL("./discovery-suggestion-cutover-smoke.mjs", import.meta.url)),
+            "--incumbent",
+            incumbent,
+            "--candidate",
+            candidate,
+            "--query",
+            options.query,
+            "--expected-slug",
+            options.expectedSlug,
+            "--set-code-query",
+            options.setCodeQuery,
+            "--set-code-expected-slug",
+            options.setCodeExpectedSlug,
+            "--trace-receipts",
+          ],
+          { timeout: 5_000, windowsHide: true },
+        );
+      const { stdout, stderr } = await run();
+      expect(stderr).toBe("");
+      const prefix = "Discovery suggestion trace ";
+      const receipts = stdout
+        .split(/\r?\n/u)
+        .filter((line) => line.startsWith(prefix))
+        .map((line) => JSON.parse(line.slice(prefix.length)));
+      expect(requests).toHaveLength(16);
+      expect(receipts).toHaveLength(12);
+      expect(receipts.map(({ traceId, method }) => [traceId, method])).toEqual(
+        requests
+          .filter(({ url }) => url.pathname === path)
+          .map(({ headers, method }) => [headers.traceparent.split("-")[1], method]),
+      );
+      expect(requests.every(({ headers }) => headers.cookie === undefined && headers.authorization === undefined)).toBe(
+        true,
+      );
+      redirectCandidate = true;
+      await expect(run()).rejects.toMatchObject({ code: 1, stdout: "", stderr: "Candidate suggestion read failed.\n" });
+      expect(requests.some(({ url }) => url.pathname === "/must-not-follow")).toBe(false);
+    } finally {
+      await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+    }
+  }, 12_000);
 });
