@@ -165,14 +165,15 @@ from the manifest render:
 1. Use the explicitly verified staging context and approved Secret name to
    read the metadata. Require `immutable: true` and the expected nonempty
    key. Keep the resulting name, UID and resource version as
-   `approved_reader_secret_metadata` for the comparison. The template emits
-   nothing if either requirement fails, and never prints Secret data:
+   `approved_reader_secret_metadata` for the comparison. The template checks
+   that a data map exists before indexing it. It emits nothing if either
+   requirement fails and never prints Secret data:
 
    ```sh
    read_reader_secret_metadata() {
      kubectl --context "$verified_staging_context" --namespace chase-sets-platform \
        get secret "$reader_secret_name" \
-       -o go-template='{{if and .immutable (index .data "DISCOVERY_SUGGESTION_DATABASE_URL")}}{{.metadata.name}} {{.metadata.uid}} {{.metadata.resourceVersion}}{{end}}'
+       -o go-template='{{if and .immutable .data (index .data "DISCOVERY_SUGGESTION_DATABASE_URL")}}{{.metadata.name}} {{.metadata.uid}} {{.metadata.resourceVersion}}{{end}}'
    }
    approved_reader_secret_metadata="$(read_reader_secret_metadata)" || exit 1
    test -n "$approved_reader_secret_metadata" || exit 1
@@ -320,7 +321,7 @@ are gone and that the normal platform release still serves suggestions and
 the neighboring route. No ingress rollback should be necessary because this
 comparison does not attach an ingress or select the candidate for callers.
 
-The isolated Helm release does not own the `discovery-suggestion-reader`
+The isolated Helm release does not own the approved revision-specific reader
 Secret, the reader role, or the serving views. The host must separately
 decide whether to retain the scoped credential for an approved follow-up or
 retire it after confirming there are no consumers. Do not drop the views as
