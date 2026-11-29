@@ -1,3 +1,4 @@
+import type { ResolvedActor } from "@chase-sets/auth-context";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import { expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
@@ -19,9 +20,31 @@ it.each(["public", "proof"] as const)(
     const suggestItems = vi.fn(async (_query: string, _limit?: number) => items);
     const previewBulkAdd = vi.fn(async () => preview);
     const getItemDetail = vi.fn(async (_id: string) => null);
-    const resolveActor = vi.fn(async () => null);
+    const grantActor: ResolvedActor = {
+      sessionId: "agent:test-grant",
+      tenantId: "tenant-1",
+      userId: "user-1",
+      accountId: "account-1",
+      membershipId: "membership-1",
+      roleKey: "buyer",
+      permissions: [],
+      agentGrant: {
+        grantId: "test-grant",
+        platformProfileUrl: "https://example.test/agent",
+        scopes: [],
+        rolePermissions: [],
+      },
+    };
+    const authorization = "Bearer revoked-discovery-test";
+    const resolveActor = vi.fn(async (request: Request) =>
+      request.headers.get("Authorization") === authorization ? grantActor : null,
+    );
+    const isActiveGrant = vi.fn(async (_accountId: string, _grantId: string) => false);
     const unused = createServiceProxy();
     const runtime = createRouteInventoryRuntime({
+      identity: Object.create(unused as object, {
+        agentGrantRevocations: { value: { isActiveGrant }, enumerable: true },
+      }),
       discovery: {
         items: { search: { suggestItems, previewBulkAdd }, detail: { getItemDetail }, market: unused },
         productAlerts: unused,
@@ -56,13 +79,18 @@ it.each(["public", "proof"] as const)(
     expect(blank.status).toBe(200);
     expect(await blank.json()).toEqual({ items: [], count: 0 });
     expect(suggestItems).not.toHaveBeenCalled();
+    expect(isActiveGrant).not.toHaveBeenCalled();
 
     resolveActor.mockClear();
-    const suggestion = await app.request(root + "/suggest?%71=ignored&q=ember&q=last&%6Cimit=1&limit=2junk");
+    const suggestion = await app.request(root + "/suggest?%71=ignored&q=ember&q=last&%6Cimit=1&limit=2junk", {
+      headers: { Authorization: authorization },
+    });
     expect(suggestion.status).toBe(200);
     expect(await suggestion.json()).toEqual({ items, count: 1 });
+    expect(resolveActor.mock.calls.map(([request]) => request.headers.get("Authorization"))).toContain(authorization);
+    expect(isActiveGrant).toHaveBeenCalledWith(grantActor.accountId, grantActor.agentGrant?.grantId);
+    expect(isActiveGrant.mock.invocationCallOrder[0]).toBeLessThan(suggestItems.mock.invocationCallOrder[0]!);
     expect(suggestItems.mock.calls).toEqual([["ember", 2]]);
-    expect(resolveActor).toHaveBeenCalled();
 
     const bulk = await app.request(root + "/bulk-cart-preview");
     expect(bulk.status).toBe(200);
