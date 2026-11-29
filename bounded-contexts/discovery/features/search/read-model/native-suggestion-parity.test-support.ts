@@ -19,6 +19,7 @@ import {
 } from "./suggestion-reader-view";
 
 type Sample = Readonly<{ path: string; response: unknown }>;
+export type SuggestionViewPublication = Readonly<{ kind: "readable"; title: string } | { kind: "locked" }>;
 
 export async function proveNativeSuggestions(options: {
   executable: string;
@@ -28,7 +29,10 @@ export async function proveNativeSuggestions(options: {
   database: string;
   samples: readonly Sample[];
   vocabulary: Readonly<Record<string, string>>;
-  exerciseRebuild: (assertRead: (samples: readonly Sample[]) => Promise<void>) => Promise<void>;
+  exerciseRebuild: (
+    assertRead: (samples: readonly Sample[]) => Promise<void>,
+    assertViewPublication: (expected: SuggestionViewPublication) => Promise<void>,
+  ) => Promise<void>;
 }) {
   const setup: PgTransactionalPool = options.setup;
   const owner: PgTransactionalPool = options.owner;
@@ -69,6 +73,23 @@ export async function proveNativeSuggestions(options: {
     try {
       await setup.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
       await setup.query(`GRANT SELECT ON public.discovery_suggestion_items TO ${role}`);
+      // Use an independent transaction with exactly the reader role here. The
+      // Rust checks inspect both generations, so running them while the writer
+      // holds the retired-table lock would test the wrong wait.
+      const assertViewPublication = (expected: SuggestionViewPublication) =>
+        withPgTransaction(setup, async (db) => {
+          await db.query(`SET LOCAL ROLE ${role}`);
+          await db.query("SET LOCAL lock_timeout = '500ms'");
+          await db.query("SET LOCAL statement_timeout = '3s'");
+          const read = () => db.query("SELECT title FROM public.discovery_suggestion_items WHERE status = 'active'");
+          if (expected.kind === "readable") {
+            expect((await read).rows).toEqual([{ title: expected.title }]);
+          } else {
+            await db.query("SAVEPOINT publication_probe");
+            await expect(read()).rejects.toMatchObject({ code: "55P03" });
+            await db.query("ROLLBACK TO SAVEPOINT publication_probe");
+          }
+        });
       const sentinel = await startSentinel();
       const proxies: TlsProxy[] = [];
       try {
@@ -126,7 +147,7 @@ export async function proveNativeSuggestions(options: {
             await through(b, password, "read", samples);
             await through(b, password, "read", samples, retainedLogin);
             retainedLogin = "reuse";
-          });
+          }, assertViewPublication);
         });
         expect(sentinel.connections()).toBe(0);
       } finally {

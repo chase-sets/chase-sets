@@ -15,7 +15,7 @@ import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
-import { proveNativeSuggestions } from "./native-suggestion-parity.test-support";
+import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
 import suggestionParity from "./suggestion-parity.fixture.json";
@@ -265,6 +265,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
 
   async function exerciseRebuild(
     assertRead: (samples: readonly { path: string; response: unknown }[]) => Promise<void>,
+    assertViewPublication: (expected: SuggestionViewPublication) => Promise<void>,
   ) {
     const id = "cat_suggestion_rebuild_probe";
 
@@ -324,7 +325,9 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       const interrupted = new Error("interrupt after both swaps and the view rebind");
       await expect(
         withPgTransaction(pool, async (db) => {
-          await rebuildDiscoverySearchIndex(db);
+          await rebuildDiscoverySearchIndex(db, {
+            onShadowReady: () => assertViewPublication({ kind: "readable", title: "Previous Card" }),
+          });
           const proposed = await generations(db);
           expect(proposed.items).not.toBe(before.items);
           expect(proposed.terms).not.toBe(before.terms);
@@ -334,6 +337,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
           expect((await db.query("SELECT title FROM public.discovery_suggestion_items")).rows).toEqual([
             { title: "New Card" },
           ]);
+          await assertViewPublication({ kind: "locked" });
           throw interrupted;
         }),
       ).rejects.toBe(interrupted);

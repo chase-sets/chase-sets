@@ -454,7 +454,7 @@ jobs:
             )
             DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
               pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
-                  features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
+                features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
           fi
 
       - name: Upload bootstrap DB evidence including failures
