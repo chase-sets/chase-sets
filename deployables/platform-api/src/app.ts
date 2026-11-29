@@ -252,8 +252,6 @@ import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-o
 import {
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
-  type MarketplaceChannelInboundClampCapability,
-  type MarketplaceChannelInboundClampPort,
   type MarketplaceServices,
 } from "@chase-sets/marketplace/server";
 
@@ -261,13 +259,6 @@ export type PlatformIdentityServices = Readonly<{
   auth: ReturnType<typeof authModule.createServices>;
   identity: ReturnType<typeof identityModule.createServices>;
 }>;
-
-export function createPlatformApiMarketplaceChannelInboundClampBinding(
-  mounted: boolean,
-  getServices: () => Readonly<{ channelInboundClamp: MarketplaceChannelInboundClampPort }> | undefined,
-): MarketplaceChannelInboundClampCapability {
-  return createMarketplaceChannelInboundClampCapability(mounted, getServices);
-}
 
 export type BuildPlatformApiOptions = Readonly<{
   widgetResources?: CreateMcpRoutesOptions["widgetResources"];
@@ -385,10 +376,6 @@ export function createPlatformApiHost(
         () => (runtime?.services.settlement as SettlementServices | undefined)?.payoutReviewHold,
       )
     : undefined;
-  const marketplaceChannelInboundClamp = createPlatformApiMarketplaceChannelInboundClampBinding(
-    Boolean(marketplacePool),
-    () => runtime?.services.marketplace as MarketplaceServices | undefined,
-  );
   const opsMarketAnalyticsCrossContext: OpsMarketAnalyticsCrossContextPort | undefined = pricingPool
     ? createPlatformMarketAnalyticsReads(pricingPool)
     : undefined;
@@ -781,7 +768,10 @@ export function createPlatformApiHost(
           }
         : {}),
       inventorySavedListImportBatchCreator,
-      marketplaceChannelInboundClamp,
+      marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(
+        Boolean(marketplacePool),
+        () => runtime?.services.marketplace as Pick<MarketplaceServices, "channelInboundClamp"> | undefined,
+      ),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createConnectorOAuthService(
         () => {
