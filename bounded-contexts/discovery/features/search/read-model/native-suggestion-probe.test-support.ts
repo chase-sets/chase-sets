@@ -175,7 +175,8 @@ export async function proveNativeSuggestionListener(
       PORT: "0",
     },
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 20_000,
+    // The listener fixture observes both the 30s framework and 10s caller deadlines.
+    timeout: 75_000,
     killSignal: "SIGKILL",
     windowsHide: true,
   });
