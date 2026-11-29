@@ -6,6 +6,8 @@ const options = {
   candidate: "http://127.0.0.1:18081",
   query: "ember & ash",
   expectedSlug: "ember",
+  setCodeQuery: "ember 4/102",
+  setCodeExpectedSlug: "ember",
 };
 const path = "/api/marketplace/items/suggest";
 const neighbor = "/api/marketplace/items/bulk-cart-preview";
@@ -30,7 +32,9 @@ function fixture(override = () => undefined) {
     expect(url.pathname).toBe(path);
     if (init.method === "HEAD") return new Response(null, { headers: { "content-type": "application/json" } });
     expect(init.method).toBe("GET");
-    const items = url.searchParams.get("q") === " " ? [] : url.searchParams.has("limit") ? rows.slice(0, 1) : rows;
+    const q = url.searchParams.get("q");
+    const items =
+      q === " " ? [] : q === options.setCodeQuery || url.searchParams.has("limit") ? rows.slice(0, 1) : rows;
     return Response.json({ items, count: items.length });
   });
 }
@@ -60,6 +64,8 @@ describe("pre-switch Discovery suggestion smoke", () => {
       ["18081", path, options.query, null, "HEAD"],
       ["18080", neighbor, null, null, "GET"],
       ["18081", neighbor, null, null, "GET"],
+      ["18080", path, options.setCodeQuery, null, "GET"],
+      ["18081", path, options.setCodeQuery, null, "GET"],
     ]);
     expect(
       fetcher.mock.calls.every(([, init]) => init.redirect === "error" && init.signal instanceof AbortSignal),
@@ -110,6 +116,33 @@ describe("pre-switch Discovery suggestion smoke", () => {
         : undefined,
     );
     await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(/^Candidate limit/);
+  });
+
+  it.each([
+    { setCodeQuery: undefined },
+    { setCodeQuery: "ember K" },
+    { setCodeQuery: "B2 4/102" },
+    { setCodeExpectedSlug: " " },
+  ])("requires a structured set-code input and expected result before contacting either side: %j", async (override) => {
+    const fetcher = fixture();
+    await expect(smokeDiscoverySuggestionCutover({ ...options, ...override }, fetcher)).rejects.toThrow(
+      /alphabetic set code with collector number/,
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("detects set-code result drift even when the plain text search agrees", async () => {
+    const fetcher = fixture((side, url) =>
+      side === "candidate" && url.searchParams.get("q") === options.setCodeQuery
+        ? Response.json({ items: [], count: 0 })
+        : undefined,
+    );
+    await expect(smokeDiscoverySuggestionCutover(options, fetcher)).rejects.toThrow(
+      /^Set-code suggestion fields or rank differ\.$/,
+    );
+    await expect(
+      smokeDiscoverySuggestionCutover({ ...options, setCodeExpectedSlug: "missing" }, fixture()),
+    ).rejects.toThrow(/known set-code result was absent/);
   });
 
   it("requires a query that distinguishes honoring the limit from ignoring it", async () => {

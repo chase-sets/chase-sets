@@ -80,23 +80,38 @@ must prove the exact candidate image and signals from the existing collector.
 
 On two distinct loopback ports, the host can forward the incumbent platform
 API and the isolated Rust service, respectively. Use stable staging search
-words with at least two default suggestions, including the expected slug:
+words with at least two default suggestions, including the expected slug.
+Also choose a different query with a real alphabetic set code and collector
+number, such as `SET 4/102`, with a known result. That shape exercises the
+indexed set-code membership query, not only text ranking:
 
 ```sh
 node scripts/discovery-suggestion-cutover-smoke.mjs \
   --incumbent http://127.0.0.1:18080 --candidate http://127.0.0.1:18081 \
-  --query '<known catalog words>' --expected-slug '<expected slug>'
+  --query '<known catalog words>' --expected-slug '<expected slug>' \
+  --set-code-query '<set code and collector number>' --set-code-expected-slug '<expected set-code slug>'
 ```
 
 The command uses only GET and HEAD. It refuses non-loopback origins or
 redirects, checks both services are the intended sides, compares the full
-ordered JSON result, verifies a one-result limit preserves the first item,
-and checks blank and HEAD. The neighboring bulk-cart preview must continue to
-answer only on the incumbent. The command prints
+ordered JSON results of both queries, verifies a one-result limit preserves
+the first header result, and checks blank and HEAD. The neighboring bulk-cart
+preview must continue to answer only on the incumbent. The command prints
 counts or failure labels, not catalog results or request values.
 
 This is pre-switch evidence, not an ingress or canary test. The Marketplace
-Corten client sends its suggestion read directly to the internal platform API.
-Changing only the public ingress cannot move that caller; verify both call
-paths at a separately approved cutover. The external path must keep neighboring
-routes and unsupported methods on the incumbent contract during the switch.
+Corten client sends suggestion reads to the internal platform API, including
+the anonymous header and signed-in seller item picker. Changing only public
+ingress cannot move those callers.
+
+For a separately approved cutover, prefer reversible backend selection in the
+existing suggestion handler after the platform API's authentication and
+read-consistency middleware. A GET or HEAD with a freshness receipt may match
+the existing `/items/:id` declaration before routing to `/items/suggest`;
+preserve and verify that behavior instead of sending receipts or caller
+credentials to the isolated service. Verify public GET and HEAD, the anonymous
+header and the signed-in seller picker, and confirm which backend answered.
+An empty header result alone is not proof: the header also returns no
+suggestions when the upstream read fails. Keep neighboring routes and
+unsupported methods on the incumbent contract; roll back by selecting the
+incumbent backend and verifying the same paths.

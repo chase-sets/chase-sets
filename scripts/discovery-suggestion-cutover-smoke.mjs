@@ -37,8 +37,19 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
   if (incumbent === candidate) throw new Error("Give the incumbent and candidate different loopback ports.");
   const query = options.query?.trim();
   const expectedSlug = options.expectedSlug?.trim();
+  const setCodeQuery = options.setCodeQuery?.trim();
+  const setCodeExpectedSlug = options.setCodeExpectedSlug?.trim();
   if (!query || [...query].length > 80 || !expectedSlug) {
     throw new Error("Give a header search query of 1 to 80 characters and a known result slug.");
+  }
+  if (
+    !setCodeQuery ||
+    setCodeQuery === query ||
+    [...setCodeQuery].length > 80 ||
+    !/^\p{L}[\p{L}\p{M}]*\s+\p{N}+\p{L}?(?:\/\p{N}+)?$/u.test(setCodeQuery) ||
+    !setCodeExpectedSlug
+  ) {
+    throw new Error("Give a distinct alphabetic set code with collector number and a known result slug.");
   }
 
   async function read(origin, path, method, status, label, inspect) {
@@ -116,6 +127,15 @@ export async function smokeDiscoverySuggestionCutover(options, fetcher = fetch) 
     }
   });
   await read(candidate, neighbor, "GET", 404, "Candidate neighboring route");
+
+  const setCodePath = suggestionPath + "?" + new URLSearchParams({ q: setCodeQuery });
+  const currentSetCode = await read(incumbent, setCodePath, "GET", 200, "Incumbent set-code read", suggestions);
+  const replacementSetCode = await read(candidate, setCodePath, "GET", 200, "Candidate set-code read", suggestions);
+  if (!currentSetCode.items.some((item) => item.slug === setCodeExpectedSlug)) {
+    throw new Error("The known set-code result was absent from the incumbent suggestions.");
+  }
+  if (!isDeepStrictEqual(currentSetCode, replacementSetCode))
+    throw new Error("Set-code suggestion fields or rank differ.");
   return current.count;
 }
 
@@ -127,10 +147,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         candidate: { type: "string" },
         query: { type: "string" },
         "expected-slug": { type: "string" },
+        "set-code-query": { type: "string" },
+        "set-code-expected-slug": { type: "string" },
       },
     });
-    const count = await smokeDiscoverySuggestionCutover({ ...values, expectedSlug: values["expected-slug"] });
-    console.log(`Discovery suggestions matched (${count} results); limit, blank, HEAD and boundary checks passed.`);
+    const count = await smokeDiscoverySuggestionCutover({
+      ...values,
+      expectedSlug: values["expected-slug"],
+      setCodeQuery: values["set-code-query"],
+      setCodeExpectedSlug: values["set-code-expected-slug"],
+    });
+    console.log(
+      `Discovery suggestions matched (${count} header results); set-code, limit, blank, HEAD and boundary checks passed.`,
+    );
   } catch (error) {
     console.error(error.code?.startsWith("ERR_PARSE_ARGS") ? "Invalid Discovery smoke arguments." : error.message);
     process.exitCode = 1;
