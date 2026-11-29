@@ -68,6 +68,14 @@ Leave the posture by setting `PRODUCTION_MARKETPLACE_SERVED=false` and redeployi
 
 Topology/release-health evidence for profile migration must include connection-budget changes, bootstrap success, query and listener key parity, projection readiness, and projection rebuild for derived read models when a newly activated context lacks compatible read state. For Discovery, that rebuild is the identity-term population command `scripts/discovery-search-identity-terms-populate.mjs`. It runs once per host authorization, outside the deploy, through the [identity-term population receipt](marketplace-production-promotion.md#identity-term-population-receipt) step.
 
+## Managed PostgreSQL Major Upgrades
+
+Use a verified encrypted logical backup of the existing primary before any required patch or major upgrade. Check DigitalOcean's compatibility result for the target major, upgrade the same primary once in a quiet release window, and verify it is online on the new major through both the provider and TLS-verified SQL. Compare the database inventory and run the application smoke checks before reconciling Terraform. If the provider response is ambiguous, reconcile its status instead of replaying the submission. See [DigitalOcean's major upgrade guide](https://docs.digitalocean.com/products/databases/postgresql/how-to/upgrade-version/) for compatibility and the prior-version restore limitation.
+
+Run **Platform Postgres Convergence Preflight** from `main` with the environment, the verified major, and the original primary UUID from the upgrade receipt. Run staging first. The job uses existing GitHub environment credentials, refreshes only the managed PostgreSQL plan from that environment's remote state with locking disabled, and reports a sanitized `no-op` only when the exact primary and requested major match and no resource would change. It does not apply, lock or write remote state, or publish the raw plan.
+
+The preflight proposes the version you supplied against trusted `main`; it does not execute PR code or accept a candidate ref. It covers only a version-only configuration change, not changes to sizing, topology, provider or other resources. Do not run it during a deploy. After it passes, reconcile the desired major in reviewed Terraform and use the normal full release plan and guards. A preflight failure or an unexpected change in the full plan is a stop, not an instruction to upgrade through Terraform.
+
 ## Staging Reset And Recovery Drills
 
 Platform Staging Reset targets only managed-Postgres resources protected by its reviewed reset flow. It preserves DOKS routing and queues a fresh DOKS deploy after recreation. The database restore, Helm recovery, bootstrap-hook, and rollback drill workflows are the supported rehearsal paths; do not reproduce them with ad-hoc applies.
