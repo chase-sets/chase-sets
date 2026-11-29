@@ -107,6 +107,7 @@ const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
   owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
   consumerManifest: "057a67c74be141f17294d7feb295db9ff37ce9709fd0badcc3b5875f23e6ed6a",
+  consumerSql: "2a1a67a8192dcf56772172e71d8439a86e1a035210ba39e06141f4fadc93cafd",
   consumers: {
     "src/postgres.rs": "f6d298c39c2592431da88386ad87373c50ddcd4e7c011a0239859dd6945d7c62",
     "examples/native_suggestion_parity.rs": "6c07d1152ee7bb4f9af88e6bb8ccbcf820e2df490fec578534053705d928fef6",
@@ -143,6 +144,8 @@ function markRustBindings(files) {
     // A crate named like the trust owner is not proof of a binding to it.
     const dependency = /^chase-sets-managed-postgres = \{ path = "([^"]+)"/mu.exec(file.text)?.[1];
     if (!dependency || path.posix.normalize(path.posix.join(dir, dependency)) !== owner.dir) continue;
+    // Both consumers execute statements defined in the library, not at their call sites.
+    if (rustDigest(files.get(path.posix.join(dir, "src/lib.rs"))) !== nativeProof.consumerSql) continue;
     let complete = true;
     for (const [target, expected] of Object.entries(nativeProof.consumers)) {
       const source = files.get(path.posix.join(dir, target));

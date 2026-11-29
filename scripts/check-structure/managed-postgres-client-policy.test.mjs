@@ -149,6 +149,7 @@ describe("managed Postgres Rust client recognition", () => {
   const ownerManifest = `${ownerDir}/Cargo.toml`;
   const ownerSource = `${ownerDir}/src/lib.rs`;
   const consumerManifest = `${consumerDir}/Cargo.toml`;
+  const consumerSql = `${consumerDir}/src/lib.rs`;
   const consumerSource = `${consumerDir}/src/postgres.rs`;
   const consumerExample = `${consumerDir}/examples/native_suggestion_parity.rs`;
   const rawRustClient = [
@@ -159,12 +160,8 @@ describe("managed Postgres Rust client recognition", () => {
 
   function nativeFiles() {
     const repo = new URL("../../", import.meta.url);
-    return Object.fromEntries(
-      [ownerManifest, ownerSource, consumerManifest, consumerSource, consumerExample].map((path) => [
-        path,
-        readFileSync(new URL(path, repo), "utf8"),
-      ]),
-    );
+    const paths = [ownerManifest, ownerSource, consumerManifest, consumerSql, consumerSource, consumerExample];
+    return Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")]));
   }
 
   function expectUnrecognizedRust(report, path) {
@@ -227,6 +224,20 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, consumerSource);
     expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
+  });
+
+  it("refuses both consumers when only the executed SQL changes", () => {
+    const files = nativeFiles();
+    const original = files[consumerSql];
+    files[consumerSql] = original.replace("LIMIT $4", "LIMIT ($4 + 1)");
+    expect(files[consumerSql]).not.toBe(original);
+
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    expectUnrecognizedRust(report, consumerManifest);
+    expectUnrecognizedRust(report, consumerSource);
+    expectUnrecognizedRust(report, consumerExample);
   });
 
   it.each(["missing", "unvalidated"])("refuses both consumers when the Cargo path owner is %s", (target) => {
