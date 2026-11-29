@@ -20,7 +20,6 @@ import {
   createCheckoutInventoryReservationAuthority,
   lookupCheckoutSupportReference,
   type CheckoutOfferAcceptanceTermsSource,
-  type CheckoutSupportLookupResult,
 } from "@chase-sets/checkout/server";
 import {
   createSavedListAnalyticsRecorder,
@@ -87,7 +86,6 @@ import {
   lookupOrderBySupportReference,
   shippingRatesPolicy,
   type OrderingInventoryCleanupAuthorityCapability,
-  type OrderingSupportLookupRow,
 } from "@chase-sets/ordering/server";
 import {
   createShipByAttentionSourceFromReadModel,
@@ -95,7 +93,6 @@ import {
   createSellerCheckoutReadinessReader,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
-  type FulfillmentSupportLookupRow,
 } from "@chase-sets/fulfillment/server";
 import { createPaymentsUcpHandoff, type PaymentsServices } from "@chase-sets/payments/server";
 import {
@@ -110,6 +107,7 @@ import {
 } from "@chase-sets/marketplace/server";
 import {
   createRateLimitPolicyResolver,
+  createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
   deriveWakeAttentionItems,
   normalizeProjectionOperationsSnapshot,
@@ -121,8 +119,6 @@ import {
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
   type PolicyConsoleWritePort,
-  type SupportReferenceLookupCrossContextPort,
-  type SupportReferenceLookupResult,
   supportDeadlinePublicPolicy,
 } from "@chase-sets/platform-operations/server";
 import {
@@ -166,8 +162,6 @@ import {
   type SettlementServices,
   settlementPayoutBoundsPolicy,
   settlementPayoutFeePolicy,
-  type SettlementSupportLookupRow,
-  type SettlementWalletAdjustmentSupportLookupRow,
   walletAdjustmentControlsPolicy,
   walletAdjustmentLimitsPolicy,
 } from "@chase-sets/settlement/server";
@@ -615,56 +609,27 @@ export function createPlatformApiHost(
       createPublicPolicySource(platformOperationsPool, supportDeadlinePublicPolicy),
     );
   }
-  const supportReferenceLookupCrossContextSources: SupportReferenceLookupCrossContextPort["sources"][number][] = [];
-  if (orderingPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "ordering",
-      lookupByReference: async (reference) =>
-        adaptOrderingSupportLookup(await lookupOrderBySupportReference(orderingPool, reference)),
-      lookupById: async (id) => adaptOrderingSupportLookup(await lookupOrderBySupportId(orderingPool, id)),
-    });
-  }
-  if (fulfillmentPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "fulfillment",
-      lookupByReference: async (reference) =>
-        adaptFulfillmentSupportLookup(await lookupShipmentBySupportReference(fulfillmentPool, reference)),
-      lookupById: async (id) => adaptFulfillmentSupportLookup(await lookupShipmentBySupportId(fulfillmentPool, id)),
-    });
-  }
-  if (settlementPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "settlement",
-      // Both payouts (PYO-/pyo_) and Wallet Adjustments (WAD-/wad_) route to
-      // "settlement" -- the reference/id's own prefix disambiguates which
-      // owned entity to resolve, so this dispatches on prefix rather than
-      // needing two separate cross-context sources for one context name.
-      lookupByReference: async (reference) =>
-        reference.toUpperCase().startsWith("WAD-")
-          ? adaptSettlementWalletAdjustmentSupportLookup(
-              await lookupWalletAdjustmentBySupportReference(settlementPool, reference.toUpperCase()),
-            )
-          : adaptSettlementSupportLookup(await lookupPayoutBySupportReference(settlementPool, reference)),
-      lookupById: async (id) =>
-        id.toLowerCase().startsWith("wad_")
-          ? adaptSettlementWalletAdjustmentSupportLookup(await lookupWalletAdjustmentBySupportId(settlementPool, id))
-          : adaptSettlementSupportLookup(await lookupPayoutBySupportId(settlementPool, id)),
-    });
-  }
-  if (checkoutPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "checkout",
-      // Checkout's own lookup already tries its buy-checkout and sell-list-confirmation
-      // read models in turn; no raw-id form exists for CSG-/CS-SL- references, so this
-      // source omits lookupById (the router only produces typed-id routes for ord_/shp_/pyo_).
-      lookupByReference: async (reference) =>
-        adaptCheckoutSupportLookup(await lookupCheckoutSupportReference(checkoutPool, reference)),
-    });
-  }
-  const supportReferenceLookupCrossContext: SupportReferenceLookupCrossContextPort | undefined =
-    supportReferenceLookupCrossContextSources.length > 0
-      ? { sources: supportReferenceLookupCrossContextSources }
-      : undefined;
+  const supportReferenceLookupCrossContext = createSupportReferenceLookupCrossContext({
+    ordering: {
+      db: orderingPool,
+      lookupByReference: lookupOrderBySupportReference,
+      lookupById: lookupOrderBySupportId,
+    },
+    fulfillment: {
+      db: fulfillmentPool,
+      lookupByReference: lookupShipmentBySupportReference,
+      lookupById: lookupShipmentBySupportId,
+    },
+    settlement: {
+      db: settlementPool,
+      payouts: { lookupByReference: lookupPayoutBySupportReference, lookupById: lookupPayoutBySupportId },
+      walletAdjustments: {
+        lookupByReference: lookupWalletAdjustmentBySupportReference,
+        lookupById: lookupWalletAdjustmentBySupportId,
+      },
+    },
+    checkout: { db: checkoutPool, lookupByReference: lookupCheckoutSupportReference },
+  });
   /**
    * Ordering's required cleanup-authority capability.
    *
@@ -921,94 +886,6 @@ function requirePricingCommercialTermsResolver(resolver: CommercialTermsResolver
     throw new Error("Pricing cannot be mounted without the Commercial Terms resolver host port.");
   }
   return resolver;
-}
-
-/**
- * Adapts each context's own support-lookup row/result shape into the
- * unified support-reference lookup's generic, redacted
- * `SupportReferenceLookupResult`. Kept here -- not in Platform
- * Operations -- because only the composition root imports every source
- * context's domain types; Platform Operations' own `allowedContextDependencies`
- * stays empty.
- */
-function adaptOrderingSupportLookup(row: OrderingSupportLookupRow | null): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "ordering",
-    entityType: "order",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Order ${row.display_reference || row.order_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptFulfillmentSupportLookup(row: FulfillmentSupportLookupRow | null): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "fulfillment",
-    entityType: "shipment",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Shipment ${row.display_reference || row.shipment_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptSettlementSupportLookup(row: SettlementSupportLookupRow | null): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "settlement",
-    entityType: "payout",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Payout ${row.display_reference || row.payout_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptSettlementWalletAdjustmentSupportLookup(
-  row: SettlementWalletAdjustmentSupportLookupRow | null,
-): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "settlement",
-    entityType: "wallet-adjustment",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Wallet adjustment ${row.display_reference || row.adjustment_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptCheckoutSupportLookup(result: CheckoutSupportLookupResult | null): SupportReferenceLookupResult | null {
-  if (!result) {
-    return null;
-  }
-
-  return {
-    contextName: "checkout",
-    entityType: result.type,
-    displayReference: result.supportReference,
-    status: result.state,
-    summary:
-      result.type === "buy-checkout-session"
-        ? `Checkout session ${result.supportReference}`
-        : `Sell list confirmation ${result.supportReference}`,
-    adminHref: null,
-  };
 }
 
 function createIdentityCommercialTermsAccountSource(
