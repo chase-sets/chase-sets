@@ -165,6 +165,27 @@ The disposable verification and the Helm render do not satisfy this
 readback. If it is missing or does not match, do not apply the proof release
 or switch callers.
 
+### Set-code plan evidence
+
+Using the separately approved staging reader connection, inspect the exact
+`NATIVE_SERVED_SET_CODES` statement from the reviewed
+`suggestion-backend/src/lib.rs` with `EXPLAIN (FORMAT JSON)`, binding the same
+`text[]` argument the connector sends. Capture the plan for a known bare code
+from the planned set-code smoke and for an absent code. This shows the
+planner's choice, not which branches executed. Do not substitute the
+incumbent's query against the base table, use the owner connection, run
+`EXPLAIN ANALYZE`, or change planner settings to force the expected plan.
+
+Check that the lateral existence probe has a `set_code` index condition on
+the active generation, not an unbounded scan to deduplicate the security
+barrier view. The shadow table copies indexes, but their names can differ
+after the swap. Identify the index by its relation and leading key, and
+repeat the check after the approved rebuild. Retain the plan shape, relation
+and index identity, and whether the condition was present; do not paste
+connection strings, raw query values or catalog output into the receipt.
+If the default plan is not acceptable, stop before switching traffic rather
+than relying on a matching HTTP result or one fast sample.
+
 After the separately approved apply, read back the pod using the verified
 staging context explicitly. Set `published_image` to the immutable staging
 image reference used in the render and `platform_manifest_digest` to the
@@ -215,7 +236,8 @@ Use stable staging search words with at least two default suggestions,
 including the expected slug.
 Also choose a different query with a real alphabetic set code and collector
 number, such as `SET 4/102`, with a known result. That shape exercises the
-indexed set-code membership query, not only text ranking:
+set-code membership query, not only text ranking. Verify index use with the
+separate plan check:
 
 ```sh
 node scripts/discovery-suggestion-cutover-smoke.mjs \
