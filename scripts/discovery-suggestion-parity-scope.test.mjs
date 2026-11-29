@@ -15,6 +15,9 @@ describe("Discovery suggestion parity scope", () => {
     "read-model/suggestion-backend/.cargo/config.toml",
     "read-model/suggestion-backend/src/lib.rs",
     "read-model/suggestion-backend/examples/suggestion_parity.rs",
+    "read-model/suggestion-backend/examples/native_suggestion_parity.rs",
+    "read-model/native-suggestion-parity.test-support.ts",
+    "read-model/native-suggestion-probe.test-support.ts",
     "read-model/.cargo/config.toml",
     "api/route.ts",
     "api/runtime.ts",
@@ -51,6 +54,21 @@ describe("Discovery suggestion parity scope", () => {
     "bounded-contexts/discovery/support/client-support/contracts.ts",
     ".github/workflows/platform-pr.yml",
     "scripts/lib/discovery-suggestion-parity-scope.mjs",
+    "infrastructure/bounded-context-runtime/test-support.ts",
+    "vitest.shared.mjs",
+    "pnpm-lock.yaml",
+    "infrastructure/.cargo/config.toml",
+    "infrastructure/event-core-postgres/rust-toolchain.toml",
+    "infrastructure/event-core-postgres/native/Cargo.toml",
+    "infrastructure/event-core-postgres/native/Cargo.lock",
+    "infrastructure/event-core-postgres/native/src/lib.rs",
+    "infrastructure/event-core-postgres/native/.cargo/config.toml",
+    "infrastructure/event-core-postgres/native/rust-toolchain",
+    "infrastructure/event-core-postgres/managed-postgres-tls.test-support.ts",
+    "infrastructure/event-core-postgres/pool.ts",
+    "infrastructure/event-core-postgres/package.json",
+    "scripts/check-structure/managed-postgres-client-policy.mjs",
+    "scripts/check-structure/managed-postgres-client-policy.test.mjs",
   ])("also enrolls external inputs and runner wiring: %s", (file) => {
     expect(shouldRunDiscoverySuggestionParity(JSON.stringify([file]))).toBe(true);
     expect(classifyChanges({ changedFiles: [file] }).dbTestsRequired).toBe(true);
@@ -64,6 +82,9 @@ describe("Discovery suggestion parity scope", () => {
     "bounded-contexts/discovery/context.json",
     "deployables/corten-pilot/marketplace/src/search.rs",
     "docs/readme.md",
+    "infrastructure/event-core-postgres/native/README.md",
+    "infrastructure/event-core-postgres/native-copy/src/lib.rs",
+    "scripts/check-structure/managed-postgres-client-policy.mjs.bak",
   ])("does not add the Rust step for %s", (file) => {
     expect(shouldRunDiscoverySuggestionParity(JSON.stringify([file]))).toBe(false);
   });

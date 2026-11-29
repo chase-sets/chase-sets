@@ -499,6 +499,8 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/check-structure/regenerate-lockfile-bound-artifacts.test.mjs":
     "regenerator fixture does not spawn the guard",
   "scripts/digitalocean-platform-config.test.mjs": "workspace fixture does not spawn the guard",
+  "scripts/discovery-suggestion-parity-scope.test.mjs":
+    "scope fixtures mention the managed Postgres guard only as an input path; they do not spawn it",
   "scripts/identity-creation-position-guard.test.mjs": "position fixture does not spawn the guard",
   "scripts/ordering-test-profile.test.mjs": "workspace fixture does not spawn the guard",
   "scripts/process.test.mjs": "process helper does not spawn a guarded child",
@@ -569,8 +571,8 @@ function classifyInheritedOwnerCandidates(
 test("every script test that reaches a real heavy-slot acquisition is a declared inherited-owner test", () => {
   const candidates = deriveInheritedOwnerCandidates();
   const classification = classifyInheritedOwnerCandidates(candidates);
-  // stripe-embed-uat-gates.mjs adds its importing unit test to the census.
-  assert.equal(candidates.length, 32);
+  // Discovery's parity scope test names the managed Postgres guard as a path.
+  assert.equal(candidates.length, 33);
   assert.equal(inheritedOwnerScriptTests.length, 6);
   assert.deepEqual(classification, {
     unclassified: [],

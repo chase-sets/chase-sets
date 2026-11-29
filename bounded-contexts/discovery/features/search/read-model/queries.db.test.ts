@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -14,6 +15,7 @@ import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
+import { proveNativeSuggestions } from "./native-suggestion-parity.test-support";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
 import suggestionParity from "./suggestion-parity.fixture.json";
 import { readRustSuggestions } from "./suggestion-parity.test-support";
@@ -49,8 +51,16 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
+// One opt-in runs both comparisons. A missing native binary must fail the test.
+const nativeParityExecutable = rustParityExecutable
+  ? join(
+      dirname(rustParityExecutable),
+      process.platform === "win32" ? "native_suggestion_parity.exe" : "native_suggestion_parity",
+    )
+  : undefined;
 let pool: PgTransactionalPool;
 let paritySetupPool: PgTransactionalPool | undefined;
+let nativeTarget: { database: string; backend: { host: string; port: number } } | undefined;
 
 // Only the opt-in, loopback parity run needs a role. Roll back its creation
 // along with its grants so no cluster-wide role survives this comparison.
@@ -133,7 +143,11 @@ async function walkAllPages(
 describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreaker ties", () => {
   beforeAll(async () => {
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery cursor-pagination DB lane.");
-    if (rustParityExecutable && !["localhost", "127.0.0.1"].includes(new URL(databaseBaseUrl).hostname)) {
+    const backend = new URL(databaseBaseUrl);
+    if (
+      rustParityExecutable &&
+      (!["localhost", "127.0.0.1"].includes(backend.hostname) || backend.search || backend.hash)
+    ) {
       throw new Error("Rust suggestion parity requires the disposable loopback Postgres service.");
     }
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "cursor_pagination");
@@ -149,6 +163,10 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       const adminUrl = new URL(databaseBaseUrl);
       adminUrl.pathname = new URL(databaseUrls.discovery).pathname;
       paritySetupPool = createMultiContextTestPools({ discovery: adminUrl.toString() }).discovery;
+      nativeTarget = {
+        database: adminUrl.pathname.slice(1),
+        backend: { host: backend.hostname, port: Number(backend.port || 5432) },
+      };
     }
   }, 120_000);
 
@@ -156,72 +174,91 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     await closeMultiContextTestPools({ discovery: pool, paritySetup: paritySetupPool });
   });
 
-  it("matches the seeded suggestion HTTP contract across rank, vocabulary, and Unicode cases", async () => {
-    const fixtureVocabulary = decodeQueryVocabulary({ expansions: suggestionParity.expansions });
-    const unused = async (): Promise<never> => {
-      throw new Error("The suggestion route must not use another search operation.");
-    };
-    const fixtureIds = suggestionParity.rows.map(({ catalogItemId }) => catalogItemId);
-    const expectedItems = new Map(
-      suggestionParity.rows.map(({ catalogItemId, title, subtitle, slug, category }) => [
-        catalogItemId,
-        { catalogItemId, title, subtitle, slug, category },
-      ]),
-    );
-    try {
-      for (const row of suggestionParity.rows) {
-        await pool.query(
-          `INSERT INTO discovery_search_items
+  it(
+    "matches the seeded suggestion HTTP contract across rank, vocabulary, and Unicode cases",
+    async () => {
+      const fixtureVocabulary = decodeQueryVocabulary({ expansions: suggestionParity.expansions });
+      const unused = async (): Promise<never> => {
+        throw new Error("The suggestion route must not use another search operation.");
+      };
+      const fixtureIds = suggestionParity.rows.map(({ catalogItemId }) => catalogItemId);
+      const expectedItems = new Map(
+        suggestionParity.rows.map(({ catalogItemId, title, subtitle, slug, category }) => [
+          catalogItemId,
+          { catalogItemId, title, subtitle, slug, category },
+        ]),
+      );
+      try {
+        for (const row of suggestionParity.rows) {
+          await pool.query(
+            `INSERT INTO discovery_search_items
              (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, setweight(to_tsvector('english', $8), $10::"char"),
                    setweight(to_tsvector('simple', $9), $10::"char"))`,
-          [
-            row.catalogItemId,
-            row.title,
-            row.subtitle,
-            row.slug,
-            JSON.stringify(row.category === null ? [] : [row.category]),
-            row.setCode,
-            row.status,
-            row.english,
-            row.simple,
-            row.weight,
-          ],
-        );
-      }
-      await withSuggestionParityReader(async (reader) => {
-        const app = discoveryItemSearchRoutes({
-          suggestItems: (query, limit) => suggestDiscoveryItems(reader, query, fixtureVocabulary, limit),
-          searchItems: unused,
-          previewBulkAdd: unused,
-          rebuildSearchIndex: unused,
-          projectors: [],
-        });
-        for (const { name, query, limit, ids } of suggestionParity.requests) {
-          const params = new URLSearchParams({ q: query });
-          if (limit !== null) params.set("limit", limit);
-          const path = `/suggest?${params}`;
-          const response = await app.request(path);
-          expect(response.status, name).toBe(200);
-          const current: unknown = await response.json();
-          expect(current, name).toEqual({
-            items: ids.map((id) => expectedItems.get(id)!),
-            count: ids.length,
-          });
-          if (rustParityExecutable) {
-            expect(
-              await readRustSuggestions(rustParityExecutable, reader, path, suggestionParity.expansions),
-              name,
-            ).toEqual(current);
-          }
+            [
+              row.catalogItemId,
+              row.title,
+              row.subtitle,
+              row.slug,
+              JSON.stringify(row.category === null ? [] : [row.category]),
+              row.setCode,
+              row.status,
+              row.english,
+              row.simple,
+              row.weight,
+            ],
+          );
         }
-      });
-      if (rustParityExecutable)
-        console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
-    } finally {
-      await pool.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [fixtureIds]);
-    }
-  });
+        const samples: { path: string; response: unknown }[] = [];
+        await withSuggestionParityReader(async (reader) => {
+          const app = discoveryItemSearchRoutes({
+            suggestItems: (query, limit) => suggestDiscoveryItems(reader, query, fixtureVocabulary, limit),
+            searchItems: unused,
+            previewBulkAdd: unused,
+            rebuildSearchIndex: unused,
+            projectors: [],
+          });
+          for (const { name, query, limit, ids } of suggestionParity.requests) {
+            const params = new URLSearchParams({ q: query });
+            if (limit !== null) params.set("limit", limit);
+            const path = `/suggest?${params}`;
+            const response = await app.request(path);
+            expect(response.status, name).toBe(200);
+            const current: unknown = await response.json();
+            samples.push({ path, response: current });
+            expect(current, name).toEqual({
+              items: ids.map((id) => expectedItems.get(id)!),
+              count: ids.length,
+            });
+            if (rustParityExecutable) {
+              expect(
+                await readRustSuggestions(rustParityExecutable, reader, path, suggestionParity.expansions),
+                name,
+              ).toEqual(current);
+            }
+          }
+        });
+        if (rustParityExecutable)
+          console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
+        if (nativeParityExecutable) {
+          if (!paritySetupPool || !nativeTarget) throw new Error("Missing native suggestion fixture.");
+          await proveNativeSuggestions({
+            ...nativeTarget,
+            executable: nativeParityExecutable,
+            setup: paritySetupPool,
+            samples,
+            vocabulary: suggestionParity.expansions,
+          });
+          console.info(
+            `Native reader login matched Hono on ${samples.length} cases; TLS, password and grants checked.`,
+          );
+        }
+      } finally {
+        await pool.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [fixtureIds]);
+      }
+    },
+    nativeParityExecutable ? 120_000 : undefined,
+  );
 
   const cases: readonly { sort: string; search?: string }[] = [
     { sort: "relevance", search: "charizard" },

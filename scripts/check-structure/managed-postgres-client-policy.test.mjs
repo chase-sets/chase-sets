@@ -143,6 +143,123 @@ function member(report, path) {
   return report.members.find((entry) => entry.path === path);
 }
 
+describe("managed Postgres Rust client recognition", () => {
+  const ownerDir = "infrastructure/event-core-postgres/native";
+  const consumerDir = "bounded-contexts/discovery/features/search/read-model/suggestion-backend";
+  const ownerManifest = `${ownerDir}/Cargo.toml`;
+  const ownerSource = `${ownerDir}/src/lib.rs`;
+  const consumerManifest = `${consumerDir}/Cargo.toml`;
+  const consumerSql = `${consumerDir}/src/lib.rs`;
+  const consumerSource = `${consumerDir}/src/postgres.rs`;
+  const consumerExample = `${consumerDir}/examples/native_suggestion_parity.rs`;
+  const rawRustClient = [
+    "pub async fn raw_connect(url: &str) {",
+    "    let _ = tokio_postgres::connect(url, tokio_postgres::NoTls).await;",
+    "}",
+  ].join("\n");
+
+  function nativeFiles() {
+    const repo = new URL("../../", import.meta.url);
+    const paths = [ownerManifest, ownerSource, consumerManifest, consumerSql, consumerSource, consumerExample];
+    return Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")]));
+  }
+
+  function expectUnrecognizedRust(report, path) {
+    expect(member(report, path)).toMatchObject({
+      class: "INDETERMINATE",
+      reasons: ["unrecognized-rust-client"],
+    });
+  }
+
+  function scanNativeFixture(files, options) {
+    return scanManagedPostgresClientPolicy({ repoRoot: fixtureRepo(files, options) });
+  }
+
+  it("recognizes the tracked native connector and both consumers at their Cargo dependency paths", () => {
+    const report = scanNativeFixture(nativeFiles());
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, ownerManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, consumerSource)?.class).toBe("rust-validated-seam-consumer");
+    expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
+  });
+
+  it("refuses a raw Rust driver in an unrelated tracked crate even with a validated owner present", () => {
+    const report = scanNativeFixture({
+      ...nativeFiles(),
+      "unrelated/raw/Cargo.toml":
+        '[package]\nname = "unrelated-raw"\nversion = "0.1.0"\n[dependencies]\ntokio-postgres = "0.7"\n',
+      "unrelated/raw/src/lib.rs": rawRustClient,
+    });
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, "unrelated/raw/Cargo.toml");
+    expectUnrecognizedRust(report, "unrelated/raw/src/lib.rs");
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+  });
+
+  it("refuses the connector at its usual path when it downgrades the configured TLS mode", () => {
+    const files = nativeFiles();
+    const original = files[ownerSource];
+    files[ownerSource] = original.replace(".ssl_mode(SslMode::Require)", ".ssl_mode(SslMode::Prefer)");
+    expect(files[ownerSource]).not.toBe(original);
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, ownerSource);
+    expectUnrecognizedRust(report, consumerSource);
+    expectUnrecognizedRust(report, consumerExample);
+  });
+
+  it("refuses a consumer mixing the admitted import with a raw driver call", () => {
+    const files = nativeFiles();
+    files[consumerSource] += `\n${rawRustClient}\n`;
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, consumerSource);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
+  });
+
+  it("refuses both consumers when only the executed SQL changes", () => {
+    const files = nativeFiles();
+    const original = files[consumerSql];
+    files[consumerSql] = original.replace("LIMIT $4", "LIMIT ($4 + 1)");
+    expect(files[consumerSql]).not.toBe(original);
+
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    expectUnrecognizedRust(report, consumerManifest);
+    expectUnrecognizedRust(report, consumerSource);
+    expectUnrecognizedRust(report, consumerExample);
+  });
+
+  it.each(["missing", "unvalidated"])("refuses both consumers when the Cargo path owner is %s", (target) => {
+    const files = nativeFiles();
+    // A real owner is still present by content, but not where Cargo resolves the dependency.
+    const movedOwner = "relocated/native/src/lib.rs";
+    files["relocated/native/Cargo.toml"] = files[ownerManifest];
+    files[movedOwner] = files[ownerSource];
+    files[ownerSource] = rawRustClient;
+    const removals = target === "missing" ? [ownerManifest, ownerSource] : [];
+
+    const report = scanNativeFixture(files, { removals });
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, movedOwner)?.class).toBe("rust-validated-seam-owner");
+    if (target === "unvalidated") expectUnrecognizedRust(report, ownerSource);
+    expectUnrecognizedRust(report, consumerManifest);
+    expectUnrecognizedRust(report, consumerSource);
+    expectUnrecognizedRust(report, consumerExample);
+  });
+});
+
 describe("managed Postgres client policy inventory (#7313)", () => {
   it("partitions every tracked file and admits the canonical shapes with their execution locations", () => {
     const root = fixtureRepo();

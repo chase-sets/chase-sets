@@ -1,4 +1,8 @@
+#[cfg(feature = "native-postgres")]
+mod postgres;
 mod query;
+#[cfg(feature = "native-postgres")]
+pub use postgres::{NativeReadError, native_suggestions};
 
 use std::collections::HashSet;
 
@@ -6,11 +10,11 @@ pub use query::Vocabulary;
 use query::{QueryPlan, SuggestionQuery};
 use serde::{Deserialize, Serialize};
 
-const SERVED_SET_CODES: &str = "
+pub const SERVED_SET_CODES: &str = "
     SELECT candidate.set_code FROM unnest($1::text[]) AS candidate(set_code)
     WHERE EXISTS (SELECT 1 FROM discovery_search_items AS item WHERE item.set_code = candidate.set_code)";
 
-const SUGGESTIONS: &str = "
+pub const SUGGESTIONS: &str = "
     SELECT catalog_item_id, title, subtitle, slug,
            CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
     FROM discovery_search_items
@@ -45,26 +49,31 @@ pub struct SuggestionRow {
     pub category: Option<String>,
 }
 
-/// The candidate supplies fixed SQL and typed bindings, but grants no database access.
+/// The adapter owns statement selection; callers supply only the bindings.
+///
+/// ```compile_fail
+/// use chase_sets_discovery_suggestions::SuggestionRead;
+/// fn arbitrary<R: SuggestionRead>(reader: &mut R, sql: &'static str) {
+///     let _ = reader.served_set_codes(sql, &[]);
+/// }
+/// ```
 pub trait SuggestionRead {
     type Error;
 
     fn served_set_codes(
         &mut self,
-        sql: &'static str,
         candidates: &[String],
-    ) -> Result<Vec<String>, Self::Error>;
+    ) -> impl Future<Output = Result<Vec<String>, Self::Error>> + Send;
 
     fn suggestions(
         &mut self,
-        sql: &'static str,
         bindings: (&str, &str, &str, i64),
-    ) -> Result<Vec<SuggestionRow>, Self::Error>;
+    ) -> impl Future<Output = Result<Vec<SuggestionRow>, Self::Error>> + Send;
 }
 
 /// The existing GET route accepts the first `q` and `limit` query values.
 /// The host still owns routing, policy resolution, and error translation.
-pub fn get_suggestions<R: SuggestionRead>(
+pub async fn get_suggestions<R: SuggestionRead>(
     read: &mut R,
     uri: &http::Uri,
     vocabulary: &Vocabulary,
@@ -84,9 +93,10 @@ pub fn get_suggestions<R: SuggestionRead>(
         limit.as_deref(),
         vocabulary,
     )
+    .await
 }
 
-fn suggest<R: SuggestionRead>(
+async fn suggest<R: SuggestionRead>(
     read: &mut R,
     query: &str,
     limit: Option<&str>,
@@ -96,7 +106,7 @@ fn suggest<R: SuggestionRead>(
     let candidates = query.set_code_candidates();
     let mut served_codes = HashSet::new();
     if !candidates.is_empty() {
-        served_codes.extend(read.served_set_codes(SERVED_SET_CODES, &candidates)?);
+        served_codes.extend(read.served_set_codes(&candidates).await?);
     }
     let Some(QueryPlan {
         english,
@@ -111,7 +121,8 @@ fn suggest<R: SuggestionRead>(
     };
 
     let items: Vec<_> = read
-        .suggestions(SUGGESTIONS, ("active", &english, &simple, limit))?
+        .suggestions(("active", &english, &simple, limit))
+        .await?
         .into_iter()
         .map(|row| Suggestion {
             catalog_item_id: row.catalog_item_id,
@@ -136,36 +147,32 @@ mod tests {
     impl SuggestionRead for Unavailable {
         type Error = &'static str;
 
-        fn served_set_codes(
-            &mut self,
-            _: &'static str,
-            _: &[String],
-        ) -> Result<Vec<String>, Self::Error> {
+        async fn served_set_codes(&mut self, _: &[String]) -> Result<Vec<String>, Self::Error> {
             Err("projection unavailable")
         }
 
-        fn suggestions(
+        async fn suggestions(
             &mut self,
-            _: &'static str,
             _: (&str, &str, &str, i64),
         ) -> Result<Vec<SuggestionRow>, Self::Error> {
             Err("projection unavailable")
         }
     }
 
-    #[test]
-    fn blank_needs_no_projection_but_a_read_failure_is_not_empty_success() {
+    #[tokio::test]
+    async fn blank_needs_no_projection_but_a_read_failure_is_not_empty_success() {
         let vocabulary = Vocabulary::new();
         let blank = "/suggest?q=".parse().unwrap();
         let nonblank = "/suggest?q=ember".parse().unwrap();
         assert_eq!(
             get_suggestions(&mut Unavailable, &blank, &vocabulary)
+                .await
                 .unwrap()
                 .count,
             0
         );
         assert_eq!(
-            get_suggestions(&mut Unavailable, &nonblank, &vocabulary),
+            get_suggestions(&mut Unavailable, &nonblank, &vocabulary).await,
             Err("projection unavailable")
         );
     }
