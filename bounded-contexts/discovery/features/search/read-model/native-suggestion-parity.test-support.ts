@@ -21,6 +21,7 @@ import {
   discoverySuggestionReaderViewLockKey,
   installDiscoverySuggestionReaderView,
   lockDiscoverySuggestionReaderViewLifecycle,
+  lockDiscoverySuggestionReaderViewSql,
 } from "./suggestion-reader-view";
 import { assertVocabularyReaderBoundary } from "./suggestion-vocabulary-reader-view.test-support";
 import { discoverySuggestionVocabularyReaderViewSql } from "./suggestion-vocabulary-reader-view";
@@ -32,6 +33,115 @@ const firstRevisionAt = "2026-01-01T00:00:00.000Z";
 const nextRevisionAt = "2026-06-01T00:00:00.000Z";
 const unicode17Alias = "\u{1e6c0}";
 const unicode17AliasPath = `/suggest?${new URLSearchParams({ q: unicode17Alias })}`;
+
+async function proveNativeSuggestionStallRecovery(
+  setup: PgQueryable,
+  owner: PgTransactionalPool,
+  role: string,
+  url: URL,
+  expected: unknown,
+  connections: () => number,
+) {
+  async function observe(statement: string, blocker: number) {
+    const { rows } = await setup.query<{ pid: number; state: string; blocked: boolean }>(
+      `SELECT pid, state, COALESCE(wait_event_type = 'Lock'
+         AND $3::integer = ANY(pg_blocking_pids(pid))
+         AND strpos(query, $2::text) > 0, false) AS blocked
+       FROM pg_stat_activity
+       WHERE datname = current_database() AND usename = $1::text AND backend_type = 'client backend'`,
+      [role, statement, blocker],
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  }
+
+  const reader = await observe("", 0);
+  expect(reader.state).toBe("idle");
+  const phases = [
+    {
+      name: "cold vocabulary / framework deadline",
+      lock: "LOCK TABLE public.discovery_suggestion_vocabulary_candidates IN ACCESS EXCLUSIVE MODE",
+      statement: "FROM public.discovery_suggestion_vocabulary_candidates",
+      callerMs: 40_000,
+      minimumMs: 29_000,
+      frameworkDeadline: true,
+    },
+    {
+      name: "ranking query / caller deadline",
+      lock: lockDiscoverySuggestionReaderViewSql,
+      statement: "ts_rank(search_text,",
+      callerMs: 10_000,
+      minimumMs: 9_000,
+      frameworkDeadline: false,
+    },
+  ];
+  for (const phase of phases) {
+    const observation = await withPgTransaction(owner, async (db) => {
+      await db.query("SET LOCAL lock_timeout = '3s'");
+      await db.query("SET LOCAL idle_in_transaction_session_timeout = '50s'");
+      const { rows } = await db.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      const blocker = rows[0]!.pid;
+      await db.query(phase.lock);
+
+      const started = performance.now();
+      const deadline = AbortSignal.timeout(phase.callerMs);
+      const cleanup = new AbortController();
+      const pending = fetch(url, { redirect: "error", signal: AbortSignal.any([deadline, cleanup.signal]) })
+        .then(async (response) => {
+          const elapsed = Math.round(performance.now() - started);
+          await response.body?.cancel();
+          return {
+            kind: "http" as const,
+            status: response.status,
+            contentType: response.headers.get("content-type"),
+            elapsed,
+          };
+        })
+        .catch((error: unknown) => ({
+          kind:
+            deadline.aborted && error === deadline.reason ? ("caller timeout" as const) : ("transport error" as const),
+          elapsed: Math.round(performance.now() - started),
+        }));
+      try {
+        // Observe the restricted connection independently of the HTTP request or writer transaction.
+        await expect
+          .poll(() => observe(phase.statement, blocker), { interval: 50, timeout: 4_000 })
+          .toEqual({
+            pid: reader.pid,
+            state: "active",
+            blocked: true,
+          });
+        const outcome = await pending;
+        if (phase.frameworkDeadline) {
+          expect(outcome).toMatchObject({
+            kind: "http",
+            status: 503,
+            contentType: expect.stringMatching(/^application\/problem\+json(?:;|$)/),
+          });
+        } else {
+          expect(outcome.kind).toBe("caller timeout");
+        }
+        expect(outcome.elapsed).toBeGreaterThanOrEqual(phase.minimumMs);
+        const sql = await observe(phase.statement, blocker);
+        expect(sql.pid).toBe(reader.pid);
+        expect(sql.state).toBe(sql.blocked ? "active" : "idle");
+        return { elapsed: outcome.elapsed, stillBlocked: sql.blocked };
+      } finally {
+        cleanup.abort();
+        await pending;
+      }
+    });
+
+    const recovered = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(3_000) });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toEqual(expected);
+    expect(await observe(phase.statement, 0)).toEqual({ pid: reader.pid, state: "idle", blocked: false });
+    expect(connections()).toBe(1);
+    console.log(
+      `Discovery disposable ${phase.name}: HTTP settled in ${observation.elapsed}ms, SQL ${observation.stillBlocked ? "still blocked" : "idle"} before release, same session recovered.`,
+    );
+  }
+}
 
 export async function proveNativeSuggestions(options: {
   executable: string;
@@ -246,6 +356,12 @@ export async function proveNativeSuggestions(options: {
                 expect(ready.status).toBe(200);
                 await ready.text();
                 const url = `/api/marketplace/items${path}`;
+                // Readiness does not load the vocabulary; this must be the first nonblank request.
+                const known = activated[0];
+                if (!known) throw new Error("Expected a nonempty incumbent suggestion sample.");
+                await proveNativeSuggestionStallRecovery(setup, owner, role, new URL(url, base), known.response, () =>
+                  connection.connections(),
+                );
                 for (const { path, response } of activated) {
                   const get = await request(`/api/marketplace/items${path}`);
                   expect(get.status).toBe(200);
