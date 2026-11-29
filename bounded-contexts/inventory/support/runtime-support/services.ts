@@ -77,6 +77,31 @@ export type InventoryHostPorts = Readonly<{
   importProductRollout?: Readonly<{ normalizationEnabled: boolean; stockProgressionEnabled: boolean }>;
 }>;
 
+type SavedListImportBatchCreator = InventoryServices["importBatches"]["createSavedListImportBatch"];
+
+function isSavedListImportBatchCreator(value: unknown): value is SavedListImportBatchCreator {
+  return typeof value === "function";
+}
+
+export function createInventorySavedListImportBatchCreator(
+  getInventoryServices: () => unknown,
+): SavedListImportBatchCreator {
+  return async (params, context) => {
+    const services = getInventoryServices();
+    const importBatches =
+      services && typeof services === "object" && "importBatches" in services ? services.importBatches : undefined;
+    const createBatch =
+      importBatches && typeof importBatches === "object" && "createSavedListImportBatch" in importBatches
+        ? importBatches.createSavedListImportBatch
+        : undefined;
+    if (!isSavedListImportBatchCreator(createBatch)) {
+      throw new Error("Inventory Saved List import service is unavailable.");
+    }
+
+    return createBatch(params, context);
+  };
+}
+
 /**
  * Builds the Inventory cleanup authority against a bare Inventory pool.
  *

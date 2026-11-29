@@ -73,6 +73,7 @@ import type { WalletFundingEligibilityResolver } from "@chase-sets/payments/serv
 import { cardAuthenticationPolicy, walletFundingLimitsPolicy } from "@chase-sets/payments/server";
 import {
   createInventoryExternalChannelSaleRecorderForPool,
+  createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
   createStorageLocationAuthority,
   createImportResolutionAttentionSourceFromReadModel,
@@ -80,7 +81,6 @@ import {
   createInventoryItemGradedCardAuthority,
   createInventoryCurrentItemAuthority,
   type RecordExternalChannelSale,
-  type InventoryServices,
 } from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
@@ -692,15 +692,8 @@ export function createPlatformApiHost(
     commit: (input, context) => admissionAuthority().commit(input, context),
     abort: (input, context) => admissionAuthority().abort(input, context),
   };
-  const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator = async (params, context) => {
-    const inventoryServices = runtime?.services.inventory as InventoryServices | undefined;
-    const createBatch = inventoryServices?.importBatches?.createSavedListImportBatch;
-    if (!createBatch) {
-      throw new Error("Inventory Saved List import service is unavailable.");
-    }
-
-    return createBatch(params, context);
-  };
+  const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator =
+    createInventorySavedListImportBatchCreator(() => runtime?.services.inventory);
   const pricingHostPorts: PricingHostPorts | undefined = pricingPool
     ? {
         commercialTermsResolver: requirePricingCommercialTermsResolver(commercialTermsResolver),
