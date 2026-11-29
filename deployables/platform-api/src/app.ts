@@ -80,9 +80,7 @@ import {
   createInventoryHoldCleanupAuthorityForPool,
   createInventoryItemGradedCardAuthority,
   createInventoryCurrentItemAuthority,
-  type RecordExternalChannelSale,
 } from "@chase-sets/inventory/server";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createOrderingUcpHandlers,
   lookupOrderBySupportId,
@@ -254,6 +252,7 @@ import { apiContextRegistry } from "./context-registry";
 import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
+  createChannelsApiExternalChannelSaleRecorder,
 } from "@chase-sets/channels/server";
 import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -680,7 +679,9 @@ export function createPlatformApiHost(
     ? { kind: "available", port: createInventoryHoldCleanupAuthorityForPool(inventoryPool) }
     : { kind: "not-mounted" };
   const channelSaleRecorder = inventoryPool
-    ? createPlatformApiChannelSaleRecorder(inventoryPool, marketplacePool)
+    ? createChannelsApiExternalChannelSaleRecorder((context) =>
+        createInventoryExternalChannelSaleRecorderForPool(inventoryPool, context, marketplacePool),
+      )
     : undefined;
   const admissionAuthority = (): ShipmentGroupAdmissionAuthority => {
     const services = runtime?.services.fulfillment as ReturnType<typeof fulfillmentModule.createServices> | undefined;
@@ -865,22 +866,6 @@ function createPlatformSellerCheckoutOwners(fulfillmentPool: PgTransactionalPool
 
 function getPlatformApiPool(value: unknown): PgTransactionalPool | undefined {
   return value && typeof value === "object" && "query" in value ? (value as PgTransactionalPool) : undefined;
-}
-
-function createPlatformApiChannelSaleRecorder(
-  pool: PgTransactionalPool,
-  consumerPool?: PgTransactionalPool,
-): RecordExternalChannelSale {
-  return async (command) => {
-    const context: EventStoreContext = {
-      tenantId: "tnt_channels_api" as never,
-      audit: {
-        performedByUserId: "usr_channels_api" as never,
-        forAccountId: command.accountId as never,
-      },
-    };
-    return createInventoryExternalChannelSaleRecorderForPool(pool, context, consumerPool)(command);
-  };
 }
 
 /**
