@@ -6,11 +6,15 @@ import { fetchWithOriginOnlyTrace, loadObservabilityConfig, startObservability }
 it("exports a client span without the request path, query, or abort reason", async () => {
   const traces: Buffer[] = [];
   const requested: string[] = [];
-  const server = createServer(async (request, response) => {
+  const server = createServer((request, response) => {
     if (request.url === "/v1/traces" && request.method === "POST") {
       const chunks: Buffer[] = [];
-      for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      traces.push(Buffer.concat(chunks));
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.once("end", () => {
+        traces.push(Buffer.concat(chunks));
+        response.end();
+      });
+      return;
     } else if (request.url?.includes("synthetic")) {
       requested.push(request.url);
     }
