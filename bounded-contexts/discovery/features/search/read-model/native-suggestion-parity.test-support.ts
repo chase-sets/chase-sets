@@ -1,44 +1,18 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  createCertificates,
+  startSentinel,
+  startTlsProxy,
+  type TlsProxy,
+} from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { withNativeProbe } from "./native-suggestion-probe.test-support";
 
 type Sample = Readonly<{ path: string; response: unknown }>;
-
-// Keep the provisioner's URL and the parent environment out of the child.
-// Never attach the input or the child's diagnostic output to a test failure.
-function probe(executable: string, directory: string, input: unknown): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      executable,
-      [],
-      {
-        env: { RUNNER_TEMP: directory, GITHUB_ACTIONS: "true", SystemRoot: process.env.SystemRoot },
-        timeout: 20_000,
-        maxBuffer: 256 * 1024,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const expected = error.code === 1 && stderr.trim() === 'Error: "verified login refused"';
-          reject(new Error(expected ? "verified login refused" : "native fixture failed"));
-          return;
-        }
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          reject(new Error("native fixture returned invalid JSON"));
-        }
-      },
-    );
-    child.stdin?.on("error", () => reject(new Error("native fixture input failed")));
-    child.stdin?.end(JSON.stringify(input));
-  });
-}
 
 export async function proveNativeSuggestions(options: {
   executable: string;
@@ -62,7 +36,6 @@ export async function proveNativeSuggestions(options: {
   try {
     const certs = await createCertificates(directory);
     const ca = join(directory, "digitalocean-managed-postgres-ca.pem");
-    await copyFile(certs.caA, ca);
     // This LOGIN must be visible to another connection; unlike SET LOCAL ROLE,
     // a role created in a rolled-back transaction cannot exercise database login.
     await setup.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`).catch(() => {
@@ -73,36 +46,55 @@ export async function proveNativeSuggestions(options: {
       await setup.query(`GRANT SELECT
         (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
         ON public.discovery_search_items TO ${role}`);
-      async function through(certificate: typeof certs.serverA, secret: string, allow: boolean) {
-        const proxy = await startTlsProxy(certificate, backend);
-        try {
-          const url = new URL(`postgresql://localhost:${proxy.port}/${database}`);
-          url.username = role;
-          url.password = secret;
-          url.search = new URLSearchParams({
-            sslmode: "verify-full",
-            uselibpqcompat: "true",
-            sslrootcert: ca,
-          }).toString();
-          const result = probe(options.executable, directory, {
-            database_url: url.href,
-            reader_role: role,
-            database,
-            uris: options.samples.map(({ path }) => path),
-            vocabulary: options.vocabulary,
-          });
-          if (allow) expect(await result).toEqual(options.samples.map(({ response }) => response));
-          else await expect(result).rejects.toThrow(/^verified login refused$/);
-          expect(proxy.connections()).toBeGreaterThan(0);
-        } finally {
-          await proxy.close();
+      const sentinel = await startSentinel();
+      const proxies: TlsProxy[] = [];
+      try {
+        async function open(certificate: typeof certs.serverA) {
+          const proxy = await startTlsProxy(certificate, backend);
+          proxies.push(proxy);
+          return proxy;
         }
+        // Keep endpoint addresses identical on both sides of the trust change.
+        const a = await open(certs.serverA);
+        const b = await open(certs.serverB);
+        const wrongName = await open(certs.serverWrongName);
+        await withNativeProbe(options.executable, directory, sentinel.port, async (probe) => {
+          async function through(proxy: TlsProxy, secret: string, expected: "read" | "login-refusal" | "no-socket") {
+            const previous = proxy.connections();
+            const url = new URL(`postgresql://localhost:${proxy.port}/${database}`);
+            url.username = role;
+            url.password = secret;
+            url.search = new URLSearchParams({
+              sslmode: "verify-full",
+              uselibpqcompat: "true",
+              sslrootcert: ca,
+            }).toString();
+            const result = probe({
+              database_url: url.href,
+              reader_role: role,
+              database,
+              uris: options.samples.map(({ path }) => path),
+              vocabulary: options.vocabulary,
+            });
+            if (expected === "read") expect(await result).toEqual(options.samples.map(({ response }) => response));
+            else await expect(result).rejects.toThrow(/^verified login refused$/);
+            if (expected === "no-socket") expect(proxy.connections()).toBe(previous);
+            else expect(proxy.connections()).toBeGreaterThan(previous);
+          }
+          await through(a, password, "no-socket");
+          await copyFile(certs.caA, ca);
+          await through(a, password, "read");
+          await through(b, password, "login-refusal");
+          await through(wrongName, password, "login-refusal");
+          await through(a, randomUUID(), "login-refusal");
+          await copyFile(certs.caB, ca);
+          await through(b, password, "read");
+          await through(a, password, "login-refusal");
+        });
+        expect(sentinel.connections()).toBe(0);
+      } finally {
+        await Promise.all([sentinel, ...proxies].map((proxy) => proxy.close()));
       }
-      await through(certs.serverA, password, true);
-      await through(certs.serverB, password, false);
-      await through(certs.serverWrongName, password, false);
-      await through(certs.serverA, randomUUID(), false);
-      await through(certs.serverA, password, true);
     } finally {
       // Only grants to this newly created random role, and only in this database.
       await setup.query(`REVOKE ALL PRIVILEGES ON TABLE public.discovery_search_items FROM ${role}`);

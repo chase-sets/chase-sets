@@ -9,7 +9,7 @@ const patterns = [
   /^domain\/(?:normalization|protected-search-tokens|query-vocabulary-policy|search-synonyms)\.ts$/,
   /^read-model\/(?:queries(?:\.db\.test)?|schema|suggestions(?:\.test)?)\.ts$/,
   /^read-model\/suggestion-parity\.(?:fixture\.json|test-support\.ts)$/,
-  /^read-model\/native-suggestion-parity\.test-support\.ts$/,
+  /^read-model\/native-suggestion-(?:parity|probe)\.test-support\.ts$/,
 ];
 const support =
   /^bounded-contexts\/discovery\/support\/(?:client-support\/contracts|item-support\/route|runtime-support\/services)\.ts$/;

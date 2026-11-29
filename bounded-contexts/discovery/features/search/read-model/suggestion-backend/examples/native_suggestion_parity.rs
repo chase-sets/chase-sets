@@ -2,7 +2,10 @@
 use chase_sets_discovery_suggestions::{Suggestions, Vocabulary, native_suggestions};
 use chase_sets_managed_postgres::{ManagedClient, connect};
 use serde::Deserialize;
-use std::{io, time::Duration};
+use std::{
+    io::{self, BufRead, Write},
+    time::Duration,
+};
 use url::Url;
 
 #[derive(Deserialize)]
@@ -89,12 +92,22 @@ async fn run(fixture: Fixture) -> Result<Vec<Suggestions>, &'static str> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), &'static str> {
-    let fixture =
-        serde_json::from_reader(io::stdin().lock()).map_err(|_| "invalid fixture input")?;
-    let responses = tokio::time::timeout(Duration::from_secs(15), run(fixture))
-        .await
-        .map_err(|_| "fixture timed out")??;
-    serde_json::to_writer(io::stdout().lock(), &responses).map_err(|_| "cannot write responses")
+    // Keep the process alive across CA replacement, but finish each connection
+    // before reporting its result. A new process per attempt cannot catch a
+    // process-wide trust cache that ignores rotation.
+    let mut out = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        let line = line.map_err(|_| "cannot read fixture input")?;
+        let fixture = serde_json::from_str(&line).map_err(|_| "invalid fixture input")?;
+        let result = tokio::time::timeout(Duration::from_secs(15), run(fixture))
+            .await
+            .map_err(|_| "fixture timed out")?;
+        serde_json::to_writer(&mut out, &result).map_err(|_| "cannot write responses")?;
+        writeln!(out)
+            .and_then(|_| out.flush())
+            .map_err(|_| "cannot finish response")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

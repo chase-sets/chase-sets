@@ -17,6 +17,7 @@ describe("Discovery suggestion parity scope", () => {
     "read-model/suggestion-backend/examples/suggestion_parity.rs",
     "read-model/suggestion-backend/examples/native_suggestion_parity.rs",
     "read-model/native-suggestion-parity.test-support.ts",
+    "read-model/native-suggestion-probe.test-support.ts",
     "read-model/.cargo/config.toml",
     "api/route.ts",
     "api/runtime.ts",
