@@ -442,13 +442,13 @@ jobs:
           if [[ "$selected" == "true" ]]; then
             discovery=bounded-contexts/discovery
             target="$RUNNER_TEMP/discovery-suggestion-parity"
+            node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
             (
               cd infrastructure/event-core-postgres/native
               cargo test --locked --target-dir "$target"
             )
             (
               cd "$discovery/features/search/read-model/suggestion-backend"
-              node ./generate-unicode17.mjs --check
               cargo test --locked --target-dir "$target"
               cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
               cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
