@@ -458,7 +458,8 @@ jobs:
               cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
             )
             unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
-            if [[ "$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)" == "true" ]]; then
+            image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
+            if [[ "$image_selected" == "true" ]]; then
               docker=(docker --host unix:///var/run/docker.sock)
               tag=chase-sets-discovery-suggestion:pr-validation
               "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
@@ -468,6 +469,10 @@ jobs:
                 exit 1
               fi
               export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
+              echo "Testing local Discovery suggestion image $image_id."
+            elif [[ "$image_selected" != "false" ]]; then
+              echo "Discovery image proof selection did not return true or false." >&2
+              exit 1
             fi
             DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
               pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
