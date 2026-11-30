@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { normalizeDeliveryConclusion } from "./release-health-delivery-health.mjs";
 import {
   createLatestOnlyReleaseState,
@@ -164,7 +165,10 @@ describe("resolve release commit", () => {
       expect(step).not.toContain('git checkout --detach "$release_commit"');
     }
 
-    expect(resolveSteps[0]).toContain('--event-name "${{ github.event_name }}"');
+    expect(resolveSteps[0]).toContain("RELEASE_REF: ${{ inputs.release_ref }}");
+    expect(resolveSteps[0]).toContain('--event-name "$GITHUB_EVENT_NAME"');
+    expect(resolveSteps[0]).toContain('--release-ref "$RELEASE_REF"');
+    expect(resolveSteps[0]).not.toContain('--release-ref "${{ inputs.release_ref }}"');
     expect(resolveSteps[0]).toContain('--github-output "$GITHUB_OUTPUT"');
     expect(resolveSteps[1]).toContain('--github-output "$GITHUB_OUTPUT"');
     expect(resolveSteps[5]).toContain('--github-env "$GITHUB_ENV"');
@@ -192,7 +196,7 @@ describe("resolve release commit", () => {
     expect(dispatcher).toContain("--field dispatch_source=automatic");
     expect(dispatcher).toContain('--field dispatch_run_id="${{ github.run_id }}"');
     expect(dispatcher).toContain('--field dispatch_attempt="${{ github.run_attempt }}"');
-    expect(workflowJob(workflow, "resolve-release")).toContain("if: github.event_name == 'workflow_dispatch'");
+    expect(parse(workflow).jobs["resolve-release"].if).toMatch(/^github\.event_name == 'workflow_dispatch' &&/);
 
     const activationIndex = staging.indexOf("- name: Activate immutable release before staging mutation");
     const firstMutationIndex = staging.indexOf("- name: Terraform apply staging environment DNS");
