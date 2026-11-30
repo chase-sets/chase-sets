@@ -29,6 +29,7 @@ function planFor({ name = "chase-sets-staging-postgres", version = "18" } = {}) 
         type: "digitalocean_database_cluster",
         name: "postgres",
         mode: "managed",
+        index: 0,
         change: { actions: ["no-op"], before: { ...values }, after: { ...values }, after_unknown: {} },
       },
     ],
@@ -108,54 +109,56 @@ describe("PostgreSQL convergence preflight", () => {
     expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow();
   });
 
-  it.each([
-    ["", "managed"],
-    ["synthetic.resource", null],
-    ["synthetic.resource", "unknown"],
-    ["synthetic.resource[unquoted]", "managed"],
-    ["module.fixture", "data"],
-    ["data.synthetic.resource", "managed"],
-    ["synthetic.resource\n", "managed"],
-    [String.raw`synthetic.resource["\b"]`, "managed"],
-    [String.raw`synthetic.resource["\uD800"]`, "managed"],
-    [String.raw`synthetic.resource["\U00110000"]`, "managed"],
-    ['synthetic.resource["${expression}"]', "managed"],
-  ])("rejects a no-op row with address %j and mode %j", (address, mode) => {
-    const plan = planFor();
-    plan.resource_changes.push(noOpRow(address, { mode }));
-    expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow("invalid address or mode");
-  });
-
-  it.each(["module.synthetic", "module.outer.module.synthetic", "var.synthetic", "resource.synthetic"])(
-    "refuses a reserved managed address %s at the actual CLI",
-    (address) => {
-      const plan = planFor();
-      plan.resource_changes.push(noOpRow(address, { type: address.split(".").at(-2), name: "synthetic" }));
-      const result = runChecker(JSON.stringify(plan));
-      expect(result.status).toBe(1);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toBe("The targeted plan contains a resource with an invalid address or mode.\n");
-    },
-  );
-
-  it("requires the resource metadata to match the parsed address", () => {
-    const plan = planFor();
-    plan.resource_changes.push(noOpRow("synthetic.resource", { name: "different" }));
-    expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow("invalid address or mode");
-  });
-
-  it("allows valid managed and data addresses in a targeted non-applyable plan", () => {
+  it("allows explicit empty deferral collections", () => {
     const plan = planFor();
     plan.deferred_changes = [];
     plan.deferred_action_invocations = [];
-    plan.resource_changes.push(
-      noOpRow(String.raw`module.example["scope.one"].module.inner[0].synthetic.resource["\U000e0001\u0008\t\n\r\"\\"]`),
-      noOpRow('module.example[0].module.inner["%%{key}"].data.synthetic.resource["$${key}"]', {
-        mode: "data",
-        change: { actions: ["read"] },
-      }),
-    );
     expect(postgresConvergenceReceipt(plan, inputs)).toContain("Expected primary: matched");
+  });
+
+  it.each([
+    ["missing index", (cluster) => delete cluster.index],
+    ["numeric index mismatch", (cluster) => (cluster.index = 1)],
+    ["string index", (cluster) => (cluster.index = "0")],
+    ["unknown index", (cluster) => (cluster.index_unknown = true)],
+    ["non-root module metadata", (cluster) => (cluster.module_address = "module.outer[0].module.inner")],
+    ["null module metadata", (cluster) => (cluster.module_address = null)],
+    ["quoted selector in primary address", (cluster) => (cluster.address = address.replace("[0]", '["0"]'))],
+    ["non-managed primary", (cluster) => (cluster.mode = "data")],
+  ])("refuses primary metadata with %s at the actual CLI", (_label, mutate) => {
+    const plan = planFor();
+    mutate(plan.resource_changes[0]);
+    const result = runChecker(JSON.stringify(plan));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("Expected exactly one managed PostgreSQL primary in the targeted plan.\n");
+  });
+
+  it.each([
+    ["module-only row", noOpRow("module.synthetic", { type: "module", name: "synthetic" })],
+    ["nested module-only row", noOpRow("module.outer.module.synthetic", { type: "module", name: "synthetic" })],
+    ["null mode", noOpRow("synthetic.resource", { mode: null })],
+    ["unrelated managed no-op", noOpRow("synthetic.resource")],
+    ["unrelated data read", noOpRow("data.synthetic.resource", { mode: "data", change: { actions: ["read"] } })],
+    [
+      "contradictory nested module metadata",
+      noOpRow("module.outer[0].module.inner.synthetic.resource", { module_address: "module.different" }),
+    ],
+    ["contradictory quoted index", noOpRow('synthetic.resource["expected"]', { index: "different" })],
+    [
+      "out-of-range module selector",
+      noOpRow("module.outer[9223372036854775808].synthetic.resource", {
+        module_address: "module.outer[9223372036854775808]",
+      }),
+    ],
+    ["out-of-range resource selector", noOpRow("synthetic.resource[9223372036854775808]")],
+  ])("refuses an extra %s at the actual CLI", (_label, row) => {
+    const plan = planFor();
+    plan.resource_changes.push(row);
+    const result = runChecker(JSON.stringify(plan));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("Expected exactly one managed PostgreSQL primary in the targeted plan.\n");
   });
 
   it("does not expose JSON parse input on failure", () => {
@@ -173,6 +176,8 @@ describe("PostgreSQL convergence preflight", () => {
 
   it.each([
     ["state move", (plan) => (plan.resource_changes[0].previous_address = "digitalocean_database_cluster.postgres")],
+    ["import", (plan) => (plan.resource_changes[0].change.importing = { id: syntheticId })],
+    ["action invocation", (plan) => (plan.action_invocations = [{}])],
     ["root output write", (plan) => (plan.output_changes = { synthetic_output: { actions: ["create"] } })],
   ])("refuses an applyable %s without writing a receipt", (_label, mutate) => {
     const plan = planFor();

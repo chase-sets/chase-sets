@@ -10,51 +10,6 @@ const CLUSTER_NAMES = new Map([
 ]);
 const MAJOR = /^[1-9]\d{0,2}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const IDENTIFIER = String.raw`[\p{ID_Start}_][\p{ID_Continue}_-]*`;
-const HEX = "[0-9a-fA-F]";
-const BMP_SCALAR = String.raw`(?![dD][89a-fA-F])${HEX}{4}`;
-const UNICODE_SCALAR = String.raw`(?:0000${BMP_SCALAR}|000[1-9a-fA-F]${HEX}{4}|0010${HEX}{4})`;
-const QUOTED_KEY = String.raw`"(?:[^"\\$%\p{Cc}\p{Cs}]|[$%](?!\{)|\$\$\{|%%\{|\\(?:["\\nrt]|u${BMP_SCALAR}|U${UNICODE_SCALAR}))*"`;
-const INDEX = String.raw`(?:\[(?:0|[1-9]\d*|${QUOTED_KEY})\])?`;
-const MODULE_PREFIX = new RegExp(String.raw`^module\.${IDENTIFIER}${INDEX}\.`, "u");
-const RESOURCE_IDENTITY = new RegExp(String.raw`^(${IDENTIFIER})\.(${IDENTIFIER})${INDEX}$`, "u");
-const RESERVED_MANAGED_ROOTS = new Set([
-  "arg",
-  "count",
-  "data",
-  "each",
-  "ephemeral",
-  "lazy",
-  "list",
-  "local",
-  "module",
-  "path",
-  "resource",
-  "self",
-  "template",
-  "terraform",
-  "var",
-]);
-
-function isResourceAddress({ address, mode, type, name } = {}) {
-  if ((mode !== "managed" && mode !== "data") || typeof address !== "string") {
-    return false;
-  }
-  // A module-only target cannot backtrack into a managed resource identity.
-  while (address.startsWith("module.")) {
-    const prefix = MODULE_PREFIX.exec(address);
-    if (!prefix) return false;
-    address = address.slice(prefix[0].length);
-  }
-  if (mode === "data") {
-    if (!address.startsWith("data.")) return false;
-    address = address.slice("data.".length);
-  } else if (RESERVED_MANAGED_ROOTS.has(type)) {
-    return false;
-  }
-  const match = RESOURCE_IDENTITY.exec(address);
-  return match !== null && match[0] === address && match[1] === type && match[2] === name;
-}
 
 function absentOrEmptyArray(value) {
   return value === undefined || (Array.isArray(value) && value.length === 0);
@@ -87,17 +42,19 @@ export function postgresConvergenceReceipt(plan, { environment, major, clusterId
     throw new Error("Terraform did not establish that the targeted plan is non-applyable.");
   }
 
-  const matches = plan.resource_changes.filter(
-    (entry) =>
-      entry?.address === ADDRESS || (entry?.type === "digitalocean_database_cluster" && entry.name === "postgres"),
-  );
-  const [cluster] = matches;
+  // The count-one root target and its provider have no resource dependencies.
+  const [cluster] = plan.resource_changes;
   if (
-    matches.length !== 1 ||
+    plan.resource_changes.length !== 1 ||
+    !cluster ||
     cluster.address !== ADDRESS ||
     cluster.type !== "digitalocean_database_cluster" ||
     cluster.name !== "postgres" ||
-    cluster.mode !== "managed"
+    cluster.mode !== "managed" ||
+    !Object.hasOwn(cluster, "index") ||
+    cluster.index !== 0 ||
+    Object.hasOwn(cluster, "module_address") ||
+    Object.hasOwn(cluster, "index_unknown")
   ) {
     throw new Error("Expected exactly one managed PostgreSQL primary in the targeted plan.");
   }
@@ -117,18 +74,7 @@ export function postgresConvergenceReceipt(plan, { environment, major, clusterId
   if (before.version !== major || after.version !== major) {
     throw new Error("The refreshed and planned PostgreSQL majors do not both match the requested major.");
   }
-  if (!plan.resource_changes.every((entry) => isResourceAddress(entry ?? {}))) {
-    throw new Error("The targeted plan contains a resource with an invalid address or mode.");
-  }
-  if (
-    !plan.resource_changes.every(
-      (entry) =>
-        Array.isArray(entry?.change?.actions) &&
-        entry.change.actions.length === 1 &&
-        (entry.change.actions[0] === "no-op" || (entry.mode === "data" && entry.change.actions[0] === "read")),
-    ) ||
-    actions[0] !== "no-op"
-  ) {
+  if (!Array.isArray(actions) || actions.length !== 1 || actions[0] !== "no-op") {
     throw new Error("The targeted plan would change a resource.");
   }
 
