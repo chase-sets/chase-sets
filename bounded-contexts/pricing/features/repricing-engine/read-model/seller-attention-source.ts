@@ -102,15 +102,20 @@ export function createRepricingAttentionSource(
 
 export function createRepricingAttentionSourceFromReadModel(
   db: PgQueryable,
-  halt: Pick<RepricingPolicyServices, "getHalt">,
+  getHaltReader: () => Pick<RepricingPolicyServices, "getHalt"> | undefined,
   policies: Pick<PolicyRuntime, "resolvePolicy"> = createPolicyResolver({ db }),
 ): SellerAttentionSource {
   const services = createRepricingActivityServices({ db, policies });
+  async function readHalt(accountId: string) {
+    const halt = getHaltReader();
+    if (!halt) throw new Error("Pricing services are not composed on this host.");
+    return halt.getHalt(accountId);
+  }
   return createRepricingAttentionSource({
     loadSummary: async (context) => {
       const [summary, haltState] = await Promise.all([
         services.attention(context.accountId, context.now),
-        halt.getHalt(context.accountId),
+        readHalt(context.accountId),
       ]);
       return { ...summary, haltEngaged: haltState.engaged };
     },

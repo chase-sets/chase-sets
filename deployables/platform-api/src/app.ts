@@ -333,15 +333,10 @@ export function createPlatformApiHost(
     ...(channelsPool ? [createChannelActionAttentionSourceFromReadModel(channelsPool)] : []),
     ...(pricingPool
       ? [
-          // The halt item reads the same Repricing Halt aggregate as the Desk
-          // halt switch. Desk requests arrive only after the host is created.
-          createRepricingAttentionSourceFromReadModel(pricingPool, {
-            getHalt: (accountId) => {
-              const pricing = runtime?.services.pricing as PricingServices | undefined;
-              if (!pricing) throw new Error("Pricing services are not composed on this host.");
-              return pricing.repricingPolicies.getHalt(accountId);
-            },
-          }),
+          createRepricingAttentionSourceFromReadModel(
+            pricingPool,
+            () => (runtime?.services.pricing as PricingServices | undefined)?.repricingPolicies,
+          ),
         ]
       : []),
   ];
