@@ -1,10 +1,8 @@
 import type { LoaderFunctionArgs } from "react-router";
-import type { CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData } from "../../../features/source-observations/api/primary-workbench-admin-contracts";
-import { createCatalogRequestApiClient } from "../../../support/request-support/api-client";
+import type { CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData } from "../../api/primary-workbench-admin-contracts";
+import { createCatalogRequestApiClient } from "../../../../support/request-support/api-client";
 
-// The shape the evidence SideSheet fetcher consumes. Re-exported from the
-// feature contract so the route module's data type is the canonical one.
-export type CatalogSourceObservationEvidenceRouteData = CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData;
+type CatalogSourceObservationEvidenceRouteData = CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData;
 
 // Lazy evidence endpoint for the Source Observation review SideSheet. The
 // review list ships slim rows; when an operator opens a row's evidence sheet, the
@@ -14,7 +12,7 @@ export type CatalogSourceObservationEvidenceRouteData = CatalogPrimaryWorkbenchS
 //
 // A missing observation (404) or a failed read resolves to a null detail (not a
 // thrown boundary), so the sheet renders its error fallback rather than an error page.
-export async function loadSourceObservationEvidence({
+export async function loader({
   request,
   params,
 }: LoaderFunctionArgs): Promise<CatalogSourceObservationEvidenceRouteData> {

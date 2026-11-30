@@ -1805,7 +1805,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/routes/admin/scope-landing.tsx"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/routes/scope-landing.tsx"
       ],
       "visibleDestination": {
         "routeId": "scope-landing",

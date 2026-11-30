@@ -201,6 +201,23 @@ describe("goal selection and preflight", () => {
     expect(selectBrowserUsabilityGoals(["packages/design-system/src/button.tsx"])).toHaveLength(4);
     expect(selectBrowserUsabilityGoals(["infrastructure/subscriptions.ts"])).toEqual([]);
   });
+  it("preserves advisory goals for the relocated Catalog Integrations routes", () => {
+    const catalog = "bounded-contexts/catalog";
+    const goalIds = (file) => selectBrowserUsabilityGoals([catalog + "/" + file]).map(({ id }) => id);
+    const baseGoals = ["find-card", "catalog-promoted-observation"];
+
+    for (const [name, goals] of [
+      ["integrations", baseGoals],
+      ["integrations-governance", [...baseGoals, "catalog-integration-controls"]],
+      ["integrations-settings", [...baseGoals, "catalog-integration-controls"]],
+      ["integrations-health", [...baseGoals, "catalog-integration-controls"]],
+      ["integrations-observation-evidence", [...baseGoals, "catalog-integration-controls"]],
+    ]) {
+      expect(goalIds("routes/admin/" + name + ".tsx"), name).toEqual(goals);
+      expect(goalIds("features/source-observations/ui/routes/" + name + ".tsx"), name).toEqual(goals);
+    }
+    expect(goalIds("features/source-observations/ui/routes/integrations-health-extra.tsx")).toEqual(baseGoals);
+  });
   it.each([
     "https://staging.chasesets.com",
     "http://localhost.evil.test",

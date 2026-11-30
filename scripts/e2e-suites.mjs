@@ -393,11 +393,21 @@ const boundedContextRouteSuiteOwnership = [
     suites: ["admin_support"],
   },
   {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/(?:catalog-items\/ui\/routes\/catalog-items|reference-data\/ui\/routes\/reference-(?:types|records)|provider-scope-mapping\/ui\/routes\/scope-coverage)(?:-detail)?\.tsx$/,
+    suites: ["catalog_admin_modeling"],
+  },
+  {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\/integrations\./,
     suites: ["catalog_admin_integrations"],
   },
   {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\/integrations-/,
+    suites: ["catalog_admin_integrations"],
+  },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/source-observations\/ui\/routes\/integrations(?:-governance|-settings|-health|-observation-evidence)?\.tsx$/,
     suites: ["catalog_admin_integrations"],
   },
   {
@@ -409,7 +419,16 @@ const boundedContextRouteSuiteOwnership = [
     suites: ["catalog_admin_modeling"],
   },
   {
+    pattern: /^bounded-contexts\/catalog\/features\/blueprints\/ui\/routes\/blueprints(?:-detail)?\.tsx$/,
+    suites: ["catalog_admin_modeling"],
+  },
+  {
     pattern: /^bounded-contexts\/catalog\/routes\/admin\//,
+    suites: ["catalog_admin_modeling"],
+  },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/(categories|components|display-templates|fields)\/ui\/routes\/\1(?:-detail)?\.tsx$/,
     suites: ["catalog_admin_modeling"],
   },
   {
@@ -505,6 +524,11 @@ const boundedContextRouteSuiteOwnership = [
   {
     pattern: /^bounded-contexts\/fulfillment\/routes\/seller-shipping-setup\.tsx$/,
     suites: [marketplaceBrowser],
+  },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/(?:source-observations\/ui\/routes\/(?:catalog-provider-detail|source-observations-detail|scope-landing|scope-detail)|scope-sync-batches\/ui\/routes\/scope-sync-batches)\.tsx$/,
+    suites: ["catalog_admin_modeling"],
   },
 ];
 
