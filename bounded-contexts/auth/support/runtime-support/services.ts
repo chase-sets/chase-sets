@@ -155,6 +155,23 @@ export type AuthServices = Readonly<{
   securityLifetimes?: AuthSecurityLifetimesMs;
 }>;
 
+export function readAuthSessionAuthority(services: unknown): AuthServices["sessionAuthority"] {
+  if (!services || typeof services !== "object" || !("sessionAuthority" in services)) return undefined;
+  const authority = services.sessionAuthority;
+  return isSessionAuthority(authority) ? authority : undefined;
+}
+
+function isSessionAuthority(value: unknown): value is NonNullable<AuthServices["sessionAuthority"]> {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "registerConsumer" in value &&
+    typeof value.registerConsumer === "function" &&
+    "capture" in value &&
+    typeof value.capture === "function"
+  );
+}
+
 export type AdminGoogleWorkspaceSsoConfig = Readonly<{
   allowedHostedDomains: readonly string[];
 }>;

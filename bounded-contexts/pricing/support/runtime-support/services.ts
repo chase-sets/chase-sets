@@ -80,6 +80,25 @@ export type PricingServices = Readonly<{
   db: PgQueryable;
 }>;
 
+type ListingPricingAuthority = Pick<NonNullable<PricingServices["evaluationAuthority"]>, "prepare" | "settle">;
+
+export function readListingPricingAuthority(services: unknown): ListingPricingAuthority | undefined {
+  if (!services || typeof services !== "object" || !("evaluationAuthority" in services)) return undefined;
+  const authority = services.evaluationAuthority;
+  return isListingPricingAuthority(authority) ? authority : undefined;
+}
+
+function isListingPricingAuthority(value: unknown): value is ListingPricingAuthority {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "prepare" in value &&
+    typeof value.prepare === "function" &&
+    "settle" in value &&
+    typeof value.settle === "function"
+  );
+}
+
 export function createPricingPlatformPolicyStore(
   pool: PgTransactionalPool,
   ports: Pick<PricingHostPorts, "pricingPredicateConsumerPool" | "pricingEvaluationConsumers">,

@@ -21,7 +21,7 @@ type AuthorityEpochs = Readonly<{
 
 /** Class C: no per-Listing promise or reservation, and no projection/snapshot authority. */
 export function createIdentityListingActivationAuthority(
-  persistence: IdentityMutationPersistence,
+  persistence: Pick<IdentityMutationPersistence, "transaction">,
   ownerEpochs: AuthorityEpochs,
 ) {
   return {

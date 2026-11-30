@@ -30,7 +30,7 @@ export {
   bootstrapPlatformAdminPassword,
   type PlatformAdminPasswordBootstrapConfig,
 } from "./support/runtime-support/production-bootstrap";
-export { resolveActorFromSessionId } from "./support/runtime-support/services";
+export { readAuthSessionAuthority, resolveActorFromSessionId } from "./support/runtime-support/services";
 export {
   SESSION_GENERATION_CAPABILITY_VERSION,
   sessionGenerationCapabilityReport,
