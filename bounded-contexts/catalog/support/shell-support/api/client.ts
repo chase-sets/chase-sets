@@ -279,7 +279,7 @@ export function createCatalogApiClient({
       headers,
       queryFromString,
       parseJsonResponse,
-      waitForBulkJobResult: async <T>(response: Response, options: CatalogBulkActionProgressOptions) =>
+      waitForBulkJobResult: async <T,>(response: Response, options: CatalogBulkActionProgressOptions) =>
         waitForAuthoringBulkJobResult<T>({
           baseUrl,
           fetch: configuredFetch,
