@@ -40,14 +40,14 @@ function compose(runtimeProfile: "public" | "landing" = "public") {
   const unexpectedDbCall = vi.fn(async (): Promise<never> => {
     throw new Error("Unexpected owner database access.");
   });
-  const query = vi.fn<PgTransactionalPool["query"]>(async (sql: string) => ({
+  const query = vi.fn(async (sql: string) => ({
     rows: sql.startsWith("SELECT store_id, incarnation")
       ? [{ store_id: consumer.storeId, incarnation: consumer.incarnation }]
       : [],
   }));
   const marketplace = {
     query: unexpectedDbCall,
-    connect: vi.fn(async () => ({ query, release: vi.fn() })),
+    connect: vi.fn(async () => ({ query: query as PgTransactionalPool["query"], release: vi.fn() })),
   } satisfies PgTransactionalPool;
   const pools = Object.fromEntries(
     getPlatformApiContextsForRuntimeProfile(runtimeProfile).map((name) => [
