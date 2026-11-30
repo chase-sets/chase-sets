@@ -1930,7 +1930,7 @@
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/cancel",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/resume",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H177ef9ab663a#1",
+        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1",
         "route-action:bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.ts"
       ],
       "visibleDestination": {

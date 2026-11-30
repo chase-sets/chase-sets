@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { getResponseMetadata } from "@chase-sets/http/responses";
 import { ApiError, CatalogItemPublicationApiError, createCatalogApiClient } from "./client";
 
 // Issue #11130: only the location, not a web-authored preview scope, crosses the read boundary.
@@ -410,7 +411,7 @@ data: ${JSON.stringify({ kind: "sync.required", snapshot: jobSnapshot({ status: 
       },
     ]);
   });
-  it("marks every capture spend/read/seal/complete call without marking ordinary preview or confirm", async () => {
+  it("marks every capture spend/read/seal/complete call without marking ordinary requests", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({ retained: true }));
     const client = createCatalogApiClient({
       baseUrl: "/api/catalog",
@@ -449,6 +450,7 @@ data: ${JSON.stringify({ kind: "sync.required", snapshot: jobSnapshot({ status: 
     await client.preConfirmScopeSyncCountCapture(preConfirm);
     await client.freezeScopeSyncCountCapture(freeze);
     await client.completeScopeSyncCountCapture(complete);
+    await client.acquireScopeSyncCounts(acquisition);
     await client.previewScopeSyncBatch(planner);
     await client.confirmScopeSyncBatch(preConfirm);
     expect(
@@ -466,6 +468,7 @@ data: ${JSON.stringify({ kind: "sync.required", snapshot: jobSnapshot({ status: 
       { path: "/count-capture/pre-confirm", marker: "1", body: preConfirm },
       { path: "/count-capture/freeze", marker: "1", body: freeze },
       { path: "/count-capture/complete", marker: "1", body: complete },
+      { path: "/counts/acquire", marker: null, body: acquisition },
       { path: "/preview", marker: null, body: planner },
       { path: "/confirm", marker: null, body: preConfirm },
     ]);
@@ -706,6 +709,106 @@ data: ${JSON.stringify(jobSnapshot({ status: "completed", result: completedResul
 
     await expect(client.watchSourceObservationIntegrationJob("job_1")).resolves.toEqual(completedResult);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Scope Registry and Scope Sync Batch request transport", () => {
+  const baseUrl = "https://catalog.invalid/api/catalog";
+  const scopeId = "scope:catalog/a #+%";
+
+  it("keeps the mounted Registry paths and the last value of repeated list query entries", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({ fixture: "scope" }));
+    const client = createCatalogApiClient({
+      baseUrl: `${baseUrl}/`,
+      fetch,
+      headers: () => ({ "x-fixture": "scope" }),
+      credentials: "same-origin",
+    });
+
+    await expect(client.getCatalogScopeRecord(scopeId)).resolves.toEqual({ fixture: "scope" });
+    await client.getCatalogScopeJourney(scopeId);
+    await client.listCatalogScopeRecords("search=Card%20%2B&language=en&language=jp");
+
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      `${baseUrl}/scope-records/${scopeId}`,
+      `${baseUrl}/scope-records/${scopeId}/journey`,
+      `${baseUrl}/scope-records?search=Card+%2B&language=jp`,
+    ]);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({ method: "GET", credentials: "same-origin" });
+      expect(init?.body).toBeUndefined();
+      expect(new Headers(init?.headers).get("x-fixture")).toBe("scope");
+    }
+  });
+
+  it("preserves the existing Headers instance handling for Hono and raw requests", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({}));
+    const client = createCatalogApiClient({ baseUrl, fetch, headers: () => new Headers({ "x-fixture": "scope" }) });
+
+    await client.getCatalogScopeRecord("scope_synthetic");
+    await client.listCatalogScopeRecords();
+    await client.getScopeSyncBatch("batch_synthetic");
+
+    expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-fixture"))).toEqual([
+      null,
+      "scope",
+      "scope",
+    ]);
+  });
+
+  it("encodes batch and quote IDs, sends bodyless recovery requests, and leaves the multipart boundary to Fetch", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({}));
+    const client = createCatalogApiClient({
+      baseUrl: `${baseUrl}/`,
+      fetch,
+      headers: new Headers({ "x-fixture": "scope" }),
+      credentials: "omit",
+    });
+    const file = new File(["synthetic specimen"], "fixture.txt", { type: "text/plain" });
+
+    await client.getScopeSyncCountQuote(scopeId);
+    await client.getScopeSyncBatch(scopeId);
+    await client.cancelScopeSyncBatch(scopeId);
+    await client.resumeScopeSyncBatch(scopeId);
+    await client.retryScopeSyncBatchUnit(scopeId, "unit/ ?");
+    await client.resolveHeldSetExport(file);
+
+    expect(
+      fetch.mock.calls.map(([url, init]) => {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("x-fixture")).toBe("scope");
+        expect(headers.get("x-catalog-count-capture")).toBeNull();
+        expect(init?.credentials).toBe("omit");
+        return [String(url).replace(`${baseUrl}/scope-sync-batches`, ""), init?.method, headers.get("content-type")];
+      }),
+    ).toEqual([
+      ["/counts/quote/scope%3Acatalog%2Fa%20%23%2B%25", "GET", null],
+      ["/scope%3Acatalog%2Fa%20%23%2B%25", "GET", null],
+      ["/scope%3Acatalog%2Fa%20%23%2B%25/cancel", "POST", "application/json"],
+      ["/scope%3Acatalog%2Fa%20%23%2B%25/resume", "POST", "application/json"],
+      ["/scope%3Acatalog%2Fa%20%23%2B%25/units/unit%2F%20%3F/retry", "POST", "application/json"],
+      ["/resolve-held-sets", "POST", null],
+    ]);
+    expect(fetch.mock.calls.slice(0, 5).every(([, init]) => init?.body === undefined)).toBe(true);
+    const body = fetch.mock.calls[5]?.[1]?.body;
+    expect(body).toBeInstanceOf(FormData);
+    expect(body instanceof FormData && Array.from(body.entries())).toEqual([["file", file]]);
+  });
+
+  it("keeps response metadata and structured API refusals through the shared parser", async () => {
+    const refusal = { error: { message: "synthetic refusal" } };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ fixture: "scope" }, { headers: { "Chase-Sets-Consistency": "strong" } }))
+      .mockResolvedValueOnce(Response.json(refusal, { status: 409 }));
+    const client = createCatalogApiClient({ baseUrl, fetch });
+
+    const result = await client.getScopeSyncBatch("batch_synthetic");
+    expect(result).toEqual({ fixture: "scope" });
+    expect(getResponseMetadata(result)?.consistency?.mode).toBe("strong");
+    const failure = client.getScopeSyncBatch("batch_synthetic");
+    await expect(failure).rejects.toBeInstanceOf(ApiError);
+    await expect(failure).rejects.toMatchObject({ status: 409, body: refusal, message: "synthetic refusal" });
   });
 });
 
