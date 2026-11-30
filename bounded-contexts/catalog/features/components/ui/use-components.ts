@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useComponentList(query: string, initialData?: ListResponse<Component> | null) {
@@ -73,13 +74,13 @@ export function archiveComponent(id: string) {
   return api.archiveComponent<CommandResponse>(id);
 }
 
-export function previewBulkComponentLifecycle(action: string, selection: unknown) {
+export function previewBulkComponentLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkComponentLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkComponentLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkComponentLifecycle<BulkLifecycleResult>(action, selection, options);

@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useCategoryList(query: string, initialData?: ListResponse<CategoryListItem> | null) {
@@ -53,13 +54,13 @@ export function archiveCategory(id: string) {
   return api.archiveCategory<CommandResponse>(id);
 }
 
-export function previewBulkCategoryLifecycle(action: string, selection: unknown) {
+export function previewBulkCategoryLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkCategoryLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkCategoryLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkCategoryLifecycle<BulkLifecycleResult>(action, selection, options);
