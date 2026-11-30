@@ -2581,6 +2581,46 @@ describe("delivery-health/v1", () => {
     },
     { label: "staging-only failure", conclusion: "failure", applied: "skipped", successes: 0, failures: 1 },
     {
+      label: "current staging failure with a stale resolver",
+      conclusion: "failure",
+      runAttempt: 2,
+      resolveAttempt: 1,
+      successes: 0,
+      failures: 1,
+    },
+    {
+      label: "current staging failure with no resolver",
+      conclusion: "failure",
+      runAttempt: 2,
+      noResolver: true,
+      successes: 0,
+      failures: 1,
+    },
+    {
+      label: "stale staging failure with proof from the current resolver",
+      conclusion: "failure",
+      runAttempt: 2,
+      stageAttempt: 1,
+      successes: 0,
+      failures: 0,
+    },
+    {
+      label: "current staging success with a stale resolver",
+      conclusion: "success",
+      runAttempt: 2,
+      resolveAttempt: 1,
+      successes: 0,
+      failures: 0,
+    },
+    {
+      label: "current staging success with no resolver",
+      conclusion: "success",
+      runAttempt: 2,
+      noResolver: true,
+      successes: 0,
+      failures: 0,
+    },
+    {
       label: "staging-only cancellation",
       conclusion: "cancelled",
       applied: "skipped",
@@ -2639,8 +2679,29 @@ describe("delivery-health/v1", () => {
       successes: 0,
       failures: 0,
     },
-  ])("keeps $label out of full-release metrics", ({ label, conclusion, ...control }) => {
+    { label: "ordinary main success", conclusion: "success", full: true, actual: 1, successes: 1, failures: 0 },
+    {
+      label: "ordinary success on another branch",
+      conclusion: "success",
+      full: true,
+      branch: "synthetic-untrusted",
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+    {
+      label: "ordinary success with missing branch",
+      conclusion: "success",
+      full: true,
+      branch: null,
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+  ])("scopes release metrics for $label", ({ label, conclusion, ...control }) => {
     const checkedAt = "2026-07-18T12:00:00.000Z";
+    const runAttempt = control.runAttempt ?? 1;
+    const actual = control.actual ?? 0;
     const result = buildDeliveryHealth({
       checkedAt,
       publicationMode: "hourly",
@@ -2652,10 +2713,11 @@ describe("delivery-health/v1", () => {
             id: 100,
             name: "Platform Deploy",
             path: ".github/workflows/platform-production.yml",
-            display_title: control.title ?? "Platform Deploy (staging recovery only)",
+            display_title:
+              control.title ?? (control.full ? "Platform Deploy" : "Platform Deploy (staging recovery only)"),
             event: "workflow_dispatch",
-            head_branch: "main",
-            run_attempt: 1,
+            head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
+            run_attempt: runAttempt,
             created_at: checkedAt,
             conclusion,
             jobs: control.noJobs
@@ -2664,35 +2726,42 @@ describe("delivery-health/v1", () => {
                   {
                     name: "Resolve Release",
                     conclusion: control.resolve ?? "success",
+                    run_attempt: control.resolveAttempt ?? runAttempt,
                     steps: [
-                      { name: "Validate staging-only recovery request", conclusion: control.resolve ?? "success" },
+                      {
+                        name: "Validate staging-only recovery request",
+                        conclusion: control.full ? "skipped" : (control.resolve ?? "success"),
+                      },
                     ],
                   },
                   {
                     name: "Deploy Staging",
                     conclusion: control.stage ?? conclusion,
+                    run_id: control.stageRunId ?? 100,
+                    run_attempt: control.stageAttempt ?? runAttempt,
                     steps: [{ name: "Mark staging applied", conclusion: control.applied ?? "success" }],
                   },
-                  { name: "Deploy Production", conclusion: control.production ?? "skipped" },
-                ].map((job) => ({
-                  ...job,
-                  run_id: job.name === "Deploy Staging" ? (control.stageRunId ?? 100) : 100,
-                  run_attempt: job.name === "Deploy Staging" ? (control.stageAttempt ?? 1) : 1,
-                })),
-            releaseArtifacts: control.artifacts ?? [],
+                  {
+                    name: "Deploy Production",
+                    conclusion: control.production ?? (control.full ? "success" : "skipped"),
+                  },
+                ]
+                  .filter((job) => !control.noResolver || job.name !== "Resolve Release")
+                  .map((job) => ({ run_id: 100, run_attempt: runAttempt, ...job })),
+            releaseArtifacts: control.artifacts ?? (control.full ? [releaseRecord("success")] : []),
           },
         ],
       },
     });
     const releases = result.record.windows.rolling24h.releases;
-    expect(releases.actual, label).toMatchObject({ runCount: 0, numerator: 0, denominator: 0 });
+    expect(releases.actual, label).toMatchObject({ runCount: actual, numerator: actual, denominator: actual });
     expect(releases.staging).toMatchObject({
       numerator: control.successes,
       denominator: control.successes + control.failures,
       applied: control.successes,
       eligible: control.successes + control.failures + (control.stageCancelled ?? 0),
     });
-    expect(releases.production).toMatchObject({ numerator: 0, denominator: 0 });
+    expect(releases.production).toMatchObject({ numerator: actual, denominator: actual });
     expect(result.record.completeness.reasons.includes("unresolved-release-scope:100")).toBe(
       Boolean(control.unresolved),
     );

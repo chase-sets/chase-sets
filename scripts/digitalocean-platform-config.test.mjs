@@ -20,7 +20,7 @@ import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
-import { platformDeployRunScope, stagingRecoveryJob } from "./release-dispatch-contract.mjs";
+import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import {
   assertNoDestructiveChanges,
   destructiveChangeApprovalFromText,
@@ -1700,7 +1700,7 @@ describe("Platform Deploy staging recovery", () => {
     "record-staging-release-health": jobResult("skipped"),
     "reconcile-managed-postgres-ca-staging": jobResult("success"),
   };
-  const evalExpression = (expression, selectedInputs, results = needs, steps = {}) =>
+  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}) =>
     Function(
       "inputs",
       "github",
@@ -1711,6 +1711,7 @@ describe("Platform Deploy staging recovery", () => {
       "contains",
       "always",
       "cancelled",
+      "env",
       `"use strict"; return (${expression
         .trim()
         .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
@@ -1725,6 +1726,7 @@ describe("Platform Deploy staging recovery", () => {
       (values, value) => values.includes(value),
       () => true,
       () => false,
+      env,
     );
   const admitted = (name, selectedInputs, results = needs) => {
     const job = jobs[name];
@@ -1769,7 +1771,7 @@ describe("Platform Deploy staging recovery", () => {
     ).toBe("full");
     const stage = jobs["deploy-staging"];
     expect(
-      stagingRecoveryJob(selectedRun, [
+      stagingRecoveryEvidence(selectedRun, [
         {
           name: resolve.name,
           conclusion: "success",
@@ -1784,7 +1786,7 @@ describe("Platform Deploy staging recovery", () => {
           run_attempt: 1,
           steps: [{ name: stage.steps.find((step) => step.id === "staging_applied").name, conclusion: "success" }],
         },
-      ])?.name,
+      ])?.job.name,
     ).toBe("Deploy Staging");
   });
 
@@ -1933,6 +1935,28 @@ describe("Platform Deploy staging recovery", () => {
         .filter(([, job]) => job.steps?.some((step) => step.with?.name === "promoted-release"))
         .map(([name]) => name),
     ).toEqual(["deploy-production"]);
+  });
+
+  it("keeps blocking staging smoke without dispatching advisory evidence in recovery mode", () => {
+    const steps = jobs["deploy-staging"].steps;
+    const dispatch = steps.find((step) => step.name === "Dispatch advisory staging evidence");
+    const smoke = steps.find((step) => step.name === "Smoke check");
+    const enabled = (step, selected, shouldDeploy) =>
+      evalExpression(step.if, selected, needs, {}, { SHOULD_DEPLOY: shouldDeploy });
+
+    expect(smoke["continue-on-error"] ?? false).toBe(false);
+    expect(enabled(smoke, recovery, "true")).toBe(true);
+    expect(enabled(dispatch, recovery, "true")).toBe(false);
+    for (const selected of [
+      { ...inputs, dispatch_source: "automatic" },
+      { ...inputs, dispatch_source: "manual" },
+      { ...inputs, staging_recovery_only: undefined },
+    ]) {
+      expect(enabled(dispatch, selected, "true")).toBe(true);
+      expect(enabled(smoke, selected, "true")).toBe(true);
+      expect(enabled(dispatch, selected, "false")).toBe(false);
+      expect(enabled(smoke, selected, "false")).toBe(false);
+    }
   });
 
   it("preserves the default-off deploy, emergency, marker, decommission and CA branches", () => {

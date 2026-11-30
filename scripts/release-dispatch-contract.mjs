@@ -25,7 +25,8 @@ export function platformDeployRunScope(run, jobs = run.jobs ?? []) {
   if (
     run.name !== "Platform Deploy" ||
     run.path !== ".github/workflows/platform-production.yml" ||
-    run.event !== "workflow_dispatch"
+    run.event !== "workflow_dispatch" ||
+    run.head_branch !== "main"
   )
     return "unknown";
   const validation = jobs
@@ -37,33 +38,39 @@ export function platformDeployRunScope(run, jobs = run.jobs ?? []) {
   }
   if (
     run.display_title === STAGING_RECOVERY_TITLE &&
-    run.head_branch === "main" &&
     !jobs.some((job) => FULL_RELEASE_JOBS.has(job.name) && job.conclusion !== "skipped")
   )
     return "staging-only";
   return "unknown";
 }
 
-export function stagingRecoveryJob(run, jobs = run.jobs ?? []) {
+export function currentPlatformDeployJobs(run, jobs = run.jobs ?? []) {
   if (!Number.isSafeInteger(run.id) || run.id < 1 || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1)
-    return null;
-  const currentJobs = jobs.filter((job) => job.run_id === run.id && job.run_attempt === run.run_attempt);
-  const resolves = currentJobs.filter((job) => job.name === "Resolve Release");
+    return [];
+  return jobs.filter((job) => job.run_id === run.id && job.run_attempt === run.run_attempt);
+}
+
+export function stagingRecoveryEvidence(run, jobs) {
+  const currentJobs = currentPlatformDeployJobs(run, jobs);
   const stages = currentJobs.filter((job) => job.name === "Deploy Staging");
-  const validation = (resolves[0]?.steps ?? []).filter((step) => step.name === STAGING_RECOVERY_VALIDATION);
-  if (
-    resolves.length !== 1 ||
-    resolves[0].conclusion !== "success" ||
-    validation.length !== 1 ||
-    validation[0].conclusion !== "success" ||
-    stages.length !== 1
-  )
-    return null;
+  if (stages.length !== 1) return null;
   const job = stages[0];
   if (!job.conclusion || job.conclusion === "skipped") return null;
+  const resolves = currentJobs.filter((job) => job.name === "Resolve Release");
+  const validation = (resolves[0]?.steps ?? []).filter((step) => step.name === STAGING_RECOVERY_VALIDATION);
+  const resolver =
+    resolves.length === 1 &&
+    resolves[0].conclusion === "success" &&
+    validation.length === 1 &&
+    validation[0].conclusion === "success"
+      ? resolves[0]
+      : null;
+  // A partial rerun can fail in staging without rerunning release resolution.
+  if (job.conclusion === "failure") return { job, resolver };
+  if (!resolver) return null;
   const applied = (job.steps ?? []).filter((step) => step.name === "Mark staging applied");
   if (job.conclusion === "success" && (applied.length !== 1 || applied[0].conclusion !== "success")) return null;
-  return job;
+  return { job, resolver };
 }
 
 export function parseReleaseDispatchContractArgs(argv, env = process.env) {

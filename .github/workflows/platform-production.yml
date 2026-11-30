@@ -2358,7 +2358,7 @@ jobs:
 
       - name: Dispatch advisory staging evidence
         id: dispatch_advisory_evidence
-        if: env.SHOULD_DEPLOY != 'false'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         continue-on-error: true
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}

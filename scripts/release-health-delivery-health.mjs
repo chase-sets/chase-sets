@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
 import { classifyPrScope } from "./lib/pr-scope-policy-v1.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
-import { platformDeployRunScope, stagingRecoveryJob } from "./release-dispatch-contract.mjs";
+import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import {
   collectStagingLineageMapping,
   isStagingLineageInstant,
@@ -1655,7 +1655,11 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
   const actualFailures = sumOutcomes(actualCounts, FAILURE_OUTCOMES);
   const actualDenominator = actualNumerator + actualFailures;
   const staging = summarizeStage(
-    selectMetricSeries([...fullRuns, ...recoveryRuns.filter((run) => stagingRecoveryJob(run))], window, runTimestamp),
+    selectMetricSeries(
+      [...fullRuns, ...recoveryRuns.filter((run) => stagingRecoveryEvidence(run))],
+      window,
+      runTimestamp,
+    ),
     "staging",
   );
   const production = summarizeStage(actualRuns, "production");
@@ -1703,7 +1707,7 @@ function actualReleaseOutcome(run) {
 function summarizeStage(runs, stage) {
   const entries = runs.map((run) => {
     if (stage === "staging" && platformDeployRunScope(run) === "staging-only") {
-      const job = stagingRecoveryJob(run);
+      const job = stagingRecoveryEvidence(run)?.job;
       return {
         conclusion: job?.conclusion ?? "skipped",
         eligible: Boolean(job),
