@@ -2,9 +2,12 @@ import { createHash } from "node:crypto";
 import { t as compatibilityT, translationCatalogs } from "@chase-sets/localization";
 import { createTranslator } from "@chase-sets/localization/core";
 import { describe, expect, it } from "vitest";
+import { t as aliasT } from "../features/alias-equivalence/localization/translator";
 import { t as itemT } from "../features/catalog-items/localization/translator";
 import { t as dimensionT } from "../features/dimensions/localization/translator";
 import { t as fieldT } from "../features/fields/localization/translator";
+import { t as mappingT } from "../features/provider-scope-mapping/localization/translator";
+import { t as batchT } from "../features/scope-sync-batches/localization/translator";
 import { t as observationT } from "../features/source-observations/localization/translator";
 import { catalogEnglishTranslations } from "../localization";
 
@@ -48,6 +51,49 @@ describe("catalog locale key set", () => {
     const missing = "catalog.test.absent";
     expect(t(missing)).toBe("[missing:en:catalog.test.absent]");
     expect(observationT(missing)).toBe(compatibilityT(missing));
+  });
+
+  it("resolves rehomed evidence, coverage, and count spend only through their consuming owners", () => {
+    const evidence = "catalog.features.sourceObservations.ui.aliasReview.evidence";
+    const coverage = "catalog.features.sourceObservations.ui.scopeDetail.coverage";
+    const cases = [
+      {
+        owner: aliasT,
+        formerOwner: observationT,
+        keys: [
+          "sourceCategory",
+          "provider",
+          "profileVersion",
+          "providerId",
+          "evidenceKind",
+          "sourceObservation",
+          "nativeLanguage",
+        ].map((suffix) => `${evidence}.${suffix}`),
+      },
+      {
+        owner: mappingT,
+        formerOwner: observationT,
+        keys: [
+          "summary.mapped",
+          "summary.synced",
+          "summary.settled",
+          "loading.title",
+          "loading.description",
+          "partial.title",
+          "partial.description",
+        ].map((suffix) => `${coverage}.${suffix}`),
+      },
+      { owner: observationT, formerOwner: batchT, keys: ["catalog.features.scopeSyncBatches.count.spend"] },
+    ];
+    for (const { owner, formerOwner, keys } of cases) {
+      for (const key of keys) {
+        const params = { count: 42 };
+        expect(owner(key, params), key).toBe(compatibilityT(key, params));
+        expect(owner(key, params), key).not.toMatch(/^\[missing:/);
+        expect(formerOwner(key), key).toBe(`[missing:en:${key}]`);
+      }
+    }
+    expect(batchT("catalog.features.scopeSyncBatches.count.unobserved")).toBe("Unobserved");
   });
 });
 

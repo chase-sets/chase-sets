@@ -2,7 +2,8 @@
   "slice": "provider-scope-mapping",
   "localeCatalogs": [
     "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/routes.ts"
+    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/scope-coverage.ts"
   ],
   "directoryIntent": {
     "classification": "slice",

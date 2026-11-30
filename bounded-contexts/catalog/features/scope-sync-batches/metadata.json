@@ -1,6 +1,9 @@
 {
   "slice": "scope-sync-batches",
-  "localeCatalogs": ["bounded-contexts/catalog/features/scope-sync-batches/localization/locales/en.ts"],
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/scope-sync-batches/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/scope-sync-batches/localization/locales/en/count.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own server-resolved Scope Sync Batch previews, stale-evidence confirmation, bounded durable progress, and recovery over existing Catalog Sync Runs.",
