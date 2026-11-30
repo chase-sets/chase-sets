@@ -7,3 +7,4 @@ export { findPublicHelpArticleByPath } from "./features/help/domain/article-cata
 export type { PublicPolicySource, PublicPolicyValuesResponse } from "./features/help/api/public-policy-values";
 export { createAdmittedWaitlistSignupLookup } from "./features/waitlist/read-model/queries";
 export { betaWavePolicy } from "./features/waitlist/domain/wave-policy";
+export { createPublicPresencePolicyConsoleSource } from "./support/runtime-support/policy-console-source";

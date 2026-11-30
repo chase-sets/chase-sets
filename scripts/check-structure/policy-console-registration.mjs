@@ -6,8 +6,6 @@
 // (scripts/check-structure/policy-console-registration-exceptions.mjs). See
 // docs/architecture/platform-policy-conventions.md.
 //
-// Deliberately textual, like scripts/check-structure/business-literal-guard.mjs:
-//
 //   - A declaration is `definePolicy`, then an optional type-argument list
 //     read with balanced angle brackets across lines, then `(`. Its symbol is
 //     the constant the call initializes (annotated or not) or the enclosing
@@ -16,14 +14,14 @@
 //     import, an optional call): only prose in a comment, a plain
 //     import/export specifier, `typeof definePolicy` and the function's own
 //     definition pass unread.
-//   - A registered name is one inside a `definitions: [...]` array of the
-//     cross-context sources in the platform API composition root, or inside
-//     Platform Operations' `ownPolicyDefinitions`. A mention anywhere else
-//     (a public policy source, a resolver) does not count.
+//   - Registration follows the owner factories the API actually passes to
+//     `createApiHost`, plus Platform Operations' `ownPolicyDefinitions`.
+//     A mention in an unused export, public source or resolver does not count.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "@chase-sets/typescript-compiler-api";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
 import { policyConsoleRegistrationExceptions } from "./policy-console-registration-exceptions.mjs";
 
@@ -219,15 +217,180 @@ function namesInArrays(source, arrayPattern) {
   };
 }
 
-/** The policy names the console's two registration lists carry. */
-export function findRegisteredPolicyNames({ crossContextSource, ownSource }) {
-  const crossContext = namesInArrays(crossContextSource ?? "", /\bdefinitions\s*:\s*\[([^\]]*)\]/g);
-  const own = namesInArrays(ownSource ?? "", /\bownPolicyDefinitions\s*=\s*\[([^\]]*)\]/g);
+const ownerSourceModule = "./support/runtime-support/policy-console-source";
+
+function parse(sourceByFile, file) {
+  const source = sourceByFile.get(file);
+  return source === undefined ? undefined : ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+}
+
+function initializer(body, name) {
+  for (const statement of body.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return declaration.initializer;
+    }
+  }
+}
+
+function assignment(object, name) {
+  if (!object || !ts.isObjectLiteralExpression(object)) return;
+  return object.properties.find(
+    (property) => ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === name,
+  )?.initializer;
+}
+
+function compact(node) {
+  return node?.getText().replace(/\s/g, "");
+}
+
+function composedSources(app) {
+  const body = app?.statements.find(
+    (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "createPlatformApiHost",
+  )?.body;
+  if (!body) return;
+  const hostCall = body.statements.find(
+    (statement) =>
+      ts.isExpressionStatement(statement) &&
+      ts.isBinaryExpression(statement.expression) &&
+      statement.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      compact(statement.expression.left) === "runtime" &&
+      ts.isCallExpression(statement.expression.right) &&
+      compact(statement.expression.right.expression) === "createApiHost",
+  )?.expression.right;
+  const ports = assignment(hostCall?.arguments[2], "hostPorts");
+  if (
+    compact(hostCall?.arguments[0]) !== "apiContextRegistry" ||
+    !hostCall?.arguments[1] ||
+    !ts.isStringLiteral(hostCall.arguments[1]) ||
+    hostCall.arguments[1].text !== "platform-api" ||
+    !ports ||
+    !ts.isObjectLiteralExpression(ports) ||
+    !ports.properties.some(
+      (port) =>
+        ts.isSpreadAssignment(port) &&
+        compact(port.expression) === "(policyConsoleCrossContext?{policyConsoleCrossContext}:{})",
+    ) ||
+    compact(initializer(body, "policyConsoleCrossContext")) !==
+      "policyConsoleCrossContextSources.length>0?{sources:policyConsoleCrossContextSources}:undefined"
+  )
+    return;
+
+  const sources = initializer(body, "policyConsoleCrossContextSources");
+  if (
+    !sources ||
+    !ts.isCallExpression(sources) ||
+    !ts.isPropertyAccessExpression(sources.expression) ||
+    sources.expression.name.text !== "filter" ||
+    !ts.isArrayLiteralExpression(sources.expression.expression) ||
+    compact(sources.arguments[0]) !== "(source)=>source!==undefined"
+  )
+    return;
+  return { body, calls: sources.expression.expression.elements };
+}
+
+function ownerImports(app) {
+  const imports = new Map();
+  for (const statement of app?.statements ?? []) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const owner = statement.moduleSpecifier.text.match(/^@chase-sets\/([a-z][a-z-]*)\/server$/)?.[1];
+    const bindings = statement.importClause?.namedBindings;
+    if (!owner || statement.importClause.isTypeOnly || !bindings || !ts.isNamedImports(bindings)) continue;
+    for (const binding of bindings.elements) {
+      if (
+        !binding.isTypeOnly &&
+        !binding.propertyName &&
+        /^create[A-Z]\w*PolicyConsoleSource$/.test(binding.name.text)
+      ) {
+        imports.set(binding.name.text, owner);
+      }
+    }
+  }
+  return imports;
+}
+
+function ownerDefinitions(sourceByFile, owner, factory) {
+  const barrel = parse(sourceByFile, `bounded-contexts/${owner}/server.ts`);
+  if (
+    !barrel?.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        !statement.isTypeOnly &&
+        statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === ownerSourceModule &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some(
+          (binding) => !binding.isTypeOnly && !binding.propertyName && binding.name.text === factory,
+        ),
+    )
+  )
+    return;
+  const file = `bounded-contexts/${owner}/${ownerSourceModule.slice(2)}.ts`;
+  const source = parse(sourceByFile, file);
+  const body = source?.statements.find(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === factory &&
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
+  )?.body;
+  if (body?.statements.length !== 2 || compact(body.statements[0]) !== "if(!db)returnundefined;") return;
+  const returned = body.statements[1];
+  if (!ts.isReturnStatement(returned)) return;
+  const contextName = assignment(returned.expression, "contextName");
+  const definitions = assignment(returned.expression, "definitions");
+  if (
+    !contextName ||
+    !ts.isStringLiteral(contextName) ||
+    contextName.text !== owner ||
+    !returned.expression ||
+    !ts.isObjectLiteralExpression(returned.expression) ||
+    returned.expression.properties.length !== 4 ||
+    !returned.expression.properties.some(
+      (property) => ts.isShorthandPropertyAssignment(property) && property.name.text === "db",
+    ) ||
+    compact(assignment(returned.expression, "write")) !== "lazyPolicyConsoleWritePort(getPolicies)" ||
+    !definitions ||
+    !ts.isArrayLiteralExpression(definitions) ||
+    !definitions.elements.every(ts.isIdentifier)
+  )
+    return;
+  return { file, names: definitions.elements.map((name) => name.text) };
+}
+
+/** Only direct owner factory calls in the API port can register cross-context definitions. */
+export function findRegisteredPolicyNames(sourceByFile) {
+  const app = parse(sourceByFile, policyConsoleCrossContextRegistrationFile);
+  const imports = ownerImports(app);
+  const crossContext = [];
+  const composition = composedSources(app);
+  for (const call of composition?.calls ?? []) {
+    if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) continue;
+    const factory = call.expression.text;
+    const owner = imports.get(factory);
+    if (!owner) continue;
+    const pool = owner.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) + "Pool";
+    const member = owner.includes("-") ? `["${owner}"]` : `.${owner}`;
+    if (
+      call.arguments.length !== 2 ||
+      compact(call.arguments[0]) !== pool ||
+      compact(initializer(composition.body, pool)) !== `getPlatformApiPool(options.pools${member})` ||
+      compact(call.arguments[1]) !== `()=>readPolicyConsoleWritePort(runtime?.services${member})`
+    )
+      continue;
+    const source = ownerDefinitions(sourceByFile, owner, factory);
+    if (source) crossContext.push(source);
+  }
+  const own = namesInArrays(
+    sourceByFile.get(policyConsoleOwnRegistrationFile) ?? "",
+    /\bownPolicyDefinitions\s*=\s*\[([^\]]*)\]/g,
+  );
   return {
-    crossContextArrayCount: crossContext.arrayCount,
+    crossContextArrayCount: crossContext.length,
     ownArrayCount: own.arrayCount,
     fileByName: new Map([
-      ...crossContext.names.map((name) => [name, policyConsoleCrossContextRegistrationFile]),
+      ...crossContext.flatMap(({ file, names }) => names.map((name) => [name, file])),
       ...own.names.map((name) => [name, policyConsoleOwnRegistrationFile]),
     ]),
   };
@@ -262,7 +425,8 @@ export function findPolicyConsoleRegistrationViolations(
     }
     if (
       relativeFile === policyConsoleCrossContextRegistrationFile ||
-      relativeFile === policyConsoleOwnRegistrationFile
+      relativeFile === policyConsoleOwnRegistrationFile ||
+      /^bounded-contexts\/[^/]+\/(?:server\.ts|support\/runtime-support\/policy-console-source\.ts)$/.test(relativeFile)
     ) {
       registrationSources.set(relativeFile, record.source);
     }
@@ -272,13 +436,10 @@ export function findPolicyConsoleRegistrationViolations(
     violations.push(...found.violations);
   }
 
-  const registration = findRegisteredPolicyNames({
-    crossContextSource: registrationSources.get(policyConsoleCrossContextRegistrationFile),
-    ownSource: registrationSources.get(policyConsoleOwnRegistrationFile),
-  });
+  const registration = findRegisteredPolicyNames(registrationSources);
   if (registration.crossContextArrayCount === 0) {
     violations.push(
-      `${policyConsoleCrossContextRegistrationFile}: no \`definitions: [...]\` array found; the policy console registration guard no longer sees the cross-context registration lists`,
+      `${policyConsoleCrossContextRegistrationFile}: no composed owner policy console sources found; the policy console registration guard no longer sees the cross-context registration lists`,
     );
   }
   if (registration.ownArrayCount !== 1) {
@@ -337,7 +498,7 @@ export function findPolicyConsoleRegistrationViolations(
       excepted.push(declaration);
     } else {
       violations.push(
-        `${declaration.file}:${declaration.line}: policy declaration ${declaration.symbol} is neither registered in the platform policy console nor on the reviewed exception list; add it to a \`definitions\` array in ${policyConsoleCrossContextRegistrationFile} (or \`ownPolicyDefinitions\` in ${policyConsoleOwnRegistrationFile}), or add a reasoned entry to ${exceptionListFile}`,
+        `${declaration.file}:${declaration.line}: policy declaration ${declaration.symbol} is neither registered in the platform policy console nor on the reviewed exception list; add it to its owner's policy console source composed by ${policyConsoleCrossContextRegistrationFile} (or \`ownPolicyDefinitions\` in ${policyConsoleOwnRegistrationFile}), or add a reasoned entry to ${exceptionListFile}`,
       );
     }
   }

@@ -72,6 +72,7 @@ export { rateLimitPolicy } from "./features/rate-limit-policy/domain/rate-limit-
 export { supportDeadlinePublicPolicy } from "./features/support-requests/domain/support-deadline-policy";
 export { createSupportEvidenceSeedContext } from "./features/support-requests/domain/common";
 export { platformRemedyPolicy } from "./features/support-requests/domain/platform-remedy-policy";
+export { readPolicyConsoleWritePort } from "@chase-sets/platform-policy/runtime";
 export type {
   PolicyConsoleCrossContextPort,
   PolicyConsoleCrossContextSource,

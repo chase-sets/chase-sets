@@ -214,3 +214,4 @@ export {
   revocationActivationProofDigest,
   type RevocationActivationProof,
 } from "./features/agent-grants/api/revocation-floor";
+export { createIdentityPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

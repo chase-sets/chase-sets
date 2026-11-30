@@ -40,13 +40,6 @@ export { createSettlementPublicPolicySources } from "./support/runtime-support/p
 export { stagingProofCreditPolicy } from "./features/wallets/domain/staging-proof-credit";
 export { createStagingProofCreditRoutes } from "./features/wallets/api/staging-proof-credit-runtime";
 export type { StagingProofCreditServices } from "./features/wallets/api/staging-proof-credit-runtime";
-/**
- * Policy definitions for the platform policy console: Platform
- * Operations imports these (via `policyConsoleCrossContext`, assembled in
- * the `platform-api` composition root) to list, show history for, and
- * revise these policies through the shared machinery -- without ever
- * importing Settlement's domain code directly.
- */
 export { settlementClearancePolicy } from "./features/wallets/domain/clearance-policy";
 export type { SettlementClearancePolicyValue } from "./features/wallets/domain/clearance-policy";
 export { settlementPayoutBoundsPolicy, settlementPayoutFeePolicy } from "./features/payouts/domain/payout-policy";
@@ -89,3 +82,4 @@ export {
   createSettlementLiabilityReconciliationRunners,
   createSettlementJobRunners,
 } from "./support/runtime-support/worker-jobs";
+export { createSettlementPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

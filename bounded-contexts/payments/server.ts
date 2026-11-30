@@ -42,3 +42,4 @@ export {
 } from "./features/payments/api/request-client";
 export { createPaymentsWalletFundingReconciliationRunners } from "./support/runtime-support/worker-jobs";
 export { readGuestPaymentClaimability } from "./support/request-support/guest-payment-claimability";
+export { createPaymentsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

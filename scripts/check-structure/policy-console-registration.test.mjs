@@ -25,22 +25,48 @@ const registeredOwnSource = `
 export const registeredOwnPolicy = definePolicy({ policyKey: "platform-operations.registered-probe" });
 `;
 
-// A composition root and a Platform Operations service module shaped like the
-// real ones: one cross-context `definitions` array, one own list, and a public
-// policy source that mentions a policy without registering it.
+const settlementSourceFile = "bounded-contexts/settlement/support/runtime-support/policy-console-source.ts";
+const settlementCall =
+  "createSettlementPolicyConsoleSource(settlementPool, () => readPolicyConsoleWritePort(runtime?.services.settlement))";
+
 function consoleSources({ crossContext = ["registeredCrossContextPolicy"], own = ["registeredOwnPolicy"] } = {}) {
   return [
     {
       relativePath: policyConsoleCrossContextRegistrationFile,
       source: `
-        policyConsoleCrossContextSources.push({
-          contextName: "settlement",
-          db: settlementPool,
-          definitions: [
-            ${crossContext.join(",\n            ")},
-          ] as unknown as readonly PolicyDefinition<JsonValue>[],
-        });
-        publicPolicySources.push(createPublicPolicySource(settlementPool, mentionedOnlyPolicy));
+        import { createSettlementPolicyConsoleSource } from "@chase-sets/settlement/server";
+        export function createPlatformApiHost(options) {
+          const settlementPool = getPlatformApiPool(options.pools.settlement);
+          const policyConsoleCrossContextSources = [
+            ${settlementCall},
+          ].filter((source) => source !== undefined);
+          const policyConsoleCrossContext =
+            policyConsoleCrossContextSources.length > 0 ? { sources: policyConsoleCrossContextSources } : undefined;
+          runtime = createApiHost(apiContextRegistry, "platform-api", {
+            hostPorts: { ...(policyConsoleCrossContext ? { policyConsoleCrossContext } : {}) },
+          });
+        }
+      `,
+    },
+    {
+      relativePath: "bounded-contexts/settlement/server.ts",
+      source: 'export { createSettlementPolicyConsoleSource } from "./support/runtime-support/policy-console-source";',
+    },
+    {
+      relativePath: settlementSourceFile,
+      source: `
+        export function createSettlementPolicyConsoleSource(db, getPolicies) {
+          if (!db) return undefined;
+          return {
+            contextName: "settlement",
+            db,
+            definitions: [
+              ${crossContext.join(",\n              ")},
+            ],
+            write: lazyPolicyConsoleWritePort(getPolicies),
+          };
+        }
+        const publicPolicySource = { definitions: [mentionedOnlyPolicy] };
       `,
     },
     {
@@ -151,71 +177,16 @@ describe("policy console registration guard", () => {
       }
     });
 
-    it("registers the Card Authentication Policy in the Payments source, without excepting it", () => {
-      const symbol = "cardAuthenticationPolicy";
-      expect(result.registered.map((declaration) => declaration.symbol)).toContain(symbol);
-      expect(policyConsoleRegistrationExceptions.map((exception) => exception.symbol)).not.toContain(symbol);
-      const compositionRoot = readFileSync(path.join(repoRoot, policyConsoleCrossContextRegistrationFile), "utf8");
-      const paymentsSource = compositionRoot.slice(
-        compositionRoot.indexOf('contextName: "payments"'),
-        compositionRoot.indexOf('contextName: "identity"'),
-      );
-      expect(paymentsSource).toMatch(/definitions: \[[^\]]*\bcardAuthenticationPolicy\b[^\]]*\]/);
-    });
-
-    it("registers the Listing Report Auto-Unlist Policy in the Marketplace source, without excepting it", () => {
-      const symbol = "marketplaceListingReportAutoUnlistPolicy";
+    it.each([
+      ["cardAuthenticationPolicy", "payments"],
+      ["marketplaceListingReportAutoUnlistPolicy", "marketplace"],
+      ["queryVocabularyPolicy", "discovery"],
+      ["shippingRatesPolicy", "ordering"],
+    ])("registers %s from %s without excepting it", (symbol, owner) => {
       expect(result.registered).toContainEqual(
-        expect.objectContaining({
-          symbol,
-          file: "bounded-contexts/marketplace/features/reports/domain/listing-report-auto-unlist-policy.ts",
-        }),
+        expect.objectContaining({ symbol, file: expect.stringContaining(`bounded-contexts/${owner}/`) }),
       );
       expect(policyConsoleRegistrationExceptions.map((exception) => exception.symbol)).not.toContain(symbol);
-      const compositionRoot = readFileSync(path.join(repoRoot, policyConsoleCrossContextRegistrationFile), "utf8");
-      const marketplaceSource = compositionRoot.slice(
-        compositionRoot.indexOf('contextName: "marketplace"'),
-        compositionRoot.indexOf('contextName: "pricing"'),
-      );
-      expect(marketplaceSource).toMatch(/definitions: \[[^\]]*\bmarketplaceListingReportAutoUnlistPolicy\b[^\]]*\]/);
-    });
-
-    it("registers the Query Vocabulary policy in a Discovery source of its own, without excepting it", () => {
-      const symbol = "queryVocabularyPolicy";
-      expect(result.registered).toContainEqual(
-        expect.objectContaining({
-          symbol,
-          file: "bounded-contexts/discovery/features/search/domain/query-vocabulary-policy.ts",
-        }),
-      );
-      expect(policyConsoleRegistrationExceptions.map((exception) => exception.symbol)).not.toContain(symbol);
-      const compositionRoot = readFileSync(path.join(repoRoot, policyConsoleCrossContextRegistrationFile), "utf8");
-      const discoverySource = compositionRoot.slice(
-        compositionRoot.indexOf('contextName: "discovery"'),
-        compositionRoot.indexOf('contextName: "ordering"'),
-      );
-      expect(discoverySource).toMatch(/db: discoveryPool,/);
-      expect(discoverySource).toMatch(/definitions: \[[^\]]*\bqueryVocabularyPolicy\b[^\]]*\]/);
-      expect(discoverySource).toMatch(/runtime\?\.services\.discovery\b/);
-    });
-
-    it("registers the Shipping Rates Policy in an Ordering source of its own, without excepting it", () => {
-      const symbol = "shippingRatesPolicy";
-      expect(result.registered).toContainEqual(
-        expect.objectContaining({
-          symbol,
-          file: "bounded-contexts/ordering/features/orders/domain/shipping-rates.ts",
-        }),
-      );
-      expect(policyConsoleRegistrationExceptions.map((exception) => exception.symbol)).not.toContain(symbol);
-      const compositionRoot = readFileSync(path.join(repoRoot, policyConsoleCrossContextRegistrationFile), "utf8");
-      const orderingSource = compositionRoot.slice(
-        compositionRoot.indexOf('contextName: "ordering"'),
-        compositionRoot.indexOf("const policyConsoleCrossContext:"),
-      );
-      expect(orderingSource).toMatch(/db: orderingPool,/);
-      expect(orderingSource).toMatch(/definitions: \[[^\]]*\bshippingRatesPolicy\b[^\]]*\]/);
-      expect(orderingSource).toMatch(/runtime\?\.services\.ordering\b/);
     });
 
     // The inventory is the omission check: a declaration the scanner misses
@@ -279,14 +250,6 @@ describe("policy console registration guard", () => {
       expect(result.violations).toEqual([
         expect.stringContaining(`${probeFile}:4: policy declaration lateProbePolicy`),
       ]);
-    });
-
-    it("does not treat a mention outside the registration lists as registered", () => {
-      const result = check([
-        { relativePath: probeFile, source: "export const mentionedOnlyPolicy = definePolicy({});\n" },
-      ]);
-
-      expect(result.violations).toEqual([expect.stringContaining("policy declaration mentionedOnlyPolicy")]);
     });
 
     it("reads the own registration list as well as the cross-context arrays", () => {
@@ -480,7 +443,7 @@ export const secondProbePolicy: PolicyDefinition<ProbeValue> = definePolicy({ po
 
       expect(result.violations).toEqual([
         expect.stringContaining(
-          `${policyConsoleCrossContextRegistrationFile}: registered policy name aliasedProbePolicy matches no definePolicy declaration`,
+          `${settlementSourceFile}: registered policy name aliasedProbePolicy matches no definePolicy declaration`,
         ),
       ]);
     });
@@ -498,7 +461,9 @@ export const secondProbePolicy: PolicyDefinition<ProbeValue> = definePolicy({ po
         expect.stringContaining(
           `${policyConsoleOwnRegistrationFile}: expected exactly one \`ownPolicyDefinitions = [...]\``,
         ),
-        expect.stringContaining(`${policyConsoleCrossContextRegistrationFile}: no \`definitions: [...]\` array found`),
+        expect.stringContaining(
+          `${policyConsoleCrossContextRegistrationFile}: no composed owner policy console sources found`,
+        ),
       ]);
     });
 
@@ -510,47 +475,54 @@ export const secondProbePolicy: PolicyDefinition<ProbeValue> = definePolicy({ po
       ]);
     });
 
-    it("reads registered names past comments and ignores other arrays", () => {
-      const registration = findRegisteredPolicyNames({
-        crossContextSource: `
-          sources.push({ definitions: [walletFundingLimitsPolicy] });
-          sources.push({
-            definitions: [
-              settlementClearancePolicy, // public
-              /* kill switch */ walletAdjustmentLimitsPolicy,
-            ] as unknown as readonly PolicyDefinition<JsonValue>[],
-          });
-          const unrelated = [notAPolicy];
-        `,
-        ownSource: "const ownPolicyDefinitions = [rateLimitPolicy];",
+    it("reads registered names across comments, not names mentioned inside them", () => {
+      const sources = consoleSources({
+        crossContext: ["registeredCrossContextPolicy /* omittedPolicy */ // anotherOmittedPolicy\n"],
       });
+      const registration = findRegisteredPolicyNames(
+        new Map(sources.map(({ relativePath, source }) => [relativePath, source])),
+      );
 
-      expect([...registration.fileByName.keys()]).toEqual([
-        "walletFundingLimitsPolicy",
-        "settlementClearancePolicy",
-        "walletAdjustmentLimitsPolicy",
-        "rateLimitPolicy",
+      expect([...registration.fileByName]).toEqual([
+        ["registeredCrossContextPolicy", settlementSourceFile],
+        ["registeredOwnPolicy", policyConsoleOwnRegistrationFile],
       ]);
-      expect(registration.crossContextArrayCount).toBe(2);
+      expect(registration.crossContextArrayCount).toBe(1);
       expect(registration.ownArrayCount).toBe(1);
     });
 
-    it("does not count a commented-out registration list", () => {
-      const registration = findRegisteredPolicyNames({
-        crossContextSource: `
-          sources.push({ definitions: [walletFundingLimitsPolicy] });
-          // sources.push({ definitions: [lineCommentedPolicy] });
-          /* sources.push({ definitions: [blockCommentedPolicy] }); */
-          /**
-           * sources.push({ definitions: [docCommentedPolicy] });
-           */
-        `,
-        ownSource: "// const ownPolicyDefinitions = [retiredPolicy];\nconst ownPolicyDefinitions = [rateLimitPolicy];",
-      });
+    it.each([
+      ["factory call removed", settlementCall + ",", ""],
+      ["factory call commented out", settlementCall + ",", "// " + settlementCall + ","],
+      ["port not passed to the API", "...(policyConsoleCrossContext ? { policyConsoleCrossContext } : {})", ""],
+      ["wrong pool", "options.pools.settlement", "options.pools.payments"],
+      ["wrong late service", "runtime?.services.settlement", "runtime?.services.payments"],
+    ])("does not register an owner export with %s", (_shape, original, modified) => {
+      const sources = consoleSources().map((record) =>
+        record.relativePath === policyConsoleCrossContextRegistrationFile
+          ? { ...record, source: record.source.replace(original, modified) }
+          : record,
+      );
+      const result = findPolicyConsoleRegistrationViolations(sources, { exceptions: [] });
 
-      expect([...registration.fileByName.keys()]).toEqual(["walletFundingLimitsPolicy", "rateLimitPolicy"]);
-      expect(registration.crossContextArrayCount).toBe(1);
-      expect(registration.ownArrayCount).toBe(1);
+      expect(result.registered.map(({ symbol }) => symbol)).toEqual(["registeredOwnPolicy"]);
+      expect(result.violations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("policy declaration registeredCrossContextPolicy is neither registered"),
+          expect.stringContaining("no composed owner policy console sources found"),
+        ]),
+      );
+    });
+
+    it("fails for a declared policy omitted from a wired owner's definitions, even if mentioned in another array", () => {
+      const result = check([
+        { relativePath: probeFile, source: "export const mentionedOnlyPolicy = definePolicy({});" },
+      ]);
+
+      expect(result.registered.map(({ symbol }) => symbol)).toContain("registeredCrossContextPolicy");
+      expect(result.violations).toEqual([
+        expect.stringContaining("policy declaration mentionedOnlyPolicy is neither registered"),
+      ]);
     });
 
     it("scans production TypeScript only", () => {

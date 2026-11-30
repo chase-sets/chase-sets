@@ -88,14 +88,6 @@ export type {
   EconomicsResolver,
   UnavailableEconomics,
 } from "./features/economics/domain/resolution";
-/**
- * The m110 platform-policy declarations for pricing's market-analytics
- * dials: assembled once, cross-context, by the `platform-api` composition
- * root's policy console registry (`deployables/platform-api/src/app.ts`) so
- * an admin can see and revise them without pricing exposing a dedicated
- * console route of its own -- the same pattern settlement, commercial-terms,
- * and marketplace already use.
- */
 export {
   marketStatHygienePolicy,
   type MarketStatHygienePolicyValue,
@@ -150,3 +142,4 @@ export {
   createBulkRepriceIngestionJobRunners,
   processRepricingEvaluationJob,
 } from "./support/runtime-support/worker-jobs";
+export { createPricingPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

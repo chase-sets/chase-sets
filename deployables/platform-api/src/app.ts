@@ -28,9 +28,7 @@ import {
 } from "@chase-sets/collections/server";
 import type { TcgplayerMarketObservationRequestSource } from "@chase-sets/tcgplayer-market-observations";
 import {
-  authenticityFeePolicy,
-  checkoutProcessingFeePolicy,
-  marketplaceSalesFeeSchedulePolicy,
+  createCommercialTermsPolicyConsoleSource,
   createAuthenticityFeePolicyResolver,
   createCheckoutProcessingFeePolicyResolver,
   createCommercialTermsPublicPolicySources,
@@ -42,7 +40,7 @@ import {
   createDiscoveryUcpHandlers,
   discoveryRealtimeManifest,
   discoveryRealtimeTopicPolicyManifest,
-  queryVocabularyPolicy,
+  createDiscoveryPolicyConsoleSource,
 } from "@chase-sets/discovery/server";
 import {
   catalogApiPermissionMiddleware,
@@ -61,11 +59,9 @@ import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
-  identityTermsOfServicePolicy,
+  createIdentityPolicyConsoleSource,
   type IdentityServices,
 } from "@chase-sets/identity/server";
-import type { WalletFundingEligibilityResolver } from "@chase-sets/payments/server";
-import { cardAuthenticationPolicy, walletFundingLimitsPolicy } from "@chase-sets/payments/server";
 import {
   createInventoryExternalChannelSaleRecorderForPool,
   createInventorySavedListImportBatchCreator,
@@ -80,7 +76,7 @@ import {
   createOrderingUcpHandlers,
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
-  shippingRatesPolicy,
+  createOrderingPolicyConsoleSource,
   type OrderingInventoryCleanupAuthorityCapability,
 } from "@chase-sets/ordering/server";
 import {
@@ -90,16 +86,17 @@ import {
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
 } from "@chase-sets/fulfillment/server";
-import { createPaymentsUcpHandoff, type PaymentsServices } from "@chase-sets/payments/server";
+import {
+  createPaymentsPolicyConsoleSource,
+  createPaymentsUcpHandoff,
+  type PaymentsServices,
+  type WalletFundingEligibilityResolver,
+} from "@chase-sets/payments/server";
 import {
   getLockedFeeListingCohortSummary,
-  marketplaceListingBulkPriceUpdatePolicy,
-  marketplaceListingGatePolicy,
-  marketplaceListingReportAutoUnlistPolicy,
-  marketplaceOfferPaymentConsentPolicy,
+  createMarketplacePolicyConsoleSource,
   marketplaceRealtimeManifest,
   marketplaceRealtimeTopicPolicyManifest,
-  marketplaceSellerBehavioralMetricsPolicy,
 } from "@chase-sets/marketplace/server";
 import {
   createOfferEconomicsCrossContext,
@@ -114,11 +111,10 @@ import {
   platformOperationsRealtimeTopicPolicyManifest,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
-  type PolicyConsoleCrossContextSource,
-  type PolicyConsoleWritePort,
+  readPolicyConsoleWritePort,
 } from "@chase-sets/platform-operations/server";
 import {
-  betaWavePolicy,
+  createPublicPresencePolicyConsoleSource,
   createAdmittedWaitlistSignupLookup,
   type PublicPolicySource,
 } from "@chase-sets/public-presence/server";
@@ -127,22 +123,12 @@ import {
   getPlatformKpiSummary,
   getSellerCohortGmvSummary,
   getSellerCohortWeeklyGmv,
-  bulkRepriceIngestionPolicy,
-  marketAnalyticsDisplayPolicy,
-  marketEstimatePolicy,
-  demandCurvePolicy,
-  forecastLedgerPolicy,
-  marketStatHygienePolicy,
-  economicsPolicy,
-  priceSignalPolicy,
-  providerObservationPolicy,
-  repricingEnginePolicy,
-  repricingManagementPolicy,
+  createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
   type PricingServices,
 } from "@chase-sets/pricing/server";
 import {
-  accountLinkageFlagPolicy,
+  createSettlementPolicyConsoleSource,
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
   createSettlementBalanceCreditResolver,
@@ -154,13 +140,7 @@ import {
   lookupPayoutBySupportReference,
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
-  settlementClearancePolicy,
-  stagingProofCreditPolicy,
   type SettlementServices,
-  settlementPayoutBoundsPolicy,
-  settlementPayoutFeePolicy,
-  walletAdjustmentControlsPolicy,
-  walletAdjustmentLimitsPolicy,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -443,126 +423,23 @@ export function createPlatformApiHost(
     ...(configuredRegistrationAdmission ?? {}),
     ...(publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : {}),
   };
-  const policyConsoleCrossContextSources: PolicyConsoleCrossContextSource[] = [];
-  if (paymentsPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "payments",
-      db: paymentsPool,
-      definitions: [
-        walletFundingLimitsPolicy,
-        cardAuthenticationPolicy,
-      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(() => runtime?.services.payments as PaymentsServices | undefined),
-    });
-  }
-  if (identityPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "identity",
-      db: identityPool,
-      definitions: [identityTermsOfServicePolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.identity as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (settlementPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "settlement",
-      db: settlementPool,
-      definitions: [
-        settlementClearancePolicy,
-        stagingProofCreditPolicy,
-        settlementPayoutBoundsPolicy,
-        settlementPayoutFeePolicy,
-        walletAdjustmentLimitsPolicy,
-        walletAdjustmentControlsPolicy,
-        accountLinkageFlagPolicy,
-      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(() => runtime?.services.settlement as SettlementServices | undefined),
-    });
-  }
-  if (commercialTermsPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "commercial-terms",
-      db: commercialTermsPool,
-      definitions: [
-        marketplaceSalesFeeSchedulePolicy,
-        checkoutProcessingFeePolicy,
-        authenticityFeePolicy,
-      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services["commercial-terms"] as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (marketplacePool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "marketplace",
-      db: marketplacePool,
-      definitions: [
-        marketplaceListingGatePolicy,
-        marketplaceOfferPaymentConsentPolicy,
-        marketplaceSellerBehavioralMetricsPolicy,
-        marketplaceListingBulkPriceUpdatePolicy,
-        marketplaceListingReportAutoUnlistPolicy,
-      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.marketplace as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (pricingPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "pricing",
-      db: pricingPool,
-      definitions: [
-        marketStatHygienePolicy,
-        marketAnalyticsDisplayPolicy,
-        marketEstimatePolicy,
-        demandCurvePolicy,
-        economicsPolicy,
-        priceSignalPolicy,
-        providerObservationPolicy,
-        repricingEnginePolicy,
-        repricingManagementPolicy,
-        forecastLedgerPolicy,
-        bulkRepriceIngestionPolicy,
-      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.pricing as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (publicPresencePool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "public-presence",
-      db: publicPresencePool,
-      definitions: [betaWavePolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services["public-presence"] as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (discoveryPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "discovery",
-      db: discoveryPool,
-      definitions: [queryVocabularyPolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.discovery as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (orderingPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "ordering",
-      db: orderingPool,
-      definitions: [shippingRatesPolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.ordering as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
+  const policyConsoleCrossContextSources = [
+    createPaymentsPolicyConsoleSource(paymentsPool, () => readPolicyConsoleWritePort(runtime?.services.payments)),
+    createIdentityPolicyConsoleSource(identityPool, () => readPolicyConsoleWritePort(runtime?.services.identity)),
+    createSettlementPolicyConsoleSource(settlementPool, () => readPolicyConsoleWritePort(runtime?.services.settlement)),
+    createCommercialTermsPolicyConsoleSource(commercialTermsPool, () =>
+      readPolicyConsoleWritePort(runtime?.services["commercial-terms"]),
+    ),
+    createMarketplacePolicyConsoleSource(marketplacePool, () =>
+      readPolicyConsoleWritePort(runtime?.services.marketplace),
+    ),
+    createPricingPolicyConsoleSource(pricingPool, () => readPolicyConsoleWritePort(runtime?.services.pricing)),
+    createPublicPresencePolicyConsoleSource(publicPresencePool, () =>
+      readPolicyConsoleWritePort(runtime?.services["public-presence"]),
+    ),
+    createDiscoveryPolicyConsoleSource(discoveryPool, () => readPolicyConsoleWritePort(runtime?.services.discovery)),
+    createOrderingPolicyConsoleSource(orderingPool, () => readPolicyConsoleWritePort(runtime?.services.ordering)),
+  ].filter((source) => source !== undefined);
   const policyConsoleCrossContext: PolicyConsoleCrossContextPort | undefined =
     policyConsoleCrossContextSources.length > 0 ? { sources: policyConsoleCrossContextSources } : undefined;
   const publicPolicySources: readonly PublicPolicySource[] = [
@@ -765,36 +642,6 @@ export function createPlatformApiHost(
 
 function getPlatformApiPool(value: unknown): PgTransactionalPool | undefined {
   return value && typeof value === "object" && "query" in value ? (value as PgTransactionalPool) : undefined;
-}
-
-/**
- * Lazily proxies to a cross-context policy console write port that only
- * exists once `createApiHost` has returned and `runtime.services` is
- * populated (host ports are needed before that point). Reusing the owning
- * context's own already-running `PolicyRuntime` -- rather than building a
- * second one bound to the same pool -- keeps the console's writes and that
- * context's own resolvers on one cache. This process does not apply the
- * policy projection, so that cache follows a revision within its one-second
- * age bound and keeps serving the set it last loaded while a refresh fails.
- */
-function lazyPolicyConsoleWritePort(
-  getServices: () => { policies?: PolicyConsoleWritePort } | undefined,
-): PolicyConsoleWritePort {
-  function requirePolicies(): PolicyConsoleWritePort {
-    const policies = getServices()?.policies;
-    if (!policies) {
-      throw new Error("Cross-context policy runtime is unavailable.");
-    }
-    return policies;
-  }
-
-  return {
-    createPolicyDocument: (definition, params, context) =>
-      requirePolicies().createPolicyDocument(definition, params, context),
-    revisePolicyDocument: (definition, documentId, params, context) =>
-      requirePolicies().revisePolicyDocument(definition, documentId, params, context),
-    resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
-  };
 }
 
 export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatformApiOptions = {}) {

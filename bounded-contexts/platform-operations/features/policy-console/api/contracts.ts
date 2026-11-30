@@ -1,9 +1,9 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { CreatePolicyDocumentParams, RevisePolicyDocumentParams } from "@chase-sets/platform-policy/commands";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
-import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
+import type { PolicyConsoleCrossContextSource, PolicyConsoleWritePort } from "@chase-sets/platform-policy/runtime";
 import type { JsonValue } from "@chase-sets/primitives/json";
+
+export type { PolicyConsoleCrossContextSource, PolicyConsoleWritePort } from "@chase-sets/platform-policy/runtime";
 
 /**
  * The platform policy console is registry-driven: it lists
@@ -25,13 +25,10 @@ import type { JsonValue } from "@chase-sets/primitives/json";
  * and otherwise within the cache's one-second age bound; while a refresh
  * fails, a process keeps serving the set it last loaded.
  *
- * Settlement's and Commercial Terms' policies are cross-context sources,
- * injected as an opaque host port (`policyConsoleCrossContext`; see
- * `../../../support/runtime-support/services.ts`) assembled once in the
- * `platform-api` composition root. Platform Operations never imports those
- * contexts' domain code directly -- this keeps `allowedContextDependencies`
- * empty for this context while still letting the console aggregate across
- * contexts.
+ * Each owning context constructs its source. The `platform-api` composition
+ * root supplies the pools and late service access and injects the sources via
+ * the `policyConsoleCrossContext` host port. Platform Operations never
+ * imports other contexts' domain code directly.
  *
  * Commercial Terms' schedules and agreements (per-account-type /
  * per-account policy keys) deliberately do NOT appear here -- they keep
@@ -39,32 +36,6 @@ import type { JsonValue } from "@chase-sets/primitives/json";
  * semantics. The console links out to that
  * surface instead of listing every schedule/agreement policy key.
  */
-
-export type PolicyConsoleWritePort = Readonly<{
-  createPolicyDocument: <Value>(
-    definition: PolicyDefinition<Value>,
-    params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
-    context: EventStoreContext,
-  ) => Promise<{ documentId: string; version: number }>;
-  revisePolicyDocument: <Value>(
-    definition: PolicyDefinition<Value>,
-    documentId: string,
-    params: RevisePolicyDocumentParams<Value>,
-    context: EventStoreContext,
-  ) => Promise<{ documentId: string; version: number }>;
-  resolvePolicy: <Value>(
-    definition: PolicyDefinition<Value>,
-    params?: Readonly<{ at?: string }>,
-  ) => Promise<ResolvedPolicy<Value>>;
-}>;
-
-/** One cross-context source: a context's own read pool, its declared policy definitions, and its write port. */
-export type PolicyConsoleCrossContextSource = Readonly<{
-  contextName: string;
-  db: PgQueryable;
-  definitions: readonly PolicyDefinition<JsonValue>[];
-  write: PolicyConsoleWritePort;
-}>;
 
 /** The host port Platform Operations declares and `platform-api` fulfills at composition time. */
 export type PolicyConsoleCrossContextPort = Readonly<{
