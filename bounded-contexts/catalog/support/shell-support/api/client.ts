@@ -2,6 +2,7 @@ import { hc } from "hono/client";
 import { honoClientResource } from "@chase-sets/http/hono-client";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import type { buildCatalogAuthoringApi } from "../../authoring-support/api";
+import { createDimensionsClient } from "../../../features/dimensions/ui/client";
 import type { CountCaptureLifecycle } from "../../../features/scope-sync-batches/api/count-capture-lifecycle";
 
 type CatalogAuthoringApiApp = ReturnType<typeof buildCatalogAuthoringApi>;
@@ -273,119 +274,21 @@ export function createCatalogApiClient({
   const headers = resolveHeaders(initialHeaders);
 
   return {
-    async listDimensions<T>(query: string): Promise<T> {
-      const response = await client.dimensions.$get({
-        query: queryFromString(query),
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async getDimension<T>(id: string): Promise<T> {
-      const response = await client.dimensions[":id"].$get({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async createDimension<T>(body: unknown): Promise<T> {
-      const response = await client.dimensions.$post({
-        json: body,
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async reviseDimension<T>(id: string, body: unknown): Promise<T> {
-      const response = await client.dimensions[":id"].$put({
-        param: { id },
-        json: body,
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async activateDimension<T>(id: string): Promise<T> {
-      const response = await client.dimensions[":id"].activate.$post({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async deprecateDimension<T>(id: string): Promise<T> {
-      const response = await client.dimensions[":id"].deprecate.$post({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async archiveDimension<T>(id: string): Promise<T> {
-      const response = await client.dimensions[":id"].archive.$post({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async previewBulkDimensionLifecycle<T>(action: string, selection: unknown): Promise<T> {
-      const response = await client.dimensions["bulk-lifecycle"].preview.$post({
-        json: { action, selection },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async confirmBulkDimensionLifecycle<T>(
-      action: string,
-      selection: unknown,
-      options: CatalogBulkActionProgressOptions = {},
-    ): Promise<T> {
-      const response = await client.dimensions["bulk-lifecycle"].confirm.$post({
-        json: { action, selection },
-        header: headers,
-      });
-      return waitForAuthoringBulkJobResult<T>({
-        baseUrl,
-        fetch: configuredFetch,
-        headers,
-        onProgress: options.onProgress,
-        signal: options.signal,
-        job: await parseJsonResponse<CatalogAuthoringBulkJob<T>>(response),
-      });
-    },
-    async addOption<T>(dimensionId: string, body: unknown): Promise<T> {
-      const response = await client.dimensions[":id"].options.$post({
-        param: { id: dimensionId },
-        json: body,
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async reviseOption<T>(dimensionId: string, optionId: string, body: unknown): Promise<T> {
-      const response = await client.dimensions[":id"].options[":optionId"].$put({
-        param: { id: dimensionId, optionId },
-        json: body,
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async deprecateOption<T>(dimensionId: string, optionId: string): Promise<T> {
-      const response = await client.dimensions[":id"].options[":optionId"].deprecate.$post({
-        param: { id: dimensionId, optionId },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async reactivateOption<T>(dimensionId: string, optionId: string): Promise<T> {
-      const response = await client.dimensions[":id"].options[":optionId"].reactivate.$post({
-        param: { id: dimensionId, optionId },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async reorderOptions<T>(dimensionId: string, optionIds: string[]): Promise<T> {
-      const response = await client.dimensions[":id"].options.order.$put({
-        param: { id: dimensionId },
-        json: { optionIds },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
+    ...createDimensionsClient({
+      dimensions: client.dimensions,
+      headers,
+      queryFromString,
+      parseJsonResponse,
+      waitForBulkJobResult: async <T,>(response: Response, options: CatalogBulkActionProgressOptions) =>
+        waitForAuthoringBulkJobResult<T>({
+          baseUrl,
+          fetch: configuredFetch,
+          headers,
+          onProgress: options.onProgress,
+          signal: options.signal,
+          job: await parseJsonResponse<CatalogAuthoringBulkJob<T>>(response),
+        }),
+    }),
 
     async listFields<T>(query: string): Promise<T> {
       const response = await client.fields.$get({
