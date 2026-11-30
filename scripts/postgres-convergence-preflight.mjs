@@ -11,18 +11,49 @@ const CLUSTER_NAMES = new Map([
 const MAJOR = /^[1-9]\d{0,2}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const IDENTIFIER = String.raw`[\p{ID_Start}_][\p{ID_Continue}_-]*`;
-const INDEX = String.raw`(?:\[(?:0|[1-9]\d*|"(?:[^"\\\x00-\x1f]|\\(?:["\\bfnrt]|u[0-9a-fA-F]{4}))*")\])?`;
-const RESOURCE_ADDRESS = new RegExp(
-  String.raw`^(?:module\.${IDENTIFIER}${INDEX}\.)*(data\.)?${IDENTIFIER}\.${IDENTIFIER}${INDEX}$`,
-  "u",
-);
+const HEX = "[0-9a-fA-F]";
+const BMP_SCALAR = String.raw`(?![dD][89a-fA-F])${HEX}{4}`;
+const UNICODE_SCALAR = String.raw`(?:0000${BMP_SCALAR}|000[1-9a-fA-F]${HEX}{4}|0010${HEX}{4})`;
+const QUOTED_KEY = String.raw`"(?:[^"\\$%\p{Cc}\p{Cs}]|[$%](?!\{)|\$\$\{|%%\{|\\(?:["\\nrt]|u${BMP_SCALAR}|U${UNICODE_SCALAR}))*"`;
+const INDEX = String.raw`(?:\[(?:0|[1-9]\d*|${QUOTED_KEY})\])?`;
+const MODULE_PREFIX = new RegExp(String.raw`^module\.${IDENTIFIER}${INDEX}\.`, "u");
+const RESOURCE_IDENTITY = new RegExp(String.raw`^(${IDENTIFIER})\.(${IDENTIFIER})${INDEX}$`, "u");
+const RESERVED_MANAGED_ROOTS = new Set([
+  "arg",
+  "count",
+  "data",
+  "each",
+  "ephemeral",
+  "lazy",
+  "list",
+  "local",
+  "module",
+  "path",
+  "resource",
+  "self",
+  "template",
+  "terraform",
+  "var",
+]);
 
-function isResourceAddress({ address, mode } = {}) {
+function isResourceAddress({ address, mode, type, name } = {}) {
   if ((mode !== "managed" && mode !== "data") || typeof address !== "string") {
     return false;
   }
-  const match = RESOURCE_ADDRESS.exec(address);
-  return match !== null && match[0] === address && Boolean(match[1]) === (mode === "data");
+  // A module-only target cannot backtrack into a managed resource identity.
+  while (address.startsWith("module.")) {
+    const prefix = MODULE_PREFIX.exec(address);
+    if (!prefix) return false;
+    address = address.slice(prefix[0].length);
+  }
+  if (mode === "data") {
+    if (!address.startsWith("data.")) return false;
+    address = address.slice("data.".length);
+  } else if (RESERVED_MANAGED_ROOTS.has(type)) {
+    return false;
+  }
+  const match = RESOURCE_IDENTITY.exec(address);
+  return match !== null && match[0] === address && match[1] === type && match[2] === name;
 }
 
 function absentOrEmptyArray(value) {

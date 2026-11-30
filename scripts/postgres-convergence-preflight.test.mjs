@@ -48,6 +48,17 @@ function runChecker(input) {
   });
 }
 
+function noOpRow(address, overrides = {}) {
+  return {
+    address,
+    mode: "managed",
+    type: "synthetic",
+    name: "resource",
+    change: { actions: ["no-op"] },
+    ...overrides,
+  };
+}
+
 describe("PostgreSQL convergence preflight", () => {
   it("emits only the allowlisted same-major no-op receipt", () => {
     const plan = planFor();
@@ -87,8 +98,7 @@ describe("PostgreSQL convergence preflight", () => {
       "another resource write",
       (plan) =>
         plan.resource_changes.push({
-          address: "terraform_data.fixture",
-          mode: "managed",
+          ...noOpRow("synthetic.resource"),
           change: { actions: ["update"] },
         }),
     ],
@@ -106,9 +116,31 @@ describe("PostgreSQL convergence preflight", () => {
     ["module.fixture", "data"],
     ["data.synthetic.resource", "managed"],
     ["synthetic.resource\n", "managed"],
+    [String.raw`synthetic.resource["\b"]`, "managed"],
+    [String.raw`synthetic.resource["\uD800"]`, "managed"],
+    [String.raw`synthetic.resource["\U00110000"]`, "managed"],
+    ['synthetic.resource["${expression}"]', "managed"],
   ])("rejects a no-op row with address %j and mode %j", (address, mode) => {
     const plan = planFor();
-    plan.resource_changes.push({ address, mode, change: { actions: ["no-op"] } });
+    plan.resource_changes.push(noOpRow(address, { mode }));
+    expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow("invalid address or mode");
+  });
+
+  it.each(["module.synthetic", "module.outer.module.synthetic", "var.synthetic", "resource.synthetic"])(
+    "refuses a reserved managed address %s at the actual CLI",
+    (address) => {
+      const plan = planFor();
+      plan.resource_changes.push(noOpRow(address, { type: address.split(".").at(-2), name: "synthetic" }));
+      const result = runChecker(JSON.stringify(plan));
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toBe("The targeted plan contains a resource with an invalid address or mode.\n");
+    },
+  );
+
+  it("requires the resource metadata to match the parsed address", () => {
+    const plan = planFor();
+    plan.resource_changes.push(noOpRow("synthetic.resource", { name: "different" }));
     expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow("invalid address or mode");
   });
 
@@ -117,12 +149,11 @@ describe("PostgreSQL convergence preflight", () => {
     plan.deferred_changes = [];
     plan.deferred_action_invocations = [];
     plan.resource_changes.push(
-      {
-        address: 'module.example["scope.one"].terraform_data.fixture[0]',
-        mode: "managed",
-        change: { actions: ["no-op"] },
-      },
-      { address: "module.example[0].data.synthetic.fixture", mode: "data", change: { actions: ["read"] } },
+      noOpRow(String.raw`module.example["scope.one"].module.inner[0].synthetic.resource["\U000e0001\u0008\t\n\r\"\\"]`),
+      noOpRow('module.example[0].module.inner["%%{key}"].data.synthetic.resource["$${key}"]', {
+        mode: "data",
+        change: { actions: ["read"] },
+      }),
     );
     expect(postgresConvergenceReceipt(plan, inputs)).toContain("Expected primary: matched");
   });
