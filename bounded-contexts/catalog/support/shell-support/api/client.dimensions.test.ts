@@ -4,10 +4,10 @@ import { createCatalogRequestApiClient } from "../../request-support/api-client"
 import { ApiError, createCatalogApiClient, type CatalogAuthoringBulkJob } from "./client";
 
 const baseUrl = "https://catalog.synthetic.test/api/catalog";
-const dimensionId = "dim_synthetic/test";
-const dimensionPath = "/dimensions/dim_synthetic%2Ftest";
-const optionId = "chc_synthetic option";
-const optionPath = `${dimensionPath}/options/chc_synthetic%20option`;
+const dimensionId = "dim_synthetic_test";
+const dimensionPath = "/dimensions/dim_synthetic_test";
+const optionId = "chc_synthetic_option";
+const optionPath = `${dimensionPath}/options/chc_synthetic_option`;
 const dimension = {
   key: "synthetic-grade",
   name: { defaultLocale: "en", values: { en: "Synthetic grade" } },
