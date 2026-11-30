@@ -84,6 +84,31 @@ describe("composed Catalog modeling clients", () => {
     expect(fetch).toHaveBeenCalledTimes(cases.length);
   });
 
+  it("preserves detail requests and raw identifiers across all seven roots", async () => {
+    const id = "synthetic%2Fpart:detail";
+    const data = { id, status: "draft" };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(data));
+    const client = createCatalogApiClient({ fetch });
+    const cases: ReadonlyArray<readonly [(id: string) => Promise<unknown>, string]> = [
+      [client.getField, "fields"],
+      [client.getDisplayTemplate, "display-templates"],
+      [client.getComponent, "components"],
+      [client.getBlueprint, "blueprints"],
+      [client.getCategory, "categories"],
+      [client.getReferenceType, "reference-types"],
+      [client.getReferenceRecord, "reference-records"],
+    ];
+
+    for (const [get, root] of cases) {
+      await expect(get(id)).resolves.toEqual(data);
+      const [url, init] = fetch.mock.lastCall!;
+      expect(url).toBe(`/api/catalog/${root}/synthetic%2Fpart:detail`);
+      expect(init).toMatchObject({ method: "GET", credentials: "include" });
+      expect(init?.body).toBeUndefined();
+    }
+    expect(fetch).toHaveBeenCalledTimes(cases.length);
+  });
+
   it("preserves write bodies, raw path parameters, configured credentials, and command receipt metadata", async () => {
     const data = { id: "synthetic-command", version: 2, status: "draft" };
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
@@ -98,9 +123,17 @@ describe("composed Catalog modeling clients", () => {
     const client = createCatalogApiClient({ baseUrl: `${baseUrl}/`, fetch, headers, credentials: "same-origin" });
     const createField = { ...field, fieldId: "fld_synthetic" };
     const createTemplate = { ...template, displayTemplateId: "dtp_synthetic" };
+    const category = { ...body, displayOrder: 2, parentCategoryId: null };
+    const component = { ...body, description: "Synthetic component" };
+    const blueprint = { ...body, description: "Synthetic blueprint" };
     const type = { ...body, attributeKeys: ["color"] };
+    const createCategory = { ...category, categoryId: "ctg_synthetic" };
+    const createComponent = { ...component, componentId: "cmp_synthetic" };
+    const createBlueprint = { ...blueprint, blueprintId: "bpr_synthetic" };
+    const createType = { ...type, referenceTypeId: "rft_synthetic" };
     const cases = [
       [() => client.createField(createField), "POST", "/fields", createField],
+      [() => client.reviseField("fld_synthetic", field), "PUT", "/fields/fld_synthetic", field],
       [() => client.createDisplayTemplate(createTemplate), "POST", "/display-templates", createTemplate],
       [
         () => client.reviseDisplayTemplate("dtp_synthetic", template),
@@ -108,12 +141,10 @@ describe("composed Catalog modeling clients", () => {
         "/display-templates/dtp_synthetic",
         template,
       ],
-      [
-        () => client.reviseCategory("ctg_synthetic", { ...body, parentCategoryId: null }),
-        "PUT",
-        "/categories/ctg_synthetic",
-        { ...body, parentCategoryId: null },
-      ],
+      [() => client.createCategory(createCategory), "POST", "/categories", createCategory],
+      [() => client.reviseCategory("ctg_synthetic", category), "PUT", "/categories/ctg_synthetic", category],
+      [() => client.createComponent(createComponent), "POST", "/components", createComponent],
+      [() => client.reviseComponent("cmp_synthetic", component), "PUT", "/components/cmp_synthetic", component],
       [
         () => client.addFieldRule("cmp_synthetic", fieldRules[0]!),
         "POST",
@@ -133,9 +164,23 @@ describe("composed Catalog modeling clients", () => {
         dimensionRules[0],
       ],
       [
+        () => client.removeDimensionRule("cmp_synthetic%2Fpart", "dim_synthetic:part"),
+        "DELETE",
+        "/components/cmp_synthetic%2Fpart/dimension-rules/dim_synthetic:part",
+        undefined,
+      ],
+      [() => client.createBlueprint(createBlueprint), "POST", "/blueprints", createBlueprint],
+      [() => client.reviseBlueprint("bpr_synthetic", blueprint), "PUT", "/blueprints/bpr_synthetic", blueprint],
+      [
         () => client.attachComponent("bpr_synthetic", "cmp_synthetic"),
         "POST",
         "/blueprints/bpr_synthetic/components/cmp_synthetic",
+        undefined,
+      ],
+      [
+        () => client.detachComponent("bpr_synthetic%2Fpart", "cmp_synthetic:part"),
+        "DELETE",
+        "/blueprints/bpr_synthetic%2Fpart/components/cmp_synthetic:part",
         undefined,
       ],
       [
@@ -156,6 +201,7 @@ describe("composed Catalog modeling clients", () => {
         "/blueprints/bpr_synthetic/product-resolution-rules",
         { canonicalDimensionOrder: ["dim_synthetic"] },
       ],
+      [() => client.createReferenceType(createType), "POST", "/reference-types", createType],
       [() => client.reviseReferenceType("rft_synthetic", type), "PUT", "/reference-types/rft_synthetic", type],
       [() => client.reviseReferenceRecord("ref_synthetic", record), "PUT", "/reference-records/ref_synthetic", record],
     ] as const;
@@ -173,6 +219,45 @@ describe("composed Catalog modeling clients", () => {
       expect(sentHeaders.get("content-type")).toBe(requestBody === undefined ? null : "application/json");
     }
     expect(headers).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(cases.length);
+  });
+
+  it("sends each lifecycle command to its own endpoint without a body", async () => {
+    const id = "synthetic%2Fpart:command";
+    const data = { id, version: 7, status: "command-result" };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(data));
+    const client = createCatalogApiClient({ baseUrl, fetch });
+    const cases: ReadonlyArray<readonly [string, string, (id: string) => Promise<unknown>]> = [
+      ["fields", "activate", client.activateField],
+      ["fields", "deprecate", client.deprecateField],
+      ["fields", "archive", client.archiveField],
+      ["display-templates", "publish", client.publishDisplayTemplate],
+      ["display-templates", "deprecate", client.deprecateDisplayTemplate],
+      ["display-templates", "archive", client.archiveDisplayTemplate],
+      ["components", "activate", client.activateComponent],
+      ["components", "deprecate", client.deprecateComponent],
+      ["components", "archive", client.archiveComponent],
+      ["blueprints", "publish", client.publishBlueprint],
+      ["blueprints", "deprecate", client.deprecateBlueprint],
+      ["blueprints", "archive", client.archiveBlueprint],
+      ["categories", "publish", client.publishCategory],
+      ["categories", "deprecate", client.deprecateCategory],
+      ["categories", "archive", client.archiveCategory],
+      ["reference-types", "publish", client.publishReferenceType],
+      ["reference-types", "deprecate", client.deprecateReferenceType],
+      ["reference-types", "archive", client.archiveReferenceType],
+      ["reference-records", "publish", client.publishReferenceRecord],
+      ["reference-records", "deprecate", client.deprecateReferenceRecord],
+      ["reference-records", "archive", client.archiveReferenceRecord],
+    ];
+
+    for (const [root, action, invoke] of cases) {
+      await expect(invoke(id)).resolves.toEqual(data);
+      const [url, init] = fetch.mock.lastCall!;
+      expect(url).toBe(`${baseUrl}/${root}/synthetic%2Fpart:command/${action}`);
+      expect(init).toMatchObject({ method: "POST", credentials: "include" });
+      expect(init?.body).toBeUndefined();
+    }
     expect(fetch).toHaveBeenCalledTimes(cases.length);
   });
 
