@@ -6,6 +6,7 @@ import { EventStreamTooLongError, readCompleteStream } from "@chase-sets/event-c
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   buildCreatePolicyDocumentCommand,
@@ -75,6 +76,62 @@ export type PolicyRuntimeDeps = Readonly<{
    */
   commitSourceContextName?: string;
 }>;
+
+export type PolicyConsoleWritePort = Pick<PolicyRuntime, "createPolicyDocument" | "resolvePolicy"> &
+  Readonly<{
+    revisePolicyDocument: <Value>(
+      definition: PolicyDefinition<Value>,
+      documentId: string,
+      params: RevisePolicyDocumentParams<Value>,
+      context: EventStoreContext,
+    ) => Promise<{ documentId: string; version: number }>;
+  }>;
+
+export type PolicyConsoleCrossContextSource = Readonly<{
+  contextName: string;
+  db: PgQueryable;
+  definitions: readonly PolicyDefinition<JsonValue>[];
+  write: PolicyConsoleWritePort;
+}>;
+
+/** Narrow the API host's heterogeneous service record to its policy capability. */
+export function readPolicyConsoleWritePort(services: unknown): PolicyConsoleWritePort | undefined {
+  if (!services || typeof services !== "object" || !("policies" in services)) return undefined;
+  const { policies } = services;
+  return isPolicyConsoleWritePort(policies) ? policies : undefined;
+}
+
+function isPolicyConsoleWritePort(value: unknown): value is PolicyConsoleWritePort {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "createPolicyDocument" in value &&
+    typeof value.createPolicyDocument === "function" &&
+    "revisePolicyDocument" in value &&
+    typeof value.revisePolicyDocument === "function" &&
+    "resolvePolicy" in value &&
+    typeof value.resolvePolicy === "function"
+  );
+}
+
+/** Reuse the owning context's initialized policy runtime and its cache for every call. */
+export function lazyPolicyConsoleWritePort(
+  getPolicies: () => PolicyConsoleWritePort | undefined,
+): PolicyConsoleWritePort {
+  function requirePolicies(): PolicyConsoleWritePort {
+    const policies = getPolicies();
+    if (!policies) throw new Error("Cross-context policy runtime is unavailable.");
+    return policies;
+  }
+
+  return {
+    createPolicyDocument: (definition, params, context) =>
+      requirePolicies().createPolicyDocument(definition, params, context),
+    revisePolicyDocument: (definition, documentId, params, context) =>
+      requirePolicies().revisePolicyDocument(definition, documentId, params, context),
+    resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
+  };
+}
 
 /**
  * The Consent Activation Authority surface a mounting context uses. It is

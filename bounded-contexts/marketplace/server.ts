@@ -101,13 +101,6 @@ export type {
   ListingEvidencePolicyValue,
   ResolvedListingEvidenceRequirements,
 } from "./features/listing-evidence-policy/domain/policy";
-/**
- * Policy definition for the platform policy console: Platform Operations
- * imports this (via `policyConsoleCrossContext`, assembled in the
- * `platform-api` composition root) to list, show history for, and revise
- * this policy through the shared machinery -- without ever importing
- * Marketplace's domain code directly.
- */
 export { marketplaceListingGatePolicy } from "./features/listings/domain/listing-gate-policy";
 export { marketplaceListingBulkPriceUpdatePolicy } from "./features/listings/domain/bulk-price-update-policy";
 export { marketplaceListingReportAutoUnlistPolicy } from "./features/reports/domain/listing-report-auto-unlist-policy";
@@ -159,3 +152,4 @@ export type {
   ListingMutationResult,
   AcceptedListingTargetPriceRead,
 } from "./features/listings/api/target-contracts";
+export { createMarketplacePolicyConsoleSource } from "./support/runtime-support/policy-console-source";

@@ -46,3 +46,4 @@ export type {
 export type { OrderingServices } from "./support/runtime-support/services";
 
 export { createOrderingPaymentDeadlineSweepRunners } from "./support/runtime-support/worker-jobs";
+export { createOrderingPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
