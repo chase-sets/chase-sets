@@ -12,8 +12,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as settlementModule } from "../../../index";
-import { createSettlementBalanceCreditResolver } from "../api/balance-credit-resolver";
-import { createSettlementWalletSpendHoldPort } from "../api/balance-credit-hold-port";
+import { createSettlementCheckoutBalanceCreditResolver } from "../api/balance-credit-hold-port";
 import { balanceCreditHoldId } from "../domain/domain";
 import { buildWalletProjectionHandlers } from "./projection";
 import {
@@ -56,15 +55,14 @@ describeDb("settlement money maturity query persistence boundary", () => {
     const accountId = "acc_synthetic_suspended_hold" as AccountId;
     const suspended = "pay_synthetic_suspended" as PaymentId;
     const ordinary = "pay_synthetic_ordinary" as PaymentId;
+    const competing = "pay_synthetic_competing" as PaymentId;
     const retired = "pay_synthetic_retired" as PaymentId;
     const context: EventStoreContext = {
       tenantId: "tnt_synthetic" as never,
       audit: { performedByUserId: "usr_synthetic" as never, forAccountId: accountId },
     };
     const { wallets } = settlementModule.createServices(pool, {});
-    const resolver = createSettlementBalanceCreditResolver(pool, {
-      walletSpendHolds: createSettlementWalletSpendHoldPort(pool),
-    });
+    const resolver = createSettlementCheckoutBalanceCreditResolver(pool, undefined);
     await wallets.postEntry(
       {
         accountId,
@@ -78,6 +76,14 @@ describeDb("settlement money maturity query persistence boundary", () => {
     const placement = { buyerAccountId: accountId, currencyCode: "usd", requestedAmount: "10.00" };
     await resolver.placeSpendHold({ ...placement, paymentId: suspended, expiresAt: null }, context);
     await resolver.placeSpendHold({ ...placement, paymentId: ordinary }, context);
+    await expect(
+      resolver.placeSpendHold({ ...placement, paymentId: competing, requestedAmount: "50.00" }, context),
+    ).resolves.toEqual({ heldAmount: "30.00" });
+    expect((await wallets.loadWalletState(accountId)).heldBalanceAmount).toBe("50.00");
+    await resolver.releaseSpendHold(
+      { buyerAccountId: accountId, paymentId: competing, reason: "payment-cancelled" },
+      context,
+    );
     await expect(
       resolver.retireSpendHold({ buyerAccountId: accountId, paymentId: retired, reason: "payment-cancelled" }, context),
     ).resolves.toBe("retired");
