@@ -4,15 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type "publish fixed Discovery rehearsal image" to publish the fixed source once.
+        description: Type "publish fixed Discovery rehearsal image". Reserve a quiet registry window through publish job scheduling.
         required: true
         type: string
 
 permissions: {}
-
-concurrency:
-  group: platform-registry-mutation
-  cancel-in-progress: false
 
 jobs:
   admit:
@@ -105,7 +101,14 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: prove
+    needs: [admit, prove]
+    if: ${{ needs.admit.result == 'success' && needs.prove.result == 'success' }}
+    # A denied dispatch must never enter the registry group. The host must keep
+    # the window quiet through this job's scheduling: a new pending job can
+    # displace an existing pending job even with cancel-in-progress disabled.
+    concurrency:
+      group: platform-registry-mutation
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -161,7 +164,7 @@ jobs:
           doctl registry login --expiry-seconds 900 > /dev/null 2>&1
           docker tag "$IMAGE_ID" "$tag"
           node ./scripts/discovery-suggestion-image-publish.mjs preflight
-          docker push "$tag" > /dev/null 2>&1
+          docker image push --platform linux/amd64 "$tag" > /dev/null 2>&1
           digest="$(node ./scripts/discovery-suggestion-image-publish.mjs digest)"
           docker buildx imagetools inspect --raw "$tag" > "$RUNNER_TEMP/discovery-manifest.json" 2> /dev/null
           node ./scripts/discovery-suggestion-image-publish.mjs receipt \

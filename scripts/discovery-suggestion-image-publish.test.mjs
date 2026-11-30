@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import {
   SOURCE,
   assertUnusedTag,
@@ -27,6 +29,7 @@ const reads =
     return responses.shift();
   };
 const sha = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
+const workflow = () => parseYaml(readFileSync(".github/workflows/discovery-suggestion-image-publish.yml", "utf8"));
 
 it("proves absence from a complete listing and refuses any collision", async () => {
   await expect(assertUnusedTag(reads(identity, list("repositories", [])))).resolves.toBeUndefined();
@@ -142,17 +145,62 @@ it("rejects indexes, attestations, empty, inline or foreign layers even with mat
   }
 });
 
-it("wires one proved image to one guarded write and keeps proof free of registry credentials", () => {
-  const workflow = readFileSync(".github/workflows/discovery-suggestion-image-publish.yml", "utf8");
-  const [proof, publish] = workflow.split("\n  publish:");
-  expect(proof).toContain("ref: " + SOURCE);
-  expect(proof).toContain("group: platform-registry-mutation");
-  expect(proof).toContain('DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"');
-  expect(proof).toContain("Packaged Corten image retained one login");
-  expect(proof).not.toContain("secrets.");
-  expect(publish).toContain("needs: prove");
-  expect(publish).toContain("environment: staging");
-  expect(publish).not.toMatch(/buildx build|kubectl|helm|DATABASE_URL|secrets\.DIGITALOCEAN_ACCESS_TOKEN/);
+it("keeps denied dispatches out of the registry group and schedules only proved, admitted publishes", () => {
+  const definition = workflow();
+  const { admit, prove, publish } = definition.jobs;
+  expect(Object.keys(definition.on)).toEqual(["workflow_dispatch"]);
+  expect(definition).not.toHaveProperty("concurrency");
+  expect(admit).not.toHaveProperty("concurrency");
+  expect(prove).not.toHaveProperty("concurrency");
+  expect(prove.needs).toBe("admit");
+  expect(publish.needs).toEqual(["admit", "prove"]);
+  expect(publish.if).toBe("${{ needs.admit.result == 'success' && needs.prove.result == 'success' }}");
+  expect(publish.concurrency).toEqual({ group: "platform-registry-mutation", "cancel-in-progress": false });
+  expect(admit.env).toEqual({ CONFIRM: "${{ inputs.confirm }}", PROTECTED_REF: "${{ github.ref_protected }}" });
+
+  const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
+  const admitted = {
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REPOSITORY: "chase-sets/chase-sets",
+    GITHUB_REF: "refs/heads/main",
+    PROTECTED_REF: "true",
+    CONFIRM: "publish fixed Discovery rehearsal image",
+  };
+  const exit = (overrides) => {
+    const { error, status } = spawnSync(bash, ["--noprofile", "--norc"], {
+      input: admit.steps[0].run,
+      env: { ...process.env, BASH_ENV: "", ...admitted, ...overrides },
+      windowsHide: true,
+    });
+    if (error) throw error;
+    return status;
+  };
+  expect(exit({})).toBe(0);
+  for (const wrong of [
+    { GITHUB_EVENT_NAME: "push" },
+    { GITHUB_REPOSITORY: "fork/chase-sets" },
+    { GITHUB_REF: "refs/heads/not-main" },
+    { PROTECTED_REF: "false" },
+    { CONFIRM: "" },
+    { CONFIRM: "Publish fixed Discovery rehearsal image" },
+  ]) {
+    expect(exit(wrong)).toBe(1);
+  }
+});
+
+it("wires one proved image to one single-platform write without exposing registry credentials to proof", () => {
+  const { prove, publish } = workflow().jobs;
+  const proof = prove.steps.find((step) => step.id === "fixture");
+  expect(prove.steps[0].with.ref).toBe(SOURCE);
+  expect(proof.run).toContain('DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"');
+  expect(proof.run).toContain("Packaged Corten image retained one login");
+  expect(JSON.stringify(prove)).not.toContain("secrets.");
+  expect(publish.environment).toBe("staging");
+  const commands = publish.steps.flatMap((step) => (step.run ? [step.run] : [])).join("\n");
+  expect(commands).not.toMatch(/buildx build|kubectl|helm|DATABASE_URL|secrets\.DIGITALOCEAN_ACCESS_TOKEN/);
+  expect(commands.match(/^\s*docker (?:image )?push\b.*$/gm)?.map((line) => line.trim())).toEqual([
+    'docker image push --platform linux/amd64 "$tag" > /dev/null 2>&1',
+  ]);
   const ordered = [
     'archive "$actual_sha" "$ARCHIVE_SHA"',
     "docker image load",
@@ -160,13 +208,13 @@ it("wires one proved image to one guarded write and keeps proof free of registry
     "assert-writable --registry=chase-sets",
     'docker tag "$IMAGE_ID" "$tag"',
     ".mjs preflight",
-    'docker push "$tag"',
+    'docker image push --platform linux/amd64 "$tag"',
     'imagetools inspect --raw "$tag"',
     ".mjs receipt",
   ];
   let previous = -1;
   for (const text of ordered) {
-    const current = publish.indexOf(text);
+    const current = commands.indexOf(text);
     expect(current).toBeGreaterThan(previous);
     previous = current;
   }
