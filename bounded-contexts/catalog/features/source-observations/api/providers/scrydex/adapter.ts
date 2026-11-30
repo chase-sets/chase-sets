@@ -20,7 +20,7 @@ import {
   type ScrydexCountSource,
 } from "../../../../scope-sync-batches/domain/count-acquisition";
 
-import { t } from "@chase-sets/localization";
+import { t } from "../../../localization/translator";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogProviderIntegrationProfileVersionReader } from "../../source-observation-runtime-contracts";
 import {

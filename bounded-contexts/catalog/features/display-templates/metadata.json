@@ -1,5 +1,9 @@
 {
   "slice": "display-templates",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/display-templates/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/display-templates/localization/locales/en/routes.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own Catalog display title and subtitle template policy so display identity derives from Fields, Reference Records, Categories, Blueprints, and scoped overrides.",

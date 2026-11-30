@@ -7,7 +7,7 @@ import { TextInput } from "@chase-sets/design-system/text-input";
 import { Textarea } from "@chase-sets/design-system/forms";
 import { Text, Heading } from "@chase-sets/design-system/typography";
 import { ChaseRoot } from "@chase-sets/design-system/theme";
-import { catalogOperatorExtensionEnglishTranslations as copy } from "@chase-sets/localization/locales/en/catalog/operator-extension";
+import { catalogOperatorExtensionEnglishTranslations as copy } from "./localization/locales/en";
 import { createOperatorPopupClient } from "../../domain/extension/bridge";
 import {
   probeTcgplayerSetNames,

@@ -961,7 +961,7 @@ const outputs = [
   [
     "admin/locales/catalog.en.json",
     json(
-      await catalog("catalog.ts", "catalogEnglishTranslations", [
+      await catalogFrom("bounded-contexts/catalog/localization.ts", "catalogEnglishTranslations", [
         ["catalog.features.dimensions.ui.dimensionListPage.", "dimension_list"],
         ["catalog.features.dimensions.ui.dimensionDetailPage.", "dimension"],
         ["catalog.features.fields.ui.fieldListPage.", "field_list"],

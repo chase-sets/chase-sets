@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { ListResponse } from "@chase-sets/http/responses";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";

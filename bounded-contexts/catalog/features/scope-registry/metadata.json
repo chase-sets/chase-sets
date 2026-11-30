@@ -1,5 +1,6 @@
 {
   "slice": "scope-registry",
+  "localeCatalogs": ["bounded-contexts/catalog/features/scope-registry/localization/locales/en.ts"],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own canonical Catalog Scope Records derived from Reference Records for product-line, series, expansion, and set sync identity.",

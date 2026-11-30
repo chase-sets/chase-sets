@@ -1,5 +1,10 @@
 {
   "slice": "dimensions",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/dimensions/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/dimensions/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/dimensions/localization/locales/en/list-filters.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own dimensions feature behavior, read models, and UI contracts for the catalog context.",

@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { CatalogScopeLandingPage } from "../admin-control-plane/scope-landing/scope-landing-page";

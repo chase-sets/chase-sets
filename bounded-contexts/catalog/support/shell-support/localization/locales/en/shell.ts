@@ -1,5 +1,4 @@
-export const catalogSupportEnglishTranslations = {
-  "catalog.support.authoringSupport.api.bulk.authoring.job.not.found": "Catalog authoring bulk job not found.",
+export const catalogShellSupportEnglishTranslations = {
   "catalog.support.shellSupport.shell.layout.catalog.ops": "Catalog Ops",
   "catalog.support.shellSupport.ui.entityDetailPage.error": "Error",
   "catalog.support.shellSupport.ui.entityDetailPage.loading": "Loading...",
@@ -53,16 +52,4 @@ export const catalogSupportEnglishTranslations = {
   "catalog.support.shellSupport.ui.bulkLifecycleActions.status": "Status",
   "catalog.support.shellSupport.ui.bulkLifecycleActions.truncated": "Showing {shown} of {total} records.",
   "catalog.support.shellSupport.ui.entityListPage.all": "All",
-  "catalog.support.shellSupport.ui.entityListPage.all.value.kinds": "All Value Kinds",
-  "catalog.support.shellSupport.ui.entityListPage.all.value.types": "All Value Types",
-  "catalog.support.shellSupport.ui.entityListPage.no": "No",
-  "catalog.support.shellSupport.ui.entityListPage.yes": "Yes",
-  "catalog.support.shellSupport.ui.realtimeConnectionStatus.connecting": "Connecting…",
-  "catalog.support.shellSupport.ui.realtimeConnectionStatus.live": "Live",
-  "catalog.support.shellSupport.ui.realtimeConnectionStatus.staleDescription":
-    "The live connection dropped. Data may be out of date until it reconnects.",
-  "catalog.support.shellSupport.ui.realtimeConnectionStatus.staleSince": "Stale since {value}",
-  "catalog.support.shellSupport.ui.realtimeReloadActionBar.changed": "{count} {entityName} changed",
-  "catalog.support.shellSupport.ui.realtimeReloadActionBar.reload": "Reload",
-  "catalog.support.shellSupport.ui.realtimeReloadActionBar.sync.required": "{entityName} changed",
 } as const;

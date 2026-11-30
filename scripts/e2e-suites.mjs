@@ -698,8 +698,7 @@ function ordinaryE2eSuiteIdsForChangedFile(filePath) {
     normalized.startsWith("bounded-contexts/catalog/features/operator-session/domain/extension/") ||
     normalized.startsWith("bounded-contexts/catalog/features/operator-session/ui/extension-popup/") ||
     normalized.startsWith("bounded-contexts/catalog/features/operator-session/tests/extension/") ||
-    normalized === "bounded-contexts/catalog/client.ts" ||
-    normalized === "contracts/localization/locales/en/catalog/operator-extension.ts"
+    normalized === "bounded-contexts/catalog/client.ts"
   ) {
     return ["tcgplayer_operator_extension"];
   }

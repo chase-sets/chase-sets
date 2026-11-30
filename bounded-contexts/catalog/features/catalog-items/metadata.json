@@ -1,5 +1,10 @@
 {
   "slice": "catalog-items",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/catalog-items/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/catalog-items/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/catalog-items/localization/locales/en/realtime.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own catalog-items feature behavior, read models, and UI contracts for the catalog context.",

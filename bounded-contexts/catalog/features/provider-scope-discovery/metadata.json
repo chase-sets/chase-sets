@@ -1,5 +1,6 @@
 {
   "slice": "provider-scope-discovery",
+  "localeCatalogs": ["bounded-contexts/catalog/features/provider-scope-discovery/localization/locales/en.ts"],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own the scheduled provider source-option refresh: cadence policy, pausable per-provider schedule state, provider scope observations, and conservative matching of new options onto scope-record identities that feeds provider-scope-mapping proposals.",

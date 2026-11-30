@@ -1,5 +1,6 @@
 {
   "slice": "alias-equivalence",
+  "localeCatalogs": ["bounded-contexts/catalog/features/alias-equivalence/localization/locales/en.ts"],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own Catalog Alias persistence: typed alias candidates from Source Observations and accepted aliases for Catalog Items and Reference Records, with review-state lifecycle and revocation.",

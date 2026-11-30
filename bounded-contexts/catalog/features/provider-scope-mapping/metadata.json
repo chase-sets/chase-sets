@@ -1,5 +1,9 @@
 {
   "slice": "provider-scope-mapping",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/routes.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own reviewed provider execution coordinates that map one provider unit to one canonical Catalog Scope Record.",

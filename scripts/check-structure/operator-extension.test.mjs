@@ -18,7 +18,7 @@ describe("operator extension enrollment and composition fence", () => {
       "deployables/tcgplayer-operator-extension/src/background.ts",
       "bounded-contexts/catalog/features/operator-session/domain/extension/background.ts",
       "bounded-contexts/catalog/features/operator-session/ui/extension-popup/popup.tsx",
-      "contracts/localization/locales/en/catalog/operator-extension.ts",
+      "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts",
     ])
       expect(e2eSuiteIdsForChangedFile(path)).toEqual(["tcgplayer_operator_extension"]);
     expect(e2eSuites.filter((suite) => suite.id === "tcgplayer_operator_extension")).toHaveLength(1);

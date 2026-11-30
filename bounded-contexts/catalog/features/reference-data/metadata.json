@@ -1,5 +1,9 @@
 {
   "slice": "reference-data",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/reference-data/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/reference-data/localization/locales/en/routes.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own reference types and reference records that attach rich reusable facts to catalog item field values.",

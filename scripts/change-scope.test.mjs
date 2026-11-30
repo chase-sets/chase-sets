@@ -1390,6 +1390,23 @@ describe("shared E2E setup selection", () => {
     });
     for (const entry of captured.cases) {
       const old = baseline.classifyChanges({ changedFiles: entry.changedFiles });
+      const retiredPopupCopy = "contracts/localization/locales/en/catalog/operator-extension.ts";
+      if (entry.changedFiles.includes(retiredPopupCopy)) {
+        const popupCopy =
+          "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts";
+        const changedFiles = [popupCopy];
+        const next = classifyChanges({ changedFiles, workspaces });
+        expect(old.e2eSuiteIds).toEqual(["tcgplayer_operator_extension"]);
+        expect(next.e2eSuiteIds).toEqual(old.e2eSuiteIds);
+        expect(next.directlyRuntimeAffectedWorkspaces).toEqual(["@chase-sets/catalog"]);
+        expect(candidate.cases.find((item) => item.changedFiles.includes(popupCopy))).toEqual({
+          ...entry,
+          changedFiles,
+          cortenMarketplaceBrowser: next.cortenMarketplaceBrowserRequired,
+        });
+        expect(classifyChanges({ changedFiles: [retiredPopupCopy], workspaces }).e2eSuiteIds).toEqual([]);
+        continue;
+      }
       const changedFiles = entry.changedFiles.map((file) => movedSpecs.get(file)?.path ?? file);
       const next = classifyChanges({ changedFiles, workspaces });
       const sameFiles = (item) => JSON.stringify(item.changedFiles) === JSON.stringify(changedFiles);

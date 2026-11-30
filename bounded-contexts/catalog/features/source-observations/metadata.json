@@ -1,5 +1,17 @@
 {
   "slice": "source-observations",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/alias-review.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/api-detail-mapping.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/control-plane.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/scope-detail.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/scope-landing.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/workbench-health-copy.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/workbench-operations.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/workbench-profile-validation.ts",
+    "bounded-contexts/catalog/features/source-observations/localization/locales/en/workbench-provider-detail.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own provider source observations, review workflow, and promotion of candidate provider facts into canonical Catalog Items.",

@@ -1,5 +1,9 @@
 {
   "slice": "operator-session",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/operator-session/localization/locales/en.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own staff operator-extension pairing grants, live grant creator authorization, the shared observation request poll, and grant-authorized observation uploads without provider credential custody.",

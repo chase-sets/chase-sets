@@ -1,4 +1,5 @@
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t } from "../localization/translator";
 import { Button, ConnectionStatusIndicator, type ConnectionLiveStatus } from "@chase-sets/design-system";
 
 export type CatalogRealtimeConnectionStatusProps = Readonly<{

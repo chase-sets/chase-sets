@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
 import { collectFiles, defaultSkippedDirectories } from "./lib/files.mjs";
 import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
+import { isLocaleCatalogPath } from "./sync-workspace-metadata.mjs";
 
 // Operator-surface project-management (PM) content guard.
 //
@@ -17,8 +18,8 @@ import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 // Scope is deliberately narrow so the guard passes on the cleaned tree without
 // flagging legitimate operational content:
 //   - It scans only operator-facing surfaces: feature/shell UI under
-//     `bounded-contexts/**/ui/**` and catalog localization values under
-//     `contracts/localization/locales/**/catalog/**`.
+//     `bounded-contexts/**/ui/**` and Catalog's owned localization leaves under
+//     `bounded-contexts/catalog`.
 //   - In `.ts`/`.tsx` files it inspects only *rendered copy* — string and
 //     template literals and JSX text via the TypeScript AST — so code comments
 //     and internal identifiers are out of scope (a comment is not operator copy).
@@ -29,7 +30,7 @@ import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 export const scannedScopes = [
   { root: path.join("bounded-contexts"), kind: "ui", extensions: new Set([".ts", ".tsx"]) },
   {
-    root: path.join("contracts", "localization", "locales"),
+    root: path.join("bounded-contexts", "catalog"),
     kind: "catalog-locale",
     extensions: new Set([".ts"]),
   },
@@ -155,7 +156,7 @@ export function isOperatorSurfaceFile(relativeFile, scope) {
   }
 
   // catalog-locale: only the catalog locale value files.
-  return normalized.includes("/catalog/") || normalized.endsWith("/catalog.ts");
+  return normalized.startsWith("bounded-contexts/catalog/") && isLocaleCatalogPath(normalized);
 }
 
 // Collect the rendered-copy segments (string/template literal text and JSX text)

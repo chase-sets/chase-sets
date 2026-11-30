@@ -1,5 +1,10 @@
 {
   "slice": "fields",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/fields/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/fields/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/fields/localization/locales/en/list-filters.ts"
+  ],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own fields feature behavior, read models, and UI contracts for the catalog context.",

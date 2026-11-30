@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { Hono, type Context } from "hono";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
 import type {

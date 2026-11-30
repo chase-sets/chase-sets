@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import type { UnmappedScopeInboxReadModel } from "../../../../support/request-support/api-client";

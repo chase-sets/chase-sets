@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../localization/translator";
 import { useState } from "react";
 import { AlertDialog, Button, Inline, StatusPill } from "@chase-sets/design-system";
 
