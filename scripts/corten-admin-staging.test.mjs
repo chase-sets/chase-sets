@@ -45,7 +45,8 @@ describe("Corten admin staging deployment", () => {
       // marketplace signed-in smoke runs whenever production serves a marketplace.
       // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
-      "deploy-production": "0034948c6b90b335f808e6ed2e551295e3ca47aa3f74b5acaa857769b2d5ce05",
+      // Then for refusing managed PostgreSQL major changes before applying the saved plan.
+      "deploy-production": "2324845a5140124803fb739f1c1b9024e7639af35b82416d733e88a1c54adf54",
       "notify-production-deploy-incident": "45ba7ca357af41620cb066784a2ef94c80741725d98aa98a6520f3b049166262",
       "notify-production-rollback-incident": "6620994b81902ec45da29e5b3f049a1e49b2e9a2483d1b6acf6663584272710e",
     };

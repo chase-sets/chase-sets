@@ -36,7 +36,6 @@ import {
   createCommercialTermsResolver,
   createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
-  type CommercialTermsResolver,
 } from "@chase-sets/commercial-terms/server";
 import {
   createDiscoveryUcpHandlers,
@@ -53,12 +52,7 @@ import {
   type CatalogOperatorAuthority,
   catalogRealtimeTopicPolicyManifest,
 } from "@chase-sets/catalog/server";
-import {
-  pricingRealtimeManifest,
-  createBuyerOfferPricing,
-  createChannelConnectionIdentityReader,
-  type PricingHostPorts,
-} from "@chase-sets/pricing/server";
+import { pricingRealtimeManifest, createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
@@ -107,13 +101,13 @@ import {
   marketplaceSellerBehavioralMetricsPolicy,
 } from "@chase-sets/marketplace/server";
 import {
+  createOfferEconomicsCrossContext,
   createRateLimitPolicyResolver,
   createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
   deriveWakeAttentionItems,
   normalizeProjectionOperationsSnapshot,
   normalizeWakeStatusSnapshot,
-  type OfferEconomicsCrossContextPort,
   platformOperationsRealtimeManifest,
   platformOperationsRealtimeTopicPolicyManifest,
   rateLimitPolicy,
@@ -403,28 +397,22 @@ export function createPlatformApiHost(
   if (checkoutPool && !commercialTermsResolver) {
     throw new Error("Checkout requires a Commercial Terms resolver backed by the Commercial Terms database.");
   }
-  const standardScheduleResolver = commercialTermsPool
-    ? createStandardScheduleResolver(commercialTermsPool)
-    : undefined;
-  // Offer-economics monitor: locked-fee cohort (marketplace) + cohort
-  // GMV/platform GMV (pricing) + published standard schedule (commercial
-  // terms) + protection reserve facts (settlement). Requires all four pools; degrades to the runtime's own
-  // all-zero fallback (see offer-economics-runtime.ts) if any is absent
-  // rather than partially wiring an inconsistent port.
-  const offerEconomicsCrossContext: OfferEconomicsCrossContextPort | undefined =
-    marketplacePool && pricingPool && settlementPool && standardScheduleResolver
+  const offerEconomicsCrossContext = createOfferEconomicsCrossContext({
+    marketplace: marketplacePool
+      ? { getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params) }
+      : undefined,
+    pricing: pricingPool
       ? {
-          getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params),
           getSellerCohortGmvSummary: (params) => getSellerCohortGmvSummary(pricingPool, params),
           getSellerCohortWeeklyGmv: (params) => getSellerCohortWeeklyGmv(pricingPool, params),
-          getPlatformGmvSummary: async (params) => {
-            const summary = await getPlatformKpiSummary(pricingPool, params);
-            return { gmvAmount: summary.gmvAmount };
-          },
-          resolveStandardScheduleTerms: (params) => standardScheduleResolver.resolveStandardScheduleTerms(params),
-          getProtectionReserveSummary: (params) => getProtectionReserveSummary(settlementPool, params),
+          getPlatformKpiSummary: (params) => getPlatformKpiSummary(pricingPool, params),
         }
-      : undefined;
+      : undefined,
+    commercialTerms: commercialTermsPool ? createStandardScheduleResolver(commercialTermsPool) : undefined,
+    settlement: settlementPool
+      ? { getProtectionReserveSummary: (params) => getProtectionReserveSummary(settlementPool, params) }
+      : undefined,
+  });
   // Reads the Membership aggregate through the Identity services this host composes; Auth carries it on its
   // identity port and native MCP consumes it from there.
   const operatorAuthority = createIdentityOperatorAuthority({
@@ -661,15 +649,14 @@ export function createPlatformApiHost(
   };
   const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator =
     createInventorySavedListImportBatchCreator(() => runtime?.services.inventory);
-  const pricingHostPorts: PricingHostPorts | undefined = pricingPool
-    ? {
-        commercialTermsResolver: requirePricingCommercialTermsResolver(commercialTermsResolver),
-        channelConnectionIdentityReader: createChannelConnectionIdentityReader(() => {
-          const services = runtime?.services.channels;
-          return isChannelsServices(services) ? services.connections : undefined;
-        }),
-      }
-    : undefined;
+  const pricingHostPorts = createPricingHostPorts({
+    hasPricingPool: Boolean(pricingPool),
+    commercialTermsResolver,
+    getChannelConnections: () => {
+      const services = runtime?.services.channels;
+      return isChannelsServices(services) ? services.connections : undefined;
+    },
+  });
 
   const providerConnectionsCrossContext: ProviderConnectionsCrossContextPort = {
     catalog: createCatalogProviderConnectionsReadSource(
@@ -858,13 +845,6 @@ function lazyPolicyConsoleWritePort(
       requirePolicies().revisePolicyDocument(definition, documentId, params, context),
     resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
   };
-}
-
-function requirePricingCommercialTermsResolver(resolver: CommercialTermsResolver | undefined): CommercialTermsResolver {
-  if (!resolver) {
-    throw new Error("Pricing cannot be mounted without the Commercial Terms resolver host port.");
-  }
-  return resolver;
 }
 
 export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatformApiOptions = {}) {

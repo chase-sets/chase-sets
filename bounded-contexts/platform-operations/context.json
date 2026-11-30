@@ -651,7 +651,7 @@
     {
       "portName": "offerEconomicsCrossContext",
       "providedBy": "platform-api",
-      "purpose": "Marketplace's 0%-locked-fee listing cohort summary, Pricing's cohort-scoped GMV/weekly-trade reads, Commercial Terms' published standard fee schedule terms, and Settlement's protection-reserve summary, each bound to its owning context's database pool and assembled once in the platform-api composition root."
+      "purpose": "Offer Economics assembles this port only when platform-api supplies all four pool-bound sources: Marketplace's 0%-locked-fee listing cohort, Pricing's cohort and platform GMV reads, Commercial Terms' published standard fee schedule, and Settlement's protection-reserve summary."
     },
     {
       "portName": "operationsAttentionRuntimeReads",

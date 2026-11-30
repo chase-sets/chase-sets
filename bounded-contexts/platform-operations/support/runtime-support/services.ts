@@ -92,13 +92,7 @@ export type PlatformOperationsHostPorts = Readonly<{
    * directly (see `allowedContextDependencies` in `context.json`).
    */
   opsMarketAnalyticsCrossContext?: OpsMarketAnalyticsCrossContextPort;
-  /**
-   * Marketplace's 0%-locked-fee listing cohort, Pricing's cohort-scoped GMV
-   * reads, and Commercial Terms' published standard schedule -- the
-   * offer-economics monitor's three cross-context sources, all
-   * assembled once in the `platform-api` composition root from those
-   * contexts' own exported functions bound to their own pools.
-   */
+  /** Offer Economics assembles this port only when the host supplies all four producer reads. */
   offerEconomicsCrossContext?: OfferEconomicsCrossContextPort;
   payoutReviewHoldCrossContext?: PayoutReviewHoldCrossContextPort;
   /** Host-runtime projection and wake reads for the operations attention API. */
