@@ -73,11 +73,11 @@ import {
   createInventoryCurrentItemAuthority,
 } from "@chase-sets/inventory/server";
 import {
+  createOrderingInventoryCleanupAuthorityCapability,
   createOrderingUcpHandlers,
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
-  type OrderingInventoryCleanupAuthorityCapability,
 } from "@chase-sets/ordering/server";
 import {
   createShipByAttentionSourceFromReadModel,
@@ -462,19 +462,9 @@ export function createPlatformApiHost(
     },
     checkout: { db: checkoutPool, lookupByReference: lookupCheckoutSupportReference },
   });
-  /**
-   * Ordering's required cleanup-authority capability.
-   *
-   * Inventory's own implementation is bound to Ordering's own port type with
-   * no cast and no placeholder, so a drift in either payload becomes a
-   * typecheck error. Both variants are explicit: profiles that mount
-   * Inventory get `available`; the source-only `landing` profile, where
-   * Ordering's services are still constructed but Inventory has no pool,
-   * states `not-mounted` rather than fabricating a stub.
-   */
-  const inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability = inventoryPool
-    ? { kind: "available", port: createInventoryHoldCleanupAuthorityForPool(inventoryPool) }
-    : { kind: "not-mounted" };
+  const inventoryCleanupAuthority = createOrderingInventoryCleanupAuthorityCapability(
+    inventoryPool ? createInventoryHoldCleanupAuthorityForPool(inventoryPool) : undefined,
+  );
   const channelSaleRecorder = inventoryPool
     ? createChannelsApiExternalChannelSaleRecorder((context) =>
         createInventoryExternalChannelSaleRecorderForPool(inventoryPool, context, marketplacePool),
