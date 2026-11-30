@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as observability from "@chase-sets/observability";
 import { createPolicyCache, POLICY_CACHE_MAX_AGE_MS } from "./cache";
 import { definePolicy } from "./define-policy";
-import { createPolicyResolver } from "./resolver";
+import { createFreshPolicyWindowSource, createPolicyResolver } from "./resolver";
 
 const holdDaysPolicy = definePolicy({
   policyKey: "settlement.clearance-window",
@@ -120,6 +120,66 @@ describe("createPolicyResolver", () => {
 });
 
 const at = "2026-05-01T00:00:00.000Z";
+
+describe("createFreshPolicyWindowSource", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("rereads the effective value and decodes future active documents in query order", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(at));
+    const later = "2026-08-01T00:00:00.000Z";
+    const next = "2026-07-01T00:00:00.000Z";
+    const rows = [
+      { ...documentRow("pol_later", 7), effective_from: later },
+      { ...documentRow("pol_next", 6), effective_from: next, effective_until: later },
+      { ...documentRow("pol_current", 5), effective_from: at, effective_until: next },
+      { ...documentRow("pol_expired", 4), effective_until: at },
+    ];
+    const query = vi.fn(async () => ({ rows }));
+    const source = createFreshPolicyWindowSource({ query } as never, holdDaysPolicy);
+
+    const upcoming = [
+      { value: { holdDays: 7 }, effectiveFrom: later, effectiveUntil: null },
+      { value: { holdDays: 6 }, effectiveFrom: next, effectiveUntil: later },
+    ];
+    await expect(source.read(at)).resolves.toEqual({
+      current: { value: { holdDays: 5 }, effectiveFrom: at },
+      upcoming,
+    });
+    rows[2] = { ...rows[2]!, value: { holdDays: 8 } };
+    await expect(source.read(at)).resolves.toEqual({
+      current: { value: { holdDays: 8 }, effectiveFrom: at },
+      upcoming,
+    });
+    await expect(source.read(next)).resolves.toEqual({
+      current: { value: { holdDays: 6 }, effectiveFrom: next },
+      upcoming: upcoming.slice(0, 1),
+    });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("AND status = 'active'"), [source.policyKey]);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("ORDER BY effective_from DESC, updated_at DESC, document_id DESC"),
+      [source.policyKey],
+    );
+
+    query.mockRejectedValueOnce(new Error("read unavailable"));
+    await expect(source.read(at)).rejects.toThrow("read unavailable");
+  });
+
+  it("uses the compiled default with no effective row and rejects an invalid upcoming value", async () => {
+    const query = vi.fn(async () => ({ rows: [] as readonly Record<string, unknown>[] }));
+    const source = createFreshPolicyWindowSource({ query } as never, holdDaysPolicy);
+    await expect(source.read(at)).resolves.toEqual({
+      current: { value: { holdDays: 2 }, effectiveFrom: null },
+      upcoming: [],
+    });
+
+    query.mockResolvedValue({
+      rows: [{ ...documentRow("pol_invalid", 5), effective_from: "2026-07-01T00:00:00.000Z", value: {} }],
+    });
+    await expect(source.read(at)).rejects.toThrow("holdDays must be a number.");
+  });
+});
 
 const neverLoadedPolicy = definePolicy({
   policyKey: "settlement.payout-bounds",

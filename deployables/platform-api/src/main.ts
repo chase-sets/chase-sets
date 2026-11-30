@@ -111,6 +111,7 @@ import {
   type PlatformApiListingPhotoStorageConfig,
 } from "./config";
 import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiStartup } from "./database-pools";
+import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
 import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
 import {
@@ -157,7 +158,6 @@ await runPlatformApiStartup(runtimePools, async () => {
     evidenceWindowRegistration && config.stripeEffectiveMode === "test"
       ? createEvidenceWindowCorrelation(evidenceWindowRegistration)
       : createNullEvidenceWindowCorrelation();
-
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(pools.control);
   const paymentProcessorGateway =
     config.paymentProcessor.kind === "stripe"
@@ -392,6 +392,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       evidenceWindowProviderWrite,
       securityLifetimes: config.authSecurityLifetimes,
       searchEmbeddingConfig: config.discoverySearchEmbeddings,
+      ...buildDiscoverySuggestionHostPorts(config),
       searchTelemetry: {
         recordSearchQuery: recordDiscoverySearchQuerySignal,
         recordQueryEmbeddingLoad: recordDiscoveryQueryEmbeddingLoad,

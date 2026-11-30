@@ -33,6 +33,7 @@ import {
   marketplaceSalesFeeSchedulePolicy,
   createAuthenticityFeePolicyResolver,
   createCheckoutProcessingFeePolicyResolver,
+  createCommercialTermsPublicPolicySources,
   createCommercialTermsResolver,
   createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
@@ -102,6 +103,7 @@ import {
 } from "@chase-sets/marketplace/server";
 import {
   createOfferEconomicsCrossContext,
+  createPlatformOperationsPublicPolicySources,
   createRateLimitPolicyResolver,
   createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
@@ -110,11 +112,10 @@ import {
   normalizeWakeStatusSnapshot,
   platformOperationsRealtimeManifest,
   platformOperationsRealtimeTopicPolicyManifest,
-  rateLimitPolicy,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
+  type PolicyConsoleCrossContextSource,
   type PolicyConsoleWritePort,
-  supportDeadlinePublicPolicy,
 } from "@chase-sets/platform-operations/server";
 import {
   betaWavePolicy,
@@ -146,6 +147,7 @@ import {
   createSellerCheckoutRiskReader,
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementPayoutReviewHoldPort,
+  createSettlementPublicPolicySources,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
   lookupPayoutBySupportReference,
@@ -230,10 +232,6 @@ import {
 } from "./middleware/auth-context";
 import type { PlatformApiRuntimeProfile } from "@chase-sets/platform-runtime/runtime-profiles";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
-import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
-import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
-import { listActivePolicyDocuments } from "@chase-sets/platform-policy/queries";
-import type { JsonValue } from "@chase-sets/primitives/json";
 import { apiContextRegistry } from "./context-registry";
 import {
   createChannelActionAttentionSourceFromReadModel,
@@ -439,7 +437,7 @@ export function createPlatformApiHost(
     ...(configuredRegistrationAdmission ?? {}),
     ...(publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : {}),
   };
-  const policyConsoleCrossContextSources: PolicyConsoleCrossContextPort["sources"][number][] = [];
+  const policyConsoleCrossContextSources: PolicyConsoleCrossContextSource[] = [];
   if (paymentsPool) {
     policyConsoleCrossContextSources.push({
       contextName: "payments",
@@ -447,7 +445,7 @@ export function createPlatformApiHost(
       definitions: [
         walletFundingLimitsPolicy,
         cardAuthenticationPolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
+      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(() => runtime?.services.payments as PaymentsServices | undefined),
     });
   }
@@ -455,7 +453,7 @@ export function createPlatformApiHost(
     policyConsoleCrossContextSources.push({
       contextName: "identity",
       db: identityPool,
-      definitions: [identityTermsOfServicePolicy] as unknown as readonly PolicyDefinition<JsonValue>[],
+      definitions: [identityTermsOfServicePolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services.identity as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -473,7 +471,7 @@ export function createPlatformApiHost(
         walletAdjustmentLimitsPolicy,
         walletAdjustmentControlsPolicy,
         accountLinkageFlagPolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
+      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(() => runtime?.services.settlement as SettlementServices | undefined),
     });
   }
@@ -485,7 +483,7 @@ export function createPlatformApiHost(
         marketplaceSalesFeeSchedulePolicy,
         checkoutProcessingFeePolicy,
         authenticityFeePolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
+      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services["commercial-terms"] as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -501,7 +499,7 @@ export function createPlatformApiHost(
         marketplaceSellerBehavioralMetricsPolicy,
         marketplaceListingBulkPriceUpdatePolicy,
         marketplaceListingReportAutoUnlistPolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
+      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services.marketplace as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -523,7 +521,7 @@ export function createPlatformApiHost(
         repricingManagementPolicy,
         forecastLedgerPolicy,
         bulkRepriceIngestionPolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
+      ] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services.pricing as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -533,7 +531,7 @@ export function createPlatformApiHost(
     policyConsoleCrossContextSources.push({
       contextName: "public-presence",
       db: publicPresencePool,
-      definitions: [betaWavePolicy] as unknown as readonly PolicyDefinition<JsonValue>[],
+      definitions: [betaWavePolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services["public-presence"] as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -543,7 +541,7 @@ export function createPlatformApiHost(
     policyConsoleCrossContextSources.push({
       contextName: "discovery",
       db: discoveryPool,
-      definitions: [queryVocabularyPolicy] as unknown as readonly PolicyDefinition<JsonValue>[],
+      definitions: [queryVocabularyPolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services.discovery as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -553,7 +551,7 @@ export function createPlatformApiHost(
     policyConsoleCrossContextSources.push({
       contextName: "ordering",
       db: orderingPool,
-      definitions: [shippingRatesPolicy] as unknown as readonly PolicyDefinition<JsonValue>[],
+      definitions: [shippingRatesPolicy] as unknown as PolicyConsoleCrossContextSource["definitions"],
       write: lazyPolicyConsoleWritePort(
         () => runtime?.services.ordering as { policies?: PolicyConsoleWritePort } | undefined,
       ),
@@ -561,26 +559,11 @@ export function createPlatformApiHost(
   }
   const policyConsoleCrossContext: PolicyConsoleCrossContextPort | undefined =
     policyConsoleCrossContextSources.length > 0 ? { sources: policyConsoleCrossContextSources } : undefined;
-  const publicPolicySources: PublicPolicySource[] = [];
-  if (commercialTermsPool) {
-    publicPolicySources.push(
-      createPublicPolicySource(commercialTermsPool, marketplaceSalesFeeSchedulePolicy),
-      createPublicPolicySource(commercialTermsPool, checkoutProcessingFeePolicy),
-    );
-  }
-  if (settlementPool) {
-    publicPolicySources.push(
-      createPublicPolicySource(settlementPool, settlementClearancePolicy),
-      createPublicPolicySource(settlementPool, settlementPayoutBoundsPolicy),
-      createPublicPolicySource(settlementPool, settlementPayoutFeePolicy),
-    );
-  }
-  if (platformOperationsPool) {
-    publicPolicySources.push(
-      createPublicPolicySource(platformOperationsPool, rateLimitPolicy),
-      createPublicPolicySource(platformOperationsPool, supportDeadlinePublicPolicy),
-    );
-  }
+  const publicPolicySources: readonly PublicPolicySource[] = [
+    ...createCommercialTermsPublicPolicySources(commercialTermsPool),
+    ...createSettlementPublicPolicySources(settlementPool),
+    ...createPlatformOperationsPublicPolicySources(platformOperationsPool),
+  ];
   const supportReferenceLookupCrossContext = createSupportReferenceLookupCrossContext({
     ordering: {
       db: orderingPool,
@@ -772,31 +755,6 @@ export function createPlatformApiHost(
       await listingTargets?.consumer.initialize();
     },
   });
-}
-
-function createPublicPolicySource<Value>(
-  db: PgTransactionalPool,
-  definition: PolicyDefinition<Value>,
-): PublicPolicySource {
-  return {
-    policyKey: definition.policyKey,
-    read: async (at) => {
-      // A fresh resolver per public read prevents a long-lived SSR cache from
-      // outliving the documented CDN propagation window.
-      const current = await createPolicyResolver({ db }).resolvePolicy(definition, { at });
-      const candidates = await listActivePolicyDocuments(db, definition.policyKey);
-      return {
-        current: { value: current.value, effectiveFrom: current.effectiveFrom },
-        upcoming: candidates
-          .filter((candidate) => Date.parse(candidate.effective_from) > Date.parse(at))
-          .map((candidate) => ({
-            value: definition.decodeValue(candidate.value as JsonValue),
-            effectiveFrom: candidate.effective_from,
-            effectiveUntil: candidate.effective_until,
-          })),
-      };
-    },
-  };
 }
 
 function getPlatformApiPool(value: unknown): PgTransactionalPool | undefined {

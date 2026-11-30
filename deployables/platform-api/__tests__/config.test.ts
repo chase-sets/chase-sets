@@ -242,6 +242,7 @@ function resetConfigEnv() {
   delete process.env.CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_DISABLED;
   delete process.env.PROJECTION_INLINE_APPLY_ENABLED;
   delete process.env.CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256;
+  delete process.env.DISCOVERY_SUGGESTION_READER_ORIGIN;
   delete process.env.CHASE_SETS_CHECKOUT_CLOSED;
   delete process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN;
 }
@@ -360,6 +361,34 @@ describe("platform api config", () => {
     expect(loadConfig().stagingPersonaMagicLinkVerifierSha256).toBeUndefined();
     process.env.CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256 = "a".repeat(64);
     expect(() => loadConfig()).toThrow("may only be configured for staging");
+  });
+  it("selects the suggestion reader only with an explicit internal staging Service origin", () => {
+    const origin =
+      "http://discovery-suggestion-proof-chase-sets-platform-discovery-sugges.chase-sets-platform.svc.cluster.local:8080";
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().discoverySuggestionReaderOrigin).toBeUndefined();
+    process.env.DISCOVERY_SUGGESTION_READER_ORIGIN = origin;
+    expect(() => loadConfig()).toThrow("DISCOVERY_SUGGESTION_READER_ORIGIN may only be configured for staging");
+
+    process.env.PLATFORM_CONTROL_DATABASE_URL = "postgresql://localhost/control";
+    process.env.PLATFORM_INTERNAL_AUTH_SECRET = "synthetic-platform-internal-auth-secret";
+    process.env.DEPLOYMENT_ENVIRONMENT = "staging";
+    process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_staging_connect_test";
+    expect(loadConfig().discoverySuggestionReaderOrigin).toBe(origin);
+    for (const invalid of [
+      "http://127.0.0.1:8080",
+      "http://chase-sets-platform-chase-sets-platform-platform-api.chase-sets-platform.svc.cluster.local:8080",
+      origin.replace(".chase-sets-platform.", ".default."),
+      origin.replace(":8080", ":8081"),
+      `${origin}/suggest`,
+      `${origin}?redirect=1`,
+    ]) {
+      process.env.DISCOVERY_SUGGESTION_READER_ORIGIN = invalid;
+      expect(() => loadConfig()).toThrow("must be the isolated staging suggestion Service origin");
+    }
+
+    delete process.env.DISCOVERY_SUGGESTION_READER_ORIGIN;
+    expect(loadConfig().discoverySuggestionReaderOrigin).toBeUndefined();
   });
   it("defaults checkout admission open and parses the explicit closure switch", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";

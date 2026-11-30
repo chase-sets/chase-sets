@@ -134,6 +134,27 @@ export function createPolicyResolver(options: CreatePolicyResolverOptions): Poli
   return { resolvePolicy, cache };
 }
 
+export function createFreshPolicyWindowSource<Value>(db: PgQueryable, definition: PolicyDefinition<Value>) {
+  return {
+    policyKey: definition.policyKey,
+    read: async (at: string) => {
+      // Use a new resolver so a failed public read cannot serve a previously cached value.
+      const current = await createPolicyResolver({ db }).resolvePolicy(definition, { at });
+      const candidates = await listActivePolicyDocuments(db, definition.policyKey);
+      return {
+        current: { value: current.value, effectiveFrom: current.effectiveFrom },
+        upcoming: candidates
+          .filter((candidate) => Date.parse(candidate.effective_from) > Date.parse(at))
+          .map((candidate) => ({
+            value: definition.decodeValue(candidate.value as JsonValue),
+            effectiveFrom: candidate.effective_from,
+            effectiveUntil: candidate.effective_until,
+          })),
+      };
+    },
+  };
+}
+
 /** Candidates are ordered `effectiveFrom` DESC, so the first window match is the latest applicable revision. */
 function pickEffectiveCandidate(
   candidates: readonly PolicyDocumentCandidate[],

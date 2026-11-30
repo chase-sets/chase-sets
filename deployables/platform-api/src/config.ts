@@ -350,6 +350,7 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
     catalogAssetStorage: PlatformApiCatalogAssetStorageConfig;
     listingPhotoStorage: PlatformApiListingPhotoStorageConfig;
     discoverySearchEmbeddings: PlatformApiDiscoverySearchEmbeddingConfig;
+    discoverySuggestionReaderOrigin?: string;
     stripeGoLive: StripeGoLiveCheckReport;
     providerModeObservation: PlatformApiProviderModeObservation;
     ucpBusinessSigningKeys?: UcpBusinessSigningKeySet;
@@ -477,6 +478,24 @@ function loadStagingPersonaMagicLinkVerifierSha256(environmentName: string | und
   }
   if (!/^[a-f0-9]{64}$/.test(configured)) {
     throw new Error(`${STAGING_PERSONA_MAGIC_LINK_VERIFIER_ENV} must be a lowercase SHA-256 digest.`);
+  }
+  return configured;
+}
+
+const DISCOVERY_SUGGESTION_READER_ORIGIN_ENV = "DISCOVERY_SUGGESTION_READER_ORIGIN";
+const DISCOVERY_SUGGESTION_STAGING_ORIGIN =
+  "http://discovery-suggestion-proof-chase-sets-platform-discovery-sugges.chase-sets-platform.svc.cluster.local:8080";
+
+function loadDiscoverySuggestionReaderOrigin(environmentName: string | undefined): string | undefined {
+  const configured = getOptionalEnv(DISCOVERY_SUGGESTION_READER_ORIGIN_ENV);
+  if (!configured) return undefined;
+  if (environmentName !== "staging") {
+    throw new Error(`${DISCOVERY_SUGGESTION_READER_ORIGIN_ENV} may only be configured for staging deployments.`);
+  }
+  if (configured !== DISCOVERY_SUGGESTION_STAGING_ORIGIN) {
+    throw new Error(
+      `${DISCOVERY_SUGGESTION_READER_ORIGIN_ENV} must be the isolated staging suggestion Service origin.`,
+    );
   }
   return configured;
 }
@@ -924,6 +943,7 @@ export function loadConfig(): PlatformApiConfig {
     },
     catalogAssetStorage,
     listingPhotoStorage,
+    discoverySuggestionReaderOrigin: loadDiscoverySuggestionReaderOrigin(baseConfig.deploymentEnvironment),
     discoverySearchEmbeddings: {
       apiKey: getOptionalEnv("VOYAGE_API_KEY"),
       model: getOptionalEnv("VOYAGE_EMBEDDING_MODEL") ?? "voyage-4-lite",
