@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import { createSettlementCheckoutBalanceCreditResolver } from "./balance-credit-hold-port";
 import { balanceCreditHoldId, createSettlementBalanceCreditResolver } from "./balance-credit-resolver";
 
 function fakeDb(availableBalanceAmount: string, activeHoldAmount = "0.00") {
@@ -73,19 +74,27 @@ describe("createSettlementBalanceCreditResolver", () => {
     });
   });
 
-  it("applies wallet balance once the wired resolver reports Terms accepted", async () => {
+  it("applies wallet balance through the checkout binding once the injected resolver reports Terms accepted", async () => {
     const termsAcceptanceResolver = {
       resolveTermsAcceptanceStatus: vi.fn(async () => ({ accepted: true, requiredVersion: "v2" })),
     };
-    const resolver = createSettlementBalanceCreditResolver(fakeDbWithAvailableBalance("30.00"), {
-      termsAcceptanceResolver,
+    const connect = vi.fn(async () => {
+      throw new Error("unexpected wallet write while resolving credit");
     });
+    const resolver = createSettlementCheckoutBalanceCreditResolver(
+      { ...fakeDbWithAvailableBalance("30.00"), connect },
+      termsAcceptanceResolver,
+    );
 
     const result = await resolver.resolveBalanceCredit(input);
 
     expect(result.appliedAmount).toBe("20.00");
     expect(result.remainingExternalAmount).toBe("30.00");
     expect(result.blockedReason).toBeNull();
+    expect(termsAcceptanceResolver.resolveTermsAcceptanceStatus).toHaveBeenCalledWith({
+      accountId: input.buyerAccountId,
+    });
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it("never checks Terms acceptance when no balance would apply anyway", async () => {

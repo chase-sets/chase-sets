@@ -5,7 +5,22 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import { createWalletRuntime } from "./runtime";
-import type { WalletSpendHoldPort } from "./balance-credit-resolver";
+import {
+  createSettlementBalanceCreditResolver,
+  type SettlementBalanceCreditResolver,
+  type TermsAcceptanceResolver,
+  type WalletSpendHoldPort,
+} from "./balance-credit-resolver";
+
+export function createSettlementCheckoutBalanceCreditResolver(
+  pool: PgTransactionalPool,
+  termsAcceptanceResolver: TermsAcceptanceResolver | undefined,
+): SettlementBalanceCreditResolver {
+  return createSettlementBalanceCreditResolver(pool, {
+    termsAcceptanceResolver,
+    walletSpendHolds: createSettlementWalletSpendHoldPort(pool),
+  });
+}
 
 /**
  * Builds the wallet write port that lets the cross-context balance-credit
