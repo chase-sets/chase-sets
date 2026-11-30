@@ -63,6 +63,7 @@ export type {
   SupportEvidenceCleanupStorage,
 } from "./features/support-requests/api/attachment-cleanup";
 export type { PlatformOperationsHostPorts, PlatformOperationsServices } from "./support/runtime-support/services";
+export { createPlatformOperationsPublicPolicySources } from "./support/runtime-support/public-policy-sources";
 export {
   createNoopRateLimitPolicyResolver,
   createRateLimitPolicyResolver,
