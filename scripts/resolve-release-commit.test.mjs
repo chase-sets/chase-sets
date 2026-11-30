@@ -165,11 +165,21 @@ describe("resolve release commit", () => {
       expect(step).not.toContain('git checkout --detach "$release_commit"');
     }
 
-    expect(resolveSteps[0]).toContain("RELEASE_REF: ${{ inputs.release_ref }}");
-    expect(resolveSteps[0]).toContain('--event-name "$GITHUB_EVENT_NAME"');
-    expect(resolveSteps[0]).toContain('--release-ref "$RELEASE_REF"');
-    expect(resolveSteps[0]).not.toContain('--release-ref "${{ inputs.release_ref }}"');
-    expect(resolveSteps[0]).toContain('--github-output "$GITHUB_OUTPUT"');
+    const platformWorkflow = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+    const platformResolver = platformWorkflow.jobs["resolve-release"].steps.find((step) => step.id === "release");
+    expect(platformResolver.env.RELEASE_REF).toBe("${{ inputs.release_ref }}");
+    expect(
+      platformResolver.run
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim()),
+    ).toEqual([
+      "set -euo pipefail",
+      "node ./scripts/resolve-release-commit.mjs \\",
+      '--event-name "$GITHUB_EVENT_NAME" \\',
+      '--release-ref "$RELEASE_REF" \\',
+      '--github-output "$GITHUB_OUTPUT"',
+    ]);
     expect(resolveSteps[1]).toContain('--github-output "$GITHUB_OUTPUT"');
     expect(resolveSteps[5]).toContain('--github-env "$GITHUB_ENV"');
     for (const step of resolveSteps.slice(2)) {
