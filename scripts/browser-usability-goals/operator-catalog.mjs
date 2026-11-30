@@ -198,7 +198,6 @@ export default {
       },
       paths: [
         "bounded-contexts/catalog/features/source-observations/ui/",
-        "bounded-contexts/catalog/support/route-support/admin-integrations/",
         "bounded-contexts/catalog/routes/admin/integrations",
       ],
     },
@@ -237,7 +236,7 @@ export default {
         "active-profile":
           "The tcgdex entry of catalogProviderIntegrationProfileVersions in bounded-contexts/catalog/features/source-observations/api/providers/registry.ts (profileVersion 2026.06.03, active), seeded by seedCatalogProviderIntegrationProfileVersions.",
         readiness:
-          "Provider readiness in the provider-detail read model (bounded-contexts/catalog/support/route-support/admin-integrations/provider-detail-loader.ts).",
+          "Provider readiness in the provider-detail read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/provider-detail-loader.ts).",
       },
       routes: {
         [catalogRoute("catalog-provider-detail")]: "active-profile",
@@ -258,12 +257,12 @@ export default {
       checks: ["kill-switches", "rollout-mode", "current-location", "job-status"],
       oracle: {
         "kill-switches":
-          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model (bounded-contexts/catalog/support/route-support/admin-integrations/governance-loader.ts).",
+          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/governance-loader.ts).",
         "rollout-mode": "rolloutMode.state in the same governance controls read model.",
         "current-location":
           "The canonical Settings child renders the identical governance surface; the governance path is a retained alias (bounded-contexts/catalog/routes/admin/integrations-settings.tsx). Confirm the participant ended on the Settings child, not only the alias.",
         "job-status":
-          "import-job-progress-summary in the health read model (bounded-contexts/catalog/support/route-support/admin-integrations/health-loader.ts); the bootstrap seed runs no import job.",
+          "import-job-progress-summary in the health read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/health-loader.ts); the bootstrap seed runs no import job.",
       },
       routes: {
         [catalogRoute("integrations-governance")]: "kill-switches",
