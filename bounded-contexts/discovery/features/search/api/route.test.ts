@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createDiscoveryItemSearchRuntime, type DiscoveryItemSearchServices } from "./runtime";
 import { discoveryItemSearchRoutes } from "./route";
+import { createDiscoverySuggestionReader } from "./suggestion-reader-client";
 import { DISCOVERY_SEARCH_QUERY_MAX_CODE_POINTS } from "../domain/normalization";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { Hono } from "hono";
@@ -420,7 +421,7 @@ describe("discovery item search routes", () => {
     const response = await app.request("/suggest?q=char&limit=1000");
 
     expect(response.status).toBe(200);
-    expect(services.suggestItems).toHaveBeenCalledWith("char", 1000);
+    expect(services.suggestItems).toHaveBeenCalledWith("char", 1000, { signal: expect.any(AbortSignal) });
     expect(await response.json()).toEqual({
       items: [
         {
@@ -435,12 +436,110 @@ describe("discovery item search routes", () => {
     });
   });
 
+  it("runs an injected suggestion reader through the incumbent GET and HEAD contracts", async () => {
+    const item = { catalogItemId: "cat_rust", title: "Mew", subtitle: null, slug: "mew", category: null };
+    const send = vi.fn(async (_request: Request) => Response.json({ items: [item], count: 1 }));
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const policy = vi.fn(resolveQueryVocabulary);
+    const app = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(
+        { db: { query }, eventStore: {} as never, checkpointStore: {} as never },
+        {
+          resolveQueryVocabulary: policy,
+          suggestionReader: createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000),
+        },
+      ),
+    );
+    const path = "/suggest?q=mew&q=ignored&limit=1000000000000000000000&limit=1";
+    const headers = { authorization: "Bearer synthetic-actor", cookie: "synthetic=session" };
+    const get = await app.request(path, { headers });
+    expect(get.status).toBe(200);
+    expect(await get.json()).toEqual({ items: [item], count: 1 });
+    const head = await app.request(path, { method: "HEAD", headers });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect((await app.request("/suggest?q=%20")).status).toBe(200);
+    expect((await app.request(path, { method: "POST" })).status).toBe(404);
+
+    expect(
+      send.mock.calls.map(([request]) => [request.method, new URL(request.url).search, [...request.headers]]),
+    ).toEqual([
+      ["GET", "?q=mew&limit=8", [["accept", "application/json"]]],
+      ["GET", "?q=mew&limit=8", [["accept", "application/json"]]],
+    ]);
+    expect(query).not.toHaveBeenCalled();
+    expect(policy).not.toHaveBeenCalled();
+  });
+
+  it("uses the incumbent without a reader port but does not retry there after a candidate refusal", async () => {
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const policy = vi.fn(resolveQueryVocabulary);
+    const deps = { db: { query }, eventStore: {} as never, checkpointStore: {} as never };
+    const send = vi.fn(async () => new Response(null, { status: 503 }));
+    const selected = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(deps, {
+        resolveQueryVocabulary: policy,
+        suggestionReader: createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000),
+      }),
+    );
+    const failure = vi.fn((_error: Error) => new Response(null, { status: 500 }));
+    selected.onError(failure);
+    const path = "/suggest?q=mew";
+
+    expect((await selected.request(path)).status).toBe(500);
+    expect(failure.mock.calls[0]?.[0].message).toBe("Discovery suggestion reader returned no usable response");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(query).not.toHaveBeenCalled();
+    expect(policy).not.toHaveBeenCalled();
+
+    const incumbent = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(deps, { resolveQueryVocabulary: policy }),
+    );
+    const result = await incumbent.request(path);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ items: [], count: 0 });
+    expect(policy).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the selected transport when the incoming suggestion request aborts", async () => {
+    let resolveStarted!: (signal: AbortSignal) => void;
+    const started = new Promise<AbortSignal>((resolve) => {
+      resolveStarted = resolve;
+    });
+    const send = vi.fn((request: Request) => {
+      resolveStarted(request.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      });
+    });
+    const services = createServices();
+    const app = discoveryItemSearchRoutes({
+      ...services,
+      suggestItems: createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000),
+    });
+    const failure = vi.fn((_error: Error) => new Response(null, { status: 500 }));
+    app.onError(failure);
+    const controller = new AbortController();
+    const request = new Request("http://platform.invalid/suggest?q=mew", { signal: controller.signal });
+    const result = app.fetch(request);
+
+    const downstream = await started;
+    const reason = new Error("private caller diagnostic");
+    controller.abort(reason);
+    expect(downstream.reason).toBe(reason);
+    expect((await result).status).toBe(500);
+    expect(failure.mock.calls[0]?.[0].message).toBe("Discovery suggestion reader returned no usable response");
+    expect(services.suggestItems).not.toHaveBeenCalled();
+  });
+
   it("forwards synonym suggestion text unchanged", async () => {
     const services = createServices();
     const app = discoveryItemSearchRoutes(services);
     const response = await app.request("/suggest?q=zard%204%2F102");
     expect(response.status).toBe(200);
-    expect(services.suggestItems).toHaveBeenCalledWith("zard 4/102", undefined);
+    expect(services.suggestItems).toHaveBeenCalledWith("zard 4/102", undefined, { signal: expect.any(AbortSignal) });
   });
 
   it("returns an empty suggestion list for an empty query", async () => {

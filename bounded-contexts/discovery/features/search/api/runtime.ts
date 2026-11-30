@@ -57,7 +57,11 @@ export type DiscoverySearchInvocationResult = DiscoverySearchResult &
   }>;
 
 export type DiscoveryItemSearchServices = Readonly<{
-  suggestItems: (query: string, limit?: number) => Promise<DiscoverySearchSuggestion[]>;
+  suggestItems: (
+    query: string,
+    limit?: number,
+    options?: Readonly<{ signal: AbortSignal }>,
+  ) => Promise<DiscoverySearchSuggestion[]>;
   searchItems: (
     params?: DiscoverySearchParams,
     options?: Readonly<{ signal?: AbortSignal; correlationId?: string }>,
@@ -73,6 +77,7 @@ export type DiscoveryItemSearchServices = Readonly<{
 export type DiscoverySearchRetrievalOptions = Readonly<{
   /** The Query Vocabulary in force, read once by each search, suggestion and bulk-add preview request. */
   resolveQueryVocabulary: () => Promise<QueryVocabulary>;
+  suggestionReader?: DiscoveryItemSearchServices["suggestItems"];
   provider?: DiscoveryEmbeddingProvider;
   cache?: QueryEmbeddingCache;
   rescueEnabled?: boolean;
@@ -86,8 +91,9 @@ export function createDiscoveryItemSearchRuntime(
   retrieval: DiscoverySearchRetrievalOptions,
 ): DiscoveryItemSearchServices {
   return {
-    suggestItems: async (query, limit) =>
-      suggestDiscoveryItems(deps.db, query, await retrieval.resolveQueryVocabulary(), limit),
+    suggestItems:
+      retrieval.suggestionReader ??
+      (async (query, limit) => suggestDiscoveryItems(deps.db, query, await retrieval.resolveQueryVocabulary(), limit)),
     searchItems: async (params = {}, options = {}) => {
       const startedAt = performance.now();
       const normalizedSearch = normalizeSimpleSearchText(params.search ?? "")

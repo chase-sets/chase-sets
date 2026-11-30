@@ -1,4 +1,5 @@
 export { createDiscoveryRequestApiClient } from "./support/request-support/api-client";
+export { createDiscoverySuggestionReader } from "./features/search/api/suggestion-reader-client";
 export { DISCOVERY_SITEMAP_ENTITY_KINDS, DISCOVERY_SITEMAP_PAGE_SIZE } from "./support/market-support/queries";
 export type { DiscoverySitemapEntityKind, DiscoverySitemapEntityCounts } from "./support/client-support/contracts";
 export {

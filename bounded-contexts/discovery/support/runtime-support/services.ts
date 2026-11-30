@@ -59,6 +59,7 @@ export type DiscoveryHostPorts = Readonly<{
     queryTimeoutMs?: number;
   }>;
   searchEmbeddingProvider?: DiscoveryEmbeddingProvider;
+  suggestionReader?: DiscoverySearchRetrievalOptions["suggestionReader"];
   searchTelemetry?: Pick<
     DiscoverySearchRetrievalOptions,
     "recordSearchQuery" | "recordQueryEmbeddingLoad" | "recordSearchRetrievalFailure"
@@ -133,6 +134,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
   const retrievalProvider = embeddingRolloutEnabled ? embeddingProvider : undefined;
   const items = createDiscoveryItemRuntime(deps, {
     resolveQueryVocabulary: async () => (await policies.resolvePolicy(queryVocabularyPolicy)).value,
+    suggestionReader: ports.suggestionReader,
     provider: retrievalProvider,
     cache: retrievalProvider
       ? createQueryEmbeddingCache({
