@@ -111,6 +111,7 @@ import {
   type PlatformApiListingPhotoStorageConfig,
 } from "./config";
 import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiStartup } from "./database-pools";
+import { bindRealtimeLiveStores } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
 import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
@@ -409,19 +410,7 @@ await runPlatformApiStartup(runtimePools, async () => {
     throw new Error("Identity capability administration authority receipt refused boot.");
   }
   await runtime.initializeListingAuthority();
-  const realtimeStores = runtime.mountedContexts
-    .filter(
-      (entry) =>
-        entry.contextName === "catalog" ||
-        entry.contextName === "discovery" ||
-        entry.contextName === "marketplace" ||
-        entry.contextName === "platform-operations",
-    )
-    .map((entry) => ({
-      contextName: entry.contextName,
-      db: entry.pool,
-      notificationWaiterPool: entry.notificationWaiterPool ?? entry.pool,
-    }));
+  const realtimeStores = bindRealtimeLiveStores(runtime.mountedContexts);
   let realtimeActiveConnectionCount = 0;
   const realtimeObserver = {
     connectionOpened: (event) => {

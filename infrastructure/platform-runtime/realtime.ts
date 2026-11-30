@@ -53,6 +53,7 @@ import {
   runRealtimeProjectionTransaction,
   selectRealtimeStoresForTopics,
   type RealtimeContextStore,
+  type RealtimeContextRegistration,
   type RealtimeCursor,
   type RealtimeTopicLag,
 } from "./realtime-outbox-store";
@@ -111,6 +112,12 @@ export type {
   RecordRealtimeProjectionPatchInput,
 } from "./realtime-outbox-store";
 export type { RealtimeTopicPolicy, RealtimeTopicPolicyManifest } from "./realtime-topic-policy";
+
+export type RealtimeContextOwner = Readonly<{
+  store: RealtimeContextRegistration;
+  wakeAndMaintenance: boolean;
+  topicPolicy?: RealtimeTopicPolicyManifest;
+}>;
 
 export type {
   RealtimeMessage,
