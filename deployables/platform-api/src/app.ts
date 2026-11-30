@@ -37,7 +37,6 @@ import {
   createCommercialTermsResolver,
   createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
-  type CommercialTermsResolver,
 } from "@chase-sets/commercial-terms/server";
 import {
   createDiscoveryUcpHandlers,
@@ -54,12 +53,7 @@ import {
   type CatalogOperatorAuthority,
   catalogRealtimeTopicPolicyManifest,
 } from "@chase-sets/catalog/server";
-import {
-  pricingRealtimeManifest,
-  createBuyerOfferPricing,
-  createChannelConnectionIdentityReader,
-  type PricingHostPorts,
-} from "@chase-sets/pricing/server";
+import { pricingRealtimeManifest, createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
@@ -638,15 +632,14 @@ export function createPlatformApiHost(
   };
   const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator =
     createInventorySavedListImportBatchCreator(() => runtime?.services.inventory);
-  const pricingHostPorts: PricingHostPorts | undefined = pricingPool
-    ? {
-        commercialTermsResolver: requirePricingCommercialTermsResolver(commercialTermsResolver),
-        channelConnectionIdentityReader: createChannelConnectionIdentityReader(() => {
-          const services = runtime?.services.channels;
-          return isChannelsServices(services) ? services.connections : undefined;
-        }),
-      }
-    : undefined;
+  const pricingHostPorts = createPricingHostPorts({
+    hasPricingPool: Boolean(pricingPool),
+    commercialTermsResolver,
+    getChannelConnections: () => {
+      const services = runtime?.services.channels;
+      return isChannelsServices(services) ? services.connections : undefined;
+    },
+  });
 
   const providerConnectionsCrossContext: ProviderConnectionsCrossContextPort = {
     catalog: createCatalogProviderConnectionsReadSource(
@@ -810,13 +803,6 @@ function lazyPolicyConsoleWritePort(
       requirePolicies().revisePolicyDocument(definition, documentId, params, context),
     resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
   };
-}
-
-function requirePricingCommercialTermsResolver(resolver: CommercialTermsResolver | undefined): CommercialTermsResolver {
-  if (!resolver) {
-    throw new Error("Pricing cannot be mounted without the Commercial Terms resolver host port.");
-  }
-  return resolver;
 }
 
 export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatformApiOptions = {}) {
