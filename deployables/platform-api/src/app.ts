@@ -184,7 +184,6 @@ import {
   type ReadinessCheck,
 } from "@chase-sets/platform-runtime/health";
 import { createApiHost, resolveApiHostMounts, type ApiHostRuntime } from "@chase-sets/platform-runtime/api";
-import { createPlatformApiInventoryDraftListingConsumer } from "./inventory-draft-listing-consumer";
 import {
   createEvidenceWindowRegistrationRoutes,
   createEvidenceWindowSourceAdmissionMiddleware,
@@ -244,10 +243,9 @@ import {
 } from "@chase-sets/channels/server";
 import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
+  bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
-  type MarketplaceChannelInboundClampCapability,
-  type MarketplaceChannelInboundClampPort,
   type MarketplaceServices,
 } from "@chase-sets/marketplace/server";
 
@@ -255,13 +253,6 @@ export type PlatformIdentityServices = Readonly<{
   auth: ReturnType<typeof authModule.createServices>;
   identity: ReturnType<typeof identityModule.createServices>;
 }>;
-
-export function createPlatformApiMarketplaceChannelInboundClampBinding(
-  mounted: boolean,
-  getServices: () => Readonly<{ channelInboundClamp: MarketplaceChannelInboundClampPort }> | undefined,
-): MarketplaceChannelInboundClampCapability {
-  return createMarketplaceChannelInboundClampCapability(mounted, getServices);
-}
 
 export type BuildPlatformApiOptions = Readonly<{
   widgetResources?: CreateMcpRoutesOptions["widgetResources"];
@@ -311,8 +302,10 @@ export function createPlatformApiHost(
     }>,
 ): ApiHostRuntime & Readonly<{ initializeListingAuthority: () => Promise<void> }> {
   let runtime: ApiHostRuntime | null = null;
-  const inventoryDraftListingConsumer = createPlatformApiInventoryDraftListingConsumer(
-    () => runtime?.services.marketplace as MarketplaceServices | undefined,
+  const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer(
+    () =>
+      (runtime?.services.marketplace as Pick<MarketplaceServices, "inventoryDraftListingConsumer"> | undefined)
+        ?.inventoryDraftListingConsumer,
   );
   const runtimeProfile = options.runtimeProfile ?? "public";
   const commercialTermsPool = getPlatformApiPool(options.pools["commercial-terms"]);
@@ -379,10 +372,6 @@ export function createPlatformApiHost(
         () => (runtime?.services.settlement as SettlementServices | undefined)?.payoutReviewHold,
       )
     : undefined;
-  const marketplaceChannelInboundClamp = createPlatformApiMarketplaceChannelInboundClampBinding(
-    Boolean(marketplacePool),
-    () => runtime?.services.marketplace as MarketplaceServices | undefined,
-  );
   const opsMarketAnalyticsCrossContext: OpsMarketAnalyticsCrossContextPort | undefined = pricingPool
     ? createPlatformMarketAnalyticsReads(pricingPool)
     : undefined;
@@ -768,7 +757,10 @@ export function createPlatformApiHost(
           }
         : {}),
       inventorySavedListImportBatchCreator,
-      marketplaceChannelInboundClamp,
+      marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(
+        Boolean(marketplacePool),
+        () => runtime?.services.marketplace as Pick<MarketplaceServices, "channelInboundClamp"> | undefined,
+      ),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createConnectorOAuthService(
         () => {

@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { InventoryDraftListingConsumer, MarketplaceServices } from "@chase-sets/marketplace/server";
-import { createPlatformApiInventoryDraftListingConsumer } from "../src/inventory-draft-listing-consumer";
+import {
+  bindInventoryDraftListingConsumer,
+  type InventoryDraftListingConsumer,
+  type MarketplaceServices,
+} from "@chase-sets/marketplace/server";
 import { createPlatformApiHost } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -62,7 +65,9 @@ describe("issue-7169-c4-consumer-rollout platform-api", () => {
     const owner: Pick<MarketplaceServices, "inventoryDraftListingConsumer"> = {
       inventoryDraftListingConsumer: { accept, readReceipt },
     };
-    const port: InventoryDraftListingConsumer = createPlatformApiInventoryDraftListingConsumer(() => owner);
+    const port: InventoryDraftListingConsumer = bindInventoryDraftListingConsumer(
+      () => owner.inventoryDraftListingConsumer,
+    );
     const message = { synthetic: "opaque-message" };
     const context = {
       tenantId: "tnt_c4",
@@ -75,7 +80,7 @@ describe("issue-7169-c4-consumer-rollout platform-api", () => {
   });
 
   it("fails closed when the context is not mounted, rather than accepting a placeholder", async () => {
-    const port = createPlatformApiInventoryDraftListingConsumer(() => undefined);
+    const port = bindInventoryDraftListingConsumer(() => undefined);
     const context = {
       tenantId: "tnt_c4",
       audit: { performedByUserId: "usr_c4", forAccountId: "acc_c4" },
@@ -84,14 +89,20 @@ describe("issue-7169-c4-consumer-rollout platform-api", () => {
       code: "inventory-draft-unavailable",
       diagnostic: "consumer-unbound",
     });
+    await expect(port.readReceipt("imr_c4_1", context)).rejects.toMatchObject({
+      code: "inventory-draft-unavailable",
+      diagnostic: "consumer-unbound",
+    });
   });
 
   it("keeps the real composition root bound before any Inventory producer is enabled (unbound-consumer-port control)", () => {
     const source = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
-    expect(source).toContain("createPlatformApiInventoryDraftListingConsumer(");
+    expect(source).toMatch(
+      /const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer\(\s*\(\) =>\s*\(runtime\?\.services\.marketplace\b[\s\S]*?\?\.inventoryDraftListingConsumer,\s*\)/,
+    );
+    expect(source).not.toContain("createPlatformApiInventoryDraftListingConsumer");
     expect(/hostPorts:\s*\{\s*inventoryDraftListingConsumer,/.test(source)).toBe(true);
     expect(source).toContain("draftListingDelivery: inventoryDraftListingConsumer");
-    expect(source).toContain("runtime?.services.marketplace as MarketplaceServices | undefined");
     expect(source).not.toContain("draftListingCreator");
     expect(source).not.toContain("createBatchDraftListingFromInventorySnapshot");
   });
