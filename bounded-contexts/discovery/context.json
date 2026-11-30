@@ -521,6 +521,11 @@
       "purpose": "Records the redaction-safe lexical, rescue, structured, or corrected mode used by each Discovery Search Query."
     },
     {
+      "portName": "suggestionReader",
+      "providedBy": "platform-api",
+      "purpose": "Optional restricted suggestions read; absence keeps the incumbent Discovery search projection query."
+    },
+    {
       "portName": "rateLimitPolicyResolver",
       "providedBy": "platform-operations",
       "purpose": "Resolve the runtime-configurable rate-limit policy for anonymous product-alert capture without Discovery querying Platform Operations storage."
