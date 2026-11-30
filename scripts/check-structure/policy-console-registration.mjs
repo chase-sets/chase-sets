@@ -16,7 +16,8 @@
 //     definition pass unread.
 //   - Registration follows the owner factories the API actually passes to
 //     `createApiHost`, plus Platform Operations' `ownPolicyDefinitions`.
-//     A mention in an unused export, public source or resolver does not count.
+//     A mention in an unused export, public source, resolver or different
+//     owner's list does not count.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -218,6 +219,9 @@ function namesInArrays(source, arrayPattern) {
 }
 
 const ownerSourceModule = "./support/runtime-support/policy-console-source";
+const pricingHostPortsModule = "./support/runtime-support/host-ports";
+const pricingHostPortsFile = "bounded-contexts/pricing/support/runtime-support/host-ports.ts";
+const policyConsolePort = "policyConsoleCrossContext";
 
 function parse(sourceByFile, file) {
   const source = sourceByFile.get(file);
@@ -233,18 +237,69 @@ function initializer(body, name) {
   }
 }
 
+function isNamedAssignment(property, name) {
+  return ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === name;
+}
+
 function assignment(object, name) {
   if (!object || !ts.isObjectLiteralExpression(object)) return;
-  return object.properties.find(
-    (property) => ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === name,
-  )?.initializer;
+  return object.properties.find((property) => isNamedAssignment(property, name))?.initializer;
 }
 
 function compact(node) {
   return node?.getText().replace(/\s/g, "");
 }
 
-function composedSources(app) {
+function spreadMayWrite(expression, name) {
+  if (ts.isParenthesizedExpression(expression)) return spreadMayWrite(expression.expression, name);
+  if (ts.isObjectLiteralExpression(expression)) {
+    return expression.properties.some((property) => propertyMayWrite(property, name));
+  }
+  if (ts.isConditionalExpression(expression)) {
+    return spreadMayWrite(expression.whenTrue, name) || spreadMayWrite(expression.whenFalse, name);
+  }
+  return true;
+}
+
+function propertyMayWrite(property, name) {
+  if (ts.isSpreadAssignment(property)) return spreadMayWrite(property.expression, name);
+  const key = property.name;
+  if (!key) return true;
+  if (ts.isComputedPropertyName(key)) {
+    return !ts.isStringLiteral(key.expression) || key.expression.text === name;
+  }
+  return !(ts.isIdentifier(key) || ts.isStringLiteral(key) || ts.isNumericLiteral(key)) || key.text === name;
+}
+
+// This is the one nonliteral spread after the console port. Verify the
+// actual Pricing factory's return values rather than trusting its type.
+function pricingSpreadMayWrite(body, imports, sourceByFile) {
+  const value = initializer(body, "pricingHostPorts");
+  const factory = "createPricingHostPorts";
+  if (
+    !value ||
+    !ts.isCallExpression(value) ||
+    compact(value.expression) !== factory ||
+    imports.get(factory) !== "pricing"
+  )
+    return true;
+  const pricing = ownerFactoryBody(sourceByFile, "pricing", factory, pricingHostPortsModule);
+  if (pricing?.body.statements.length !== 3) return true;
+  const [unmounted, unavailable, returned] = pricing.body.statements;
+  return (
+    compact(unmounted) !== "if(!hasPricingPool)returnundefined;" ||
+    !ts.isIfStatement(unavailable) ||
+    !!unavailable.elseStatement ||
+    !ts.isBlock(unavailable.thenStatement) ||
+    unavailable.thenStatement.statements.length !== 1 ||
+    !ts.isThrowStatement(unavailable.thenStatement.statements[0]) ||
+    !ts.isReturnStatement(returned) ||
+    !returned.expression ||
+    spreadMayWrite(returned.expression, policyConsolePort)
+  );
+}
+
+function composedSources(app, imports, sourceByFile) {
   const body = app?.statements.find(
     (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "createPlatformApiHost",
   )?.body;
@@ -258,21 +313,41 @@ function composedSources(app) {
       ts.isCallExpression(statement.expression.right) &&
       compact(statement.expression.right.expression) === "createApiHost",
   )?.expression.right;
-  const ports = assignment(hostCall?.arguments[2], "hostPorts");
+  const options = hostCall?.arguments[2];
   if (
     compact(hostCall?.arguments[0]) !== "apiContextRegistry" ||
     !hostCall?.arguments[1] ||
     !ts.isStringLiteral(hostCall.arguments[1]) ||
     hostCall.arguments[1].text !== "platform-api" ||
-    !ports ||
-    !ts.isObjectLiteralExpression(ports) ||
-    !ports.properties.some(
-      (port) =>
-        ts.isSpreadAssignment(port) &&
-        compact(port.expression) === "(policyConsoleCrossContext?{policyConsoleCrossContext}:{})",
-    ) ||
+    !options ||
+    !ts.isObjectLiteralExpression(options) ||
     compact(initializer(body, "policyConsoleCrossContext")) !==
       "policyConsoleCrossContextSources.length>0?{sources:policyConsoleCrossContextSources}:undefined"
+  )
+    return;
+
+  const portsIndex = options.properties.findIndex((property) => isNamedAssignment(property, "hostPorts"));
+  if (
+    portsIndex === -1 ||
+    options.properties.slice(portsIndex + 1).some((property) => propertyMayWrite(property, "hostPorts"))
+  )
+    return;
+  const ports = options.properties[portsIndex].initializer;
+  if (!ts.isObjectLiteralExpression(ports)) return;
+  const consoleIndex = ports.properties.findIndex(
+    (port) =>
+      ts.isSpreadAssignment(port) &&
+      compact(port.expression) === "(policyConsoleCrossContext?{policyConsoleCrossContext}:{})",
+  );
+  if (
+    consoleIndex === -1 ||
+    ports.properties
+      .slice(consoleIndex + 1)
+      .some((port) =>
+        ts.isSpreadAssignment(port) && compact(port.expression) === "(pricingHostPorts??{})"
+          ? pricingSpreadMayWrite(body, imports, sourceByFile)
+          : propertyMayWrite(port, policyConsolePort),
+      )
   )
     return;
 
@@ -297,11 +372,7 @@ function ownerImports(app) {
     const bindings = statement.importClause?.namedBindings;
     if (!owner || statement.importClause.isTypeOnly || !bindings || !ts.isNamedImports(bindings)) continue;
     for (const binding of bindings.elements) {
-      if (
-        !binding.isTypeOnly &&
-        !binding.propertyName &&
-        /^create[A-Z]\w*PolicyConsoleSource$/.test(binding.name.text)
-      ) {
+      if (!binding.isTypeOnly && !binding.propertyName) {
         imports.set(binding.name.text, owner);
       }
     }
@@ -309,7 +380,7 @@ function ownerImports(app) {
   return imports;
 }
 
-function ownerDefinitions(sourceByFile, owner, factory) {
+function ownerFactoryBody(sourceByFile, owner, factory, modulePath) {
   const barrel = parse(sourceByFile, `bounded-contexts/${owner}/server.ts`);
   if (
     !barrel?.statements.some(
@@ -318,7 +389,7 @@ function ownerDefinitions(sourceByFile, owner, factory) {
         !statement.isTypeOnly &&
         statement.moduleSpecifier &&
         ts.isStringLiteral(statement.moduleSpecifier) &&
-        statement.moduleSpecifier.text === ownerSourceModule &&
+        statement.moduleSpecifier.text === modulePath &&
         statement.exportClause &&
         ts.isNamedExports(statement.exportClause) &&
         statement.exportClause.elements.some(
@@ -327,7 +398,7 @@ function ownerDefinitions(sourceByFile, owner, factory) {
     )
   )
     return;
-  const file = `bounded-contexts/${owner}/${ownerSourceModule.slice(2)}.ts`;
+  const file = `bounded-contexts/${owner}/${modulePath.slice(2)}.ts`;
   const source = parse(sourceByFile, file);
   const body = source?.statements.find(
     (statement) =>
@@ -335,7 +406,14 @@ function ownerDefinitions(sourceByFile, owner, factory) {
       statement.name?.text === factory &&
       statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
   )?.body;
-  if (body?.statements.length !== 2 || compact(body.statements[0]) !== "if(!db)returnundefined;") return;
+  if (body) return { file, body };
+}
+
+function ownerDefinitions(sourceByFile, owner, factory) {
+  const source = ownerFactoryBody(sourceByFile, owner, factory, ownerSourceModule);
+  if (!source) return;
+  const { file, body } = source;
+  if (body.statements.length !== 2 || compact(body.statements[0]) !== "if(!db)returnundefined;") return;
   const returned = body.statements[1];
   if (!ts.isReturnStatement(returned)) return;
   const contextName = assignment(returned.expression, "contextName");
@@ -364,10 +442,11 @@ export function findRegisteredPolicyNames(sourceByFile) {
   const app = parse(sourceByFile, policyConsoleCrossContextRegistrationFile);
   const imports = ownerImports(app);
   const crossContext = [];
-  const composition = composedSources(app);
+  const composition = composedSources(app, imports, sourceByFile);
   for (const call of composition?.calls ?? []) {
     if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) continue;
     const factory = call.expression.text;
+    if (!/^create[A-Z]\w*PolicyConsoleSource$/.test(factory)) continue;
     const owner = imports.get(factory);
     if (!owner) continue;
     const pool = owner.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) + "Pool";
@@ -389,15 +468,19 @@ export function findRegisteredPolicyNames(sourceByFile) {
   return {
     crossContextArrayCount: crossContext.length,
     ownArrayCount: own.arrayCount,
-    fileByName: new Map([
-      ...crossContext.flatMap(({ file, names }) => names.map((name) => [name, file])),
-      ...own.names.map((name) => [name, policyConsoleOwnRegistrationFile]),
-    ]),
+    registrations: [
+      ...crossContext.flatMap(({ file, names }) => names.map((symbol) => ({ symbol, file }))),
+      ...own.names.map((symbol) => ({ symbol, file: policyConsoleOwnRegistrationFile })),
+    ],
   };
 }
 
 function exceptionKey({ file, symbol }) {
   return `${file}#${symbol}`;
+}
+
+function policyOwner(file) {
+  return /^bounded-contexts\/([^/]+)\//.exec(file)?.[1];
 }
 
 /**
@@ -426,6 +509,7 @@ export function findPolicyConsoleRegistrationViolations(
     if (
       relativeFile === policyConsoleCrossContextRegistrationFile ||
       relativeFile === policyConsoleOwnRegistrationFile ||
+      relativeFile === pricingHostPortsFile ||
       /^bounded-contexts\/[^/]+\/(?:server\.ts|support\/runtime-support\/policy-console-source\.ts)$/.test(relativeFile)
     ) {
       registrationSources.set(relativeFile, record.source);
@@ -462,12 +546,23 @@ export function findPolicyConsoleRegistrationViolations(
       );
     }
   }
-  for (const [name, registrationFile] of registration.fileByName) {
-    if (!declarationsBySymbol.has(name)) {
+  const registeredKeys = new Set();
+  for (const { symbol, file } of registration.registrations) {
+    const candidates = declarationsBySymbol.get(symbol);
+    if (!candidates) {
       violations.push(
-        `${registrationFile}: registered policy name ${name} matches no definePolicy declaration; register the declared constant itself so the policy console registration guard can match it`,
+        `${file}: registered policy name ${symbol} matches no definePolicy declaration; register the declared constant itself so the policy console registration guard can match it`,
+      );
+      continue;
+    }
+    const owner = policyOwner(file);
+    const owned = candidates.filter((candidate) => policyOwner(candidate.file) === owner);
+    if (owned.length === 0) {
+      violations.push(
+        `${file}: registered policy ${symbol} is not declared by ${owner}; register it in its own context`,
       );
     }
+    for (const declaration of owned) registeredKeys.add(exceptionKey(declaration));
   }
 
   const exceptionKeys = new Set();
@@ -484,7 +579,7 @@ export function findPolicyConsoleRegistrationViolations(
     }
     if (!declarationKeys.has(key)) {
       violations.push(`${where} matches no definePolicy declaration; delete the stale entry`);
-    } else if (registration.fileByName.has(exception.symbol)) {
+    } else if (registeredKeys.has(key)) {
       violations.push(`${where} is now registered in the platform policy console; delete the entry`);
     }
   }
@@ -492,7 +587,7 @@ export function findPolicyConsoleRegistrationViolations(
   const registered = [];
   const excepted = [];
   for (const declaration of declarations) {
-    if (registration.fileByName.has(declaration.symbol)) {
+    if (registeredKeys.has(exceptionKey(declaration))) {
       registered.push(declaration);
     } else if (exceptionKeys.has(exceptionKey(declaration))) {
       excepted.push(declaration);

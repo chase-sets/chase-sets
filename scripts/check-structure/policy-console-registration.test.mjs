@@ -9,7 +9,7 @@ import {
   isPolicyDeclarationGuardedFile,
   policyConsoleCrossContextRegistrationFile,
   policyConsoleOwnRegistrationFile,
-  validatePolicyConsoleRegistration,
+  readPolicyDeclarationGuardSources,
 } from "./policy-console-registration.mjs";
 import { policyConsoleRegistrationExceptions } from "./policy-console-registration-exceptions.mjs";
 
@@ -28,6 +28,15 @@ export const registeredOwnPolicy = definePolicy({ policyKey: "platform-operation
 const settlementSourceFile = "bounded-contexts/settlement/support/runtime-support/policy-console-source.ts";
 const settlementCall =
   "createSettlementPolicyConsoleSource(settlementPool, () => readPolicyConsoleWritePort(runtime?.services.settlement))";
+const consolePortSpread = "...(policyConsoleCrossContext ? { policyConsoleCrossContext } : {})";
+
+function replaceSource(sources, file, before, after) {
+  const record = sources.find(({ relativePath }) => relativePath === file);
+  expect(record.source.split(before)).toHaveLength(2);
+  return sources.map((source) =>
+    source === record ? { ...source, source: source.source.replace(before, after) } : source,
+  );
+}
 
 function consoleSources({ crossContext = ["registeredCrossContextPolicy"], own = ["registeredOwnPolicy"] } = {}) {
   return [
@@ -154,7 +163,8 @@ export const multiLineProbePolicy = definePolicy<
 
 describe("policy console registration guard", () => {
   describe("the repository", () => {
-    const result = validatePolicyConsoleRegistration({ repoRoot });
+    const sources = readPolicyDeclarationGuardSources({ repoRoot });
+    const result = findPolicyConsoleRegistrationViolations(sources);
     const symbols = result.declarations.map(({ symbol }) => symbol);
 
     it("reports no violation", () => {
@@ -202,6 +212,78 @@ describe("policy console registration guard", () => {
         excepted: result.excepted.length,
       }).toEqual({ declarations: 56, registered: 37, excepted: 19 });
       expect(result.excepted).toHaveLength(policyConsoleRegistrationExceptions.length);
+    });
+
+    it("does not credit Discovery's policy when only Payments registers it", () => {
+      const withoutDiscovery = replaceSource(
+        sources,
+        policyConsoleCrossContextRegistrationFile,
+        "    createDiscoveryPolicyConsoleSource(discoveryPool, () => readPolicyConsoleWritePort(runtime?.services.discovery)),",
+        "",
+      );
+      const paymentsFile = "bounded-contexts/payments/support/runtime-support/policy-console-source.ts";
+      const moved = replaceSource(
+        replaceSource(
+          withoutDiscovery,
+          paymentsFile,
+          "export function createPaymentsPolicyConsoleSource",
+          'import { queryVocabularyPolicy } from "@chase-sets/discovery/server";\nexport function createPaymentsPolicyConsoleSource',
+        ),
+        paymentsFile,
+        "definitions: [walletFundingLimitsPolicy, cardAuthenticationPolicy]",
+        "definitions: [walletFundingLimitsPolicy, cardAuthenticationPolicy, queryVocabularyPolicy]",
+      );
+      const checked = findPolicyConsoleRegistrationViolations(moved);
+
+      expect(checked.registered).toEqual(result.registered.filter(({ symbol }) => symbol !== "queryVocabularyPolicy"));
+      expect(checked.excepted).toEqual(result.excepted);
+      expect(checked.violations).toEqual([
+        expect.stringContaining("policy declaration queryVocabularyPolicy is neither registered"),
+        expect.stringContaining("registered policy queryVocabularyPolicy is not declared by payments"),
+      ]);
+    });
+
+    function expectCrossContextWiringRejected(modified) {
+      const checked = findPolicyConsoleRegistrationViolations(modified);
+      const own = result.registered.filter(({ file }) => file.startsWith("bounded-contexts/platform-operations/"));
+      const crossContext = result.registered.filter((declaration) => !own.includes(declaration));
+      expect(crossContext).toHaveLength(32);
+      expect(checked.registered).toEqual(own);
+      expect(checked.excepted).toEqual(result.excepted);
+      expect(checked.violations).toHaveLength(33);
+      expect(checked.violations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("no composed owner policy console sources found"),
+          ...crossContext.map(({ symbol }) =>
+            expect.stringContaining("policy declaration " + symbol + " is neither registered"),
+          ),
+        ]),
+      );
+    }
+
+    it.each([
+      ["an explicit property", "policyConsoleCrossContext: undefined,"],
+      [
+        "a conditional spread with a computed key",
+        '...(pricingPool ? { ["policyConsoleCrossContext"]: undefined } : {}),',
+      ],
+      ["an opaque spread", "...options.hostPorts,"],
+    ])("rejects %s after the recognized console port spread", (_shape, override) => {
+      const original = consolePortSpread + ",";
+      expectCrossContextWiringRejected(
+        replaceSource(sources, policyConsoleCrossContextRegistrationFile, original, original + "\n      " + override),
+      );
+    });
+
+    it("rejects an overwrite from the later Pricing host ports factory", () => {
+      expectCrossContextWiringRejected(
+        replaceSource(
+          sources,
+          "bounded-contexts/pricing/support/runtime-support/host-ports.ts",
+          "  return {",
+          "  return {\n    policyConsoleCrossContext: undefined,",
+        ),
+      );
     });
 
     it("runs inside check:structure", () => {
@@ -254,7 +336,12 @@ describe("policy console registration guard", () => {
 
     it("reads the own registration list as well as the cross-context arrays", () => {
       const result = check(
-        [{ relativePath: probeFile, source: "export const ownedProbePolicy = definePolicy({});\n" }],
+        [
+          {
+            relativePath: probeFile.replace("settlement", "platform-operations"),
+            source: "export const ownedProbePolicy = definePolicy({});\n",
+          },
+        ],
         {
           own: ["registeredOwnPolicy", "ownedProbePolicy"],
         },
@@ -435,7 +522,13 @@ export const secondProbePolicy: PolicyDefinition<ProbeValue> = definePolicy({ po
         { crossContext: ["registeredCrossContextPolicy", "sharedProbePolicy"] },
       );
 
-      expect(result.violations).toEqual([expect.stringContaining("sharedProbePolicy is declared more than once")]);
+      expect(result.violations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("sharedProbePolicy is declared more than once"),
+          expect.stringContaining("policy declaration sharedProbePolicy is neither registered"),
+        ]),
+      );
+      expect(result.violations).toHaveLength(2);
     });
 
     it("fails for a registered name that matches no declaration", () => {
@@ -483,9 +576,9 @@ export const secondProbePolicy: PolicyDefinition<ProbeValue> = definePolicy({ po
         new Map(sources.map(({ relativePath, source }) => [relativePath, source])),
       );
 
-      expect([...registration.fileByName]).toEqual([
-        ["registeredCrossContextPolicy", settlementSourceFile],
-        ["registeredOwnPolicy", policyConsoleOwnRegistrationFile],
+      expect(registration.registrations).toEqual([
+        { symbol: "registeredCrossContextPolicy", file: settlementSourceFile },
+        { symbol: "registeredOwnPolicy", file: policyConsoleOwnRegistrationFile },
       ]);
       expect(registration.crossContextArrayCount).toBe(1);
       expect(registration.ownArrayCount).toBe(1);
