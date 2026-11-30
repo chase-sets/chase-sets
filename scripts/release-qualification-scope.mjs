@@ -305,6 +305,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-merge-qualification.yml": "release",
     "platform-merge-queue-posture.yml": "ci",
     "platform-observability-state-migration.yml": "release",
+    "platform-postgres-convergence-preflight.yml": "ci",
     "platform-postgres-growth-evidence.yml": "ci",
     "platform-postgres-slow-query-digest.yml": "ci",
     "platform-pr-scope.yml": "ci",
