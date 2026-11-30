@@ -5,6 +5,67 @@ import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 
 export const RELEASE_DISPATCH_SOURCES = Object.freeze(["automatic", "manual", "recovery", "emergency"]);
 
+const STAGING_RECOVERY_TITLE = "Platform Deploy (staging recovery only)";
+const STAGING_RECOVERY_VALIDATION = "Validate staging-only recovery request";
+const FULL_RELEASE_JOBS = new Set([
+  "Preflight Deployment Contract (production)",
+  "Reconcile Managed Postgres CA (production)",
+  "Reconcile Production Marker Only",
+  "App Platform Decommission Live Plans",
+  "Deploy Production",
+  "Dispatch Ephemeral Verification",
+  "Notify Production Deploy Incident",
+  "Notify Production Rollback Incident",
+  "Close Resolved Production Deploy Incidents",
+]);
+
+export function platformDeployRunScope(run, jobs = run.jobs ?? []) {
+  // The checked-in run-name is a fixed enum, not dispatch text. It exists even
+  // when the run is cancelled before GitHub can report any jobs or steps.
+  if (
+    run.name !== "Platform Deploy" ||
+    run.path !== ".github/workflows/platform-production.yml" ||
+    run.event !== "workflow_dispatch"
+  )
+    return "unknown";
+  const validation = jobs
+    .filter((job) => job.name === "Resolve Release")
+    .flatMap((job) => job.steps ?? [])
+    .filter((step) => step.name === STAGING_RECOVERY_VALIDATION);
+  if (run.display_title === "Platform Deploy") {
+    return validation.every((step) => step.conclusion === "skipped") ? "full" : "unknown";
+  }
+  if (
+    run.display_title === STAGING_RECOVERY_TITLE &&
+    run.head_branch === "main" &&
+    !jobs.some((job) => FULL_RELEASE_JOBS.has(job.name) && job.conclusion !== "skipped")
+  )
+    return "staging-only";
+  return "unknown";
+}
+
+export function stagingRecoveryJob(run, jobs = run.jobs ?? []) {
+  if (!Number.isSafeInteger(run.id) || run.id < 1 || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1)
+    return null;
+  const currentJobs = jobs.filter((job) => job.run_id === run.id && job.run_attempt === run.run_attempt);
+  const resolves = currentJobs.filter((job) => job.name === "Resolve Release");
+  const stages = currentJobs.filter((job) => job.name === "Deploy Staging");
+  const validation = (resolves[0]?.steps ?? []).filter((step) => step.name === STAGING_RECOVERY_VALIDATION);
+  if (
+    resolves.length !== 1 ||
+    resolves[0].conclusion !== "success" ||
+    validation.length !== 1 ||
+    validation[0].conclusion !== "success" ||
+    stages.length !== 1
+  )
+    return null;
+  const job = stages[0];
+  if (!job.conclusion || job.conclusion === "skipped") return null;
+  const applied = (job.steps ?? []).filter((step) => step.name === "Mark staging applied");
+  if (job.conclusion === "success" && (applied.length !== 1 || applied[0].conclusion !== "success")) return null;
+  return job;
+}
+
 export function parseReleaseDispatchContractArgs(argv, env = process.env) {
   return {
     releaseCommit: readOption(argv, "--release-commit") ?? readEnv("RELEASE_COMMIT", env),

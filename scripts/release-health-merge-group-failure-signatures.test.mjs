@@ -694,6 +694,128 @@ describe("GitHub event evaluation", () => {
     expect(logReadCancelled).toBe(true);
   });
 
+  it.each([
+    { label: "staging-only success", conclusion: "success", full: false, stageRecovered: true },
+    { label: "staging-only failure", conclusion: "failure", full: false, stageFailed: true },
+    { label: "cancelled before staging", conclusion: "cancelled", full: false, stage: "skipped" },
+    { label: "failed before staging", conclusion: "failure", full: false, stage: "skipped", resolve: "failure" },
+    { label: "build failure before staging", conclusion: "failure", full: false, stage: "skipped", build: "failure" },
+    { label: "cancelled before GitHub lists jobs", conclusion: "cancelled", full: false, noJobs: true },
+    { label: "conflicting title and validation", conclusion: "success", title: "Platform Deploy", full: false },
+    { label: "missing title", conclusion: "success", title: "", full: false },
+    { label: "unbound title", conclusion: "success", path: ".github/workflows/other.yml", full: false },
+    { label: "disallowed production execution", conclusion: "success", production: "success", full: false },
+    { label: "different attempt's staging result", conclusion: "success", stageAttempt: 1, full: false },
+    { label: "ordinary default-off success", conclusion: "success", full: true, recovered: true, stageRecovered: true },
+    {
+      label: "ordinary failure with production skipped",
+      conclusion: "failure",
+      full: true,
+      recovered: true,
+      stageFailed: true,
+    },
+  ])("scopes circuit observations and retry evidence: $label", async (control) => {
+    const { conclusion, full } = control;
+    const repository = "synthetic/release";
+    const candidateSha = "a".repeat(40);
+    const signature = buildDeliveryFailureSignature({ lane: "release-dispatch", workflow: "Platform Deploy" });
+    const stagingSignature = buildDeliveryFailureSignature({ lane: "staging", workflow: "Platform Deploy" });
+    const record = {
+      ...signature,
+      state: "repairing",
+      repairCandidateSha: candidateSha,
+      canonicalIssueNumber: 1,
+      observations: [{ runId: 100, runAttempt: 1 }],
+    };
+    const stageRecord = { ...record, ...stagingSignature, canonicalIssueNumber: 2, observations: [] };
+    const [buildSignature] = extractFailureSignatures("", {
+      lane: "release-dispatch",
+      workflow: "Platform Deploy",
+      jobName: "Build Release Image",
+    });
+    const holdingRecord = {
+      ...record,
+      ...buildSignature,
+      state: "holding",
+      canonicalIssueNumber: 3,
+      consecutiveSuccesses: 2,
+      observations: [],
+    };
+    const run = {
+      id: 100,
+      name: "Platform Deploy",
+      path: control.path ?? ".github/workflows/platform-production.yml",
+      display_title: control.title ?? (full ? "Platform Deploy" : "Platform Deploy (staging recovery only)"),
+      event: "workflow_dispatch",
+      head_branch: "main",
+      head_sha: "b".repeat(40),
+      run_attempt: 2,
+      conclusion,
+    };
+    const stage = control.stage ?? conclusion;
+    const jobs = control.noJobs
+      ? []
+      : [
+          {
+            id: 10,
+            name: "Resolve Release",
+            conclusion: control.resolve ?? "success",
+            steps: [
+              {
+                name: "Validate staging-only recovery request",
+                conclusion: full ? "skipped" : (control.resolve ?? "success"),
+              },
+            ],
+          },
+          { id: 11, name: "Build Release Image", conclusion: control.build ?? "success" },
+          {
+            id: 12,
+            name: "Deploy Staging",
+            conclusion: stage,
+            steps: [{ name: "Mark staging applied", conclusion: stage === "success" ? "success" : "skipped" }],
+          },
+          { id: 13, name: "Deploy Production", conclusion: control.production ?? "skipped" },
+        ].map((job) => ({ ...job, run_id: 100, run_attempt: job.id === 12 ? (control.stageAttempt ?? 2) : 2 }));
+    const result = await collectMergeGroupFailureSignatures({
+      repository,
+      checkedAt: "2026-07-17T12:00:00.000Z",
+      sourceRunId: String(run.id),
+      mutate: false,
+      apiBaseUrl: "https://api.github.test",
+      fetchImpl: async (url, request) => {
+        expect(request.method).toBe("GET");
+        switch (new URL(url).pathname) {
+          case `/repos/${repository}/issues`:
+            return Response.json(
+              [record, stageRecord, holdingRecord].map((entry) => ({
+                number: entry.canonicalIssueNumber,
+                state: "open",
+                title: "[Delivery circuit] synthetic",
+                body: renderCircuitMarker(entry),
+              })),
+            );
+          case `/repos/${repository}/actions/runs/100`:
+            return Response.json(run);
+          case `/repos/${repository}/actions/runs/100/jobs`:
+            return Response.json({ jobs });
+          case `/repos/${repository}/actions/jobs/10/logs`:
+            return new Response(`Resolved release commit ${candidateSha}.`);
+          default:
+            throw new Error(`Unexpected request: ${url}`);
+        }
+      },
+    });
+    const bySignature = (entry) => result.record.circuits.find(({ signature }) => signature === entry.signature);
+    expect(bySignature(record)?.state).toBe(control.recovered ? "recovered" : "repairing");
+    expect(bySignature(holdingRecord)).toMatchObject(
+      control.recovered
+        ? { state: "recovered", consecutiveSuccesses: 3 }
+        : { state: "holding", consecutiveSuccesses: 2 },
+    );
+    expect(bySignature(stageRecord)?.state).toBe(control.stageRecovered ? "recovered" : "repairing");
+    expect(result.record.circuits.some((entry) => entry.job === "Deploy Staging")).toBe(Boolean(control.stageFailed));
+  });
+
   it("reconciles the three production controls into separate open incident records", async () => {
     const fixture = await readFixture("production-failed-step-errors.json");
     const incidentNumbers = [6267, 6268, 6270];
@@ -718,6 +840,8 @@ describe("GitHub event evaluation", () => {
           workflow_runs: fixture.cases.map((entry, index) => ({
             id: entry.runId,
             name: "Platform Deploy",
+            path: ".github/workflows/platform-production.yml",
+            display_title: "Platform Deploy",
             event: "workflow_dispatch",
             conclusion: "failure",
             head_sha: String(index + 1).repeat(40),
@@ -802,6 +926,8 @@ describe("GitHub event evaluation", () => {
         return response({
           id: 123,
           name: "Platform Deploy",
+          path: ".github/workflows/platform-production.yml",
+          display_title: "Platform Deploy",
           event: "workflow_dispatch",
           conclusion: "failure",
           head_sha: "b".repeat(40),

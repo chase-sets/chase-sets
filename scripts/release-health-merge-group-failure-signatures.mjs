@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
+import { platformDeployRunScope, stagingRecoveryJob } from "./release-dispatch-contract.mjs";
 
 export const DELIVERY_FAILURE_SIGNATURE_VERSION = "delivery-failure-signature/v1";
 export const MERGE_GROUP_FAILURE_SIGNATURES_VERSION = DELIVERY_FAILURE_SIGNATURE_VERSION;
@@ -259,6 +260,7 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
 }
 
 export function advanceCircuitRecovery(record, success, checkedAt) {
+  if (success.stagingRecoveryOnly && record.lane !== "staging") return null;
   const successfulRunKey = `${success.runId}:${success.runAttempt}`;
   if ((record.successfulRunKeys ?? []).includes(successfulRunKey)) return null;
   const retryPass =
@@ -537,6 +539,9 @@ async function analyzeRun(options, run) {
   const workflow = run.name || options.sourceWorkflow;
   if (!isEligibleRun(workflow, run.event)) return null;
   const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
+  const deployScope = workflow === "Platform Deploy" ? platformDeployRunScope(run, jobs) : "full";
+  const recoveryJob = deployScope === "staging-only" ? stagingRecoveryJob(run, jobs) : null;
+  const scopedJobs = deployScope === "full" ? jobs : recoveryJob ? [recoveryJob] : [];
   const jobLogs = new Map();
   const readJobLog = async (job) => {
     if (!jobLogs.has(job.id)) jobLogs.set(job.id, await fetchJobLog(options, job.id));
@@ -544,9 +549,14 @@ async function analyzeRun(options, run) {
   };
   const baseSha = workflow === "Platform PR" ? await mergeGroupBaseSha(options, run.head_sha) : run.head_sha;
   let candidateSha = run.head_sha ?? null;
-  if (workflow === "Platform Deploy") {
-    const resolveJob = jobs.find((job) => job.name === "Resolve Release");
-    if (resolveJob) candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? candidateSha;
+  if (workflow === "Platform Deploy" && scopedJobs.length > 0) {
+    const resolveJob = jobs.find(
+      (job) =>
+        job.name === "Resolve Release" &&
+        (deployScope === "full" || (job.run_id === run.id && job.run_attempt === run.run_attempt)),
+    );
+    if (resolveJob)
+      candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? (recoveryJob ? null : candidateSha);
   } else if (workflow === "Platform Ephemeral Verification") {
     const verificationJob = jobs.find((job) => /Verify Release in Ephemeral Namespace/i.test(job.name ?? ""));
     if (verificationJob) candidateSha = releaseCommitFromLog(await readJobLog(verificationJob)) ?? candidateSha;
@@ -554,7 +564,7 @@ async function analyzeRun(options, run) {
   const observedAt = run.updated_at ?? run.run_started_at ?? run.created_at ?? options.checkedAt;
   const runUrl = run.html_url ?? `https://github.com/${options.repository}/actions/runs/${run.id}`;
   const failures = [];
-  for (const job of jobs.filter((candidate) => candidate?.conclusion === "failure")) {
+  for (const job of scopedJobs.filter((candidate) => candidate?.conclusion === "failure")) {
     const lane = laneForJob(workflow, job.name);
     const failedSteps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
     const failedStep = failedSteps.length === 1 ? failedSteps[0] : null;
@@ -581,7 +591,7 @@ async function analyzeRun(options, run) {
       },
     });
   }
-  const jobsByLane = Map.groupBy(jobs, (job) => laneForJob(workflow, job.name));
+  const jobsByLane = Map.groupBy(scopedJobs, (job) => laneForJob(workflow, job.name));
   const successfulLanes = new Set(
     [...jobsByLane.entries()]
       .filter(
@@ -591,7 +601,7 @@ async function analyzeRun(options, run) {
       )
       .map(([lane]) => lane),
   );
-  const hasSuccess = run.conclusion === "success" || successfulLanes.size > 0;
+  const hasSuccess = (deployScope === "full" && run.conclusion === "success") || successfulLanes.size > 0;
   return {
     runId: run.id,
     workflow,
@@ -604,6 +614,7 @@ async function analyzeRun(options, run) {
             workflow,
             candidateSha,
             lanes: [...successfulLanes],
+            ...(recoveryJob ? { stagingRecoveryOnly: true } : {}),
           },
         ]
       : [],
