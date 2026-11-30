@@ -28,6 +28,24 @@ export type FulfillmentServices = Readonly<{
   db: PgQueryable;
 }>;
 
+type ShipmentGroupAdmissionAuthority = FulfillmentServices["shipments"]["shipmentGroupAdmissionAuthority"];
+
+export function createFulfillmentShipmentGroupAdmissionAuthority(
+  getFulfillmentServices: () => unknown,
+): ShipmentGroupAdmissionAuthority {
+  const admissionAuthority = () => {
+    const services = getFulfillmentServices() as FulfillmentServices | undefined;
+    if (!services) throw new Error("Shipment Group admission authority is unavailable.");
+    return services.shipments.shipmentGroupAdmissionAuthority;
+  };
+
+  return {
+    reserve: (input, context) => admissionAuthority().reserve(input, context),
+    commit: (input, context) => admissionAuthority().commit(input, context),
+    abort: (input, context) => admissionAuthority().abort(input, context),
+  };
+}
+
 export type FulfillmentHostPorts = Readonly<{
   operatorAuthority?: OperatorAuthority;
   postageLabelProvider?: PostageLabelProvider;

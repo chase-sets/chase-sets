@@ -30,7 +30,10 @@ export {
 export type { FulfillmentSupportLookupRow } from "./features/shipments/read-model/support-lookup";
 export { createShipByAttentionSourceFromReadModel } from "./features/shipments/read-model/seller-attention-source";
 
-export type { FulfillmentServices } from "./support/runtime-support/services";
+export {
+  createFulfillmentShipmentGroupAdmissionAuthority,
+  type FulfillmentServices,
+} from "./support/runtime-support/services";
 
 export {
   createFulfillmentPostageOperationReconciliationRunners,

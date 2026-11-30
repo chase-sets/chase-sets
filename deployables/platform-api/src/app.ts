@@ -2,8 +2,6 @@ import { Hono } from "hono";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import { createCheckoutClosedMiddleware } from "./middleware/checkout-closed";
 import { module as authModule } from "@chase-sets/auth";
-import type { ShipmentGroupAdmissionAuthority } from "@chase-sets/order-groups";
-import type { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import {
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
@@ -83,6 +81,7 @@ import {
   createShipByAttentionSourceFromReadModel,
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,
+  createFulfillmentShipmentGroupAdmissionAuthority,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
 } from "@chase-sets/fulfillment/server";
@@ -480,16 +479,9 @@ export function createPlatformApiHost(
         createInventoryExternalChannelSaleRecorderForPool(inventoryPool, context, marketplacePool),
       )
     : undefined;
-  const admissionAuthority = (): ShipmentGroupAdmissionAuthority => {
-    const services = runtime?.services.fulfillment as ReturnType<typeof fulfillmentModule.createServices> | undefined;
-    if (!services) throw new Error("Shipment Group admission authority is unavailable.");
-    return services.shipments.shipmentGroupAdmissionAuthority;
-  };
-  const shipmentGroupAdmissionAuthority: ShipmentGroupAdmissionAuthority = {
-    reserve: (input, context) => admissionAuthority().reserve(input, context),
-    commit: (input, context) => admissionAuthority().commit(input, context),
-    abort: (input, context) => admissionAuthority().abort(input, context),
-  };
+  const shipmentGroupAdmissionAuthority = createFulfillmentShipmentGroupAdmissionAuthority(
+    () => runtime?.services.fulfillment,
+  );
   const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator =
     createInventorySavedListImportBatchCreator(() => runtime?.services.inventory);
   const pricingHostPorts = createPricingHostPorts({
