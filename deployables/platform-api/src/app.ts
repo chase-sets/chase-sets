@@ -16,6 +16,7 @@ import {
 } from "@chase-sets/auth/server";
 import {
   createCheckoutUcpHandlers,
+  createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
   createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
@@ -688,32 +689,9 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
         paymentHandoff,
         getPublicListingById: (id) =>
           discoveryServices?.items?.market?.getPublicListingById(id) ?? Promise.resolve(null),
-        getOrderFacts: orderingServices?.orders
-          ? async (orderIds, accountId) => {
-              const facts = await Promise.all(
-                orderIds.map((orderId) => orderingServices.orders!.getPurchase(orderId, accountId)),
-              );
-              return facts
-                .filter((fact): fact is NonNullable<typeof fact> => fact !== null)
-                .map((fact) => ({
-                  id: fact.order_id,
-                  status: fact.status,
-                  readyForFulfillmentAt: fact.ready_for_fulfillment_at,
-                  label: `${fact.display_reference}`,
-                  permalinkUrl: `/account/purchases/${fact.order_id}`,
-                  totals: {
-                    itemSubtotal: fact.item_subtotal_amount,
-                    shipping: fact.shipping_charge_amount,
-                    tax: fact.sales_tax_amount,
-                    total: fact.total_amount,
-                  },
-                  lines: fact.lines.map((line) => ({
-                    listingId: line.listing_id,
-                    unitPrice: line.unit_price_amount,
-                  })),
-                }));
-            }
-          : async () => [],
+        getOrderFacts: createCheckoutUcpOrderFactsReader(
+          orderingServices?.orders ? orderingServices.orders.getPurchase.bind(orderingServices.orders) : undefined,
+        ),
       })
     : undefined;
   const orderingUcpHandlers = orderingServices?.orders ? createOrderingUcpHandlers(orderingServices) : undefined;
