@@ -145,10 +145,9 @@ import {
   accountLinkageFlagPolicy,
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
-  createSettlementBalanceCreditResolver,
+  createSettlementCheckoutBalanceCreditResolver,
   createSettlementPayoutReviewHoldPort,
   createSettlementPublicPolicySources,
-  createSettlementWalletSpendHoldPort,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
   lookupPayoutBySupportReference,
@@ -418,12 +417,7 @@ export function createPlatformApiHost(
     ? createIdentityWalletFundingEligibilityResolver(identityPool)
     : undefined;
   const balanceCreditResolver = settlementPool
-    ? createSettlementBalanceCreditResolver(settlementPool, {
-        termsAcceptanceResolver,
-        // Wallet write port so checkout reserves applied balance authoritatively
-        // and concurrent checkouts cannot double-spend wallet credit.
-        walletSpendHolds: createSettlementWalletSpendHoldPort(settlementPool),
-      })
+    ? createSettlementCheckoutBalanceCreditResolver(settlementPool, termsAcceptanceResolver)
     : undefined;
   const checkoutProcessingFeePolicyResolver = commercialTermsPool
     ? createCheckoutProcessingFeePolicyResolver(commercialTermsPool)
