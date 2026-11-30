@@ -10,6 +10,24 @@ const CLUSTER_NAMES = new Map([
 ]);
 const MAJOR = /^[1-9]\d{0,2}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const IDENTIFIER = String.raw`[\p{ID_Start}_][\p{ID_Continue}_-]*`;
+const INDEX = String.raw`(?:\[(?:0|[1-9]\d*|"(?:[^"\\\x00-\x1f]|\\(?:["\\bfnrt]|u[0-9a-fA-F]{4}))*")\])?`;
+const RESOURCE_ADDRESS = new RegExp(
+  String.raw`^(?:module\.${IDENTIFIER}${INDEX}\.)*(data\.)?${IDENTIFIER}\.${IDENTIFIER}${INDEX}$`,
+  "u",
+);
+
+function isResourceAddress({ address, mode } = {}) {
+  if ((mode !== "managed" && mode !== "data") || typeof address !== "string") {
+    return false;
+  }
+  const match = RESOURCE_ADDRESS.exec(address);
+  return match !== null && match[0] === address && Boolean(match[1]) === (mode === "data");
+}
+
+function absentOrEmptyArray(value) {
+  return value === undefined || (Array.isArray(value) && value.length === 0);
+}
 
 export function postgresConvergenceReceipt(plan, { environment, major, clusterId }) {
   const name = CLUSTER_NAMES.get(environment);
@@ -28,10 +46,14 @@ export function postgresConvergenceReceipt(plan, { environment, major, clusterId
     !/^1\.\d+$/.test(plan.format_version) ||
     plan.errored !== false ||
     !Array.isArray(plan.resource_changes) ||
-    (plan.deferred_changes !== undefined &&
-      (!Array.isArray(plan.deferred_changes) || plan.deferred_changes.length !== 0))
+    !absentOrEmptyArray(plan.deferred_changes) ||
+    !absentOrEmptyArray(plan.deferred_action_invocations)
   ) {
     throw new Error("Terraform plan is invalid, errored, or deferred.");
+  }
+  // Moves, imports, actions, and root output writes can make resource no-ops applyable.
+  if (plan.applyable !== false) {
+    throw new Error("Terraform did not establish that the targeted plan is non-applyable.");
   }
 
   const matches = plan.resource_changes.filter(
@@ -63,6 +85,9 @@ export function postgresConvergenceReceipt(plan, { environment, major, clusterId
   }
   if (before.version !== major || after.version !== major) {
     throw new Error("The refreshed and planned PostgreSQL majors do not both match the requested major.");
+  }
+  if (!plan.resource_changes.every((entry) => isResourceAddress(entry ?? {}))) {
+    throw new Error("The targeted plan contains a resource with an invalid address or mode.");
   }
   if (
     !plan.resource_changes.every(

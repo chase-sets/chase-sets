@@ -1,8 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+import { parseDocument } from "yaml";
 
 import { postgresConvergenceReceipt } from "./postgres-convergence-preflight.mjs";
 
@@ -20,6 +21,7 @@ function planFor({ name = "chase-sets-staging-postgres", version = "18" } = {}) 
   return {
     format_version: "1.2",
     complete: false,
+    applyable: false,
     errored: false,
     resource_changes: [
       {
@@ -31,6 +33,19 @@ function planFor({ name = "chase-sets-staging-postgres", version = "18" } = {}) 
       },
     ],
   };
+}
+
+function runChecker(input) {
+  return spawnSync(process.execPath, [script], {
+    input,
+    env: {
+      ...process.env,
+      TARGET_ENVIRONMENT: inputs.environment,
+      TARGET_MAJOR: inputs.major,
+      EXPECTED_CLUSTER_ID: inputs.clusterId,
+    },
+    encoding: "utf8",
+  });
 }
 
 describe("PostgreSQL convergence preflight", () => {
@@ -63,10 +78,19 @@ describe("PostgreSQL convergence preflight", () => {
     ["create", (plan, cluster) => (cluster.change.actions = ["create"])],
     ["empty action", (plan, cluster) => (cluster.change.actions = [])],
     ["errored plan", (plan) => (plan.errored = true)],
+    ["missing applyable marker", (plan) => delete plan.applyable],
     ["deferred evidence", (plan) => (plan.deferred_changes = [{}])],
+    ["malformed deferred evidence", (plan) => (plan.deferred_changes = null)],
+    ["deferred invocation", (plan) => (plan.deferred_action_invocations = [{}])],
+    ["malformed deferred invocation", (plan) => (plan.deferred_action_invocations = {})],
     [
       "another resource write",
-      (plan) => plan.resource_changes.push({ mode: "managed", change: { actions: ["update"] } }),
+      (plan) =>
+        plan.resource_changes.push({
+          address: "terraform_data.fixture",
+          mode: "managed",
+          change: { actions: ["update"] },
+        }),
     ],
   ])("rejects %s", (_label, mutate) => {
     const plan = planFor();
@@ -74,32 +98,65 @@ describe("PostgreSQL convergence preflight", () => {
     expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow();
   });
 
+  it.each([
+    ["", "managed"],
+    ["synthetic.resource", null],
+    ["synthetic.resource", "unknown"],
+    ["synthetic.resource[unquoted]", "managed"],
+    ["module.fixture", "data"],
+    ["data.synthetic.resource", "managed"],
+    ["synthetic.resource\n", "managed"],
+  ])("rejects a no-op row with address %j and mode %j", (address, mode) => {
+    const plan = planFor();
+    plan.resource_changes.push({ address, mode, change: { actions: ["no-op"] } });
+    expect(() => postgresConvergenceReceipt(plan, inputs)).toThrow("invalid address or mode");
+  });
+
+  it("allows valid managed and data addresses in a targeted non-applyable plan", () => {
+    const plan = planFor();
+    plan.deferred_changes = [];
+    plan.deferred_action_invocations = [];
+    plan.resource_changes.push(
+      {
+        address: 'module.example["scope.one"].terraform_data.fixture[0]',
+        mode: "managed",
+        change: { actions: ["no-op"] },
+      },
+      { address: "module.example[0].data.synthetic.fixture", mode: "data", change: { actions: ["read"] } },
+    );
+    expect(postgresConvergenceReceipt(plan, inputs)).toContain("Expected primary: matched");
+  });
+
   it("does not expose JSON parse input on failure", () => {
-    const result = spawnSync(process.execPath, [script], {
-      input: "synthetic-sensitive-value",
-      encoding: "utf8",
-    });
+    const result = runChecker("synthetic-sensitive-value");
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe("Could not read Terraform plan JSON.\n");
   });
 
   it("accepts a valid plan through the actual stdin CLI", () => {
-    const stdout = execFileSync(process.execPath, [script], {
-      input: JSON.stringify(planFor()),
-      env: {
-        ...process.env,
-        TARGET_ENVIRONMENT: inputs.environment,
-        TARGET_MAJOR: inputs.major,
-        EXPECTED_CLUSTER_ID: inputs.clusterId,
-      },
-      encoding: "utf8",
-    });
-    expect(stdout).toBe(postgresConvergenceReceipt(planFor(), inputs));
+    const result = runChecker(JSON.stringify(planFor()));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(postgresConvergenceReceipt(planFor(), inputs));
+  });
+
+  it.each([
+    ["state move", (plan) => (plan.resource_changes[0].previous_address = "digitalocean_database_cluster.postgres")],
+    ["root output write", (plan) => (plan.output_changes = { synthetic_output: { actions: ["create"] } })],
+  ])("refuses an applyable %s without writing a receipt", (_label, mutate) => {
+    const plan = planFor();
+    plan.applyable = true;
+    mutate(plan);
+    const result = runChecker(JSON.stringify(plan));
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("Terraform did not establish that the targeted plan is non-applyable.\n");
   });
 
   it("keeps the live path manual, main-only, scoped, nonlocking and without raw output", () => {
-    expect(workflow.match(/^on:\n {2}[\w_]+:/m)?.[0]).toBe("on:\n  workflow_dispatch:");
+    const yaml = parseDocument(workflow, { uniqueKeys: true });
+    expect(yaml.errors).toEqual([]);
+    expect(Object.keys(yaml.toJS().on)).toEqual(["workflow_dispatch"]);
     expect(workflow).toContain("if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)");
     expect(workflow).toContain("options: [staging, production]");
     expect(workflow).toContain("environment: ${{ inputs.environment }}");
