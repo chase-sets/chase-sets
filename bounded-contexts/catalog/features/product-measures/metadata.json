@@ -1,0 +1,36 @@
+{
+  "slice": "product-measures",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own Catalog product measurement profiles and overrides that provide shipping-aware physical facts to downstream contexts.",
+    "expectedConsumers": [
+      "Internal catalog module composition",
+      "Ordering product measure projections",
+      "Fulfillment package planning projections"
+    ]
+  },
+  "eventReactions": [
+    {
+      "sourceContextName": "catalog",
+      "reactionName": "catalog-product-measure-resolution",
+      "subscriptionVersion": 1,
+      "eventTypes": [
+        "catalog.catalog-item.published",
+        "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.category-removed"
+      ],
+      "order": 100,
+      "reactionHandlerSetNames": ["catalog-product-measure-resolution"]
+    }
+  ],
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-product-measure-resolution",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": [],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    }
+  ]
+}
