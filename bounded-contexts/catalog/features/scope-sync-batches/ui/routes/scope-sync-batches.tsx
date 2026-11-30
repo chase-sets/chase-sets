@@ -3,13 +3,9 @@ import { t } from "@chase-sets/localization";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useNavigation, useRevalidator, useSubmit } from "react-router";
 import { ScopeSyncBatchPage } from "../scope-sync-batch-page";
-import {
-  action,
-  loader,
-  type ScopeSyncBatchRouteActionData,
-} from "../../../../support/route-support/admin-scope-sync-batches/scope-sync-batches-route";
+import { action, loader, type ScopeSyncBatchRouteActionData } from "../route-support/scope-sync-batches-route";
 
-export { action, loader } from "../../../../support/route-support/admin-scope-sync-batches/scope-sync-batches-route";
+export { action, loader } from "../route-support/scope-sync-batches-route";
 
 export const meta: MetaFunction = () => [{ title: t("catalog.features.scopeSyncBatches.routes.admin.meta.title") }];
 

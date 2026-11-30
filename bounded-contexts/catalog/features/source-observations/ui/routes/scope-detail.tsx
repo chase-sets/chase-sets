@@ -2,12 +2,12 @@ import { t } from "@chase-sets/localization";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { CatalogScopeDetailPage } from "../admin-control-plane/scope-detail/scope-detail-page";
-import { loader } from "../../../../support/route-support/admin-scope-detail/scope-detail-loader";
-import type { action as scopeDetailAction } from "../../../../support/route-support/admin-scope-detail/scope-detail-action";
+import { loader } from "../route-support/admin-scope-detail/scope-detail-loader";
+import type { action as scopeDetailAction } from "../route-support/admin-scope-detail/scope-detail-action";
 import { useOriginalPromotionReceipt } from "../integrations-surface-route-view";
 
-export { loader } from "../../../../support/route-support/admin-scope-detail/scope-detail-loader";
-export { action } from "../../../../support/route-support/admin-scope-detail/scope-detail-action";
+export { loader } from "../route-support/admin-scope-detail/scope-detail-loader";
+export { action } from "../route-support/admin-scope-detail/scope-detail-action";
 export { catalogPrimaryWorkbenchSourceOptionShouldRevalidate as shouldRevalidate } from "../primary-workbench-source-option-refresh";
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => [

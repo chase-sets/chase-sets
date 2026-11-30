@@ -346,7 +346,7 @@
         "fallback": "The client parses initial command-owned job/profile/review/preview snapshots, reconnects durable job streams with last-event-id, retries transient 429/503 stream overloads, and treats sync.required.snapshot as the authoritative durable job snapshot when a stream cannot replay all events. Non-stream workbench commands return the same scoped API snapshot directly.",
         "tests": [
           "bounded-contexts/catalog/support/shell-support/api/client.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
           "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
         ]
       }
@@ -357,7 +357,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/support/route-support/admin-integrations/integrations-action.ts"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/integrations-action.ts"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -366,7 +366,7 @@
       "proof": {
         "authoritativeResponse": "integrationsAction dispatches CatalogIntegrationsCommandResult snapshots from command handlers; promotion execution re-previews live context to suppress stale preview submissions, durable job commands return job ids/status, and actions clear stale preview/job context when a new command snapshot supersedes it.",
         "tests": [
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
           "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
         ]
       }
@@ -378,7 +378,7 @@
     "risk": "important",
     "strategy": "snapshot-return",
     "surfaces": [
-      "route-action:bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-action.ts"
+      "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.ts"
     ],
     "visibleDestination": {
       "routeId": "scope-detail",
@@ -387,8 +387,8 @@
     "proof": {
       "authoritativeResponse": "The scope-detail route action dispatches the AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands through the same alias-equivalence command endpoint the generic alias-review table uses, and returns the command outcome directly; defer is acknowledged without an aggregate write. The route stays on the scope-detail page after every command, so a full navigation re-runs the loader against the same scope.",
       "tests": [
-        "bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-action.test.ts",
-        "bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-loader.test.ts"
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.test.ts",
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-loader.test.ts"
       ]
     }
   },
@@ -407,8 +407,8 @@
       "tests": [
         "bounded-contexts/catalog/tests/admin-scope-landing-route-action.test.tsx",
         "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-landing/scope-landing-page.test.tsx",
-        "bounded-contexts/catalog/support/route-support/admin-scope-landing/scope-landing-loader.test.ts",
-        "bounded-contexts/catalog/support/route-support/admin-integrations/attention-queue-command-handler.test.ts",
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.test.ts",
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts",
         "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx",
         "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx"
       ]

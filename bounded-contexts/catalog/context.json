@@ -117,7 +117,6 @@
     "projection-support",
     "realtime-support",
     "request-support",
-    "route-support",
     "runtime-support",
     "seed-support",
     "shell-support",
@@ -1530,9 +1529,6 @@
         "components",
         "dimensions",
         "display-templates",
-        "fields",
-        "product-measures",
-        "reference-data",
         "source-observations"
       ]
     },
@@ -1556,26 +1552,33 @@
       "classification": "support",
       "purpose": "Provide Catalog-owned SSE topic contracts and projection patch factories for admin projection refresh outside deployables.",
       "expectedConsumers": [
-        "projection-support",
-        "routes",
-        "Deployable realtime composition for Catalog"
+        "blueprints",
+        "catalog-items",
+        "categories",
+        "components",
+        "dimensions",
+        "display-templates",
+        "fields",
+        "reference-data"
       ]
     },
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
       "expectedConsumers": [
-        "Multiple catalog slices",
-        "Deployable composition for catalog"
+        "blueprints",
+        "catalog-items",
+        "categories",
+        "components",
+        "dimensions",
+        "display-templates",
+        "fields",
+        "provider-scope-mapping",
+        "reference-data",
+        "scope-sync-batches",
+        "source-observations"
       ],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide admin integrations route loader/action modules that orchestrate Catalog source observation workflows without mixing route adapters into shell support.",
-      "expectedConsumers": [
-        "routes"
-      ]
     },
     "runtime-support": {
       "classification": "support",
@@ -1614,6 +1617,7 @@
         "fields",
         "provider-scope-mapping",
         "reference-data",
+        "scope-sync-batches",
         "source-observations"
       ]
     },
@@ -1882,7 +1886,7 @@
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/resume",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry",
         "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H177ef9ab663a#1",
-        "route-action:bounded-contexts/catalog/support/route-support/admin-scope-sync-batches/scope-sync-batches-route.ts"
+        "route-action:bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.ts"
       ],
       "visibleDestination": {
         "routeId": "scope-sync-batches",
@@ -1899,7 +1903,7 @@
           "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.db.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/worker.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.db.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-scope-sync-batches/scope-sync-batches-route.test.ts",
+          "bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/ui/scope-sync-batch-page.test.tsx"
         ]
       }
@@ -2217,7 +2221,7 @@
         "fallback": "The client parses initial command-owned job/profile/review/preview snapshots, reconnects durable job streams with last-event-id, retries transient 429/503 stream overloads, and treats sync.required.snapshot as the authoritative durable job snapshot when a stream cannot replay all events. Non-stream workbench commands return the same scoped API snapshot directly.",
         "tests": [
           "bounded-contexts/catalog/support/shell-support/api/client.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
           "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
         ]
       }
@@ -2228,7 +2232,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/support/route-support/admin-integrations/integrations-action.ts"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/integrations-action.ts"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -2237,7 +2241,7 @@
       "proof": {
         "authoritativeResponse": "integrationsAction dispatches CatalogIntegrationsCommandResult snapshots from command handlers; promotion execution re-previews live context to suppress stale preview submissions, durable job commands return job ids/status, and actions clear stale preview/job context when a new command snapshot supersedes it.",
         "tests": [
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
           "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
         ]
       }
@@ -2259,7 +2263,7 @@
         "authoritativeResponse": "The alias-review POST /commands route dispatches the #1905 AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands keyed by alias hash with the operator as actor, and responds from the command handler's evolved aggregate state (reviewStatus + version per applied alias hash). It reads every named candidate before any write and refuses the whole request if one is missing; an accept with eligibleOnly then applies only the candidates the review read model marks auto-accept eligible and lists the rest under skipped as not-eligible. The client dispatchCatalogAliasReviewCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the alias-review read model.",
         "tests": [
           "bounded-contexts/catalog/features/alias-equivalence/api/route.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx"
+          "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx"
         ]
       }
     },
@@ -2280,7 +2284,7 @@
         "authoritativeResponse": "The attention-queue POST /commands route dispatches the DismissAttentionItem/DeferAttentionItem/RestoreAttentionItem aggregate commands keyed by the item key with the operator as actor, and responds from the command handler's evolved aggregate state (disposition + version). The client dispatchCatalogAttentionQueueCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the attention-queue read model.",
         "tests": [
           "bounded-contexts/catalog/features/attention-queue/api/route.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-integrations/attention-queue-command-handler.test.ts"
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts"
         ]
       }
     },
@@ -2312,7 +2316,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-action.ts"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.ts"
       ],
       "visibleDestination": {
         "routeId": "scope-detail",
@@ -2321,8 +2325,8 @@
       "proof": {
         "authoritativeResponse": "The scope-detail route action dispatches the AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands through the same alias-equivalence command endpoint the generic alias-review table uses, and returns the command outcome directly; defer is acknowledged without an aggregate write. The route stays on the scope-detail page after every command, so a full navigation re-runs the loader against the same scope.",
         "tests": [
-          "bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-action.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-loader.test.ts"
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.test.ts",
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-loader.test.ts"
         ]
       }
     },
@@ -2343,8 +2347,8 @@
         "tests": [
           "bounded-contexts/catalog/tests/admin-scope-landing-route-action.test.tsx",
           "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-landing/scope-landing-page.test.tsx",
-          "bounded-contexts/catalog/support/route-support/admin-scope-landing/scope-landing-loader.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-integrations/attention-queue-command-handler.test.ts",
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.test.ts",
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts",
           "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx",
           "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx"
         ]

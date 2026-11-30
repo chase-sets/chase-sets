@@ -2,9 +2,9 @@ import { t } from "@chase-sets/localization";
 import type { MetaFunction } from "react-router";
 import { useLoaderData, useLocation } from "react-router";
 import { CatalogProviderDetailPage } from "../admin-control-plane/provider-detail/provider-detail-page";
-import { loadProviderDetail } from "../../../../support/route-support/admin-integrations/provider-detail-loader";
+import { loadProviderDetail } from "../route-support/admin-integrations/provider-detail-loader";
 
-export { providerDetailAction as action } from "../../../../support/route-support/admin-integrations/provider-detail-action";
+export { providerDetailAction as action } from "../route-support/admin-integrations/provider-detail-action";
 
 export async function loader(args: Parameters<typeof loadProviderDetail>[0]) {
   return loadProviderDetail(args);

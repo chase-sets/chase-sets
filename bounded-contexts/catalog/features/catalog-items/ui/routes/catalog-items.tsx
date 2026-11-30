@@ -7,7 +7,7 @@ import { createCatalogRequestApiClient } from "../../../../support/request-suppo
 import { catalogRealtimeRouteTopics } from "../../../../support/realtime-support/topics";
 import { loadCatalogListRouteData } from "../../../../support/shell-support/list-query-state";
 import { CatalogRealtimeReloadActionBar } from "../realtime-reload-action-bar";
-import { CatalogRealtimeConnectionStatus } from "../../../../support/shell-support/ui/realtime-connection-status";
+import { CatalogRealtimeConnectionStatus } from "../realtime-connection-status";
 import { useCatalogRealtimeRevalidation } from "../../../../support/shell-support/ui/realtime-revalidation";
 
 export async function loader({ request }: LoaderFunctionArgs) {

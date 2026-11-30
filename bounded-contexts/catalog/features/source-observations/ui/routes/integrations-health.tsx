@@ -2,10 +2,10 @@ import { t } from "@chase-sets/localization";
 import type { MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { CatalogIntegrationsSurfaceRouteView } from "../integrations-surface-route-view";
-import { loader } from "../../../../support/route-support/admin-integrations/health-loader";
+import { loader } from "../route-support/admin-integrations/health-loader";
 
-export { healthCommandAction as action } from "../../../../support/route-support/admin-integrations/surface-command-action";
-export { loader } from "../../../../support/route-support/admin-integrations/health-loader";
+export { healthCommandAction as action } from "../route-support/admin-integrations/surface-command-action";
+export { loader } from "../route-support/admin-integrations/health-loader";
 
 export const meta: MetaFunction = () => [{ title: t("catalog.routes.admin.integrationsHealth.health.catalog.admin") }];
 

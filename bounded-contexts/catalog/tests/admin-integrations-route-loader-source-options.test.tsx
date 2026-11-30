@@ -6,7 +6,7 @@ import { ApiError as CatalogApiError } from "../support/shell-support/api/client
 import IntegrationsRoute, { action, loader } from "../routes/admin/integrations";
 import { loader as providersLoader, action as providerDetailAction } from "../routes/admin/catalog-provider-detail";
 import { action as governanceAction } from "../routes/admin/integrations-governance";
-import type { CatalogIntegrationsCommandResult } from "../support/route-support/admin-integrations/integrations-command-result";
+import type { CatalogIntegrationsCommandResult } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../features/source-observations/ui/primary-workbench-read-model";
 import { parseCatalogPrimaryWorkbenchRouteContext } from "../features/source-observations/ui/primary-workbench-route-context";
 import { catalogPrimaryWorkbenchSourceOptionHref } from "../features/source-observations/ui/primary-workbench-source-option-refresh";

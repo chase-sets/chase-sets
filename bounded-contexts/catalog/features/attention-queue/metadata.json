@@ -32,7 +32,7 @@
         "authoritativeResponse": "The attention-queue POST /commands route dispatches the DismissAttentionItem/DeferAttentionItem/RestoreAttentionItem aggregate commands keyed by the item key with the operator as actor, and responds from the command handler's evolved aggregate state (disposition + version). The client dispatchCatalogAttentionQueueCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the attention-queue read model.",
         "tests": [
           "bounded-contexts/catalog/features/attention-queue/api/route.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-integrations/attention-queue-command-handler.test.ts"
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts"
         ]
       }
     }

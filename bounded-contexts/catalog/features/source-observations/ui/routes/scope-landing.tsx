@@ -2,10 +2,10 @@ import { t } from "@chase-sets/localization";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { CatalogScopeLandingPage } from "../admin-control-plane/scope-landing/scope-landing-page";
-import { loader } from "../../../../support/route-support/admin-scope-landing/scope-landing-loader";
-import { dispatchIntegrationsCommand } from "../../../../support/route-support/admin-integrations/integrations-command-dispatch";
+import { loader } from "../route-support/admin-scope-landing/scope-landing-loader";
+import { dispatchIntegrationsCommand } from "../route-support/admin-integrations/integrations-command-dispatch";
 
-export { loader } from "../../../../support/route-support/admin-scope-landing/scope-landing-loader";
+export { loader } from "../route-support/admin-scope-landing/scope-landing-loader";
 export async function action(args: Parameters<typeof dispatchIntegrationsCommand>[0]) {
   return dispatchIntegrationsCommand(args);
 }

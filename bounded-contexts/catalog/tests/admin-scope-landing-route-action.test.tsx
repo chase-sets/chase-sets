@@ -44,7 +44,8 @@ vi.mock("@chase-sets/platform-runtime/auth", () => ({
 }));
 
 const { action } = await import("../routes/admin/scope-landing");
-const { loader } = await import("../support/route-support/admin-scope-landing/scope-landing-loader");
+const { loader } =
+  await import("../features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader");
 
 function request(intent: string, fields: Record<string, string> = {}) {
   const body = new URLSearchParams({ _intent: intent, ...fields });

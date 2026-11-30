@@ -2,7 +2,7 @@ import { action } from "../routes/admin/integrations";
 import { action as providerDetailAction } from "../routes/admin/catalog-provider-detail";
 import { action as governanceAction } from "../routes/admin/integrations-governance";
 import { action as scopeDetailAction } from "../routes/admin/scope-detail";
-import type { CatalogIntegrationsCommandResult } from "../support/route-support/admin-integrations/integrations-command-result";
+import type { CatalogIntegrationsCommandResult } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 import { profileReview } from "../features/source-observations/ui/primary-workbench-test-fixtures";
 import type {
   CatalogIntegrationControlPlaneUnitReadiness,

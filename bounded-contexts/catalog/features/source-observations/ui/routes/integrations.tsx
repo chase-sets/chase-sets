@@ -2,11 +2,11 @@ import { t } from "@chase-sets/localization";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useLocation, useNavigation } from "react-router";
 import { CatalogIntegrationsSurfaceRouteView } from "../integrations-surface-route-view";
-import { loader } from "../../../../support/route-support/admin-integrations/integrations-loader";
-import type { action as integrationsAction } from "../../../../support/route-support/admin-integrations/integrations-action";
+import { loader } from "../route-support/admin-integrations/integrations-loader";
+import type { action as integrationsAction } from "../route-support/admin-integrations/integrations-action";
 
-export { action } from "../../../../support/route-support/admin-integrations/integrations-action";
-export { loader } from "../../../../support/route-support/admin-integrations/integrations-loader";
+export { action } from "../route-support/admin-integrations/integrations-action";
+export { loader } from "../route-support/admin-integrations/integrations-loader";
 export { catalogPrimaryWorkbenchSourceOptionShouldRevalidate as shouldRevalidate } from "../primary-workbench-source-option-refresh";
 
 export const meta: MetaFunction = () => [

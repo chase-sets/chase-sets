@@ -95,10 +95,10 @@ This deprecated `?section=`-carrying IA is being retired workspace-by-workspace 
 
 | Route | Surface | Workspaces (in render order) | Loader entry point |
 | --- | --- | --- | --- |
-| `/admin/integrations` | daily | import-to-promotion | `support/route-support/admin-integrations/integrations-loader.ts` |
-| `/admin/integrations/governance` | governance | conflict-resolution, governance-controls | `support/route-support/admin-integrations/governance-loader.ts` |
-| `/admin/integrations/health` | health | audit-evidence, health-triage | `support/route-support/admin-integrations/health-loader.ts` |
-| `/catalog/providers/:providerKey` | — (v2 page, not a workspace-router surface) | profile authoring + validation readiness + profile lifecycle + credential/transport health, all inline | `support/route-support/admin-integrations/provider-detail-loader.ts` |
+| `/admin/integrations` | daily | import-to-promotion | `features/source-observations/ui/route-support/admin-integrations/integrations-loader.ts` |
+| `/admin/integrations/governance` | governance | conflict-resolution, governance-controls | `features/source-observations/ui/route-support/admin-integrations/governance-loader.ts` |
+| `/admin/integrations/health` | health | audit-evidence, health-triage | `features/source-observations/ui/route-support/admin-integrations/health-loader.ts` |
+| `/catalog/providers/:providerKey` | — (v2 page, not a workspace-router surface) | profile authoring + validation readiness + profile lifecycle + credential/transport health, all inline | `features/source-observations/ui/route-support/admin-integrations/provider-detail-loader.ts` |
 
 The daily route is the default and renders only the primary import-to-promotion job. Governance and health render their grouped supporting workspaces stacked. The health surface is the **Integration Health** route: it answers "is import, review, or promotion safe right now?" through health triage, and traces who changed what through the audit timeline.
 

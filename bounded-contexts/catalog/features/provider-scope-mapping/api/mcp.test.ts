@@ -77,7 +77,10 @@ describe("Provider Scope Mapping MCP handlers", () => {
       "utf8",
     );
     const landingLoader = readFileSync(
-      new URL("../../../support/route-support/admin-scope-landing/scope-landing-loader.ts", import.meta.url),
+      new URL(
+        "../../source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.ts",
+        import.meta.url,
+      ),
       "utf8",
     );
     expect([...new Set([...landingLoader.matchAll(/api\.(\w+)/g)].map((match) => match[1]))].sort()).toEqual(

@@ -32,7 +32,7 @@
         "authoritativeResponse": "The alias-review POST /commands route dispatches the #1905 AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands keyed by alias hash with the operator as actor, and responds from the command handler's evolved aggregate state (reviewStatus + version per applied alias hash). It reads every named candidate before any write and refuses the whole request if one is missing; an accept with eligibleOnly then applies only the candidates the review read model marks auto-accept eligible and lists the rest under skipped as not-eligible. The client dispatchCatalogAliasReviewCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the alias-review read model.",
         "tests": [
           "bounded-contexts/catalog/features/alias-equivalence/api/route.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx"
+          "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx"
         ]
       }
     }

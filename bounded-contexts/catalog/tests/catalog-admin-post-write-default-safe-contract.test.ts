@@ -6,7 +6,7 @@ import { parseCatalogPrimaryWorkbenchRouteContext } from "../features/source-obs
 import {
   commandRedirectHref,
   type CatalogIntegrationsCommandResult,
-} from "../support/route-support/admin-integrations/integrations-command-result";
+} from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 
 const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -126,7 +126,7 @@ describe("catalog admin post-write default-safe contract", () => {
     expect(byId.get("catalog.integrations-route-action-command-snapshots")).toMatchObject({
       strategy: "snapshot-return",
       surfaces: [
-        "route-action:bounded-contexts/catalog/support/route-support/admin-integrations/integrations-action.ts",
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/integrations-action.ts",
       ],
       proof: {
         authoritativeResponse: expect.stringContaining("CatalogIntegrationsCommandResult"),
