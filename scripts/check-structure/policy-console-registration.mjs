@@ -16,8 +16,8 @@
 //     definition pass unread.
 //   - Registration follows the owner factories the API actually passes to
 //     `createApiHost`, plus Platform Operations' `ownPolicyDefinitions`.
-//     A mention in an unused export, public source, resolver or different
-//     owner's list does not count.
+//     Each entry must directly import the owning context's declaration.
+//     A mention in an unused export, public source or resolver does not count.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -205,22 +205,7 @@ export function findPolicyDeclarations({ relativeFile, content }) {
   return { declarations, violations };
 }
 
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
-}
-
-function namesInArrays(source, arrayPattern) {
-  // A commented-out list registers nothing.
-  const arrays = [...source.matchAll(arrayPattern)].filter((array) => !isCommentMention(source, array.index));
-  return {
-    arrayCount: arrays.length,
-    names: arrays.flatMap((array) => stripComments(array[1]).match(new RegExp(identifierPattern, "g")) ?? []),
-  };
-}
-
 const ownerSourceModule = "./support/runtime-support/policy-console-source";
-const pricingHostPortsModule = "./support/runtime-support/host-ports";
-const pricingHostPortsFile = "bounded-contexts/pricing/support/runtime-support/host-ports.ts";
 const policyConsolePort = "policyConsoleCrossContext";
 
 function parse(sourceByFile, file) {
@@ -228,13 +213,17 @@ function parse(sourceByFile, file) {
   return source === undefined ? undefined : ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 }
 
-function initializer(body, name) {
-  for (const statement of body.statements) {
+function* initializers(body, name) {
+  for (const statement of body?.statements ?? []) {
     if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
     for (const declaration of statement.declarationList.declarations) {
-      if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return declaration.initializer;
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === name) yield declaration.initializer;
     }
   }
+}
+
+function initializer(body, name) {
+  return initializers(body, name).next().value;
 }
 
 function isNamedAssignment(property, name) {
@@ -271,38 +260,17 @@ function propertyMayWrite(property, name) {
   return !(ts.isIdentifier(key) || ts.isStringLiteral(key) || ts.isNumericLiteral(key)) || key.text === name;
 }
 
-// This is the one nonliteral spread after the console port. Verify the
-// actual Pricing factory's return values rather than trusting its type.
-function pricingSpreadMayWrite(body, imports, sourceByFile) {
-  const value = initializer(body, "pricingHostPorts");
-  const factory = "createPricingHostPorts";
-  if (
-    !value ||
-    !ts.isCallExpression(value) ||
-    compact(value.expression) !== factory ||
-    imports.get(factory) !== "pricing"
-  )
-    return true;
-  const pricing = ownerFactoryBody(sourceByFile, "pricing", factory, pricingHostPortsModule);
-  if (pricing?.body.statements.length !== 3) return true;
-  const [unmounted, unavailable, returned] = pricing.body.statements;
-  return (
-    compact(unmounted) !== "if(!hasPricingPool)returnundefined;" ||
-    !ts.isIfStatement(unavailable) ||
-    !!unavailable.elseStatement ||
-    !ts.isBlock(unavailable.thenStatement) ||
-    unavailable.thenStatement.statements.length !== 1 ||
-    !ts.isThrowStatement(unavailable.thenStatement.statements[0]) ||
-    !ts.isReturnStatement(returned) ||
-    !returned.expression ||
-    spreadMayWrite(returned.expression, policyConsolePort)
-  );
+function functionBody(source, name) {
+  return source?.statements.find(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === name &&
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
+  )?.body;
 }
 
-function composedSources(app, imports, sourceByFile) {
-  const body = app?.statements.find(
-    (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "createPlatformApiHost",
-  )?.body;
+function composedSources(app) {
+  const body = functionBody(app, "createPlatformApiHost");
   if (!body) return;
   const hostCall = body.statements.find(
     (statement) =>
@@ -341,13 +309,7 @@ function composedSources(app, imports, sourceByFile) {
   );
   if (
     consoleIndex === -1 ||
-    ports.properties
-      .slice(consoleIndex + 1)
-      .some((port) =>
-        ts.isSpreadAssignment(port) && compact(port.expression) === "(pricingHostPorts??{})"
-          ? pricingSpreadMayWrite(body, imports, sourceByFile)
-          : propertyMayWrite(port, policyConsolePort),
-      )
+    ports.properties.slice(consoleIndex + 1).some((port) => propertyMayWrite(port, policyConsolePort))
   )
     return;
 
@@ -380,7 +342,7 @@ function ownerImports(app) {
   return imports;
 }
 
-function ownerFactoryBody(sourceByFile, owner, factory, modulePath) {
+function ownerDefinitions(sourceByFile, owner, factory) {
   const barrel = parse(sourceByFile, `bounded-contexts/${owner}/server.ts`);
   if (
     !barrel?.statements.some(
@@ -389,7 +351,7 @@ function ownerFactoryBody(sourceByFile, owner, factory, modulePath) {
         !statement.isTypeOnly &&
         statement.moduleSpecifier &&
         ts.isStringLiteral(statement.moduleSpecifier) &&
-        statement.moduleSpecifier.text === modulePath &&
+        statement.moduleSpecifier.text === ownerSourceModule &&
         statement.exportClause &&
         ts.isNamedExports(statement.exportClause) &&
         statement.exportClause.elements.some(
@@ -398,22 +360,9 @@ function ownerFactoryBody(sourceByFile, owner, factory, modulePath) {
     )
   )
     return;
-  const file = `bounded-contexts/${owner}/${modulePath.slice(2)}.ts`;
-  const source = parse(sourceByFile, file);
-  const body = source?.statements.find(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === factory &&
-      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
-  )?.body;
-  if (body) return { file, body };
-}
-
-function ownerDefinitions(sourceByFile, owner, factory) {
-  const source = ownerFactoryBody(sourceByFile, owner, factory, ownerSourceModule);
-  if (!source) return;
-  const { file, body } = source;
-  if (body.statements.length !== 2 || compact(body.statements[0]) !== "if(!db)returnundefined;") return;
+  const file = `bounded-contexts/${owner}/${ownerSourceModule.slice(2)}.ts`;
+  const body = functionBody(parse(sourceByFile, file), factory);
+  if (body?.statements.length !== 2 || compact(body.statements[0]) !== "if(!db)returnundefined;") return;
   const returned = body.statements[1];
   if (!ts.isReturnStatement(returned)) return;
   const contextName = assignment(returned.expression, "contextName");
@@ -434,7 +383,74 @@ function ownerDefinitions(sourceByFile, owner, factory) {
     !definitions.elements.every(ts.isIdentifier)
   )
     return;
-  return { file, names: definitions.elements.map((name) => name.text) };
+  return definitions.elements;
+}
+
+function ownDefinitions(sourceByFile) {
+  const body = functionBody(parse(sourceByFile, policyConsoleOwnRegistrationFile), "createPlatformOperationsServices");
+  return [...initializers(body, "ownPolicyDefinitions")].flatMap((value) => {
+    while (value && ts.isAsExpression(value)) value = value.expression;
+    return value && ts.isArrayLiteralExpression(value) && value.elements.every(ts.isIdentifier) ? [value.elements] : [];
+  });
+}
+
+function isOwnerMemberCall(node, callee, receiver, owner) {
+  if (
+    !node ||
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    node.typeArguments ||
+    compact(node.expression) !== callee ||
+    node.arguments.length !== 1
+  )
+    return false;
+  const [member] = node.arguments;
+  if (owner.includes("-")) {
+    return (
+      ts.isElementAccessExpression(member) &&
+      !member.questionDotToken &&
+      compact(member.expression) === receiver &&
+      ts.isStringLiteral(member.argumentExpression) &&
+      member.argumentExpression.text === owner
+    );
+  }
+  return compact(member) === `${receiver}.${owner}`;
+}
+
+function bindRegistrations(names) {
+  const files = new Map(names.map((name) => [name.getSourceFile().fileName, name.getSourceFile()]));
+  // Resolve lexical bindings only. Import targets are checked against the
+  // discovered declaration, not resolved through barrels or package aliases.
+  const program = ts.createProgram(
+    [...files.keys()],
+    { noLib: true, noResolve: true, types: [] },
+    {
+      getSourceFile: (file) => files.get(file),
+      getDefaultLibFileName: () => "",
+      writeFile: () => {},
+      getCurrentDirectory: () => "",
+      getDirectories: () => [],
+      fileExists: () => false,
+      readFile: () => undefined,
+      getCanonicalFileName: (file) => file,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => "\n",
+    },
+  );
+  const checker = program.getTypeChecker();
+  return names.map((name) => {
+    const declarations = checker.getSymbolAtLocation(name)?.declarations;
+    const binding = declarations?.length === 1 ? declarations[0] : undefined;
+    let imported;
+    if (binding && ts.isImportSpecifier(binding) && !binding.isTypeOnly) {
+      const clause = binding.parent.parent;
+      const { moduleSpecifier } = clause.parent;
+      if (!clause.isTypeOnly && ts.isStringLiteral(moduleSpecifier)) {
+        imported = { symbol: (binding.propertyName ?? binding.name).text, module: moduleSpecifier.text };
+      }
+    }
+    return { file: name.getSourceFile().fileName, symbol: name.text, imported };
+  });
 }
 
 /** Only direct owner factory calls in the API port can register cross-context definitions. */
@@ -442,7 +458,7 @@ export function findRegisteredPolicyNames(sourceByFile) {
   const app = parse(sourceByFile, policyConsoleCrossContextRegistrationFile);
   const imports = ownerImports(app);
   const crossContext = [];
-  const composition = composedSources(app, imports, sourceByFile);
+  const composition = composedSources(app);
   for (const call of composition?.calls ?? []) {
     if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) continue;
     const factory = call.expression.text;
@@ -450,28 +466,27 @@ export function findRegisteredPolicyNames(sourceByFile) {
     const owner = imports.get(factory);
     if (!owner) continue;
     const pool = owner.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) + "Pool";
-    const member = owner.includes("-") ? `["${owner}"]` : `.${owner}`;
+    const readPolicies = call.arguments[1];
     if (
       call.arguments.length !== 2 ||
       compact(call.arguments[0]) !== pool ||
-      compact(initializer(composition.body, pool)) !== `getPlatformApiPool(options.pools${member})` ||
-      compact(call.arguments[1]) !== `()=>readPolicyConsoleWritePort(runtime?.services${member})`
+      !isOwnerMemberCall(initializer(composition.body, pool), "getPlatformApiPool", "options.pools", owner) ||
+      !ts.isArrowFunction(readPolicies) ||
+      readPolicies.parameters.length !== 0 ||
+      readPolicies.modifiers ||
+      readPolicies.typeParameters ||
+      readPolicies.type ||
+      !isOwnerMemberCall(readPolicies.body, "readPolicyConsoleWritePort", "runtime?.services", owner)
     )
       continue;
     const source = ownerDefinitions(sourceByFile, owner, factory);
     if (source) crossContext.push(source);
   }
-  const own = namesInArrays(
-    sourceByFile.get(policyConsoleOwnRegistrationFile) ?? "",
-    /\bownPolicyDefinitions\s*=\s*\[([^\]]*)\]/g,
-  );
+  const own = ownDefinitions(sourceByFile);
   return {
     crossContextArrayCount: crossContext.length,
-    ownArrayCount: own.arrayCount,
-    registrations: [
-      ...crossContext.flatMap(({ file, names }) => names.map((symbol) => ({ symbol, file }))),
-      ...own.names.map((symbol) => ({ symbol, file: policyConsoleOwnRegistrationFile })),
-    ],
+    ownArrayCount: own.length,
+    registrations: bindRegistrations([...crossContext.flat(), ...own.flat()]),
   };
 }
 
@@ -481,6 +496,43 @@ function exceptionKey({ file, symbol }) {
 
 function policyOwner(file) {
   return /^bounded-contexts\/([^/]+)\//.exec(file)?.[1];
+}
+
+function isDirectPolicyImport(sources, file, imported, declaration) {
+  if (!imported || !declaration.file.endsWith(".ts")) return false;
+  const relative = path.posix.relative(path.posix.dirname(file), declaration.file.slice(0, -3));
+  if (!relative.startsWith("../../features/") || imported.module !== relative) return false;
+
+  const source = parse(sources, declaration.file);
+  if (!source) return false;
+  function isPolicyCall(node) {
+    return (
+      node &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "definePolicy" &&
+      source.getLineAndCharacterOfPosition(node.expression.getStart(source)).line + 1 === declaration.line
+    );
+  }
+  function containsPolicyCall(node) {
+    return isPolicyCall(node) || (!ts.isFunctionLike(node) && ts.forEachChild(node, containsPolicyCall));
+  }
+  return source.statements.some((statement) => {
+    if (!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) return false;
+    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const) {
+      return statement.declarationList.declarations.some(
+        ({ name, initializer }) =>
+          ts.isIdentifier(name) && name.text === declaration.symbol && isPolicyCall(initializer),
+      );
+    }
+    return (
+      ts.isFunctionDeclaration(statement) &&
+      statement.name?.text === declaration.symbol &&
+      !statement.modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword) &&
+      statement.body &&
+      containsPolicyCall(statement.body)
+    );
+  });
 }
 
 /**
@@ -509,13 +561,13 @@ export function findPolicyConsoleRegistrationViolations(
     if (
       relativeFile === policyConsoleCrossContextRegistrationFile ||
       relativeFile === policyConsoleOwnRegistrationFile ||
-      relativeFile === pricingHostPortsFile ||
       /^bounded-contexts\/[^/]+\/(?:server\.ts|support\/runtime-support\/policy-console-source\.ts)$/.test(relativeFile)
     ) {
       registrationSources.set(relativeFile, record.source);
     }
     if (!record.source.includes("definePolicy")) continue;
     const found = findPolicyDeclarations({ relativeFile, content: record.source });
+    if (found.declarations.length) registrationSources.set(relativeFile, record.source);
     declarations.push(...found.declarations);
     violations.push(...found.violations);
   }
@@ -547,11 +599,13 @@ export function findPolicyConsoleRegistrationViolations(
     }
   }
   const registeredKeys = new Set();
-  for (const { symbol, file } of registration.registrations) {
-    const candidates = declarationsBySymbol.get(symbol);
+  for (const { symbol, file, imported } of registration.registrations) {
+    const exportedName = imported?.symbol ?? symbol;
+    const candidates = declarationsBySymbol.get(exportedName);
     if (!candidates) {
+      const name = exportedName === symbol ? symbol : `${symbol} (importing ${exportedName})`;
       violations.push(
-        `${file}: registered policy name ${symbol} matches no definePolicy declaration; register the declared constant itself so the policy console registration guard can match it`,
+        `${file}: registered policy name ${name} matches no definePolicy declaration; register the declared constant itself so the policy console registration guard can match it`,
       );
       continue;
     }
@@ -561,8 +615,18 @@ export function findPolicyConsoleRegistrationViolations(
       violations.push(
         `${file}: registered policy ${symbol} is not declared by ${owner}; register it in its own context`,
       );
+      continue;
     }
-    for (const declaration of owned) registeredKeys.add(exceptionKey(declaration));
+    const direct = owned.filter((declaration) =>
+      isDirectPolicyImport(registrationSources, file, imported, declaration),
+    );
+    if (direct.length !== 1) {
+      violations.push(
+        `${file}: registered policy ${symbol} must be a direct value import of its own definePolicy declaration`,
+      );
+      continue;
+    }
+    registeredKeys.add(exceptionKey(direct[0]));
   }
 
   const exceptionKeys = new Set();

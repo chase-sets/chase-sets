@@ -2,7 +2,9 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { readPolicyConsoleWritePort, type PlatformOperationsServices } from "@chase-sets/platform-operations/server";
-import { describe, expect, it, vi } from "vitest";
+import * as platformRuntime from "@chase-sets/platform-runtime/api";
+import * as pricing from "@chase-sets/pricing/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPlatformApiHost } from "../src/app";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 
@@ -59,6 +61,27 @@ const context: EventStoreContext = {
 };
 
 describe("policy console API composition", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("passes only the two Pricing ports, even if the bundle would overwrite the console port", () => {
+    const createPricingHostPorts = pricing.createPricingHostPorts;
+    const pricingSpy = vi.spyOn(pricing, "createPricingHostPorts").mockImplementationOnce((options) => {
+      const pricingHostPorts = createPricingHostPorts(options);
+      if (pricingHostPorts) Object.assign(pricingHostPorts, { policyConsoleCrossContext: undefined });
+      return pricingHostPorts;
+    });
+    const apiSpy = vi.spyOn(platformRuntime, "createApiHost");
+    const { entries } = compose("public");
+    const bundle = pricingSpy.mock.results[0]?.value;
+    const ports = apiSpy.mock.calls[0]?.[2].hostPorts;
+    expect(bundle).toHaveProperty("policyConsoleCrossContext", undefined);
+    expect(ports?.commercialTermsResolver).toBe(bundle?.commercialTermsResolver);
+    expect(ports?.channelConnectionIdentityReader).toBe(bundle?.channelConnectionIdentityReader);
+    expect(entries.map(({ contextName }) => contextName)).toEqual(
+      sourceOrder.flatMap(([owner, count]) => Array.from({ length: count }, () => owner)),
+    );
+  });
+
   it("registers the owner groups in order and resolves every definition through its runtime", async () => {
     const { entries, pools } = compose("public");
     expect(entries.map(({ contextName }) => contextName)).toEqual(
@@ -117,7 +140,15 @@ describe("policy console API composition", () => {
   });
 
   it("omits contexts with no pool; an extra pool cannot substitute another mounted policy runtime", () => {
+    const pricingSpy = vi.spyOn(pricing, "createPricingHostPorts");
+    const apiSpy = vi.spyOn(platformRuntime, "createApiHost");
     const landing = compose("landing");
+    const landingPorts = apiSpy.mock.calls[0]?.[2].hostPorts;
+    expect(pricingSpy.mock.results[0]?.value).toBeUndefined();
+    const upstreamResolver = pricingSpy.mock.calls[0]?.[0].commercialTermsResolver;
+    expect(upstreamResolver).toBeDefined();
+    expect(landingPorts?.commercialTermsResolver).toBe(upstreamResolver);
+    expect(landingPorts).not.toHaveProperty("channelConnectionIdentityReader");
     expect([...new Set(landing.entries.map(({ contextName }) => contextName))]).toEqual([
       "identity",
       "settlement",
@@ -134,5 +165,17 @@ describe("policy console API composition", () => {
     if (!entry) throw new Error("Expected a Discovery registration for the supplied pool");
     expect(entry.db).toBe(discovery);
     expect(() => entry.write.resolvePolicy(entry.definition)).toThrow("Cross-context policy runtime is unavailable.");
+  });
+
+  it("omits the console port from the host options when no source pools are supplied", () => {
+    const { runtime } = compose("landing");
+    const apiSpy = vi.spyOn(platformRuntime, "createApiHost").mockReturnValueOnce(runtime);
+    createPlatformApiHost({ runtimeProfile: "landing", pools: {} });
+    expect(apiSpy).toHaveBeenCalledOnce();
+    const ports = apiSpy.mock.calls[0]?.[2].hostPorts;
+    expect(ports).toBeDefined();
+    expect(ports).not.toHaveProperty("policyConsoleCrossContext");
+    expect(ports).not.toHaveProperty("commercialTermsResolver");
+    expect(ports).not.toHaveProperty("channelConnectionIdentityReader");
   });
 });

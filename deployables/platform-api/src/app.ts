@@ -624,7 +624,12 @@ export function createPlatformApiHost(
         },
         { connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI] },
       ),
-      ...(pricingHostPorts ?? {}),
+      ...(pricingHostPorts
+        ? {
+            commercialTermsResolver: pricingHostPorts.commercialTermsResolver,
+            channelConnectionIdentityReader: pricingHostPorts.channelConnectionIdentityReader,
+          }
+        : {}),
     },
   });
   return Object.assign(runtime, {
