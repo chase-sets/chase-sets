@@ -101,6 +101,15 @@ const postgresConvergencePreflightDelta = [
   secretName,
   purpose: "terraform-infra",
 }));
+const discoveryImagePublisherDelta = [
+  {
+    file: ".github/workflows/discovery-suggestion-image-publish.yml",
+    jobId: "publish",
+    stepAnchor: "name:Publish a new fixed tag and verify its immutable digest#7",
+    secretName: "DIGITALOCEAN_REGISTRY_TOKEN",
+    purpose: "digitalocean-ops",
+  },
+];
 // The advisory Corten admin smoke that sat at deploy-staging position 43 was deleted with admin-web's retirement
 // from staging and production, together with the seven grants its reviewed insertion had added, and so was the
 // advisory Corten marketplace smoke that sat at position 44 with marketplace-web's, together with its nine. The
@@ -1181,7 +1190,8 @@ describe("managed Postgres authority source generator", () => {
             !cortenPilotImagesJobRemovals.some((removal) => JSON.stringify(removal) === JSON.stringify(record)),
         )
         .concat(cortenPilotImagesJobDelta)
-        .concat(postgresConvergencePreflightDelta),
+        .concat(postgresConvergencePreflightDelta)
+        .concat(discoveryImagePublisherDelta),
     };
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
