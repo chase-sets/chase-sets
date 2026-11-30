@@ -12,14 +12,17 @@ import type {
   CatalogItemDetail,
   CatalogItemImageFallback,
   CatalogItemListItem,
+} from "./contracts";
+import type {
   ProductContentInclusionPolicyRef,
   ProductContentLineDetail,
   ProductContentsResolvedSnapshot,
   ProductContentsAuthoringSnapshot,
   ProductContentTypeRef,
   ProductContentSelectedOption,
+  RemoveProductContentsInput,
   ReplaceProductContentsInput,
-} from "./contracts";
+} from "../../product-contents/ui/contracts";
 import { useFetch } from "../../../support/shell-support/ui/use-fetch";
 import type {
   BulkLifecycleProgressOptions,
@@ -99,10 +102,7 @@ export function replaceProductContents(id: string, body: ReplaceProductContentsI
   return api.replaceProductContents<ProductContentsResolvedSnapshot>(id, body);
 }
 
-export function removeProductContents(
-  id: string,
-  body: Pick<ReplaceProductContentsInput, "containerSelectedOptions" | "expectedVersion">,
-) {
+export function removeProductContents(id: string, body: RemoveProductContentsInput) {
   return api.removeProductContents<ProductContentsResolvedSnapshot>(id, body);
 }
 

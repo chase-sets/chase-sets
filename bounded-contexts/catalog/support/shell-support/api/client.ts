@@ -11,56 +11,21 @@ import { createCategoriesClient } from "../../../features/categories/ui/client";
 import { createReferenceDataClient } from "../../../features/reference-data/ui/client";
 import { createDimensionsClient } from "../../../features/dimensions/ui/client";
 import type { CountCaptureLifecycle } from "../../../features/scope-sync-batches/api/count-capture-lifecycle";
+import { createCatalogItemsClient } from "../../../features/catalog-items/ui/client";
+import { catalogItemPublicationApiError } from "../../../features/catalog-items/ui/publication-api-error";
+import { createProductContentsClient } from "../../../features/product-contents/ui/client";
+import { ApiError } from "./api-error";
+import { headersToRecord } from "./authoring-client-transport";
+
+export { ApiError } from "./api-error";
+export {
+  CatalogItemPublicationApiError,
+  type CatalogItemPublicationApiErrorCode,
+} from "../../../features/catalog-items/ui/publication-api-error";
 
 type CatalogAuthoringApiApp = ReturnType<typeof buildCatalogAuthoringApi>;
 
 const DEFAULT_BASE_URL = "/api/catalog";
-
-function apiErrorMessage(status: number, body: unknown): string {
-  if (typeof body === "object" && body !== null && "error" in body) {
-    const error = (body as Record<string, unknown>).error;
-    if (typeof error === "string" && error.trim()) {
-      return error;
-    }
-    if (typeof error === "object" && error !== null && "message" in error) {
-      const message = (error as Record<string, unknown>).message;
-      if (typeof message === "string" && message.trim()) {
-        return message;
-      }
-    }
-  }
-
-  return `API error ${status}`;
-}
-
-export class ApiError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly body: unknown,
-  ) {
-    super(apiErrorMessage(status, body));
-  }
-}
-
-export type CatalogItemPublicationApiErrorCode =
-  | "display-identity-degraded"
-  | "display-identity-unavailable"
-  | "display-identity-outdated"
-  | "publication-precondition";
-
-export class CatalogItemPublicationApiError extends ApiError {
-  public constructor(
-    status: number,
-    body: unknown,
-    public readonly code: CatalogItemPublicationApiErrorCode,
-    public readonly readiness: "degraded" | "unavailable" | "outdated" | "precondition",
-    public readonly missingTokens: readonly string[],
-    public readonly missingFieldIds: readonly string[] = [],
-  ) {
-    super(status, body);
-    this.name = "CatalogItemPublicationApiError";
-  }
-}
 
 export interface CatalogApiClientOptions {
   baseUrl?: string;
@@ -225,38 +190,6 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
   return attachResponseMetadata(await response.json(), response) as T;
 }
 
-function catalogItemPublicationApiError(status: number, body: unknown): CatalogItemPublicationApiError | null {
-  if (!body || typeof body !== "object" || !("error" in body)) {
-    return null;
-  }
-  const error = (body as Record<string, unknown>).error;
-  if (!error || typeof error !== "object") {
-    return null;
-  }
-  const record = error as Record<string, unknown>;
-  const code = record.code;
-  const readiness = record.readiness;
-  if (
-    code === "publication-precondition" &&
-    record.reason_code === "publication-precondition" &&
-    Array.isArray(record.missingFieldIds) &&
-    record.missingFieldIds.every((fieldId) => typeof fieldId === "string")
-  ) {
-    return new CatalogItemPublicationApiError(status, body, code, "precondition", [], record.missingFieldIds);
-  }
-  if (
-    (code !== "display-identity-degraded" &&
-      code !== "display-identity-unavailable" &&
-      code !== "display-identity-outdated") ||
-    (readiness !== "degraded" && readiness !== "unavailable" && readiness !== "outdated") ||
-    !Array.isArray(record.missingTokens) ||
-    record.missingTokens.some((token) => typeof token !== "string")
-  ) {
-    return null;
-  }
-  return new CatalogItemPublicationApiError(status, body, code, readiness, record.missingTokens);
-}
-
 function resolveHeaders(headers?: HeadersInit | (() => HeadersInit)) {
   return typeof headers === "function" ? headers() : headers;
 }
@@ -295,6 +228,11 @@ export function createCatalogApiClient({
       }),
   };
 
+  const { listCatalogItems, getCatalogItem, ...catalogItemCommands } = createCatalogItemsClient({
+    ...authoringTransport,
+    items: client.items,
+  });
+
   return {
     ...createDimensionsClient({ ...authoringTransport, dimensions: client.dimensions }),
     ...createFieldsClient({ ...authoringTransport, fields: client.fields }),
@@ -308,336 +246,11 @@ export function createCatalogApiClient({
       referenceRecords: client["reference-records"],
     }),
 
-    async listCatalogItems<T>(query: string): Promise<T> {
-      const response = await client.items.$get({
-        query: queryFromString(query),
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async getCatalogItem<T>(id: string): Promise<T> {
-      const response = await client.items[":id"].$get({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async listProductContentTypes<T>(): Promise<T> {
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/product-contents/content-types`, {
-        method: "GET",
-        headers: headersToRecord(headers),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async listProductContentInclusionPolicies<T>(): Promise<T> {
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/product-contents/inclusion-policies`, {
-        method: "GET",
-        headers: headersToRecord(headers),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async listProductContentsForContainer<T>(id: string): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/product-contents/containers/${encodeURIComponent(id)}`,
-        {
-          method: "GET",
-          headers: headersToRecord(headers),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async getProductContentsAuthoringState<T>(id: string, containerSelectedOptions?: unknown): Promise<T> {
-      const query =
-        containerSelectedOptions === undefined
-          ? ""
-          : `?containerSelectedOptions=${encodeURIComponent(JSON.stringify(containerSelectedOptions))}`;
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/product-contents/containers/${encodeURIComponent(id)}/authoring${query}`,
-        {
-          method: "GET",
-          headers: headersToRecord(headers),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async listProductContainersForContained<T>(id: string): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/product-contents/contained/${encodeURIComponent(id)}`,
-        {
-          method: "GET",
-          headers: headersToRecord(headers),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async replaceProductContents<T>(id: string, body: unknown): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/product-contents/containers/${encodeURIComponent(id)}`,
-        {
-          method: "PUT",
-          headers: {
-            "content-type": "application/json",
-            ...headersToRecord(headers),
-          },
-          body: JSON.stringify(body),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async removeProductContents<T>(id: string, body: unknown): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/product-contents/containers/${encodeURIComponent(id)}`,
-        {
-          method: "DELETE",
-          headers: {
-            "content-type": "application/json",
-            ...headersToRecord(headers),
-          },
-          body: JSON.stringify(body),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async createCatalogItem<T>(body: unknown): Promise<T> {
-      const response = await client.items.$post({
-        json: body,
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async assignBlueprint<T>(id: string, blueprintId: string): Promise<T> {
-      const response = await client.items[":id"].blueprint.$post({
-        param: { id },
-        json: { blueprintId },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async setFieldValue<T>(id: string, fieldId: string, value: unknown): Promise<T> {
-      const response = await client.items[":id"].fields[":fieldId"].$put({
-        param: { id, fieldId },
-        json: { value },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async clearFieldValue<T>(id: string, fieldId: string): Promise<T> {
-      const response = await client.items[":id"].fields[":fieldId"].$delete({
-        param: { id, fieldId },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async assignCategory<T>(id: string, categoryId: string): Promise<T> {
-      const response = await client.items[":id"].categories[":categoryId"].$post({
-        param: { id, categoryId },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async removeCategory<T>(id: string, categoryId: string): Promise<T> {
-      const response = await client.items[":id"].categories[":categoryId"].$delete({
-        param: { id, categoryId },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async publishCatalogItem<T>(id: string): Promise<T> {
-      const response = await client.items[":id"].publish.$post({
-        param: { id },
-        json: {},
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async previewBulkPublishCatalogItems<T>(selection: unknown): Promise<T> {
-      const response = await client.items["bulk-publish"].preview.$post({
-        json: { selection },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async confirmBulkPublishCatalogItems<T>(
-      itemIds: readonly string[],
-      options: CatalogBulkActionProgressOptions = {},
-    ): Promise<T> {
-      const response = await client.items["bulk-publish"].confirm.$post({
-        json: { itemIds },
-        header: headers,
-      });
-      return waitForAuthoringBulkJobResult<T>({
-        baseUrl,
-        fetch: configuredFetch,
-        headers,
-        onProgress: options.onProgress,
-        signal: options.signal,
-        job: await parseJsonResponse<CatalogAuthoringBulkJob<T>>(response),
-      });
-    },
-    async reviseMetadata<T>(id: string, body: unknown): Promise<T> {
-      const response = await client.items[":id"].metadata.$put({
-        param: { id },
-        json: body,
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async archiveCatalogItem<T>(id: string): Promise<T> {
-      const response = await client.items[":id"].archive.$post({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async removeDraftCatalogItem<T>(id: string): Promise<T> {
-      const response = await client.items[":id"].$delete({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async previewBulkCatalogItemLifecycle<T>(action: string, selection: unknown): Promise<T> {
-      const response = await client.items["bulk-lifecycle"].preview.$post({
-        json: { action, selection },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async confirmBulkCatalogItemLifecycle<T>(
-      action: string,
-      selection: unknown,
-      options: CatalogBulkActionProgressOptions = {},
-    ): Promise<T> {
-      const response = await client.items["bulk-lifecycle"].confirm.$post({
-        json: { action, selection },
-        header: headers,
-      });
-      return waitForAuthoringBulkJobResult<T>({
-        baseUrl,
-        fetch: configuredFetch,
-        headers,
-        onProgress: options.onProgress,
-        signal: options.signal,
-        job: await parseJsonResponse<CatalogAuthoringBulkJob<T>>(response),
-      });
-    },
-    async previewBulkCatalogItemEdit<T>(operation: unknown, selection: unknown): Promise<T> {
-      const response = await client.items["bulk-edit"].preview.$post({
-        json: { operation, selection },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async confirmBulkCatalogItemEdit<T>(
-      operation: unknown,
-      selection: unknown,
-      options: CatalogBulkActionProgressOptions = {},
-    ): Promise<T> {
-      const response = await client.items["bulk-edit"].confirm.$post({
-        json: { operation, selection },
-        header: headers,
-      });
-      return waitForAuthoringBulkJobResult<T>({
-        baseUrl,
-        fetch: configuredFetch,
-        headers,
-        onProgress: options.onProgress,
-        signal: options.signal,
-        job: await parseJsonResponse<CatalogAuthoringBulkJob<T>>(response),
-      });
-    },
-    async previewBulkRemoveDrafts<T>(selection: unknown): Promise<T> {
-      const response = await client.items["bulk-remove-drafts"].preview.$post({
-        json: { selection },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async confirmBulkRemoveDrafts<T>(selection: unknown, options: CatalogBulkActionProgressOptions = {}): Promise<T> {
-      const response = await client.items["bulk-remove-drafts"].confirm.$post({
-        json: { selection },
-        header: headers,
-      });
-      return waitForAuthoringBulkJobResult<T>({
-        baseUrl,
-        fetch: configuredFetch,
-        headers,
-        onProgress: options.onProgress,
-        signal: options.signal,
-        job: await parseJsonResponse<CatalogAuthoringBulkJob<T>>(response),
-      });
-    },
-    async setTags<T>(id: string, tags: string[]): Promise<T> {
-      const response = await client.items[":id"].tags.$put({
-        param: { id },
-        json: { tags },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async setImageUrls<T>(id: string, imageUrls: string[]): Promise<T> {
-      const response = await client.items[":id"]["image-urls"].$put({
-        param: { id },
-        json: { imageUrls },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async setImageFallback<T>(id: string, imageFallback: unknown): Promise<T> {
-      const response = await client.items[":id"]["image-fallback"].$put({
-        param: { id },
-        json: { imageFallback },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async clearImageFallback<T>(id: string): Promise<T> {
-      const response = await client.items[":id"]["image-fallback"].$delete({
-        param: { id },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async linkExternalProductReference<T>(
-      id: string,
-      providerKey: string,
-      externalKey: string,
-      selectedOptions: unknown,
-    ): Promise<T> {
-      const response = await client.items[":id"]["external-product-references"][":providerKey"][":externalKey"].$put({
-        param: { id, providerKey, externalKey },
-        json: { selectedOptions },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async unlinkExternalProductReference<T>(id: string, providerKey: string, externalKey: string): Promise<T> {
-      const response = await client.items[":id"]["external-product-references"][":providerKey"][":externalKey"].$delete(
-        {
-          param: { id, providerKey, externalKey },
-          header: headers,
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async linkExternalCatalogItemReference<T>(id: string, providerKey: string, externalKey: string): Promise<T> {
-      const response = await client.items[":id"]["external-catalog-item-references"][":providerKey"][
-        ":externalKey"
-      ].$put({
-        param: { id, providerKey, externalKey },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async unlinkExternalCatalogItemReference<T>(id: string, providerKey: string, externalKey: string): Promise<T> {
-      const response = await client.items[":id"]["external-catalog-item-references"][":providerKey"][
-        ":externalKey"
-      ].$delete({
-        param: { id, providerKey, externalKey },
-        header: headers,
-      });
-      return parseJsonResponse<T>(response);
-    },
+    // Keep the existing Items read / Product Contents / Items command order.
+    listCatalogItems,
+    getCatalogItem,
+    ...createProductContentsClient({ baseUrl, configuredFetch, headers, parseJsonResponse }),
+    ...catalogItemCommands,
 
     async listSourceObservations<T>(query: string): Promise<T> {
       const response = await client["source-observations"].$get({
@@ -2212,20 +1825,4 @@ async function scopeSyncBatchRequest<T>(
 
 function captureHeaders(headers?: HeadersInit): Record<string, string> {
   return { ...headersToRecord(headers), "x-catalog-count-capture": "1" };
-}
-
-function headersToRecord(headers?: HeadersInit): Record<string, string> {
-  if (!headers) {
-    return {};
-  }
-
-  if (headers instanceof Headers) {
-    return Object.fromEntries(headers.entries());
-  }
-
-  if (Array.isArray(headers)) {
-    return Object.fromEntries(headers);
-  }
-
-  return headers;
 }
