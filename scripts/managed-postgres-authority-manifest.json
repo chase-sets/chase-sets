@@ -2970,6 +2970,48 @@
       "purpose": "terraform-infra"
     },
     {
+      "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
+      "jobId": "preflight",
+      "stepAnchor": "name:Check convergence against the live cluster#3",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
+      "jobId": "preflight",
+      "stepAnchor": "name:Check convergence against the live cluster#3",
+      "secretName": "DIGITALOCEAN_READONLY_TOKEN",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
+      "jobId": "preflight",
+      "stepAnchor": "name:Check convergence against the live cluster#3",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
+      "jobId": "preflight",
+      "stepAnchor": "name:Check convergence against the live cluster#3",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
+      "jobId": "preflight",
+      "stepAnchor": "name:Check convergence against the live cluster#3",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
+      "jobId": "preflight",
+      "stepAnchor": "name:Check convergence against the live cluster#3",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "terraform-infra"
+    },
+    {
       "file": ".github/workflows/platform-postgres-growth-evidence.yml",
       "jobId": "growth-evidence",
       "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
