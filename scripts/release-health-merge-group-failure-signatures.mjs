@@ -6,7 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
-import { isValidTimingRecord, parseTimingRecord, TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
+import { isValidTimingRecord, TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -31,6 +31,7 @@ export const DELIVERY_LANES = Object.freeze([
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
+const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
   const repeatedLanes = readRepeatedOptions(argv, "--lane");
@@ -108,7 +109,12 @@ export function buildDeliveryFailureSignature(input) {
   };
   return {
     schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
-    signature: digest(JSON.stringify(identity), 24),
+    signature: digest(
+      JSON.stringify(
+        input.browserEvidence?.length ? { ...identity, browserEvidence: input.browserEvidence } : identity,
+      ),
+      24,
+    ),
     ...identity,
     errorShape: errorShape || "unknown failure",
     rootCauseSignature: input.rootCauseSignature || null,
@@ -119,10 +125,11 @@ export function buildDeliveryFailureSignature(input) {
 export function extractFailureSignatures(log, context = {}) {
   const output = failedStepOutputFromLog(log, context);
   const step = context.stepName || "unknown-step";
-  const failedStepOutput =
+  const browser =
     output !== null && step === "Install provider browser boundary"
-      ? output.split("\n").map(browserFailureIdentityLine).join("\n")
-      : output;
+      ? collectBrowserEvidence(output, context.jobId)
+      : null;
+  const failedStepOutput = browser?.output ?? output;
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
   let rootCause = null;
@@ -157,6 +164,7 @@ export function extractFailureSignatures(log, context = {}) {
     providerReason: rootCause?.providerReason,
     errorText: test?.assertionShape || semanticError,
     blocking: rootCause?.blocking ?? true,
+    browserEvidence: browser?.records,
   });
   return [
     {
@@ -1007,23 +1015,48 @@ function normalizeAssertion(value) {
   );
 }
 
-function browserFailureIdentityLine(line) {
-  const trimmed = line.trim();
-  const timing = parseTimingRecord(trimmed);
-  if (isValidTimingRecord(timing)) {
-    const { phase, source, cache, retryCount, terminalOutcome } = timing;
-    return `${TIMING_RECORD_PREFIX}${JSON.stringify({ phase, source, cache, retryCount, terminalOutcome })}`;
-  }
+function collectBrowserEvidence(output, jobId) {
+  const records = [];
+  const lines = output.split("\n").map((line) => {
+    const trimmed = line.trim();
+    const token = trimmed.split(/\s/, 1)[0];
+    const timing = token === TIMING_RECORD_PREFIX.trimEnd();
+    if (!timing && token !== BROWSER_AUTHORITY_PREFIX.trimEnd()) return line;
+    const prefix = timing ? TIMING_RECORD_PREFIX : BROWSER_AUTHORITY_PREFIX;
+    const kind = timing ? "timing" : "authority";
+    const record = parseBrowserRecord(trimmed, prefix, timing ? 2048 : 512);
+    const facts = timing ? browserTimingFacts(record, jobId) : browserAuthorityFacts(record);
+    if (!facts) {
+      records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(trimmed), 64) });
+      return `${prefix}<invalid record>`;
+    }
+    records.push({ kind, facts });
+    return `${prefix}${JSON.stringify(facts)}`;
+  });
+  return { records, output: lines.join("\n") };
+}
 
-  const prefix = "provider-browser-install-authority-observation ";
-  if (!trimmed.startsWith(prefix) || trimmed.length > 512) return line;
-  let observation;
+function parseBrowserRecord(line, prefix, maxLength) {
+  if (!line.startsWith(prefix) || line.length > maxLength) return null;
+  const payload = line.slice(prefix.length);
   try {
-    observation = JSON.parse(trimmed.slice(prefix.length));
+    const record = JSON.parse(payload);
+    // Both producers emit compact JSON.stringify output. Round-tripping rejects duplicate members.
+    return JSON.stringify(record) === payload ? record : null;
   } catch {
-    return line;
+    return null;
   }
-  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return line;
+}
+
+function browserTimingFacts(record, jobId) {
+  if (!Number.isSafeInteger(jobId) || jobId <= 0 || !isValidTimingRecord(record) || record.jobId !== String(jobId))
+    return null;
+  const { phase, source, cache, retryCount, terminalOutcome } = record;
+  return { phase, source, cache, retryCount, terminalOutcome };
+}
+
+function browserAuthorityFacts(observation) {
+  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return null;
   const { reason, observation: count, elapsedMs, jobCount, ...facts } = observation;
   const resolved = {
     candidateCount: 1,
@@ -1048,10 +1081,9 @@ function browserFailureIdentityLine(line) {
     Object.keys(facts).length !== Object.keys(resolved).length ||
     Object.entries(resolved).some(([key, value]) => facts[key] !== value)
   ) {
-    return line;
+    return null;
   }
-  // Preserve the authority observation without its wall-clock duration.
-  return `${prefix}${JSON.stringify({ reason, observation: count, jobCount, ...resolved })}`;
+  return { reason, observation: count, jobCount, ...resolved };
 }
 
 function semanticFailureLine(log) {

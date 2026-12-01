@@ -203,7 +203,7 @@ describe("delivery failure fingerprint normalization", () => {
     expect(failures[0].signature).toBe(failures[1].signature);
   });
 
-  it("groups repeated native browser refusals without merging distinct phase or authority evidence", () => {
+  describe("provider browser boundary failures", () => {
     const observation = {
       reason: "authority-resolved",
       observation: 1,
@@ -219,10 +219,10 @@ describe("delivery failure fingerprint normalization", () => {
       validJobId: true,
     };
     const record = {
-      runId: "46664007362",
+      runId: "101",
       runAttempt: 1,
-      jobId: "142712148462",
-      headSha: "f3cf1d8ccd7abc9c8aa430b70859442b940ef9d8",
+      jobId: "201",
+      headSha: "a".repeat(40),
       step: "Install provider browser boundary",
       startedAt: "2026-12-01T14:25:52.372Z",
       endedAt: "2026-12-01T14:27:30.875Z",
@@ -235,37 +235,73 @@ describe("delivery failure fingerprint normalization", () => {
     };
     const retry = {
       ...record,
-      runId: "46668314428",
+      runId: "102",
       runAttempt: 2,
-      jobId: "142730440045",
-      headSha: "c758c96594a490a5682a4929349d3e03db8f0912",
+      jobId: "202",
+      headSha: "b".repeat(40),
       startedAt: "2026-12-01T14:52:20.071Z",
       endedAt: "2026-12-01T14:54:16.869Z",
       elapsedMs: 116798,
     };
-    const extract = (timing, authority = observation, step = record.step) =>
-      extractFailureSignatures(
-        completeFailedStepLog(`provider-browser-install-authority-observation ${JSON.stringify(authority)}\n${timing}`),
-        { lane: "merge-group", jobName: "Static Checks", stepName: step, ...FAILED_STEP_CONTEXT },
-      )[0];
-    const baseline = extract(timingRecordLine(record));
-    const repeated = extract(timingRecordLine(retry), { ...observation, elapsedMs: 655 });
+    const authorityLine = (value = observation) =>
+      `provider-browser-install-authority-observation ${JSON.stringify(value)}`;
+    const timing = timingRecordLine(record);
+    const authority = authorityLine();
+    const extract = (lines, { jobId = 201, stepName = record.step } = {}) =>
+      extractFailureSignatures(completeFailedStepLog(lines.join("\n")), {
+        lane: "merge-group",
+        jobName: "Static Checks",
+        stepName,
+        jobId,
+        ...FAILED_STEP_CONTEXT,
+      })[0];
+    const signature = (lines, context) => extract(lines, context).signature;
 
-    expect(baseline.rootCauseCode).toBe("staging-browser-install");
-    expect(repeated).toEqual(baseline);
-    expect(baseline.errorShape).not.toContain("elapsedms");
-    expect(extract(timingRecordLine({ ...retry, phase: "browser-download" })).signature).not.toBe(baseline.signature);
-    expect(extract(timingRecordLine({ ...retry, terminalOutcome: "timeout" })).signature).not.toBe(baseline.signature);
-    expect(extract(timingRecordLine(retry), { ...observation, jobCount: 19 }).rootCauseSignature).not.toBe(
-      baseline.rootCauseSignature,
-    );
-    expect(extract(timingRecordLine(retry), { ...observation, runnerMatch: false }).rootCauseSignature).not.toBe(
-      baseline.rootCauseSignature,
-    );
-    expect(extract(timingRecordLine(record).replace('"elapsedMs":98503', '"elapsedMs":98504')).errorShape).toContain(
-      '"elapsedms":98504',
-    );
-    expect(extract(timingRecordLine(record), observation, "Other installer").errorShape).toContain('"elapsedms":98503');
+    it("groups only valid observations of the same failure across owning jobs", () => {
+      const baseline = extract([authority, timing]);
+      const repeated = extract([authorityLine({ ...observation, elapsedMs: 655 }), timingRecordLine(retry)], {
+        jobId: 202,
+      });
+      expect(baseline.rootCauseCode).toBe("staging-browser-install");
+      expect(repeated).toEqual({ ...baseline, jobId: 202 });
+      expect(baseline.errorShape).not.toContain("elapsedms");
+      expect(signature([authority, timingRecordLine({ ...record, phase: "browser-download" })])).not.toBe(
+        baseline.signature,
+      );
+      expect(signature([authority, timingRecordLine({ ...record, terminalOutcome: "timeout" })])).not.toBe(
+        baseline.signature,
+      );
+      expect(signature([authorityLine({ ...observation, jobCount: 19 }), timing])).not.toBe(baseline.signature);
+      expect(signature([authorityLine({ ...observation, runnerMatch: false }), timing])).not.toBe(baseline.signature);
+      expect(signature([authority, timing], { jobId: 202 })).not.toBe(baseline.signature);
+      expect(signature([authority, timing], { jobId: null })).not.toBe(baseline.signature);
+      expect(extract([authority, timing], { stepName: "Other installer" }).errorShape).toContain('"elapsedms":98503');
+    });
+
+    it("keeps incomplete projections and ambiguous JSON out of validated identities", () => {
+      const { elapsedMs: _elapsed, ...incompleteAuthority } = observation;
+      const incompleteTiming =
+        'provider-browser-install-timing/v1 {"phase":"native-dependencies","source":"provider-download","cache":"miss","retryCount":0,"terminalOutcome":"refused"}';
+      const baseline = signature([authority, timing]);
+      expect(signature([authority, incompleteTiming])).not.toBe(baseline);
+      expect(signature([authorityLine(incompleteAuthority), timing])).not.toBe(baseline);
+      expect(signature([authority, timing.replace('{"runId"', '{"phase":"runner-identity","runId"')])).not.toBe(
+        baseline,
+      );
+      expect(
+        signature([authority.replace('"runnerMatch":true', '"runner\\u004datch":false,"runnerMatch":true'), timing]),
+      ).not.toBe(baseline);
+      expect(signature([authority, timing.replace('"elapsedMs":98503', '"elapsedMs":98504')])).not.toBe(baseline);
+    });
+
+    it("keeps every recognized record even if the display classifiers select other lines", () => {
+      const lines = [authority, timing, "wrapper exited unsuccessfully"];
+      const baseline = signature(lines);
+      expect(signature(["provider-browser-install-timing/v1 {", ...lines])).not.toBe(baseline);
+      expect(signature([authorityLine({ ...observation, jobCount: 19 }), ...lines])).not.toBe(baseline);
+      expect(signature([timingRecordLine({ ...record, phase: "runner-identity" }), ...lines])).not.toBe(baseline);
+      expect(signature([authority, ...lines])).not.toBe(baseline);
+    });
   });
 
   it("ignores workflow-command and ANSI tails after a keyword-free semantic line", () => {
