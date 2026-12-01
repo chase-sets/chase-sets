@@ -5,13 +5,14 @@ name: Platform Staging Cluster Add-ons
 # ACME ClusterIssuers, in scripts/doks-cluster-addons.mjs order. Platform
 # Deploy only applies the ingress-nginx component to staging; this workflow
 # runs the same unmodified planner the PR dry-run checks, without cutting a
-# release. preflight_only=true proves the ref, context and credential binding
-# and records the release inventory without mutating the cluster.
+# release. ingress_nginx_only selects just that component at the dispatch SHA.
+# preflight_only=true proves the ref, context and credential binding and records
+# the release inventory without mutating the cluster.
 on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type "apply staging cluster addons" to run the staging DOKS add-on plan.
+        description: Type "apply staging cluster addons" for full apply or "apply staging ingress nginx" for ingress only.
         required: true
         type: string
       release_ref:
@@ -20,6 +21,11 @@ on:
         type: string
       preflight_only:
         description: Resolve, bind and inventory only; never run the planner.
+        required: false
+        default: false
+        type: boolean
+      ingress_nginx_only:
+        description: Apply only ingress-nginx. The release ref must equal the trusted main dispatch SHA.
         required: false
         default: false
         type: boolean
@@ -41,10 +47,16 @@ jobs:
         env:
           CONFIRM: ${{ inputs.confirm }}
           RELEASE_REF: ${{ inputs.release_ref }}
+          INGRESS_NGINX_ONLY: ${{ inputs.ingress_nginx_only }}
         run: |
           set -euo pipefail
-          if [ "$CONFIRM" != "apply staging cluster addons" ]; then
-            echo 'Confirmation text did not match exactly; expected "apply staging cluster addons".' >&2
+          case "$INGRESS_NGINX_ONLY" in
+            true) expected_confirmation="apply staging ingress nginx" ;;
+            false) expected_confirmation="apply staging cluster addons" ;;
+            *) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;
+          esac
+          if [ "$CONFIRM" != "$expected_confirmation" ]; then
+            echo "Confirmation text did not match the selected mode." >&2
             exit 1
           fi
           if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then
@@ -53,6 +65,10 @@ jobs:
           fi
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "Dispatch this workflow from main; got ${GITHUB_REF}." >&2
+            exit 1
+          fi
+          if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then
+            echo 'Ingress-only mode requires the trusted main dispatch SHA.' >&2
             exit 1
           fi
           echo "Admitted staging cluster add-on dispatch for ${RELEASE_REF}."
@@ -71,6 +87,7 @@ jobs:
       TF_INPUT: "false"
       RELEASE_REF: ${{ inputs.release_ref }}
       PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+      INGRESS_NGINX_ONLY: ${{ inputs.ingress_nginx_only }}
       EVIDENCE_DIR: ${{ github.workspace }}/artifacts/staging-cluster-addons
     steps:
       - name: Record job start
@@ -249,11 +266,18 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
+          case "$INGRESS_NGINX_ONLY" in
+            true) component_args=(--component ingress-nginx) ;;
+            false) component_args=() ;;
+            *) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;
+          esac
           echo "PLANNER_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          node ./scripts/doks-cluster-addons.mjs --environment staging 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"
+          node ./scripts/doks-cluster-addons.mjs --environment staging "${component_args[@]}" 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"
 
       - name: Capture Helm releases after apply
         if: always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')
+        env:
+          APPLY_OUTCOME: ${{ steps.apply.outcome }}
         run: |
           set -euo pipefail
           helm list -A --all --output json \
@@ -261,6 +285,20 @@ jobs:
             > "$EVIDENCE_DIR/helm-releases-after.json"
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
             "$EVIDENCE_DIR/helm-releases-after.json"
+          if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$APPLY_OUTCOME" = "success" ]; then
+            kubectl --namespace ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s
+            kubectl version --request-timeout=15s --output json \
+              | jq -e '.serverVersion.gitVersion | select(type == "string" and length > 0)' \
+              > "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"
+            kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
+              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
+              | jq -e '[.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name as $pod
+                  | [.status.containerStatuses[]? | select(.name == "controller")]
+                  | if length == 1 then .[0] | {pod: $pod, image, imageID, ready} else null end]
+                  | select(length > 0 and all(.[]; . != null and .ready == true
+                      and (.image | type == "string" and length > 0) and (.imageID | type == "string" and length > 0)))' \
+              > "$EVIDENCE_DIR/ingress-nginx-controller-images.json"
+          fi
 
       - name: Write staging cluster add-on evidence
         id: evidence

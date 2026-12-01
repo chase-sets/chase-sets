@@ -17,6 +17,7 @@ const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
 
 const CONFIRM = "apply staging cluster addons";
+const CONFIRM_INGRESS = "apply staging ingress nginx";
 const REFUSE_JOB = "refuse-invalid-dispatch";
 const APPLY_JOB = "apply-staging-cluster-addons";
 const PLANNER = "node ./scripts/doks-cluster-addons.mjs";
@@ -61,10 +62,11 @@ function assertDispatchBoundary(raw) {
   const workflow = parseYaml(raw);
   expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
   const inputs = workflow.on.workflow_dispatch.inputs;
-  expect(Object.keys(inputs).sort()).toEqual(["confirm", "preflight_only", "release_ref"]);
+  expect(Object.keys(inputs).sort()).toEqual(["confirm", "ingress_nginx_only", "preflight_only", "release_ref"]);
   expect(inputs.confirm).toMatchObject({ required: true, type: "string" });
   expect(inputs.release_ref).toMatchObject({ required: true, type: "string" });
   expect(inputs.preflight_only).toMatchObject({ type: "boolean", default: false });
+  expect(inputs.ingress_nginx_only).toMatchObject({ type: "boolean", default: false });
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.concurrency).toEqual({ group: "platform-staging-mutating-operations", "cancel-in-progress": false });
   expect(Object.keys(workflow.jobs).sort()).toEqual([APPLY_JOB, REFUSE_JOB].sort());
@@ -74,10 +76,17 @@ function assertDispatchBoundary(raw) {
   expect(refuse.if).toBeUndefined();
   expect(refuse.steps).toHaveLength(1);
   const [refusal] = refuse.steps;
-  expect(refusal.env).toEqual({ CONFIRM: "${{ inputs.confirm }}", RELEASE_REF: "${{ inputs.release_ref }}" });
-  expect(refusal.run).toContain(`if [ "$CONFIRM" != "${CONFIRM}" ]; then`);
+  expect(refusal.env).toEqual({
+    CONFIRM: "${{ inputs.confirm }}",
+    RELEASE_REF: "${{ inputs.release_ref }}",
+    INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
+  });
+  expect(refusal.run).toContain(`true) expected_confirmation="${CONFIRM_INGRESS}" ;;`);
+  expect(refusal.run).toContain(`false) expected_confirmation="${CONFIRM}" ;;`);
+  expect(refusal.run).toContain('if [ "$CONFIRM" != "$expected_confirmation" ]; then');
   expect(refusal.run).toContain('if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then');
   expect(refusal.run).toContain('if [ "$GITHUB_REF" != "refs/heads/main" ]; then');
+  expect(refusal.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then');
   expect(refusal.run.match(/^\s+exit 1$/gm)?.length ?? 0).toBeGreaterThanOrEqual(3);
 
   const apply = workflow.jobs[APPLY_JOB];
@@ -93,6 +102,7 @@ function assertDispatchBoundary(raw) {
   expect(apply.env).toMatchObject({
     RELEASE_REF: "${{ inputs.release_ref }}",
     PREFLIGHT_ONLY: "${{ inputs.preflight_only }}",
+    INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
   });
 
   for (const step of allSteps(workflow).filter((candidate) => candidate.run !== undefined)) {
@@ -182,15 +192,17 @@ function assertStagingOnlyContext(raw) {
   expect(raw).not.toMatch(/chase-sets-production/);
 }
 
-function assertRealFullApply(raw) {
+function assertScopedApply(raw) {
   const workflow = parseYaml(raw);
   const apply = stepNamed(workflow, STEP.apply);
   expect(apply.id).toBe("apply");
   expect(apply.if).toBe("inputs.preflight_only == false");
   expect(apply.run).toMatch(/^set -euo pipefail$/m);
   const invocations = [...apply.run.matchAll(/node \.\/scripts\/doks-cluster-addons\.mjs([^|\n]*)/g)];
-  expect(invocations.map((match) => match[1].trim())).toEqual(["--environment staging 2>&1"]);
-  expect(apply.run).toContain(`${PLANNER} --environment staging 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"`);
+  expect(invocations.map((match) => match[1].trim())).toEqual(['--environment staging "${component_args[@]}" 2>&1']);
+  expect(apply.run).toContain("true) component_args=(--component ingress-nginx) ;;");
+  expect(apply.run).toContain("false) component_args=() ;;");
+  expect(apply.run).toContain("*) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;");
 
   for (const step of allSteps(workflow)) {
     expect(step["continue-on-error"], `${step.name ?? step.uses} masks a failure`).toBeUndefined();
@@ -222,6 +234,12 @@ function assertBoundedEvidence(raw) {
   expect(after.if).toBe("always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')");
   expect(after.run).toContain("helm list -A --all --output json");
   expect(after.run).toContain('> "$EVIDENCE_DIR/helm-releases-after.json"');
+  expect(after.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
+  expect(after.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$APPLY_OUTCOME" = "success" ]; then');
+  expect(after.run).toContain('rollout status deployment/ingress-nginx-controller');
+  expect(after.run).toContain('app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller');
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"');
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
   for (const step of [before, after]) {
     expect(step.run).toContain("{name, namespace, chart, app_version, revision, status}");
   }
@@ -275,7 +293,7 @@ const assertions = {
   "dispatch boundary": assertDispatchBoundary,
   "step-local secrets": assertStepLocalSecrets,
   "staging-only context": assertStagingOnlyContext,
-  "real full apply": assertRealFullApply,
+  "scoped apply": assertScopedApply,
   "bounded evidence": assertBoundedEvidence,
 };
 
@@ -359,6 +377,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       ],
       [
         "dispatch boundary",
+        "an older ingress-only release ref",
+        (raw) => replaceOnce(raw, '"$RELEASE_REF" != "$GITHUB_SHA"', '-z "$RELEASE_REF"'),
+      ],
+      [
+        "dispatch boundary",
         "an interpolated release ref",
         (raw) => replaceOnce(raw, '--release-ref "$RELEASE_REF"', '--release-ref "${{ inputs.release_ref }}"'),
       ],
@@ -414,18 +437,19 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           ),
       ],
       [
-        "real full apply",
+        "scoped apply",
         "a dry-run apply",
         (raw) =>
-          replaceOnce(raw, `${PLANNER} --environment staging 2>&1`, `${PLANNER} --environment staging --dry-run 2>&1`),
+          replaceOnce(raw, `${PLANNER} --environment staging `, `${PLANNER} --environment staging --dry-run `),
       ],
+      ["scoped apply", "an unscoped ingress run", (raw) => replaceOnce(raw, "(--component ingress-nginx)", "()")],
       [
-        "real full apply",
+        "scoped apply",
         "an apply in preflight runs",
         (raw) => mutate(raw, (wf) => delete stepNamed(wf, STEP.apply).if),
       ],
       [
-        "real full apply",
+        "scoped apply",
         "a mutation outside the planner",
         (raw) =>
           mutate(raw, (wf) => {
@@ -434,7 +458,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           }),
       ],
       [
-        "real full apply",
+        "scoped apply",
         "a masked failure",
         (raw) => mutate(raw, (wf) => (stepNamed(wf, STEP.apply)["continue-on-error"] = true)),
       ],
@@ -458,6 +482,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         "bounded evidence",
         "no after inventory",
         (raw) => replaceOnce(raw, '> "$EVIDENCE_DIR/helm-releases-after.json"', "> /dev/null"),
+      ],
+      [
+        "bounded evidence",
+        "ingress evidence that ignores the apply outcome",
+        (raw) => replaceOnce(raw, '&& [ "$APPLY_OUTCOME" = "success" ]', ''),
       ],
     ];
 

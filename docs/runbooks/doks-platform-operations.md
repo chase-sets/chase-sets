@@ -499,9 +499,12 @@ Cluster-scoped ingress-nginx, cert-manager, issuers, Argo Rollouts, and preview 
 ```bash
 node scripts/doks-cluster-addons.mjs --environment staging --dry-run
 gh workflow run platform-staging-cluster-addons.yml --ref main -f confirm="apply staging cluster addons" -f release_ref=<main-sha> -f preflight_only=true  # false runs the full staging plan
+gh workflow run platform-staging-cluster-addons.yml --ref main -f confirm="apply staging ingress nginx" -f release_ref=<main-sha> -f ingress_nginx_only=true -f preflight_only=true  # false applies only ingress-nginx
 kubectl --namespace ingress-nginx get service ingress-nginx-controller
 kubectl --namespace chase-sets-platform get ingress
 ```
+
+For ingress-only apply, use the reviewed commit currently at `main`; older ancestors are refused. Check the exact run's Helm inventory, Kubernetes server version, ready controller pod images and runtime image IDs before testing staging TLS and application routes. Do not treat an offline render, preflight, or this add-ons workflow alone as production readiness. It does not start Platform Deploy or change the production marker.
 
 The environment DNS target must equal the ingress-nginx LoadBalancer IPv4 address. A target mismatch fails Terraform checks. Production live-host certificates use DNS-01; staging live hosts use HTTP-01. Preview namespaces copy the shared wildcard Secret rather than issuing per-preview certificates.
 
