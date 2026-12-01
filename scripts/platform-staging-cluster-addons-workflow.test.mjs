@@ -147,6 +147,8 @@ kubectl() {
       service,
       pods,
       readImages: () => JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-images.json"), "utf8")),
+      readPodDiagnostics: () =>
+        JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-diagnostics.json"), "utf8")),
       readReceipt: () =>
         JSON.parse(readFileSync(path.join(directory, "ingress-nginx-failed-apply-readback.json"), "utf8")),
     });
@@ -357,7 +359,7 @@ function assertBoundedEvidence(raw) {
     'select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}',
   );
   expect(before.run).toContain('[.revision, .chart, .app_version] | join(",") == $expected');
-  expect(before.run).toContain("jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq");
+  expect(before.run).toContain("jq -es -f ./scripts/staging-ingress-load-balancer-receipt.jq");
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
   const after = stepNamed(workflow, STEP.after);
@@ -368,7 +370,7 @@ function assertBoundedEvidence(raw) {
   expect(after.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
   expect(after.run).toContain('if [ "$APPLY_OUTCOME" = "success" ]; then');
   expect(after.run).toContain('if [ "$APPLY_OUTCOME" = "failure" ]; then');
-  expect(after.run).toContain("jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq");
+  expect(after.run).toContain("jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq");
   expect(after.run).toContain(
     'cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"',
   );
@@ -376,6 +378,7 @@ function assertBoundedEvidence(raw) {
   expect(after.run).toContain("app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller");
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json"');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"');
   expect(after.run).toContain("unchanged/unchanged/unchanged) readback=restored-baseline");
   for (const step of [before, after]) {
@@ -460,6 +463,9 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     ["unchanged", "restored-baseline", 0],
     ["changed", "drifted", 1],
     ["missing IPv4", "drifted", 1],
+    ["missing status", "drifted", 1],
+    ["malformed status", "unverified", 1],
+    ["malformed ingress", "unverified", 1],
     ["unavailable", "unverified", 1],
   ])("SYNTHETIC failed ingress apply reads back the %s Service", (scenario, expected, status) =>
     ingressEvidenceFixture(({ before, after, run, helm, service, readReceipt }) => {
@@ -473,21 +479,50 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
                 ...service.metadata,
                 uid: scenario === "changed" ? "synthetic-changed-service" : service.metadata.uid,
               },
-              status: scenario === "missing IPv4" ? { loadBalancer: {} } : service.status,
+              status:
+                scenario === "missing status"
+                  ? undefined
+                  : ({
+                      "missing IPv4": { loadBalancer: {} },
+                      "malformed status": "synthetic-malformed",
+                      "malformed ingress": { loadBalancer: { ingress: ["not-an-object"] } },
+                    }[scenario] ?? service.status),
             });
       const result = run(after, [{ ...helm, revision: "5" }], serviceFixture);
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(status);
       expect(readReceipt()).toEqual({
         result: expected,
-        service: { unchanged: "unchanged", changed: "drifted", "missing IPv4": "drifted", unavailable: "unverified" }[
-          scenario
-        ],
+        service: status === 0 ? "unchanged" : expected,
         release: "unchanged",
         images: "unchanged",
       });
     }),
   );
+  it("SYNTHETIC ingress rollout timeout retains an unready Pod without a strict receipt", () =>
+    ingressEvidenceFixture(({ before, after, run, pods, readImages, readPodDiagnostics }) => {
+      expect(run(before).status).toBe(0);
+      pods.items[0].status.conditions[0].status = "False";
+      pods.items[0].status.containerStatuses[0].ready = false;
+      pods.items[0].spec = { containers: [{ env: [{ name: "SYNTHETIC", value: "not-in-diagnostics" }] }] };
+      expect(
+        run(after, undefined, undefined, {
+          APPLY_OUTCOME: "success",
+          PODS_FIXTURE: JSON.stringify(pods),
+          ROLLOUT_FIXTURE: "1",
+        }).status,
+      ).toBe(1);
+      expect(() => readImages()).toThrow();
+      expect(readPodDiagnostics()).toEqual([
+        {
+          pod: "synthetic-controller",
+          podReady: false,
+          controllerReady: false,
+          image: "synthetic:prior",
+          imageID: "synthetic@sha256:prior",
+        },
+      ]);
+    }));
   it("SYNTHETIC failed ingress apply does not restore a non-Ready Pod with a ready container", () =>
     ingressEvidenceFixture(({ before, after, run, pods, readReceipt }) => {
       expect(run(before).status).toBe(0);

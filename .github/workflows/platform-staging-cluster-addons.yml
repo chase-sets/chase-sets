@@ -264,11 +264,11 @@ jobs:
                 "$EVIDENCE_DIR/ingress-nginx-release-before.json" >/dev/null
             fi
             kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
-              | jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq \
+              | jq -es -f ./scripts/staging-ingress-load-balancer-receipt.jq \
               > "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"
             kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
               --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
-              | jq -e -f ./scripts/staging-ingress-controller-receipt.jq \
+              | jq -es -f ./scripts/staging-ingress-controller-receipt.jq \
               > "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"
           fi
 
@@ -324,13 +324,10 @@ jobs:
           if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
             load_balancer=unverified
             if service_json="$(kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json)" \
-              && jq -es 'length == 1 and (.[0] | .apiVersion == "v1" and .kind == "Service"
-                  and .metadata.namespace == "ingress-nginx" and .metadata.name == "ingress-nginx-controller")' \
-                <<<"$service_json" >/dev/null; then
+              && jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq <<<"$service_json" \
+                > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
               load_balancer=drifted
-              if jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq <<<"$service_json" \
-                > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json" \
-                && cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
+              if cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
                 load_balancer=unchanged
               fi
             fi
@@ -347,11 +344,15 @@ jobs:
               fi
             fi
             controller=false
-            if kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
-              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
-              | jq -e -f ./scripts/staging-ingress-controller-receipt.jq \
-              > "$EVIDENCE_DIR/ingress-nginx-controller-images.json"; then
-              controller=true
+            if pod_json="$(kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
+              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller)"; then
+              if jq -es -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
+                > "$EVIDENCE_DIR/ingress-nginx-controller-images.json"; then
+                controller=true
+              else
+                jq -es --argjson diagnostic true -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
+                  > "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json" || true
+              fi
             fi
             if [ "$APPLY_OUTCOME" = "failure" ]; then
               release=unverified
