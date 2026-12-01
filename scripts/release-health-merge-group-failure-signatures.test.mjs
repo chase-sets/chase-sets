@@ -351,19 +351,22 @@ describe("delivery circuit state", () => {
     expect(parseCircuitMarker(`human text\n${renderCircuitMarker(record)}`)).toEqual(record);
   });
 
-  it("recovers retry-pass flakes without retaining a deterministic hold", () => {
-    const held = circuit({ observations: [occurrence({ runId: 77, runAttempt: 1 })] });
-    expect(
-      advanceCircuitRecovery(
-        held,
-        { runId: 77, runAttempt: 2, workflow: "Platform PR", lanes: ["merge-group"] },
-        "2026-07-17T13:00:00.000Z",
-      ),
-    ).toMatchObject({
-      record: { state: "recovered", recoveryReason: expect.stringContaining("retry-pass") },
-      flake: true,
-    });
-  });
+  it.each([{ lanes: ["merge-group"] }, { lanes: [] }])(
+    "recovers Platform PR retry-pass flakes with lanes $lanes",
+    ({ lanes }) => {
+      const held = circuit({ observations: [occurrence({ runId: 77, runAttempt: 1 })] });
+      expect(
+        advanceCircuitRecovery(
+          held,
+          { runId: 77, runAttempt: 2, workflow: "Platform PR", lanes },
+          "2026-07-17T13:00:00.000Z",
+        ),
+      ).toMatchObject({
+        record: { state: "recovered", recoveryReason: expect.stringContaining("retry-pass") },
+        flake: true,
+      });
+    },
+  );
 
   it("requires the successful repair battery before an actual release closes a merge-group circuit", () => {
     const repairing = circuit({ state: "repairing", repairPrNumber: 88, repairBatteryPassedAt: null });
@@ -694,14 +697,194 @@ describe("GitHub event evaluation", () => {
     expect(logReadCancelled).toBe(true);
   });
 
+  it.each([
+    { label: "staging-only success", conclusion: "success", full: false, stageRecovered: true },
+    { label: "staging-only failure", conclusion: "failure", full: false, stageFailed: true },
+    { label: "current failure with a stale resolver", conclusion: "failure", resolveAttempt: 1, stageFailed: true },
+    { label: "current failure with no resolver", conclusion: "failure", noResolver: true, stageFailed: true },
+    { label: "stale staging failure", conclusion: "failure", stageAttempt: 1 },
+    { label: "current staging success with a stale resolver", conclusion: "success", resolveAttempt: 1 },
+    { label: "current staging success with no resolver", conclusion: "success", noResolver: true },
+    { label: "cancelled before staging", conclusion: "cancelled", full: false, stage: "skipped" },
+    { label: "failed before staging", conclusion: "failure", full: false, stage: "skipped", resolve: "failure" },
+    { label: "build failure before staging", conclusion: "failure", full: false, stage: "skipped", build: "failure" },
+    { label: "cancelled before GitHub lists jobs", conclusion: "cancelled", full: false, noJobs: true },
+    { label: "conflicting title and validation", conclusion: "success", title: "Platform Deploy", full: false },
+    { label: "missing title", conclusion: "success", title: "", full: false },
+    { label: "unbound title", conclusion: "success", path: ".github/workflows/other.yml", full: false },
+    { label: "disallowed production execution", conclusion: "success", production: "success", full: false },
+    { label: "different attempt's staging result", conclusion: "success", stageAttempt: 1, full: false },
+    {
+      label: "ordinary default-off success",
+      conclusion: "success",
+      full: true,
+      production: "success",
+      recovered: true,
+      stageRecovered: true,
+      productionRecovered: true,
+    },
+    {
+      label: "ordinary off-main retry",
+      conclusion: "success",
+      full: true,
+      branch: "synthetic-untrusted",
+      production: "success",
+    },
+    { label: "ordinary retry missing branch", conclusion: "success", full: true, branch: null, production: "success" },
+    { label: "ordinary retry without jobs", conclusion: "success", full: true, noJobs: true },
+    {
+      label: "ordinary retry with stale jobs",
+      conclusion: "success",
+      full: true,
+      jobsAttempt: 1,
+      production: "success",
+    },
+    {
+      label: "ordinary retry with only current staging success",
+      conclusion: "success",
+      full: true,
+      jobsAttempt: 1,
+      stageAttempt: 2,
+      stageRecovered: true,
+    },
+    {
+      label: "ordinary failure with production skipped",
+      conclusion: "failure",
+      full: true,
+      recovered: true,
+      stageFailed: true,
+    },
+  ])("scopes circuit observations and retry evidence: $label", async (control) => {
+    const { conclusion, full } = control;
+    const repository = "synthetic/release";
+    const candidateSha = "a".repeat(40);
+    const signature = buildDeliveryFailureSignature({ lane: "release-dispatch", workflow: "Platform Deploy" });
+    const stagingSignature = buildDeliveryFailureSignature({ lane: "staging", workflow: "Platform Deploy" });
+    const productionSignature = buildDeliveryFailureSignature({ lane: "production", workflow: "Platform Deploy" });
+    const record = {
+      ...signature,
+      state: "repairing",
+      repairCandidateSha: candidateSha,
+      canonicalIssueNumber: 1,
+      observations: [{ runId: 100, runAttempt: 1 }],
+    };
+    const stageRecord = { ...record, ...stagingSignature, canonicalIssueNumber: 2, observations: [] };
+    const productionRecord = { ...record, ...productionSignature, canonicalIssueNumber: 4 };
+    const [buildSignature] = extractFailureSignatures("", {
+      lane: "release-dispatch",
+      workflow: "Platform Deploy",
+      jobName: "Build Release Image",
+    });
+    const holdingRecord = {
+      ...record,
+      ...buildSignature,
+      state: "holding",
+      canonicalIssueNumber: 3,
+      consecutiveSuccesses: 2,
+      observations: [],
+    };
+    const run = {
+      id: 100,
+      name: "Platform Deploy",
+      path: control.path ?? ".github/workflows/platform-production.yml",
+      display_title: control.title ?? (full ? "Platform Deploy" : "Platform Deploy (staging recovery only)"),
+      event: "workflow_dispatch",
+      head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
+      head_sha: "b".repeat(40),
+      run_attempt: 2,
+      conclusion,
+    };
+    const stage = control.stage ?? conclusion;
+    const jobs = control.noJobs
+      ? []
+      : [
+          {
+            id: 10,
+            name: "Resolve Release",
+            conclusion: control.resolve ?? "success",
+            run_attempt: control.resolveAttempt ?? control.jobsAttempt ?? 2,
+            steps: [
+              {
+                name: "Validate staging-only recovery request",
+                conclusion: full ? "skipped" : (control.resolve ?? "success"),
+              },
+            ],
+          },
+          { id: 11, name: "Build Release Image", conclusion: control.build ?? "success" },
+          {
+            id: 12,
+            name: "Deploy Staging",
+            conclusion: stage,
+            run_attempt: control.stageAttempt ?? control.jobsAttempt ?? 2,
+            steps: [{ name: "Mark staging applied", conclusion: stage === "success" ? "success" : "skipped" }],
+          },
+          { id: 13, name: "Deploy Production", conclusion: control.production ?? "skipped" },
+        ]
+          .filter((job) => !control.noResolver || job.name !== "Resolve Release")
+          .map((job) => ({ run_id: 100, run_attempt: control.jobsAttempt ?? 2, ...job }));
+    const result = await collectMergeGroupFailureSignatures({
+      repository,
+      checkedAt: "2026-07-17T12:00:00.000Z",
+      sourceRunId: String(run.id),
+      mutate: false,
+      apiBaseUrl: "https://api.github.test",
+      fetchImpl: async (url, request) => {
+        expect(request.method).toBe("GET");
+        switch (new URL(url).pathname) {
+          case `/repos/${repository}/issues`:
+            return Response.json(
+              [record, stageRecord, holdingRecord, productionRecord].map((entry) => ({
+                number: entry.canonicalIssueNumber,
+                state: "open",
+                title: "[Delivery circuit] synthetic",
+                body: renderCircuitMarker(entry),
+              })),
+            );
+          case `/repos/${repository}/actions/runs/100`:
+            return Response.json(run);
+          case `/repos/${repository}/actions/runs/100/jobs`:
+            return Response.json({ jobs });
+          case `/repos/${repository}/actions/jobs/10/logs`:
+            expect(!full && (control.resolveAttempt === 1 || control.noResolver)).toBeFalsy();
+            return new Response(`Resolved release commit ${candidateSha}.`);
+          default:
+            throw new Error(`Unexpected request: ${url}`);
+        }
+      },
+    });
+    const bySignature = (entry) => result.record.circuits.find(({ signature }) => signature === entry.signature);
+    expect(bySignature(record)?.state).toBe(control.recovered ? "recovered" : "repairing");
+    expect(bySignature(holdingRecord)).toMatchObject(
+      control.recovered
+        ? { state: "recovered", consecutiveSuccesses: 3 }
+        : { state: "holding", consecutiveSuccesses: 2 },
+    );
+    expect(bySignature(stageRecord)?.state).toBe(control.stageRecovered ? "recovered" : "repairing");
+    expect(bySignature(productionRecord)?.state).toBe(control.productionRecovered ? "recovered" : "repairing");
+    const stagingIncident = result.record.circuits.find((entry) => entry.job === "Deploy Staging");
+    expect(Boolean(stagingIncident)).toBe(Boolean(control.stageFailed));
+    if (stagingIncident) {
+      expect(stagingIncident.observations).toEqual([
+        expect.objectContaining({
+          runAttempt: 2,
+          jobId: 12,
+          candidateSha: control.resolveAttempt === 1 || control.noResolver ? null : candidateSha,
+        }),
+      ]);
+    }
+  });
+
   it("reconciles the three production controls into separate open incident records", async () => {
     const fixture = await readFixture("production-failed-step-errors.json");
-    const incidentNumbers = [6267, 6268, 6270];
-    const incidents = fixture.cases.map((entry, index) => ({
+    const repository = "synthetic/release";
+    // Replay the captured errors under synthetic run, job and issue identities.
+    const cases = fixture.cases.map((entry, index) => ({ ...entry, runId: 100 + index, jobId: 200 + index }));
+    const incidentNumbers = [1, 2, 3];
+    const incidents = cases.map((entry, index) => ({
       number: incidentNumbers[index],
       state: "open",
       title: `Incident: Platform Deploy fixture ${entry.runId}`,
-      body: `Deployment evidence: https://github.com/chase-sets/chase-sets/actions/runs/${entry.runId}`,
+      body: `Deployment evidence: https://github.com/${repository}/actions/runs/${entry.runId}`,
     }));
     const response = (body) => ({
       ok: true,
@@ -715,10 +898,13 @@ describe("GitHub event evaluation", () => {
       if (parsed.pathname.endsWith("/issues") && request.method === "GET") return response(incidents);
       if (parsed.pathname.endsWith("/actions/runs")) {
         return response({
-          workflow_runs: fixture.cases.map((entry, index) => ({
+          workflow_runs: cases.map((entry, index) => ({
             id: entry.runId,
             name: "Platform Deploy",
+            path: ".github/workflows/platform-production.yml",
+            display_title: "Platform Deploy",
             event: "workflow_dispatch",
+            head_branch: "main",
             conclusion: "failure",
             head_sha: String(index + 1).repeat(40),
             run_attempt: 1,
@@ -728,11 +914,11 @@ describe("GitHub event evaluation", () => {
       }
       const runMatch = parsed.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/);
       if (runMatch) {
-        const entry = fixture.cases.find((candidate) => candidate.runId === Number(runMatch[1]));
+        const entry = cases.find((candidate) => candidate.runId === Number(runMatch[1]));
         return response({
           jobs: [
             {
-              id: entry.context.jobId,
+              id: entry.jobId,
               name: entry.context.jobName,
               conclusion: "failure",
               steps: [
@@ -749,14 +935,14 @@ describe("GitHub event evaluation", () => {
       }
       const jobMatch = parsed.pathname.match(/\/actions\/jobs\/(\d+)\/logs$/);
       if (jobMatch) {
-        const entry = fixture.cases.find((candidate) => candidate.context.jobId === Number(jobMatch[1]));
+        const entry = cases.find((candidate) => candidate.jobId === Number(jobMatch[1]));
         return response(entry.log.join("\n"));
       }
       throw new Error(`Unexpected request: ${request.method} ${url}`);
     };
 
     const result = await collectMergeGroupFailureSignatures({
-      repository: "chase-sets/chase-sets",
+      repository,
       checkedAt: "2026-07-29T03:00:00.000Z",
       windowDays: 1,
       maxRuns: 3,
@@ -774,9 +960,8 @@ describe("GitHub event evaluation", () => {
   });
 
   it("does not let two deploy signatures overwrite one imported incident marker", async () => {
-    const issueBodies = new Map([
-      [5309, "Deployment evidence: https://github.com/chase-sets/chase-sets/actions/runs/123"],
-    ]);
+    const repository = "synthetic/release";
+    const issueBodies = new Map([[5309, `Deployment evidence: https://github.com/${repository}/actions/runs/123`]]);
     const response = (body, extra = {}) => ({
       ok: true,
       status: 200,
@@ -802,7 +987,10 @@ describe("GitHub event evaluation", () => {
         return response({
           id: 123,
           name: "Platform Deploy",
+          path: ".github/workflows/platform-production.yml",
+          display_title: "Platform Deploy",
           event: "workflow_dispatch",
+          head_branch: "main",
           conclusion: "failure",
           head_sha: "b".repeat(40),
           run_attempt: 1,
@@ -856,7 +1044,7 @@ describe("GitHub event evaluation", () => {
     };
 
     const result = await collectMergeGroupFailureSignatures({
-      repository: "chase-sets/chase-sets",
+      repository,
       checkedAt: "2026-07-17T12:00:00.000Z",
       sourceRunId: "123",
       maxRuns: 1,

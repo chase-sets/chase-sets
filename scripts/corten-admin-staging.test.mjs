@@ -38,8 +38,9 @@ const options = {
 describe("Corten admin staging deployment", () => {
   it("preserves every production job byte-for-byte at the deployment baseline", () => {
     const expected = {
-      "reconcile-production-marker": "6e7171774b3d654c0dcd81d993140ebcfb0bf8436d05c7a5809c7137b5f2c317",
-      "reconcile-managed-postgres-ca-production": "2a089333675961592792931dc522f4a8725e1f4b2f8688a0a7ecbb5a3246f389",
+      // These production branches exclude staging-only recovery without changing Deploy Production.
+      "reconcile-production-marker": "12cb23b1b046ffdeea01b1d12af4e22f540b85e0d9186184a2738cde9ddd7c2b",
+      "reconcile-managed-postgres-ca-production": "eba297932f903ce3467f939ea998a906985c6005ad57d1f825375d8c25d09b99",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
       // marketplace signed-in smoke runs whenever production serves a marketplace.
@@ -47,8 +48,8 @@ describe("Corten admin staging deployment", () => {
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
       "deploy-production": "2324845a5140124803fb739f1c1b9024e7639af35b82416d733e88a1c54adf54",
-      "notify-production-deploy-incident": "45ba7ca357af41620cb066784a2ef94c80741725d98aa98a6520f3b049166262",
-      "notify-production-rollback-incident": "6620994b81902ec45da29e5b3f049a1e49b2e9a2483d1b6acf6663584272710e",
+      "notify-production-deploy-incident": "241c34994e56b25d95ae6ab162df6e62652832c3bacb579f31655edd9302f7d5",
+      "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
     expect(

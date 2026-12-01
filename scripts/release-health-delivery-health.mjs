@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
 import { classifyPrScope } from "./lib/pr-scope-policy-v1.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
+import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import {
   collectStagingLineageMapping,
   isStagingLineageInstant,
@@ -1643,17 +1644,24 @@ function summarizeFirstAttempts(runs) {
 
 function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
   dispatchRuns = selectMetricSeries(dispatchRuns, window, runTimestamp);
-  const actualRuns = selectMetricSeries(
-    deployRuns.filter((run) => run.event === "workflow_dispatch" && isActualReleaseRun(run)),
-    window,
-    runTimestamp,
+  const fullRuns = deployRuns.filter((run) => platformDeployRunScope(run) === "full" && isActualReleaseRun(run));
+  const recoveryRuns = deployRuns.filter(
+    (run) => platformDeployRunScope(run) === "staging-only" && !hasProductionReleaseArtifact(run),
   );
+  const actualRuns = selectMetricSeries(fullRuns, window, runTimestamp);
   const actualOutcomes = actualRuns.map((run) => actualReleaseOutcome(run));
   const actualCounts = countBy(actualOutcomes, (entry) => entry.outcome);
   const actualNumerator = sumOutcomes(actualCounts, SUCCESS_OUTCOMES);
   const actualFailures = sumOutcomes(actualCounts, FAILURE_OUTCOMES);
   const actualDenominator = actualNumerator + actualFailures;
-  const staging = summarizeStage(actualRuns, "staging");
+  const staging = summarizeStage(
+    selectMetricSeries(
+      [...fullRuns, ...recoveryRuns.filter((run) => stagingRecoveryEvidence(run))],
+      window,
+      runTimestamp,
+    ),
+    "staging",
+  );
   const production = summarizeStage(actualRuns, "production");
   const ephemeral = summarizeEphemeral(ephemeralRuns, window);
   return {
@@ -1698,6 +1706,15 @@ function actualReleaseOutcome(run) {
 
 function summarizeStage(runs, stage) {
   const entries = runs.map((run) => {
+    if (stage === "staging" && platformDeployRunScope(run) === "staging-only") {
+      const job = stagingRecoveryEvidence(run)?.job;
+      return {
+        conclusion: job?.conclusion ?? "skipped",
+        eligible: Boolean(job),
+        duration: durationSeconds(job?.started_at, job?.completed_at),
+        applied: job?.conclusion === "success",
+      };
+    }
     const record = primaryReleaseRecord(run);
     const stageRecord = record?.[stage];
     const job = findStageJob(run, stage);
@@ -1892,12 +1909,19 @@ function buildCompleteness(source, apiStatus = {}) {
   const missingReleaseArtifacts = source.deployRuns
     .filter(
       (run) =>
-        run.event === "workflow_dispatch" &&
+        platformDeployRunScope(run) === "full" &&
         ["success", "failure"].includes(run.conclusion) &&
         isActualReleaseRun(run) &&
         !isNoMutationDecision(run),
     )
     .filter((run) => (run.releaseArtifacts ?? []).every((record) => record.schemaVersion !== "release-health/v1"))
+    .map((run) => run.id);
+  const unresolvedReleaseScope = source.deployRuns
+    .filter((run) => run.event === "workflow_dispatch")
+    .filter((run) => {
+      const scope = platformDeployRunScope(run);
+      return scope === "unknown" || (scope === "staging-only" && hasProductionReleaseArtifact(run));
+    })
     .map((run) => run.id);
   const missingEphemeralArtifacts = source.collection.ephemeralArtifacts
     ? source.ephemeralRuns
@@ -1915,6 +1939,7 @@ function buildCompleteness(source, apiStatus = {}) {
     ...source.artifactFailures.map((entry) => `artifact:${entry.runId}`),
     ...source.sourceFailures.map((entry) => `source:${entry.source}`),
     ...missingReleaseArtifacts.map((runId) => `missing-release-health:${runId}`),
+    ...unresolvedReleaseScope.map((runId) => `unresolved-release-scope:${runId}`),
     ...missingEphemeralArtifacts.map((runId) => `missing-ephemeral-evidence:${runId}`),
     ...(source.pulls.some((pull) => pull.nestedDataTruncated) ? ["truncated:pull-request-nested-data"] : []),
     ...source.qualification.reasons,
@@ -2903,6 +2928,14 @@ function normalizeCircuitIssue(issue) {
 function primaryReleaseRecord(run) {
   const records = (run.releaseArtifacts ?? []).filter((record) => record.schemaVersion === "release-health/v1");
   return records.find((record) => record.attempt?.phase === "production") ?? records[0] ?? null;
+}
+
+function hasProductionReleaseArtifact(run) {
+  return (run.releaseArtifacts ?? []).some(
+    (record) =>
+      record.schemaVersion === "release-health/v1" &&
+      (record.attempt?.phase === "production" || (record.production?.result && record.production.result !== "skipped")),
+  );
 }
 
 function isActualReleaseRun(run) {

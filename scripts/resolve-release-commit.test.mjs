@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { normalizeDeliveryConclusion } from "./release-health-delivery-health.mjs";
 import {
   createLatestOnlyReleaseState,
@@ -164,8 +165,21 @@ describe("resolve release commit", () => {
       expect(step).not.toContain('git checkout --detach "$release_commit"');
     }
 
-    expect(resolveSteps[0]).toContain('--event-name "${{ github.event_name }}"');
-    expect(resolveSteps[0]).toContain('--github-output "$GITHUB_OUTPUT"');
+    const platformWorkflow = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+    const platformResolver = platformWorkflow.jobs["resolve-release"].steps.find((step) => step.id === "release");
+    expect(platformResolver.env.RELEASE_REF).toBe("${{ inputs.release_ref }}");
+    expect(
+      platformResolver.run
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim()),
+    ).toEqual([
+      "set -euo pipefail",
+      "node ./scripts/resolve-release-commit.mjs \\",
+      '--event-name "$GITHUB_EVENT_NAME" \\',
+      '--release-ref "$RELEASE_REF" \\',
+      '--github-output "$GITHUB_OUTPUT"',
+    ]);
     expect(resolveSteps[1]).toContain('--github-output "$GITHUB_OUTPUT"');
     expect(resolveSteps[5]).toContain('--github-env "$GITHUB_ENV"');
     for (const step of resolveSteps.slice(2)) {
@@ -192,7 +206,7 @@ describe("resolve release commit", () => {
     expect(dispatcher).toContain("--field dispatch_source=automatic");
     expect(dispatcher).toContain('--field dispatch_run_id="${{ github.run_id }}"');
     expect(dispatcher).toContain('--field dispatch_attempt="${{ github.run_attempt }}"');
-    expect(workflowJob(workflow, "resolve-release")).toContain("if: github.event_name == 'workflow_dispatch'");
+    expect(parse(workflow).jobs["resolve-release"].if).toMatch(/^github\.event_name == 'workflow_dispatch' &&/);
 
     const activationIndex = staging.indexOf("- name: Activate immutable release before staging mutation");
     const firstMutationIndex = staging.indexOf("- name: Terraform apply staging environment DNS");

@@ -39,33 +39,6 @@ const workload = "chase-sets-platform-chase-sets-platform-marketplace-corten";
 // The first slice built the marketplace pilot's image and named its staging host. The second enables the staging
 // workload, has Deploy Staging pass the image, and smokes the pilot advisorily. With no image the deploy drops it.
 describe("Corten marketplace staging, first slice", () => {
-  it("preserves every production job byte-for-byte", () => {
-    const expected = {
-      "reconcile-production-marker": "6e7171774b3d654c0dcd81d993140ebcfb0bf8436d05c7a5809c7137b5f2c317",
-      "reconcile-managed-postgres-ca-production": "2a089333675961592792931dc522f4a8725e1f4b2f8688a0a7ecbb5a3246f389",
-      // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
-      // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
-      // marketplace signed-in smoke runs whenever production serves a marketplace.
-      // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
-      // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
-      // Then for refusing managed PostgreSQL major changes before applying the saved plan.
-      "deploy-production": "2324845a5140124803fb739f1c1b9024e7639af35b82416d733e88a1c54adf54",
-      "notify-production-deploy-incident": "45ba7ca357af41620cb066784a2ef94c80741725d98aa98a6520f3b049166262",
-      "notify-production-rollback-incident": "6620994b81902ec45da29e5b3f049a1e49b2e9a2483d1b6acf6663584272710e",
-    };
-    const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
-    expect(
-      Object.keys(workflow.jobs)
-        .filter((name) => name.includes("production"))
-        .sort(),
-    ).toEqual(Object.keys(expected).sort());
-    for (const [index, heading] of headings.entries()) {
-      if (!(heading[1] in expected)) continue;
-      const bytes = workflowText.slice(heading.index, headings[index + 1]?.index);
-      expect(createHash("sha256").update(bytes).digest("hex"), heading[1]).toBe(expected[heading[1]]);
-    }
-  });
-
   it("preserves the production values", () => {
     for (const [file, sha] of Object.entries({
       // Moved for retiring marketplace-web: the chart has no marketplace component.

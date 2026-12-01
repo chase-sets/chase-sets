@@ -1,4 +1,5 @@
 name: Platform Deploy
+run-name: ${{ inputs.staging_recovery_only == true && 'Platform Deploy (staging recovery only)' || 'Platform Deploy' }}
 
 on:
   workflow_dispatch:
@@ -35,6 +36,11 @@ on:
         type: string
       force_deploy:
         description: Force deployment even when release diff has no deploy-scoped files.
+        required: false
+        default: false
+        type: boolean
+      staging_recovery_only:
+        description: Run audited staging recovery for an exact release SHA, without production or downstream promotion.
         required: false
         default: false
         type: boolean
@@ -121,7 +127,7 @@ concurrency:
 jobs:
   decommission-live-plan:
     name: App Platform Decommission Live Plans
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true
+    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
@@ -299,7 +305,10 @@ jobs:
     name: Resolve Release
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.staging_recovery_only == true ||
+       (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))
     permissions:
       actions: read
       checks: read
@@ -316,6 +325,22 @@ jobs:
       production_restore_point_required: ${{ steps.recovery_mode.outputs.production_restore_point_required }}
       dispatch_created_at: ${{ steps.dispatch_contract.outputs.dispatch_created_at }}
     steps:
+      - name: Validate staging-only recovery request
+        if: inputs.staging_recovery_only == true
+        env:
+          DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
+          RELEASE_REF: ${{ inputs.release_ref }}
+          FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.decommission_plan_only == true || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$DISPATCH_SOURCE" != recovery || "$FORCE_DEPLOY" != true ||
+                ! "$RELEASE_REF" =~ ^[0-9a-fA-F]{40}$ || "$CONFLICTING_MODE" != false ]]; then
+            echo "Staging-only recovery requires main workflow_dispatch, source recovery, force_deploy, an exact commit SHA and no conflicting inputs." >&2
+            exit 1
+          fi
+
       - name: Validate Catalog provider-send window opt-in
         env:
           CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
@@ -333,11 +358,13 @@ jobs:
 
       - name: Resolve release commit
         id: release
+        env:
+          RELEASE_REF: ${{ inputs.release_ref }}
         run: |
           set -euo pipefail
           node ./scripts/resolve-release-commit.mjs \
-            --event-name "${{ github.event_name }}" \
-            --release-ref "${{ inputs.release_ref }}" \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --release-ref "$RELEASE_REF" \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Validate release dispatch contract
@@ -351,9 +378,15 @@ jobs:
           DISPATCH_REASON: ${{ inputs.reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          RELEASE_REF: ${{ inputs.release_ref }}
         run: |
           set -euo pipefail
           node ./scripts/release-dispatch-contract.mjs
+          if [[ "$STAGING_RECOVERY_ONLY" = true && "${RELEASE_REF,,}" != "$RELEASE_COMMIT" ]]; then
+            echo "Staging-only recovery must resolve to the requested commit SHA." >&2
+            exit 1
+          fi
 
           dispatch_created_at=""
           if [ "$DISPATCH_SOURCE" = "automatic" ]; then
@@ -434,6 +467,7 @@ jobs:
 
       - name: Resolve production recovery mode
         id: recovery_mode
+        if: inputs.staging_recovery_only != true
         run: |
           set -euo pipefail
           node ./scripts/production-recovery-mode.mjs \
@@ -448,6 +482,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
+          DELIVERY_CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
+          DELIVERY_CIRCUIT_REASON: ${{ inputs.circuit_reason }}
         run: |
           node ./scripts/release-health-merge-group-failure-signatures.mjs \
             --command guard \
@@ -458,8 +494,8 @@ jobs:
             --candidate-sha "${{ steps.release.outputs.release_commit }}" \
             --actor "${{ github.triggering_actor }}" \
             --automatic "${{ inputs.dispatch_source == 'automatic' && 'true' || 'false' }}" \
-            --circuit-issue-number "${{ inputs.circuit_issue_number }}" \
-            --circuit-reason "${{ inputs.circuit_reason }}" \
+            --circuit-issue-number "$DELIVERY_CIRCUIT_ISSUE_NUMBER" \
+            --circuit-reason "$DELIVERY_CIRCUIT_REASON" \
             --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
             --github-summary "$GITHUB_STEP_SUMMARY"
 
@@ -467,7 +503,7 @@ jobs:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true
+    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true
     environment: production
     concurrency:
       group: platform-deploy-production
@@ -597,11 +633,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - environment: staging
-            argo_rollouts_variable: STAGING_ARGO_ROLLOUTS_ENABLED
-          - environment: production
-            argo_rollouts_variable: PRODUCTION_ARGO_ROLLOUTS_ENABLED
+        environment: ${{ fromJSON(inputs.staging_recovery_only == true && '["staging"]' || '["staging","production"]') }}
     permissions:
       contents: read
     steps:
@@ -632,7 +664,7 @@ jobs:
         continue-on-error: true
         env:
           PLATFORM_BOOTSTRAP_OWNER: ${{ vars.PLATFORM_BOOTSTRAP_OWNER || '' }}
-          ARGO_ROLLOUTS_ENABLED: ${{ vars[matrix.argo_rollouts_variable] || '' }}
+          ARGO_ROLLOUTS_ENABLED: ${{ vars[matrix.environment == 'staging' && 'STAGING_ARGO_ROLLOUTS_ENABLED' || 'PRODUCTION_ARGO_ROLLOUTS_ENABLED'] || '' }}
           PRODUCTION_RUNTIME_PROFILE: ${{ vars.PRODUCTION_RUNTIME_PROFILE || '' }}
           PRODUCTION_MARKETPLACE_SERVED: ${{ vars.PRODUCTION_MARKETPLACE_SERVED || 'false' }}
           PRODUCTION_MARKETPLACE_PUBLIC_ENABLED: ${{ vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED || '' }}
@@ -1002,7 +1034,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: resolve-release
-    if: needs.resolve-release.outputs.deployment_required != 'true'
+    if: inputs.staging_recovery_only != true && needs.resolve-release.outputs.deployment_required != 'true'
     environment: staging
     concurrency:
       group: platform-deploy-staging
@@ -1147,6 +1179,7 @@ jobs:
       - resolve-release
       - reconcile-managed-postgres-ca-staging
     if: >
+      inputs.staging_recovery_only != true &&
       needs.resolve-release.outputs.deployment_required != 'true' &&
       needs['reconcile-managed-postgres-ca-staging'].result == 'success'
     environment: production
@@ -1296,7 +1329,8 @@ jobs:
       needs.resolve-release.outputs.deployment_required == 'true'
     environment: staging
     outputs:
-      deployed: ${{ steps.staging_applied.outputs.deployed || 'false' }}
+      # Only this output can admit Deploy Production. The actual staging result is applied.
+      deployed: ${{ inputs.staging_recovery_only != true && (steps.staging_applied.outputs.deployed || 'false') || 'false' }}
       applied: ${{ steps.staging_applied.outputs.applied || 'false' }}
       # Set only when staging deployed and so smoked the Corten admin; production deploys this digest.
       corten_admin_image: ${{ steps.staging_kubernetes_deploy.outputs.corten_admin_image }}
@@ -2324,7 +2358,7 @@ jobs:
 
       - name: Dispatch advisory staging evidence
         id: dispatch_advisory_evidence
-        if: env.SHOULD_DEPLOY != 'false'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         continue-on-error: true
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -3121,7 +3155,11 @@ jobs:
       - resolve-release
       - deploy-staging
       - deploy-production
-    if: always() && needs.resolve-release.outputs.deployment_required == 'true' && needs.deploy-staging.outputs.applied != 'true'
+    if: >-
+      always() &&
+      (inputs.staging_recovery_only != true || needs.resolve-release.result == 'success') &&
+      needs.resolve-release.outputs.deployment_required == 'true' &&
+      needs.deploy-staging.outputs.applied != 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -5402,6 +5440,7 @@ jobs:
     needs: deploy-production
     if: >
       always() &&
+      inputs.staging_recovery_only != true &&
       needs.deploy-production.result == 'success' &&
       vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -5435,6 +5474,7 @@ jobs:
       - record-staging-release-health
     if: >
       always() &&
+      inputs.staging_recovery_only != true &&
       (
         contains(fromJSON('["failure", "cancelled"]'), needs.resolve-release.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deployment-contract-preflight.result) ||
@@ -5604,7 +5644,7 @@ jobs:
     needs:
       - resolve-release
       - deploy-production
-    if: always() && needs.deploy-production.outputs.rollback_result == 'failure'
+    if: always() && inputs.staging_recovery_only != true && needs.deploy-production.outputs.rollback_result == 'failure'
     permissions:
       contents: read
       issues: write
@@ -5685,6 +5725,7 @@ jobs:
       - deploy-production
     if: >
       always() &&
+      inputs.staging_recovery_only != true &&
       needs.deploy-production.result == 'success'
     permissions:
       contents: read
