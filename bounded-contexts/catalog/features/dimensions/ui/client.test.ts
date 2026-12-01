@@ -1,7 +1,11 @@
 import { getMutationResultCommandReceipt, getResponseMetadata } from "@chase-sets/http/responses";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createCatalogRequestApiClient } from "../../request-support/api-client";
-import { ApiError, createCatalogApiClient, type CatalogAuthoringBulkJob } from "./client";
+import { createCatalogRequestApiClient } from "../../../support/request-support/api-client";
+import {
+  ApiError,
+  createCatalogApiClient,
+  type CatalogAuthoringBulkJob,
+} from "../../../support/shell-support/api/client";
 
 const baseUrl = "https://catalog.synthetic.test/api/catalog";
 const dimensionId = "dim_synthetic_test";
