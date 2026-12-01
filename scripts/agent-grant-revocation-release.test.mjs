@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -1547,7 +1547,9 @@ function executeStep(step, env = {}) {
   `;
   try {
     const run = step.run.replace(/\$\{\{[^}]*\}\}/g, "synthetic");
-    const result = spawnSync(gitBash, ["-c", `${stubs}\n${run}`], {
+    // Pass the full step without depending on the host's command-line length.
+    writeFileSync(join(directory, "step.sh"), `${stubs}\n${run}`);
+    const result = spawnSync(gitBash, ["./step.sh"], {
       cwd: directory,
       encoding: "utf8",
       env: {
@@ -1562,6 +1564,7 @@ function executeStep(step, env = {}) {
         ADMISSION_RETRY_ROLLBACK_COMMIT: "a".repeat(40),
         RELEASE_COMMIT: "a".repeat(40),
         RELEASE_IMAGE_DIGEST: `sha256:${"b".repeat(64)}`,
+        STAGING_RECOVERY_ONLY: "false",
         GITHUB_OUTPUT: join(directory, "output"),
         GITHUB_ENV: join(directory, "env"),
         GITHUB_STEP_SUMMARY: join(directory, "summary"),
@@ -1795,8 +1798,8 @@ describe("revocation-caller-partition workflow caller", () => {
       ["deploy-production", "production"],
     ]) {
       const step = stepNamed(productionWorkflow, jobId, `Deploy ${environment} Kubernetes release`);
-      const { status, trace } = executeStep(step);
-      expect(status).toBe(0);
+      const { status, stderr, trace } = executeStep(step);
+      expect(status, `${environment}: ${stderr}`).toBe(0);
       const prepare = trace.findIndex((line) => line.includes(`${releaseCli} prepare`));
       const deploy = trace.findIndex((line) => line.includes("platform:kubernetes-deployment -- deploy"));
       expect(prepare).toBeGreaterThanOrEqual(0);

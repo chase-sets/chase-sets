@@ -1681,6 +1681,7 @@ describe("Platform Deploy staging recovery", () => {
   const inputs = Object.fromEntries(
     Object.entries(workflow.on.workflow_dispatch.inputs).map(([name, input]) => [name, input.default]),
   );
+  const digests = ["b", "c", "d", "e"].map((hex) => `sha256:${hex.repeat(64)}`);
   const recovery = {
     ...inputs,
     staging_recovery_only: true,
@@ -1688,6 +1689,7 @@ describe("Platform Deploy staging recovery", () => {
     force_deploy: true,
     release_ref: "a".repeat(40),
     reason: "synthetic staging recovery",
+    staging_recovery_image_digests: digests.join(","),
   };
   const jobResult = (result, outputs = {}) => ({ result, outputs });
   const needs = {
@@ -1749,6 +1751,39 @@ describe("Platform Deploy staging recovery", () => {
     );
   const resolve = jobs["resolve-release"];
   const validation = resolve.steps.find((step) => step.name === "Validate staging-only recovery request");
+
+  function runRecoveryStep(job, name, shell, extraEnv = {}) {
+    const step = jobs[job].steps.find((candidate) => candidate.name === name);
+    const root = mkdtempSync(join(tmpdir(), "staging-recovery-"));
+    try {
+      const result = spawnSync(
+        operatorBash,
+        [
+          "-c",
+          `${shell}\n${step.run.replaceAll("${{ needs.resolve-release.outputs.release_commit }}", recovery.release_ref)}`,
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GITHUB_WORKSPACE: ".",
+            GITHUB_OUTPUT: "output",
+            STAGING_RECOVERY_ONLY: "true",
+            ...extraEnv,
+          },
+        },
+      );
+      expect(result.error).toBeUndefined();
+      return {
+        status: result.status,
+        output: existsSync(join(root, "output")) ? readFileSync(join(root, "output"), "utf8") : "",
+        calls: existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8") : "",
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
 
   it("defaults off and emits workflow-bound identity before any runner or artifact", () => {
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
@@ -1834,6 +1869,10 @@ describe("Platform Deploy staging recovery", () => {
     { label: "branch instead of SHA", override: { release_ref: "main" } },
     { label: "invalid SHA", override: { release_ref: "z".repeat(40) } },
     { label: "argument cannot execute as shell", override: { release_ref: "$(exit 42)" } },
+    { label: "no image receipts", override: { staging_recovery_image_digests: "" } },
+    { label: "incomplete image receipts", override: { staging_recovery_image_digests: digests.slice(1).join(",") } },
+    { label: "malformed image receipt", override: { staging_recovery_image_digests: `${digests.join(",")}\nextra=x` } },
+    { label: "receipt without staging-only mode", override: { staging_recovery_only: false } },
     ...Object.entries({
       force_restore_point: true,
       recovery_reason: "restore",
@@ -1856,6 +1895,7 @@ describe("Platform Deploy staging recovery", () => {
         ...process.env,
         GITHUB_EVENT_NAME: event ?? "workflow_dispatch",
         GITHUB_REF: ref ?? "refs/heads/main",
+        GITHUB_OUTPUT: "/dev/null",
         ...Object.fromEntries(
           Object.entries(validation.env).map(([name, expr]) => [name, String(evalExpression(expr, selected))]),
         ),
@@ -1877,6 +1917,135 @@ describe("Platform Deploy staging recovery", () => {
       ]) {
         expect(admitted(job, selected, failed), job).toBe(false);
       }
+    }
+  });
+
+  it("requires existing registry tags and exact receipt matches without giving recovery a writer path", () => {
+    const stubs = [
+      'doctl() { printf "doctl %s\\n" "$*" >> calls; case "$1 $2" in "registry get") printf "%s" "$REGISTRY";; "registry login") [[ "$*" == *"--read-only=true" ]];; *) return 90;; esac; }',
+      'docker() { printf "docker %s %s %s\\n" "$1" "$2" "$3" >> calls; [[ "$1 $2 $3" == "buildx imagetools inspect" ]] || return 90; [[ "$PRESENT" == yes ]] || return 1; printf "%s" "$ACTUAL_DIGEST"; }',
+      'node() { printf "unexpected writer gate\\n" >> calls; return 90; }',
+    ].join("\n");
+    const env = {
+      REGISTRY: "chase-sets",
+      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: "chase-sets",
+      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
+      RELEASE_IMAGE: "synthetic-platform",
+      RELEASE_COMMIT: recovery.release_ref,
+      PILOT: "admin",
+      IMAGE: "synthetic-admin",
+      IMAGE_EXISTS: "true",
+      PRESENT: "yes",
+      ACTUAL_DIGEST: digests[0],
+      EXPECTED_RECOVERY_DIGEST: digests[0],
+    };
+    for (const [job, name, output] of [
+      ["build-image", "Build release image", "built=false"],
+      ["build-corten-pilot-images", "Admit the Corten pilot image write", "exists=true"],
+    ]) {
+      const matched = runRecoveryStep(job, name, stubs, env);
+      expect(matched.status).toBe(0);
+      expect(matched.output).toContain(output);
+      expect(matched.calls).toContain("--read-only=true");
+      for (const override of [{ REGISTRY: "" }, { REGISTRY: "other" }, { PRESENT: "no" }]) {
+        const refused = runRecoveryStep(job, name, stubs, { ...env, ...override });
+        expect(refused.status).toBe(1);
+        expect(refused.calls).not.toMatch(/create|buildx build|docker push|writer gate/);
+      }
+    }
+    for (const [job, name] of [
+      ["build-image", "Pin release image identity"],
+      ["build-corten-pilot-images", "Build and push Corten pilot image"],
+    ]) {
+      expect(runRecoveryStep(job, name, stubs, env).status).toBe(0);
+      const refused = runRecoveryStep(job, name, stubs, { ...env, EXPECTED_RECOVERY_DIGEST: digests[1] });
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+      expect(refused.calls).toBe("docker buildx imagetools inspect\n");
+    }
+    const push = runRecoveryStep("build-corten-pilot-images", "Build and push Corten pilot image", stubs, {
+      ...env,
+      IMAGE_EXISTS: "false",
+    });
+    expect(push.status).toBe(1);
+    expect(push.calls).toBe("");
+  });
+
+  it("checks actual platform and pilot references before allowing any staging mutation", () => {
+    const prefix = "registry.digitalocean.com/chase-sets/chase-sets-corten";
+    const env = {
+      RELEASE_COMMIT: recovery.release_ref,
+      AUTOMATIC_RELEASE: "false",
+      RELEASE_IMAGE_DIGEST: digests[0],
+      RECOVERY_PLATFORM_DIGEST: digests[0],
+      RECOVERY_ADMIN_DIGEST: digests[1],
+      RECOVERY_MARKETPLACE_DIGEST: digests[2],
+      RECOVERY_PUBLIC_DIGEST: digests[3],
+      CORTEN_ADMIN_IMAGE: `${prefix}-admin:${recovery.release_ref}@${digests[1]}`,
+      CORTEN_MARKETPLACE_IMAGE: `${prefix}-marketplace:${recovery.release_ref}@${digests[2]}`,
+      CORTEN_PUBLIC_IMAGE: `${prefix}-public:${recovery.release_ref}@${digests[3]}`,
+    };
+    const run = (selected) =>
+      runRecoveryStep("deploy-staging", "Activate immutable release before staging mutation", "", selected);
+    expect(run(env).output).toContain(`active_image_digest=${digests[0]}`);
+    for (const override of [
+      { RELEASE_IMAGE_DIGEST: digests[1] },
+      { CORTEN_ADMIN_IMAGE: "" },
+      { CORTEN_MARKETPLACE_IMAGE: env.CORTEN_PUBLIC_IMAGE },
+      { CORTEN_PUBLIC_IMAGE: env.CORTEN_PUBLIC_IMAGE.replace(recovery.release_ref, "f".repeat(40)) },
+    ]) {
+      const refused = run({ ...env, ...override });
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+    }
+  });
+
+  it("runs only no-op plans in staging recovery and keeps normal infrastructure steps", () => {
+    const terraform = 'terraform() { printf "%s\\n" "$*" >> calls; return "$PLAN_EXIT"; }';
+    for (const name of ["Terraform apply staging environment DNS", "Terraform plan"]) {
+      for (const [code, expected] of [
+        ["0", 0],
+        ["1", 1],
+        ["2", 1],
+      ]) {
+        const result = runRecoveryStep("deploy-staging", name, terraform, { PLAN_EXIT: code });
+        expect(result.status).toBe(expected);
+        expect(result.calls).toBe("plan -input=false -lock=false -detailed-exitcode\n");
+      }
+    }
+    const steps = jobs["deploy-staging"].steps;
+    for (const name of [
+      "Terraform apply",
+      "Apply staging ingress-nginx forwarded-header policy",
+      "Converge staging preview DNS-01 token and renewal",
+      "Install Argo Rollouts controller and CRDs for staging",
+      "Deploy staging Kubernetes release",
+      "Smoke check",
+    ]) {
+      const step = steps.find((candidate) => candidate.name === name);
+      const env = { SHOULD_DEPLOY: "true", ARGO_ROLLOUTS_ENABLED: "true" };
+      expect(evalExpression(step.if, inputs, needs, {}, env)).toBe(true);
+      expect(evalExpression(step.if, recovery, needs, {}, env)).toBe(
+        name === "Deploy staging Kubernetes release" || name === "Smoke check",
+      );
+    }
+  });
+
+  it("refuses recovery digests outside staging mode without notifying production", () => {
+    const failedResolve = {
+      ...Object.fromEntries(Object.keys(needs).map((job) => [job, jobResult("skipped")])),
+      "resolve-release": jobResult("failure"),
+    };
+    expect(admitted("notify-production-deploy-incident", inputs, failedResolve)).toBe(true);
+    for (const [input, job] of [
+      ["reconcile_marker_only", "reconcile-production-marker"],
+      ["decommission_plan_only", "decommission-live-plan"],
+    ]) {
+      const mistaken = { ...inputs, [input]: true, staging_recovery_image_digests: digests.join(",") };
+      expect(admitted("resolve-release", mistaken)).toBe(true);
+      expect(evalExpression(validation.if, mistaken)).toBe(true);
+      expect(admitted(job, mistaken)).toBe(false);
+      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve), input).toBe(false);
     }
   });
 
@@ -5186,7 +5355,7 @@ describe("DigitalOcean platform configuration", () => {
     // The token is passed only as an env secret; the script pipes it to
     // kubectl stdin through applyDoksDnsTokenSecret, never through argv.
     const convergeStep = workflowStep(stagingJob, "Converge staging preview DNS-01 token and renewal");
-    expect(convergeStep).toContain("if: env.SHOULD_DEPLOY != 'false'");
+    expect(convergeStep).toContain("if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'");
     expect(convergeStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
     expect(convergeStep).toContain("run: node ./scripts/preview-wildcard-certificate.mjs converge");
     expect(convergeStep).not.toMatch(/converge.*DIGITALOCEAN_ACCESS_TOKEN/);
