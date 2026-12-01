@@ -255,8 +255,8 @@ jobs:
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
             "$EVIDENCE_DIR/helm-releases-before.json"
           if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
-            jq -e 'map(select(.namespace == "ingress-nginx" and .name == "ingress-nginx" and .status == "deployed"))
-              | select(length == 1) | .[0] | {revision, chart, app_version}' \
+            jq -e 'map(select(.namespace == "ingress-nginx" and .name == "ingress-nginx"))
+              | select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}' \
               "$EVIDENCE_DIR/helm-releases-before.json" > "$EVIDENCE_DIR/ingress-nginx-release-before.json"
             if [ "$PREFLIGHT_ONLY" = "false" ]; then
               jq -e --arg expected "$EXPECTED_INGRESS_RELEASE" \
@@ -323,19 +323,28 @@ jobs:
           fi
           if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
             load_balancer=unverified
-            if kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
-              | jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq \
-              > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
+            if service_json="$(kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json)" \
+              && jq -es 'length == 1 and (.[0] | .apiVersion == "v1" and .kind == "Service"
+                  and .metadata.namespace == "ingress-nginx" and .metadata.name == "ingress-nginx-controller")' \
+                <<<"$service_json" >/dev/null; then
               load_balancer=drifted
-              if cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
+              if jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq <<<"$service_json" \
+                > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json" \
+                && cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
                 load_balancer=unchanged
               fi
             fi
+            rollout=false
+            version=false
             if [ "$APPLY_OUTCOME" = "success" ]; then
-              kubectl --namespace ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s
-              kubectl version --request-timeout=15s --output json \
+              if kubectl --namespace ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s; then
+                rollout=true
+              fi
+              if kubectl version --request-timeout=15s --output json \
                 | jq -e '.serverVersion.gitVersion | select(type == "string" and length > 0)' \
-                > "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"
+                > "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"; then
+                version=true
+              fi
             fi
             controller=false
             if kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
@@ -351,8 +360,8 @@ jobs:
                 # Helm can assign a new revision to an atomic rollback. Compare the
                 # prior chart and app; retain both revision numbers in inventory.
                 if jq -e --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-release-before.json" \
-                  '[.[] | select(.namespace == "ingress-nginx" and .name == "ingress-nginx" and .status == "deployed")
-                    | {chart, app_version}] == [($prior[0] | {chart, app_version})]' \
+                  '[.[] | select(.namespace == "ingress-nginx" and .name == "ingress-nginx")
+                    | {status, chart, app_version}] == [($prior[0] | {status: "deployed", chart, app_version})]' \
                   "$EVIDENCE_DIR/helm-releases-after.json" >/dev/null; then
                   release=unchanged
                 fi
@@ -377,7 +386,7 @@ jobs:
               echo "Failed staging ingress apply; bounded readback: ${readback}." >&2
               test "$readback" = "restored-baseline"
             else
-              test "$load_balancer/$inventory/$controller" = "unchanged/true/true"
+              test "$load_balancer/$inventory/$controller/$rollout/$version" = "unchanged/true/true/true/true"
             fi
           else
             test "$inventory" = "true"

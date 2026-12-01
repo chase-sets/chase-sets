@@ -63,6 +63,8 @@ function ingressEvidenceFixture(check) {
     status: "deployed",
   };
   const service = {
+    apiVersion: "v1",
+    kind: "Service",
     metadata: {
       uid: "synthetic-stable-service",
       name: "ingress-nginx-controller",
@@ -91,6 +93,7 @@ function ingressEvidenceFixture(check) {
       {
         metadata: { name: "synthetic-controller" },
         status: {
+          conditions: [{ type: "Ready", status: "True" }],
           containerStatuses: [
             { name: "controller", ready: true, image: "synthetic:prior", imageID: "synthetic@sha256:prior" },
           ],
@@ -104,11 +107,13 @@ kubectl() {
   case " $* " in
     *' get service '*) test -n "$SERVICE_FIXTURE" || return 1; printf '%s\n' "$SERVICE_FIXTURE" ;;
     *' get pods '*) printf '%s\n' "$PODS_FIXTURE" ;;
+    *' rollout status '*) return "$ROLLOUT_FIXTURE" ;;
+    *' version '*) test -n "$VERSION_FIXTURE" || return 1; printf '%s\n' "$VERSION_FIXTURE" ;;
     *) return 99 ;;
   esac
 }
 `;
-  const run = (body, inventory = [helm], serviceFixture = JSON.stringify(service)) =>
+  const run = (body, inventory = [helm], serviceFixture = JSON.stringify(service), overrides = {}) =>
     spawnSync(
       process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash",
       ["--noprofile", "--norc", "-s"],
@@ -127,6 +132,9 @@ kubectl() {
           HELM_FIXTURE: JSON.stringify(inventory),
           SERVICE_FIXTURE: serviceFixture,
           PODS_FIXTURE: JSON.stringify(pods),
+          ROLLOUT_FIXTURE: "0",
+          VERSION_FIXTURE: '{"serverVersion":{"gitVersion":"v1.36.0"}}',
+          ...overrides,
         },
       },
     );
@@ -137,6 +145,8 @@ kubectl() {
       run,
       helm,
       service,
+      pods,
+      readImages: () => JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-images.json"), "utf8")),
       readReceipt: () =>
         JSON.parse(readFileSync(path.join(directory, "ingress-nginx-failed-apply-readback.json"), "utf8")),
     });
@@ -342,8 +352,10 @@ function assertBoundedEvidence(raw) {
   expect(before.if).toBeUndefined();
   expect(before.run).toContain("helm list -A --all --output json");
   expect(before.run).toContain('> "$EVIDENCE_DIR/helm-releases-before.json"');
-  expect(before.run).toContain('.name == "ingress-nginx" and .status == "deployed"');
-  expect(before.run).toContain("select(length == 1) | .[0] | {revision, chart, app_version}");
+  expect(before.run).toContain('.name == "ingress-nginx"))');
+  expect(before.run).toContain(
+    'select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}',
+  );
   expect(before.run).toContain('[.revision, .chart, .app_version] | join(",") == $expected');
   expect(before.run).toContain("jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq");
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
@@ -424,7 +436,7 @@ const assertions = {
 };
 
 describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
-  it.each(["exact", "chart", "app version", "revision", "missing", "failed"])(
+  it.each(["exact", "chart", "app version", "revision", "missing", "failed", "duplicate deployed", "mixed status"])(
     "SYNTHETIC ingress before-apply baseline: %s",
     (scenario) =>
       ingressEvidenceFixture(({ before, run, helm }) => {
@@ -434,7 +446,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           revision: { revision: "4" },
           failed: { status: "failed" },
         }[scenario];
-        const result = run(before, scenario === "missing" ? [] : [{ ...helm, ...changed }]);
+        const inventory = scenario === "missing" ? [] : [{ ...helm, ...changed }];
+        if (scenario === "mixed status" || scenario === "duplicate deployed") {
+          inventory.push({ ...helm, revision: "4", status: scenario === "mixed status" ? "failed" : "deployed" });
+        }
+        const result = run(before, inventory);
         expect(result.error).toBeUndefined();
         expect(result.status === 0).toBe(scenario === "exact");
       }),
@@ -443,6 +459,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   it.each([
     ["unchanged", "restored-baseline", 0],
     ["changed", "drifted", 1],
+    ["missing IPv4", "drifted", 1],
     ["unavailable", "unverified", 1],
   ])("SYNTHETIC failed ingress apply reads back the %s Service", (scenario, expected, status) =>
     ingressEvidenceFixture(({ before, after, run, helm, service, readReceipt }) => {
@@ -456,18 +473,48 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
                 ...service.metadata,
                 uid: scenario === "changed" ? "synthetic-changed-service" : service.metadata.uid,
               },
+              status: scenario === "missing IPv4" ? { loadBalancer: {} } : service.status,
             });
       const result = run(after, [{ ...helm, revision: "5" }], serviceFixture);
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(status);
       expect(readReceipt()).toEqual({
         result: expected,
-        service: { unchanged: "unchanged", changed: "drifted", unavailable: "unverified" }[scenario],
+        service: { unchanged: "unchanged", changed: "drifted", "missing IPv4": "drifted", unavailable: "unverified" }[
+          scenario
+        ],
         release: "unchanged",
         images: "unchanged",
       });
     }),
   );
+  it("SYNTHETIC failed ingress apply does not restore a non-Ready Pod with a ready container", () =>
+    ingressEvidenceFixture(({ before, after, run, pods, readReceipt }) => {
+      expect(run(before).status).toBe(0);
+      pods.items[0].status.conditions[0].status = "False";
+      expect(run(after, undefined, undefined, { PODS_FIXTURE: JSON.stringify(pods) }).status).toBe(1);
+      expect(readReceipt()).toEqual({
+        result: "unverified",
+        service: "unchanged",
+        release: "unchanged",
+        images: "unverified",
+      });
+    }));
+
+  it.each([
+    ["normal", {}, 0],
+    ["rollout timeout", { ROLLOUT_FIXTURE: "1" }, 1],
+    ["version query", { VERSION_FIXTURE: "" }, 1],
+  ])(
+    "SYNTHETIC successful ingress planner retains controller evidence with %s readback",
+    (_scenario, overrides, status) =>
+      ingressEvidenceFixture(({ before, after, run, readImages }) => {
+        expect(run(before).status).toBe(0);
+        expect(run(after, undefined, undefined, { APPLY_OUTCOME: "success", ...overrides }).status).toBe(status);
+        expect(readImages()).toHaveLength(1);
+      }),
+  );
+
   it("is named for the dispatch route the #9951 rollout calls", () => {
     expect(parseYaml(source).name).toBe("Platform Staging Cluster Add-ons");
   });
