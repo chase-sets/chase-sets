@@ -1004,8 +1004,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     });
     // marketplace-web's route modules held 21 retained callers; they left with that deployable.
     // The Corten marketplace's header search reads its recent searches with localStorage.getItem (unrelated).
+    // The unused Pricing request SKU gateway accounted for one retained reader before its removal.
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      135, 116, 19,
+      134, 115, 19,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);
