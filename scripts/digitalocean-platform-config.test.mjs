@@ -2029,6 +2029,14 @@ describe("Platform Deploy staging recovery", () => {
         name === "Deploy staging Kubernetes release" || name === "Smoke check",
       );
     }
+  });
+
+  it("refuses recovery digests outside staging mode without notifying production", () => {
+    const failedResolve = {
+      ...Object.fromEntries(Object.keys(needs).map((job) => [job, jobResult("skipped")])),
+      "resolve-release": jobResult("failure"),
+    };
+    expect(admitted("notify-production-deploy-incident", inputs, failedResolve)).toBe(true);
     for (const [input, job] of [
       ["reconcile_marker_only", "reconcile-production-marker"],
       ["decommission_plan_only", "decommission-live-plan"],
@@ -2037,6 +2045,7 @@ describe("Platform Deploy staging recovery", () => {
       expect(admitted("resolve-release", mistaken)).toBe(true);
       expect(evalExpression(validation.if, mistaken)).toBe(true);
       expect(admitted(job, mistaken)).toBe(false);
+      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve), input).toBe(false);
     }
   });
 

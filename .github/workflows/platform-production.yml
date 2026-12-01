@@ -5565,6 +5565,7 @@ jobs:
     if: >
       always() &&
       inputs.staging_recovery_only != true &&
+      inputs.staging_recovery_image_digests == '' &&
       (
         contains(fromJSON('["failure", "cancelled"]'), needs.resolve-release.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deployment-contract-preflight.result) ||
