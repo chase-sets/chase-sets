@@ -103,10 +103,17 @@ function ingressEvidenceFixture(check) {
   };
   const fakeCommands = `
 helm() { printf '%s\n' "$HELM_FIXTURE"; }
+wire_fixture() {
+  if [[ "$1" == *"@NUL@"* ]]; then
+    printf '%s\\0%s\n' "\${1%%@NUL@*}" "\${1#*@NUL@}"
+  else
+    printf '%s\n' "$1"
+  fi
+}
 kubectl() {
   case " $* " in
-    *' get service '*) test -n "$SERVICE_FIXTURE" || return 1; printf '%s\n' "$SERVICE_FIXTURE" ;;
-    *' get pods '*) printf '%s\n' "$PODS_FIXTURE" ;;
+    *' get service '*) test -n "$SERVICE_FIXTURE" || return 1; wire_fixture "$SERVICE_FIXTURE" ;;
+    *' get pods '*) wire_fixture "$PODS_FIXTURE" ;;
     *' rollout status '*) return "$ROLLOUT_FIXTURE" ;;
     *' version '*) test -n "$VERSION_FIXTURE" || return 1; printf '%s\n' "$VERSION_FIXTURE" ;;
     *) return 99 ;;
@@ -466,6 +473,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     ["missing status", "drifted", 1],
     ["malformed status", "unverified", 1],
     ["malformed ingress", "unverified", 1],
+    ["raw NUL", "unverified", 1],
     ["unavailable", "unverified", 1],
   ])("SYNTHETIC failed ingress apply reads back the %s Service", (scenario, expected, status) =>
     ingressEvidenceFixture(({ before, after, run, helm, service, readReceipt }) => {
@@ -478,6 +486,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
               metadata: {
                 ...service.metadata,
                 uid: scenario === "changed" ? "synthetic-changed-service" : service.metadata.uid,
+                name: scenario === "raw NUL" ? "ingress-nginx-con@NUL@troller" : service.metadata.name,
               },
               status:
                 scenario === "missing status"
@@ -523,6 +532,26 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         },
       ]);
     }));
+
+  it.each(["success", "failure"])("SYNTHETIC %s apply rejects any raw NUL in Pod evidence", (outcome) =>
+    ingressEvidenceFixture(({ before, after, run, pods, readImages, readReceipt, readPodDiagnostics }) => {
+      expect(run(before).status).toBe(0);
+      pods.items[0].status.conditions[0].type = "Rea@NUL@dy";
+      expect(
+        run(after, undefined, undefined, { APPLY_OUTCOME: outcome, PODS_FIXTURE: JSON.stringify(pods) }).status,
+      ).toBe(1);
+      expect(() => readImages()).toThrow();
+      expect(() => readPodDiagnostics()).toThrow();
+      if (outcome === "failure") {
+        expect(readReceipt()).toEqual({
+          result: "unverified",
+          service: "unchanged",
+          release: "unchanged",
+          images: "unverified",
+        });
+      }
+    }),
+  );
   it("SYNTHETIC failed ingress apply does not restore a non-Ready Pod with a ready container", () =>
     ingressEvidenceFixture(({ before, after, run, pods, readReceipt }) => {
       expect(run(before).status).toBe(0);

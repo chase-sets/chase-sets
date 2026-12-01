@@ -323,8 +323,8 @@ jobs:
           fi
           if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
             load_balancer=unverified
-            if service_json="$(kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json)" \
-              && jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq <<<"$service_json" \
+            if kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
+              | jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq \
                 > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
               load_balancer=drifted
               if cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
@@ -344,8 +344,10 @@ jobs:
               fi
             fi
             controller=false
+            # Validate raw JSON before Bash's command substitution can discard NUL bytes.
             if pod_json="$(kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
-              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller)"; then
+              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
+              | jq -esc 'select(length == 1) | .[0]')"; then
               if jq -es -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
                 > "$EVIDENCE_DIR/ingress-nginx-controller-images.json"; then
                 controller=true
