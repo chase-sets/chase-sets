@@ -56,6 +56,104 @@ describe("provider profile lifecycle confirmation serialization", () => {
   });
 });
 
+describe("Source Observations request transport", () => {
+  const prefix = "/api/catalog/source-observations";
+  const body = { fixture: "source-observation" };
+
+  function fixture() {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
+      Response.json(body, {
+        headers: {
+          "Chase-Sets-Consistency": "strong",
+          "Chase-Sets-Commit-Position": "42",
+          "Chase-Sets-Commit-Event-Ids": "synthetic-event",
+        },
+      }),
+    );
+    const client = createCatalogApiClient({
+      baseUrl: "/api/catalog/",
+      fetch,
+      headers: () => ({ "x-fixture": "source" }),
+      credentials: "same-origin",
+    });
+    return { client, fetch };
+  }
+
+  it("retains raw and Hono query encoding and the optional overview audience", async () => {
+    const { client, fetch } = fixture();
+    const query = "search=Card%20%2B&language=en&language=ja";
+    const encoded = "search=Card+%2B&language=ja";
+    const location = "/catalog/integrations?filter=synthetic+A";
+    await client.listSourceObservations(query);
+    await client.listSourceObservationIntegrationScopes(query);
+    await client.listSourceObservationIntegrationOptions(query);
+    await client.listCatalogMergeCandidates(query);
+    await client.getCatalogIntegrationControlPlaneReadiness();
+    await client.getCatalogIntegrationControlPlaneOverview("full");
+    await client.getCatalogIntegrationControlPlaneOverview("daily");
+    await client.getCatalogPrimaryWorkbenchSurface("health", location);
+    await client.getCatalogPrimaryWorkbenchDeferredSourceOptions(location);
+
+    const locationQuery = new URLSearchParams({ location });
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(
+      [
+        `?${encoded}`,
+        `/integration-scopes?${encoded}`,
+        `/integration-options?${encoded}`,
+        `/merge-candidates?${encoded}`,
+        "/integration-control-plane/readiness",
+        "/integration-control-plane/overview",
+        "/integration-control-plane/overview?audience=daily",
+        `/workbench-surfaces/health?${locationQuery}`,
+        `/workbench-surfaces/daily/source-options?${locationQuery}`,
+      ].map((suffix) => `${prefix}${suffix}`),
+    );
+    for (const [, request] of fetch.mock.calls) {
+      expect(request).toMatchObject({ method: "GET", credentials: "same-origin" });
+      expect(new Headers(request?.headers).get("x-fixture")).toBe("source");
+      expect(request?.body).toBeUndefined();
+    }
+  });
+
+  it("retains profile command variants and escapes raw provider/version IDs", async () => {
+    const { client, fetch } = fixture();
+    const provider = "synthetic/provider";
+    const version = "v1 +#";
+    await client.listSourceObservationProviderProfiles();
+    await client.createSourceObservationProviderProfile(body);
+    await client.dryRunSourceObservationProviderProfile(provider, version, body);
+    await client.cloneSourceObservationProviderProfile(provider, version, body);
+    await client.activateSourceObservationProviderProfile(provider, version);
+
+    const profile = "/provider-profiles/synthetic%2Fprovider/v1%20%2B%23";
+    expect(fetch.mock.calls.map(([url, request]) => [String(url), request?.method, request?.body])).toEqual([
+      [`${prefix}/provider-profiles`, "GET", undefined],
+      [`${prefix}/provider-profiles`, "POST", JSON.stringify({ version: body })],
+      [`${prefix}${profile}/dry-run`, "POST", JSON.stringify({ payload: body })],
+      [`${prefix}${profile}/clone`, "POST", JSON.stringify(body)],
+      [`${prefix}${profile}/activate`, "POST", undefined],
+    ]);
+  });
+
+  it("reads a promotion outcome with its typed command receipt and no body", async () => {
+    const { client, fetch } = fixture();
+    const result = await client.getSourceObservationPromotionOutcome<typeof body>("job/synthetic +#");
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(`${prefix}/bulk-jobs/job%2Fsynthetic%20%2B%23/outcome`, {
+      method: "GET",
+      headers: { "x-fixture": "source" },
+      credentials: "same-origin",
+    });
+    expect(result).toEqual(body);
+    expect(getResponseMetadata(result)?.consistency).toEqual({
+      mode: "strong",
+      commitPosition: "42",
+      commitEventIds: ["synthetic-event"],
+      commitPositions: [],
+    });
+  });
+});
+
 describe("catalog API durable job client", () => {
   it("C1: posts bulk removal preview selection and parses the response", async () => {
     const selection = { mode: "ids", ids: ["cat_1", "cat_2"] };

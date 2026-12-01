@@ -43,7 +43,7 @@
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/pause",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/resume",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H830d297a76b5#1",
+        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H6f3c77787bfa#1",
         "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hc9bd09455201#1"
       ],
       "visibleDestination": {
