@@ -1,5 +1,3 @@
-import { t } from "@chase-sets/localization";
-
 const checkoutStatuses = [
   "incomplete",
   "requires_escalation",
@@ -185,24 +183,4 @@ export function isTerminalAgentCheckout(status: AgentCheckoutStatus) {
 export function formatAgentCheckoutAmount(amount: number, currency: string) {
   const format = new Intl.NumberFormat("en", { style: "currency", currency });
   return format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
-}
-
-export function agentCheckoutTotalLabel({ type, displayText }: AgentCheckoutTotal) {
-  if (displayText) return displayText;
-  switch (type) {
-    case "subtotal":
-      return t("checkout.features.sessions.ui.agentCheckout.total.subtotal");
-    case "items_discount":
-      return t("checkout.features.sessions.ui.agentCheckout.total.itemsDiscount");
-    case "discount":
-      return t("checkout.features.sessions.ui.agentCheckout.total.discount");
-    case "fulfillment":
-      return t("checkout.features.sessions.ui.agentCheckout.total.fulfillment");
-    case "tax":
-      return t("checkout.features.sessions.ui.agentCheckout.total.tax");
-    case "fee":
-      return t("checkout.features.sessions.ui.agentCheckout.total.fee");
-    default:
-      return type;
-  }
 }

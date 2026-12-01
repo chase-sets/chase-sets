@@ -1431,8 +1431,8 @@
     },
     "ui-support": {
       "classification": "support",
-      "purpose": "Publish the sessions slice's in-chat checkout session review and handoff views through the web surface for MCP Apps widgets.",
-      "expectedConsumers": ["Agent Apps widget entries"]
+      "purpose": "Share checkout result presentation helpers between Cart Review and Checkout Handoff, and publish both views through the web surface for MCP Apps widgets.",
+      "expectedConsumers": ["cart", "sessions"]
     },
     "routes": {
       "classification": "routes",

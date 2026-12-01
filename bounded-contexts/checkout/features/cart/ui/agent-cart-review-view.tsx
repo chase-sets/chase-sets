@@ -13,14 +13,13 @@ import {
 import { t } from "@chase-sets/localization";
 import {
   agentCheckoutResult,
-  agentCheckoutTotalLabel,
   formatAgentCheckoutAmount,
   isTerminalAgentCheckout,
   type AgentCheckout,
   type AgentCheckoutMessage,
   type AgentCheckoutStatus,
   type AgentCheckoutViewState,
-} from "./agent-checkout-result";
+} from "../../../support/ui-support/agent-checkout-result";
 
 const statusBadges: Record<
   AgentCheckoutStatus,
@@ -53,6 +52,26 @@ function AgentCheckoutMessages({ messages }: Readonly<{ messages: readonly Agent
       ))}
     </>
   );
+}
+
+function agentCheckoutTotalLabel({ type, displayText }: AgentCheckout["breakdown"][number]) {
+  if (displayText) return displayText;
+  switch (type) {
+    case "subtotal":
+      return t("checkout.features.sessions.ui.agentCheckout.total.subtotal");
+    case "items_discount":
+      return t("checkout.features.sessions.ui.agentCheckout.total.itemsDiscount");
+    case "discount":
+      return t("checkout.features.sessions.ui.agentCheckout.total.discount");
+    case "fulfillment":
+      return t("checkout.features.sessions.ui.agentCheckout.total.fulfillment");
+    case "tax":
+      return t("checkout.features.sessions.ui.agentCheckout.total.tax");
+    case "fee":
+      return t("checkout.features.sessions.ui.agentCheckout.total.fee");
+    default:
+      return type;
+  }
 }
 
 function CheckoutSummary({ checkout, action }: Readonly<{ checkout: AgentCheckout; action?: ReactNode }>) {

@@ -19,7 +19,7 @@ import {
   type AgentCheckout,
   type AgentCheckoutMessage,
   type AgentCheckoutViewState,
-} from "./agent-checkout-result";
+} from "../../../support/ui-support/agent-checkout-result";
 
 type Messages = readonly AgentCheckoutMessage[];
 
