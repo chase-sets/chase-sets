@@ -16,13 +16,16 @@ import { createCatalogItemsClient } from "../../../features/catalog-items/ui/cli
 import { catalogItemPublicationApiError } from "../../../features/catalog-items/ui/publication-api-error";
 import { createProductContentsClient } from "../../../features/product-contents/ui/client";
 import { createSourceObservationsClient } from "../../../features/source-observations/ui/client";
+import { createAliasEquivalenceClient } from "../../../features/alias-equivalence/ui/client";
+import { createAttentionQueueClient } from "../../../features/attention-queue/ui/client";
+import { createProviderScopeMappingClient } from "../../../features/provider-scope-mapping/ui/client";
+import { createProviderScopeDiscoveryClient } from "../../../features/provider-scope-discovery/ui/client";
 import { ApiError } from "./api-error";
 import {
   streamJobEvents,
   type CatalogBulkActionProgress,
   type CatalogBulkActionProgressOptions,
 } from "./job-event-stream";
-import { headersToRecord } from "./authoring-client-transport";
 
 export { ApiError } from "./api-error";
 export type { CatalogBulkActionProgress, CatalogBulkActionProgressOptions } from "./job-event-stream";
@@ -122,6 +125,17 @@ export function createCatalogApiClient({
     ...authoringTransport,
     items: client.items,
   });
+  const rawTransport = { baseUrl, configuredFetch, headers, parseJsonResponse };
+  const { getCatalogAttentionQueueReadModel, dispatchCatalogAttentionQueueCommand } =
+    createAttentionQueueClient(rawTransport);
+  const {
+    getUnmappedScopeInbox,
+    getScopeCoverageMatrix,
+    dispatchProviderScopeMappingReviewCommand,
+    proposeProviderScopeMapping,
+  } = createProviderScopeMappingClient(rawTransport);
+  const { listCatalogProviderRefreshSchedules, setCatalogProviderRefreshPaused, runCatalogProviderRefreshNow } =
+    createProviderScopeDiscoveryClient(rawTransport);
 
   return {
     ...createDimensionsClient({ ...authoringTransport, dimensions: client.dimensions }),
@@ -159,176 +173,18 @@ export function createCatalogApiClient({
       parseJsonResponse,
     }),
     ...createScopeSyncBatchesClient({ baseUrl, configuredFetch, headers, parseJsonResponse }),
-    async getCatalogAliasReviewReadModel<T>(query = ""): Promise<T> {
-      const search = query ? `?${new URLSearchParams(queryFromString(query)).toString()}` : "";
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/alias-review${search}`, {
-        method: "GET",
-        headers: headersToRecord(headers),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async dispatchCatalogAliasReviewCommand<T>(input: {
-      intent: "accept" | "reject" | "revoke";
-      aliasHashes: readonly string[];
-      reason?: string;
-      /** Accept only the named candidates Catalog marks auto-accept eligible. */
-      eligibleOnly?: boolean;
-    }): Promise<T> {
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/alias-review/commands`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...headersToRecord(headers),
-        },
-        body: JSON.stringify({
-          intent: input.intent,
-          aliasHashes: input.aliasHashes.join(","),
-          ...(input.reason !== undefined ? { reason: input.reason } : {}),
-          ...(input.eligibleOnly ? { eligibleOnly: true } : {}),
-        }),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async getCatalogAttentionQueueReadModel<T>(query = ""): Promise<T> {
-      const search = query ? `?${query}` : "";
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/attention-queue${search}`, {
-        method: "GET",
-        headers: headersToRecord(headers),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async getUnmappedScopeInbox<T>(options: { limit?: number; productDomain?: string } = {}): Promise<T> {
-      const query = new URLSearchParams();
-      if (options.limit) query.set("limit", String(options.limit));
-      if (options.productDomain) query.set("productDomain", options.productDomain);
-      const search = query.size > 0 ? `?${query.toString()}` : "";
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/provider-scope-mappings/inbox${search}`, {
-        method: "GET",
-        headers: headersToRecord(headers),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async dispatchCatalogAttentionQueueCommand<T>(input: {
-      intent: "dismiss" | "defer" | "restore";
-      itemKey: string;
-      kind?: string;
-      reason?: string;
-      deferredUntil?: string;
-      deferHours?: number;
-    }): Promise<T> {
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/attention-queue/commands`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...headersToRecord(headers),
-        },
-        body: JSON.stringify({
-          intent: input.intent,
-          itemKey: input.itemKey,
-          ...(input.kind !== undefined ? { kind: input.kind } : {}),
-          ...(input.reason !== undefined ? { reason: input.reason } : {}),
-          ...(input.deferredUntil !== undefined ? { deferredUntil: input.deferredUntil } : {}),
-          ...(input.deferHours !== undefined ? { deferHours: input.deferHours } : {}),
-        }),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async getScopeCoverageMatrix<T>(scopeRecordId: string): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/provider-scope-mappings/coverage/${encodeURIComponent(scopeRecordId)}`,
-        {
-          method: "GET",
-          headers: headersToRecord(headers),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async listCatalogProviderRefreshSchedules<T>(): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/provider-scope-discovery/refresh-schedule`,
-        {
-          method: "GET",
-          headers: headersToRecord(headers),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async dispatchProviderScopeMappingReviewCommand<T>(input: {
-      intent: "accept" | "reject" | "revoke";
-      mappingIds: readonly string[];
-      reason?: string;
-    }): Promise<T> {
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/provider-scope-mappings/commands`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...headersToRecord(headers),
-        },
-        body: JSON.stringify({
-          intent: input.intent,
-          mappingIds: input.mappingIds,
-          ...(input.reason !== undefined ? { reason: input.reason } : {}),
-        }),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async proposeProviderScopeMapping<T>(input: {
-      scopeRecordId: string;
-      providerKey: string;
-      unitKey: string;
-      coordinates: {
-        productLineId?: string | null;
-        seriesId?: string | null;
-        setId?: string | null;
-        setName?: string | null;
-      };
-      confidence?: string;
-      autoAccept?: boolean;
-      reason?: string;
-    }): Promise<T> {
-      const response = await configuredFetch(`${baseUrl.replace(/\/$/, "")}/provider-scope-mappings/propose`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...headersToRecord(headers),
-        },
-        body: JSON.stringify(input),
-      });
-      return parseJsonResponse<T>(response);
-    },
-    async setCatalogProviderRefreshPaused<T>(input: {
-      providerKey: string;
-      paused: boolean;
-      reason?: string | null;
-    }): Promise<T> {
-      const command = input.paused ? "pause" : "resume";
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/provider-scope-discovery/refresh-schedule/${encodeURIComponent(
-          input.providerKey,
-        )}/${command}`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...headersToRecord(headers),
-          },
-          body: JSON.stringify(input.reason ? { reason: input.reason } : {}),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
-    async runCatalogProviderRefreshNow<T>(providerKey: string): Promise<T> {
-      const response = await configuredFetch(
-        `${baseUrl.replace(/\/$/, "")}/provider-scope-discovery/refresh-schedule/${encodeURIComponent(
-          providerKey,
-        )}/run`,
-        {
-          method: "POST",
-          headers: headersToRecord(headers),
-        },
-      );
-      return parseJsonResponse<T>(response);
-    },
+    ...createAliasEquivalenceClient({ ...rawTransport, queryFromString }),
+
+    // These three feature clients are interleaved in the public facade.
+    getCatalogAttentionQueueReadModel,
+    getUnmappedScopeInbox,
+    dispatchCatalogAttentionQueueCommand,
+    getScopeCoverageMatrix,
+    listCatalogProviderRefreshSchedules,
+    dispatchProviderScopeMappingReviewCommand,
+    proposeProviderScopeMapping,
+    setCatalogProviderRefreshPaused,
+    runCatalogProviderRefreshNow,
   };
 }
 

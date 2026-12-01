@@ -26,7 +26,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/alias-equivalence/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H70c7da49db00#1"
+        "api-client:bounded-contexts/catalog/features/alias-equivalence/ui/client.ts:POST H70c7da49db00#1"
       ],
       "visibleDestination": {
         "routeId": "integrations",

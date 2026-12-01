@@ -43,8 +43,8 @@
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/pause",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/resume",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H6f3c77787bfa#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hc9bd09455201#1"
+        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hf75161b3140f#1",
+        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hc9bd09455201#1"
       ],
       "visibleDestination": {
         "description": "Provider refresh schedule pause/resume return the updated schedule row and run-now returns the per-provider run result; the providers surface then reloads the schedule read directly from the same catalog_provider_refresh_schedule table the command mutated, so no projection lag exists on the visible destination."

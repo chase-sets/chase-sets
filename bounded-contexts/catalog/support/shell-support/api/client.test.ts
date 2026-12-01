@@ -910,6 +910,26 @@ describe("Scope Registry and Scope Sync Batch request transport", () => {
   });
 });
 
+it("keeps raw Attention Queue queries distinct from canonical Alias Review queries", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async () =>
+      Response.json({ fixture: "review" }, { headers: { "Chase-Sets-Consistency": "strong" } }),
+    );
+  const client = createCatalogApiClient({ baseUrl: "/api/catalog/", fetch });
+  const query = "kind=first%20one&kind=&scope&term=%2b";
+
+  const attention = await client.getCatalogAttentionQueueReadModel<{ fixture: string }>(query);
+  const aliases = await client.getCatalogAliasReviewReadModel<{ fixture: string }>(query);
+
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `/api/catalog/attention-queue?${query}`,
+    "/api/catalog/alias-review?kind=&scope=&term=%2B",
+  ]);
+  expect(getResponseMetadata(attention)?.consistency?.mode).toBe("strong");
+  expect(getResponseMetadata(aliases)?.consistency?.mode).toBe("strong");
+});
+
 describe("bulk Source Observation promotion confirms its preview", () => {
   const scope = { provider: "tcgdex", language: "ja", seriesId: "sv", setId: "sv8" };
   const confirmation = {

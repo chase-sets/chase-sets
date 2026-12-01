@@ -23,7 +23,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/attention-queue/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H739d2b8d9de5#1"
+        "api-client:bounded-contexts/catalog/features/attention-queue/ui/client.ts:POST H739d2b8d9de5#1"
       ],
       "visibleDestination": {
         "routeId": "integrations",
