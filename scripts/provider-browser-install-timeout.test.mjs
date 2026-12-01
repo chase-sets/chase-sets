@@ -158,7 +158,7 @@ describe("Static Checks provider installer", () => {
     ["install-refused", []],
     ["update-recovers", []],
     ["reinstall", ["reinstall"]],
-  ])("SYNTHETIC native acquisition: %s", (scenario, args) => {
+  ])("SYNTHETIC native acquisition: %s", async (scenario, args) => {
     const setup = readFileSync("scripts/provider-object-disposition/browser-boundary/ci-setup.sh", "utf8").replaceAll(
       "\r\n",
       "\n",
@@ -172,7 +172,7 @@ describe("Static Checks provider installer", () => {
 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 ImageVersion=SYNTHETIC
 exec 3>&1
 uname() { :; }
-pnpm() { printf 'pnpm:%s\\n' "$*" >&3; }
+pnpm() { printf 'pnpm:%s\\n' "$*" >&3; printf 'SYNTHETIC unterminated progress' >&2; }
 sudo() {
   printf 'sudo:%s\\n' "$*" >&3
   printf 'SYNTHETIC download failed https://synthetic.invalid\\n'
@@ -216,8 +216,33 @@ ${setup.slice(0, end + boundary.length)}`;
     expect({ status: actual.status, stdout: actual.stdout, stderr: actual.stderr }).toEqual({
       status: refusal ? 1 : 0,
       stdout: expected.join(""),
-      stderr: refusal ? setupRefused(refusal) : "",
+      stderr:
+        scenario === "reinstall" ? "" : `SYNTHETIC unterminated progress${refusal ? `\n${setupRefused(refusal)}` : ""}`,
     });
+    if (!refusal) return;
+
+    // IPC can begin cleanup before either output stream arrives. Only the
+    // framed stderr refusal is accepted during cleanup; cache stays unknown.
+    const f = fixture();
+    f.child.emit("spawn");
+    f.child.emit("message", { installerStatus: actual.status });
+    f.child.stdout.write(actual.stdout);
+    f.child.stderr.write(actual.stderr);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(f.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const outcome = await f.result;
+    expect(outcome).toMatchObject({
+      status: 1,
+      record: { phase: "native-dependencies", terminalOutcome: "refused", retryCount: 0, cache: "not-applicable" },
+    });
+    expect(f.lines).toHaveLength(2);
+    expect(f.lines[0]).toBe(`provider-browser-install-native-refusal:${refusal.slice("native-".length)}`);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([outcome.record]);
+    expect(f.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
   });
 
   it("caller fence preserves manual diagnostics and the 120-second reinstall", () => {

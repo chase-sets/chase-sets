@@ -4,7 +4,7 @@ stage=setup-start
 mark() { stage="$1"; printf 'provider-boundary-setup-stage:%s\n' "$stage"; }
 refuse() { stage="$1"; exit 1; }
 require() { local code="$1"; shift; "$@" || refuse "$code"; }
-trap 'status=$?; if test "$status" != 0; then printf "provider-boundary-setup-refused:%s\n" "$stage" >&2; fi' EXIT
+trap 'status=$?; if test "$status" != 0; then printf "\nprovider-boundary-setup-refused:%s\n" "$stage" >&2; fi' EXIT
 mark runner-identity
 require hosted-runner test "$GITHUB_ACTIONS:$RUNNER_ENVIRONMENT:$ImageOS" = true:github-hosted:ubuntu24
 printf 'Runner image: %s / %s\n' "$ImageOS" "$ImageVersion"
