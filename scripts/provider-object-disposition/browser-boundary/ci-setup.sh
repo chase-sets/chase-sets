@@ -13,8 +13,10 @@ if test "$#" = 0; then
   mark install-chromium
   pnpm exec playwright install chromium
   mark install-native-dependencies
-  sudo apt-get update
-  sudo apt-get install --yes gcc libc6-dev libssl-dev pax-utils apparmor
+  # Bound acquisition on the existing signed sources; never rerun dpkg or the installer.
+  apt_bounds=(-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1)
+  sudo -n apt-get "${apt_bounds[@]}" -o APT::Update::Error-Mode=any update >/dev/null 2>&1 || refuse native-index-update
+  sudo -n apt-get "${apt_bounds[@]}" install --yes gcc libc6-dev libssl-dev pax-utils apparmor >/dev/null 2>&1 || refuse native-package-install
 else
   require reinstall-arguments test "$#:$1" = 1:reinstall
 fi
