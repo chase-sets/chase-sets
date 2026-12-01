@@ -39,7 +39,8 @@ describe("Corten admin staging deployment", () => {
   it("preserves every production job byte-for-byte at the deployment baseline", () => {
     const expected = {
       // These production branches exclude staging-only recovery without changing Deploy Production.
-      "reconcile-production-marker": "12cb23b1b046ffdeea01b1d12af4e22f540b85e0d9186184a2738cde9ddd7c2b",
+      // The marker and deploy notifier also reject recovery digests outside staging-only mode.
+      "reconcile-production-marker": "0530daae1637ad55a11029efe99eb2438540d388a90083a19aab8c9173100fbf",
       "reconcile-managed-postgres-ca-production": "eba297932f903ce3467f939ea998a906985c6005ad57d1f825375d8c25d09b99",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
@@ -48,7 +49,7 @@ describe("Corten admin staging deployment", () => {
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
       "deploy-production": "2324845a5140124803fb739f1c1b9024e7639af35b82416d733e88a1c54adf54",
-      "notify-production-deploy-incident": "241c34994e56b25d95ae6ab162df6e62652832c3bacb579f31655edd9302f7d5",
+      "notify-production-deploy-incident": "e16203ac91f21e47658e6f819eebb13ff646d9cb1f8b84926475dd06c6b5127c",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
@@ -426,6 +427,7 @@ describe("Corten admin staging deployment", () => {
           DIGEST_VALUE: digestValue,
           PILOT: "admin",
           RELEASE_COMMIT: "r".repeat(40),
+          STAGING_RECOVERY_ONLY: "false",
         };
         const outcomes = {};
         const gate = runStep("corten_pilot_gate", base, scratch);
