@@ -83,9 +83,9 @@ const plannerDeltas = [
   },
   {
     name: "install the local ingress-nginx chart archive",
-    decision: "Refs #12238: only the archive source changes, not the chart version, values or Helm flags",
+    decision: "Refs #12238: use the pinned final upstream chart without changing values or Helm flags",
     goldenFragment: "ingress-nginx/ingress-nginx --version 4.11.3",
-    currentFragment: "<repo>/infrastructure/helm/vendor/ingress-nginx/ingress-nginx-4.11.3.tgz --version 4.11.3",
+    currentFragment: "<repo>/infrastructure/helm/vendor/ingress-nginx/ingress-nginx-4.15.1.tgz --version 4.15.1",
   },
 ];
 
@@ -176,7 +176,7 @@ describe("doks cluster addons planner", () => {
       "ingress-nginx",
       pinned.ingressNginx.chartPath,
       "--version",
-      "4.11.3",
+      "4.15.1",
     ]);
     expect(steps.map((step) => step.command.join(" ")).join(" ")).not.toMatch(/cert-manager|argo|issuer|access-token/i);
   });
@@ -192,7 +192,7 @@ describe("doks cluster addons planner", () => {
       if (exists) {
         const chartDir = join(root, "infrastructure", "helm", "vendor", "ingress-nginx");
         mkdirSync(chartDir, { recursive: true });
-        writeFileSync(join(chartDir, "ingress-nginx-4.11.3.tgz"), "changed archive");
+        writeFileSync(join(chartDir, "ingress-nginx-4.15.1.tgz"), "changed archive");
       }
       const result = spawnSync(
         process.execPath,

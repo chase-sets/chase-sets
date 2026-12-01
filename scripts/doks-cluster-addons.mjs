@@ -65,13 +65,13 @@ export function readDoksIngressChartVersion(chartPath = chartYamlPath) {
 
 // Pinned upstream releases. Bump deliberately with an operator note; the DOKS
 // cutover proves ingress and cert issuance against these exact versions.
-const ingressNginxVersion = "4.11.3";
+const ingressNginxVersion = "4.15.1";
 export const pinned = {
   ingressNginx: {
     releaseName: "ingress-nginx",
     chartPath: path.join(chartDir, "..", "vendor", "ingress-nginx", `ingress-nginx-${ingressNginxVersion}.tgz`),
     version: ingressNginxVersion,
-    sha256: "a9f371489a6c18042508c0b5c2ea669deaad7ccc08f37efc4522e336edda1c20",
+    sha256: "3eff0bd18151d6e6b1c441463410571443dda1ac78292cb189346628de784f0c",
     namespace: "ingress-nginx",
     valuesFile: path.join(chartDir, "ingress-nginx-values.yaml"),
   },
