@@ -1,4 +1,4 @@
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import { useMemo } from "react";
 import {
   Banner,

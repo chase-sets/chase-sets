@@ -2,7 +2,7 @@
   "slice": "operator-session",
   "localeCatalogs": [
     "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts",
-    "bounded-contexts/catalog/features/operator-session/localization/locales/en.ts"
+    "bounded-contexts/catalog/features/operator-session/ui/localization/locales/en.ts"
   ],
   "directoryIntent": {
     "classification": "slice",

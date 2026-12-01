@@ -1,5 +1,5 @@
 import { formatLanguageCodeLabel } from "@chase-sets/localization";
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   Button,

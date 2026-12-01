@@ -1,5 +1,5 @@
 import { useEffect, type FormEvent } from "react";
-import { t } from "../../localization/translator";
+import { t } from "../localization/translator";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useNavigation, useRevalidator, useSubmit } from "react-router";
 import { ScopeSyncBatchPage } from "../scope-sync-batch-page";

@@ -1,8 +1,8 @@
 {
   "slice": "categories",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/categories/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/categories/localization/locales/en/routes.ts"
+    "bounded-contexts/catalog/features/categories/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/categories/ui/localization/locales/en/routes.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -60,18 +60,16 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "categories",
-      "label": "Categories",
-      "icon": "filter",
-      "href": "/categories",
-      "order": 50,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ]
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "categories",
+    "label": "Categories",
+    "icon": "filter",
+    "href": "/categories",
+    "order": 50,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
 }

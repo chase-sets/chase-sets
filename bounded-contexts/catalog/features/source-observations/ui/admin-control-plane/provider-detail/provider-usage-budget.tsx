@@ -1,7 +1,7 @@
 import { KeyValueList } from "@chase-sets/design-system";
 import { formatDateTime } from "@chase-sets/localization/core";
-import { t as tScopeSyncBatches } from "../../../../scope-sync-batches/localization/translator";
-import { t } from "../../../localization/translator";
+import { t as tScopeSyncBatches } from "../../../../scope-sync-batches/ui/localization/translator";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 
 export function ProviderUsageBudget({

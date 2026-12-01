@@ -1,5 +1,5 @@
-import { t as tScopeRegistry } from "../../../scope-registry/localization/translator";
-import { t } from "../../localization/translator";
+import { t as tScopeRegistry } from "../../../scope-registry/ui/localization/translator";
+import { t } from "../../ui/localization/translator";
 import type { ProviderScopeDiscoveryServices } from "../../../provider-scope-discovery/api/runtime";
 import { Hono, type Context } from "hono";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";

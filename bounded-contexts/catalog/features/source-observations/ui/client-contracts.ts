@@ -1,7 +1,4 @@
-import type {
-  CatalogBulkActionProgress,
-  CatalogBulkActionProgressOptions,
-} from "../../../support/shell-support/api/job-event-stream";
+import type { CatalogBulkActionProgress, CatalogBulkActionProgressOptions } from "./client-support/job-event-stream";
 
 /**
  * The review page a promotion is previewed from and confirmed on. The Catalog

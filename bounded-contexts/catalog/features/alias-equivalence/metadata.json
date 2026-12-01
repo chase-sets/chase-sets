@@ -1,8 +1,8 @@
 {
   "slice": "alias-equivalence",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/alias-equivalence/localization/locales/en.ts",
-    "bounded-contexts/catalog/features/alias-equivalence/localization/locales/en/evidence-labels.ts"
+    "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en/evidence-labels.ts"
   ],
   "directoryIntent": {
     "classification": "slice",

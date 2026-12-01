@@ -1,4 +1,4 @@
-import { t } from "../../localization/translator";
+import { t } from "../localization/translator";
 import type { MetaFunction } from "react-router";
 import { useLoaderData, useLocation } from "react-router";
 import { CatalogProviderDetailPage } from "../admin-control-plane/provider-detail/provider-detail-page";

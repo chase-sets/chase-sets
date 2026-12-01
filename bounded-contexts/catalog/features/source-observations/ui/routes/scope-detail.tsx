@@ -1,4 +1,4 @@
-import { t } from "../../localization/translator";
+import { t } from "../localization/translator";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useNavigation } from "react-router";
 import { CatalogScopeDetailPage } from "../admin-control-plane/scope-detail/scope-detail-page";

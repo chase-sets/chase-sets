@@ -1,8 +1,8 @@
 {
   "slice": "blueprints",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/blueprints/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/blueprints/localization/locales/en/routes.ts"
+    "bounded-contexts/catalog/features/blueprints/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/blueprints/ui/localization/locales/en/routes.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -80,18 +80,16 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "blueprints",
-      "label": "Blueprints",
-      "icon": "copy",
-      "href": "/blueprints",
-      "order": 40,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ]
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "blueprints",
+    "label": "Blueprints",
+    "icon": "copy",
+    "href": "/blueprints",
+    "order": 40,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
 }

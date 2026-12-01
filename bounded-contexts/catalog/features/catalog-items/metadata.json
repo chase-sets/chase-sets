@@ -1,9 +1,9 @@
 {
   "slice": "catalog-items",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/catalog-items/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/catalog-items/localization/locales/en/routes.ts",
-    "bounded-contexts/catalog/features/catalog-items/localization/locales/en/realtime.ts"
+    "bounded-contexts/catalog/features/catalog-items/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/catalog-items/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/catalog-items/ui/localization/locales/en/realtime.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -174,20 +174,18 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "catalog-items",
-      "label": "Catalog Items",
-      "icon": "dashboard",
-      "href": "/catalog-items",
-      "order": 60,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "catalog-items",
+    "label": "Catalog Items",
+    "icon": "dashboard",
+    "href": "/catalog-items",
+    "order": 60,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  },
   "readAfterWriteRouteInventory": [
     {
       "id": "catalog.item-detail-self-refresh",

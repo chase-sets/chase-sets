@@ -1,4 +1,4 @@
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   Button,

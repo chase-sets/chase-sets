@@ -1,5 +1,5 @@
 import { localizedTextMapFromEnglish } from "@chase-sets/localization/core";
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import { useState } from "react";
 import { Button, Checkbox, Dialog, Inline, KeyValueList, Select, Stack, TextInput } from "@chase-sets/design-system";
 import { useToasts } from "../../../support/shell-support/ui/toasts";

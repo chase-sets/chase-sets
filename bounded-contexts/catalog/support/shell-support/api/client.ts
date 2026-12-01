@@ -25,10 +25,13 @@ import {
   streamJobEvents,
   type CatalogBulkActionProgress,
   type CatalogBulkActionProgressOptions,
-} from "./job-event-stream";
+} from "../../../features/source-observations/ui/client-support/job-event-stream";
 
 export { ApiError } from "./api-error";
-export type { CatalogBulkActionProgress, CatalogBulkActionProgressOptions } from "./job-event-stream";
+export type {
+  CatalogBulkActionProgress,
+  CatalogBulkActionProgressOptions,
+} from "../../../features/source-observations/ui/client-support/job-event-stream";
 export type {
   CatalogBulkReviewJob,
   CatalogIntegrationJob,

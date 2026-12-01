@@ -1,4 +1,4 @@
-import { t } from "../../localization/translator";
+import { t } from "../../ui/localization/translator";
 import type {
   SourceObservationExternalReferenceImpactSample,
   SourceObservationLifecycleImpactSummary,

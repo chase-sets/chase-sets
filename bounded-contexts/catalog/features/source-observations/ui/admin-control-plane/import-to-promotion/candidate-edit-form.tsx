@@ -12,7 +12,7 @@ import {
   WorkbenchText,
   WorkflowModule,
 } from "@chase-sets/design-system";
-import { t } from "../../../localization/translator";
+import { t } from "../../localization/translator";
 import type {
   CatalogPrimaryWorkbenchMergeCandidateReviewRow,
   CatalogPrimaryWorkbenchReadModel,

@@ -7,8 +7,8 @@ import type { CatalogScopeRecordRow } from "../../scope-registry/read-model/quer
 import type { CatalogMergeCandidateAttentionRow } from "../../source-observations/read-model/queries";
 import type { CatalogIntegrationControlPlaneUnitReadiness } from "../../source-observations/api/runtime";
 import type { CatalogIntegrationUnitActivity } from "../../source-observations/api/admin-control-plane-overview";
-import { catalogAttentionQueueEnglishTranslations } from "../localization/locales/en";
-import { t } from "../localization/translator";
+import { catalogAttentionQueueEnglishTranslations } from "../ui/localization/locales/en";
+import { t } from "../ui/localization/translator";
 import type { CatalogAttentionItem } from "./attention-item";
 import {
   collectAliasCandidateItems,

@@ -1,6 +1,6 @@
 {
   "slice": "attention-queue",
-  "localeCatalogs": ["bounded-contexts/catalog/features/attention-queue/localization/locales/en.ts"],
+  "localeCatalogs": ["bounded-contexts/catalog/features/attention-queue/ui/localization/locales/en.ts"],
   "directoryIntent": {
     "classification": "slice",
     "purpose": "Own the unified needs-you attention queue for the catalog control plane: a composite read model over unmapped provider-scope-mapping records, source-observations merge candidates and import jobs, provider health, pending alias-equivalence candidates, and stale scope-record syncs, plus the dismiss/defer aggregate that parks and ages items back in.",

@@ -2,8 +2,8 @@ import type { CatalogDailyImportPreview } from "../api/admin/daily-import-previe
 import { Suspense, useMemo, useState, type ReactElement } from "react";
 import { Await, type Location } from "react-router";
 import { OperationalStatusBanner, ProgressiveDisclosure } from "@chase-sets/design-system";
-import { t as tAttentionQueue } from "../../attention-queue/localization/translator";
-import { t } from "../localization/translator";
+import { t as tAttentionQueue } from "../../attention-queue/ui/localization/translator";
+import { t } from "./localization/translator";
 import type { CatalogControlPlaneRouteSurfaceKey } from "./admin-control-plane/information-architecture";
 import type { CatalogPrimaryWorkbenchReadModel } from "../api/primary-workbench-admin-contracts";
 import type {

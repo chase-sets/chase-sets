@@ -5,7 +5,7 @@ import {
   streamJobEvents,
   type CatalogBulkActionProgress,
   type CatalogBulkActionProgressOptions,
-} from "../../../../support/shell-support/api/job-event-stream";
+} from "./job-event-stream";
 import type {
   CatalogBulkReviewJob,
   CatalogPromotionActionOptions,

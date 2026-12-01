@@ -1,5 +1,5 @@
 import { localizedTextMapFromEnglish } from "@chase-sets/localization/core";
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { useState } from "react";
 import {

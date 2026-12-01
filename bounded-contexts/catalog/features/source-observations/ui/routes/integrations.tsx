@@ -1,4 +1,4 @@
-import { t } from "../../localization/translator";
+import { t } from "../localization/translator";
 import type { MetaFunction } from "react-router";
 import { useActionData, useLoaderData, useLocation, useNavigation } from "react-router";
 import { CatalogIntegrationsSurfaceRouteView } from "../integrations-surface-route-view";

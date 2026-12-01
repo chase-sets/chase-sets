@@ -1,9 +1,9 @@
 {
   "slice": "fields",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/fields/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/fields/localization/locales/en/routes.ts",
-    "bounded-contexts/catalog/features/fields/localization/locales/en/list-filters.ts"
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/list-filters.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -48,18 +48,16 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "fields",
-      "label": "Fields",
-      "icon": "edit",
-      "href": "/fields",
-      "order": 20,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ]
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "fields",
+    "label": "Fields",
+    "icon": "edit",
+    "href": "/fields",
+    "order": 20,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
 }

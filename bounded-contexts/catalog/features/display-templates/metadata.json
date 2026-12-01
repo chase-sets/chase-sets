@@ -1,8 +1,8 @@
 {
   "slice": "display-templates",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/display-templates/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/display-templates/localization/locales/en/routes.ts"
+    "bounded-contexts/catalog/features/display-templates/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/display-templates/ui/localization/locales/en/routes.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -46,18 +46,16 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "display-templates",
-      "label": "Display Templates",
-      "icon": "copy",
-      "href": "/display-templates",
-      "order": 62,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ]
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "display-templates",
+    "label": "Display Templates",
+    "icon": "copy",
+    "href": "/display-templates",
+    "order": 62,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
 }

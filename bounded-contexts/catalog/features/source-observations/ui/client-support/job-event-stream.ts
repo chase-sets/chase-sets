@@ -1,5 +1,5 @@
-import { ApiError } from "./api-error";
-import { headersToRecord } from "./authoring-client-transport";
+import { ApiError } from "../../../../support/shell-support/api/api-error";
+import { headersToRecord } from "../../../../support/shell-support/api/authoring-client-transport";
 
 export type CatalogBulkActionProgress = Readonly<{
   phase: string;

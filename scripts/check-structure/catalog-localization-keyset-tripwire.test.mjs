@@ -11,9 +11,9 @@ import {
 } from "./catalog-localization-keyset-tripwire.mjs";
 
 const catalogTestPath = "bounded-contexts/catalog/tests/catalog-key-set.test.ts";
-const catalogMapPath = "bounded-contexts/catalog/localization.ts";
-const aliasLeafPath = "bounded-contexts/catalog/features/alias-equivalence/localization/locales/en.ts";
-const attentionLeafPath = "bounded-contexts/catalog/features/attention-queue/localization/locales/en.ts";
+const catalogMapPath = "bounded-contexts/catalog/support/shell-support/localization/catalog.ts";
+const aliasLeafPath = "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en.ts";
+const attentionLeafPath = "bounded-contexts/catalog/features/attention-queue/ui/localization/locales/en.ts";
 const tempRoots = [];
 
 function gitInitFixture() {
@@ -26,8 +26,8 @@ function gitInitFixture() {
 function fixtureFiles(keys) {
   const fingerprint = keySetFingerprint(keys);
   return {
-    [catalogTestPath]: `import { createHash } from "node:crypto";\nimport { catalogEnglishTranslations } from "../localization";\nconst englishCatalogKeySet = {\n  count: ${fingerprint.count},\n  sha256: "${fingerprint.sha256}",\n} as const;\nexpect(keySetFingerprint(Object.keys(catalogEnglishTranslations))).toEqual(englishCatalogKeySet);\n`,
-    [catalogMapPath]: `import { catalogAliasEquivalenceEnglishTranslations } from "./features/alias-equivalence/localization/locales/en";\nexport const catalogEnglishTranslations = { ...catalogAliasEquivalenceEnglishTranslations };\n`,
+    [catalogTestPath]: `import { createHash } from "node:crypto";\nimport { catalogEnglishTranslations } from "../support/shell-support/localization/catalog";\nconst englishCatalogKeySet = {\n  count: ${fingerprint.count},\n  sha256: "${fingerprint.sha256}",\n} as const;\nexpect(keySetFingerprint(Object.keys(catalogEnglishTranslations))).toEqual(englishCatalogKeySet);\n`,
+    [catalogMapPath]: `import { catalogAliasEquivalenceEnglishTranslations } from "../../../features/alias-equivalence/ui/localization/locales/en";\nexport const catalogEnglishTranslations = { ...catalogAliasEquivalenceEnglishTranslations };\n`,
     [aliasLeafPath]: keys.map((key) => `  "${key}": "${key}",`).join("\n"),
   };
 }

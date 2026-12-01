@@ -1,9 +1,9 @@
 {
   "slice": "provider-scope-mapping",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/routes.ts",
-    "bounded-contexts/catalog/features/provider-scope-mapping/localization/locales/en/scope-coverage.ts"
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/scope-coverage.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -53,20 +53,18 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "scope-coverage",
-      "label": "Scope Coverage",
-      "icon": "checkCircle",
-      "href": "/scope-coverage",
-      "order": 68,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "scope-coverage",
+    "label": "Scope Coverage",
+    "icon": "checkCircle",
+    "href": "/scope-coverage",
+    "order": 68,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  },
   "mutationConsistencyInventory": [
     {
       "id": "catalog.provider-scope-mapping-review-command-snapshots",

@@ -1,5 +1,5 @@
 import { coerceLocalizedTextMap } from "@chase-sets/localization/core";
-import { t } from "../localization/translator";
+import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { ReferenceDataServices } from "./runtime";

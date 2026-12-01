@@ -23,8 +23,8 @@ import {
   type DataColumn,
 } from "@chase-sets/design-system";
 import { formatDateTime } from "@chase-sets/localization/core";
-import { t as tAttentionQueue } from "../../../../attention-queue/localization/translator";
-import { t } from "../../../localization/translator";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import { operatorSessionProviderKey } from "../../../../operator-session/ui/admin-panel/operator-session-admin-types";
 import { OperatorSessionPanel } from "../../../../operator-session/ui/admin-panel/operator-session-panel";
 import {

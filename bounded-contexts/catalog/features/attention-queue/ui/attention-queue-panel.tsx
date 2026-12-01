@@ -19,7 +19,7 @@ import {
   type DataColumn,
 } from "@chase-sets/design-system";
 import { defaultLocale } from "@chase-sets/localization/core";
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import { CATALOG_ATTENTION_DEFER_INTENT, CATALOG_ATTENTION_DISMISS_INTENT } from "../read-model/attention-intents";
 import {
   CATALOG_ATTENTION_ITEM_KINDS,

@@ -1,8 +1,8 @@
 {
   "slice": "reference-data",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/reference-data/localization/locales/en/messages.ts",
-    "bounded-contexts/catalog/features/reference-data/localization/locales/en/routes.ts"
+    "bounded-contexts/catalog/features/reference-data/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/reference-data/ui/localization/locales/en/routes.ts"
   ],
   "directoryIntent": {
     "classification": "slice",
@@ -68,18 +68,16 @@
       }
     }
   ],
-  "shellContributions": [
-    {
-      "deployable": "admin-web",
-      "slot": "primary-nav",
-      "key": "reference-records",
-      "label": "Reference Data",
-      "icon": "book",
-      "href": "/reference-records",
-      "order": 65,
-      "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
-      "section": "catalog"
-    }
-  ]
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "reference-records",
+    "label": "Reference Data",
+    "icon": "book",
+    "href": "/reference-records",
+    "order": 65,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
 }

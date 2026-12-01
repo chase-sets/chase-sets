@@ -6,8 +6,8 @@ import {
   WorkbenchText,
   WorkflowModule,
 } from "@chase-sets/design-system";
-import { t as tAttentionQueue } from "../../../../attention-queue/localization/translator";
-import { t } from "../../../localization/translator";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import { catalogScopeRecordIdFromPath } from "../../../api/admin/scope-detail-workbench-location";
 import { CatalogIntegrationCommandActionProvider } from "../import-to-promotion/command-action-context";

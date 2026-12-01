@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import { t as compatibilityT, translationCatalogs } from "@chase-sets/localization";
 import { createTranslator } from "@chase-sets/localization/core";
 import { describe, expect, it } from "vitest";
-import { t as aliasT } from "../features/alias-equivalence/localization/translator";
-import { t as itemT } from "../features/catalog-items/localization/translator";
-import { t as dimensionT } from "../features/dimensions/localization/translator";
-import { t as fieldT } from "../features/fields/localization/translator";
-import { t as mappingT } from "../features/provider-scope-mapping/localization/translator";
-import { t as batchT } from "../features/scope-sync-batches/localization/translator";
-import { t as observationT } from "../features/source-observations/localization/translator";
-import { catalogEnglishTranslations } from "../localization";
+import { t as aliasT } from "../features/alias-equivalence/ui/localization/translator";
+import { t as itemT } from "../features/catalog-items/ui/localization/translator";
+import { t as dimensionT } from "../features/dimensions/ui/localization/translator";
+import { t as fieldT } from "../features/fields/ui/localization/translator";
+import { t as mappingT } from "../features/provider-scope-mapping/ui/localization/translator";
+import { t as batchT } from "../features/scope-sync-batches/ui/localization/translator";
+import { t as observationT } from "../features/source-observations/ui/localization/translator";
+import { catalogEnglishTranslations } from "../support/shell-support/localization/catalog";
 
 // Tripwire for unintended catalog locale key changes. Rebaseline this fingerprint
 // in the same PR whenever you intentionally add/remove/rename catalog keys.

@@ -12,10 +12,10 @@ type CatalogSourceObservationEvidenceRouteData = CatalogPrimaryWorkbenchSourceOb
 //
 // A missing observation (404) or a failed read resolves to a null detail (not a
 // thrown boundary), so the sheet renders its error fallback rather than an error page.
-export async function loader({
+export const loader = async ({
   request,
   params,
-}: LoaderFunctionArgs): Promise<CatalogSourceObservationEvidenceRouteData> {
+}: LoaderFunctionArgs): Promise<CatalogSourceObservationEvidenceRouteData> => {
   const observationId = params.id ?? "";
   if (!observationId) {
     return { observationId, detail: null };
@@ -28,4 +28,4 @@ export async function loader({
   } catch {
     return { observationId, detail: null };
   }
-}
+};

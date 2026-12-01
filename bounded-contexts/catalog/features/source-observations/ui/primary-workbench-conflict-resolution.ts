@@ -1,4 +1,4 @@
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import type { CatalogIntegrationUnitKey } from "../api/integration-unit";
 import type {
   CatalogPrimaryWorkbenchBlockerCategory,

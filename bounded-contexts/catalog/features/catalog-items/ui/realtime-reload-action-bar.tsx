@@ -1,4 +1,4 @@
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 import { BulkActionBar, Button } from "@chase-sets/design-system";
 
 export type CatalogRealtimeReloadActionBarProps = Readonly<{

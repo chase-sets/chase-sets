@@ -11,7 +11,7 @@ import { catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations } from 
 import { catalogSourceObservationsWorkbenchOperationsEnglishTranslations } from "./locales/en/workbench-operations";
 import { catalogSourceObservationsWorkbenchProfileValidationEnglishTranslations } from "./locales/en/workbench-profile-validation";
 import { catalogSourceObservationsWorkbenchProviderDetailEnglishTranslations } from "./locales/en/workbench-provider-detail";
-import { catalogShellSupportEnglishTranslations } from "../../../support/shell-support/localization/locales/en/shell";
+import { catalogShellSupportEnglishTranslations } from "../../../../support/shell-support/localization/locales/en/shell";
 
 export const { t } = createTranslator({
   catalogs: {

@@ -1,6 +1,6 @@
 import type { CommandResponse, ListResponse } from "@chase-sets/http/responses";
 import { api } from "../../../support/shell-support/api/client";
-import type { CatalogBulkActionProgress } from "../../../support/shell-support/api/job-event-stream";
+import type { CatalogBulkActionProgress } from "./client-support/job-event-stream";
 import { useFetch } from "../../../support/shell-support/ui/use-fetch";
 import type { CatalogBulkReviewJob, CatalogIntegrationJob } from "./client-contracts";
 import type {

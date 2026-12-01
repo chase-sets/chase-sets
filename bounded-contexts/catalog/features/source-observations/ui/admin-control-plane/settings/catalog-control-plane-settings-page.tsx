@@ -16,7 +16,7 @@ import {
   WorkflowModule,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "../../../localization/translator";
+import { t } from "../../localization/translator";
 import type {
   CatalogPrimaryWorkbenchActionState,
   CatalogPrimaryWorkbenchBlockerCategory,

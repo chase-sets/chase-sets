@@ -25,7 +25,7 @@ The translator supports named interpolation with `{name}` tokens. Keep interpola
 New owner-local catalogs use `localization/locales/en.ts` or `localization/locales/en/<slice>.ts` under their owning workspace or feature. Tracked files following this convention are discovered across `bounded-contexts`, `contracts`, `infrastructure`, `packages` and `deployables`; untracked files cannot become sources. The generator's synthetic fixtures exercise these example paths, not production catalog migrations:
 
 ```text
-bounded-contexts/catalog/features/items/localization/locales/en/cards.ts
+bounded-contexts/catalog/features/items/ui/localization/locales/en/cards.ts
 infrastructure/platform-runtime/localization/locales/en.ts
 deployables/marketplace/localization/locales/en.ts
 ```

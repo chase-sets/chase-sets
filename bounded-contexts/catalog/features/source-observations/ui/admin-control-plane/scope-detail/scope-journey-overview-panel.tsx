@@ -11,7 +11,7 @@ import {
   type BannerProps,
   type PageStepperItem,
 } from "@chase-sets/design-system";
-import { t } from "../../../localization/translator";
+import { t } from "../../localization/translator";
 import type {
   CatalogScopeJourneyCondition,
   CatalogScopeJourneyOverviewReadModel,

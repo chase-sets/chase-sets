@@ -1,8 +1,8 @@
 {
   "slice": "scope-sync-batches",
   "localeCatalogs": [
-    "bounded-contexts/catalog/features/scope-sync-batches/localization/locales/en.ts",
-    "bounded-contexts/catalog/features/scope-sync-batches/localization/locales/en/count.ts"
+    "bounded-contexts/catalog/features/scope-sync-batches/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/scope-sync-batches/ui/localization/locales/en/count.ts"
   ],
   "directoryIntent": {
     "classification": "slice",

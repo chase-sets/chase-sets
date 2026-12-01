@@ -15,8 +15,8 @@ import {
   type BadgeTone,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t as tSourceObservations } from "../../source-observations/localization/translator";
-import { t } from "../localization/translator";
+import { t as tSourceObservations } from "../../source-observations/ui/localization/translator";
+import { t } from "./localization/translator";
 import { useMemo, useState } from "react";
 import { publishReferenceRecord } from "../../reference-data/ui/use-reference-data";
 import { useToasts } from "../../../support/shell-support/ui/toasts";

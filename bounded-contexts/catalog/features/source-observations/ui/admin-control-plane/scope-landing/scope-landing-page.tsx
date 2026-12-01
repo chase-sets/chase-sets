@@ -13,8 +13,8 @@ import {
   type BadgeTone,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t as tAttentionQueue } from "../../../../attention-queue/localization/translator";
-import { t } from "../../../localization/translator";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import { useSearchParams } from "react-router";
 import { catalogScopeProductDomains } from "../../../../scope-registry/domain/contract";
 import { EntityListPage } from "../../../../../support/shell-support/ui/entity-list-page";

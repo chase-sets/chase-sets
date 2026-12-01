@@ -1,4 +1,4 @@
-import { t } from "../../localization/translator";
+import { t } from "../localization/translator";
 
 // Catalog Control Plane information architecture — v2 blueprint (m90).
 //
