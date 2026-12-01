@@ -67,7 +67,7 @@ function withConfig(mutant, transform) {
 
 function assertMaintenanceConfig(candidate) {
   const candidateBackend = candidate.defaultBackend;
-  expect(pinned.ingressNginx.version).toBe("4.11.3");
+  expect(pinned.ingressNginx.version).toBe("4.15.1");
   expect(pinned.ingressNginx.releaseName).toBe("ingress-nginx");
   expect(candidate.controller.config).toEqual({
     "use-proxy-protocol": "false",
