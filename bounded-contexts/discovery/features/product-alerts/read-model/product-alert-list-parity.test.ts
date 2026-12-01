@@ -1,22 +1,19 @@
-import { spawnSync } from "node:child_process";
-import { isAbsolute } from "node:path";
 import { t } from "@chase-sets/localization";
-import { Hono } from "hono";
 import { expect, it } from "vitest";
-import type { DiscoveryApiEnv } from "../../../api";
-import { createProductAlertRoutes } from "../api/route";
-import type { ProductAlertServices } from "../api/runtime";
+import {
+  type Actor,
+  admitProductAlertListPlan,
+  listOwner,
+  productAlertListBinary,
+  requestIncumbentProductAlertList,
+  runProductAlertListFixture,
+  runRustProductAlertList,
+} from "./product-alert-list-parity.test-support";
 import { listProductAlerts } from "./queries";
-
-const binary = process.env.DISCOVERY_PRODUCT_ALERT_LIST_PARITY_BINARY;
-type Actor = NonNullable<DiscoveryApiEnv["Variables"]["actor"]>;
-type RustResult =
-  | { kind: "listed"; sql: string; params: unknown[]; body: unknown }
-  | { kind: "denied"; status: number; code: string; messageKey: string }
-  | { kind: "refused" };
+const binary = productAlertListBinary;
 
 it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in Rust", async () => {
-  if (!binary || !isAbsolute(binary)) throw new Error("Expected an absolute Product Alert list fixture path.");
+  if (!binary) throw new Error("Expected a Product Alert list fixture path.");
   const one = {
     alert_id: "pal_b",
     account_id: "acc_owner",
@@ -50,25 +47,8 @@ it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in
       created_at: new Date("+010000-01-01T00:00:00.008Z"),
     },
   ];
-  const rust = (actor: Actor | null, fixtureRows: typeof rows) => {
-    const result = spawnSync(binary, [], {
-      env: {},
-      input: JSON.stringify({
-        actor,
-        rows: fixtureRows.map(({ created_at, updated_at, ...row }) => ({
-          ...row,
-          created_at_ms: created_at.getTime(),
-          updated_at_ms: updated_at.getTime(),
-        })),
-      }),
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024,
-      timeout: 10_000,
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(0);
-    return JSON.parse(result.stdout) as RustResult;
-  };
+  const rust = (actor: Actor | null, fixtureRows: typeof rows) =>
+    runProductAlertListFixture(binary, actor, fixtureRows);
   const compare = async (actor: Actor | null, status: number, fixtureRows: typeof rows) => {
     const calls: { sql: string; params: unknown[] }[] = [];
     const db = {
@@ -77,20 +57,7 @@ it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in
         return { rows: fixtureRows };
       },
     } as never;
-    const services = { listProductAlerts: (input) => listProductAlerts(db, input) } satisfies Pick<
-      ProductAlertServices,
-      "listProductAlerts"
-    >;
-    const app = new Hono<DiscoveryApiEnv>();
-    app.use("*", async (c, next) => {
-      c.set("actor", actor);
-      await next();
-    });
-    app.route("/api/marketplace/account", createProductAlertRoutes(services as ProductAlertServices));
-    const response = await app.request(
-      "/api/marketplace/account/product-alerts?accountId=acc_wrong&includeDeleted=true",
-      { headers: { "x-account-id": "acc_wrong" } },
-    );
+    const response = await requestIncumbentProductAlertList(actor, (input) => listProductAlerts(db, input));
     expect(response.status).toBe(status);
     const body: unknown = await response.json();
     const actual = rust(actor, fixtureRows);
@@ -107,15 +74,7 @@ it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in
     }
   };
 
-  const owner: Actor = {
-    sessionId: "ses_1",
-    tenantId: "tnt_identity",
-    userId: "usr_owner",
-    accountId: "acc_owner",
-    membershipId: "mbr_1",
-    roleKey: "owner",
-    permissions: ["accounts.view"],
-  };
+  const owner = listOwner;
   await compare(null, 401, []);
   await compare({ ...owner, permissions: [] }, 403, []);
   await compare(owner, 200, rows);
@@ -123,4 +82,36 @@ it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in
 
   expect(rust(owner, [one, { ...one, account_id: "acc_wrong" }])).toEqual({ kind: "refused" });
   expect(rust(owner, [{ ...one, status: "deleted" }])).toEqual({ kind: "refused" });
+
+  const plan = rust(owner, []);
+  const expected = rust(owner, rows);
+  if (plan.kind !== "listed" || expected.kind !== "listed") throw new Error("Expected Product Alert list fixtures.");
+  const recorded: unknown[] = [];
+  const read = {
+    query: async (sql: string, params: unknown[]) => {
+      recorded.push({ sql, params });
+      return { rows };
+    },
+  } as never;
+  expect(await runRustProductAlertList(binary, read, owner)).toEqual(expected.body);
+  expect(recorded).toEqual([{ sql: plan.sql, params: ["acc_owner", false] }]);
+});
+
+it.skipIf(!binary)("admits only the fixed Product Alert select and resolved-account bindings", () => {
+  if (!binary) throw new Error("Expected a Product Alert list fixture path.");
+  const plan = runProductAlertListFixture(binary, listOwner, []);
+  if (plan.kind !== "listed") throw new Error("Expected a Product Alert read plan.");
+  expect(admitProductAlertListPlan(plan, listOwner)).toEqual({ sql: plan.sql, params: ["acc_owner", false] });
+  for (const mutant of [
+    { ...plan, sql: plan.sql.replace("account_id = $1", "account_id = account_id") },
+    { ...plan, sql: "DELETE FROM discovery_product_alert_pages" },
+    { ...plan, params: ["acc_wrong", false] },
+    { ...plan, params: ["acc_owner", true] },
+    { ...plan, params: ["acc_owner", false, "extra"] },
+  ]) {
+    expect(() => admitProductAlertListPlan(mutant, listOwner)).toThrow("Refused non-incumbent Product Alert list");
+  }
+  expect(() => admitProductAlertListPlan(plan, { ...listOwner, permissions: [] })).toThrow(
+    "Refused non-incumbent Product Alert list",
+  );
 });
