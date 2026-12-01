@@ -147,8 +147,8 @@
     "bounded-contexts/catalog/features/source-observations/api/providers/tcgplayer/adapter.ts",
     "bounded-contexts/catalog/package.json",
     "bounded-contexts/catalog/support/authoring-support/schema.ts",
-    "bounded-contexts/catalog/tests/catalog-key-set.test.ts",
-    "bounded-contexts/catalog/features/source-observations/localization/locales/en/api-detail-mapping.ts",
+    "contracts/localization/catalog-key-set.test.ts",
+    "contracts/localization/locales/en/catalog/source-observations-api-detail-mapping.ts",
     "deployables/platform-api/__tests__/operator-session/operator-session-push.db.test.ts",
     "scripts/check-structure/sql-execution-surface-partition.json",
     "scripts/typescript-resolver-caller-parity.test.mjs"
