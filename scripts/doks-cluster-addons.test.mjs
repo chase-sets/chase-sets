@@ -194,10 +194,15 @@ describe("doks cluster addons planner", () => {
         mkdirSync(chartDir, { recursive: true });
         writeFileSync(join(chartDir, "ingress-nginx-4.11.3.tgz"), "changed archive");
       }
-      const result = spawnSync(process.execPath, [script, "--environment", "production"], {
-        cwd: root,
-        encoding: "utf8",
-      });
+      const result = spawnSync(
+        process.execPath,
+        ["--permission", `--allow-fs-read=${root}`, script, "--environment", "production"],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { PATH: root, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+        },
+      );
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(error);
       expect(result.stdout).toBe("");
