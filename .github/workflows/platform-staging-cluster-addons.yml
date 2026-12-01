@@ -238,6 +238,13 @@ jobs:
             > "$EVIDENCE_DIR/helm-releases-before.json"
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
             "$EVIDENCE_DIR/helm-releases-before.json"
+          if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
+            jq -e 'map(select(.namespace == "ingress-nginx" and .name == "ingress-nginx" and .status == "deployed"))
+              | length == 1' "$EVIDENCE_DIR/helm-releases-before.json" >/dev/null
+            kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
+              | jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq \
+              > "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"
+          fi
 
       # Count-only: the token value is never printed, and preflight runs log
       # the same probe at the point the planner would read the token.
@@ -267,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$INGRESS_NGINX_ONLY" in
-            true) component_args=(--component ingress-nginx) ;;
+            true) component_args=(--component ingress-nginx --existing-ingress-only) ;;
             false) component_args=() ;;
             *) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;
           esac
@@ -286,6 +293,13 @@ jobs:
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
             "$EVIDENCE_DIR/helm-releases-after.json"
           if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$APPLY_OUTCOME" = "success" ]; then
+            kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
+              | jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq \
+              > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"
+            if ! cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
+              echo 'The staged ingress Service or load balancer address changed.' >&2
+              exit 1
+            fi
             kubectl --namespace ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s
             kubectl version --request-timeout=15s --output json \
               | jq -e '.serverVersion.gitVersion | select(type == "string" and length > 0)' \

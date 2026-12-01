@@ -213,6 +213,25 @@ describe("doks cluster addons planner", () => {
     expect(() => planClusterAddons({ component: "all" })).toThrow("component must be one of ingress-nginx");
   });
 
+  it("upgrades existing staging ingress without enabling release or namespace installation", () => {
+    const [upgrade, ...otherSteps] = planClusterAddons({
+      environment: "staging",
+      component: "ingress-nginx",
+      existingIngressOnly: true,
+    });
+
+    expect(otherSteps).toEqual([]);
+    expect(upgrade.command.slice(0, 4)).toEqual(["helm", "upgrade", "ingress-nginx", pinned.ingressNginx.chartPath]);
+    expect(upgrade.command).not.toContain("--install");
+    expect(upgrade.command).not.toContain("--create-namespace");
+    expect(upgrade.command).toContain("--atomic");
+    for (const options of [{ environment: "staging" }, { environment: "production", component: "ingress-nginx" }]) {
+      expect(() => planClusterAddons({ ...options, existingIngressOnly: true })).toThrow(
+        "--existing-ingress-only requires staging and --component ingress-nginx.",
+      );
+    }
+  });
+
   it.each([undefined, "ingress-nginx"])("enables maintenance in both environments (component=%s)", (component) => {
     expect(ingressNginxValuesDocument.defaultBackend.enabled).toBe(false);
     for (const environment of dryRunEnvironments) {

@@ -504,7 +504,7 @@ kubectl --namespace ingress-nginx get service ingress-nginx-controller
 kubectl --namespace chase-sets-platform get ingress
 ```
 
-For ingress-only apply, use the reviewed commit currently at `main`; older ancestors are refused. Check the exact run's Helm inventory, Kubernetes server version, ready controller pod images and runtime image IDs before testing staging TLS and application routes. Do not treat an offline render, preflight, or this add-ons workflow alone as production readiness. It does not start Platform Deploy or change the production marker.
+For ingress-only apply, use the reviewed commit currently at `main`; older ancestors are refused. This mode requires an existing deployed Helm release and the configured staging load-balancer Service, never installs a release or namespace, and checks the Service UID and addresses before and after the upgrade. Check the exact run's Helm inventory, Kubernetes server version, ready controller pod images and runtime image IDs before testing staging TLS and application routes. Do not treat an offline render, preflight, or this add-ons workflow alone as production readiness. It does not start Platform Deploy or change the production marker.
 
 The environment DNS target must equal the ingress-nginx LoadBalancer IPv4 address. A target mismatch fails Terraform checks. Production live-host certificates use DNS-01; staging live hosts use HTTP-01. Preview namespaces copy the shared wildcard Secret rather than issuing per-preview certificates.
 

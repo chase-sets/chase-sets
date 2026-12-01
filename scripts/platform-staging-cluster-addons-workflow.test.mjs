@@ -200,7 +200,7 @@ function assertScopedApply(raw) {
   expect(apply.run).toMatch(/^set -euo pipefail$/m);
   const invocations = [...apply.run.matchAll(/node \.\/scripts\/doks-cluster-addons\.mjs([^|\n]*)/g)];
   expect(invocations.map((match) => match[1].trim())).toEqual(['--environment staging "${component_args[@]}" 2>&1']);
-  expect(apply.run).toContain("true) component_args=(--component ingress-nginx) ;;");
+  expect(apply.run).toContain("true) component_args=(--component ingress-nginx --existing-ingress-only) ;;");
   expect(apply.run).toContain("false) component_args=() ;;");
   expect(apply.run).toContain("*) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;");
 
@@ -230,12 +230,19 @@ function assertBoundedEvidence(raw) {
   expect(before.if).toBeUndefined();
   expect(before.run).toContain("helm list -A --all --output json");
   expect(before.run).toContain('> "$EVIDENCE_DIR/helm-releases-before.json"');
+  expect(before.run).toContain('.name == "ingress-nginx" and .status == "deployed"');
+  expect(before.run).toContain("jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq");
+  expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
   const after = stepNamed(workflow, STEP.after);
   expect(after.if).toBe("always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')");
   expect(after.run).toContain("helm list -A --all --output json");
   expect(after.run).toContain('> "$EVIDENCE_DIR/helm-releases-after.json"');
   expect(after.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
   expect(after.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$APPLY_OUTCOME" = "success" ]; then');
+  expect(after.run).toContain("jq -e -f ./scripts/staging-ingress-load-balancer-receipt.jq");
+  expect(after.run).toContain(
+    'cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"',
+  );
   expect(after.run).toContain('rollout status deployment/ingress-nginx-controller');
   expect(after.run).toContain('app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"');
@@ -442,7 +449,9 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         (raw) =>
           replaceOnce(raw, `${PLANNER} --environment staging `, `${PLANNER} --environment staging --dry-run `),
       ],
-      ["scoped apply", "an unscoped ingress run", (raw) => replaceOnce(raw, "(--component ingress-nginx)", "()")],
+      ["scoped apply", "an unscoped ingress run", (raw) =>
+        replaceOnce(raw, "(--component ingress-nginx --existing-ingress-only)", "()")],
+      ["scoped apply", "installation in ingress-only", (raw) => replaceOnce(raw, " --existing-ingress-only", "")],
       [
         "scoped apply",
         "an apply in preflight runs",
@@ -488,6 +497,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         "ingress evidence that ignores the apply outcome",
         (raw) => replaceOnce(raw, '&& [ "$APPLY_OUTCOME" = "success" ]', ''),
       ],
+      ["bounded evidence", "no load balancer comparison", (raw) => replaceOnce(raw, "cmp -s", "test -e")],
     ];
 
     it.each(cases)("%s rejects %s", (label, _description, change) => {

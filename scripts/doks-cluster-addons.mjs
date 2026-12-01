@@ -131,6 +131,10 @@ export function planClusterAddons(options = {}) {
   if (component !== undefined && !supportedComponents.has(component)) {
     throw new Error(`component must be one of ${[...supportedComponents].join(", ")}.`);
   }
+  const existingIngressOnly = options.existingIngressOnly === true;
+  if (existingIngressOnly && (environment !== "staging" || component !== "ingress-nginx")) {
+    throw new Error("--existing-ingress-only requires staging and --component ingress-nginx.");
+  }
 
   const installTimeout = options.installTimeout ?? "10m";
   const issuerTimeout = options.issuerTimeout ?? "5m";
@@ -156,14 +160,14 @@ export function planClusterAddons(options = {}) {
       command: [
         "helm",
         "upgrade",
-        "--install",
+        ...(existingIngressOnly ? [] : ["--install"]),
         pinned.ingressNginx.releaseName,
         pinned.ingressNginx.chartPath,
         "--version",
         pinned.ingressNginx.version,
         "--namespace",
         pinned.ingressNginx.namespace,
-        "--create-namespace",
+        ...(existingIngressOnly ? [] : ["--create-namespace"]),
         "--values",
         pinned.ingressNginx.valuesFile,
         "--set",
@@ -340,11 +344,13 @@ function parseArgs(argv) {
       if (!options.component) {
         throw new Error("--component requires a value.");
       }
+    } else if (arg === "--existing-ingress-only") {
+      options.existingIngressOnly = true;
     } else if (arg === "--dry-run") {
       options.dryRun = true;
     } else {
       throw new Error(
-        "Usage: node ./scripts/doks-cluster-addons.mjs [--environment staging|production] [--component ingress-nginx] [--install-timeout <duration>] [--issuer-timeout <duration>] [--dry-run]",
+        "Usage: node ./scripts/doks-cluster-addons.mjs [--environment staging|production] [--component ingress-nginx] [--existing-ingress-only] [--install-timeout <duration>] [--issuer-timeout <duration>] [--dry-run]",
       );
     }
   }
