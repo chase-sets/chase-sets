@@ -298,6 +298,12 @@ describe("delivery failure fingerprint normalization", () => {
       const baseline = signature([authority, timing]);
       const { validJobId, ...orderedAuthority } = observation;
       const { jobId, ...orderedTiming } = record;
+      expect(signature([` ${authority}`, timing])).not.toBe(baseline);
+      expect(signature([authority, `\t${timing}`])).not.toBe(baseline);
+      const unrelatedStep = { stepName: "Other installer" };
+      expect(extract([` ${authority}`, `\t${timing}`], unrelatedStep)).toEqual(
+        extract([authority, timing], unrelatedStep),
+      );
       expect(signature([`${authority} `, timing])).not.toBe(baseline);
       expect(signature([authority, `${timing}\t`])).not.toBe(baseline);
       expect(signature([authority.replace('{"reason":', '{ "reason":'), timing])).not.toBe(baseline);

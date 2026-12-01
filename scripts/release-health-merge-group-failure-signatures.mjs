@@ -32,6 +32,7 @@ const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
 const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
+const BROWSER_INSTALL_STEP = "Install provider browser boundary";
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
   const repeatedLanes = readRepeatedOptions(argv, "--lane");
@@ -126,9 +127,7 @@ export function extractFailureSignatures(log, context = {}) {
   const output = failedStepOutputFromLog(log, context);
   const step = context.stepName || "unknown-step";
   const browser =
-    output !== null && step === "Install provider browser boundary"
-      ? collectBrowserEvidence(output, context.jobId)
-      : null;
+    output !== null && step === BROWSER_INSTALL_STEP ? collectBrowserEvidence(output, context.jobId) : null;
   const failedStepOutput = browser?.output ?? output;
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
@@ -1015,19 +1014,24 @@ function normalizeAssertion(value) {
   );
 }
 
+function browserRecordKind(line) {
+  const token = line.trimStart().split(/\s/, 1)[0];
+  if (token === TIMING_RECORD_PREFIX.trimEnd()) return "timing";
+  if (token === BROWSER_AUTHORITY_PREFIX.trimEnd()) return "authority";
+  return null;
+}
+
 function collectBrowserEvidence(output, jobId) {
   const records = [];
   const lines = output.split("\n").map((line) => {
-    const trimmed = line.trim();
-    const token = trimmed.split(/\s/, 1)[0];
-    const timing = token === TIMING_RECORD_PREFIX.trimEnd();
-    if (!timing && token !== BROWSER_AUTHORITY_PREFIX.trimEnd()) return line;
+    const kind = browserRecordKind(line);
+    if (!kind) return line;
+    const timing = kind === "timing";
     const prefix = timing ? TIMING_RECORD_PREFIX : BROWSER_AUTHORITY_PREFIX;
-    const kind = timing ? "timing" : "authority";
     const record = parseBrowserRecord(line, prefix, timing ? 2048 : 512);
     const facts = timing ? browserTimingFacts(record, jobId) : browserAuthorityFacts(record);
     if (!facts) {
-      records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(trimmed), 64) });
+      records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(line.trim()), 64) });
       return `${prefix}<invalid record>`;
     }
     records.push({ kind, facts });
@@ -1134,11 +1138,12 @@ function semanticFailureLine(log) {
 function failedStepOutputFromLog(log, context) {
   const window = failedStepWindow(context);
   if (!window) return null;
+  const preserveBrowserRecords = context.stepName === BROWSER_INSTALL_STEP;
   const candidates = [];
   let lastTimestamp = null;
   let candidate = null;
   for (const rawLine of String(log ?? "").split(/\r?\n/)) {
-    const parsed = logLine(rawLine, lastTimestamp);
+    const parsed = logLine(rawLine, lastTimestamp, preserveBrowserRecords);
     lastTimestamp = parsed.timestamp ?? lastTimestamp;
     if (!lastTimestamp || lastTimestamp < window.start || lastTimestamp >= window.end) continue;
     if (/^##\[group\]Run(?:\s|$)/i.test(parsed.message)) {
@@ -1171,13 +1176,15 @@ function failedStepWindow(context) {
   return { start, end: completed + 1000 };
 }
 
-function logLine(line, inheritedTimestamp = null) {
-  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)\s+(.*)$/);
+function logLine(line, inheritedTimestamp = null, preserveBrowserRecords = false) {
+  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)(\s+)(.*)$/);
   if (!match) return { timestamp: inheritedTimestamp, message: String(line) };
-  const timestamp = Date.parse(match[1]);
+  const [, iso, separator, message] = match;
+  const timestamp = Date.parse(iso);
   return {
     timestamp: Number.isFinite(timestamp) ? timestamp : inheritedTimestamp,
-    message: match[2],
+    // GitHub's single space separates the timestamp; further whitespace belongs to the wire record.
+    message: preserveBrowserRecords && browserRecordKind(message) ? separator.replace(/^ /, "") + message : message,
   };
 }
 
