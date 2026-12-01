@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { assertOrderingInventoryCleanupAuthorityCapability } from "../features/orders/api/cleanup-authority";
+import {
+  assertOrderingInventoryCleanupAuthorityCapability,
+  createOrderingInventoryCleanupAuthorityCapability,
+} from "../features/orders/api/cleanup-authority";
 import { createOrderingServices } from "../support/runtime-support/services";
 
 /**
@@ -38,7 +41,7 @@ describe("cleanup-authority-inventory-host-capability", () => {
     ).toThrowError(/must supply a complete port/);
   });
 
-  it("accepts both explicit variants unchanged", () => {
+  it("creates both explicit variants and preserves the available port identity", () => {
     const notMounted = { kind: "not-mounted" } as const;
     expect(assertOrderingInventoryCleanupAuthorityCapability(notMounted)).toBe(notMounted);
 
@@ -59,6 +62,11 @@ describe("cleanup-authority-inventory-host-capability", () => {
       },
     } as const;
     expect(assertOrderingInventoryCleanupAuthorityCapability(available)).toBe(available);
+
+    expect(createOrderingInventoryCleanupAuthorityCapability(undefined)).toEqual(notMounted);
+    const mounted = createOrderingInventoryCleanupAuthorityCapability(available.port);
+    expect(mounted.kind).toBe("available");
+    expect(mounted.kind === "available" ? mounted.port : undefined).toBe(available.port);
   });
 
   it("fails service construction before any pool use when the capability is absent", () => {

@@ -138,6 +138,12 @@ export type OrderingInventoryCleanupAuthorityCapability =
   | Readonly<{ kind: "available"; port: OrderingInventoryCleanupAuthorityPort }>
   | Readonly<{ kind: "not-mounted" }>;
 
+export function createOrderingInventoryCleanupAuthorityCapability(
+  port: OrderingInventoryCleanupAuthorityPort | undefined,
+): OrderingInventoryCleanupAuthorityCapability {
+  return port === undefined ? { kind: "not-mounted" } : { kind: "available", port };
+}
+
 export function assertOrderingInventoryCleanupAuthorityCapability(
   value: OrderingInventoryCleanupAuthorityCapability | undefined,
 ): OrderingInventoryCleanupAuthorityCapability {
