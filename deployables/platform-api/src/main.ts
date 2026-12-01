@@ -120,7 +120,6 @@ import {
   createFakePaymentProcessorGateway,
   createSandboxPostageLabelProvider,
 } from "./test-support/provider-gateways";
-
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
 registerPostWriteConsistencyRecorder(recordPostWriteConsistencyEvent);
