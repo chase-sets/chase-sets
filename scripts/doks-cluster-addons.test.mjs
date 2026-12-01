@@ -1,5 +1,15 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -45,13 +55,37 @@ const goldenProvenance = "dae5e288572b52a559654343ec229f3a988c4b07";
 const historicalNonexistentProvenance = "93172b2173e40bdd0089c63a28b58cd86466a6b9";
 const committedGoldens = readCommittedGoldens(repositoryRoot);
 const movingMainRef = "refs/remotes/fixture/moving-main";
-const maintenanceBackendDelta = [
+const plannerDeltas = [
   {
     name: "maintenance backend",
     decision: "Refs #10392: enable the ratified backend in staging and production",
     goldenFragment: "--values <repo>/infrastructure/helm/doks-ingress/ingress-nginx-values.yaml --set-string",
     currentFragment:
       "--values <repo>/infrastructure/helm/doks-ingress/ingress-nginx-values.yaml --set defaultBackend.enabled=true --set-string",
+  },
+  {
+    name: "remove ingress-nginx repo registration",
+    decision: "Refs #12238: use the unmodified, checksummed chart without a GitHub asset redirect during deployment",
+    goldenFragment: [
+      "    {",
+      '      "name": "add ingress-nginx repo",',
+      '      "command": "helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update"',
+      "    },",
+      "",
+    ].join("\n"),
+    currentFragment: "",
+  },
+  {
+    name: "refresh only the remaining remote chart repos",
+    decision: "Refs #12238: ingress-nginx no longer uses a remote repo",
+    goldenFragment: "helm repo update ingress-nginx jetstack argo",
+    currentFragment: "helm repo update jetstack argo",
+  },
+  {
+    name: "install the local ingress-nginx chart archive",
+    decision: "Refs #12238: only the archive source changes, not the chart version, values or Helm flags",
+    goldenFragment: "ingress-nginx/ingress-nginx --version 4.11.3",
+    currentFragment: "<repo>/infrastructure/helm/vendor/ingress-nginx/ingress-nginx-4.11.3.tgz --version 4.11.3",
   },
 ];
 
@@ -121,7 +155,6 @@ describe("doks cluster addons planner", () => {
   it("plans repos, controller, cert-manager, and issuers in order", () => {
     const steps = planClusterAddons({ environment: "staging" });
     expect(steps.map((step) => step.name)).toEqual([
-      "add ingress-nginx repo",
       "add cert-manager repo",
       "add Argo repo",
       "refresh repos",
@@ -132,16 +165,43 @@ describe("doks cluster addons planner", () => {
     ]);
   });
 
-  it("supports an ingress-nginx-only selector for staging recovery", () => {
+  it("uses only the local archive in the ingress-nginx-only selector", () => {
     const steps = planClusterAddons({ environment: "staging", component: "ingress-nginx" });
 
-    expect(steps.map((step) => step.name)).toEqual([
-      "add ingress-nginx repo",
-      "refresh repos",
-      "install ingress-nginx controller and DigitalOcean load balancer",
+    expect(steps.map((step) => step.name)).toEqual(["install ingress-nginx controller and DigitalOcean load balancer"]);
+    expect(steps[0].command.slice(0, 7)).toEqual([
+      "helm",
+      "upgrade",
+      "--install",
+      "ingress-nginx",
+      pinned.ingressNginx.chartPath,
+      "--version",
+      "4.11.3",
     ]);
-    expect(steps[1].command).toEqual(["helm", "repo", "update", "ingress-nginx"]);
     expect(steps.map((step) => step.command.join(" ")).join(" ")).not.toMatch(/cert-manager|argo|issuer|access-token/i);
+  });
+
+  it.each([
+    [false, "DOKS_INGRESS_CHART_UNREADABLE"],
+    [true, "DOKS_INGRESS_CHART_DIGEST_MISMATCH"],
+  ])("refuses before any Helm step if the ingress archive is unavailable or altered (%s)", (exists, error) => {
+    withTemporaryDirectory("doks-ingress-archive-", (root) => {
+      const script = join(root, "scripts", "doks-cluster-addons.mjs");
+      mkdirSync(join(root, "scripts"));
+      copyFileSync(resolve("scripts", "doks-cluster-addons.mjs"), script);
+      if (exists) {
+        const chartDir = join(root, "infrastructure", "helm", "vendor", "ingress-nginx");
+        mkdirSync(chartDir, { recursive: true });
+        writeFileSync(join(chartDir, "ingress-nginx-4.11.3.tgz"), "changed archive");
+      }
+      const result = spawnSync(process.execPath, [script, "--environment", "production"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).toBe("");
+    });
   });
 
   it("rejects an unknown component instead of broadening the selector", () => {
@@ -501,7 +561,7 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
         environment,
         golden: committedGoldens[environment],
         actual: runRealDryRun({ repositoryRoot, environment }),
-        allowlist: maintenanceBackendDelta,
+        allowlist: plannerDeltas,
       });
     }
   });
@@ -642,9 +702,14 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
 
   it.each(dryRunEnvironments)("reaches the %s line diff when one command token is added", (environment) => {
     const actual = runRealDryRun({ repositoryRoot, environment }).replace("--force-update", "--force-update --debug");
-    expect(() => assertDryRunMatchesGolden({ environment, golden: committedGoldens[environment], actual })).toThrow(
-      `dry-run-parity-mismatch: ${environment} line 7`,
-    );
+    expect(() =>
+      assertDryRunMatchesGolden({
+        environment,
+        golden: committedGoldens[environment],
+        actual,
+        allowlist: plannerDeltas,
+      }),
+    ).toThrow(`dry-run-parity-mismatch: ${environment} line 7`);
   });
 
   it("rejects an unallowlisted normalized delta", () => {
@@ -653,12 +718,17 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
       "--force-update --debug",
     );
     expect(() =>
-      assertDryRunMatchesGolden({ environment: "production", golden: committedGoldens.production, actual }),
+      assertDryRunMatchesGolden({
+        environment: "production",
+        golden: committedGoldens.production,
+        actual,
+        allowlist: plannerDeltas,
+      }),
     ).toThrow("dry-run-parity-mismatch: production line 7");
   });
 
   it("permits a temporary exact normalized-delta allowlist entry", () => {
-    const goldenFragment = "helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update";
+    const goldenFragment = "helm repo add jetstack https://charts.jetstack.io --force-update";
     const currentFragment = `${goldenFragment} --debug`;
     const actual = runRealDryRun({ repositoryRoot, environment: "staging" }).replace(goldenFragment, currentFragment);
     expect(() =>
@@ -667,9 +737,9 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
         golden: committedGoldens.staging,
         actual,
         allowlist: [
-          ...maintenanceBackendDelta,
+          ...plannerDeltas,
           {
-            name: "test-only ingress repo debug token",
+            name: "test-only cert-manager repo debug token",
             decision: "synthetic proof for #6166; not committed policy",
             goldenFragment,
             currentFragment,

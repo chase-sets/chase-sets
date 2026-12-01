@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,13 +65,13 @@ export function readDoksIngressChartVersion(chartPath = chartYamlPath) {
 
 // Pinned upstream releases. Bump deliberately with an operator note; the DOKS
 // cutover proves ingress and cert issuance against these exact versions.
+const ingressNginxVersion = "4.11.3";
 export const pinned = {
   ingressNginx: {
     releaseName: "ingress-nginx",
-    repoName: "ingress-nginx",
-    repoUrl: "https://kubernetes.github.io/ingress-nginx",
-    chart: "ingress-nginx/ingress-nginx",
-    version: "4.11.3",
+    chartPath: path.join(chartDir, "..", "vendor", "ingress-nginx", `ingress-nginx-${ingressNginxVersion}.tgz`),
+    version: ingressNginxVersion,
+    sha256: "a9f371489a6c18042508c0b5c2ea669deaad7ccc08f37efc4522e336edda1c20",
     namespace: "ingress-nginx",
     valuesFile: path.join(chartDir, "ingress-nginx-values.yaml"),
   },
@@ -104,6 +105,7 @@ export const pinned = {
 
 const supportedEnvironments = new Set(["staging", "production"]);
 const supportedComponents = new Set(["ingress-nginx"]);
+const ingressInstallStep = "install ingress-nginx controller and DigitalOcean load balancer";
 
 // Only staging hosts previews, while production needs DNS-01 for the
 // pre-cutover live-host certificate. Both clusters therefore receive the
@@ -138,10 +140,6 @@ export function planClusterAddons(options = {}) {
 
   const steps = [
     {
-      name: "add ingress-nginx repo",
-      command: ["helm", "repo", "add", pinned.ingressNginx.repoName, pinned.ingressNginx.repoUrl, "--force-update"],
-    },
-    {
       name: "add cert-manager repo",
       command: ["helm", "repo", "add", pinned.certManager.repoName, pinned.certManager.repoUrl, "--force-update"],
     },
@@ -151,23 +149,16 @@ export function planClusterAddons(options = {}) {
     },
     {
       name: "refresh repos",
-      command: [
-        "helm",
-        "repo",
-        "update",
-        ...(component === "ingress-nginx"
-          ? [pinned.ingressNginx.repoName]
-          : [pinned.ingressNginx.repoName, pinned.certManager.repoName, pinned.argoRollouts.repoName]),
-      ],
+      command: ["helm", "repo", "update", pinned.certManager.repoName, pinned.argoRollouts.repoName],
     },
     {
-      name: "install ingress-nginx controller and DigitalOcean load balancer",
+      name: ingressInstallStep,
       command: [
         "helm",
         "upgrade",
         "--install",
         pinned.ingressNginx.releaseName,
-        pinned.ingressNginx.chart,
+        pinned.ingressNginx.chartPath,
         "--version",
         pinned.ingressNginx.version,
         "--namespace",
@@ -251,13 +242,7 @@ export function planClusterAddons(options = {}) {
   ];
 
   if (component === "ingress-nginx") {
-    return steps.filter((step) =>
-      [
-        "add ingress-nginx repo",
-        "refresh repos",
-        "install ingress-nginx controller and DigitalOcean load balancer",
-      ].includes(step.name),
-    );
+    return steps.filter((step) => step.name === ingressInstallStep);
   }
 
   return steps;
@@ -374,6 +359,17 @@ function parseArgs(argv) {
 async function main(argv) {
   const options = parseArgs(argv);
   const steps = planClusterAddons(options);
+
+  const { chartPath, version, sha256 } = pinned.ingressNginx;
+  let archive;
+  try {
+    archive = readFileSync(chartPath);
+  } catch {
+    throw new Error(`DOKS_INGRESS_CHART_UNREADABLE: ingress-nginx ${version} archive is unavailable.`);
+  }
+  if (createHash("sha256").update(archive).digest("hex") !== sha256) {
+    throw new Error(`DOKS_INGRESS_CHART_DIGEST_MISMATCH: ingress-nginx ${version} archive is not the pinned release.`);
+  }
 
   if (options.dryRun) {
     console.log(
