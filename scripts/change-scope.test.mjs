@@ -1227,11 +1227,34 @@ describe("shared E2E setup selection", () => {
       (total, { addedCaseCount, movedRoutes }) => total + (addedCaseCount ?? movedRoutes.files.length),
       0,
     );
+    const catalogLocalityCases = [
+      ["catalog-items/ui/routes/catalog-items.tsx", "catalog_admin_modeling"],
+      ["source-observations/ui/routes/integrations.tsx", "catalog_admin_integrations"],
+      ["blueprints/ui/routes/blueprints.tsx", "catalog_admin_modeling"],
+      ["categories/ui/routes/categories.tsx", "catalog_admin_modeling"],
+      ["scope-sync-batches/ui/routes/scope-sync-batches.tsx", "catalog_admin_modeling"],
+    ].map(([suffix, suite]) => ({
+      changedFiles: [`bounded-contexts/catalog/features/${suffix}`],
+      suiteIds: [suite],
+      batches: [suite],
+      cortenMarketplaceBrowser: false,
+    }));
     expect(captured.cases).toHaveLength(150);
     expect(retiredCases).toHaveLength(17);
     expect(candidate.cases).toHaveLength(
-      captured.cases.length + nonRouteCasesAdded + routeCasesAdded - retiredCases.length + retirementCasesAdded.length,
+      captured.cases.length +
+        nonRouteCasesAdded +
+        routeCasesAdded -
+        retiredCases.length +
+        retirementCasesAdded.length +
+        catalogLocalityCases.length,
     );
+    expect(candidate.cases.slice(-catalogLocalityCases.length)).toEqual(catalogLocalityCases);
+    for (const { changedFiles, suiteIds } of catalogLocalityCases) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope.e2eSuiteIds, changedFiles[0]).toEqual(suiteIds);
+      expect(scope.cortenMarketplaceBrowserRequired, changedFiles[0]).toBe(false);
+    }
 
     const expectedFamilies = new Map(
       captured.families
@@ -1345,7 +1368,21 @@ describe("shared E2E setup selection", () => {
         synthetic: false,
       },
     );
-    expect(candidate.families).toEqual(expectedFamiliesAfterRouteDeletion);
+    expect(candidate.families.slice(0, expectedFamiliesAfterRouteDeletion.length)).toEqual(
+      expectedFamiliesAfterRouteDeletion,
+    );
+    expect(
+      candidate.families
+        .slice(expectedFamiliesAfterRouteDeletion.length)
+        .map(({ family, path, suites, synthetic }) => ({ family, path, suites, synthetic })),
+    ).toEqual(
+      catalogLocalityCases.map(({ changedFiles: [path], suiteIds: suites }, index) => ({
+        family: `boundedContextRouteSuiteOwnership:${53 + index}`,
+        path,
+        suites,
+        synthetic: false,
+      })),
+    );
     for (const { movedRoutes, selectorCases = [] } of routeMoves) {
       for (const { file, suites, batches, cortenMarketplaceBrowser } of selectorCases) {
         if (batches === undefined) continue;
