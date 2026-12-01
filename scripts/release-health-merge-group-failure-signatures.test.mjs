@@ -294,6 +294,51 @@ describe("delivery failure fingerprint normalization", () => {
       expect(signature([authority, timing.replace('"elapsedMs":98503', '"elapsedMs":98504')])).not.toBe(baseline);
     });
 
+    it("binds validated evidence to the exact compact producer wire form", () => {
+      const baseline = signature([authority, timing]);
+      const { validJobId, ...orderedAuthority } = observation;
+      const { jobId, ...orderedTiming } = record;
+      expect(signature([`${authority} `, timing])).not.toBe(baseline);
+      expect(signature([authority, `${timing}\t`])).not.toBe(baseline);
+      expect(signature([authority.replace('{"reason":', '{ "reason":'), timing])).not.toBe(baseline);
+      expect(signature([authorityLine({ validJobId, ...orderedAuthority }), timing])).not.toBe(baseline);
+      expect(signature([authority, timingRecordLine({ jobId, ...orderedTiming })])).not.toBe(baseline);
+    });
+
+    it("groups elapsed-only changes in exact pending visibility observations", () => {
+      const noCandidate = {
+        reason: "pending-visibility",
+        observation: 1,
+        elapsedMs: 7,
+        jobCount: 0,
+        candidateCount: 0,
+      };
+      const runnerPending = {
+        ...observation,
+        reason: "pending-visibility",
+        observation: 2,
+        elapsedMs: 21,
+        runnerMatch: false,
+        runnerPending: true,
+      };
+      const resolved = authorityLine({ ...observation, observation: 3 });
+      const pendingSignature = (first, second) =>
+        signature([authorityLine(first), authorityLine(second), resolved, timing]);
+      const baseline = pendingSignature(noCandidate, runnerPending);
+      expect(pendingSignature({ ...noCandidate, elapsedMs: 17 }, { ...runnerPending, elapsedMs: 31 })).toBe(baseline);
+      expect(pendingSignature({ ...noCandidate, jobCount: 1 }, runnerPending)).not.toBe(baseline);
+      expect(pendingSignature(noCandidate, { ...runnerPending, status: "queued" })).not.toBe(baseline);
+      expect(pendingSignature(noCandidate, { ...runnerPending, runnerMatch: true })).not.toBe(baseline);
+      for (const pending of [
+        { ...runnerPending, status: "queued" },
+        { ...runnerPending, status: "queued", runnerMatch: true, runnerPending: false },
+      ]) {
+        expect(pendingSignature(noCandidate, { ...pending, elapsedMs: 123 })).toBe(
+          pendingSignature(noCandidate, pending),
+        );
+      }
+    });
+
     it("keeps every recognized record even if the display classifiers select other lines", () => {
       const lines = [authority, timing, "wrapper exited unsuccessfully"];
       const baseline = signature(lines);

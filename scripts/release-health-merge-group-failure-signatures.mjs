@@ -1024,7 +1024,7 @@ function collectBrowserEvidence(output, jobId) {
     if (!timing && token !== BROWSER_AUTHORITY_PREFIX.trimEnd()) return line;
     const prefix = timing ? TIMING_RECORD_PREFIX : BROWSER_AUTHORITY_PREFIX;
     const kind = timing ? "timing" : "authority";
-    const record = parseBrowserRecord(trimmed, prefix, timing ? 2048 : 512);
+    const record = parseBrowserRecord(line, prefix, timing ? 2048 : 512);
     const facts = timing ? browserTimingFacts(record, jobId) : browserAuthorityFacts(record);
     if (!facts) {
       records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(trimmed), 64) });
@@ -1049,7 +1049,14 @@ function parseBrowserRecord(line, prefix, maxLength) {
 }
 
 function browserTimingFacts(record, jobId) {
-  if (!Number.isSafeInteger(jobId) || jobId <= 0 || !isValidTimingRecord(record) || record.jobId !== String(jobId))
+  if (
+    !Number.isSafeInteger(jobId) ||
+    jobId <= 0 ||
+    !isValidTimingRecord(record) ||
+    record.jobId !== String(jobId) ||
+    Object.keys(record).join(" ") !==
+      "runId runAttempt jobId headSha step startedAt endedAt elapsedMs phase source cache retryCount terminalOutcome"
+  )
     return null;
   const { phase, source, cache, retryCount, terminalOutcome } = record;
   return { phase, source, cache, retryCount, terminalOutcome };
@@ -1058,32 +1065,46 @@ function browserTimingFacts(record, jobId) {
 function browserAuthorityFacts(observation) {
   if (!observation || typeof observation !== "object" || Array.isArray(observation)) return null;
   const { reason, observation: count, elapsedMs, jobCount, ...facts } = observation;
-  const resolved = {
-    candidateCount: 1,
-    status: "in_progress",
-    runMatch: true,
-    attemptMatch: true,
-    headMatch: true,
-    runnerMatch: true,
-    runnerPending: false,
-    validJobId: true,
-  };
   if (
-    reason !== "authority-resolved" ||
+    !["authority-resolved", "pending-visibility"].includes(reason) ||
     !Number.isSafeInteger(count) ||
     count < 1 ||
     count > 37 ||
     !Number.isSafeInteger(jobCount) ||
-    jobCount < 1 ||
+    jobCount < 0 ||
     jobCount > 100 ||
     !Number.isSafeInteger(elapsedMs) ||
-    elapsedMs < 0 ||
-    Object.keys(facts).length !== Object.keys(resolved).length ||
-    Object.entries(resolved).some(([key, value]) => facts[key] !== value)
+    elapsedMs < 0
   ) {
     return null;
   }
-  return { reason, observation: count, jobCount, ...resolved };
+
+  const base = { reason, observation: count, elapsedMs, jobCount, candidateCount: facts.candidateCount };
+  let canonical;
+  if (facts.candidateCount === 0 && reason === "pending-visibility") {
+    canonical = base;
+  } else if (facts.candidateCount === 1 && jobCount > 0) {
+    const { status, runnerMatch, runnerPending } = facts;
+    const runnerKnown = runnerMatch === true && runnerPending === false;
+    const runnerUnassigned = runnerMatch === false && runnerPending === true;
+    const resolved = status === "in_progress" && runnerKnown;
+    const pending =
+      (status === "queued" && runnerKnown) || ((status === "queued" || status === "in_progress") && runnerUnassigned);
+    if (reason === "authority-resolved" ? !resolved : !pending) return null;
+    canonical = {
+      ...base,
+      status,
+      runMatch: true,
+      attemptMatch: true,
+      headMatch: true,
+      runnerMatch,
+      runnerPending,
+      validJobId: true,
+    };
+  }
+  if (!canonical || JSON.stringify(observation) !== JSON.stringify(canonical)) return null;
+  const { elapsedMs: _elapsedMs, ...nonTimeFacts } = canonical;
+  return nonTimeFacts;
 }
 
 function semanticFailureLine(log) {
