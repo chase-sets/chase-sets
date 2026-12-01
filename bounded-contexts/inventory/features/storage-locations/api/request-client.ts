@@ -1,4 +1,4 @@
-import { createInventoryClientTransport } from "./transport";
+import { createInventoryClientTransport } from "../../../support/request-support/transport";
 import {
   inventoryRequestOptions,
   type InventoryRequestClientOptions,
