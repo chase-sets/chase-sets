@@ -1,11 +1,11 @@
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { ApiError } from "../../../../support/shell-support/api/api-error";
-import { headersToRecord } from "../../../../support/shell-support/api/authoring-client-transport";
 import {
+  headersToRecord,
   streamJobEvents,
   type CatalogBulkActionProgress,
   type CatalogBulkActionProgressOptions,
-} from "./job-event-stream";
+} from "../../../../support/shell-support/api/authoring-client-transport";
 import type {
   CatalogBulkReviewJob,
   CatalogPromotionActionOptions,

@@ -2,7 +2,12 @@ import { hc } from "hono/client";
 import { honoClientResource } from "@chase-sets/http/hono-client";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import type { buildCatalogAuthoringApi } from "../../authoring-support/api";
-import type { CatalogAuthoringClientTransport } from "./authoring-client-transport";
+import {
+  streamJobEvents,
+  type CatalogAuthoringClientTransport,
+  type CatalogBulkActionProgress,
+  type CatalogBulkActionProgressOptions,
+} from "./authoring-client-transport";
 import { createFieldsClient } from "../../../features/fields/ui/client";
 import { createDisplayTemplatesClient } from "../../../features/display-templates/ui/client";
 import { createComponentsClient } from "../../../features/components/ui/client";
@@ -21,17 +26,9 @@ import { createAttentionQueueClient } from "../../../features/attention-queue/ui
 import { createProviderScopeMappingClient } from "../../../features/provider-scope-mapping/ui/client";
 import { createProviderScopeDiscoveryClient } from "../../../features/provider-scope-discovery/ui/client";
 import { ApiError } from "./api-error";
-import {
-  streamJobEvents,
-  type CatalogBulkActionProgress,
-  type CatalogBulkActionProgressOptions,
-} from "../../../features/source-observations/ui/client-support/job-event-stream";
 
 export { ApiError } from "./api-error";
-export type {
-  CatalogBulkActionProgress,
-  CatalogBulkActionProgressOptions,
-} from "../../../features/source-observations/ui/client-support/job-event-stream";
+export type { CatalogBulkActionProgress, CatalogBulkActionProgressOptions } from "./authoring-client-transport";
 export type {
   CatalogBulkReviewJob,
   CatalogIntegrationJob,
