@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { timingRecordLine } from "./provider-browser-install-timing.mjs";
 import {
   DELIVERY_FAILURE_SIGNATURE_VERSION,
   advanceCircuitRecovery,
@@ -200,6 +201,71 @@ describe("delivery failure fingerprint normalization", () => {
     expect(failures[0].errorShape).not.toBe("unknown failure");
     expect(failures[0].rootCauseSignature).toBe(failures[1].rootCauseSignature);
     expect(failures[0].signature).toBe(failures[1].signature);
+  });
+
+  it("groups repeated native browser refusals without merging distinct phase or authority evidence", () => {
+    const observation = {
+      reason: "authority-resolved",
+      observation: 1,
+      elapsedMs: 706,
+      jobCount: 18,
+      candidateCount: 1,
+      status: "in_progress",
+      runMatch: true,
+      attemptMatch: true,
+      headMatch: true,
+      runnerMatch: true,
+      runnerPending: false,
+      validJobId: true,
+    };
+    const record = {
+      runId: "46664007362",
+      runAttempt: 1,
+      jobId: "142712148462",
+      headSha: "f3cf1d8ccd7abc9c8aa430b70859442b940ef9d8",
+      step: "Install provider browser boundary",
+      startedAt: "2026-12-01T14:25:52.372Z",
+      endedAt: "2026-12-01T14:27:30.875Z",
+      elapsedMs: 98503,
+      phase: "native-dependencies",
+      source: "provider-download",
+      cache: "miss",
+      retryCount: 0,
+      terminalOutcome: "refused",
+    };
+    const retry = {
+      ...record,
+      runId: "46668314428",
+      runAttempt: 2,
+      jobId: "142730440045",
+      headSha: "c758c96594a490a5682a4929349d3e03db8f0912",
+      startedAt: "2026-12-01T14:52:20.071Z",
+      endedAt: "2026-12-01T14:54:16.869Z",
+      elapsedMs: 116798,
+    };
+    const extract = (timing, authority = observation, step = record.step) =>
+      extractFailureSignatures(
+        completeFailedStepLog(`provider-browser-install-authority-observation ${JSON.stringify(authority)}\n${timing}`),
+        { lane: "merge-group", jobName: "Static Checks", stepName: step, ...FAILED_STEP_CONTEXT },
+      )[0];
+    const baseline = extract(timingRecordLine(record));
+    const repeated = extract(timingRecordLine(retry), { ...observation, elapsedMs: 655 });
+
+    expect(baseline.rootCauseCode).toBe("staging-browser-install");
+    expect(repeated).toEqual(baseline);
+    expect(baseline.errorShape).not.toContain("elapsedms");
+    expect(extract(timingRecordLine({ ...retry, phase: "browser-download" })).signature).not.toBe(baseline.signature);
+    expect(extract(timingRecordLine({ ...retry, terminalOutcome: "timeout" })).signature).not.toBe(baseline.signature);
+    expect(extract(timingRecordLine(retry), { ...observation, jobCount: 19 }).rootCauseSignature).not.toBe(
+      baseline.rootCauseSignature,
+    );
+    expect(extract(timingRecordLine(retry), { ...observation, runnerMatch: false }).rootCauseSignature).not.toBe(
+      baseline.rootCauseSignature,
+    );
+    expect(extract(timingRecordLine(record).replace('"elapsedMs":98503', '"elapsedMs":98504')).errorShape).toContain(
+      '"elapsedms":98504',
+    );
+    expect(extract(timingRecordLine(record), observation, "Other installer").errorShape).toContain('"elapsedms":98503');
   });
 
   it("ignores workflow-command and ANSI tails after a keyword-free semantic line", () => {

@@ -6,6 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
+import { isValidTimingRecord, parseTimingRecord, TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -116,9 +117,13 @@ export function buildDeliveryFailureSignature(input) {
 }
 
 export function extractFailureSignatures(log, context = {}) {
-  const failedStepOutput = failedStepOutputFromLog(log, context);
-  const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
+  const output = failedStepOutputFromLog(log, context);
   const step = context.stepName || "unknown-step";
+  const failedStepOutput =
+    output !== null && step === "Install provider browser boundary"
+      ? output.split("\n").map(browserFailureIdentityLine).join("\n")
+      : output;
+  const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
   let rootCause = null;
   if (test === null) {
@@ -1000,6 +1005,53 @@ function normalizeAssertion(value) {
       .replace(/(['"])(?:\\.|(?!\1).)*\1/g, "<value>")
       .replace(/\{[^}]*\}|\[[^\]]*\]/g, "<value>"),
   );
+}
+
+function browserFailureIdentityLine(line) {
+  const trimmed = line.trim();
+  const timing = parseTimingRecord(trimmed);
+  if (isValidTimingRecord(timing)) {
+    const { phase, source, cache, retryCount, terminalOutcome } = timing;
+    return `${TIMING_RECORD_PREFIX}${JSON.stringify({ phase, source, cache, retryCount, terminalOutcome })}`;
+  }
+
+  const prefix = "provider-browser-install-authority-observation ";
+  if (!trimmed.startsWith(prefix) || trimmed.length > 512) return line;
+  let observation;
+  try {
+    observation = JSON.parse(trimmed.slice(prefix.length));
+  } catch {
+    return line;
+  }
+  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return line;
+  const { reason, observation: count, elapsedMs, jobCount, ...facts } = observation;
+  const resolved = {
+    candidateCount: 1,
+    status: "in_progress",
+    runMatch: true,
+    attemptMatch: true,
+    headMatch: true,
+    runnerMatch: true,
+    runnerPending: false,
+    validJobId: true,
+  };
+  if (
+    reason !== "authority-resolved" ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    count > 37 ||
+    !Number.isSafeInteger(jobCount) ||
+    jobCount < 1 ||
+    jobCount > 100 ||
+    !Number.isSafeInteger(elapsedMs) ||
+    elapsedMs < 0 ||
+    Object.keys(facts).length !== Object.keys(resolved).length ||
+    Object.entries(resolved).some(([key, value]) => facts[key] !== value)
+  ) {
+    return line;
+  }
+  // Preserve the authority observation without its wall-clock duration.
+  return `${prefix}${JSON.stringify({ reason, observation: count, jobCount, ...resolved })}`;
 }
 
 function semanticFailureLine(log) {
