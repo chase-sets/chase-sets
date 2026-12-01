@@ -424,7 +424,7 @@
       "pattern": "/^bounded-contexts\\/settlement\\/features\\/[^/]+\\/(?:api|ui)\\//",
       "suites": ["corten-marketplace-browser"],
       "path": "bounded-contexts/settlement/features/liability-allocation/api/ports.ts",
-      "trackedCandidates": 43,
+      "trackedCandidates": 44,
       "synthetic": false
     },
     {
@@ -1193,6 +1193,14 @@
       "path": "bounded-contexts/fulfillment/routes/seller-shipping-setup.tsx",
       "trackedCandidates": 0,
       "synthetic": true
+    },
+    {
+      "family": "boundedContextRouteSuiteOwnership:53",
+      "pattern": "/^bounded-contexts\\/settlement\\/features\\/payouts\\/ui\\/routes\\/money-health\\.tsx$/",
+      "suites": ["admin_commerce"],
+      "path": "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx",
+      "trackedCandidates": 1,
+      "synthetic": false
     }
   ],
   "cases": [
@@ -2044,6 +2052,12 @@
     },
     {
       "changedFiles": ["bounded-contexts/settlement/routes/admin/money-health.tsx"],
+      "suiteIds": ["admin_commerce"],
+      "batches": ["admin_commerce"],
+      "cortenMarketplaceBrowser": false
+    },
+    {
+      "changedFiles": ["bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx"],
       "suiteIds": ["admin_commerce"],
       "batches": ["admin_commerce"],
       "cortenMarketplaceBrowser": false

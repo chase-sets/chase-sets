@@ -506,6 +506,10 @@ const boundedContextRouteSuiteOwnership = [
     pattern: /^bounded-contexts\/fulfillment\/routes\/seller-shipping-setup\.tsx$/,
     suites: [marketplaceBrowser],
   },
+  {
+    pattern: /^bounded-contexts\/settlement\/features\/payouts\/ui\/routes\/money-health\.tsx$/,
+    suites: ["admin_commerce"],
+  },
 ];
 
 function normalizeFilePath(filePath) {

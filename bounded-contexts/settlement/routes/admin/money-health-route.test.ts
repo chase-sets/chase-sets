@@ -20,8 +20,11 @@ vi.mock("../../support/request-support/api-client", async () => {
   };
 });
 
-import { loader as moneyHealthLoader } from "./money-health";
+import * as moneyHealthRoute from "./money-health";
+import * as featureRoute from "../../features/payouts/ui/routes/money-health";
 import contextManifest from "../../context.json";
+
+const { loader: moneyHealthLoader } = moneyHealthRoute;
 
 describe("settlement admin money health route", () => {
   const originalMarketplaceOrigin = process.env.CHASE_SETS_MARKETPLACE_ORIGIN;
@@ -31,6 +34,10 @@ describe("settlement admin money health route", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     process.env.CHASE_SETS_MARKETPLACE_ORIGIN = originalMarketplaceOrigin;
+  });
+
+  it("forwards the feature route exports by reference", () => {
+    expect(moneyHealthRoute).toStrictEqual(featureRoute);
   });
 
   it.each([

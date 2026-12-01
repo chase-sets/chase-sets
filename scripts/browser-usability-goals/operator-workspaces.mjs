@@ -2,6 +2,7 @@ export default {
   id: "operator-workspaces",
   routeScope: [
     "^bounded-contexts/(?!catalog/)[^/]+/routes/(admin|access-admin)/",
+    "^bounded-contexts/settlement/features/payouts/ui/routes/money-health\\.tsx$",
     "^deployables/admin-web/app/routes/(?!catalog-)",
   ],
   goals: [
@@ -239,6 +240,7 @@ export default {
       routes: {
         "bounded-contexts/settlement/routes/admin/payout-operations.tsx": "failed-payouts",
         "bounded-contexts/settlement/routes/admin/money-health.tsx": "negative-balances",
+        "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx": "negative-balances",
       },
       paths: [
         "bounded-contexts/settlement/features/payouts/",
