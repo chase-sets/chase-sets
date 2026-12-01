@@ -9,7 +9,7 @@ import {
 import { ExperienceApiError } from "../../../../support/request-support/platform-feedback-client";
 import type { RefusedCsatDashboard } from "../admin-page";
 
-export async function loader({ request }: LoaderFunctionArgs) {
+export const loader = async ({ request }: LoaderFunctionArgs) => {
   const api = createExperienceRequestApiClient(request);
   const url = new URL(request.url);
   try {
@@ -19,7 +19,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     if (!refusal) throw error;
     return { refusal, filters: filtersFrom(url.searchParams) } satisfies RefusedCsatDashboard;
   }
-}
+};
 
 /** The reason Customer Feedback gave for refusing the filters, when it refused them. */
 function refusalReason(error: unknown): CsatQueryRefusalReason | null {
