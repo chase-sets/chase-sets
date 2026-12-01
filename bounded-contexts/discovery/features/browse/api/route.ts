@@ -1,5 +1,5 @@
-import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
+import { t } from "./localization/translator";
 import type { DiscoveryBrowseServices } from "./runtime";
 
 export function discoveryBrowseRoutes(services: DiscoveryBrowseServices) {

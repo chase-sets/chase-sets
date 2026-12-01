@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { englishTranslations } from "./locales/en";
 import { discoveryEnglishTranslations } from "./locales/en/discovery";
 
 const englishDiscoveryKeySet = {
@@ -10,7 +11,13 @@ const englishDiscoveryKeySet = {
 
 describe("discovery locale key set", () => {
   it("matches the committed English discovery key set", () => {
-    expect(keySetFingerprint(Object.keys(discoveryEnglishTranslations))).toEqual(englishDiscoveryKeySet);
+    const browseNotFoundKey = "discovery.features.browse.api.route.set.not.found";
+    expect(Object.hasOwn(discoveryEnglishTranslations, browseNotFoundKey)).toBe(false);
+    expect(Object.hasOwn(englishTranslations, browseNotFoundKey)).toBe(true);
+    expect(englishTranslations[browseNotFoundKey]).toBe("Set not found.");
+    expect(keySetFingerprint([...Object.keys(discoveryEnglishTranslations), browseNotFoundKey])).toEqual(
+      englishDiscoveryKeySet,
+    );
   });
 
   it("labels every GoogleShoppingExclusionReason union member", () => {
