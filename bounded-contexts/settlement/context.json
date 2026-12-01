@@ -887,7 +887,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by settlement-owned features and composition seams.",
-      "expectedConsumers": ["wallets"],
+      "expectedConsumers": ["payouts", "wallets"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
