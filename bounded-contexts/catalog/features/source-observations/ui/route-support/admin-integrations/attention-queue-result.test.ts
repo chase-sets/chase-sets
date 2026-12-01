@@ -62,7 +62,7 @@ function queueWindow(raw: Mutable): Mutable {
 // job snapshot's completeness under test.
 async function runtimeQueue(completeness: "complete" | "incomplete") {
   const db: PgQueryable = {
-    query: async <T,>(sql: string) => {
+    query: async <T>(sql: string) => {
       if (sql.includes("conflict_total")) return { rows: [{ conflict_total: 0, stale_total: 0 }] as T[] };
       if (sql.includes("AS total")) return { rows: [{ total: 0 }] as T[] };
       return { rows: [] as T[] };

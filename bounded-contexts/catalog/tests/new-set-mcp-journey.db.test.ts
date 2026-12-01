@@ -139,7 +139,7 @@ describe("new set over MCP journey", () => {
     const mappings = createProviderScopeMappingMcpHandlers(services.providerScopeMappings).toolHandlers;
     const batches = createScopeSyncBatchMcpHandlers(services.scopeSyncBatches).toolHandlers;
     const observations = createSourceObservationsMcpHandlers(services.sourceObservations).toolHandlers;
-    const invoke = <T = Record<string, unknown>,>(
+    const invoke = <T = Record<string, unknown>>(
       handler: ((input: never) => unknown) | undefined,
       args: Record<string, unknown>,
     ) => handler!({ actor, arguments: args } as never) as Promise<T>;
