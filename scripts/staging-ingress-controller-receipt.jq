@@ -1,8 +1,20 @@
+def matches_pinned_image($expected; $declared):
+  $declared == [$expected]
+  and (.image == $expected or .image == ($expected | split("@")[0])
+    or .image == ($expected | sub(":[^/@]+(?=@sha256:)"; "")))
+  and (.imageID | strings | test("sha256:[0-9a-f]{64}$"));
+
 def strict_images:
+  $ARGS.named.expectedImage as $expected
+  |
   [.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name as $pod
     | ([.status.conditions[]? | select(.type == "Ready") | .status] == ["True"]) as $podReady
+    | [.spec.containers[]? | select(.name == "controller") | .image] as $declared
     | [.status.containerStatuses[]? | select(.name == "controller")]
-    | if length == 1 and $podReady then .[0] | {pod: $pod, image, imageID, ready} else null end]
+    | if length == 1 and $podReady
+        and ($expected == null or (.[0] | matches_pinned_image($expected; $declared)))
+      then .[0] | {pod: $pod, image, imageID, ready}
+      else null end]
   | select(length > 0 and all(.[]; . != null and .ready == true
     and (.image | type == "string" and length > 0) and (.imageID | type == "string" and length > 0)));
 

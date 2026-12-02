@@ -355,21 +355,24 @@ jobs:
             rollout=false
             version=false
             applied_release=false
+            controller_image_args=()
             if [ "$APPLY_OUTCOME" = "success" ]; then
               if [ "$inventory" = "true" ] \
                 && expected_release="$(node --input-type=module -e '
                   import { pinned } from "./scripts/doks-cluster-addons.mjs";
-                  const { releaseName, version, appVersion } = pinned.ingressNginx;
-                  process.stdout.write(JSON.stringify({chart: releaseName + "-" + version, app_version: appVersion}));
+                  const { releaseName, version, appVersion, controllerImage } = pinned.ingressNginx;
+                  process.stdout.write(JSON.stringify({chart: releaseName + "-" + version, app_version: appVersion, controllerImage}));
                 ')" \
+                && expected_controller_image="$(jq -er '.controllerImage | select(type == "string" and length > 0)' <<<"$expected_release")" \
                 && jq -e --argjson expected "$expected_release" --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-release-before.json" '
                   def revision: tostring | select(test("^[1-9][0-9]*$")) | tonumber;
                   [.[] | select(.namespace == "ingress-nginx" and .name == "ingress-nginx")]
                   | select(length == 1) | .[0]
-                  | .status == "deployed" and {chart, app_version} == $expected
+                  | .status == "deployed" and {chart, app_version} == ($expected | {chart, app_version})
                     and (.revision | revision) > ($prior[0].revision | revision)
                 ' "$EVIDENCE_DIR/helm-releases-after.json" >/dev/null; then
                 applied_release=true
+                controller_image_args=(--arg expectedImage "$expected_controller_image")
               else
                 echo 'Could not verify the pinned ingress controller at a newer deployed Helm revision.' >&2
               fi
@@ -387,7 +390,8 @@ jobs:
             if pod_json="$(kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
               --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
               | jq -esc 'select(length == 1) | .[0]')"; then
-              if jq -es -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
+              if { [ "$APPLY_OUTCOME" != "success" ] || [ "$applied_release" = "true" ]; } \
+                && jq -es "${controller_image_args[@]}" -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
                 > "$EVIDENCE_DIR/ingress-nginx-controller-images.json"; then
                 controller=true
               else

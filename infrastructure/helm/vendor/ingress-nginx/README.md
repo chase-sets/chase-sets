@@ -15,5 +15,9 @@ ends at Kubernetes 1.35. Treat this pin as transitional. Rendering on 1.36 is no
 for testing an in-place upgrade and serving behavior on the target Kubernetes version before production.
 
 On a deliberate chart upgrade, replace the archive with the official release asset, independently
-match its SHA-256 to the upstream Helm index, and update the version and digest in
-`scripts/doks-cluster-addons.mjs` together.
+match its SHA-256 to the upstream Helm index, and update the chart version, archive digest, app
+version, and rendered controller image reference in `scripts/doks-cluster-addons.mjs` together.
+For a successful staging upgrade, the readback binds each ready controller's declared image to that
+digest-pinned reference and records its runtime image ID. A platform-specific runtime image ID need
+not equal the chart's image index digest. Rollback readback instead compares the observed baseline
+controller images and IDs.

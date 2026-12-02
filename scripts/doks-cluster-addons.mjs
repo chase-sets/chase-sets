@@ -72,6 +72,8 @@ export const pinned = {
     chartPath: path.join(chartDir, "..", "vendor", "ingress-nginx", `ingress-nginx-${ingressNginxVersion}.tgz`),
     version: ingressNginxVersion,
     appVersion: "1.15.1",
+    controllerImage:
+      "registry.k8s.io/ingress-nginx/controller:v1.15.1@sha256:594ceea76b01c592858f803f9ff4d2cb40542cae2060410b2c95f75907d659e1",
     sha256: "3eff0bd18151d6e6b1c441463410571443dda1ac78292cb189346628de784f0c",
     namespace: "ingress-nginx",
     valuesFile: path.join(chartDir, "ingress-nginx-values.yaml"),

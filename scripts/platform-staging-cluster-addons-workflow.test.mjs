@@ -65,6 +65,8 @@ function ingressEvidenceFixture(check) {
     status: "deployed",
   };
   const appliedHelm = { ...helm, revision: "4", chart: "ingress-nginx-4.15.1", app_version: "1.15.1" };
+  const pinnedControllerImage =
+    "registry.k8s.io/ingress-nginx/controller:v1.15.1@sha256:594ceea76b01c592858f803f9ff4d2cb40542cae2060410b2c95f75907d659e1";
   const service = {
     apiVersion: "v1",
     kind: "Service",
@@ -104,6 +106,12 @@ function ingressEvidenceFixture(check) {
       },
     ],
   };
+  const appliedPods = structuredClone(pods);
+  appliedPods.items[0].spec = { containers: [{ name: "controller", image: pinnedControllerImage }] };
+  Object.assign(appliedPods.items[0].status.containerStatuses[0], {
+    image: pinnedControllerImage.split("@")[0],
+    imageID: `registry.k8s.io/ingress-nginx/controller@sha256:${"a".repeat(64)}`,
+  });
   const fakeCommands = `
 helm() {
   if [[ "$*" == 'version --template {{.Version}}' ]]; then
@@ -161,6 +169,7 @@ kubectl() {
       run,
       helm,
       appliedHelm,
+      appliedPods,
       service,
       pods,
       readImages: () => JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-images.json"), "utf8")),
@@ -652,10 +661,37 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   ])(
     "SYNTHETIC successful ingress planner retains controller evidence with %s readback",
     (_scenario, overrides, status) =>
-      ingressEvidenceFixture(({ before, after, run, appliedHelm, readImages }) => {
+      ingressEvidenceFixture(({ before, after, run, appliedHelm, appliedPods, readImages }) => {
         expect(run(before).status).toBe(0);
-        expect(run(after, [appliedHelm], undefined, { APPLY_OUTCOME: "success", ...overrides }).status).toBe(status);
+        expect(
+          run(after, [appliedHelm], undefined, {
+            APPLY_OUTCOME: "success",
+            PODS_FIXTURE: JSON.stringify(appliedPods),
+            ...overrides,
+          }).status,
+        ).toBe(status);
         expect(readImages()).toHaveLength(1);
+      }),
+  );
+
+  it.each(["old spec", "old runtime image", "malformed runtime digest"])(
+    "SYNTHETIC newer ingress Helm release refuses %s",
+    (scenario) =>
+      ingressEvidenceFixture(({ before, after, run, appliedHelm, appliedPods, readImages, readPodDiagnostics }) => {
+        expect(run(before).status).toBe(0);
+        const pod = appliedPods.items[0];
+        if (scenario === "old spec") pod.spec.containers[0].image = "registry.k8s.io/ingress-nginx/controller:v1.11.3";
+        if (scenario === "old runtime image")
+          pod.status.containerStatuses[0].image = "registry.k8s.io/ingress-nginx/controller:v1.11.3";
+        if (scenario === "malformed runtime digest") pod.status.containerStatuses[0].imageID = "not-a-digest";
+        expect(
+          run(after, [appliedHelm], undefined, {
+            APPLY_OUTCOME: "success",
+            PODS_FIXTURE: JSON.stringify(appliedPods),
+          }).status,
+        ).toBe(1);
+        expect(() => readImages()).toThrow();
+        expect(readPodDiagnostics()).toHaveLength(1);
       }),
   );
 
