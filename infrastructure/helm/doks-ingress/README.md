@@ -10,7 +10,7 @@ It owns five cluster-scoped concerns:
   `LoadBalancer` Service provisions the DigitalOcean Load Balancer that fronts DOKS
   ingress and terminates TLS with cert-manager certificates.
 - **cert-manager** — the upstream `jetstack/cert-manager` chart, installed with CRDs.
-- **Argo Rollouts** — the upstream `argo/argo-rollouts` chart, installed with CRDs and a private two-replica controller; no dashboard is exposed.
+- **Argo Rollouts** — the [pinned upstream chart](../vendor/argo-rollouts/README.md), installed with CRDs and a private two-replica controller; no dashboard is exposed.
 - **ACME `ClusterIssuer`s** — rendered by this chart (`letsencrypt-staging` and
   `letsencrypt-production`, HTTP-01 solver via the nginx ingress class; the
   production issuer also carries a DNS-01 solver scoped by `selector.dnsZones`

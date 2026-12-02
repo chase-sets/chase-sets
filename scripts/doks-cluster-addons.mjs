@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +65,7 @@ export function readDoksIngressChartVersion(chartPath = chartYamlPath) {
 
 // Pinned upstream releases. Bump deliberately with an operator note; the DOKS
 // cutover proves ingress and cert issuance against these exact versions.
+const argoRolloutsVersion = "2.41.0";
 export const pinned = {
   ingressNginx: {
     releaseName: "ingress-nginx",
@@ -85,10 +87,9 @@ export const pinned = {
   },
   argoRollouts: {
     releaseName: "argo-rollouts",
-    repoName: "argo",
-    repoUrl: "https://argoproj.github.io/argo-helm",
-    chart: "argo/argo-rollouts",
-    version: "2.41.0",
+    chartPath: path.join(chartDir, "..", "vendor", "argo-rollouts", `argo-rollouts-${argoRolloutsVersion}.tgz`),
+    version: argoRolloutsVersion,
+    sha256: "ff53d617efb369cd07acc595309e7fa73a602576375e0a52a78dab1e2d970df5",
     appVersion: "v1.9.0",
     namespace: "argo-rollouts",
     valuesFile: path.join(chartDir, "argo-rollouts-values.yaml"),
@@ -129,6 +130,7 @@ export function planClusterAddons(options = {}) {
   if (component !== undefined && !supportedComponents.has(component)) {
     throw new Error(`component must be one of ${[...supportedComponents].join(", ")}.`);
   }
+  const existingArgoOnly = environment === "production";
 
   const installTimeout = options.installTimeout ?? "10m";
   const issuerTimeout = options.issuerTimeout ?? "5m";
@@ -146,10 +148,6 @@ export function planClusterAddons(options = {}) {
       command: ["helm", "repo", "add", pinned.certManager.repoName, pinned.certManager.repoUrl, "--force-update"],
     },
     {
-      name: "add Argo repo",
-      command: ["helm", "repo", "add", pinned.argoRollouts.repoName, pinned.argoRollouts.repoUrl, "--force-update"],
-    },
-    {
       name: "refresh repos",
       command: [
         "helm",
@@ -157,7 +155,7 @@ export function planClusterAddons(options = {}) {
         "update",
         ...(component === "ingress-nginx"
           ? [pinned.ingressNginx.repoName]
-          : [pinned.ingressNginx.repoName, pinned.certManager.repoName, pinned.argoRollouts.repoName]),
+          : [pinned.ingressNginx.repoName, pinned.certManager.repoName]),
       ],
     },
     {
@@ -207,18 +205,18 @@ export function planClusterAddons(options = {}) {
       ],
     },
     {
-      name: "install Argo Rollouts controller and CRDs",
+      name: `${existingArgoOnly ? "upgrade" : "install"} Argo Rollouts controller and CRDs`,
       command: [
         "helm",
         "upgrade",
-        "--install",
+        ...(existingArgoOnly ? [] : ["--install"]),
         pinned.argoRollouts.releaseName,
-        pinned.argoRollouts.chart,
+        pinned.argoRollouts.chartPath,
         "--version",
         pinned.argoRollouts.version,
         "--namespace",
         pinned.argoRollouts.namespace,
-        "--create-namespace",
+        ...(existingArgoOnly ? [] : ["--create-namespace"]),
         "--values",
         pinned.argoRollouts.valuesFile,
         "--atomic",
@@ -321,19 +319,97 @@ export function applyDoksDnsTokenSecret(options = {}) {
   });
 }
 
-function runStep(step) {
+function runStep(step, spawnImpl, captureOutput = false) {
   return new Promise((resolve, reject) => {
     const [command, ...args] = step.command;
-    const child = spawn(command, args, { stdio: "inherit" });
+    const child = spawnImpl(command, args, { stdio: captureOutput ? ["ignore", "pipe", "ignore"] : "inherit" });
+    let output = "";
+    if (captureOutput) {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => (output += chunk));
+    }
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) {
-        resolve();
+        resolve(output);
       } else {
         reject(new Error(`Step "${step.name}" failed with exit code ${code}.`));
       }
     });
   });
+}
+
+async function assertExistingProductionArgoRollouts(run) {
+  const { releaseName, namespace, version, appVersion } = pinned.argoRollouts;
+  const context = (
+    await run({ name: "read production Kubernetes context", command: ["kubectl", "config", "current-context"] }, true)
+  ).trim();
+  if (!context || /[\r\n]/.test(context)) {
+    throw new Error("DOKS_ARGO_CONTEXT_INVALID: Kubernetes current context must be a single nonempty name.");
+  }
+
+  const readJson = async (name, command) => {
+    const output = await run({ name, command }, true);
+    try {
+      return JSON.parse(output);
+    } catch {
+      throw new Error(`DOKS_ARGO_PROBE_INVALID_JSON: ${name} did not return valid JSON.`);
+    }
+  };
+  const release = await readJson("read existing Argo Rollouts Helm metadata", [
+    "helm",
+    "get",
+    "metadata",
+    releaseName,
+    "--namespace",
+    namespace,
+    "--kube-context",
+    context,
+    "--output",
+    "json",
+  ]);
+  if (
+    release?.name !== releaseName ||
+    release.namespace !== namespace ||
+    release.chart !== "argo-rollouts" ||
+    release.version !== version ||
+    release.appVersion !== appVersion ||
+    release.status !== "deployed" ||
+    !Number.isSafeInteger(release.revision) ||
+    release.revision < 1
+  ) {
+    throw new Error(
+      `DOKS_ARGO_RELEASE_MISMATCH: expected deployed ${namespace}/${releaseName} chart ${version} (app ${appVersion}) with a positive Helm revision.`,
+    );
+  }
+
+  const deployment = await readJson("read existing Argo Rollouts Deployment", [
+    "kubectl",
+    "get",
+    "deployment",
+    "argo-rollouts",
+    "--namespace",
+    namespace,
+    "--context",
+    context,
+    "--output",
+    "json",
+  ]);
+  const metadata = deployment?.metadata;
+  if (
+    deployment?.apiVersion !== "apps/v1" ||
+    deployment.kind !== "Deployment" ||
+    metadata?.name !== "argo-rollouts" ||
+    metadata.namespace !== namespace ||
+    metadata.labels?.["app.kubernetes.io/managed-by"] !== "Helm" ||
+    metadata.annotations?.["meta.helm.sh/release-name"] !== releaseName ||
+    metadata.annotations?.["meta.helm.sh/release-namespace"] !== namespace
+  ) {
+    throw new Error(
+      `DOKS_ARGO_OWNERSHIP_MISMATCH: expected Deployment ${namespace}/argo-rollouts owned by ${namespace}/${releaseName}.`,
+    );
+  }
+  return context;
 }
 
 function parseArgs(argv) {
@@ -371,9 +447,24 @@ function parseArgs(argv) {
   return options;
 }
 
-async function main(argv) {
+function assertArgoRolloutsChartArchive() {
+  const { chartPath, version, sha256 } = pinned.argoRollouts;
+  let archive;
+  try {
+    archive = readFileSync(chartPath);
+  } catch {
+    throw new Error(`DOKS_ARGO_CHART_UNREADABLE: argo-rollouts ${version} archive is unavailable.`);
+  }
+  if (createHash("sha256").update(archive).digest("hex") !== sha256) {
+    throw new Error(`DOKS_ARGO_CHART_DIGEST_MISMATCH: argo-rollouts ${version} archive is not the pinned release.`);
+  }
+}
+
+export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = process.env } = {}) {
   const options = parseArgs(argv);
   const steps = planClusterAddons(options);
+
+  if (options.component === undefined) assertArgoRolloutsChartArchive();
 
   if (options.dryRun) {
     console.log(
@@ -390,9 +481,19 @@ async function main(argv) {
     return 0;
   }
 
+  const run = (step, captureOutput) => runStep(step, spawnImpl, captureOutput);
+  const productionContext =
+    options.environment === "production" && options.component === undefined
+      ? await assertExistingProductionArgoRollouts(run)
+      : undefined;
+
   for (const step of steps) {
     console.log(`==> ${step.name}`);
-    await runStep(step);
+    await run(
+      productionContext && step.command[1] === "upgrade"
+        ? { ...step, command: [...step.command, "--kube-context", productionContext] }
+        : step,
+    );
 
     // The environment-scoped DNS-01 solver reads this Secret, so it must
     // exist before the next step installs the ClusterIssuer that references
@@ -400,8 +501,9 @@ async function main(argv) {
     if (step.name === "install cert-manager") {
       console.log(`==> apply ${options.environment} DNS-01 token secret`);
       const applied = await applyDoksDnsTokenSecret({
-        token: process.env.DIGITALOCEAN_ACCESS_TOKEN,
+        token: env.DIGITALOCEAN_ACCESS_TOKEN,
         environment: options.environment,
+        spawn: spawnImpl,
       });
       console.log(`Applied ${applied.name} secret in namespace ${applied.namespace}.`);
     }
@@ -412,7 +514,7 @@ async function main(argv) {
 }
 
 if (process.argv[1]?.endsWith("doks-cluster-addons.mjs")) {
-  main(process.argv.slice(2)).then(
+  runClusterAddons(process.argv.slice(2)).then(
     (code) => {
       process.exitCode = code;
     },
