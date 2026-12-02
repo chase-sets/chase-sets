@@ -7716,8 +7716,15 @@ async function readWholeGamePreviewBlockerCodes(page: Page): Promise<readonly st
     const heading = page.getByRole("heading", { name: "Preview", exact: true });
     if ((await heading.count()) !== 1) return [];
     const banners = heading.locator("xpath=ancestor::section[1]").locator('[role="alert"], [role="status"]');
+    const titles = banners.locator("xpath=(.//p)[1]");
     const present = await Promise.all(
-      codes.map(async (code) => (await banners.getByText(code, { exact: true }).filter({ visible: true }).count()) > 0),
+      codes.map(
+        async (code) =>
+          (await titles
+            .and(page.getByText(code, { exact: true }))
+            .filter({ visible: true })
+            .count()) > 0,
+      ),
     );
     return codes.filter((_, index) => present[index]);
   } catch {
@@ -9291,19 +9298,20 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       page,
     }) => {
       await page.setContent(`
-        <section><h2>New batch</h2><div role="${noticeRole}"><code>scope-inactive</code></div></section>
-        <section><h2>Preview</h2><div role="${noticeRole}">
-          <ul>
-            <li><code>provider-circuit-open</code> synthetic internal description</li>
-            <li><code>mapping-missing</code> synthetic blocker detail</li>
-            <li><code>mapping-missing</code> repeated on another scope</li>
-            <li><code hidden>credited-provider-budget-exceeded</code></li>
-            <li><code>unrecognized-fixture-code</code></li>
-          </ul>
-        </div><code>empty-selection</code></section>`);
+        <section><h2>New batch</h2><div role="${noticeRole}"><p>scope-inactive</p></div></section>
+        <section><h2>Preview</h2>
+          <div role="${noticeRole}"><p>provider-circuit-open</p><p>scope-planning-blocked</p></div>
+          <div role="${noticeRole}"><div><div><p>mapping-missing</p><p>synthetic blocker detail</p></div></div></div>
+          <div role="${noticeRole}"><p>mapping-missing</p><p>repeated on another scope</p></div>
+          <div role="${noticeRole}"><p hidden>credited-provider-budget-exceeded</p><p>scope-inactive</p></div>
+          <div role="${noticeRole}"><p>unrecognized-fixture-code</p></div>
+          <p>empty-selection</p>
+        </section>`);
       expect(await readWholeGamePreviewBlockerCodes(page)).toEqual(["mapping-missing", "provider-circuit-open"]);
 
-      await page.setContent("<section><h2>Preview</h2></section><section><h2>Preview</h2></section>");
+      await page.setContent(`
+        <section><h2>Preview</h2><div role="${noticeRole}"><p>mapping-missing</p></div></section>
+        <section><h2>Preview</h2></section>`);
       expect(await readWholeGamePreviewBlockerCodes(page)).toEqual([]);
     });
   }
