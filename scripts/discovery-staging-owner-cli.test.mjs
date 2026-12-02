@@ -204,10 +204,11 @@ it.each([false, true])("reads only the bound fixed kubectl context (Argo resourc
   const env = kubectlEnv;
   const items = [{ kind: "Deployment" }, { kind: "ReplicaSet" }, { kind: "Pod" }];
   if (argo) items.push({ kind: "Rollout" });
+  const discovery = argo
+    ? "analysisruns.argoproj.io\r\nrollouts.argoproj.io\r\n"
+    : "other-rollouts.argoproj.io\nrollouts.argoproj.io.preview\n";
   const read = vi.fn(async (_command, args) =>
-    args.includes("api-resources")
-      ? { stdout: argo ? "analysisruns.argoproj.io\nrollouts.argoproj.io\n" : "" }
-      : { stdout: JSON.stringify({ kind: "List", items }) },
+    args.includes("api-resources") ? { stdout: discovery } : { stdout: JSON.stringify({ kind: "List", items }) },
   );
   await expect(readBoundDiscoveryWriterWorkloads(doks, env, read)).resolves.toEqual({
     clusterId: doks,

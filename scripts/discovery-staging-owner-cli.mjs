@@ -63,7 +63,7 @@ export async function readBoundDiscoveryWriterWorkloads(expectedId, env = proces
     "--output=name",
   ]);
   if (discovery.stderr?.trim()) throw new Error("discovery-staging-writer-inventory-incomplete");
-  const hasRollouts = discovery.stdout.split(/\r?\n/).includes(rolloutResource);
+  const hasRollouts = discovery.stdout.split(/\r?\n/).some((resource) => resource === rolloutResource);
   const resources = hasRollouts ? `deployments,replicasets,pods,${rolloutResource}` : "deployments,replicasets,pods";
   const { stdout } = await kubectl([
     "get",
