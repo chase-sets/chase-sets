@@ -11,6 +11,7 @@ import { countCaptureGitHubLimits, createCountCaptureGitHubReader } from "./cata
 // incomplete listing, refuses. Every refusal is one bounded stop code.
 
 const repository = "chase-sets/chase-sets";
+const repositoryApi = `https://api.github.com/repos/${repository}`;
 const workflowFile = "platform-production.yml";
 const workflowName = "Platform Deploy";
 const jobName = "Deploy Staging";
@@ -187,19 +188,92 @@ function classify(job) {
   return { outcome: "indeterminate", completedAt };
 }
 
-// The applied job with the latest completed_at. Skipped jobs' placeholder times
-// never order: only applied and indeterminate jobs carry a completion.
-function newestApplied(executions, nowMs, windowStartMs) {
+// Check the governed steps as execution evidence, not just equal labels.
+function governedStepsFitJob(steps, startedAt, completedAt) {
+  let previousNumber = 0;
+  let previousEnd = startedAt;
+  for (const step of steps) {
+    if (
+      !inRange(step.number, previousNumber + 1, 200) ||
+      step.status !== "completed" ||
+      !isInstant(step.started_at) ||
+      !isInstant(step.completed_at)
+    )
+      return false;
+    const stepStart = Date.parse(step.started_at);
+    const stepEnd = Date.parse(step.completed_at);
+    if (stepStart < previousEnd || stepEnd < stepStart || stepEnd > completedAt) return false;
+    previousNumber = step.number;
+    previousEnd = stepEnd;
+  }
+  return true;
+}
+
+// Partial reruns may list the same earlier job under new job and attempt IDs.
+// Resolve only a same-run tie whose first row belongs to its own interval and
+// whose other rows reproduce its execution before their listing attempts began.
+async function carriedJobOrigin(read, tied) {
+  const ambiguous = "deploy-staging-job-ambiguous";
+  const [origin, ...carries] = [...tied].sort((left, right) => left.attempt - right.attempt);
+  const { run, job, steps, completedAt } = origin;
+  if (!isInstant(job.started_at) || !matches(/^[a-f0-9]{40}$/, job.head_sha)) throw stop(ambiguous);
+  const startedAt = Date.parse(job.started_at);
+  const stepFields = ["name", "number", "status", "conclusion", "started_at", "completed_at"];
+  if (
+    startedAt >= completedAt ||
+    new Set(tied.map(({ job }) => job.id)).size !== tied.length ||
+    !governedStepsFitJob(steps, startedAt, completedAt) ||
+    carries.some(
+      (carry) =>
+        carry.job.head_sha !== job.head_sha ||
+        carry.job.started_at !== job.started_at ||
+        carry.job.completed_at !== job.completed_at ||
+        carry.steps.some((step, index) => stepFields.some((field) => step[field] !== steps[index][field])),
+    )
+  )
+    throw stop(ambiguous);
+
+  const attemptPath = `/actions/runs/${run.id}/attempts/`;
+  const lastAttempt = carries.at(-1).attempt;
+  let previousStart = Number.NEGATIVE_INFINITY;
+  for (let attempt = origin.attempt; attempt <= lastAttempt; attempt++) {
+    const detail = await read("attempt-metadata", (reader) => reader.json(attemptPath + attempt));
+    if (
+      !isRecord(detail) ||
+      detail.id !== run.id ||
+      detail.run_attempt !== attempt ||
+      detail.status !== "completed" ||
+      detail.path !== `.github/workflows/${workflowFile}` ||
+      detail.head_sha !== job.head_sha ||
+      detail.previous_attempt_url !== (attempt === 1 ? null : repositoryApi + attemptPath + (attempt - 1)) ||
+      !isInstant(detail.run_started_at)
+    )
+      throw stop(ambiguous);
+    const attemptStart = Date.parse(detail.run_started_at);
+    // Walk intervening attempts, even when no tied row was listed in one.
+    if (
+      attemptStart <= previousStart ||
+      (attempt === origin.attempt ? attemptStart >= startedAt : attemptStart <= completedAt)
+    )
+      throw stop(ambiguous);
+    previousStart = attemptStart;
+  }
+  return origin;
+}
+
+// Skipped jobs' placeholder times never order: only applied and indeterminate
+// jobs carry a completion.
+async function newestApplied(read, executions, nowMs, windowStartMs) {
   const applied = executions.filter(({ outcome }) => outcome === "applied");
   const newest = Math.max(...applied.map(({ completedAt }) => completedAt));
   if (executions.some(({ outcome, completedAt }) => outcome === "indeterminate" && !(completedAt < newest)))
     throw stop("deploy-outcome-indeterminate");
   if (applied.length === 0) throw stop("no-applied-deploy-found");
   const latest = applied.filter(({ completedAt }) => completedAt === newest);
-  if (latest.length !== 1) throw stop("deploy-staging-job-ambiguous");
+  if (latest.some(({ run }) => run.id !== latest[0].run.id)) throw stop("deploy-staging-job-ambiguous");
   if (newest > nowMs) throw stop("future-instant-refused");
   if (newest < windowStartMs) throw stop("deploy-too-stale");
-  return latest[0];
+  return latest.length === 1 ? latest[0] : carriedJobOrigin(read, latest);
 }
 
 const rejection = ({ run, attempt, job, outcome }) => ({
@@ -373,7 +447,7 @@ export async function selectStagingDeployGeneration({
         executions.push({ run, attempt, job, ...classify(job) });
       }
 
-    const selected = newestApplied(executions, nowMs, windowStartMs);
+    const selected = await newestApplied(read, executions, nowMs, windowStartMs);
     const { run, attempt, job, steps, completedAt } = selected;
     const [, deployStep] = steps;
     const log = await read("deploy-job-log", (reader) => reader.jobLog(String(job.id)));
