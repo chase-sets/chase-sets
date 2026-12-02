@@ -669,6 +669,8 @@ const reviewedRetiredVerifierRemovals = new Set([
 const reviewedStagingBrowserInstallRemovals = new Set([1026, 1027, 1028]);
 // The retired Catalog Integration workflow's three grants in the immutable migration input.
 const reviewedCatalogIntegrationResetRemovals = new Set([1, 2, 3]);
+// The DOKS apply confirmation validates inputs only and no longer receives infrastructure credentials.
+const reviewedDoksApplyConfirmationRemovals = new Set([143, 144, 145, 146]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -1124,6 +1126,7 @@ describe("managed Postgres authority source generator", () => {
       ...reviewedRetiredVerifierRemovals,
       ...reviewedStagingBrowserInstallRemovals,
       ...reviewedCatalogIntegrationResetRemovals,
+      ...reviewedDoksApplyConfirmationRemovals,
     ]);
     for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
@@ -1219,6 +1222,7 @@ describe("managed Postgres authority source generator", () => {
     expect(repeatedIndex).toBeGreaterThan(0);
     const mutations = [
       { ...generated, grants: generated.grants.slice(1) },
+      { ...generated, grants: [...generated.grants, original.grants[143]] },
       { ...generated, grants: [...generated.grants, grant({ secretName: "SYNTHETIC_EXTRA_SECRET" })] },
       { ...generated, grants: generated.grants.filter((_, index) => index !== repeatedIndex) },
       { ...generated, grants: [...generated.grants, generated.grants[repeatedIndex]] },
