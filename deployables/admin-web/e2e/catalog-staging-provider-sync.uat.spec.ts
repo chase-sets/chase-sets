@@ -7675,6 +7675,13 @@ async function wholeGameStart(
     confirm = confirmationForm.getByRole("button", { name: "Confirm and enqueue", exact: true });
   } else {
     const refusal = startConfirmationRefusal(preview, input.budget);
+    if (refusal === "preview-not-confirmable") {
+      const blockerCodes = await readWholeGamePreviewBlockerCodes(page);
+      const safeScopeCount = Number.isSafeInteger(scopeCount) && scopeCount <= 5000 ? scopeCount : "unavailable";
+      console.log(
+        `Catalog whole-game start refused before confirm: scope count=${safeScopeCount}; blocker codes=${blockerCodes.join(",") || "unavailable"}.`,
+      );
+    }
     if (refusal) throw new WholeGameRehearsalRefusal(refusal);
   }
   assertWholeGameOrigin(page.url());
@@ -7691,6 +7698,31 @@ async function wholeGameStart(
     state: "confirmed",
     preview: mode.scope === "full-game-confirm" ? paidPreview : receipt.preview,
   };
+}
+
+async function readWholeGamePreviewBlockerCodes(page: Page): Promise<readonly string[]> {
+  // Log only known Catalog codes, never the adjacent blocker descriptions or HTML.
+  const codes = [
+    "empty-selection",
+    "scope-inactive",
+    "mapping-missing",
+    "scope-planning-blocked",
+    "provider-request-budget-exceeded",
+    "credited-provider-estimate-unavailable",
+    "credited-provider-budget-exceeded",
+    "provider-circuit-open",
+  ];
+  try {
+    const heading = page.getByRole("heading", { name: "Preview", exact: true });
+    if ((await heading.count()) !== 1) return [];
+    const banners = heading.locator("xpath=ancestor::section[1]").locator('[role="alert"], [role="status"]');
+    const present = await Promise.all(
+      codes.map(async (code) => (await banners.getByText(code, { exact: true }).filter({ visible: true }).count()) > 0),
+    );
+    return codes.filter((_, index) => present[index]);
+  } catch {
+    return [];
+  }
 }
 
 async function readRenderedBatchPreview(page: Page): Promise<WholeGamePreviewRecord> {
