@@ -12,6 +12,7 @@ const fixture = (name) =>
 // 39135494514, 39079933000 and 39199416588, and job 118064914233's deploy log.
 const captured = JSON.parse(fixture("captured-platform-deploy.json"));
 const capturedRerun = JSON.parse(fixture("captured-production-only-rerun.json"));
+const capturedRecovery = JSON.parse(fixture("captured-staging-only-recovery.json"));
 const capturedLog = fixture("deploy-staging-118064914233-log.txt");
 const source = readFileSync(new URL("./staging-deploy-generation.mjs", import.meta.url), "utf8");
 
@@ -282,6 +283,59 @@ async function verify(world, generation = capturedGeneration, options = {}, hook
 }
 
 describe("selectStagingDeployGeneration", () => {
+  it("binds a captured staging-only recovery from the canonical main workflow", async () => {
+    const { run, job } = structuredClone(capturedRecovery);
+    const world = {
+      runs: [run],
+      jobs: { [`${run.id}/1`]: { total_count: 1, jobs: [job] } },
+      // In recovery the deployed app can predate the workflow head.
+      logs: { [job.id]: deployLog("2026-12-01T06:17:00Z", syntheticHead, syntheticDigest) },
+    };
+    const options = { now: "2026-12-01T08:00:00Z", maxAgeSeconds: 86_400 };
+    const { result, paths } = await select(world, options);
+    expect(result.stop).toBeNull();
+    expect(result.deployment.workflowName).toBe(run.name);
+    expect(result.deployment.imageDigest).toBe(syntheticDigest);
+    expect(result.deployGeneration).toEqual({
+      runId: String(run.id),
+      runAttempt: 1,
+      jobId: String(job.id),
+      jobCompletedAt: job.completed_at,
+      deployedHead: syntheticHead,
+    });
+    expect(paths.filter((path) => path.startsWith("/actions/jobs/"))).toEqual([`/actions/jobs/${job.id}/logs`]);
+    expect((await verify(world, result.deployGeneration, options)).result.verdict).toBe("current");
+    expect(await stopOf(world, { ...options, now: "2026-12-02T06:23:44Z" })).toBe("deploy-too-stale");
+  });
+
+  it("does not admit lookalike recovery metadata or unexecuted staging", async () => {
+    const runId = 9_000_000_694;
+    const jobId = 9_100_000_694;
+    const options = { now: "2026-12-01T08:00:00Z", maxAgeSeconds: 86_400 };
+    const check = async ({ metadata = {}, conclusion = "success", wanted }) => {
+      const { run, job } = structuredClone(capturedRecovery);
+      job.steps[2].conclusion = conclusion;
+      const world = {
+        runs: [{ ...run, id: runId, ...metadata }],
+        jobs: { [`${runId}/1`]: { total_count: 1, jobs: [{ ...job, id: jobId, run_id: runId }] } },
+        logs: { [jobId]: deployLog("2026-12-01T06:17:00Z", syntheticHead, syntheticDigest) },
+      };
+      const { result, paths } = await select(world, options);
+      expect(result.stop).toBe(wanted);
+      expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
+    };
+    for (const metadata of [
+      { path: ".github/workflows/lookalike.yml" },
+      { event: "push" },
+      { event: undefined },
+      { head_branch: "codex/recovery" },
+      { head_branch: undefined },
+    ])
+      await check({ metadata, wanted: "deploy-run-inventory-incomplete" });
+    await check({ metadata: { name: "Platform Deploy (preview only)" }, wanted: "closed-schema-shallow-validation" });
+    await check({ conclusion: "skipped", wanted: "deploy-outcome-indeterminate" });
+  });
+
   // AC-01: authority is the owning job's executed steps, never the run conclusion.
   it("binds the captured failure-concluded run's Deploy Staging", async () => {
     expect(captured.runs.find(({ id }) => id === 39252891660).conclusion).toBe("failure");
