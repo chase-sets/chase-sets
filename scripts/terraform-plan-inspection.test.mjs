@@ -106,6 +106,30 @@ describe("DOKS staging preview-pool-only apply", () => {
     }
   });
 
+  it("permits the preview-pool output update and status drift for the same pool only", () => {
+    const plan = stagingPlan(replacement);
+    const outputs = { preview_node_pool: { actions: ["update"] }, cluster_endpoint: { actions: ["no-op"] } };
+    const drift = pool(["update"]);
+    expect(() =>
+      assertStagingPreviewPoolOnly({ ...plan, output_changes: outputs, resource_drift: [drift] }),
+    ).not.toThrow();
+    expect(() =>
+      assertStagingPreviewPoolOnly({ ...plan, output_changes: { ...outputs, unrelated: { actions: ["update"] } } }),
+    ).toThrow("unrelated output");
+    expect(() =>
+      assertStagingPreviewPoolOnly({
+        ...plan,
+        resource_drift: [resourceChange("digitalocean_kubernetes_cluster.platform", ["update"])],
+      }),
+    ).toThrow("unrelated resource drift");
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, resource_drift: [pool(["delete"])] })).toThrow(
+      "resource drift",
+    );
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, output_changes: { unrelated: {} } })).toThrow("output");
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, output_changes: [] })).toThrow("unreadable output changes");
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, resource_drift: {} })).toThrow("unreadable resource drift");
+  });
+
   it("requires the pool-only check on the saved plan before apply and leaves the normal mode as default", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
     const input = workflow.on.workflow_dispatch.inputs.preview_pool_only;
@@ -114,6 +138,12 @@ describe("DOKS staging preview-pool-only apply", () => {
     const inspect = steps.find((step) => step.name === "Inspect Terraform plan DOKS");
     const apply = steps.find((step) => step.name === "Terraform apply DOKS");
     expect(input).toMatchObject({ type: "boolean", required: false, default: false });
+    expect(confirm.run).toContain('"$CONFIRM" != "apply doks foundation"');
+    expect(confirm.env).toEqual({
+      CONFIRM: "${{ inputs.confirm }}",
+      PREVIEW_POOL_ONLY: "${{ inputs.preview_pool_only == true && 'true' || 'false' }}",
+    });
+    expect(steps.filter((step) => step.run).every((step) => !step.run.includes("${{ inputs."))).toBe(true);
     expect(confirm.run).toContain('"$GITHUB_REF" != refs/heads/main');
     expect(confirm.run).toContain('"$TF_VAR_environment" != staging');
     expect(confirm.run).toContain('"$VERSION_CHANGE" != none');

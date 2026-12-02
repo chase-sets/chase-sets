@@ -468,6 +468,41 @@ export function assertStagingPreviewPoolOnly(plan) {
   if (!replacement) {
     throw new Error("Expected exactly one replacement of the staging preview pool.");
   }
+
+  const outputs = plan.output_changes === undefined ? {} : plan.output_changes;
+  if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
+    throw new Error("Preview-pool-only plan contains unreadable output changes.");
+  }
+  for (const [name, change] of Object.entries(outputs)) {
+    const actions = change?.actions;
+    if (
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      (actions[0] !== "no-op" && !(name === "preview_node_pool" && actions[0] === "update"))
+    ) {
+      throw new Error("Preview-pool-only plan would also change an unrelated output.");
+    }
+  }
+
+  const drift = plan.resource_drift === undefined ? [] : plan.resource_drift;
+  if (!Array.isArray(drift)) {
+    throw new Error("Preview-pool-only plan contains unreadable resource drift.");
+  }
+  for (const resource of drift) {
+    const actions = resource?.change?.actions;
+    if (
+      resource?.address !== STAGING_PREVIEW_POOL_ADDRESS ||
+      resource.mode !== "managed" ||
+      resource.previous_address !== undefined ||
+      resource.deposed !== undefined ||
+      resource.change?.importing !== undefined ||
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      actions[0] !== "update"
+    ) {
+      throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
+    }
+  }
 }
 
 function readTerraformPlanJson(tfplanJsonPath) {
