@@ -1,5 +1,8 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { repoRoot } from "./lib/repo.mjs";
@@ -21,6 +24,7 @@ const REFUSE_JOB = "refuse-invalid-dispatch";
 const APPLY_JOB = "apply-staging-cluster-addons";
 const PLANNER = "node ./scripts/doks-cluster-addons.mjs";
 const TOKEN = "DIGITALOCEAN_ACCESS_TOKEN";
+const bashLauncher = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
 const STEP = Object.freeze({
   resolve: "Resolve release commit",
   context: "Configure staging Kubernetes context",
@@ -216,11 +220,9 @@ function assertBoundedEvidence(raw) {
 
   const before = stepNamed(workflow, STEP.before);
   expect(before.if).toBeUndefined();
-  expect(before.run).toContain("helm list -A --all --output json");
   expect(before.run).toContain('> "$EVIDENCE_DIR/helm-releases-before.json"');
   const after = stepNamed(workflow, STEP.after);
   expect(after.if).toBe("always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')");
-  expect(after.run).toContain("helm list -A --all --output json");
   expect(after.run).toContain('> "$EVIDENCE_DIR/helm-releases-after.json"');
   for (const step of [before, after]) {
     expect(step.run).toContain("{name, namespace, chart, app_version, revision, status}");
@@ -279,6 +281,46 @@ const assertions = {
   "bounded evidence": assertBoundedEvidence,
 };
 
+function runHelmInventoryStep(name, version, versionExit = 0) {
+  const dir = mkdtempSync(path.join(tmpdir(), "staging-helm-inventory-"));
+  const run = stepNamed(parseYaml(source), name).run;
+  const stubs = `
+    EVIDENCE_DIR=.
+    mock_version="$1"
+    mock_version_exit="$2"
+    mkdir() { :; }
+    helm() {
+      if [[ "$*" == 'version --template {{.Version}}' ]]; then
+        printf '%s' "$mock_version"
+        return "$mock_version_exit"
+      fi
+      printf '%s\\n' "$*"
+    }
+    jq() {
+      local line
+      if [[ "$1" == '-r' ]]; then
+        IFS= read -r line < "$3"
+      else
+        IFS= read -r line
+      fi
+      printf '%s\\n' "$line"
+    }
+  `;
+  try {
+    const result = spawnSync(bashLauncher, ["-c", `${stubs}\n${run}`, "inventory", version, String(versionExit)], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    if (result.error) throw result.error;
+    return { status: result.status, stdout: result.stdout.trim() };
+  } finally {
+    rmSync(path.join(dir, "helm-releases-before.json"), { force: true });
+    rmSync(path.join(dir, "helm-releases-after.json"), { force: true });
+    rmdirSync(dir);
+  }
+}
+
 describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   it("is named for the dispatch route the #9951 rollout calls", () => {
     expect(parseYaml(source).name).toBe("Platform Staging Cluster Add-ons");
@@ -286,6 +328,13 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
 
   it.each(Object.entries(assertions))("holds the %s contract", (_label, assertion) => {
     assertion(source);
+  });
+
+  it.each([STEP.before, STEP.after])("collects every status with either Helm CLI in %s", (name) => {
+    expect(runHelmInventoryStep(name, "v3.19.0")).toEqual({ status: 0, stdout: "list -A --all --output json" });
+    expect(runHelmInventoryStep(name, "v4.2.3")).toEqual({ status: 0, stdout: "list -A --output json" });
+    expect(runHelmInventoryStep(name, "v5.0.0")).toEqual({ status: 1, stdout: "" });
+    expect(runHelmInventoryStep(name, "v4.2.3", 7)).toEqual({ status: 7, stdout: "" });
   });
 
   it("threads provider credentials step-locally under the shared credential guards", () => {

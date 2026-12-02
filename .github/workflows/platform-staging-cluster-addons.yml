@@ -216,7 +216,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$EVIDENCE_DIR"
-          helm list -A --all --output json \
+          helm_version="$(helm version --template '{{.Version}}')"
+          status_flags=()
+          case "$helm_version" in
+            v3.*) status_flags=(--all) ;;
+            v4.*) ;; # Helm 4 lists all statuses by default.
+            *) echo 'Unsupported Helm version for release inventory.' >&2; exit 1 ;;
+          esac
+          helm list -A "${status_flags[@]}" --output json \
             | jq '[.[] | {name, namespace, chart, app_version, revision, status}]' \
             > "$EVIDENCE_DIR/helm-releases-before.json"
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
@@ -256,7 +263,14 @@ jobs:
         if: always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')
         run: |
           set -euo pipefail
-          helm list -A --all --output json \
+          helm_version="$(helm version --template '{{.Version}}')"
+          status_flags=()
+          case "$helm_version" in
+            v3.*) status_flags=(--all) ;;
+            v4.*) ;; # Helm 4 lists all statuses by default.
+            *) echo 'Unsupported Helm version for release inventory.' >&2; exit 1 ;;
+          esac
+          helm list -A "${status_flags[@]}" --output json \
             | jq '[.[] | {name, namespace, chart, app_version, revision, status}]' \
             > "$EVIDENCE_DIR/helm-releases-after.json"
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
