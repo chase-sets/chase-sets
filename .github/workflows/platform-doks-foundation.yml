@@ -23,6 +23,11 @@ on:
         options:
           - none
           - upgrade
+      preview_pool_only:
+        description: Refuse the apply unless the saved plan only replaces the staging preview pool.
+        required: false
+        default: false
+        type: boolean
       image_tag:
         description: Immutable platform image tag to use for the DOCR pull proof, such as a release-* tag or commit SHA.
         required: true
@@ -54,6 +59,8 @@ jobs:
     steps:
       - name: Confirm DOKS foundation apply
         env:
+          PREVIEW_POOL_ONLY: ${{ inputs.preview_pool_only == true && 'true' || 'false' }}
+          VERSION_CHANGE: ${{ inputs.version_change }}
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -62,6 +69,13 @@ jobs:
           set -euo pipefail
           if [ "${{ inputs.confirm }}" != "apply doks foundation" ]; then
             echo "Confirmation input must exactly equal 'apply doks foundation'." >&2
+            exit 1
+          fi
+          if [[ "$PREVIEW_POOL_ONLY" == true &&
+                ( "$GITHUB_REF" != refs/heads/main ||
+                  "$TF_VAR_environment" != staging ||
+                  "$VERSION_CHANGE" != none ) ]]; then
+            echo "Preview-pool-only repair requires main, staging, and no Kubernetes version change." >&2
             exit 1
           fi
 
@@ -255,6 +269,8 @@ jobs:
         run: terraform plan -out=tfplan
 
       - name: Inspect Terraform plan DOKS
+        env:
+          PREVIEW_POOL_ONLY: ${{ inputs.preview_pool_only == true && 'true' || 'false' }}
         working-directory: infrastructure/digitalocean/doks
         run: |
           set -euo pipefail
@@ -262,6 +278,9 @@ jobs:
           trap 'rm -f "$plan_json"' EXIT
           terraform show -json tfplan > "$plan_json"
           node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" summarize-plan "$plan_json" --title="DOKS Terraform plan" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$PREVIEW_POOL_ONLY" == true ]]; then
+            node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-staging-preview-pool-only "$plan_json"
+          fi
           node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan --environment="${TF_VAR_environment}"
 
       - name: Terraform apply DOKS
