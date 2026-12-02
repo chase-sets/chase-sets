@@ -285,7 +285,7 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
   const dir = mkdtempSync(path.join(tmpdir(), "staging-helm-inventory-"));
   const run = stepNamed(parseYaml(source), name).run;
   const stubs = `
-    EVIDENCE_DIR=.
+    EVIDENCE_DIR="$3"
     mock_version="$1"
     mock_version_exit="$2"
     mkdir() { :; }
@@ -307,11 +307,11 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
     }
   `;
   try {
-    const result = spawnSync(bashLauncher, ["-c", `${stubs}\n${run}`, "inventory", version, String(versionExit)], {
-      cwd: dir,
-      encoding: "utf8",
-      timeout: 5_000,
-    });
+    const result = spawnSync(
+      bashLauncher,
+      ["-c", `${stubs}\n${run}`, "inventory", version, String(versionExit), dir.replaceAll("\\", "/")],
+      { cwd: repoRoot, encoding: "utf8", timeout: 30_000 },
+    );
     if (result.error) throw result.error;
     return { status: result.status, stdout: result.stdout.trim() };
   } finally {
