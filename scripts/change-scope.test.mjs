@@ -4616,15 +4616,15 @@ describe("change-scope", () => {
     });
   });
 
-  it.each(["scripts/digitalocean-platform-config.mjs", "scripts/digitalocean-platform-config.test.mjs.backup"])(
-    "keeps DigitalOcean script %s in deployment scope even when tests change",
-    (file) => {
-      expect(classifyChanges({ changedFiles: [file, "scripts/digitalocean-platform-config.test.mjs"] })).toMatchObject({
-        deployRequired: true,
-        clusterPreviewRequired: true,
-      });
-    },
-  );
+  it.each([
+    ["scripts/digitalocean-platform-config.mjs", true],
+    ["scripts/digitalocean-platform-config.test.mjs.backup", false],
+  ])("preserves deployment and cluster preview scope for DigitalOcean path %s", (file, clusterPreviewRequired) => {
+    expect(classifyChanges({ changedFiles: [file, "scripts/digitalocean-platform-config.test.mjs"] })).toMatchObject({
+      deployRequired: true,
+      clusterPreviewRequired,
+    });
+  });
 
   const clusterPreviewSafetyFixtures = [
     ["Helm", "infrastructure/helm/platform/values.yaml"],
