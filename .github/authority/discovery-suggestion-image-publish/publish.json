@@ -1,0 +1,11 @@
+{
+  "grants": [
+    {
+      "file": ".github/workflows/discovery-suggestion-image-publish.yml",
+      "jobId": "publish",
+      "stepAnchor": "name:Publish a new fixed tag and verify its immutable digest#7",
+      "secretName": "DIGITALOCEAN_REGISTRY_TOKEN",
+      "purpose": "digitalocean-ops"
+    }
+  ]
+}
