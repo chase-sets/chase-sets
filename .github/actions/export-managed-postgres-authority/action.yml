@@ -3,7 +3,7 @@ description: Export managed Postgres URL authority or reconcile its CA into the 
 
 inputs:
   mode:
-    description: "Closed authority mode: url-export or trust-only-kubernetes-secret."
+    description: "Closed authority mode: url-export, trust-only-kubernetes-secret, or staging-discovery-owner-file."
     required: false
     default: url-export
   environment:
@@ -11,6 +11,10 @@ inputs:
     required: true
   contexts:
     description: Comma-separated bounded contexts to export, or all.
+    required: false
+    default: ""
+  approved-cluster-id:
+    description: Operator-approved staging Postgres UUID for the private Discovery owner file mode only.
     required: false
     default: ""
   connection-mode:
@@ -57,6 +61,7 @@ runs:
         AUTHORITY_ENVIRONMENT: ${{ inputs.environment }}
         AUTHORITY_MODE: ${{ inputs.mode }}
         AUTHORITY_CONTEXTS: ${{ inputs.contexts }}
+        AUTHORITY_APPROVED_CLUSTER_ID: ${{ inputs.approved-cluster-id }}
         AUTHORITY_CONNECTION_MODE: ${{ inputs.connection-mode }}
         AUTHORITY_SELECTION_MODE: ${{ inputs.selection-mode }}
         AUTHORITY_NAMESPACE: ${{ inputs.namespace }}
@@ -74,12 +79,20 @@ runs:
             ;;
         esac
         case "$AUTHORITY_MODE" in
-          url-export) ;;
+          url-export)
+            [[ -z "$AUTHORITY_APPROVED_CLUSTER_ID" ]]
+            ;;
           trust-only-kubernetes-secret)
-            if [ -n "$AUTHORITY_CONTEXTS" ] || [ -n "$AUTHORITY_CONNECTION_MODE" ] || [ -n "$AUTHORITY_SELECTION_MODE" ] || [ -z "$AUTHORITY_NAMESPACE" ]; then
+            if [ -n "$AUTHORITY_CONTEXTS" ] || [ -n "$AUTHORITY_CONNECTION_MODE" ] || [ -n "$AUTHORITY_SELECTION_MODE" ] || [ -z "$AUTHORITY_NAMESPACE" ] || [ -n "$AUTHORITY_APPROVED_CLUSTER_ID" ]; then
               echo "Trust-only managed Postgres authority inputs were invalid." >&2
               exit 1
             fi
+            ;;
+          staging-discovery-owner-file)
+            uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+            [[ "$AUTHORITY_ENVIRONMENT" == staging && "$AUTHORITY_CONTEXTS" == discovery &&
+               "$AUTHORITY_CONNECTION_MODE" == direct && -z "$AUTHORITY_SELECTION_MODE" &&
+               -z "$AUTHORITY_NAMESPACE" && "$AUTHORITY_APPROVED_CLUSTER_ID" =~ $uuid ]]
             ;;
           *)
             echo "Unsupported managed Postgres authority mode." >&2
@@ -135,6 +148,27 @@ runs:
           --retry-attempts "$AUTHORITY_RETRY_ATTEMPTS" \
           --retry-backoff-ms "$AUTHORITY_RETRY_BACKOFF_MS" \
           "${extra_args[@]}"
+
+    - name: Prepare private staging Discovery owner authority
+      if: inputs.mode == 'staging-discovery-owner-file'
+      shell: bash
+      working-directory: infrastructure/digitalocean/platform
+      env:
+        AUTHORITY_APPROVED_CLUSTER_ID: ${{ inputs.approved-cluster-id }}
+      run: |
+        set -euo pipefail
+        umask 077
+        state_path="$(mktemp "$RUNNER_TEMP/discovery-owner-state.XXXXXX")"
+        trap 'rm -f -- "$state_path"' EXIT
+        if ! terraform state pull >"$state_path" 2>/dev/null; then
+          echo 'Staging Discovery authority snapshot unavailable.' >&2
+          exit 1
+        fi
+        node ../../../scripts/terraform-state-database-urls.mjs \
+          --mode staging-discovery-owner-file \
+          --state "$state_path" \
+          --environment staging \
+          --approved-cluster-id "$AUTHORITY_APPROVED_CLUSTER_ID"
 
     - name: Reconcile managed Postgres CA Secret
       id: reconcile-trust

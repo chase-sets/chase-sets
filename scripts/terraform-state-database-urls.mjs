@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readEnv, readOption } from "./lib/cli-options.mjs";
@@ -22,6 +22,7 @@ export function parseTerraformStateDatabaseUrlArgs(argv, env = process.env) {
   return {
     mode: readOption(argv, "--mode") ?? "url-export",
     statePath: readOption(argv, "--state") ?? readEnv("TERRAFORM_STATE_PATH", env),
+    approvedClusterId: readOption(argv, "--approved-cluster-id"),
     githubEnvPath: readOption(argv, "--github-env") ?? readEnv("GITHUB_ENV", env),
     caPath:
       readOption(argv, "--ca-path") ??
@@ -258,6 +259,16 @@ export function databaseUrlsFromTerraformState(state, options = {}) {
   return contextNames.map((contextName) => {
     const database = databaseByContext.get(contextName);
     const user = userByContext.get(contextName);
+    const { requiredResourceClusterId } = options;
+    if (
+      requiredResourceClusterId !== undefined &&
+      (database?.cluster_id !== requiredResourceClusterId || user?.cluster_id !== requiredResourceClusterId)
+    ) {
+      throw trustError(
+        "discovery-staging-owner-export-target-mismatch",
+        "Staging Discovery database and owner do not both reference the approved cluster.",
+      );
+    }
     const pool = poolByContext.get(contextName);
     const connection = connectionMode === "pooled" ? pool : { host: clusterAttrs.host, port: clusterAttrs.port };
     const username = connectionMode === "pooled" ? pool?.user || user?.name : user?.name;
@@ -299,6 +310,71 @@ export function databaseUrlsFromTerraformState(state, options = {}) {
 // a runner; scripts/terraform-state-database-urls.test.mjs pins the two equal.
 export function managedPostgresRunnerCaPath(runnerTemp) {
   return join(runnerTemp, "digitalocean-managed-postgres-ca.pem");
+}
+
+export function discoveryStagingOwnerAuthorityPath(runnerTemp) {
+  return join(runnerTemp, "discovery-staging-owner-authority.json");
+}
+
+export function isDiscoveryStagingOwnerTarget(connectionString) {
+  const url = new URL(connectionString);
+  return (
+    url.protocol === "postgresql:" &&
+    url.username === "cs_staging_discovery" &&
+    url.pathname === "/chase_sets_staging_discovery"
+  );
+}
+
+async function prepareDiscoveryStagingOwnerFile(options, env, dependencies) {
+  const { statePath, approvedClusterId, digitalOceanToken } = options;
+  const { RUNNER_TEMP: runnerTemp } = env;
+  if (
+    env.GITHUB_ACTIONS !== "true" ||
+    env.GITHUB_REPOSITORY !== "chase-sets/chase-sets" ||
+    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_WORKFLOW_REF !==
+      "chase-sets/chase-sets/.github/workflows/discovery-suggestion-staging-owner.yml@refs/heads/main" ||
+    env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+    env.DEPLOYMENT_ENVIRONMENT !== "staging" ||
+    env.KUBERNETES_SERVICE_HOST ||
+    options.environmentName !== "staging" ||
+    !runnerTemp ||
+    !isAbsolute(runnerTemp) ||
+    !statePath ||
+    !isAbsolute(statePath) ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(approvedClusterId ?? "")
+  ) {
+    throw trustError("discovery-staging-owner-export-input-invalid", "Staging owner file inputs refused.");
+  }
+  const read = dependencies.readFile ?? readFile;
+  const write = dependencies.writeFile ?? writeFile;
+  const writeCa = dependencies.writeCa ?? writeManagedPostgresCa;
+  const caPath = managedPostgresRunnerCaPath(runnerTemp);
+  const state = parseTerraformState(await read(statePath, "utf8"));
+  const clusterId = managedPostgresClusterIdFromTerraformState(state, "staging");
+  if (clusterId !== approvedClusterId) {
+    throw trustError(
+      "discovery-staging-owner-export-cluster-mismatch",
+      "Staging owner cluster did not match approval.",
+    );
+  }
+  const [{ url: connectionString }] = databaseUrlsFromTerraformState(state, {
+    environmentName: "staging",
+    contexts: ["discovery"],
+    connectionMode: "direct",
+    requiredResourceClusterId: approvedClusterId,
+    caPath,
+  });
+  if (!isDiscoveryStagingOwnerTarget(connectionString)) {
+    throw trustError("discovery-staging-owner-export-target-mismatch", "Staging Discovery owner target did not match.");
+  }
+  const certificate = await fetchDigitalOceanManagedPostgresCa({ clusterId, digitalOceanToken }, dependencies);
+  await writeCa(caPath, certificate);
+  await write(discoveryStagingOwnerAuthorityPath(runnerTemp), JSON.stringify({ clusterId, connectionString }), {
+    encoding: "utf8",
+    flag: "wx",
+    mode: 0o600,
+  });
 }
 
 export function managedPostgresConnectionUrl(connectionString, caPath) {
@@ -616,6 +692,8 @@ export async function main(argv, env = process.env, dependencies = {}) {
       await reconcileManagedPostgresCaSecret(options, dependencies);
     } else if (options.mode === "url-export") {
       await exportTerraformStateDatabaseUrls(options, dependencies);
+    } else if (options.mode === "staging-discovery-owner-file") {
+      await prepareDiscoveryStagingOwnerFile(options, env, dependencies);
     } else {
       throw trustError("managed-postgres-authority-mode-invalid", "Unsupported managed Postgres authority mode.");
     }
@@ -623,7 +701,7 @@ export async function main(argv, env = process.env, dependencies = {}) {
   } catch (error) {
     const fields = safeFailureFields(error?.classification ?? "managed-postgres-trust-export-failed", error);
     const failure = buildManagedPostgresAuthorityFailure(options, error);
-    if (options?.failureOutputPath) {
+    if (options?.failureOutputPath && options.mode !== "staging-discovery-owner-file") {
       const writeFailure = dependencies.writeFile ?? writeFile;
       await writeFailure(options.failureOutputPath, `${JSON.stringify(failure)}\n`, {
         encoding: "utf8",

@@ -52,6 +52,35 @@ views or grants exist or that a rebuild has run in staging. Before installing
 either view, the host must recheck the then-active writer revision and any
 separately dispatched rebuild job or operator runner.
 
+### Install both staging views
+
+The manual `Install Discovery suggestion reader views in staging` workflow is
+only for the initial install. Use protected `main`, the exact successful staging
+writer head, run ID and attempt, and the approved staging DOKS and Postgres
+primary UUIDs. It refuses a newer unverified deploy, non-ready API or Worker,
+different cluster, existing view, or unexpected effective reader rights.
+
+Reserve a quiet staging window through job scheduling and completion: no active
+or pending staging deploy, staging projection operation or out-of-band writer.
+The install shares the deploy exclusion; the projection workflow has its own
+group. Provision only the dedicated `cs_staging_discovery_suggestion_reader`
+login through a separately authorized role owner before the install. This workflow
+does not create roles or Secrets, broaden shared privileges, rebuild, or change
+routing. Stop if the actual reader cannot meet the privilege checks. Do not change
+shared grants to make the check pass.
+
+Confirm `install staging Discovery suggestion views` only after authorization
+for this staging write. The runner rechecks its writer and binds the approved
+Postgres UUID, Discovery owner and database to one private state snapshot before
+requesting the CA. It passes the direct owner URL to the installer in a private
+file, not the job environment; it removes the snapshot after export and the
+owner file and CA after install. The installer uses pinned TLS and installs both
+views and their reader SELECT grants in one transaction under the lifecycle lock. Retain the successful
+`discovery-staging-owner-install-<run>-<attempt>` artifact. If commit, cleanup,
+or artifact outcome is unclear, stop and obtain a separately authorized catalog
+and ACL readback; never replay the install to learn its outcome. An install is
+not proof of the restricted credential or of a replacement rebuild.
+
 ## Staging service comparison
 
 Only after the host has verified the writer and view lifecycle, use the

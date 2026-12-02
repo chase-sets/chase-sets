@@ -1,0 +1,171 @@
+name: Install Discovery suggestion reader views in staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "install staging Discovery suggestion views". Exclude other staging writers through job scheduling.
+        required: true
+        type: string
+      writer_head:
+        description: Reviewed, actually deployed staging writer SHA.
+        required: true
+        type: string
+      writer_run:
+        description: Platform Deploy run ID for that staging writer.
+        required: true
+        type: string
+      writer_attempt:
+        description: Platform Deploy attempt that successfully applied the writer.
+        required: true
+        type: string
+      staging_doks_id:
+        description: Approved staging DOKS UUID.
+        required: true
+        type: string
+      staging_postgres_id:
+        description: Approved staging Postgres primary UUID.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  admit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CONFIRM: ${{ inputs.confirm }}
+      PROTECTED_REF: ${{ github.ref_protected }}
+      WRITER_HEAD: ${{ inputs.writer_head }}
+      WRITER_RUN: ${{ inputs.writer_run }}
+      WRITER_ATTEMPT: ${{ inputs.writer_attempt }}
+      STAGING_DOKS_ID: ${{ inputs.staging_doks_id }}
+      STAGING_POSTGRES_ID: ${{ inputs.staging_postgres_id }}
+    steps:
+      - name: Require protected main, exact target inputs and explicit operator intent
+        run: |
+          set -euo pipefail
+          uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == chase-sets/chase-sets &&
+             "$GITHUB_REF" == refs/heads/main && "$PROTECTED_REF" == true &&
+             "$CONFIRM" == 'install staging Discovery suggestion views' &&
+             "$WRITER_HEAD" =~ ^[0-9a-f]{40}$ && "$WRITER_RUN" =~ ^[1-9][0-9]{0,19}$ &&
+             "$WRITER_ATTEMPT" =~ ^[1-9][0-9]{0,2}$ && "$WRITER_ATTEMPT" -le 100 &&
+             "$STAGING_DOKS_ID" =~ $uuid && "$STAGING_POSTGRES_ID" =~ $uuid ]]
+
+  install-views:
+    needs: admit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    # Only admitted runs join the staging deploy exclusion. Projection operations have a separate group.
+    concurrency:
+      group: platform-deploy-staging
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+    env:
+      DEPLOYMENT_ENVIRONMENT: staging
+      DISCOVERY_OWNER_CONFIRM: ${{ inputs.confirm }}
+      DISCOVERY_WRITER_HEAD: ${{ inputs.writer_head }}
+      DISCOVERY_WRITER_RUN: ${{ inputs.writer_run }}
+      DISCOVERY_WRITER_ATTEMPT: ${{ inputs.writer_attempt }}
+      DISCOVERY_STAGING_DOKS_ID: ${{ inputs.staging_doks_id }}
+      DISCOVERY_STAGING_POSTGRES_ID: ${{ inputs.staging_postgres_id }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_WORKSPACE: default
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        with:
+          no_auth: "true"
+
+      - name: Configure checked staging Kubernetes context
+        working-directory: infrastructure/digitalocean/doks
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! terraform init -input=false -lock=false -lockfile=readonly \
+            -backend-config=bucket=chase-sets-terraform-state \
+            -backend-config=key=doks/staging.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+            -backend-config=skip_credentials_validation=true \
+            -backend-config=skip_metadata_api_check=true \
+            -backend-config=skip_region_validation=true \
+            -backend-config=skip_requesting_account_id=true \
+            -backend-config=use_path_style=true \
+            -backend-config=use_lockfile=true >/dev/null 2>&1; then
+            echo 'Staging DOKS state initialization failed.' >&2
+            exit 1
+          fi
+          if ! cluster_id="$(terraform output -raw cluster_id 2>/dev/null)" ||
+             [[ "$cluster_id" != "$DISCOVERY_STAGING_DOKS_ID" ]]; then
+            echo 'Staging DOKS cluster did not match approval.' >&2
+            exit 1
+          fi
+          kubeconfig="$RUNNER_TEMP/discovery-owner-staging.kubeconfig"
+          if ! doctl kubernetes cluster kubeconfig show "$cluster_id" --expiry-seconds 900 >"$kubeconfig" 2>/dev/null; then
+            echo 'Staging kubeconfig unavailable.' >&2
+            exit 1
+          fi
+          printf '%s\n' "KUBECONFIG=$kubeconfig" "BOUND_DISCOVERY_STAGING_DOKS_ID=$cluster_id" >> "$GITHUB_ENV"
+
+      - name: Prove current staging writer before exporting database authority
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/discovery-staging-owner-cli.mjs preflight
+
+      - name: Export only the direct Discovery staging owner
+        uses: ./.github/actions/export-managed-postgres-authority
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        with:
+          mode: staging-discovery-owner-file
+          environment: staging
+          contexts: discovery
+          connection-mode: direct
+          approved-cluster-id: ${{ inputs.staging_postgres_id }}
+
+      - name: Install both views and exact reader grants once
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f -- "$RUNNER_TEMP/discovery-staging-owner-authority.json" "$RUNNER_TEMP/digitalocean-managed-postgres-ca.pem"' EXIT
+          node --import tsx scripts/discovery-staging-owner-cli.mjs install > "$RUNNER_TEMP/discovery-staging-install-receipt.json"
+
+      - name: Remove managed Postgres CA and private authority files
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP/discovery-owner-staging.kubeconfig" "$RUNNER_TEMP/discovery-staging-owner-authority.json" "$RUNNER_TEMP/digitalocean-managed-postgres-ca.pem"
+
+      - name: Retain Discovery staging install receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: discovery-staging-owner-install-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/discovery-staging-install-receipt.json
+          if-no-files-found: error
+          retention-days: 14
