@@ -585,6 +585,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           pod: "synthetic-controller",
           podReady: false,
           controllerReady: false,
+          declaredImage: null,
           image: "synthetic:prior",
           imageID: "synthetic@sha256:prior",
         },
@@ -674,25 +675,42 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       }),
   );
 
-  it.each(["old spec", "old runtime image", "malformed runtime digest"])(
-    "SYNTHETIC newer ingress Helm release refuses %s",
-    (scenario) =>
-      ingressEvidenceFixture(({ before, after, run, appliedHelm, appliedPods, readImages, readPodDiagnostics }) => {
-        expect(run(before).status).toBe(0);
-        const pod = appliedPods.items[0];
-        if (scenario === "old spec") pod.spec.containers[0].image = "registry.k8s.io/ingress-nginx/controller:v1.11.3";
-        if (scenario === "old runtime image")
-          pod.status.containerStatuses[0].image = "registry.k8s.io/ingress-nginx/controller:v1.11.3";
-        if (scenario === "malformed runtime digest") pod.status.containerStatuses[0].imageID = "not-a-digest";
-        expect(
-          run(after, [appliedHelm], undefined, {
-            APPLY_OUTCOME: "success",
-            PODS_FIXTURE: JSON.stringify(appliedPods),
-          }).status,
-        ).toBe(1);
-        expect(() => readImages()).toThrow();
-        expect(readPodDiagnostics()).toHaveLength(1);
-      }),
+  it.each([
+    "old spec",
+    "old runtime image",
+    "missing runtime ID",
+    "numeric runtime ID",
+    "malformed runtime digest",
+    "unrelated runtime repository",
+    "object-shaped declared containers",
+    "object-shaped observed container statuses",
+  ])("SYNTHETIC newer ingress Helm release refuses %s", (scenario) =>
+    ingressEvidenceFixture(({ before, after, run, appliedHelm, appliedPods, readImages, readPodDiagnostics }) => {
+      expect(run(before).status).toBe(0);
+      const pod = structuredClone(appliedPods.items[0]);
+      pod.metadata.name = "synthetic-second-controller";
+      appliedPods.items.push(pod);
+      const status = pod.status.containerStatuses[0];
+      if (scenario === "old spec") pod.spec.containers[0].image = "registry.k8s.io/ingress-nginx/controller:v1.11.3";
+      if (scenario === "old runtime image") status.image = "registry.k8s.io/ingress-nginx/controller:v1.11.3";
+      if (scenario === "missing runtime ID") delete status.imageID;
+      if (scenario === "numeric runtime ID") status.imageID = 1337;
+      if (scenario === "malformed runtime digest") status.imageID = `not-a-referencesha256:${"b".repeat(64)}`;
+      if (scenario === "unrelated runtime repository")
+        status.imageID = `synthetic.invalid/unrelated/controller@sha256:${"b".repeat(64)}`;
+      if (scenario === "object-shaped declared containers")
+        pod.spec.containers = { unexpected: pod.spec.containers[0] };
+      if (scenario === "object-shaped observed container statuses")
+        pod.status.containerStatuses = { unexpected: status };
+      expect(
+        run(after, [appliedHelm], undefined, {
+          APPLY_OUTCOME: "success",
+          PODS_FIXTURE: JSON.stringify(appliedPods),
+        }).status,
+      ).toBe(1);
+      expect(() => readImages()).toThrow();
+      expect(readPodDiagnostics()).toHaveLength(2);
+    }),
   );
 
   it("is named for the dispatch route the #9951 rollout calls", () => {
