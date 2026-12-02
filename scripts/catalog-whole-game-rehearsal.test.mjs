@@ -1258,9 +1258,14 @@ describe("paid whole-game preview and confirm dispatches", () => {
         expect(selector).toBe("form");
         return { filter: ({ has }) => (has.name === "Preview batch" ? form : confirmForm) };
       },
-      getByRole: (role, { name }) => {
+      getByText: (text, options) => {
+        expect(options).toEqual({ exact: true });
+        return { text };
+      },
+      getByRole: (role, { name, exact }) => {
         if (role !== "heading") return { name };
         expect(name).toBe("Preview");
+        expect(exact).toBe(true);
         return {
           count: async () => live.previewHeadingCount ?? 1,
           locator: (ancestor) => {
@@ -1269,15 +1274,18 @@ describe("paid whole-game preview and confirm dispatches", () => {
               locator: (banners) => {
                 expect(banners).toBe('[role="alert"], [role="status"]');
                 return {
-                  getByText: (text, options) => {
-                    expect(options).toEqual({ exact: true });
+                  locator: (title) => {
+                    expect(title).toBe("xpath=(.//p)[1]");
                     return {
-                      filter: (filter) => {
-                        expect(filter).toEqual({ visible: true });
-                        return {
-                          count: async () => (live.renderedBlockers ?? []).filter((value) => value === text).length,
-                        };
-                      },
+                      and: ({ text }) => ({
+                        filter: (filter) => {
+                          expect(filter).toEqual({ visible: true });
+                          return {
+                            count: async () =>
+                              (live.previewNoticeTitles ?? []).filter((title) => title === text).length,
+                          };
+                        },
+                      }),
                     };
                   },
                 };
@@ -1391,7 +1399,12 @@ describe("paid whole-game preview and confirm dispatches", () => {
     const probe = startProbe({
       providers: preview().providers,
       confirmAllowed: false,
-      renderedBlockers: ["scope-planning-blocked", "mapping-missing", "mapping-missing", "untrusted description"],
+      previewNoticeTitles: [
+        "scope-planning-blocked",
+        "mapping-missing",
+        "mapping-missing",
+        "unrecognized-fixture-code",
+      ],
     });
     await expect(probe.run("full-game-start", { CATALOG_WHOLE_GAME_BUDGET: "" })).rejects.toMatchObject({
       code: "preview-not-confirmable",
