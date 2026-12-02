@@ -213,7 +213,15 @@ export function computeSizing(values, nodes, maxNodes) {
   const missing = requestSources.filter(([, value]) => !(parseMemoryMib(value) > 0)).map(([name]) => name);
   if (missing.length) throw new Error(`preview workload memory requests must be positive: ${missing.join(", ")}`);
   const requests = Object.fromEntries(requestSources.map(([name, value]) => [name, parseMemoryMib(value)]));
-  const deploymentsMi = deploymentRequests.reduce((sum, [name]) => sum + requests[name], 0);
+  const deploymentsMi = [...deploymentNames].reduce((sum, name) => {
+    // The reservation-only overlay inherits one replica for the current deployments.
+    const declaredReplicas = components[name]?.replicas;
+    const replicas = declaredReplicas === undefined ? 1 : declaredReplicas;
+    if (!Number.isInteger(replicas) || replicas < 0 || replicas > 2_147_483_647) {
+      throw new Error(`preview deployment replica count must be a nonnegative int32: components.${name}.replicas`);
+    }
+    return sum + replicas * requests[`components.${name}`];
+  }, 0);
   // Fresh installs run postgres throughout and bootstrap before the steady-state Deployments.
   const namespaceRequestMi =
     requests.previewPostgres + Math.max(requests["components.platform-bootstrap"], deploymentsMi);
