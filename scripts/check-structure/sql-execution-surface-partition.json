@@ -235,6 +235,7 @@
     "bounded-contexts/discovery/features/search/read-model/relevance-evaluation.ts",
     "bounded-contexts/discovery/features/search/read-model/similar-items.ts",
     "bounded-contexts/discovery/features/search/read-model/suggestion-parity.test-support.ts",
+    "bounded-contexts/discovery/features/search/read-model/suggestion-reader-owner-install.ts",
     "bounded-contexts/discovery/features/search/read-model/suggestion-reader-view.ts",
     "bounded-contexts/discovery/features/search/read-model/suggestion-vocabulary-reader-view.test-support.ts",
     "bounded-contexts/discovery/features/search/read-model/suggestions.ts",
