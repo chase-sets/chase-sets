@@ -9286,6 +9286,28 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       expect(admin.calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/confirm"))).toEqual([]);
     });
   }
+  for (const noticeRole of ["alert", "status"]) {
+    test(`AC1 blocked preview diagnostics read only visible Catalog codes in the Preview ${noticeRole}`, async ({
+      page,
+    }) => {
+      await page.setContent(`
+        <section><h2>New batch</h2><div role="${noticeRole}"><code>scope-inactive</code></div></section>
+        <section><h2>Preview</h2><div role="${noticeRole}">
+          <ul>
+            <li><code>provider-circuit-open</code> synthetic internal description</li>
+            <li><code>mapping-missing</code> synthetic blocker detail</li>
+            <li><code>mapping-missing</code> repeated on another scope</li>
+            <li><code hidden>credited-provider-budget-exceeded</code></li>
+            <li><code>unrecognized-fixture-code</code></li>
+          </ul>
+        </div><code>empty-selection</code></section>`);
+      expect(await readWholeGamePreviewBlockerCodes(page)).toEqual(["mapping-missing", "provider-circuit-open"]);
+
+      await page.setContent("<section><h2>Preview</h2></section><section><h2>Preview</h2></section>");
+      expect(await readWholeGamePreviewBlockerCodes(page)).toEqual([]);
+    });
+  }
+
   test("AC1 start refuses Scrydex and records the no-Scrydex preview and batch ID", async ({ page }) => {
     const providers = [
       ["tcgdex", 3, 120],
