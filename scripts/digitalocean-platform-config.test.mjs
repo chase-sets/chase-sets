@@ -6765,13 +6765,16 @@ describe("DigitalOcean platform configuration", () => {
     ["active", false, "stale", "platform-staging-reset.yml run 3001 remained active"],
     ["activeCompleted", true, "fresh", null],
     ["completedOverlap", false, "stale", "overlaps the evidence window"],
-  ])("executes the %s post-window guard against the declared YAML environment", async (scenario, fresh, state, reason) => {
-    const result = await executeAdvisoryPostWindow({ [scenario]: true });
-    if (fresh) expect(result.status, result.stderr).toBe(0);
-    else expect(result.status).not.toBe(0);
-    if (state !== null) expect(result.outputs.freshness_status).toBe(state);
-    if (reason !== null) expect(result.outputs.freshness_reason).toContain(reason);
-  });
+  ])(
+    "executes the %s post-window guard against the declared YAML environment",
+    async (scenario, fresh, state, reason) => {
+      const result = await executeAdvisoryPostWindow({ [scenario]: true });
+      if (fresh) expect(result.status, result.stderr).toBe(0);
+      else expect(result.status).not.toBe(0);
+      if (state !== null) expect(result.outputs.freshness_status).toBe(state);
+      if (reason !== null) expect(result.outputs.freshness_reason).toContain(reason);
+    },
+  );
 
   it("withholds release identity when the post-window image is unreadable", async () => {
     const unreadable = await executeAdvisoryPostWindow({ unreadable: true });
