@@ -188,6 +188,14 @@ function classify(job) {
   return { outcome: "indeterminate", completedAt };
 }
 
+// Date.parse can roll over invalid local calendar values and truncate fractions.
+function isCarryInstant(value) {
+  if (!isInstant(value) || /\.\d{4}/.test(value)) return false;
+  const local = value.slice(0, 19);
+  const utc = new Date(local + "Z");
+  return Number.isFinite(utc.getTime()) && utc.toISOString().slice(0, 19) === local;
+}
+
 // Check the governed steps as execution evidence, not just equal labels.
 function governedStepsFitJob(steps, startedAt, completedAt) {
   let previousNumber = 0;
@@ -196,8 +204,8 @@ function governedStepsFitJob(steps, startedAt, completedAt) {
     if (
       !inRange(step.number, previousNumber + 1, 200) ||
       step.status !== "completed" ||
-      !isInstant(step.started_at) ||
-      !isInstant(step.completed_at)
+      !isCarryInstant(step.started_at) ||
+      !isCarryInstant(step.completed_at)
     )
       return false;
     const stepStart = Date.parse(step.started_at);
@@ -216,7 +224,8 @@ async function carriedJobOrigin(read, tied) {
   const ambiguous = "deploy-staging-job-ambiguous";
   const [origin, ...carries] = [...tied].sort((left, right) => left.attempt - right.attempt);
   const { run, job, steps, completedAt } = origin;
-  if (!isInstant(job.started_at) || !matches(/^[a-f0-9]{40}$/, job.head_sha)) throw stop(ambiguous);
+  if (!isCarryInstant(job.started_at) || !isCarryInstant(job.completed_at) || !matches(/^[a-f0-9]{40}$/, job.head_sha))
+    throw stop(ambiguous);
   const startedAt = Date.parse(job.started_at);
   const stepFields = ["name", "number", "status", "conclusion", "started_at", "completed_at"];
   if (
@@ -246,7 +255,7 @@ async function carriedJobOrigin(read, tied) {
       detail.path !== `.github/workflows/${workflowFile}` ||
       detail.head_sha !== job.head_sha ||
       detail.previous_attempt_url !== (attempt === 1 ? null : repositoryApi + attemptPath + (attempt - 1)) ||
-      !isInstant(detail.run_started_at)
+      !isCarryInstant(detail.run_started_at)
     )
       throw stop(ambiguous);
     const attemptStart = Date.parse(detail.run_started_at);

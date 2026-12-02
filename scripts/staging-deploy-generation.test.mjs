@@ -731,31 +731,63 @@ describe("selectStagingDeployGeneration", () => {
   });
 
   it("places a non-adjacent origin before its immediate successor, not just before the carry", async () => {
-    const world = capturedRerunWorld();
-    const run = world.runs[0];
-    run.run_attempt = 3;
-    world.attemptDetails[`${run.id}/3`] = {
-      ...world.attemptDetails[`${run.id}/2`],
-      run_attempt: 3,
-      previous_attempt_url: `${api}${carryAttemptPath}`,
+    const runId = 9_000_000_695;
+    const originId = 9_100_000_695;
+    const attemptPath = `/actions/runs/${runId}/attempts/`;
+    const createdAt = "2026-12-01T09:00:00Z";
+    const job = { ...deployJob({ id: originId, at: "2026-12-01T09:33:22Z" }), head_sha: syntheticHead };
+    const world = addRun(emptyWorld(), {
+      id: runId,
+      createdAt,
+      attempts: [[job], [], [{ ...structuredClone(job), id: 9_100_000_696 }]],
+    });
+    world.attemptDetails = Object.fromEntries(
+      [createdAt, "2026-12-01T10:00:00Z", "2026-12-01T12:50:00Z"].map((startedAt, index) => [
+        `${runId}/${index + 1}`,
+        {
+          ...world.runs[0],
+          head_sha: syntheticHead,
+          run_attempt: index + 1,
+          run_started_at: startedAt,
+          previous_attempt_url: index === 0 ? null : api + attemptPath + index,
+        },
+      ]),
+    );
+    world.logs[originId] = deployLog("2026-12-01T09:25:00Z", syntheticHead, syntheticDigest);
+    const intermediate = world.attemptDetails[`${runId}/2`];
+    const refuse = async () => {
+      const { result, paths } = await select(world, { now: rerunNow });
+      expect(result.stop).toBe("deploy-staging-job-ambiguous");
+      expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
     };
-    world.jobs[`${run.id}/3`] = world.jobs[`${run.id}/2`];
-    world.jobs[`${run.id}/3`].jobs[0].run_attempt = 3;
-    world.jobs[`${run.id}/2`] = { total_count: 0, jobs: [] };
-    // Attempt 1's row falls inside attempt 2 despite ending before attempt 3.
-    world.attemptDetails[`${run.id}/2`].run_started_at = "2026-12-01T09:21:00Z";
-    const unproven = await select(world, { now: rerunNow });
-    expect(unproven.result.stop).toBe("deploy-staging-job-ambiguous");
-    expect(unproven.paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
 
-    world.attemptDetails[`${run.id}/2`].run_started_at = "2026-12-01T09:34:00Z";
+    // Attempt 1's row falls inside attempt 2 despite ending before attempt 3.
+    intermediate.run_started_at = "2026-12-01T09:21:00Z";
+    await refuse();
+    // Date.parse normalizes this to December 1, between the two valid boundaries.
+    intermediate.run_started_at = "2026-11-31T10:00:00Z";
+    await refuse();
+
+    intermediate.run_started_at = "2026-12-01T11:00:00.123+01:00";
     const proven = await select(world, { now: rerunNow });
-    expect(proven.result.deployGeneration?.jobId).toBe("142532079571");
+    expect(proven.result.deployGeneration?.jobId).toBe(String(originId));
     expect(proven.paths.filter((path) => /^\/actions\/runs\/\d+\/attempts\/\d+$/.test(path))).toEqual([
-      originAttemptPath,
-      carryAttemptPath,
-      `/actions/runs/${run.id}/attempts/3`,
+      attemptPath + 1,
+      attemptPath + 2,
+      attemptPath + 3,
     ]);
+  });
+
+  it("refuses tied rows with a reversed submillisecond step before reading a deploy log", async () => {
+    const world = capturedRerunWorld();
+    for (const attempt of [1, 2]) {
+      const step = world.jobs[`${capturedRerun.run.id}/${attempt}`].jobs[0].steps[0];
+      step.started_at = "2026-12-01T09:22:41.000900Z";
+      step.completed_at = "2026-12-01T09:22:41.000100Z";
+    }
+    const { result, paths } = await select(world, { now: rerunNow });
+    expect(result.stop).toBe("deploy-staging-job-ambiguous");
+    expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
   });
 
   // AC-04: only a complete, closed inventory selects.
