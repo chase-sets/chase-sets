@@ -5,13 +5,14 @@ name: Platform Staging Cluster Add-ons
 # ACME ClusterIssuers, in scripts/doks-cluster-addons.mjs order. Platform
 # Deploy only applies the ingress-nginx component to staging; this workflow
 # runs the same unmodified planner the PR dry-run checks, without cutting a
-# release. preflight_only=true proves the ref, context and credential binding
-# and records the release inventory without mutating the cluster.
+# release. ingress_nginx_only selects just that component at the dispatch SHA.
+# preflight_only=true proves the ref, context and credential binding and records
+# the release inventory without mutating the cluster.
 on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type "apply staging cluster addons" to run the staging DOKS add-on plan.
+        description: Type "apply staging cluster addons" for full apply or "apply staging ingress nginx" for ingress only.
         required: true
         type: string
       release_ref:
@@ -23,6 +24,15 @@ on:
         required: false
         default: false
         type: boolean
+      ingress_nginx_only:
+        description: Apply only ingress-nginx. The release ref must equal the trusted main dispatch SHA.
+        required: false
+        default: false
+        type: boolean
+      expected_ingress_release:
+        description: For mutating ingress-only runs, reviewed preflight revision,chart,app_version (e.g. 3,ingress-nginx-4.11.3,1.11.3).
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -41,10 +51,18 @@ jobs:
         env:
           CONFIRM: ${{ inputs.confirm }}
           RELEASE_REF: ${{ inputs.release_ref }}
+          PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+          INGRESS_NGINX_ONLY: ${{ inputs.ingress_nginx_only }}
+          EXPECTED_INGRESS_RELEASE: ${{ inputs.expected_ingress_release }}
         run: |
           set -euo pipefail
-          if [ "$CONFIRM" != "apply staging cluster addons" ]; then
-            echo 'Confirmation text did not match exactly; expected "apply staging cluster addons".' >&2
+          case "$INGRESS_NGINX_ONLY" in
+            true) expected_confirmation="apply staging ingress nginx" ;;
+            false) expected_confirmation="apply staging cluster addons" ;;
+            *) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;
+          esac
+          if [ "$CONFIRM" != "$expected_confirmation" ]; then
+            echo "Confirmation text did not match the selected mode." >&2
             exit 1
           fi
           if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then
@@ -53,6 +71,19 @@ jobs:
           fi
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "Dispatch this workflow from main; got ${GITHUB_REF}." >&2
+            exit 1
+          fi
+          if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then
+            echo 'Ingress-only mode requires the trusted main dispatch SHA.' >&2
+            exit 1
+          fi
+          if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$PREFLIGHT_ONLY" = "false" ]; then
+            if ! [[ "$EXPECTED_INGRESS_RELEASE" =~ ^[1-9][0-9]{0,9},ingress-nginx-[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4},v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
+              echo 'Mutating ingress-only runs require the reviewed preflight revision,chart,app_version.' >&2
+              exit 1
+            fi
+          elif [ -n "$EXPECTED_INGRESS_RELEASE" ]; then
+            echo 'Expected ingress release is only accepted for mutating ingress-only runs.' >&2
             exit 1
           fi
           echo "Admitted staging cluster add-on dispatch for ${RELEASE_REF}."
@@ -71,6 +102,8 @@ jobs:
       TF_INPUT: "false"
       RELEASE_REF: ${{ inputs.release_ref }}
       PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+      INGRESS_NGINX_ONLY: ${{ inputs.ingress_nginx_only }}
+      EXPECTED_INGRESS_RELEASE: ${{ inputs.expected_ingress_release }}
       EVIDENCE_DIR: ${{ github.workspace }}/artifacts/staging-cluster-addons
     steps:
       - name: Record job start
@@ -228,6 +261,23 @@ jobs:
             > "$EVIDENCE_DIR/helm-releases-before.json"
           jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
             "$EVIDENCE_DIR/helm-releases-before.json"
+          if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
+            jq -e 'map(select(.namespace == "ingress-nginx" and .name == "ingress-nginx"))
+              | select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}' \
+              "$EVIDENCE_DIR/helm-releases-before.json" > "$EVIDENCE_DIR/ingress-nginx-release-before.json"
+            if [ "$PREFLIGHT_ONLY" = "false" ]; then
+              jq -e --arg expected "$EXPECTED_INGRESS_RELEASE" \
+                '[.revision, .chart, .app_version] | join(",") == $expected' \
+                "$EVIDENCE_DIR/ingress-nginx-release-before.json" >/dev/null
+            fi
+            kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
+              | jq -es -f ./scripts/staging-ingress-load-balancer-receipt.jq \
+              > "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"
+            kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
+              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
+              | jq -es -f ./scripts/staging-ingress-controller-receipt.jq \
+              > "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"
+          fi
 
       # Count-only: the token value is never printed, and preflight runs log
       # the same probe at the point the planner would read the token.
@@ -256,25 +306,133 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
+          case "$INGRESS_NGINX_ONLY" in
+            true) component_args=(--component ingress-nginx --existing-ingress-only) ;;
+            false) component_args=() ;;
+            *) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;
+          esac
           echo "PLANNER_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          node ./scripts/doks-cluster-addons.mjs --environment staging 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"
+          node ./scripts/doks-cluster-addons.mjs --environment staging "${component_args[@]}" 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"
 
       - name: Capture Helm releases after apply
         if: always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')
+        env:
+          APPLY_OUTCOME: ${{ steps.apply.outcome }}
         run: |
           set -euo pipefail
-          helm_version="$(helm version --template '{{.Version}}')"
-          status_flags=()
-          case "$helm_version" in
-            v3.*) status_flags=(--all) ;;
-            v4.*) ;; # Helm 4 lists all statuses by default.
-            *) echo 'Unsupported Helm version for release inventory.' >&2; exit 1 ;;
-          esac
-          helm list -A "${status_flags[@]}" --output json \
+          inventory=false
+          inventory_exit=0
+          list_helm_releases() {
+            local helm_version
+            local -a status_flags=()
+            helm_version="$(helm version --template '{{.Version}}')" || return "$?"
+            case "$helm_version" in
+              v3.*) status_flags=(--all) ;;
+              v4.*) ;; # Helm 4 lists all statuses by default.
+              *) echo 'Unsupported Helm version for release inventory.' >&2; return 1 ;;
+            esac
+            helm list -A "${status_flags[@]}" --output json
+          }
+          if list_helm_releases \
             | jq '[.[] | {name, namespace, chart, app_version, revision, status}]' \
-            > "$EVIDENCE_DIR/helm-releases-after.json"
-          jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
-            "$EVIDENCE_DIR/helm-releases-after.json"
+            > "$EVIDENCE_DIR/helm-releases-after.json"; then
+            inventory=true
+            jq -r '.[] | "\(.namespace)/\(.name) chart=\(.chart) app=\(.app_version) revision=\(.revision) status=\(.status)"' \
+              "$EVIDENCE_DIR/helm-releases-after.json"
+          else
+            inventory_exit=$?
+          fi
+          if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
+            load_balancer=unverified
+            if kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
+              | jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq \
+                > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
+              load_balancer=drifted
+              if cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"; then
+                load_balancer=unchanged
+              fi
+            fi
+            rollout=false
+            version=false
+            applied_release=false
+            if [ "$APPLY_OUTCOME" = "success" ]; then
+              if [ "$inventory" = "true" ] \
+                && expected_release="$(node --input-type=module -e '
+                  import { pinned } from "./scripts/doks-cluster-addons.mjs";
+                  const { releaseName, version, appVersion } = pinned.ingressNginx;
+                  process.stdout.write(JSON.stringify({chart: releaseName + "-" + version, app_version: appVersion}));
+                ')" \
+                && jq -e --argjson expected "$expected_release" --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-release-before.json" '
+                  def revision: tostring | select(test("^[1-9][0-9]*$")) | tonumber;
+                  [.[] | select(.namespace == "ingress-nginx" and .name == "ingress-nginx")]
+                  | select(length == 1) | .[0]
+                  | .status == "deployed" and {chart, app_version} == $expected
+                    and (.revision | revision) > ($prior[0].revision | revision)
+                ' "$EVIDENCE_DIR/helm-releases-after.json" >/dev/null; then
+                applied_release=true
+              else
+                echo 'Could not verify the pinned ingress controller at a newer deployed Helm revision.' >&2
+              fi
+              if kubectl --namespace ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=120s; then
+                rollout=true
+              fi
+              if kubectl version --request-timeout=15s --output json \
+                | jq -e '.serverVersion.gitVersion | select(type == "string" and length > 0)' \
+                > "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"; then
+                version=true
+              fi
+            fi
+            controller=false
+            # Validate raw JSON before Bash's command substitution can discard NUL bytes.
+            if pod_json="$(kubectl --namespace ingress-nginx get pods --request-timeout=15s --output json \
+              --selector app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller \
+              | jq -esc 'select(length == 1) | .[0]')"; then
+              if jq -es -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
+                > "$EVIDENCE_DIR/ingress-nginx-controller-images.json"; then
+                controller=true
+              else
+                jq -es --argjson diagnostic true -f ./scripts/staging-ingress-controller-receipt.jq <<<"$pod_json" \
+                  > "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json" || true
+              fi
+            fi
+            if [ "$APPLY_OUTCOME" = "failure" ]; then
+              release=unverified
+              if [ "$inventory" = "true" ]; then
+                release=drifted
+                # Helm can assign a new revision to an atomic rollback. Compare the
+                # prior chart and app; retain both revision numbers in inventory.
+                if jq -e --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-release-before.json" \
+                  '[.[] | select(.namespace == "ingress-nginx" and .name == "ingress-nginx")
+                    | {status, chart, app_version}] == [($prior[0] | {status: "deployed", chart, app_version})]' \
+                  "$EVIDENCE_DIR/helm-releases-after.json" >/dev/null; then
+                  release=unchanged
+                fi
+              fi
+              images=unverified
+              if [ "$controller" = "true" ]; then
+                images=drifted
+                if jq -e --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json" \
+                  'def images: map({image, imageID}) | unique; images == ($prior[0] | images)' \
+                  "$EVIDENCE_DIR/ingress-nginx-controller-images.json" >/dev/null; then
+                  images=unchanged
+                fi
+              fi
+              readback=unverified
+              case "$load_balancer/$release/$images" in
+                *drifted*) readback=drifted ;;
+                unchanged/unchanged/unchanged) readback=restored-baseline ;;
+              esac
+              jq -n --arg result "$readback" --arg service "$load_balancer" --arg release "$release" --arg images "$images" \
+                '{result: $result, service: $service, release: $release, images: $images}' \
+                > "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"
+              echo "Failed staging ingress apply; bounded readback: ${readback}." >&2
+              test "$readback" = "restored-baseline"
+            else
+              test "$load_balancer/$applied_release/$controller/$rollout/$version" = "unchanged/true/true/true/true"
+            fi
+          else
+            exit "$inventory_exit"
+          fi
 
       - name: Write staging cluster add-on evidence
         id: evidence

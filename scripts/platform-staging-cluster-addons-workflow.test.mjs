@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -20,6 +20,7 @@ const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
 
 const CONFIRM = "apply staging cluster addons";
+const CONFIRM_INGRESS = "apply staging ingress nginx";
 const REFUSE_JOB = "refuse-invalid-dispatch";
 const APPLY_JOB = "apply-staging-cluster-addons";
 const PLANNER = "node ./scripts/doks-cluster-addons.mjs";
@@ -50,6 +51,130 @@ const allSteps = (workflow) => Object.values(workflow.jobs).flatMap((job) => job
 const referencesSecrets = (value) => JSON.stringify(value ?? {}).includes("secrets.");
 const asList = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 
+function ingressEvidenceFixture(check) {
+  const workflow = parseYaml(source);
+  const before = stepNamed(workflow, STEP.before).run;
+  const after = stepNamed(workflow, STEP.after).run;
+  const directory = mkdtempSync(path.join(tmpdir(), "staging-ingress-test-"));
+  const helm = {
+    name: "ingress-nginx",
+    namespace: "ingress-nginx",
+    revision: "3",
+    chart: "ingress-nginx-4.11.3",
+    app_version: "1.11.3",
+    status: "deployed",
+  };
+  const appliedHelm = { ...helm, revision: "4", chart: "ingress-nginx-4.15.1", app_version: "1.15.1" };
+  const service = {
+    apiVersion: "v1",
+    kind: "Service",
+    metadata: {
+      uid: "synthetic-stable-service",
+      name: "ingress-nginx-controller",
+      namespace: "ingress-nginx",
+      annotations: {
+        "meta.helm.sh/release-name": "ingress-nginx",
+        "meta.helm.sh/release-namespace": "ingress-nginx",
+        "service.beta.kubernetes.io/do-loadbalancer-name": "chase-sets-staging-doks-ingress",
+        "service.beta.kubernetes.io/do-loadbalancer-type": "REGIONAL_NETWORK",
+        "service.beta.kubernetes.io/do-loadbalancer-size-unit": "1",
+      },
+    },
+    spec: {
+      type: "LoadBalancer",
+      externalTrafficPolicy: "Local",
+      clusterIP: "10.0.0.1",
+      ports: [
+        { name: "http", port: 80, protocol: "TCP" },
+        { name: "https", port: 443, protocol: "TCP" },
+      ],
+    },
+    status: { loadBalancer: { ingress: [{ ip: "192.0.2.1" }] } },
+  };
+  const pods = {
+    items: [
+      {
+        metadata: { name: "synthetic-controller" },
+        status: {
+          conditions: [{ type: "Ready", status: "True" }],
+          containerStatuses: [
+            { name: "controller", ready: true, image: "synthetic:prior", imageID: "synthetic@sha256:prior" },
+          ],
+        },
+      },
+    ],
+  };
+  const fakeCommands = `
+helm() {
+  if [[ "$*" == 'version --template {{.Version}}' ]]; then
+    printf '%s' 'v4.2.3'
+  else
+    printf '%s\n' "$HELM_FIXTURE"
+  fi
+}
+wire_fixture() {
+  if [[ "$1" == *"@NUL@"* ]]; then
+    printf '%s\\0%s\n' "\${1%%@NUL@*}" "\${1#*@NUL@}"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+kubectl() {
+  case " $* " in
+    *' get service '*) test -n "$SERVICE_FIXTURE" || return 1; wire_fixture "$SERVICE_FIXTURE" ;;
+    *' get pods '*) wire_fixture "$PODS_FIXTURE" ;;
+    *' rollout status '*) return "$ROLLOUT_FIXTURE" ;;
+    *' version '*) test -n "$VERSION_FIXTURE" || return 1; printf '%s\n' "$VERSION_FIXTURE" ;;
+    *) return 99 ;;
+  esac
+}
+`;
+  const run = (body, inventory = [helm], serviceFixture = JSON.stringify(service), overrides = {}) =>
+    spawnSync(
+      process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash",
+      ["--noprofile", "--norc", "-s"],
+      {
+        input: `${fakeCommands}\n${body}`,
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          EVIDENCE_DIR: directory.replaceAll("\\", "/"),
+          INGRESS_NGINX_ONLY: "true",
+          PREFLIGHT_ONLY: "false",
+          APPLY_OUTCOME: "failure",
+          EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.11.3,1.11.3",
+          HELM_FIXTURE: JSON.stringify(inventory),
+          SERVICE_FIXTURE: serviceFixture,
+          PODS_FIXTURE: JSON.stringify(pods),
+          ROLLOUT_FIXTURE: "0",
+          VERSION_FIXTURE: '{"serverVersion":{"gitVersion":"v1.36.0"}}',
+          ...overrides,
+        },
+      },
+    );
+  try {
+    check({
+      before,
+      after,
+      run,
+      helm,
+      appliedHelm,
+      service,
+      pods,
+      readImages: () => JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-images.json"), "utf8")),
+      readPodDiagnostics: () =>
+        JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-diagnostics.json"), "utf8")),
+      readReceipt: () =>
+        JSON.parse(readFileSync(path.join(directory, "ingress-nginx-failed-apply-readback.json"), "utf8")),
+    });
+  } finally {
+    for (const file of readdirSync(directory)) unlinkSync(path.join(directory, file));
+    rmdirSync(directory);
+  }
+}
+
 function replaceOnce(raw, from, to) {
   if (!raw.includes(from)) throw new Error(`negative control anchor not found: ${from}`);
   return raw.replace(from, to);
@@ -65,10 +190,18 @@ function assertDispatchBoundary(raw) {
   const workflow = parseYaml(raw);
   expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
   const inputs = workflow.on.workflow_dispatch.inputs;
-  expect(Object.keys(inputs).sort()).toEqual(["confirm", "preflight_only", "release_ref"]);
+  expect(Object.keys(inputs).sort()).toEqual([
+    "confirm",
+    "expected_ingress_release",
+    "ingress_nginx_only",
+    "preflight_only",
+    "release_ref",
+  ]);
   expect(inputs.confirm).toMatchObject({ required: true, type: "string" });
   expect(inputs.release_ref).toMatchObject({ required: true, type: "string" });
   expect(inputs.preflight_only).toMatchObject({ type: "boolean", default: false });
+  expect(inputs.ingress_nginx_only).toMatchObject({ type: "boolean", default: false });
+  expect(inputs.expected_ingress_release).toMatchObject({ type: "string", required: false });
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.concurrency).toEqual({ group: "platform-staging-mutating-operations", "cancel-in-progress": false });
   expect(Object.keys(workflow.jobs).sort()).toEqual([APPLY_JOB, REFUSE_JOB].sort());
@@ -78,10 +211,22 @@ function assertDispatchBoundary(raw) {
   expect(refuse.if).toBeUndefined();
   expect(refuse.steps).toHaveLength(1);
   const [refusal] = refuse.steps;
-  expect(refusal.env).toEqual({ CONFIRM: "${{ inputs.confirm }}", RELEASE_REF: "${{ inputs.release_ref }}" });
-  expect(refusal.run).toContain(`if [ "$CONFIRM" != "${CONFIRM}" ]; then`);
+  expect(refusal.env).toEqual({
+    CONFIRM: "${{ inputs.confirm }}",
+    RELEASE_REF: "${{ inputs.release_ref }}",
+    PREFLIGHT_ONLY: "${{ inputs.preflight_only }}",
+    INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
+    EXPECTED_INGRESS_RELEASE: "${{ inputs.expected_ingress_release }}",
+  });
+  expect(refusal.run).toContain(`true) expected_confirmation="${CONFIRM_INGRESS}" ;;`);
+  expect(refusal.run).toContain(`false) expected_confirmation="${CONFIRM}" ;;`);
+  expect(refusal.run).toContain('if [ "$CONFIRM" != "$expected_confirmation" ]; then');
   expect(refusal.run).toContain('if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then');
   expect(refusal.run).toContain('if [ "$GITHUB_REF" != "refs/heads/main" ]; then');
+  expect(refusal.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then');
+  expect(refusal.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$PREFLIGHT_ONLY" = "false" ]; then');
+  expect(refusal.run).toContain('if ! [[ "$EXPECTED_INGRESS_RELEASE" =~ ^[1-9]');
+  expect(refusal.run).toContain('elif [ -n "$EXPECTED_INGRESS_RELEASE" ]; then');
   expect(refusal.run.match(/^\s+exit 1$/gm)?.length ?? 0).toBeGreaterThanOrEqual(3);
 
   const apply = workflow.jobs[APPLY_JOB];
@@ -97,6 +242,8 @@ function assertDispatchBoundary(raw) {
   expect(apply.env).toMatchObject({
     RELEASE_REF: "${{ inputs.release_ref }}",
     PREFLIGHT_ONLY: "${{ inputs.preflight_only }}",
+    INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
+    EXPECTED_INGRESS_RELEASE: "${{ inputs.expected_ingress_release }}",
   });
 
   for (const step of allSteps(workflow).filter((candidate) => candidate.run !== undefined)) {
@@ -186,15 +333,17 @@ function assertStagingOnlyContext(raw) {
   expect(raw).not.toMatch(/chase-sets-production/);
 }
 
-function assertRealFullApply(raw) {
+function assertScopedApply(raw) {
   const workflow = parseYaml(raw);
   const apply = stepNamed(workflow, STEP.apply);
   expect(apply.id).toBe("apply");
   expect(apply.if).toBe("inputs.preflight_only == false");
   expect(apply.run).toMatch(/^set -euo pipefail$/m);
   const invocations = [...apply.run.matchAll(/node \.\/scripts\/doks-cluster-addons\.mjs([^|\n]*)/g)];
-  expect(invocations.map((match) => match[1].trim())).toEqual(["--environment staging 2>&1"]);
-  expect(apply.run).toContain(`${PLANNER} --environment staging 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"`);
+  expect(invocations.map((match) => match[1].trim())).toEqual(['--environment staging "${component_args[@]}" 2>&1']);
+  expect(apply.run).toContain("true) component_args=(--component ingress-nginx --existing-ingress-only) ;;");
+  expect(apply.run).toContain("false) component_args=() ;;");
+  expect(apply.run).toContain("*) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;");
 
   for (const step of allSteps(workflow)) {
     expect(step["continue-on-error"], `${step.name ?? step.uses} masks a failure`).toBeUndefined();
@@ -221,9 +370,32 @@ function assertBoundedEvidence(raw) {
   const before = stepNamed(workflow, STEP.before);
   expect(before.if).toBeUndefined();
   expect(before.run).toContain('> "$EVIDENCE_DIR/helm-releases-before.json"');
+  expect(before.run).toContain('.name == "ingress-nginx"))');
+  expect(before.run).toContain(
+    'select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}',
+  );
+  expect(before.run).toContain('[.revision, .chart, .app_version] | join(",") == $expected');
+  expect(before.run).toContain("jq -es -f ./scripts/staging-ingress-load-balancer-receipt.jq");
+  expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
+  expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
   const after = stepNamed(workflow, STEP.after);
   expect(after.if).toBe("always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')");
   expect(after.run).toContain('> "$EVIDENCE_DIR/helm-releases-after.json"');
+  expect(after.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
+  expect(after.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
+  expect(after.run).toContain('if [ "$APPLY_OUTCOME" = "success" ]; then');
+  expect(after.run).toContain('if [ "$APPLY_OUTCOME" = "failure" ]; then');
+  expect(after.run).toContain("jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq");
+  expect(after.run).toContain(
+    'cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"',
+  );
+  expect(after.run).toContain("rollout status deployment/ingress-nginx-controller");
+  expect(after.run).toContain("app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller");
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"');
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json"');
+  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"');
+  expect(after.run).toContain("unchanged/unchanged/unchanged) readback=restored-baseline");
   for (const step of [before, after]) {
     expect(step.run).toContain("{name, namespace, chart, app_version, revision, status}");
   }
@@ -277,7 +449,7 @@ const assertions = {
   "dispatch boundary": assertDispatchBoundary,
   "step-local secrets": assertStepLocalSecrets,
   "staging-only context": assertStagingOnlyContext,
-  "real full apply": assertRealFullApply,
+  "scoped apply": assertScopedApply,
   "bounded evidence": assertBoundedEvidence,
 };
 
@@ -286,6 +458,7 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
   const run = stepNamed(parseYaml(source), name).run;
   const stubs = `
     EVIDENCE_DIR="$3"
+    INGRESS_NGINX_ONLY=false
     mock_version="$1"
     mock_version_exit="$2"
     mkdir() { :; }
@@ -322,6 +495,170 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
 }
 
 describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
+  it.each(["exact", "chart", "app version", "revision", "missing", "failed", "duplicate deployed", "mixed status"])(
+    "SYNTHETIC ingress before-apply baseline: %s",
+    (scenario) =>
+      ingressEvidenceFixture(({ before, run, helm }) => {
+        const changed = {
+          chart: { chart: "other-chart-4.11.3" },
+          "app version": { app_version: "1.11.4" },
+          revision: { revision: "4" },
+          failed: { status: "failed" },
+        }[scenario];
+        const inventory = scenario === "missing" ? [] : [{ ...helm, ...changed }];
+        if (scenario === "mixed status" || scenario === "duplicate deployed") {
+          inventory.push({ ...helm, revision: "4", status: scenario === "mixed status" ? "failed" : "deployed" });
+        }
+        const result = run(before, inventory);
+        expect(result.error).toBeUndefined();
+        expect(result.status === 0).toBe(scenario === "exact");
+      }),
+  );
+
+  it.each([
+    ["unchanged", "restored-baseline", 0],
+    ["changed", "drifted", 1],
+    ["missing IPv4", "drifted", 1],
+    ["missing status", "drifted", 1],
+    ["malformed status", "unverified", 1],
+    ["malformed ingress", "unverified", 1],
+    ["raw NUL", "unverified", 1],
+    ["unavailable", "unverified", 1],
+  ])("SYNTHETIC failed ingress apply reads back the %s Service", (scenario, expected, status) =>
+    ingressEvidenceFixture(({ before, after, run, helm, service, readReceipt }) => {
+      expect(run(before).status).toBe(0);
+      const serviceFixture =
+        scenario === "unavailable"
+          ? ""
+          : JSON.stringify({
+              ...service,
+              metadata: {
+                ...service.metadata,
+                uid: scenario === "changed" ? "synthetic-changed-service" : service.metadata.uid,
+                name: scenario === "raw NUL" ? "ingress-nginx-con@NUL@troller" : service.metadata.name,
+              },
+              status:
+                scenario === "missing status"
+                  ? undefined
+                  : ({
+                      "missing IPv4": { loadBalancer: {} },
+                      "malformed status": "synthetic-malformed",
+                      "malformed ingress": { loadBalancer: { ingress: ["not-an-object"] } },
+                    }[scenario] ?? service.status),
+            });
+      const result = run(after, [{ ...helm, revision: "5" }], serviceFixture);
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(status);
+      expect(readReceipt()).toEqual({
+        result: expected,
+        service: status === 0 ? "unchanged" : expected,
+        release: "unchanged",
+        images: "unchanged",
+      });
+    }),
+  );
+  it("SYNTHETIC ingress rollout timeout retains an unready Pod without a strict receipt", () =>
+    ingressEvidenceFixture(({ before, after, run, appliedHelm, pods, readImages, readPodDiagnostics }) => {
+      expect(run(before).status).toBe(0);
+      pods.items[0].status.conditions[0].status = "False";
+      pods.items[0].status.containerStatuses[0].ready = false;
+      pods.items[0].spec = { containers: [{ env: [{ name: "SYNTHETIC", value: "not-in-diagnostics" }] }] };
+      expect(
+        run(after, [appliedHelm], undefined, {
+          APPLY_OUTCOME: "success",
+          PODS_FIXTURE: JSON.stringify(pods),
+          ROLLOUT_FIXTURE: "1",
+        }).status,
+      ).toBe(1);
+      expect(() => readImages()).toThrow();
+      expect(readPodDiagnostics()).toEqual([
+        {
+          pod: "synthetic-controller",
+          podReady: false,
+          controllerReady: false,
+          image: "synthetic:prior",
+          imageID: "synthetic@sha256:prior",
+        },
+      ]);
+    }));
+
+  it.each(["success", "failure"])("SYNTHETIC %s apply rejects any raw NUL in Pod evidence", (outcome) =>
+    ingressEvidenceFixture(({ before, after, run, appliedHelm, pods, readImages, readReceipt, readPodDiagnostics }) => {
+      expect(run(before).status).toBe(0);
+      pods.items[0].status.conditions[0].type = "Rea@NUL@dy";
+      expect(
+        run(after, outcome === "success" ? [appliedHelm] : undefined, undefined, {
+          APPLY_OUTCOME: outcome,
+          PODS_FIXTURE: JSON.stringify(pods),
+        }).status,
+      ).toBe(1);
+      expect(() => readImages()).toThrow();
+      expect(() => readPodDiagnostics()).toThrow();
+      if (outcome === "failure") {
+        expect(readReceipt()).toEqual({
+          result: "unverified",
+          service: "unchanged",
+          release: "unchanged",
+          images: "unverified",
+        });
+      }
+    }),
+  );
+  it("SYNTHETIC failed ingress apply does not restore a non-Ready Pod with a ready container", () =>
+    ingressEvidenceFixture(({ before, after, run, pods, readReceipt }) => {
+      expect(run(before).status).toBe(0);
+      pods.items[0].status.conditions[0].status = "False";
+      expect(run(after, undefined, undefined, { PODS_FIXTURE: JSON.stringify(pods) }).status).toBe(1);
+      expect(readReceipt()).toEqual({
+        result: "unverified",
+        service: "unchanged",
+        release: "unchanged",
+        images: "unverified",
+      });
+    }));
+
+  it.each([
+    "no release",
+    "unchanged baseline",
+    "old chart",
+    "wrong app version",
+    "old revision",
+    "malformed revision",
+    "failed release",
+    "duplicate release",
+  ])("SYNTHETIC successful planner cannot prove ingress apply with %s", (scenario) =>
+    ingressEvidenceFixture(({ before, after, run, helm, appliedHelm }) => {
+      expect(run(before).status).toBe(0);
+      const inventory = {
+        "no release": [],
+        "unchanged baseline": [helm],
+        "old chart": [{ ...appliedHelm, chart: helm.chart }],
+        "wrong app version": [{ ...appliedHelm, app_version: helm.app_version }],
+        "old revision": [{ ...appliedHelm, revision: helm.revision }],
+        "malformed revision": [{ ...appliedHelm, revision: "4.5" }],
+        "failed release": [{ ...appliedHelm, status: "failed" }],
+        "duplicate release": [appliedHelm, { ...appliedHelm, revision: "5" }],
+      }[scenario];
+      const result = run(after, inventory, undefined, { APPLY_OUTCOME: "success" });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Could not verify the pinned ingress controller");
+    }),
+  );
+  it.each([
+    ["normal", {}, 0],
+    ["rollout timeout", { ROLLOUT_FIXTURE: "1" }, 1],
+    ["version query", { VERSION_FIXTURE: "" }, 1],
+  ])(
+    "SYNTHETIC successful ingress planner retains controller evidence with %s readback",
+    (_scenario, overrides, status) =>
+      ingressEvidenceFixture(({ before, after, run, appliedHelm, readImages }) => {
+        expect(run(before).status).toBe(0);
+        expect(run(after, [appliedHelm], undefined, { APPLY_OUTCOME: "success", ...overrides }).status).toBe(status);
+        expect(readImages()).toHaveLength(1);
+      }),
+  );
+
   it("is named for the dispatch route the #9951 rollout calls", () => {
     expect(parseYaml(source).name).toBe("Platform Staging Cluster Add-ons");
   });
@@ -408,6 +745,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       ],
       [
         "dispatch boundary",
+        "an older ingress-only release ref",
+        (raw) => replaceOnce(raw, '"$RELEASE_REF" != "$GITHUB_SHA"', '-z "$RELEASE_REF"'),
+      ],
+      [
+        "dispatch boundary",
         "an interpolated release ref",
         (raw) => replaceOnce(raw, '--release-ref "$RELEASE_REF"', '--release-ref "${{ inputs.release_ref }}"'),
       ],
@@ -463,18 +805,19 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           ),
       ],
       [
-        "real full apply",
+        "scoped apply",
         "a dry-run apply",
-        (raw) =>
-          replaceOnce(raw, `${PLANNER} --environment staging 2>&1`, `${PLANNER} --environment staging --dry-run 2>&1`),
+        (raw) => replaceOnce(raw, `${PLANNER} --environment staging `, `${PLANNER} --environment staging --dry-run `),
       ],
       [
-        "real full apply",
-        "an apply in preflight runs",
-        (raw) => mutate(raw, (wf) => delete stepNamed(wf, STEP.apply).if),
+        "scoped apply",
+        "an unscoped ingress run",
+        (raw) => replaceOnce(raw, "(--component ingress-nginx --existing-ingress-only)", "()"),
       ],
+      ["scoped apply", "installation in ingress-only", (raw) => replaceOnce(raw, " --existing-ingress-only", "")],
+      ["scoped apply", "an apply in preflight runs", (raw) => mutate(raw, (wf) => delete stepNamed(wf, STEP.apply).if)],
       [
-        "real full apply",
+        "scoped apply",
         "a mutation outside the planner",
         (raw) =>
           mutate(raw, (wf) => {
@@ -483,7 +826,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           }),
       ],
       [
-        "real full apply",
+        "scoped apply",
         "a masked failure",
         (raw) => mutate(raw, (wf) => (stepNamed(wf, STEP.apply)["continue-on-error"] = true)),
       ],
@@ -508,6 +851,27 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         "no after inventory",
         (raw) => replaceOnce(raw, '> "$EVIDENCE_DIR/helm-releases-after.json"', "> /dev/null"),
       ],
+      [
+        "bounded evidence",
+        "an ingress baseline that ignores the approved revision",
+        (raw) => replaceOnce(raw, "[.revision, .chart, .app_version]", "[.chart, .app_version]"),
+      ],
+      [
+        "bounded evidence",
+        "no failed ingress readback",
+        (raw) => replaceOnce(raw, '> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"', "> /dev/null"),
+      ],
+      [
+        "bounded evidence",
+        "a restored receipt without all matches",
+        (raw) =>
+          replaceOnce(
+            raw,
+            "unchanged/unchanged/unchanged) readback=restored-baseline",
+            "*) readback=restored-baseline",
+          ),
+      ],
+      ["bounded evidence", "no load balancer comparison", (raw) => replaceOnce(raw, "cmp -s", "test -e")],
     ];
 
     it.each(cases)("%s rejects %s", (label, _description, change) => {
