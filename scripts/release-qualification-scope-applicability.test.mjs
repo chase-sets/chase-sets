@@ -31,6 +31,14 @@ const AC12_FIXTURE = JSON.parse(
   readFileSync(new URL("./fixtures/release-qualification-ac12/ac12-candidate-sweep-v1.json", import.meta.url), "utf8"),
 );
 
+function resolveAc12PinnedCommit(sha) {
+  try {
+    return execFileSync("git", ["rev-parse", "--verify", `${sha}^{commit}`], { encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+}
+
 function assertAc12PinnedEvidence(evidence, candidate, mergeBase) {
   const tree = (sha) => execFileSync("git", ["rev-parse", `${sha}^{tree}`], { encoding: "utf8" }).trim();
   const governed = (sha) =>
@@ -1012,27 +1020,20 @@ describe("release qualification applicability evaluator", () => {
       false,
     );
 
+    const candidate = resolveAc12PinnedCommit(AC12_PINNED_CANDIDATE);
+    const mergeBase = resolveAc12PinnedCommit(AC12_PINNED_MERGE_BASE);
+    process.stdout.write(
+      `AC12_PINNED_EVIDENCE ${JSON.stringify({ branch: candidate && mergeBase ? "live" : "fallback" })}\n`,
+    );
     expect(AC12_FIXTURE.schemaVersion).toBe("release-qualification-ac12-fixture/v1");
     expect(AC12_FIXTURE.candidate.sha).toBe(AC12_PINNED_CANDIDATE);
     expect(AC12_FIXTURE.mergeBase.sha).toBe(AC12_PINNED_MERGE_BASE);
     expect(AC12_FIXTURE.candidate.treeSha).not.toBe(AC12_FIXTURE.mergeBase.treeSha);
-    const resolvePinnedCommit = (sha) => {
-      try {
-        return execFileSync("git", ["rev-parse", "--verify", `${sha}^{commit}`], { encoding: "utf8" }).trim();
-      } catch {
-        return null;
-      }
-    };
-    const candidate = resolvePinnedCommit(AC12_FIXTURE.candidate.sha);
-    const mergeBase = resolvePinnedCommit(AC12_FIXTURE.mergeBase.sha);
-    process.stdout.write(
-      `AC12_PINNED_EVIDENCE ${JSON.stringify({ branch: candidate && mergeBase ? "live" : "fallback" })}\n`,
-    );
     assertAc12PinnedEvidence(AC12_FIXTURE, candidate, mergeBase);
   });
 
   it("AC12 fallback rejects a tampered merge-base tree or governed digest", () => {
-    const mergeBase = AC12_FIXTURE.mergeBase.sha;
+    const mergeBase = resolveAc12PinnedCommit(AC12_PINNED_MERGE_BASE);
     const expectFailureContaining = (run, expected) => {
       let error;
       try {
