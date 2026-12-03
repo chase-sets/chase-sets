@@ -472,6 +472,7 @@ jobs:
                   | cmp -s "$EVIDENCE_DIR/ingress-nginx-history-after.json" -; then
                 release=verified-rollback
               else
+                release=unverified
                 echo 'Could not verify exact ingress controller template restoration on the observed Helm revision.' >&2
               fi
             fi
@@ -494,7 +495,6 @@ jobs:
               fi
               readback=unverified
               case "$load_balancer/$release/$images" in
-                */rollback-candidate/*) release=unverified ;;
                 *drifted*) readback=drifted ;;
                 unchanged/unchanged-baseline/unchanged) readback=unchanged-baseline ;;
                 unchanged/verified-rollback/unchanged) readback=verified-rollback ;;

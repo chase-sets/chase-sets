@@ -731,6 +731,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   it.each([
     ["unchanged", "verified-rollback", 0],
     ["changed", "drifted", 1],
+    ["changed with unreadable rollback manifest", "drifted", 1],
     ["missing IPv4", "drifted", 1],
     ["missing status", "drifted", 1],
     ["malformed status", "unverified", 1],
@@ -741,6 +742,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   ])("SYNTHETIC failed ingress apply reads back the %s Service", (scenario, expected, status) =>
     ingressEvidenceFixture(({ before, after, run, rolledBackHelm, rollbackHistory, service, readReceipt }) => {
       expect(run(before).status).toBe(0);
+      const unreadableRollback = scenario === "changed with unreadable rollback manifest";
       const serviceFixture =
         scenario === "unavailable"
           ? ""
@@ -750,7 +752,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
                 scenario === "unrelated selector" ? { ...service.spec, selector: { app: "unrelated" } } : service.spec,
               metadata: {
                 ...service.metadata,
-                uid: scenario === "changed" ? "synthetic-changed-service" : service.metadata.uid,
+                uid: scenario.startsWith("changed") ? "synthetic-changed-service" : service.metadata.uid,
                 name: scenario === "raw NUL" ? "ingress-nginx-con@NUL@troller" : service.metadata.name,
               },
               status:
@@ -762,13 +764,16 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
                       "malformed ingress": { loadBalancer: { ingress: ["not-an-object"] } },
                     }[scenario] ?? service.status),
             });
-      const result = run(after, [rolledBackHelm], serviceFixture, { HISTORY_FIXTURE: JSON.stringify(rollbackHistory) });
+      const result = run(after, [rolledBackHelm], serviceFixture, {
+        HISTORY_FIXTURE: JSON.stringify(rollbackHistory),
+        ...(unreadableRollback && { RESTORED_MANIFEST_EXIT: "19" }),
+      });
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(status);
       expect(readReceipt()).toEqual({
         result: expected,
         service: status === 0 ? "unchanged" : expected,
-        release: "verified-rollback",
+        release: unreadableRollback ? "unverified" : "verified-rollback",
         images: "unchanged",
       });
     }),
