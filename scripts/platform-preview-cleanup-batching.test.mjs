@@ -14,6 +14,7 @@ import { repoRoot } from "./lib/repo.mjs";
 
 const workflowPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml");
 const authorityPath = path.join(repoRoot, ".github/authority/platform-preview-cleanup/destroy-preview.json");
+const closedPrValidator = path.join(repoRoot, "scripts/lib/preview-cleanup-closed-pr.mjs").replaceAll("\\", "/");
 // 62 s historical worst single target (run 39475717987) plus two terraform init -reconfigure steps.
 const measuredWorstSingleTargetSeconds = 66;
 
@@ -81,7 +82,14 @@ function fixtureTargets(count) {
   });
 }
 
-function executeClosedRecheck({ pr, apiFailure = false, guarded = true, refType = "branch", refName = "main" }) {
+function executeClosedRecheck({
+  pr,
+  apiFailure = false,
+  guarded = true,
+  refType = "branch",
+  refName = "main",
+  expectedHead = "",
+}) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-closed-recheck-")).replaceAll("\\", "/");
   roots.push(root);
   const repository = "chase-sets/chase-sets";
@@ -90,6 +98,7 @@ function executeClosedRecheck({ pr, apiFailure = false, guarded = true, refType 
   const run = renderWorkflowRun(step("destroy-preview", "Resolve cleanup target numbers").run, {
     "${{ github.event_name }}": "workflow_dispatch",
     "${{ matrix.pr_number }}": "12259",
+    "./scripts/lib/preview-cleanup-closed-pr.mjs": `"${closedPrValidator}"`,
   });
   const child = spawnSync(
     bashLauncher,
@@ -107,6 +116,7 @@ function executeClosedRecheck({ pr, apiFailure = false, guarded = true, refType 
         ...process.env,
         CLOSED_PR_RECHECK: String(guarded),
         DEFAULT_BRANCH: "main",
+        EXPECTED_PR_HEAD: expectedHead,
         FIXTURE_API_FAILURE: String(apiFailure),
         FIXTURE_PR: JSON.stringify(pr),
         GITHUB_OUTPUT: outputFile,
@@ -131,10 +141,14 @@ function executeClosedRecheck({ pr, apiFailure = false, guarded = true, refType 
   return { ...child, target: read(targetFile), output: read(outputFile), calls: read(`${root}/calls`) };
 }
 
+const closedHead = "c".repeat(40);
 const closedPullRequest = {
   number: 12259,
   state: "closed",
   closed_at: "2026-12-03T20:00:00Z",
+  merged: false,
+  merged_at: null,
+  head: { sha: closedHead },
   base: { ref: "main", repo: { full_name: "chase-sets/chase-sets" } },
 };
 
@@ -147,12 +161,28 @@ describe("closed preview cleanup re-check", () => {
     expect(result.output).toContain("target_file=");
   });
 
+  it("accepts a merged PR when its observed head and native merge metadata match", () => {
+    const result = executeClosedRecheck({
+      expectedHead: closedHead,
+      pr: { ...closedPullRequest, merged: true, merged_at: closedPullRequest.closed_at },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.target?.trim()).toBe("12259");
+  });
+
   it.each([
     ["reopened", { pr: { ...closedPullRequest, state: "open" } }],
     ["wrong PR", { pr: { ...closedPullRequest, number: 12247 } }],
     ["wrong repository", { pr: { ...closedPullRequest, base: { ref: "main", repo: { full_name: "other/repo" } } } }],
     ["wrong PR base", { pr: { ...closedPullRequest, base: { ...closedPullRequest.base, ref: "next" } } }],
     ["missing closure", { pr: { ...closedPullRequest, closed_at: null } }],
+    ["invalid closure date", { pr: { ...closedPullRequest, closed_at: "2026-02-30T00:00:00Z" } }],
+    ["untyped number", { pr: { ...closedPullRequest, number: "12259" } }],
+    ["untyped merge status", { pr: { ...closedPullRequest, merged: "false" } }],
+    ["missing merge evidence", { pr: { ...closedPullRequest, merged: true } }],
+    ["missing head", { pr: { ...closedPullRequest, head: null } }],
+    ["invalid head", { pr: { ...closedPullRequest, head: { sha: "invalid" } } }],
+    ["changed head after scheduling", { pr: closedPullRequest, expectedHead: "a".repeat(40) }],
     ["failed API with plausible body", { pr: closedPullRequest, apiFailure: true }],
     ["dispatched on a tag", { pr: closedPullRequest, refType: "tag" }],
     ["dispatched off main", { pr: closedPullRequest, refName: "next" }],
@@ -188,7 +218,12 @@ function executeClosedSchedule(namespaces, overrides = {}) {
       ...overrides,
     }),
   );
-  const run = step("retire-idle-draft-previews", "Dispatch confirmed closed preview retirements").run;
+  const run = renderWorkflowRun(
+    step("retire-idle-draft-previews", "Dispatch confirmed closed preview retirements").run,
+    {
+      "./scripts/lib/preview-cleanup-closed-pr.mjs": `"${closedPrValidator}"`,
+    },
+  );
   const child = spawnSync(
     bashLauncher,
     [
@@ -201,7 +236,8 @@ function executeClosedSchedule(namespaces, overrides = {}) {
         "  number=${4##*/}",
         "  state=closed ref=main",
         '  case "$number" in 12259) state=open ;; 12260) ref=next ;; 12261) return 1 ;; esac',
-        '  printf \'{"number":%s,"state":"%s","closed_at":"2026-12-03T20:00:00Z","base":{"ref":"%s","repo":{"full_name":"chase-sets/chase-sets"}}}\\n\' "$number" "$state" "$ref"',
+        '  if [ "$number" = 12266 ]; then printf \'{"number":12266,"state":"closed","closed_at":"2026-12-03T20:00:00Z","base":{"ref":"main","repo":{"full_name":"chase-sets/chase-sets"}}}\\n\'; return 0; fi',
+        `  printf '{"number":%s,"state":"%s","closed_at":"2026-12-03T20:00:00Z","merged":false,"merged_at":null,"head":{"sha":"${closedHead}"},"base":{"ref":"%s","repo":{"full_name":"chase-sets/chase-sets"}}}\\n' "$number" "$state" "$ref"`,
         "}",
         run,
       ].join("\n"),
@@ -242,11 +278,13 @@ describe("automatic closed preview cleanup", () => {
       { ...scheduledNamespace(12264), namespace: "foreign" },
       scheduledNamespace(12265),
       scheduledNamespace(12265),
+      scheduledNamespace(12266),
     ]);
     expect(result.status, result.stderr).toBe(0);
     expect(result.calls).toEqual([
       ...[12259, 12260, 12261, 12265].map((number) => `api --method GET repos/chase-sets/chase-sets/pulls/${number}`),
-      "workflow run platform-preview-cleanup.yml --repo chase-sets/chase-sets --ref main -f pr_number=12265 -f closed_pr_recheck=true",
+      `workflow run platform-preview-cleanup.yml --repo chase-sets/chase-sets --ref main -f pr_number=12265 -f closed_pr_recheck=true -f expected_pr_head=${closedHead}`,
+      "api --method GET repos/chase-sets/chase-sets/pulls/12266",
     ]);
   });
 
@@ -267,6 +305,38 @@ describe("automatic closed preview cleanup", () => {
       expect(result.calls).toEqual([]);
     },
   );
+});
+
+describe("manual preview cleanup input validation", () => {
+  it.each([
+    ["conflicting modes", "true", "true", "", "12259", false],
+    ["head without closed mode", "false", "false", closedHead, "12259", false],
+    ["malformed expected head", "false", "true", "stale", "12259", false],
+    ["zero expected head", "false", "true", "0".repeat(40), "12259", false],
+    ["invalid PR number", "false", "false", "", "9007199254740992", false],
+    ["legacy emergency", "false", "false", "", "12259", true],
+    ["idle draft", "true", "false", "", "12259", true],
+    ["closed manual", "false", "true", "", "12259", true],
+    ["closed scheduled dispatch", "false", "true", closedHead, "12259", true],
+  ])("handles %s before any infrastructure setup", (_label, idle, closed, head, pr, allowed) => {
+    const validation = step("discover-preview-cleanup", "Validate manual cleanup inputs");
+    expect(workflow().jobs["discover-preview-cleanup"].steps[0]).toEqual(validation);
+    expect(validation.if).toBe("github.event_name == 'workflow_dispatch'");
+    const result = spawnSync(bashLauncher, ["-c", `${validation.run}\nprintf 'setup-reached\\n'`], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        PR_NUMBER: pr,
+        IDLE_DRAFT_RECHECK: idle,
+        CLOSED_PR_RECHECK: closed,
+        EXPECTED_PR_HEAD: head,
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(result.status).toBe(allowed ? 0 : 1);
+    expect(result.stdout.trim()).toBe(allowed ? "setup-reached" : "");
+  });
 });
 
 function executeCleanup({ eventName = "schedule", failure = "none", contextOutcome = "success" } = {}) {
