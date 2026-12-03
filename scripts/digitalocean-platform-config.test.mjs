@@ -4689,7 +4689,8 @@ describe("DigitalOcean platform configuration", () => {
       always() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' || needs.static.result == 'success') &&
+      (needs['change-scope'].outputs.static_required != 'true' ||
+       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
       (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
       (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') &&
       (needs['change-scope'].outputs.db_tests_required != 'true' || needs['db-tests'].result == 'success') &&
@@ -4785,6 +4786,7 @@ describe("DigitalOcean platform configuration", () => {
     const expectedRequiredCalls = [
       'require_job "Known Failure Guard" "${{ needs[\'known-failure-guard\'].result }}" "${{ needs[\'change-scope\'].outputs.known_failure_guard_required }}"',
       'require_job "Change Scope" "${{ needs[\'change-scope\'].result }}" "${{ needs[\'change-scope\'].outputs.change_scope_required }}"',
+      'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
       'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
       'require_job "Typecheck" "${{ needs.typecheck.result }}" "${{ needs[\'change-scope\'].outputs.typecheck_required }}"',
       'require_job "Unit Tests" "${{ needs[\'unit-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.unit_tests_required }}"',

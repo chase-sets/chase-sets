@@ -1656,12 +1656,16 @@ describe("shared CI gate plan", () => {
   it("runs the TCGplayer boundary guard in static checks before preview deployment", () => {
     const staticSource = workflowJob(headWorkflow, "static-source").text;
     const preview = workflowJob(headWorkflow, "preview-deploy-smoke").text;
+    const compose = workflowJob(headWorkflow, "compose-preview-smoke").text;
     const rootPackage = JSON.parse(readFileSync("package.json", "utf8"));
     const structureEntrypoint = readFileSync("scripts/check-structure.mjs", "utf8");
     const structureRun = readFileSync("scripts/check-structure/run.mjs", "utf8");
     expect(staticSource).toContain("run: pnpm run verify:static");
     expect(staticSource).toContain("Run static checks");
-    expect(preview).toContain("needs.static.result == 'success'");
+    for (const consumer of [preview, compose]) {
+      expect(consumer).toContain("      - static-source\n      - static\n");
+      expect(consumer).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
+    }
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");
     expect(rootPackage.scripts["check:structure"]).toMatch(/^node \.\/scripts\/check-structure\.mjs/);
