@@ -95,6 +95,19 @@ function templateDigest(deployment, fromManifest = false) {
         terminationMessagePath: "/dev/termination-log",
         terminationMessagePolicy: "File",
       });
+      if (field === "containers" && container.name === "controller" && Array.isArray(container.env)) {
+        for (const env of container.env) {
+          const fieldRef = env?.valueFrom?.fieldRef;
+          if (
+            isRecord(fieldRef) &&
+            ((env.name === "POD_NAME" && fieldRef.fieldPath === "metadata.name") ||
+              (env.name === "POD_NAMESPACE" && fieldRef.fieldPath === "metadata.namespace")) &&
+            !Object.hasOwn(fieldRef, "apiVersion")
+          ) {
+            fieldRef.apiVersion = "v1";
+          }
+        }
+      }
     }
   }
   if (Object.hasOwn(spec, "volumes")) {

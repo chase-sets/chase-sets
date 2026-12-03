@@ -57,7 +57,7 @@ def strict_images($replicaSet; $declared; $expected):
 def controller:
   $ARGS.named.selector as $selector
   | . as [$sample, $replicaSets, $pods]
-  | (if $ARGS.named.expectedImage == null then $sample else $sample.deployment end) as $deployment
+  | $sample.deployment as $deployment
   | ($deployment.metadata.annotations[apply_annotation]) as $marker
   | ($deployment.spec.replicas | select(positive_int)) as $count
   | ($deployment.metadata.annotations["deployment.kubernetes.io/revision"] | revision) as $revision
@@ -72,7 +72,7 @@ def controller:
         and (.status.unavailableReplicas // 0) == 0)
       and ($marker == null or ($marker | apply_id))
       and ($ARGS.named.applyId == null or $marker == $ARGS.named.applyId)
-      and ($ARGS.named.expectedImage == null or ($sample.digest | type == "string" and test("^[0-9a-f]{64}\\z")))
+      and ($sample.digest | type == "string" and test("^[0-9a-f]{64}\\z"))
       and ($replicaSets.items | type == "array")
       and ($pods.items | type == "array" and all(.[]; type == "object" and (.metadata | type == "object"
         and (.deletionTimestamp == null or (.deletionTimestamp | type == "string"
@@ -91,8 +91,8 @@ def controller:
   | {
       deploymentUID: $deployment.metadata.uid, replicaSetUID: $replicaSet.metadata.uid,
       revision: $revision, applyId: $marker, templateHash: $hash, replicas: $count,
-      declaredImage: $declared[0], pods: $ready
-    } + (if $ARGS.named.expectedImage == null then {} else {manifestComparableDigest: $sample.digest} end);
+      declaredImage: $declared[0], pods: $ready, manifestComparableDigest: $sample.digest
+    };
 
 def release_tuple: {revision: (.revision | revision), chart, app_version, status};
 
@@ -128,7 +128,7 @@ def transition:
         and $attempt.revision == $baseline.revision + 1 and $attempt.status == "failed" and $attempt.rollbackTo == null
         and ($attempt | {chart, app_version}) == ($expected | {chart, app_version})
         and . == (($superseded + [$attempt, $current]) | .[-3:]))
-      | {result: "verified-rollback", attempt: $attempt.revision, revision: $current.revision}
+      | {result: "rollback-candidate", attempt: $attempt.revision, revision: $current.revision}
     end;
 
 def bounded_string($max): if type == "string" then .[:$max] else null end;

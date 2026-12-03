@@ -222,12 +222,19 @@ helm() {
   case "$*" in
     'version --template {{.Version}}') printf '%s' 'v4.2.3' ;;
     'list -A --output json') printf '%s\n' "$HELM_FIXTURE" ;;
-    'history ingress-nginx --namespace ingress-nginx --max 3 --output json') wire_fixture "$HISTORY_FIXTURE" ;;
+    'history ingress-nginx --namespace ingress-nginx --max 3 --output json')
+      if [ -s "$EVIDENCE_DIR/ingress-nginx-history-after.json" ]; then
+        wire_fixture "$HISTORY_RECHECK_FIXTURE"
+      else
+        wire_fixture "$HISTORY_FIXTURE"
+      fi ;;
     'get values ingress-nginx --namespace ingress-nginx --revision 4 --output json') wire_fixture "$VALUES_FIXTURE" ;;
     'get manifest ingress-nginx --namespace ingress-nginx --revision 3')
       wire_fixture "$BASELINE_MANIFEST_FIXTURE"; return "$BASELINE_MANIFEST_EXIT" ;;
     'get manifest ingress-nginx --namespace ingress-nginx --revision 4')
       wire_fixture "$ATTEMPT_MANIFEST_FIXTURE"; return "$ATTEMPT_MANIFEST_EXIT" ;;
+    'get manifest ingress-nginx --namespace ingress-nginx --revision 5')
+      wire_fixture "$RESTORED_MANIFEST_FIXTURE"; return "$RESTORED_MANIFEST_EXIT" ;;
     *) return 99 ;;
   esac
 }
@@ -281,13 +288,16 @@ kubectl() {
         INGRESS_CONTROLLER_LABELS: JSON.stringify(selector),
         HELM_FIXTURE: JSON.stringify(inventory),
         HISTORY_FIXTURE: JSON.stringify(history),
+        HISTORY_RECHECK_FIXTURE: overrides.HISTORY_FIXTURE ?? JSON.stringify(history),
         VALUES_FIXTURE: JSON.stringify({ controller: { annotations: { [marker]: applyId } } }),
         BASELINE_MANIFEST_FIXTURE: stringifyYaml(
           manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"),
         ),
         ATTEMPT_MANIFEST_FIXTURE: stringifyYaml(manifest("applied")),
+        RESTORED_MANIFEST_FIXTURE: stringifyYaml(manifest("baseline")),
         BASELINE_MANIFEST_EXIT: "0",
         ATTEMPT_MANIFEST_EXIT: "0",
+        RESTORED_MANIFEST_EXIT: "0",
         SERVICE_FIXTURE: serviceFixture,
         DEPLOYMENT_FIXTURE: JSON.stringify(deployment),
         REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
@@ -1053,15 +1063,108 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   );
 
   it.each([
+    "baseline Helm drift and unreadable revision 5",
+    "baseline Helm drift alone",
+    "unreadable revision 5 after valid partial stdout",
+    "changed revision 5 manifest",
+    "changed restored live template",
+    "later deployed revision",
+    "exact restoration",
+  ])("SYNTHETIC exact rollback templates: %s", (scenario) =>
+    ingressEvidenceFixture(
+      ({ before, after, run, rolledBackHelm, rollbackHistory, manifest, workload, readArtifact, readReceipt }) => {
+        const extraArg = "--synthetic-private-controller-arg";
+        const drift = (resource) => (resource.spec.template.spec.containers[0].args = [extraArg]);
+        const baseline = manifest("baseline");
+        const restored = manifest("baseline");
+        if (scenario.startsWith("baseline Helm drift")) drift(baseline);
+        const capture = run(before, undefined, undefined, { BASELINE_MANIFEST_FIXTURE: stringifyYaml(baseline) });
+        expect(capture.status, capture.stderr).toBe(0);
+
+        const { deployment, replicaSet } = workload("baseline", 1);
+        if (scenario === "changed restored live template") {
+          drift(deployment);
+          drift(replicaSet);
+        }
+        if (scenario === "changed revision 5 manifest") drift(restored);
+        const result = run(after, [rolledBackHelm], undefined, {
+          HISTORY_FIXTURE: JSON.stringify(rollbackHistory),
+          ...(scenario === "later deployed revision" && {
+            HISTORY_RECHECK_FIXTURE: JSON.stringify([
+              rollbackHistory[1],
+              { ...rollbackHistory[2], status: "superseded" },
+              { ...rollbackHistory[2], revision: 6, description: "Synthetic later rollout" },
+            ]),
+          }),
+          RESTORED_MANIFEST_FIXTURE:
+            scenario === "baseline Helm drift and unreadable revision 5" ? "" : stringifyYaml(restored),
+          RESTORED_MANIFEST_EXIT: scenario.includes("unreadable") ? "19" : "0",
+          DEPLOYMENT_FIXTURE: JSON.stringify(deployment),
+          REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
+        });
+
+        const expected = scenario === "exact restoration" ? "verified-rollback" : "unverified";
+        expect(readReceipt()).toMatchObject({ result: expected, release: expected, service: "unchanged" });
+        expect(result.status, result.stderr).toBe(scenario === "exact restoration" ? 0 : 1);
+        if (scenario === "exact restoration") {
+          expect(readArtifact("release-transition")).toMatchObject({ result: expected, attempt: 4, revision: 5 });
+        } else {
+          expect(() => readArtifact("release-transition")).toThrow();
+        }
+        expect(`${capture.stdout}${capture.stderr}${result.stdout}${result.stderr}`).not.toContain(extraArg);
+        expect(JSON.stringify(readArtifact("controller-images"))).not.toContain(extraArg);
+      },
+    ),
+  );
+
+  it("matches the ingress downward API default without ignoring explicit template changes", () =>
+    ingressEvidenceFixture(({ manifest, workload }) => {
+      const rendered = manifest("applied");
+      const { deployment } = workload("applied", 1);
+      const env = [
+        { name: "POD_NAME", valueFrom: { fieldRef: { fieldPath: "metadata.name" } } },
+        { name: "POD_NAMESPACE", valueFrom: { fieldRef: { fieldPath: "metadata.namespace" } } },
+      ];
+      rendered.spec.template.spec.containers[0].env = env;
+      const digest = (mode, input) => {
+        const result = spawnSync(process.execPath, ["./scripts/staging-ingress-controller-template.mjs", mode], {
+          cwd: repoRoot,
+          encoding: "utf8",
+          input: mode === "manifest" ? stringifyYaml(input) : JSON.stringify(input),
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return mode === "manifest" ? result.stdout.trim() : JSON.parse(result.stdout).digest;
+      };
+      const baseline = digest("manifest", rendered);
+      const container = deployment.spec.template.spec.containers[0];
+      container.env = structuredClone(env);
+      for (const entry of container.env) entry.valueFrom.fieldRef.apiVersion = "v1";
+      expect(digest("live", deployment)).toBe(baseline);
+      container.env[0].valueFrom.fieldRef.apiVersion = "v2";
+      expect(digest("live", deployment)).not.toBe(baseline);
+      container.env[0].valueFrom.fieldRef.apiVersion = "v1";
+      container.env[0].valueFrom.fieldRef.fieldPath = "metadata.uid";
+      expect(digest("live", deployment)).not.toBe(baseline);
+      container.env[0].valueFrom.fieldRef.fieldPath = "metadata.name";
+      deployment.spec.template.metadata.annotations = { "kubectl.kubernetes.io/restartedAt": "2026-12-02T00:00:00Z" };
+      expect(digest("live", deployment)).not.toBe(baseline);
+    }));
+
+  it.each([
     "unchanged baseline",
+    "unchanged baseline with pre-existing Helm drift",
     "incomplete history",
     "wrong rollback target",
     "unrelated Helm attempt",
     "unrelated Pod",
   ])("SYNTHETIC failed ingress apply distinguishes %s from a verified rollback", (scenario) =>
-    ingressEvidenceFixture(({ before, after, run, pods, rolledBackHelm, rollbackHistory, readReceipt }) => {
-      expect(run(before).status).toBe(0);
-      if (scenario === "unchanged baseline") {
+    ingressEvidenceFixture(({ before, after, run, pods, rolledBackHelm, rollbackHistory, manifest, readReceipt }) => {
+      const baseline = manifest("baseline");
+      if (scenario === "unchanged baseline with pre-existing Helm drift") {
+        baseline.spec.template.spec.containers[0].args = ["--synthetic-pre-existing-drift"];
+      }
+      expect(run(before, undefined, undefined, { BASELINE_MANIFEST_FIXTURE: stringifyYaml(baseline) }).status).toBe(0);
+      if (scenario.startsWith("unchanged baseline")) {
         expect(run(after).status).toBe(0);
         expect(readReceipt().result).toBe("unchanged-baseline");
         return;
