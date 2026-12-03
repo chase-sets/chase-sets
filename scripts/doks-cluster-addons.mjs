@@ -138,6 +138,15 @@ export function planClusterAddons(options = {}) {
   if (existingIngressOnly && (environment !== "staging" || component !== "ingress-nginx")) {
     throw new Error("--existing-ingress-only requires staging and --component ingress-nginx.");
   }
+  const ingressApplyId = options.ingressApplyId;
+  if (
+    ingressApplyId !== undefined &&
+    (!existingIngressOnly ||
+      typeof ingressApplyId !== "string" ||
+      !/^staging-ingress-[1-9]\d*-[1-9]\d*$/.test(ingressApplyId))
+  ) {
+    throw new Error("--ingress-apply-id requires --existing-ingress-only and a staging run and attempt ID.");
+  }
 
   const installTimeout = options.installTimeout ?? "10m";
   const issuerTimeout = options.issuerTimeout ?? "5m";
@@ -177,6 +186,9 @@ export function planClusterAddons(options = {}) {
         "defaultBackend.enabled=true",
         "--set-string",
         `${lbAnnotationKey}=${lbName}`,
+        ...(ingressApplyId === undefined
+          ? []
+          : ["--set-string", `controller.annotations.chasesets\\.com/ingress-apply-id=${ingressApplyId}`]),
         "--atomic",
         "--wait",
         "--timeout",
@@ -349,11 +361,13 @@ function parseArgs(argv) {
       }
     } else if (arg === "--existing-ingress-only") {
       options.existingIngressOnly = true;
+    } else if (arg === "--ingress-apply-id") {
+      options.ingressApplyId = argv[++index] ?? "";
     } else if (arg === "--dry-run") {
       options.dryRun = true;
     } else {
       throw new Error(
-        "Usage: node ./scripts/doks-cluster-addons.mjs [--environment staging|production] [--component ingress-nginx] [--existing-ingress-only] [--install-timeout <duration>] [--issuer-timeout <duration>] [--dry-run]",
+        "Usage: node ./scripts/doks-cluster-addons.mjs [--environment staging|production] [--component ingress-nginx] [--existing-ingress-only] [--ingress-apply-id <id>] [--install-timeout <duration>] [--issuer-timeout <duration>] [--dry-run]",
       );
     }
   }

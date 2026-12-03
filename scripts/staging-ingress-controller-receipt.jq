@@ -18,20 +18,116 @@ def matches_pinned_image($expected; $declared):
   and (.imageID | valid_runtime_id($repository));
 
 def array_or_empty: if type == "array" then . else [] end;
+def nonempty: type == "string" and length > 0;
+def positive_int: type == "number" and . > 0 and . <= 2147483647 and floor == .;
+def revision: tostring | select(test("^[1-9][0-9]{0,9}\\z")) | tonumber | select(positive_int);
+def apply_id: type == "string" and test("^staging-ingress-[1-9][0-9]*-[1-9][0-9]*\\z");
+def apply_annotation: "chasesets.com/ingress-apply-id";
 
-def strict_images:
-  $ARGS.named.expectedImage as $expected
-  |
-  [.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name as $pod
+def identity: (.name | nonempty) and (.uid | nonempty) and .namespace == "ingress-nginx";
+def owned_by($kind; $owner):
+  [.metadata.ownerReferences | array_or_empty[] | select(.controller == true)
+    | {apiVersion, kind, name, uid}] == [{apiVersion: "apps/v1", kind: $kind, name: $owner.name, uid: $owner.uid}];
+def labels_match($labels):
+  . as $actual | type == "object" and all($labels | to_entries[]; $actual[.key] == .value);
+def ready_replicas($count):
+  .spec.replicas == $count and (.metadata.generation | positive_int)
+  and .status.observedGeneration == .metadata.generation
+  and .status.replicas == $count and .status.readyReplicas == $count and .status.availableReplicas == $count;
+def declared_controller: [.containers | array_or_empty[] | select(.name == "controller") | .image];
+
+def strict_images($replicaSet; $declared; $expected):
+  [.items[] | select(.metadata.deletionTimestamp == null)
+    | if (.apiVersion == "v1" and .kind == "Pod" and (.metadata | identity) and .status.phase == "Running"
+        and owned_by("ReplicaSet"; $replicaSet.metadata)
+        and (.metadata.labels | labels_match($replicaSet.spec.selector.matchLabels))
+        and (.spec | declared_controller) == $declared) then . else error("Unattributed controller Pod") end
+    | .metadata as $pod
     | ([.status.conditions | array_or_empty[] | select(.type == "Ready") | .status] == ["True"]) as $podReady
-    | [.spec.containers | array_or_empty[] | select(.name == "controller") | .image] as $declared
     | [.status.containerStatuses | array_or_empty[] | select(.name == "controller")]
     | if length == 1 and $podReady
         and ($expected == null or (.[0] | matches_pinned_image($expected; $declared)))
-      then .[0] | {pod: $pod, image, imageID, ready}
+      then .[0] | {pod: $pod.name, uid: $pod.uid, image, imageID, ready}
       else null end]
   | select(length > 0 and all(.[]; . != null and .ready == true
-    and (.image | type == "string" and length > 0) and (.imageID | type == "string" and length > 0)));
+    and (.image | nonempty) and (.imageID | nonempty)))
+  | select((unique_by(.uid) | length) == length and (unique_by(.pod) | length) == length)
+  | sort_by(.uid);
+
+def controller:
+  $ARGS.named.selector as $selector
+  | . as [$deployment, $replicaSets, $pods]
+  | ($deployment.metadata.annotations[apply_annotation]) as $marker
+  | ($deployment.spec.replicas | select(positive_int)) as $count
+  | ($deployment.metadata.annotations["deployment.kubernetes.io/revision"] | revision) as $revision
+  | select(length == 3 and $selector != null
+      and ($deployment | .apiVersion == "apps/v1" and .kind == "Deployment"
+        and (.metadata | identity and .name == "ingress-nginx-controller" and .deletionTimestamp == null
+          and .annotations["meta.helm.sh/release-name"] == "ingress-nginx"
+          and .annotations["meta.helm.sh/release-namespace"] == "ingress-nginx")
+        and .spec.selector == {matchLabels: $selector}
+        and (.spec.template.metadata.labels | labels_match($selector))
+        and ready_replicas($count) and .status.updatedReplicas == $count
+        and (.status.unavailableReplicas // 0) == 0)
+      and ($marker == null or ($marker | apply_id))
+      and ($ARGS.named.applyId == null or $marker == $ARGS.named.applyId)
+      and ($replicaSets.items | type == "array")
+      and ($pods.items | type == "array" and all(.[]; type == "object" and (.metadata | type == "object"
+        and (.deletionTimestamp == null or (.deletionTimestamp | type == "string"
+          and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")))))))
+  # The Deployment controller finds the current template ignoring its injected hash label.
+  | [$replicaSets.items[] | select(owned_by("Deployment"; $deployment.metadata))
+    | select((.spec.template | del(.metadata.labels["pod-template-hash"])) == $deployment.spec.template)]
+  | select(length == 1) | .[0] | . as $replicaSet
+  | ($replicaSet.spec.template.metadata.labels["pod-template-hash"] | select(nonempty)) as $hash
+  | select(.apiVersion == "apps/v1" and .kind == "ReplicaSet" and (.metadata | identity and .deletionTimestamp == null)
+      and (.metadata.annotations["deployment.kubernetes.io/revision"] | revision) == $revision
+      and .spec.selector == {matchLabels: ($selector + {"pod-template-hash": $hash})}
+      and ready_replicas($count))
+  | ($deployment.spec.template.spec | declared_controller | select(length == 1 and (.[0] | nonempty))) as $declared
+  | ($pods | strict_images($replicaSet; $declared; $ARGS.named.expectedImage) | select(length == $count)) as $ready
+  | {
+      deploymentUID: $deployment.metadata.uid, replicaSetUID: $replicaSet.metadata.uid,
+      revision: $revision, applyId: $marker, templateHash: $hash, replicas: $count,
+      declaredImage: $declared[0], pods: $ready
+    };
+
+def release_tuple: {revision: (.revision | revision), chart, app_version, status};
+
+def history:
+  [$ARGS.named.inventory[0][] | select(.namespace == "ingress-nginx" and .name == "ingress-nginx")] as $listed
+  | select(length == 1 and ($listed | length) == 1) | .[0]
+  | select(type == "array" and length > 0 and length <= 3
+      and all(.[]; ((.revision | revision) // null) != null and (.chart | nonempty) and (.app_version | nonempty)
+        and (.description | nonempty) and (.status | nonempty)))
+  | map(release_tuple + {rollbackTo: ((.description | capture("^Rollback to (?<target>[1-9][0-9]*)\\z").target | revision) // null)})
+  | . as $history
+  | select(.[-1].status == "deployed" and (.[-1] | del(.rollbackTo)) == ($listed[0] | release_tuple)
+      and all(range(1; length); . as $i | $history[$i].revision == $history[$i - 1].revision + 1));
+
+def transition:
+  $ARGS.named.prior[0] as $prior
+  | $prior[-1] as $baseline
+  | ($prior | .[-1].status = "superseded") as $superseded
+  | $ARGS.named.expected as $expected
+  | .[-1] as $current
+  | .[-2] as $attempt
+  # Match the complete observed tail, including the baseline row and its status transition.
+  | if $ARGS.named.outcome == "success" then
+      select($current.revision == $baseline.revision + 1 and $current.rollbackTo == null
+        and ($current | {chart, app_version}) == ($expected | {chart, app_version})
+        and . == (($superseded + [$current]) | .[-3:]))
+      | {result: "applied", attempt: $current.revision, revision: $current.revision}
+    elif . == $prior then
+      {result: "unchanged-baseline", revision: $baseline.revision}
+    else
+      select($current.revision == $baseline.revision + 2 and $current.rollbackTo == $baseline.revision
+        and ($current | {chart, app_version}) == ($baseline | {chart, app_version})
+        and $attempt.revision == $baseline.revision + 1 and $attempt.status == "failed" and $attempt.rollbackTo == null
+        and ($attempt | {chart, app_version}) == ($expected | {chart, app_version})
+        and . == (($superseded + [$attempt, $current]) | .[-3:]))
+      | {result: "verified-rollback", attempt: $attempt.revision, revision: $current.revision}
+    end;
 
 def bounded_string($max): if type == "string" then .[:$max] else null end;
 def object_or_empty: if type == "object" then . else {} end;
@@ -53,5 +149,9 @@ def diagnostics:
         imageID: ($controller.imageID | bounded_string(512))
       }];
 
-select(length == 1) | .[0] | select(type == "object" and (.items | type == "array"))
-| if $ARGS.named.diagnostic == true then diagnostics else strict_images end
+if $ARGS.named.mode == "history" then history
+elif $ARGS.named.mode == "transition" then transition
+elif $ARGS.named.diagnostic == true then
+  select(length == 1) | .[0] | select(type == "object" and (.items | type == "array")) | diagnostics
+else controller
+end

@@ -232,6 +232,22 @@ describe("doks cluster addons planner", () => {
     }
   });
 
+  it("sets the apply ID only on the existing staging controller Deployment", () => {
+    const options = { environment: "staging", component: "ingress-nginx", existingIngressOnly: true };
+    const applyId = "staging-ingress-900000001-1";
+    const [upgrade] = planClusterAddons({ ...options, ingressApplyId: applyId });
+    const value = `controller.annotations.chasesets\\.com/ingress-apply-id=${applyId}`;
+    expect(upgrade.command[upgrade.command.indexOf(value) - 1]).toBe("--set-string");
+    expect(upgrade.command.filter((part) => part.includes(applyId))).toEqual([value]);
+    for (const invalid of [
+      { ...options, existingIngressOnly: false, ingressApplyId: applyId },
+      { ...options, ingressApplyId: `${applyId},controller.replicaCount=0` },
+      { ...options, ingressApplyId: "" },
+    ]) {
+      expect(() => planClusterAddons(invalid)).toThrow("--ingress-apply-id requires");
+    }
+  });
+
   it.each([undefined, "ingress-nginx"])("enables maintenance in both environments (component=%s)", (component) => {
     expect(ingressNginxValuesDocument.defaultBackend.enabled).toBe(false);
     for (const environment of dryRunEnvironments) {
