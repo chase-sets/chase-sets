@@ -172,6 +172,103 @@ describe("closed preview cleanup re-check", () => {
   });
 });
 
+function executeClosedSchedule(namespaces, overrides = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "preview-closed-schedule-")).replaceAll("\\", "/");
+  roots.push(root);
+  const artifacts = `${root}/artifacts/release-health`;
+  mkdirSync(artifacts, { recursive: true });
+  writeFileSync(
+    `${artifacts}/platform-preview-idle-drafts.json`,
+    JSON.stringify({
+      schemaVersion: "platform-preview-idle-drafts/v1",
+      mode: "sweep",
+      result: "success",
+      repository: "chase-sets/chase-sets",
+      namespaces,
+      ...overrides,
+    }),
+  );
+  const run = step("retire-idle-draft-previews", "Dispatch confirmed closed preview retirements").run;
+  const child = spawnSync(
+    bashLauncher,
+    [
+      "-c",
+      [
+        'timeout() { test "$1" = 15s || return 9; shift; "$@"; }',
+        "gh() {",
+        '  printf "%s\\n" "$*" >> calls',
+        '  if [ "$1" != api ]; then return 0; fi',
+        "  number=${4##*/}",
+        "  state=closed ref=main",
+        '  case "$number" in 12259) state=open ;; 12260) ref=next ;; 12261) return 1 ;; esac',
+        '  printf \'{"number":%s,"state":"%s","closed_at":"2026-12-03T20:00:00Z","base":{"ref":"%s","repo":{"full_name":"chase-sets/chase-sets"}}}\\n\' "$number" "$state" "$ref"',
+        "}",
+        run,
+      ].join("\n"),
+    ],
+    {
+      cwd: root,
+      env: { ...process.env, GITHUB_REPOSITORY: "chase-sets/chase-sets", DEFAULT_BRANCH: "main" },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  let calls = [];
+  try {
+    calls = readFileSync(`${root}/calls`, "utf8").trim().split(/\r?\n/);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return { ...child, calls };
+}
+
+const scheduledNamespace = (prNumber, decision = "not-open") => ({
+  prNumber,
+  decision,
+  namespace: `chase-sets-pr-${prNumber}`,
+});
+
+describe("automatic closed preview cleanup", () => {
+  it("checks actual scheduled candidates and dispatches only an exact closed PR with the second re-check enabled", () => {
+    const scheduled = step("retire-idle-draft-previews", "Dispatch confirmed closed preview retirements");
+    expect(scheduled.if).toContain("steps.idle-drafts.outcome == 'success'");
+    expect(scheduled.if).toContain("github.event.schedule == '47 */3 * * *'");
+    const result = executeClosedSchedule([
+      scheduledNamespace(12259),
+      scheduledNamespace(12260),
+      scheduledNamespace(12261),
+      scheduledNamespace(12262, "open-ready"),
+      scheduledNamespace(12263, "idle-draft"),
+      { ...scheduledNamespace(12264), namespace: "foreign" },
+      scheduledNamespace(12265),
+      scheduledNamespace(12265),
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls).toEqual([
+      ...[12259, 12260, 12261, 12265].map((number) => `api --method GET repos/chase-sets/chase-sets/pulls/${number}`),
+      "workflow run platform-preview-cleanup.yml --repo chase-sets/chase-sets --ref main -f pr_number=12265 -f closed_pr_recheck=true",
+    ]);
+  });
+
+  it("bounds and orders the discovery work without expanding the full daily sweep", () => {
+    const result = executeClosedSchedule(Array.from({ length: 15 }, (_, index) => scheduledNamespace(120 - index)));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls.filter((call) => call.startsWith("api"))).toEqual(
+      Array.from({ length: 10 }, (_, index) => `api --method GET repos/chase-sets/chase-sets/pulls/${106 + index}`),
+    );
+    expect(result.calls.filter((call) => call.startsWith("workflow"))).toHaveLength(10);
+  });
+
+  it.each([{ result: "failure" }, { mode: "recheck" }, { repository: "foreign/repo" }])(
+    "does not trust an incomplete or unrelated inventory %j",
+    (overrides) => {
+      const result = executeClosedSchedule([scheduledNamespace(12265)], overrides);
+      expect(result.status).not.toBe(0);
+      expect(result.calls).toEqual([]);
+    },
+  );
+});
+
 function executeCleanup({ eventName = "schedule", failure = "none", contextOutcome = "success" } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-cleanup-execution-"));
   const rootPath = root.replaceAll("\\", "/");

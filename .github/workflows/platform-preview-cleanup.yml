@@ -1396,6 +1396,46 @@ jobs:
             echo "Dispatched idle draft re-check and retirement for PR #${pr_number}."
           done
 
+      - name: Dispatch confirmed closed preview retirements
+        # The daily full sweep already owns this on its scheduled run.
+        if: ${{ !cancelled() && steps.idle-drafts.outcome == 'success' && github.event.schedule == '47 */3 * * *' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          candidates="$(
+            node - <<'NODE'
+          const fs = require("node:fs");
+          const record = JSON.parse(fs.readFileSync("artifacts/release-health/platform-preview-idle-drafts.json", "utf8"));
+          if (record.schemaVersion !== "platform-preview-idle-drafts/v1" || record.result !== "success" ||
+              record.mode !== "sweep" || record.repository !== process.env.GITHUB_REPOSITORY ||
+              !Array.isArray(record.namespaces)) {
+            throw new Error("A complete current preview inventory is required.");
+          }
+          const numbers = record.namespaces
+            .filter((entry) => entry?.decision === "not-open" && Number.isSafeInteger(entry.prNumber) &&
+              entry.prNumber > 0 && entry.namespace === `chase-sets-pr-${entry.prNumber}`)
+            .map((entry) => entry.prNumber);
+          console.log([...new Set(numbers)].sort((a, b) => a - b).slice(0, 10).join(" "));
+          NODE
+          )"
+
+          # Absence from the open-PR inventory is only a lookup hint.
+          for pr_number in ${candidates}; do
+            if ! timeout 15s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$pr_number" 2>/dev/null |
+              jq -e --arg pr "$pr_number" --arg repo "$GITHUB_REPOSITORY" --arg base "$DEFAULT_BRANCH" '
+                (.number | tostring) == $pr and .base.repo.full_name == $repo and .base.ref == $base
+                and .state == "closed" and (.closed_at | type == "string" and length > 0)
+              ' >/dev/null 2>&1; then
+              echo "Closed PR not confirmed for preview $pr_number; no cleanup was dispatched."
+              continue
+            fi
+            timeout 15s gh workflow run platform-preview-cleanup.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" \
+              -f pr_number="$pr_number" -f closed_pr_recheck=true
+            echo "Dispatched a closed-PR re-check for preview $pr_number."
+          done
+
       - name: Summarize idle draft retirement
         if: always()
         run: |

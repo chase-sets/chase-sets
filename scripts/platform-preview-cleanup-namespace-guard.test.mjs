@@ -167,7 +167,16 @@ function assertIdleDraftRetirementWorkflow(source) {
     /gh workflow run platform-preview-cleanup\.yml [^\n]*--ref main\s*\\\n\s*-f pr_number="\$\{pr_number\}" -f idle_draft_recheck=true/.test(
       dispatch?.run ?? "",
     ),
-    "each dispatch must target main and set idle_draft_recheck=true",
+    "each idle draft dispatch must target main and set idle_draft_recheck=true",
+  );
+  const closedDispatch = steps.find((step) => step.name === "Dispatch confirmed closed preview retirements");
+  check(
+    closedDispatch?.if ===
+      "${{ !cancelled() && steps.idle-drafts.outcome == 'success' && github.event.schedule == '47 */3 * * *' }}" &&
+      closedDispatch.env?.DEFAULT_BRANCH === "${{ github.event.repository.default_branch }}" &&
+      closedDispatch.run?.includes('--ref "$DEFAULT_BRANCH"') &&
+      closedDispatch.run?.includes('-f pr_number="$pr_number" -f closed_pr_recheck=true'),
+    "closed dispatch must run after scheduled inventory and set closed_pr_recheck=true on the default branch",
   );
   const upload = steps.find((step) => step.name === "Upload idle draft retirement record");
   check(
@@ -186,8 +195,10 @@ function assertIdleDraftRetirementWorkflow(source) {
     }
   }
   check(
-    source.split("gh workflow run").length === 2,
-    "the retirement job's dispatch step must be the workflow's only gh workflow run",
+    source.split("gh workflow run").length === 3 &&
+      dispatch?.run?.split("gh workflow run").length === 2 &&
+      closedDispatch?.run?.split("gh workflow run").length === 2,
+    "only the two retirement steps may dispatch preview cleanup",
   );
 
   // Re-check path: the dispatched run reuses the discover job and never
@@ -253,7 +264,12 @@ describe("idle draft preview retirement workflow (#9964)", () => {
     [
       "the dispatched run destroys without a re-check",
       (source) => source.replace(" -f idle_draft_recheck=true", ""),
-      "each dispatch must target main and set idle_draft_recheck=true",
+      "each idle draft dispatch must target main and set idle_draft_recheck=true",
+    ],
+    [
+      "the scheduled closed dispatch loses the final re-check",
+      (source) => source.replace(" -f closed_pr_recheck=true", ""),
+      "closed dispatch must run after scheduled inventory and set closed_pr_recheck=true on the default branch",
     ],
     [
       "dispatched runs can dispatch again",
