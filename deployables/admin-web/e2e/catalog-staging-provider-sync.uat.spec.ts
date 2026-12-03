@@ -7672,7 +7672,10 @@ async function wholeGameStart(
       scrydex.length <= 1 &&
       scrydex.every(({ units, plannedRequests }) => units === 0 && plannedRequests === 0);
     if (zeroSpend) {
-      if (refusal && refusal !== "preview-not-confirmable") throw new WholeGameRehearsalRefusal(refusal);
+      const emptyBlockedPreview = refusal === "preview-empty" && scopeCount === 0 && !confirmAllowed;
+      if (refusal && refusal !== "preview-not-confirmable" && !emptyBlockedPreview) {
+        throw new WholeGameRehearsalRefusal(refusal);
+      }
     } else {
       assertPaidWholeGamePreview(preview);
     }
