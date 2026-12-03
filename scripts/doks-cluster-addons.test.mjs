@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
@@ -42,6 +43,7 @@ import {
   pinned,
   planClusterAddons,
   readDoksIngressChartVersion,
+  runClusterAddons,
 } from "./doks-cluster-addons.mjs";
 
 const ingressNginxValues = readFileSync(
@@ -76,10 +78,22 @@ const plannerDeltas = [
     currentFragment: "",
   },
   {
+    name: "remove Argo repo registration",
+    decision: "Refs #12238: use the same checksummed Argo chart without a release asset redirect",
+    goldenFragment: [
+      "    {",
+      '      "name": "add Argo repo",',
+      '      "command": "helm repo add argo https://argoproj.github.io/argo-helm --force-update"',
+      "    },",
+      "",
+    ].join("\n"),
+    currentFragment: "",
+  },
+  {
     name: "refresh only the remaining remote chart repos",
-    decision: "Refs #12238: ingress-nginx no longer uses a remote repo",
+    decision: "Refs #12238: ingress-nginx and Argo Rollouts use local archives",
     goldenFragment: "helm repo update ingress-nginx jetstack argo",
-    currentFragment: "helm repo update jetstack argo",
+    currentFragment: "helm repo update jetstack",
   },
   {
     name: "install the local ingress-nginx chart archive",
@@ -87,7 +101,25 @@ const plannerDeltas = [
     goldenFragment: "ingress-nginx/ingress-nginx --version 4.11.3",
     currentFragment: "<repo>/infrastructure/helm/vendor/ingress-nginx/ingress-nginx-4.15.1.tgz --version 4.15.1",
   },
+  {
+    name: "install the local Argo Rollouts chart archive",
+    decision: "Refs #12238: pin Argo acquisition without changing chart version or Helm flags",
+    goldenFragment: "argo/argo-rollouts --version 2.41.0",
+    currentFragment: "<repo>/infrastructure/helm/vendor/argo-rollouts/argo-rollouts-2.41.0.tgz --version 2.41.0",
+  },
 ];
+const productionArgoDelta = {
+  name: "upgrade only the existing production Argo Rollouts release",
+  decision: "Production recovery permits no Argo release installation or namespace creation",
+  goldenFragment: [
+    '"name": "install Argo Rollouts controller and CRDs",',
+    '      "command": "helm upgrade --install argo-rollouts <repo>/infrastructure/helm/vendor/argo-rollouts/argo-rollouts-2.41.0.tgz --version 2.41.0 --namespace argo-rollouts --create-namespace --values',
+  ].join("\n"),
+  currentFragment: [
+    '"name": "upgrade Argo Rollouts controller and CRDs",',
+    '      "command": "helm upgrade argo-rollouts <repo>/infrastructure/helm/vendor/argo-rollouts/argo-rollouts-2.41.0.tgz --version 2.41.0 --namespace argo-rollouts --values',
+  ].join("\n"),
+};
 
 function isOutsideSourceCheckout(root) {
   const pathFromSource = relative(repositoryRoot, root);
@@ -152,16 +184,43 @@ describe("doks cluster addons planner", () => {
     expect(importSpecifiers.every((specifier) => specifier.startsWith("node:"))).toBe(true);
   });
 
-  it("plans repos, controller, cert-manager, and issuers in order", () => {
+  it("plans both pinned controllers, cert-manager, and issuers in order", () => {
     const steps = planClusterAddons({ environment: "staging" });
     expect(steps.map((step) => step.name)).toEqual([
       "add cert-manager repo",
-      "add Argo repo",
       "refresh repos",
       "install ingress-nginx controller and DigitalOcean load balancer",
       "install cert-manager",
       "install Argo Rollouts controller and CRDs",
       "install ACME cluster issuers",
+    ]);
+  });
+
+  it.each(dryRunEnvironments)("plans the unchanged Argo chart from the pinned local archive in %s", (environment) => {
+    const steps = planClusterAddons({ environment });
+    const refresh = steps.find((step) => step.name === "refresh repos");
+    expect(refresh.command).toEqual(["helm", "repo", "update", "jetstack"]);
+    const production = environment === "production";
+    const argo = steps.find(
+      (step) => step.name === `${production ? "upgrade" : "install"} Argo Rollouts controller and CRDs`,
+    );
+    expect(argo.command).toEqual([
+      "helm",
+      "upgrade",
+      ...(production ? [] : ["--install"]),
+      "argo-rollouts",
+      pinned.argoRollouts.chartPath,
+      "--version",
+      "2.41.0",
+      "--namespace",
+      "argo-rollouts",
+      ...(production ? [] : ["--create-namespace"]),
+      "--values",
+      pinned.argoRollouts.valuesFile,
+      "--atomic",
+      "--wait",
+      "--timeout",
+      "10m",
     ]);
   });
 
@@ -246,6 +305,44 @@ describe("doks cluster addons planner", () => {
     ]) {
       expect(() => planClusterAddons(invalid)).toThrow("--ingress-apply-id requires");
     }
+  });
+
+  it.each([
+    [false, "DOKS_ARGO_CHART_UNREADABLE"],
+    [true, "DOKS_ARGO_CHART_DIGEST_MISMATCH"],
+  ])("refuses the full plan before Helm but retains the ingress-only rehearsal (%s)", (exists, error) => {
+    withTemporaryDirectory("doks-argo-archive-", (root) => {
+      const script = join(root, "scripts", "doks-cluster-addons.mjs");
+      const localVendor = join(root, "infrastructure", "helm", "vendor");
+      mkdirSync(join(root, "scripts"));
+      copyFileSync(resolve("scripts", "doks-cluster-addons.mjs"), script);
+      const ingressDir = join(localVendor, "ingress-nginx");
+      mkdirSync(ingressDir, { recursive: true });
+      copyFileSync(pinned.ingressNginx.chartPath, join(ingressDir, "ingress-nginx-4.15.1.tgz"));
+      if (exists) {
+        const argoDir = join(localVendor, "argo-rollouts");
+        mkdirSync(argoDir, { recursive: true });
+        writeFileSync(join(argoDir, "argo-rollouts-2.41.0.tgz"), "changed archive");
+      }
+      const run = (args) =>
+        spawnSync(process.execPath, ["--permission", `--allow-fs-read=${root}`, script, ...args], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            PATH: root,
+            ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          },
+        });
+      const full = run(["--environment", "production"]);
+      expect(full.status).toBe(1);
+      expect(full.stderr).toContain(error);
+      expect(full.stdout).toBe("");
+      const isolated = run(["--environment", "staging", "--component", "ingress-nginx", "--dry-run"]);
+      expect(isolated.status).toBe(0);
+      expect(JSON.parse(isolated.stdout).steps.map((step) => step.name)).toEqual([
+        "install ingress-nginx controller and DigitalOcean load balancer",
+      ]);
+    });
   });
 
   it.each([undefined, "ingress-nginx"])("enables maintenance in both environments (component=%s)", (component) => {
@@ -514,6 +611,190 @@ describe("doks cluster addons planner", () => {
   });
 });
 
+describe("production Argo Rollouts existing-release guard", () => {
+  const context = "synthetic-production-context";
+  const release = {
+    name: "argo-rollouts",
+    namespace: "argo-rollouts",
+    chart: "argo-rollouts",
+    version: "2.41.0",
+    appVersion: "v1.9.0",
+    revision: 27,
+    status: "deployed",
+  };
+  const deployment = {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: {
+      name: "argo-rollouts",
+      namespace: "argo-rollouts",
+      labels: { "app.kubernetes.io/managed-by": "Helm" },
+      annotations: {
+        "meta.helm.sh/release-name": "argo-rollouts",
+        "meta.helm.sh/release-namespace": "argo-rollouts",
+      },
+    },
+  };
+  const probes = [
+    ["kubectl", "config", "current-context"],
+    [
+      "helm",
+      "get",
+      "metadata",
+      "argo-rollouts",
+      "--namespace",
+      "argo-rollouts",
+      "--kube-context",
+      context,
+      "--output",
+      "json",
+    ],
+    [
+      "kubectl",
+      "get",
+      "deployment",
+      "argo-rollouts",
+      "--namespace",
+      "argo-rollouts",
+      "--context",
+      context,
+      "--output",
+      "json",
+    ],
+  ];
+
+  function recordRun(argv, override) {
+    const calls = [];
+    const outputs = [`${context}\n`, JSON.stringify(release), JSON.stringify(deployment)];
+    const spawn = (command, args, { stdio }) => {
+      const index = calls.length;
+      calls.push([command, ...args]);
+      const child = new EventEmitter();
+      if (Array.isArray(stdio) && stdio[1] === "pipe") child.stdout = new PassThrough();
+      child.stdin = { end() {} };
+      queueMicrotask(() => {
+        const [code, output] = override?.index === index ? override.response : [0, outputs[index]];
+        child.stdout?.end(output);
+        child.emit("close", code);
+      });
+      return child;
+    };
+    const result = runClusterAddons(argv, { spawn, env: { DIGITALOCEAN_ACCESS_TOKEN: "synthetic-argo-test-token" } });
+    return { calls, result };
+  }
+
+  it("probes the established context before the first Helm write and upgrades only the existing Argo release", async () => {
+    const { calls, result } = recordRun(["--environment", "production"]);
+    await expect(result).resolves.toBe(0);
+    expect(calls.slice(0, probes.length)).toEqual(probes);
+    expect(calls[probes.length]).toEqual([
+      "helm",
+      "repo",
+      "add",
+      "jetstack",
+      "https://charts.jetstack.io",
+      "--force-update",
+    ]);
+    const upgrades = calls.filter((call) => call[0] === "helm" && call[1] === "upgrade");
+    expect(upgrades.map((call) => call.slice(-2))).toEqual(Array(4).fill(["--kube-context", context]));
+    expect(upgrades.filter((call) => call.includes("argo-rollouts"))).toEqual([
+      [
+        "helm",
+        "upgrade",
+        "argo-rollouts",
+        pinned.argoRollouts.chartPath,
+        "--version",
+        "2.41.0",
+        "--namespace",
+        "argo-rollouts",
+        "--values",
+        pinned.argoRollouts.valuesFile,
+        "--atomic",
+        "--wait",
+        "--timeout",
+        "10m",
+        "--kube-context",
+        context,
+      ],
+    ]);
+  });
+
+  it.each([
+    ["missing context", 0, [0, "\n"], "DOKS_ARGO_CONTEXT_INVALID"],
+    ["ambiguous context output", 0, [0, "context-a\ncontext-b\n"], "DOKS_ARGO_CONTEXT_INVALID"],
+    ["missing release", 1, [1, ""], 'Helm metadata" failed with exit code 1'],
+    [
+      "failed Helm probe with plausible stdout",
+      1,
+      [1, JSON.stringify(release)],
+      'Helm metadata" failed with exit code 1',
+    ],
+    ["malformed Helm JSON", 1, [0, "{"], "DOKS_ARGO_PROBE_INVALID_JSON"],
+    ["empty Helm record", 1, [0, "null"], "DOKS_ARGO_RELEASE_MISMATCH"],
+    ...Object.entries({
+      name: "other-release",
+      namespace: "other-namespace",
+      chart: "other-chart",
+      version: "2.42.0",
+      appVersion: "1.9.0",
+      status: "pending-upgrade",
+      revision: "27",
+    }).map(([key, value]) => [
+      `wrong Helm ${key}`,
+      1,
+      [0, JSON.stringify({ ...release, [key]: value })],
+      "DOKS_ARGO_RELEASE_MISMATCH",
+    ]),
+    ["missing Deployment", 2, [1, ""], 'Deployment" failed with exit code 1'],
+    ["malformed Deployment JSON", 2, [0, "{"], "DOKS_ARGO_PROBE_INVALID_JSON"],
+    ["Deployment list", 2, [0, JSON.stringify({ kind: "List", items: [deployment] })], "DOKS_ARGO_OWNERSHIP_MISMATCH"],
+    ...Object.entries({
+      name: "other-deployment",
+      namespace: "other-namespace",
+      labels: { "app.kubernetes.io/managed-by": "kubectl" },
+      annotations: { ...deployment.metadata.annotations, "meta.helm.sh/release-name": "other-release" },
+    }).map(([key, value]) => [
+      `wrong Deployment ${key}`,
+      2,
+      [0, JSON.stringify({ ...deployment, metadata: { ...deployment.metadata, [key]: value } })],
+      "DOKS_ARGO_OWNERSHIP_MISMATCH",
+    ]),
+    [
+      "wrong Helm owner namespace",
+      2,
+      [
+        0,
+        JSON.stringify({
+          ...deployment,
+          metadata: {
+            ...deployment.metadata,
+            annotations: { ...deployment.metadata.annotations, "meta.helm.sh/release-namespace": "other-namespace" },
+          },
+        }),
+      ],
+      "DOKS_ARGO_OWNERSHIP_MISMATCH",
+    ],
+  ])("refuses %s before any Helm mutation", async (_label, index, response, error) => {
+    const { calls, result } = recordRun(["--environment", "production"], { index, response });
+    await expect(result).rejects.toThrow(error);
+    expect(calls).toEqual(probes.slice(0, index + 1));
+  });
+
+  it.each([
+    { args: [], component: undefined },
+    { args: ["--component", "ingress-nginx"], component: "ingress-nginx" },
+  ])("uses the staging plan without the production ownership probe ($args)", async ({ args, component }) => {
+    const { calls, result } = recordRun(["--environment", "staging", ...args]);
+    await expect(result).resolves.toBe(0);
+    const steps = planClusterAddons({ environment: "staging", component });
+    expect(calls).toEqual(
+      steps.flatMap(({ name, command }) =>
+        name === "install cert-manager" ? [command, ["kubectl", "apply", "-f", "-"]] : [command],
+      ),
+    );
+  });
+});
+
 describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
   let syntheticSuiteRoot;
   let captureFixture;
@@ -601,7 +882,7 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
         environment,
         golden: committedGoldens[environment],
         actual: runRealDryRun({ repositoryRoot, environment }),
-        allowlist: plannerDeltas,
+        allowlist: environment === "production" ? [...plannerDeltas, productionArgoDelta] : plannerDeltas,
       });
     }
   });
