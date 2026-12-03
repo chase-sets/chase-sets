@@ -4619,9 +4619,11 @@ describe("change-scope", () => {
   it.each([
     ["scripts/digitalocean-platform-config.mjs", true],
     ["scripts/digitalocean-platform-config.test.mjs.backup", false],
+    ["scripts/digitalocean-example/runtime.test.mjs", false],
   ])("preserves deployment and cluster preview scope for DigitalOcean path %s", (file, clusterPreviewRequired) => {
     expect(classifyChanges({ changedFiles: [file, "scripts/digitalocean-platform-config.test.mjs"] })).toMatchObject({
       deployRequired: true,
+      terraformRequired: true,
       clusterPreviewRequired,
     });
   });

@@ -248,7 +248,7 @@ const deploymentScriptPatterns = [
   // export they run. Markdown in the pilot (README, AGENTS.md, workarounds/) ships in no image.
   /^deployables\/corten-pilot\/(?:(?:admin|marketplace|platform|public)\/(?!.*\.md$)|Cargo\.(?:toml|lock)$|scripts\/export\.mjs$)/,
   /^\.github\/workflows\/platform-production-stale-helm-recovery\.yml$/,
-  /^scripts\/digitalocean-(?!.*\.test\.mjs$)/,
+  /^scripts\/digitalocean-(?![^/]*\.test\.mjs$)/,
   /^scripts\/platform-kubernetes-deployment\.mjs$/,
   /^scripts\/platform-smoke/,
   /^scripts\/stripe-money-smoke-test/,
