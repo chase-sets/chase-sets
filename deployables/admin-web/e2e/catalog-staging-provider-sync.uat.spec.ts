@@ -7655,10 +7655,31 @@ async function wholeGameStart(
     preview: { planFingerprint, scopeCount, providers },
     settle: null,
   } as const;
-  const paidPreview = { ...receipt.preview, confirmAllowed, scrydexRequestLimit };
+  const previewEvidence = { ...receipt.preview, confirmAllowed, scrydexRequestLimit };
+  const refusal = mode.scope === "full-game-confirm" ? null : startConfirmationRefusal(preview, input.budget);
+  if (refusal === "preview-not-confirmable" || (mode.scope === "full-game-preview" && !confirmAllowed)) {
+    const blockerCodes = await readWholeGamePreviewBlockerCodes(page);
+    const safeScopeCount = Number.isSafeInteger(scopeCount) && scopeCount <= 5000 ? scopeCount : "unavailable";
+    const message = mode.scope === "full-game-preview" ? "preview not confirmable" : "start refused before confirm";
+    console.log(
+      `Catalog whole-game ${message}: scope count=${safeScopeCount}; blocker codes=${blockerCodes.join(",") || "unavailable"}.`,
+    );
+  }
   if (mode.scope === "full-game-preview") {
-    assertPaidWholeGamePreview(preview);
-    return { ...receipt, batchId: null, state: "previewed", preview: paidPreview };
+    const scrydex = providers.filter(({ providerKey }) => providerKey === "scrydex");
+    const zeroSpend =
+      scrydexRequestLimit === 0 &&
+      scrydex.length <= 1 &&
+      scrydex.every(({ units, plannedRequests }) => units === 0 && plannedRequests === 0);
+    if (zeroSpend) {
+      const emptyBlockedPreview = refusal === "preview-empty" && scopeCount === 0 && !confirmAllowed;
+      if (refusal && refusal !== "preview-not-confirmable" && !emptyBlockedPreview) {
+        throw new WholeGameRehearsalRefusal(refusal);
+      }
+    } else {
+      assertPaidWholeGamePreview(preview);
+    }
+    return { ...receipt, batchId: null, state: "previewed", preview: previewEvidence };
   }
 
   let confirm = page.getByRole("button", { name: "Confirm and enqueue", exact: true });
@@ -7673,17 +7694,7 @@ async function wholeGameStart(
       throw new WholeGameRehearsalRefusal("scrydex-confirm-form-mismatch");
     }
     confirm = confirmationForm.getByRole("button", { name: "Confirm and enqueue", exact: true });
-  } else {
-    const refusal = startConfirmationRefusal(preview, input.budget);
-    if (refusal === "preview-not-confirmable") {
-      const blockerCodes = await readWholeGamePreviewBlockerCodes(page);
-      const safeScopeCount = Number.isSafeInteger(scopeCount) && scopeCount <= 5000 ? scopeCount : "unavailable";
-      console.log(
-        `Catalog whole-game start refused before confirm: scope count=${safeScopeCount}; blocker codes=${blockerCodes.join(",") || "unavailable"}.`,
-      );
-    }
-    if (refusal) throw new WholeGameRehearsalRefusal(refusal);
-  }
+  } else if (refusal) throw new WholeGameRehearsalRefusal(refusal);
   assertWholeGameOrigin(page.url());
   await clickWholeGameControl(page, confirm);
   await page.waitForURL(/[?&]batchId=/, { timeout: syncTimeoutMs });
@@ -7696,7 +7707,7 @@ async function wholeGameStart(
     ...receipt,
     batchId,
     state: "confirmed",
-    preview: mode.scope === "full-game-confirm" ? paidPreview : receipt.preview,
+    preview: mode.scope === "full-game-confirm" ? previewEvidence : receipt.preview,
   };
 }
 
