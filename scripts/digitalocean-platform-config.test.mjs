@@ -6750,40 +6750,38 @@ describe("DigitalOcean platform configuration", () => {
     expect(shortNonfinalPage.outputs.freshness_status).toBe("unknown");
   });
 
-  // Each case starts its own evaluator and loopback fixture; give each the ordinary per-test budget.
-  it.each([
-    ["preempted", false, "stale", "preempted"],
-    ["seedFailure", false, "stale", "not successful"],
-    ["cancelled", false, null, "cancelled"],
-    ["mutator", false, null, "mutated staging"],
-    ["driftOnly", true, "fresh", null],
-    ["unsafeTimestamp", false, "unknown", null],
-    ["executedReversedTimestamp", false, "unknown", null],
-    ["cancelledReversedTimestamp", false, "unknown", null],
-    ["skippedNoncompletedTimestamp", false, "unknown", null],
-    ["rerun", false, "stale", null],
-    ["active", false, "stale", "platform-staging-reset.yml run 3001 remained active"],
-    ["activeCompleted", true, "fresh", null],
-    ["completedOverlap", false, "stale", "overlaps the evidence window"],
-  ])(
-    "executes the %s post-window guard against the declared YAML environment",
-    async (scenario, fresh, state, reason) => {
-      const result = await executeAdvisoryPostWindow({ [scenario]: true });
-      if (fresh) expect(result.status, result.stderr).toBe(0);
-      else expect(result.status).not.toBe(0);
-      if (state !== null) expect(result.outputs.freshness_status).toBe(state);
-      if (reason !== null) expect(result.outputs.freshness_reason).toContain(reason);
-    },
-  );
+  it("executes each post-window guard against the declared YAML environment", async () => {
+    const preempted = await executeAdvisoryPostWindow({ preempted: true });
+    expect(preempted.status).not.toBe(0);
+    expect(preempted.outputs.freshness_status).toBe("stale");
+    expect(preempted.outputs.freshness_reason).toContain("preempted");
 
-  it("withholds release identity when the post-window image is unreadable", async () => {
+    const seedFailure = await executeAdvisoryPostWindow({ seedFailure: true });
+    expect(seedFailure.status).not.toBe(0);
+    expect(seedFailure.outputs.freshness_status).toBe("stale");
+    expect(seedFailure.outputs.freshness_reason).toContain("not successful");
+
+    const cancelled = await executeAdvisoryPostWindow({ cancelled: true });
+    expect(cancelled.status).not.toBe(0);
+    expect(cancelled.outputs.freshness_reason).toContain("cancelled");
+
+    const mutator = await executeAdvisoryPostWindow({ mutator: true });
+    expect(mutator.status).not.toBe(0);
+    expect(mutator.outputs.freshness_reason).toContain("mutated staging");
+
+    const driftOnly = await executeAdvisoryPostWindow({ driftOnly: true });
+    expect(driftOnly.status).toBe(0);
+    expect(driftOnly.outputs.freshness_status).toBe("fresh");
+
     const unreadable = await executeAdvisoryPostWindow({ unreadable: true });
     expect(unreadable.status).not.toBe(0);
     expect(unreadable.outputs.freshness_status).toBe("unknown");
     expect(unreadable.outputs.observed_release_commit).toBeUndefined();
-  });
 
-  it("accepts the retained skipped job timestamp without admitting an overlap", async () => {
+    const unsafe = await executeAdvisoryPostWindow({ unsafeTimestamp: true });
+    expect(unsafe.status).not.toBe(0);
+    expect(unsafe.outputs.freshness_status).toBe("unknown");
+
     expect(skippedTimestampJobFixture).toMatchObject({
       name: "Reconcile Managed Postgres CA (staging)",
       status: "completed",
@@ -6809,6 +6807,36 @@ describe("DigitalOcean platform configuration", () => {
     expect(skippedTimestamp.status, skippedTimestamp.stderr).toBe(0);
     expect(skippedTimestamp.outputs.freshness_status).toBe("fresh");
     expect(JSON.parse(skippedTimestamp.outputs.window_census)).toMatchObject({ admissionAt, overlaps: [] });
+
+    const executedReversedTimestamp = await executeAdvisoryPostWindow({ executedReversedTimestamp: true });
+    expect(executedReversedTimestamp.status).not.toBe(0);
+    expect(executedReversedTimestamp.outputs.freshness_status).toBe("unknown");
+
+    const cancelledReversedTimestamp = await executeAdvisoryPostWindow({ cancelledReversedTimestamp: true });
+    expect(cancelledReversedTimestamp.status).not.toBe(0);
+    expect(cancelledReversedTimestamp.outputs.freshness_status).toBe("unknown");
+
+    const skippedNoncompletedTimestamp = await executeAdvisoryPostWindow({ skippedNoncompletedTimestamp: true });
+    expect(skippedNoncompletedTimestamp.status).not.toBe(0);
+    expect(skippedNoncompletedTimestamp.outputs.freshness_status).toBe("unknown");
+
+    const rerun = await executeAdvisoryPostWindow({ rerun: true });
+    expect(rerun.status).not.toBe(0);
+    expect(rerun.outputs.freshness_status).toBe("stale");
+
+    const active = await executeAdvisoryPostWindow({ active: true });
+    expect(active.status).not.toBe(0);
+    expect(active.outputs.freshness_status).toBe("stale");
+    expect(active.outputs.freshness_reason).toContain("platform-staging-reset.yml run 3001 remained active");
+
+    const activeCompleted = await executeAdvisoryPostWindow({ activeCompleted: true });
+    expect(activeCompleted.status, activeCompleted.stderr).toBe(0);
+    expect(activeCompleted.outputs.freshness_status).toBe("fresh");
+
+    const completedOverlap = await executeAdvisoryPostWindow({ completedOverlap: true });
+    expect(completedOverlap.status).not.toBe(0);
+    expect(completedOverlap.outputs.freshness_status).toBe("stale");
+    expect(completedOverlap.outputs.freshness_reason).toContain("overlaps the evidence window");
   });
 
   it("publishes a parseable v2 summary for every post-window outcome", () => {
