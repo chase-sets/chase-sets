@@ -1858,7 +1858,7 @@ export async function destroyPreviewDnsRecords(options, dependencies = {}) {
   return record;
 }
 
-export async function fetchGithubPullRequest(input) {
+async function fetchGithubPullRequest(input) {
   const response = await fetch(`https://api.github.com/repos/${input.repository}/pulls/${input.prNumber}`, {
     headers: {
       Accept: "application/vnd.github+json",

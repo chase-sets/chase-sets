@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
   DISCOVERY_PULL_REQUEST_TIMEOUT_MS,
-  fetchGithubPullRequest,
   PREVIEW_CLEANUP_BATCH_SIZE,
   PREVIEW_CLEANUP_LOOKUP_WORKERS,
 } from "../digitalocean-preview-cleanup-sweep.mjs";
@@ -55,13 +54,16 @@ async function printDailyTargets(batch, repository) {
     const admitted = await Promise.all(
       targets.slice(offset, offset + PREVIEW_CLEANUP_LOOKUP_WORKERS).map(async (number) => {
         try {
-          const pr = await fetchGithubPullRequest({
-            repository,
-            githubToken,
-            prNumber: number,
+          const response = await fetch(`https://api.github.com/repos/${repository}/pulls/${number}`, {
+            headers: {
+              Accept: "application/vnd.github+json",
+              Authorization: `Bearer ${githubToken}`,
+              "X-GitHub-Api-Version": "2022-11-28",
+            },
+            redirect: "error",
             signal: AbortSignal.timeout(DISCOVERY_PULL_REQUEST_TIMEOUT_MS),
           });
-          if (confirmedHead(pr, { number, repository })) return number;
+          if (response.ok && confirmedHead(await response.json(), { number, repository })) return number;
         } catch {
           // Treat lookup failure like incomplete closure evidence, never like permission to delete.
         }
