@@ -1,9 +1,6 @@
 name: Platform Preview Cleanup
 
 on:
-  pull_request_target:
-    types:
-      - closed
   schedule:
     - cron: "17 10 * * *" # Daily full preview/verification sweep.
     # Merge-gate stale sweep every 3 hours: gate namespaces carry a 2-hour
@@ -38,7 +35,7 @@ jobs:
     name: Discover Preview Cleanup
     # Scheduled runs: daily cron only. The 3-hourly cron exists for the
     # merge-gate stale sweep and must not multiply the full DO sweep.
-    if: github.event_name != 'schedule' || github.event.schedule == '17 10 * * *'
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 10 * * *') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: preview
@@ -58,8 +55,8 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        # pull_request_target has repo secrets. Preview cleanup discovery never checks
-        # out PR head code; it runs from the trusted base workflow.
+        # Preview cleanup discovery uses the trusted scheduled or default-branch
+        # dispatch commit. No PR event supplies executable source.
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         env:
@@ -161,15 +158,10 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
-          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
-          PULL_REQUEST_MERGED: ${{ github.event.pull_request.merged || false }}
-          PULL_REQUEST_MERGE_COMMIT_SHA: ${{ github.event.pull_request.merge_commit_sha || '' }}
-          PULL_REQUEST_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}
-          PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
           DISPATCH_PR_NUMBER: ${{ inputs.pr_number || '' }}
           IDLE_DRAFT_RECHECK: ${{ inputs.idle_draft_recheck && 'true' || 'false' }}
           CLOSED_PR_RECHECK: ${{ inputs.closed_pr_recheck && 'true' || 'false' }}
-          CHECKOUT_REF: ${{ github.ref }}
+          CHECKOUT_REF: ${{ github.sha }}
           IMAGE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -202,25 +194,19 @@ jobs:
           fi
 
           node - <<'NODE' >> "$GITHUB_OUTPUT"
-          const eventName = process.env.EVENT_NAME;
-          const prNumber =
-            eventName === "workflow_dispatch" ? process.env.DISPATCH_PR_NUMBER : process.env.PULL_REQUEST_NUMBER;
+          if (process.env.EVENT_NAME !== "workflow_dispatch") {
+            throw new Error("Single-PR preview cleanup requires a workflow dispatch.");
+          }
+          const prNumber = process.env.DISPATCH_PR_NUMBER;
           if (!/^[1-9]\d*$/.test(prNumber ?? "") || !Number.isSafeInteger(Number(prNumber))) {
             throw new Error("Preview cleanup requires a positive safe pull request number.");
           }
-          const checkoutRef =
-            eventName === "workflow_dispatch"
-              ? process.env.CHECKOUT_REF
-              : process.env.PULL_REQUEST_MERGED === "true" && process.env.PULL_REQUEST_MERGE_COMMIT_SHA
-                ? process.env.PULL_REQUEST_MERGE_COMMIT_SHA
-                : process.env.PULL_REQUEST_BASE_REF;
-          const imageSha = eventName === "workflow_dispatch" ? process.env.IMAGE_SHA : process.env.PULL_REQUEST_HEAD_SHA;
           const matrix = {
             include: [
               {
                 pr_number: Number(prNumber),
-                checkout_ref: checkoutRef,
-                image_sha: imageSha,
+                checkout_ref: process.env.CHECKOUT_REF,
+                image_sha: process.env.IMAGE_SHA,
                 expected_database_cluster_name: `chase-sets-pr-${prNumber}-postgres`,
               },
             ],
@@ -441,9 +427,8 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        # pull_request_target has repo secrets. Closed PR cleanup never checks
-        # out PR head code: merged PRs use the trusted merge commit, unmerged
-        # PRs fall back to the base branch, and manual/scheduled runs use the selected ref.
+        # The matrix pins the same trusted commit as discovery, not a moving
+        # branch or any PR head. Do not use the target PR to change this ref.
         with:
           ref: ${{ matrix.checkout_ref }}
           persist-credentials: false

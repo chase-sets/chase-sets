@@ -14,8 +14,8 @@ import { repoRoot } from "./lib/repo.mjs";
 
 const workflowPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml");
 const authorityPath = path.join(repoRoot, ".github/authority/platform-preview-cleanup/destroy-preview.json");
-// 62 s worst close-event target (run 39475717987) plus two terraform init -reconfigure steps.
-const measuredWorstCloseEventSeconds = 66;
+// 62 s historical worst single target (run 39475717987) plus two terraform init -reconfigure steps.
+const measuredWorstSingleTargetSeconds = 66;
 
 const roots = [];
 afterEach(() => {
@@ -378,11 +378,11 @@ describe("scheduled preview cleanup batching", () => {
     },
   );
 
-  it.each(["pull_request_target", "workflow_dispatch", "idle-draft-recheck", "schedule"])(
+  it.each(["workflow_dispatch", "closed-pr-recheck", "idle-draft-recheck", "schedule"])(
     "executes the %s caller target shape through the same retirement guard",
     (caller) => {
-      // Idle-draft re-check dispatches workflow_dispatch for its selected PR.
-      const eventName = caller === "idle-draft-recheck" ? "workflow_dispatch" : caller;
+      // The two re-check modes continue as ordinary dispatch targets after admission.
+      const eventName = caller.endsWith("-recheck") ? "workflow_dispatch" : caller;
       const result = executeCleanup({ eventName });
       expect(result.commands.filter((line) => line.startsWith("retire-state|"))).toEqual(
         eventName === "schedule"
@@ -406,7 +406,7 @@ describe("scheduled preview cleanup batching", () => {
     expect(result.statuses).toContain("6|1");
   });
 
-  it("preserves scheduled destroy and close-event skip semantics after disable failure", () => {
+  it("preserves scheduled destroy and manual skip semantics after disable failure", () => {
     const scheduled = executeCleanup({ failure: "disable" });
     expect(scheduled.commands.filter((line) => line.startsWith("destroy|"))).toEqual([
       "destroy|pr-1",
@@ -419,10 +419,10 @@ describe("scheduled preview cleanup batching", () => {
       "retire-state|3|false",
     ]);
     expect(scheduled.statuses).toEqual(expect.arrayContaining(["3|1", "4|1", "6|1"]));
-    const closed = executeCleanup({ eventName: "pull_request_target", failure: "disable" });
-    expect(closed.statuses).toContain("3|1");
-    expect(closed.statuses.some((line) => line.startsWith("4|") || line.startsWith("5|"))).toBe(false);
-    expect(closed.commands).toContain("retire-state|2|false");
+    const dispatched = executeCleanup({ eventName: "workflow_dispatch", failure: "disable" });
+    expect(dispatched.statuses).toContain("3|1");
+    expect(dispatched.statuses.some((line) => line.startsWith("4|") || line.startsWith("5|"))).toBe(false);
+    expect(dispatched.commands).toContain("retire-state|2|false");
   });
 
   it("executes every artifact-backed batch from the 1,260-target record", () => {
@@ -513,27 +513,53 @@ describe("scheduled preview cleanup batching", () => {
     }
   });
 
-  it("executes the close-event discover logic against the base branch", () => {
-    const run = step("discover-preview-cleanup", "Resolve cleanup targets").run;
-    const script = nodeHereDoc(run);
+  it("uses only the pinned workflow commit for a single preview target", () => {
+    expect(workflow().jobs["discover-preview-cleanup"].if).toBe(
+      "(github.event_name == 'schedule' && github.event.schedule == '17 10 * * *') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)",
+    );
+    const resolve = step("discover-preview-cleanup", "Resolve cleanup targets");
+    expect(resolve.env.CHECKOUT_REF).toBe("${{ github.sha }}");
+    const script = nodeHereDoc(resolve.run);
+    const commit = "c".repeat(40);
     const output = runNode(script, {
       cwd: repoRoot,
       env: {
-        EVENT_NAME: "pull_request_target",
-        PULL_REQUEST_NUMBER: "123",
-        PULL_REQUEST_MERGED: "false",
-        PULL_REQUEST_MERGE_COMMIT_SHA: "",
-        PULL_REQUEST_BASE_REF: "main",
-        PULL_REQUEST_BASE_SHA: "a".repeat(40),
-        PULL_REQUEST_HEAD_SHA: "b".repeat(40),
-        DISPATCH_PR_NUMBER: "",
-        CHECKOUT_REF: "main",
-        IMAGE_SHA: "c".repeat(40),
+        EVENT_NAME: "workflow_dispatch",
+        DISPATCH_PR_NUMBER: "123",
+        CHECKOUT_REF: commit,
+        IMAGE_SHA: commit,
       },
     });
     expect(output.status, output.stderr).toBe(0);
-    expect(JSON.parse(output.stdout.match(/matrix=(.*)/)?.[1] ?? "null").include[0].checkout_ref).toBe("main");
+    expect(JSON.parse(output.stdout.match(/matrix=(.*)/)?.[1] ?? "null").include).toEqual([
+      {
+        pr_number: 123,
+        checkout_ref: commit,
+        image_sha: commit,
+        expected_database_cluster_name: "chase-sets-pr-123-postgres",
+      },
+    ]);
   });
+
+  it.each(["pull_request", "pull_request_target", "workflow_run"])(
+    "refuses a direct single target from %s",
+    (event) => {
+      const script = nodeHereDoc(step("discover-preview-cleanup", "Resolve cleanup targets").run);
+      const output = runNode(script, {
+        cwd: repoRoot,
+        env: {
+          EVENT_NAME: event,
+          PULL_REQUEST_NUMBER: "123",
+          DISPATCH_PR_NUMBER: "123",
+          CHECKOUT_REF: "c".repeat(40),
+          IMAGE_SHA: "c".repeat(40),
+        },
+      });
+      expect(output.status).not.toBe(0);
+      expect(output.stdout).toBe("");
+      expect(output.stderr).toContain("Single-PR preview cleanup requires a workflow dispatch.");
+    },
+  );
 
   it("aggregates a per-target failure without skipping later targets", () => {
     const root = mkdtempSync(path.join(tmpdir(), "preview-cleanup-loop-"));
@@ -761,7 +787,7 @@ describe("scheduled preview cleanup batching", () => {
     const destroyBlock =
       readFileSync(workflowPath, "utf8").match(/  destroy-preview:[\s\S]*?\n  destroy-stale-verification:/)?.[0] ?? "";
     expect(destroyBlock).toMatch(/^    timeout-minutes:\s*\d+\s*$/m);
-    expect(32 * measuredWorstCloseEventSeconds + 30).toBeLessThanOrEqual(45 * 60);
+    expect(32 * measuredWorstSingleTargetSeconds + 30).toBeLessThanOrEqual(45 * 60);
     for (const name of [
       "Terraform init",
       "Disable stateful destroy guard for approved preview cleanup",
