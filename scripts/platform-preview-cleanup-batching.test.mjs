@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
@@ -202,6 +203,116 @@ describe("closed preview cleanup re-check", () => {
   });
 });
 
+function executeDailyRecheck(numbers) {
+  const root = mkdtempSync(path.join(tmpdir(), "preview-daily-recheck-")).replaceAll("\\", "/");
+  roots.push(root);
+  const targetFile = `${root}/preview-cleanup-targets`;
+  const outputFile = `${root}/github-output`;
+  const artifacts = `${root}/artifacts/release-health`;
+  mkdirSync(artifacts, { recursive: true });
+  writeFileSync(
+    `${artifacts}/platform-preview-cleanup-batch.json`,
+    JSON.stringify({ targets: numbers.map((prNumber) => ({ prNumber })) }),
+  );
+
+  const fakeGithubPath = `${root}/fake-github.mjs`;
+  writeFileSync(
+    fakeGithubPath,
+    `
+    import { appendFileSync } from "node:fs";
+    globalThis.fetch = async (url, options) => {
+      const match = /^https:\\/\\/api\\.github\\.com\\/repos\\/chase-sets\\/chase-sets\\/pulls\\/(\\d+)$/.exec(url);
+      if (!match || !options.signal || options.headers.Authorization !== "Bearer fixture") throw new Error("unexpected lookup");
+      const number = Number(match[1]);
+      appendFileSync("lookups.log", number + "\\n");
+      const pr = { ...${JSON.stringify(closedPullRequest)}, number };
+      switch (number) {
+        case 1: return Response.json({ ...pr, state: "open" });
+        case 2: return Response.json(pr);
+        case 3: return Response.json(pr, { status: 503 });
+        case 4: return Response.json({ ...pr, head: null });
+        default: throw new Error("unconfigured fixture");
+      }
+    };`,
+  );
+
+  const targetRun = renderWorkflowRun(step("destroy-preview", "Resolve cleanup target numbers").run, {
+    "${{ github.event_name }}": "schedule",
+    "${{ matrix.pr_number }}": "",
+    "./scripts/lib/preview-cleanup-closed-pr.mjs": `"${closedPrValidator}"`,
+  });
+  const dnsRun = renderCleanupStep("Delete preview DNS records", root, targetFile, { $RUNNER_TEMP: root });
+  const child = spawnSync(
+    bashLauncher,
+    [
+      "-c",
+      [
+        targetRun,
+        'if [ -s "$GITHUB_OUTPUT" ]; then',
+        'node() { printf "%s\\n" "$*" >> provider.log; }',
+        dnsRun,
+        "fi",
+      ].join("\n"),
+    ],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        CLOSED_PR_RECHECK: "false",
+        GH_TOKEN: "fixture",
+        GITHUB_OUTPUT: outputFile,
+        GITHUB_REPOSITORY: "chase-sets/chase-sets",
+        NODE_OPTIONS: `--import=${pathToFileURL(fakeGithubPath).href}`,
+        RUNNER_TEMP: root,
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  function read(name) {
+    try {
+      return readFileSync(`${root}/${name}`, "utf8").trim();
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    }
+  }
+  return {
+    ...child,
+    lookups: read("lookups.log"),
+    targets: read("preview-cleanup-targets"),
+    provider: read("provider.log"),
+  };
+}
+
+describe("daily preview cleanup re-check", () => {
+  it("gives the DNS step only confirmed closed targets from the actual batch gate", () => {
+    const result = executeDailyRecheck([1, 2, 3, 4]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.lookups?.split(/\r?\n/).sort()).toEqual(["1", "2", "3", "4"]);
+    expect(result.targets).toBe("2");
+    expect(result.provider).toBe("scripts/digitalocean-preview-cleanup-sweep.mjs destroy-dns --pr-number 2");
+  });
+
+  it("leaves no target or provider invocation when every current check is refused", () => {
+    const result = executeDailyRecheck([1, 3, 4]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("No current closed targets");
+    expect(result.targets).toBe("");
+    expect(result.provider).toBeNull();
+  });
+
+  it.each([[1, 1], [0], Array.from({ length: 33 }, (_, index) => index + 1)])(
+    "refuses an invalid, duplicate or over-cap batch %j before lookups or provider effects",
+    (...numbers) => {
+      const result = executeDailyRecheck(numbers);
+      expect(result.status).toBe(1);
+      expect(result.lookups).toBeNull();
+      expect(result.provider).toBeNull();
+    },
+  );
+});
+
 function executeClosedSchedule(namespaces, overrides = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-closed-schedule-")).replaceAll("\\", "/");
   roots.push(root);
@@ -360,9 +471,8 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     `export FIXTURE_FAILURE="${failure}" FIXTURE_ROOT="${rootPath}"`,
     `mkdir -p "${rootPath}/bin" "${rootPath}/runner" "${rootPath}/artifacts/release-health"`,
     `printf '%s' '{"targets":[{"prNumber":1},{"prNumber":2},{"prNumber":3}]}' > "${rootPath}/artifacts/release-health/platform-preview-cleanup-batch.json"`,
-    `printf '1\\n2\\n3\\n' > "${targetFile}"`,
     "node() {",
-    'if [ "$1" = "-e" ]; then printf "1\\n2\\n3\\n"; return 0; fi',
+    'if [ "$1" = "./scripts/lib/preview-cleanup-closed-pr.mjs" ]; then test "$2" = --daily && test "$3" = chase-sets/chase-sets || return 1; printf "1\\n2\\n3\\n"; return 0; fi',
     'command="$2"; shift 2; pr=""; cleanup=""',
     'while [ "$#" -gt 0 ]; do case "$1" in --pr-number) pr="$2"; shift 2;; --cleanup-succeeded) cleanup="$2"; shift 2;; *) shift;; esac; done',
     'printf "%s|%s|%s\\n" "$command" "$pr" "$cleanup" >> "$FIXTURE_ROOT/commands.log"',
@@ -411,7 +521,7 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     writeFileSync(shellPath, shell.join("\n"));
     const result = spawnSync(bashLauncher, [shellPath], {
       cwd: root,
-      env: { ...process.env, GITHUB_OUTPUT: `${rootPath}/github-output` },
+      env: { ...process.env, GITHUB_OUTPUT: `${rootPath}/github-output`, GITHUB_REPOSITORY: "chase-sets/chase-sets" },
       encoding: "utf8",
       timeout: 30_000,
     });
@@ -865,7 +975,7 @@ describe("scheduled preview cleanup batching", () => {
       "Terraform destroy",
     ]) {
       expect(step("destroy-preview", name).if).toBe(
-        "${{ !cancelled() && steps.batch-targets.outcome == 'success' && (github.event_name == 'schedule' || success()) }}",
+        "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}",
       );
     }
     expect(step("destroy-preview", "Import live preview database cluster into cleanup state").run).toContain(
@@ -876,7 +986,9 @@ describe("scheduled preview cleanup batching", () => {
       "Configure preview Kubernetes context",
       "Delete preview Kubernetes namespace",
     ]) {
-      expect(step("destroy-preview", name).if).toBe("always() && steps.batch-targets.outcome == 'success'");
+      expect(step("destroy-preview", name).if).toBe(
+        "always() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != ''",
+      );
     }
     const steps = destroy.steps.map(({ name }) => name).filter(Boolean);
     expect(steps.indexOf("Terraform init")).toBeLessThan(
@@ -887,7 +999,9 @@ describe("scheduled preview cleanup batching", () => {
   it("records per-target cleanup failures before the shared retirement guard", () => {
     const source = readFileSync(workflowPath, "utf8");
     const retirement = step("destroy-preview", "Retire empty preview Terraform state");
-    expect(retirement.if).toBe("${{ !cancelled() && steps.batch-targets.outcome == 'success' }}");
+    expect(retirement.if).toBe(
+      "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' }}",
+    );
     expect(retirement.run).toContain('grep -Fxq "$pr_number" "$failed_targets"');
     expect(retirement.run).toContain('grep -Fxq "$pr_number" "$incomplete_targets"');
     expect(retirement.run).toContain('--cleanup-succeeded "$cleanup_succeeded"');

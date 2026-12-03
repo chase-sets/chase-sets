@@ -1,4 +1,10 @@
 import { readFileSync } from "node:fs";
+import {
+  DISCOVERY_PULL_REQUEST_TIMEOUT_MS,
+  fetchGithubPullRequest,
+  PREVIEW_CLEANUP_BATCH_SIZE,
+  PREVIEW_CLEANUP_LOOKUP_WORKERS,
+} from "../digitalocean-preview-cleanup-sweep.mjs";
 
 const sha = /^(?!0{40}$)[a-f0-9]{40}$/;
 
@@ -11,17 +17,13 @@ function timestamp(value) {
   );
 }
 
-try {
-  const [number, repository, base, expectedHead] = process.argv.slice(2);
-  const pr = JSON.parse(readFileSync(0, "utf8"));
+function confirmedHead(pr, { number, repository, base, expectedHead }) {
   if (
-    !/^[1-9]\d*$/.test(number ?? "") ||
-    !Number.isSafeInteger(Number(number)) ||
-    !repository ||
-    !base ||
-    pr?.number !== Number(number) ||
+    pr?.number !== number ||
     pr.base?.repo?.full_name !== repository ||
-    pr.base.ref !== base ||
+    typeof pr.base.ref !== "string" ||
+    pr.base.ref.length === 0 ||
+    (base !== undefined && pr.base.ref !== base) ||
     pr.state !== "closed" ||
     !timestamp(pr.closed_at) ||
     !(pr.merged === true
@@ -31,9 +33,58 @@ try {
     !sha.test(pr.head.sha) ||
     (expectedHead && pr.head.sha !== expectedHead)
   ) {
-    throw new Error();
+    return null;
   }
-  console.log(pr.head.sha);
+  return pr.head.sha;
+}
+
+async function printDailyTargets(batch, repository) {
+  const githubToken = process.env.GH_TOKEN;
+  const targets = Array.isArray(batch?.targets) ? batch.targets.map((target) => target?.prNumber) : [];
+  if (
+    !githubToken ||
+    targets.length === 0 ||
+    targets.length > PREVIEW_CLEANUP_BATCH_SIZE ||
+    targets.some((number) => !Number.isSafeInteger(number) || number <= 0) ||
+    new Set(targets).size !== targets.length
+  ) {
+    throw new Error("Invalid scheduled cleanup batch.");
+  }
+
+  for (let offset = 0; offset < targets.length; offset += PREVIEW_CLEANUP_LOOKUP_WORKERS) {
+    const admitted = await Promise.all(
+      targets.slice(offset, offset + PREVIEW_CLEANUP_LOOKUP_WORKERS).map(async (number) => {
+        try {
+          const pr = await fetchGithubPullRequest({
+            repository,
+            githubToken,
+            prNumber: number,
+            signal: AbortSignal.timeout(DISCOVERY_PULL_REQUEST_TIMEOUT_MS),
+          });
+          if (confirmedHead(pr, { number, repository })) return number;
+        } catch {
+          // Treat lookup failure like incomplete closure evidence, never like permission to delete.
+        }
+        console.error(`Skipping scheduled cleanup for PR ${number}: current closure not confirmed.`);
+        return null;
+      }),
+    );
+    for (const number of admitted) if (number !== null) console.log(number);
+  }
+}
+
+try {
+  const [number, repository, base, expectedHead] = process.argv.slice(2);
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("Invalid repository.");
+  const input = JSON.parse(readFileSync(0, "utf8"));
+  if (number === "--daily") {
+    await printDailyTargets(input, repository);
+  } else {
+    if (!/^[1-9]\d*$/.test(number ?? "") || !Number.isSafeInteger(Number(number)) || !base) throw new Error();
+    const head = confirmedHead(input, { number: Number(number), repository, base, expectedHead });
+    if (!head) throw new Error();
+    console.log(head);
+  }
 } catch {
   console.error("Exact closed pull request was not confirmed.");
   process.exitCode = 1;
