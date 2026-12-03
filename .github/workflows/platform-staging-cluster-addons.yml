@@ -506,7 +506,7 @@ jobs:
               test "$readback" = "unchanged-baseline" || test "$readback" = "verified-rollback"
             else
               readback=unverified
-              reason=rollout-evidence-unverified
+              reason='rollout-evidence-unverified'
               if [ "$release" = "applied" ] && { [ -z "$baseline_digest" ] || [ -z "$attempt_digest" ]; }; then
                 reason=helm-template-unverified
               elif [ "$load_balancer/$release/$controller/$rollout/$version" = "unchanged/applied/true/true/true" ]; then
