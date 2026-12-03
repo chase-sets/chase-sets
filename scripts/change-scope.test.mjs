@@ -4601,6 +4601,33 @@ describe("change-scope", () => {
     expect(classifyChanges({ changedFiles: [file] }).clusterPreviewRequired, file).toBe(expected);
   });
 
+  it("keeps DOKS foundation config verification in Terraform planning without requesting an automatic deploy", () => {
+    const changedFiles = [
+      ".github/workflows/platform-doks-foundation.yml",
+      "infrastructure/digitalocean/doks/variables.tf",
+      "scripts/digitalocean-platform-config.test.mjs",
+    ];
+    expect(classifyChanges({ changedFiles })).toMatchObject({
+      localChecksRequired: true,
+      workflowLintRequired: true,
+      terraformRequired: true,
+      deployRequired: false,
+      clusterPreviewRequired: false,
+    });
+  });
+
+  it.each([
+    ["scripts/digitalocean-platform-config.mjs", true],
+    ["scripts/digitalocean-platform-config.test.mjs.backup", false],
+    ["scripts/digitalocean-example/runtime.test.mjs", false],
+  ])("preserves deployment and cluster preview scope for DigitalOcean path %s", (file, clusterPreviewRequired) => {
+    expect(classifyChanges({ changedFiles: [file, "scripts/digitalocean-platform-config.test.mjs"] })).toMatchObject({
+      deployRequired: true,
+      terraformRequired: true,
+      clusterPreviewRequired,
+    });
+  });
+
   const clusterPreviewSafetyFixtures = [
     ["Helm", "infrastructure/helm/platform/values.yaml"],
     ["preview Terraform", "infrastructure/digitalocean/platform/main.tf"],

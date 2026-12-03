@@ -14,6 +14,7 @@ const DURABLE_DATABASE_DESTRUCTIVE_RESOURCE_NAMES = new Map([
 const DESTRUCTIVE_APPROVAL_STATE_ACTIVE = "active";
 const DESTRUCTIVE_APPROVAL_STATE_NONE = "no-active-approval";
 const POSTGRES_CLUSTER_ADDRESS = "digitalocean_database_cluster.postgres";
+const STAGING_PREVIEW_POOL_ADDRESS = "digitalocean_kubernetes_node_pool.preview[0]";
 
 function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
@@ -345,12 +346,12 @@ export function assertNoDestructiveChanges(plan, options = {}) {
     options.environment === "staging" &&
     destructiveChanges.every(
       (change) =>
-        change.address === "digitalocean_kubernetes_node_pool.preview[0]" &&
+        change.address === STAGING_PREVIEW_POOL_ADDRESS &&
         change.actions.length === 2 &&
         change.actions.includes("create"),
     )
   ) {
-    console.warn("Staging Terraform plan replaces only the disposable preview node pool.");
+    console.warn("The only destructive change in this staging plan is replacement of the disposable preview pool.");
     return destructiveChanges;
   }
 
@@ -418,6 +419,92 @@ export async function assertTerraformPlanSafe(tfplanPath, options = {}) {
   return assertNoDestructiveChanges(JSON.parse(output), options);
 }
 
+export function assertStagingPreviewPoolOnly(plan) {
+  if (
+    plan?.variables?.environment?.value !== "staging" ||
+    plan.complete !== true ||
+    plan.errored !== false ||
+    plan.applyable !== true ||
+    !Array.isArray(plan.resource_changes) ||
+    (plan.action_invocations !== undefined &&
+      (!Array.isArray(plan.action_invocations) || plan.action_invocations.length > 0))
+  ) {
+    throw new Error("Expected a complete, applyable staging preview-pool plan with no action invocations.");
+  }
+
+  let replacement;
+  for (const resource of plan.resource_changes) {
+    const change = resource?.change;
+    const address = resource?.address;
+    const actions = change?.actions;
+    if (
+      typeof address !== "string" ||
+      !address ||
+      !Array.isArray(actions) ||
+      resource.previous_address !== undefined ||
+      resource.deposed !== undefined ||
+      change.importing !== undefined
+    ) {
+      throw new Error("Preview-pool-only plan contains an incomplete or state-changing resource entry.");
+    }
+
+    if (address === STAGING_PREVIEW_POOL_ADDRESS) {
+      const replacesPool =
+        resource.mode === "managed" && actions.length === 2 && actions.includes("create") && actions.includes("delete");
+      if (replacement || !replacesPool) {
+        throw new Error("Expected exactly one replacement of the staging preview pool.");
+      }
+      replacement = change;
+      continue;
+    }
+
+    const readOnly =
+      actions.length === 1 && (actions[0] === "no-op" || (actions[0] === "read" && resource.mode === "data"));
+    if (!readOnly) {
+      throw new Error("Preview-pool-only plan would also change another resource.");
+    }
+  }
+
+  if (!replacement) {
+    throw new Error("Expected exactly one replacement of the staging preview pool.");
+  }
+
+  const outputs = plan.output_changes === undefined ? {} : plan.output_changes;
+  if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
+    throw new Error("Preview-pool-only plan contains unreadable output changes.");
+  }
+  for (const [name, change] of Object.entries(outputs)) {
+    const actions = change?.actions;
+    if (
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      (actions[0] !== "no-op" && !(name === "preview_node_pool" && actions[0] === "update"))
+    ) {
+      throw new Error("Preview-pool-only plan would also change an unrelated output.");
+    }
+  }
+
+  const drift = plan.resource_drift === undefined ? [] : plan.resource_drift;
+  if (!Array.isArray(drift)) {
+    throw new Error("Preview-pool-only plan contains unreadable resource drift.");
+  }
+  for (const resource of drift) {
+    const actions = resource?.change?.actions;
+    if (
+      resource?.address !== STAGING_PREVIEW_POOL_ADDRESS ||
+      resource.mode !== "managed" ||
+      resource.previous_address !== undefined ||
+      resource.deposed !== undefined ||
+      resource.change?.importing !== undefined ||
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      actions[0] !== "update"
+    ) {
+      throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
+    }
+  }
+}
+
 function readTerraformPlanJson(tfplanJsonPath) {
   try {
     return JSON.parse(readFileSync(tfplanJsonPath, "utf8"));
@@ -433,6 +520,16 @@ export function readTerraformPlanSummaryMarkdown(tfplanJsonPath, options = {}) {
 
 async function main(argv) {
   const [command, ...args] = argv;
+
+  if (command === "assert-staging-preview-pool-only") {
+    if (args.length !== 1) {
+      throw new Error(
+        "Usage: node ./scripts/terraform-plan-inspection.mjs assert-staging-preview-pool-only <plan.json>",
+      );
+    }
+    assertStagingPreviewPoolOnly(readTerraformPlanJson(args[0]));
+    return;
+  }
 
   if (command === "assert-no-destructive-changes") {
     const [tfplanPath, ...options] = args;
@@ -519,7 +616,7 @@ async function main(argv) {
   }
 
   throw new Error(
-    "Usage: node ./scripts/terraform-plan-inspection.mjs <assert-no-destructive-changes|assert-postgres-major-unchanged|list-destructive-changes|fingerprint-destructive-changes|postgres-cluster-id|summarize-plan>",
+    "Usage: node ./scripts/terraform-plan-inspection.mjs <assert-no-destructive-changes|assert-staging-preview-pool-only|assert-postgres-major-unchanged|list-destructive-changes|fingerprint-destructive-changes|postgres-cluster-id|summarize-plan>",
   );
 }
 

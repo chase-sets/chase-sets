@@ -2430,11 +2430,7 @@ function executeDoksPreflight({
   const preflightStep = workflowStep(platformDoksFoundationWorkflow, "Preflight DOKS version change");
   const runStart = preflightStep.indexOf("run: |\n");
   expect(runStart).not.toBe(-1);
-  const run = preflightStep
-    .slice(runStart + "run: |\n".length)
-    .replaceAll("${{ inputs.version_change }}", versionChange)
-    .replaceAll("${{ inputs.kubernetes_version }}", requestedVersion)
-    .replaceAll("${{ inputs.environment }}", "staging");
+  const run = preflightStep.slice(runStart + "run: |\n".length);
   const providerJson = (providerResponseText ?? JSON.stringify(providerResponse)).replaceAll("'", "'\\''");
   const doctlResponse = providerReadFails ? "return 1" : `printf '%s' '${providerJson}'`;
   const upgradesJson = JSON.stringify(upgradesResponse).replaceAll("'", "'\\''");
@@ -2476,7 +2472,13 @@ function executeDoksPreflight({
   try {
     const result = spawnSync(operatorBash, ["-c", `${stubs}\n${run}`], {
       cwd: root,
-      env: { ...process.env, DOKS_TEST_JQ_PATH: jqPath },
+      env: {
+        ...process.env,
+        DOKS_TEST_JQ_PATH: jqPath,
+        VERSION_CHANGE: versionChange,
+        TF_VAR_kubernetes_version: requestedVersion,
+        TF_VAR_environment: "staging",
+      },
       encoding: "utf8",
     });
     if (result.error) throw result.error;
@@ -5091,7 +5093,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformDoksFoundationWorkflow).toContain("- upgrade");
     expect(preflightStep).toContain("doctl kubernetes cluster get");
     expect(preflightStep).toContain("pre-apply-cluster.json");
-    expect(preflightStep).toContain('[ "$version_change" = "none" ]');
+    expect(preflightStep).toContain('[ "$VERSION_CHANGE" = "none" ]');
     expect(preflightStep).toContain("get-upgrades");
     expect(preflightStep).toContain('state: "read-error"');
     expect(preflightStep).toMatch(
@@ -5178,8 +5180,8 @@ describe("DigitalOcean platform configuration", () => {
     expect(readError.status).not.toBe(0);
 
     const preflightStep = workflowStep(platformDoksFoundationWorkflow, "Preflight DOKS version change");
-    expect(preflightStep).toContain('if [ "$live_version" != "${{ inputs.kubernetes_version }}" ]; then');
-    expect(preflightStep).toContain('if ! jq -e --arg target "${{ inputs.kubernetes_version }}"');
+    expect(preflightStep).toContain('if [ "$live_version" != "$TF_VAR_kubernetes_version" ]; then');
+    expect(preflightStep).toContain('if ! jq -e --arg target "$TF_VAR_kubernetes_version"');
     expect(preflightStep).toContain("DOKS cluster read failed");
     expect(preflightStep).toContain('state: "absent"');
     expect(preflightStep).toContain('state: "read-error"');
@@ -5205,8 +5207,8 @@ describe("DigitalOcean platform configuration", () => {
   it("provides a confirmed CI path for live DOKS foundation proof", () => {
     expect(platformDoksFoundationWorkflow).toContain("name: Platform DOKS Foundation Apply");
     expect(platformDoksFoundationWorkflow).toContain('Type "apply doks foundation"');
-    expect(platformDoksFoundationWorkflow).toContain('if [ "${{ inputs.confirm }}" != "apply doks foundation" ]');
-    expect(platformDoksFoundationWorkflow).toContain("-backend-config=key=doks/${{ inputs.environment }}.tfstate");
+    expect(platformDoksFoundationWorkflow).toContain('if [ "$CONFIRM" != "apply doks foundation" ]');
+    expect(platformDoksFoundationWorkflow).toContain('"-backend-config=key=doks/${TF_VAR_environment}.tfstate"');
     expect(platformDoksFoundationWorkflow).toContain("TF_VAR_kubernetes_version: ${{ inputs.kubernetes_version }}");
     expect(platformDoksFoundationWorkflow).toContain("terraform output -raw kubeconfig");
     expect(platformDoksFoundationWorkflow).toContain("kubectl wait --for=condition=Ready nodes --all");
