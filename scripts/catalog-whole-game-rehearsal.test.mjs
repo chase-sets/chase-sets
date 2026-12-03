@@ -1369,6 +1369,53 @@ describe("paid whole-game preview and confirm dispatches", () => {
     expect(validateWholeGameReceipt({ ...result, batchId: "batch-requested" })).toContain("preview-only-batch-id");
   });
 
+  it.each([{ zeroRows: [] }, { zeroRows: [{ providerKey: "scrydex", units: 0, plannedRequests: 0 }] }])(
+    "reports a confirmable zero-spend Magic preview without confirming (%j)",
+    async ({ zeroRows }) => {
+      const providers = [...preview().providers, ...zeroRows];
+      const probe = startProbe({ providers });
+      const result = await probe.run("full-game-preview", {
+        CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "magic",
+        CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=0",
+        CATALOG_WHOLE_GAME_APPROVED_PREVIEW_FINGERPRINT: "",
+      });
+      expect(probe.actions).toEqual(["Preview batch"]);
+      expect(probe.diagnostics).toEqual([]);
+      expect(result).toMatchObject({
+        batchId: null,
+        state: "previewed",
+        preview: { providers, confirmAllowed: true, scrydexRequestLimit: 0 },
+      });
+      expect(validateWholeGameReceipt(result)).toEqual([]);
+    },
+  );
+
+  it("reports only known blocker codes in a blocked zero-spend Magic preview", async () => {
+    const probe = startProbe({
+      providers: preview().providers,
+      confirmAllowed: false,
+      previewNoticeTitles: ["mapping-missing", "mapping-missing", "fixture-private-text"],
+    });
+    const result = await probe.run("full-game-preview", {
+      CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "magic",
+      CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=0",
+    });
+    expect(probe.actions).toEqual(["Preview batch"]);
+    expect(probe.diagnostics).toEqual([
+      "Catalog whole-game preview not confirmable: scope count=3; blocker codes=mapping-missing.",
+    ]);
+    expect(result).toMatchObject({ batchId: null, state: "previewed", preview: { confirmAllowed: false } });
+    expect(validateWholeGameReceipt(result)).toEqual([]);
+  });
+
+  it("does not interpret an unknown Scrydex request count as zero spend", async () => {
+    const probe = startProbe({ providers: [{ providerKey: "scrydex", units: 0, plannedRequests: null }] });
+    await expect(probe.run("full-game-preview", { CATALOG_WHOLE_GAME_BUDGET: "" })).rejects.toMatchObject({
+      code: "scrydex-participation-required",
+    });
+    expect(probe.actions).toEqual(["Preview batch"]);
+  });
+
   it("confirms exactly once after a fresh match and rounds the 25% buffer up", async () => {
     const probe = startProbe();
     const result = await probe.run("full-game-confirm");
