@@ -56,7 +56,8 @@ def strict_images($replicaSet; $declared; $expected):
 
 def controller:
   $ARGS.named.selector as $selector
-  | . as [$deployment, $replicaSets, $pods]
+  | . as [$sample, $replicaSets, $pods]
+  | (if $ARGS.named.expectedImage == null then $sample else $sample.deployment end) as $deployment
   | ($deployment.metadata.annotations[apply_annotation]) as $marker
   | ($deployment.spec.replicas | select(positive_int)) as $count
   | ($deployment.metadata.annotations["deployment.kubernetes.io/revision"] | revision) as $revision
@@ -71,6 +72,7 @@ def controller:
         and (.status.unavailableReplicas // 0) == 0)
       and ($marker == null or ($marker | apply_id))
       and ($ARGS.named.applyId == null or $marker == $ARGS.named.applyId)
+      and ($ARGS.named.expectedImage == null or ($sample.digest | type == "string" and test("^[0-9a-f]{64}\\z")))
       and ($replicaSets.items | type == "array")
       and ($pods.items | type == "array" and all(.[]; type == "object" and (.metadata | type == "object"
         and (.deletionTimestamp == null or (.deletionTimestamp | type == "string"
@@ -90,7 +92,7 @@ def controller:
       deploymentUID: $deployment.metadata.uid, replicaSetUID: $replicaSet.metadata.uid,
       revision: $revision, applyId: $marker, templateHash: $hash, replicas: $count,
       declaredImage: $declared[0], pods: $ready
-    };
+    } + (if $ARGS.named.expectedImage == null then {} else {manifestComparableDigest: $sample.digest} end);
 
 def release_tuple: {revision: (.revision | revision), chart, app_version, status};
 

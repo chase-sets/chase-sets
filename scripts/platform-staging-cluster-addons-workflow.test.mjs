@@ -196,18 +196,38 @@ function ingressEvidenceFixture(check) {
     description,
   });
   const rolledBackHelm = { ...helm, revision: "5" };
+  const manifest = (state) => {
+    const { deployment } = workload(state, 1);
+    return {
+      apiVersion: deployment.apiVersion,
+      kind: deployment.kind,
+      metadata: {
+        name: controllerName,
+        namespace: "ingress-nginx",
+        ...(state === "applied" ? { annotations: { [marker]: applyId } } : {}),
+      },
+      spec: { template: deployment.spec.template },
+    };
+  };
   const rollbackHistory = [
     historyEntry({ ...helm, status: "superseded" }),
     historyEntry({ ...appliedHelm, status: "failed" }),
     historyEntry(rolledBackHelm, "Rollback to 3"),
   ];
   const fakeCommands = `
+pnpm() {
+  test "$*" = '--filter chase-sets install --frozen-lockfile --ignore-scripts'
+}
 helm() {
   case "$*" in
     'version --template {{.Version}}') printf '%s' 'v4.2.3' ;;
     'list -A --output json') printf '%s\n' "$HELM_FIXTURE" ;;
     'history ingress-nginx --namespace ingress-nginx --max 3 --output json') wire_fixture "$HISTORY_FIXTURE" ;;
     'get values ingress-nginx --namespace ingress-nginx --revision 4 --output json') wire_fixture "$VALUES_FIXTURE" ;;
+    'get manifest ingress-nginx --namespace ingress-nginx --revision 3')
+      wire_fixture "$BASELINE_MANIFEST_FIXTURE"; return "$BASELINE_MANIFEST_EXIT" ;;
+    'get manifest ingress-nginx --namespace ingress-nginx --revision 4')
+      wire_fixture "$ATTEMPT_MANIFEST_FIXTURE"; return "$ATTEMPT_MANIFEST_EXIT" ;;
     *) return 99 ;;
   esac
 }
@@ -262,6 +282,12 @@ kubectl() {
         HELM_FIXTURE: JSON.stringify(inventory),
         HISTORY_FIXTURE: JSON.stringify(history),
         VALUES_FIXTURE: JSON.stringify({ controller: { annotations: { [marker]: applyId } } }),
+        BASELINE_MANIFEST_FIXTURE: stringifyYaml(
+          manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"),
+        ),
+        ATTEMPT_MANIFEST_FIXTURE: stringifyYaml(manifest("applied")),
+        BASELINE_MANIFEST_EXIT: "0",
+        ATTEMPT_MANIFEST_EXIT: "0",
         SERVICE_FIXTURE: serviceFixture,
         DEPLOYMENT_FIXTURE: JSON.stringify(deployment),
         REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
@@ -273,6 +299,7 @@ kubectl() {
     });
   };
   try {
+    const readArtifact = (name) => JSON.parse(readFileSync(path.join(directory, `ingress-nginx-${name}.json`), "utf8"));
     check({
       before,
       after,
@@ -287,14 +314,15 @@ kubectl() {
       pods,
       ownedPod,
       workload,
+      manifest,
+      readArtifact,
       readImages: () =>
         JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-images.json"), "utf8")).pods,
       readPodDiagnostics: () =>
         JSON.parse(readFileSync(path.join(directory, "ingress-nginx-controller-diagnostics.json"), "utf8")),
       readReceipt: () =>
         JSON.parse(readFileSync(path.join(directory, "ingress-nginx-failed-apply-readback.json"), "utf8")),
-      readSuccess: () =>
-        JSON.parse(readFileSync(path.join(directory, "ingress-nginx-success-readback.json"), "utf8")).result,
+      readSuccess: () => readArtifact("success-readback").result,
     });
   } finally {
     for (const file of readdirSync(directory)) unlinkSync(path.join(directory, file));
@@ -508,6 +536,7 @@ function assertBoundedEvidence(raw) {
     'select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}',
   );
   expect(before.run).toContain('[.revision, .chart, .app_version] | join(",") == $expected');
+  expect(before.run).toContain("pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts");
   expect(before.run).toContain("jq -es -f ./scripts/staging-ingress-load-balancer-receipt.jq");
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
@@ -666,6 +695,29 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       }),
   );
 
+  it.each(["read failed", "empty manifest", "duplicate controller", "unsafe defaults"])(
+    "SYNTHETIC before-apply %s does not reach the staging planner",
+    (scenario) =>
+      ingressEvidenceFixture(({ before, apply, run, manifest, readArtifact }) => {
+        const baseline = manifest("baseline");
+        const yaml = stringifyYaml(baseline);
+        baseline.spec.template.spec.securityContext = false;
+        const result = run(`${before}\nnode() { echo planner-unexpectedly-reached; }\n${apply}`, undefined, undefined, {
+          BASELINE_MANIFEST_EXIT: scenario === "read failed" ? "19" : "0",
+          BASELINE_MANIFEST_FIXTURE: {
+            "read failed": yaml,
+            "empty manifest": "",
+            "duplicate controller": `${yaml}---\n${yaml}`,
+            "unsafe defaults": stringifyYaml(baseline),
+          }[scenario],
+        });
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stderr).toContain("Could not read the exact baseline Helm controller template");
+        expect(result.stdout).not.toContain("planner-unexpectedly-reached");
+        expect(() => readArtifact("template-before")).toThrow();
+      }),
+  );
+
   it.each([
     ["unchanged", "verified-rollback", 0],
     ["changed", "drifted", 1],
@@ -771,6 +823,185 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         images: "unverified",
       });
     }));
+
+  it.each(["an unrelated Deployment restart", "a new owner with the same template"])(
+    "SYNTHETIC marked Helm template no-op cannot claim %s",
+    (scenario) =>
+      ingressEvidenceFixture(({ before, after, run, appliedHelm, appliedPods, ownedPod, workload, readArtifact }) => {
+        const incumbent = structuredClone(appliedPods);
+        ownedPod(incumbent.items[0], "pinned-incumbent");
+        incumbent.items[0].metadata.uid = "synthetic-incumbent-pod";
+        expect(
+          run(before, [{ ...appliedHelm, revision: "3" }], undefined, {
+            EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.15.1,1.15.1",
+            PODS_FIXTURE: JSON.stringify(incumbent),
+            WORKLOAD_STATE: "pinned-incumbent",
+          }).status,
+        ).toBe(0);
+        const { deployment, replicaSet } = workload("applied", 1);
+        if (scenario === "an unrelated Deployment restart") {
+          for (const resource of [deployment, replicaSet]) {
+            resource.spec.template.metadata.annotations = {
+              "kubectl.kubernetes.io/restartedAt": "2026-12-03T01:02:03Z",
+            };
+          }
+        }
+        const result = run(after, [appliedHelm], undefined, {
+          APPLY_OUTCOME: "success",
+          DEPLOYMENT_FIXTURE: JSON.stringify(deployment),
+          REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
+        });
+        expect(result.status, result.stderr).toBe(1);
+        expect(readArtifact("success-readback")).toEqual({
+          result: "unverified",
+          reason: "helm-template-unchanged",
+          attemptedTemplate: { revision: 4, digest: readArtifact("template-before").digest },
+        });
+      }),
+  );
+
+  it("SYNTHETIC same-image template change proves rollout with only Kubernetes defaults added live", () =>
+    ingressEvidenceFixture(
+      ({ before, after, run, appliedHelm, appliedPods, ownedPod, manifest, workload, readArtifact }) => {
+        const incumbent = structuredClone(appliedPods);
+        ownedPod(incumbent.items[0], "pinned-incumbent");
+        incumbent.items[0].metadata.uid = "synthetic-incumbent-pod";
+        expect(
+          run(before, [{ ...appliedHelm, revision: "3" }], undefined, {
+            EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.15.1,1.15.1",
+            PODS_FIXTURE: JSON.stringify(incumbent),
+            WORKLOAD_STATE: "pinned-incumbent",
+          }).status,
+        ).toBe(0);
+        const attempted = manifest("applied");
+        attempted.spec.template.spec.containers[0].args = ["--synthetic-new-arg"];
+        attempted.spec.template.spec.serviceAccountName = "synthetic-ingress";
+        attempted.spec.template.spec.volumes = [{ name: "synthetic-cert", secret: { secretName: "synthetic-cert" } }];
+        const { deployment, replicaSet } = workload("applied", 1);
+        for (const resource of [deployment, replicaSet]) {
+          const template = structuredClone(attempted.spec.template);
+          template.metadata = { creationTimestamp: null, labels: resource.spec.template.metadata.labels };
+          Object.assign(template.spec, {
+            dnsPolicy: "ClusterFirst",
+            restartPolicy: "Always",
+            schedulerName: "default-scheduler",
+            securityContext: {},
+            terminationGracePeriodSeconds: 30,
+            serviceAccount: "synthetic-ingress",
+          });
+          template.spec.volumes[0].secret.defaultMode = 420;
+          Object.assign(template.spec.containers[0], {
+            resources: {},
+            terminationMessagePath: "/dev/termination-log",
+            terminationMessagePolicy: "File",
+          });
+          resource.spec.template = template;
+        }
+        const result = run(after, [appliedHelm], undefined, {
+          APPLY_OUTCOME: "success",
+          ATTEMPT_MANIFEST_FIXTURE: stringifyYaml(attempted),
+          DEPLOYMENT_FIXTURE: JSON.stringify(deployment),
+          REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
+        });
+        expect(result.status, result.stderr).toBe(0);
+        const digest = readArtifact("controller-images").manifestComparableDigest;
+        expect(readArtifact("template-before")).toEqual({
+          revision: 3,
+          digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+        expect(digest).not.toBe(readArtifact("template-before").digest);
+        expect(readArtifact("success-readback")).toEqual({
+          result: "new-rollout",
+          reason: "helm-template-changed-and-matched",
+          attemptedTemplate: { revision: 4, digest },
+        });
+        expect(JSON.stringify(readArtifact("controller-images"))).not.toContain("--synthetic-new-arg");
+        expect(`${result.stdout}${result.stderr}`).not.toContain("--synthetic-new-arg");
+      },
+    ));
+
+  it.each([
+    "wrong revision document marker",
+    "read failed after output",
+    "missing Deployment",
+    "wrong namespace",
+    "duplicate Deployment",
+    "missing template",
+    "duplicate template key",
+    "unsafe YAML alias",
+    "unsafe numeric default",
+    "unsafe string-map default",
+  ])("SYNTHETIC new rollout refuses %s in the exact attempt manifest", (scenario) =>
+    ingressEvidenceFixture(({ before, after, run, appliedHelm, manifest, readArtifact }) => {
+      expect(run(before).status).toBe(0);
+      const controller = manifest("applied");
+      const yaml = stringifyYaml(controller);
+      if (scenario === "wrong revision document marker")
+        controller.metadata.annotations["chasesets.com/ingress-apply-id"] = "staging-ingress-900000001-2";
+      if (scenario === "missing Deployment") controller.kind = "Service";
+      if (scenario === "wrong namespace") controller.metadata.namespace = "synthetic-other";
+      if (scenario === "missing template") delete controller.spec.template;
+      if (scenario === "unsafe string-map default") controller.spec.template.metadata.annotations = { synthetic: 7 };
+      const result = run(after, [appliedHelm], undefined, {
+        APPLY_OUTCOME: "success",
+        ATTEMPT_MANIFEST_EXIT: scenario === "read failed after output" ? "19" : "0",
+        ATTEMPT_MANIFEST_FIXTURE:
+          {
+            "duplicate Deployment": `${yaml}---\n${yaml}`,
+            "duplicate template key": `${yaml}  template: {synthetic-raw-value: 23}\n`,
+            "unsafe YAML alias": yaml
+              .replace("    metadata:\n", "    metadata: &synthetic-raw-value\n")
+              .replace("    spec:\n", "    synthetic: *synthetic-raw-value\n    spec:\n"),
+            "unsafe numeric default": yaml.replace(
+              "    spec:\n",
+              "    spec:\n      terminationGracePeriodSeconds: 9007199254740993\n",
+            ),
+          }[scenario] ?? stringifyYaml(controller),
+      });
+      expect(result.status, result.stderr).toBe(1);
+      expect(readArtifact("success-readback")).toEqual({
+        result: "unverified",
+        reason: "helm-template-unverified",
+        attemptedTemplate: null,
+      });
+      expect(`${result.stdout}${result.stderr}`).not.toContain("synthetic-raw-value");
+    }),
+  );
+
+  it.each(["restart annotation", "args", "extra label", "nondefault scheduler", "duplicate JSON template key"])(
+    "SYNTHETIC genuine Helm change refuses unrelated %s in the live template",
+    (scenario) =>
+      ingressEvidenceFixture(({ before, after, run, appliedHelm, workload, readArtifact }) => {
+        expect(run(before).status).toBe(0);
+        const { deployment, replicaSet } = workload("applied", 1);
+        for (const {
+          spec: { template },
+        } of [deployment, replicaSet]) {
+          if (scenario === "restart annotation")
+            template.metadata.annotations = { "kubectl.kubernetes.io/restartedAt": "2026-12-03T01:02:03Z" };
+          if (scenario === "args") template.spec.containers[0].args = ["--synthetic-arg"];
+          if (scenario === "extra label")
+            template.metadata.labels = { ...template.metadata.labels, synthetic: "drift" };
+          if (scenario === "nondefault scheduler") template.spec.schedulerName = "synthetic-alternate-scheduler";
+        }
+        const json = JSON.stringify(deployment);
+        const result = run(after, [appliedHelm], undefined, {
+          APPLY_OUTCOME: "success",
+          DEPLOYMENT_FIXTURE:
+            scenario === "duplicate JSON template key"
+              ? json.replace('"template":', '"template":{"synthetic-raw-value":23},"template":')
+              : json,
+          REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
+        });
+        expect(result.status, result.stderr).toBe(1);
+        expect(readArtifact("success-readback")).toEqual({
+          result: "unverified",
+          reason: scenario === "duplicate JSON template key" ? "rollout-evidence-unverified" : "live-template-mismatch",
+          attemptedTemplate: { revision: 4, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+        });
+        expect(`${result.stdout}${result.stderr}`).not.toContain("synthetic-raw-value");
+      }),
+  );
 
   it.each(["same pinned Pod", "missing Pod identity", "missing Pod UID", "unrelated newer Helm revision"])(
     "SYNTHETIC review F1 rejects %s as new controller evidence",
