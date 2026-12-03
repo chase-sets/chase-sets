@@ -81,6 +81,97 @@ function fixtureTargets(count) {
   });
 }
 
+function executeClosedRecheck({ pr, apiFailure = false, guarded = true, refType = "branch", refName = "main" }) {
+  const root = mkdtempSync(path.join(tmpdir(), "preview-closed-recheck-")).replaceAll("\\", "/");
+  roots.push(root);
+  const repository = "chase-sets/chase-sets";
+  const targetFile = `${root}/preview-cleanup-targets`;
+  const outputFile = `${root}/github-output`;
+  const run = renderWorkflowRun(step("destroy-preview", "Resolve cleanup target numbers").run, {
+    "${{ github.event_name }}": "workflow_dispatch",
+    "${{ matrix.pr_number }}": "12259",
+  });
+  const child = spawnSync(
+    bashLauncher,
+    [
+      "-c",
+      [
+        'timeout() { test "$1" = 30s || return 9; shift; "$@"; }',
+        'gh() { printf "%s\\n" "$*" > "$RUNNER_TEMP/calls"; printf "%s\\n" "$FIXTURE_PR"; test "$FIXTURE_API_FAILURE" = false; }',
+        run,
+      ].join("\n"),
+    ],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        CLOSED_PR_RECHECK: String(guarded),
+        DEFAULT_BRANCH: "main",
+        FIXTURE_API_FAILURE: String(apiFailure),
+        FIXTURE_PR: JSON.stringify(pr),
+        GITHUB_OUTPUT: outputFile,
+        GITHUB_REF_NAME: refName,
+        GITHUB_REF_TYPE: refType,
+        GITHUB_REPOSITORY: repository,
+        PR_NUMBER: "12259",
+        RUNNER_TEMP: root,
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  const read = (file) => {
+    try {
+      return readFileSync(file, "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    }
+  };
+  return { ...child, target: read(targetFile), output: read(outputFile), calls: read(`${root}/calls`) };
+}
+
+const closedPullRequest = {
+  number: 12259,
+  state: "closed",
+  closed_at: "2026-12-03T20:00:00Z",
+  base: { ref: "main", repo: { full_name: "chase-sets/chase-sets" } },
+};
+
+describe("closed preview cleanup re-check", () => {
+  it("emits the exact target only after the native lookup affirms the closed PR", () => {
+    const result = executeClosedRecheck({ pr: closedPullRequest });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls?.trim()).toBe("api --method GET repos/chase-sets/chase-sets/pulls/12259");
+    expect(result.target?.trim()).toBe("12259");
+    expect(result.output).toContain("target_file=");
+  });
+
+  it.each([
+    ["reopened", { pr: { ...closedPullRequest, state: "open" } }],
+    ["wrong PR", { pr: { ...closedPullRequest, number: 12247 } }],
+    ["wrong repository", { pr: { ...closedPullRequest, base: { ref: "main", repo: { full_name: "other/repo" } } } }],
+    ["wrong PR base", { pr: { ...closedPullRequest, base: { ...closedPullRequest.base, ref: "next" } } }],
+    ["missing closure", { pr: { ...closedPullRequest, closed_at: null } }],
+    ["failed API with plausible body", { pr: closedPullRequest, apiFailure: true }],
+    ["dispatched on a tag", { pr: closedPullRequest, refType: "tag" }],
+    ["dispatched off main", { pr: closedPullRequest, refName: "next" }],
+  ])("does not emit a target for %s", (_label, options) => {
+    const result = executeClosedRecheck(options);
+    expect(result.status).toBe(1);
+    expect(result.output).toBeNull();
+    expect(result.target).toBeNull();
+    if (options.refType || options.refName) expect(result.calls).toBeNull();
+  });
+
+  it("leaves other manual cleanup modes without the closed PR lookup", () => {
+    const result = executeClosedRecheck({ pr: { state: "open" }, guarded: false });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.target?.trim()).toBe("12259");
+    expect(result.calls).toBeNull();
+  });
+});
+
 function executeCleanup({ eventName = "schedule", failure = "none", contextOutcome = "success" } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-cleanup-execution-"));
   const rootPath = root.replaceAll("\\", "/");
@@ -97,6 +188,7 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
   ];
   const shell = [
     "set -uo pipefail",
+    "export CLOSED_PR_RECHECK=false",
     `export RUNNER_TEMP="${rootPath}/runner" GITHUB_ENV="${rootPath}/github-env" PATH="${bashRoot}/bin:/usr/bin:/bin:/mingw64/bin"`,
     `export FIXTURE_FAILURE="${failure}" FIXTURE_ROOT="${rootPath}"`,
     `mkdir -p "${rootPath}/bin" "${rootPath}/runner" "${rootPath}/artifacts/release-health"`,
@@ -586,8 +678,13 @@ describe("scheduled preview cleanup batching", () => {
     expect(step("destroy-preview", "Import live preview database cluster into cleanup state").run).toContain(
       'TF_VAR_preview_identifier="pr-${pr_number}" node scripts/digitalocean-preview-cleanup-sweep.mjs import-database',
     );
-    expect(step("destroy-preview", "Delete preview DNS records").if).toBe("always()");
-    expect(step("destroy-preview", "Delete preview Kubernetes namespace").if).toBe("always()");
+    for (const name of [
+      "Delete preview DNS records",
+      "Configure preview Kubernetes context",
+      "Delete preview Kubernetes namespace",
+    ]) {
+      expect(step("destroy-preview", name).if).toBe("always() && steps.batch-targets.outcome == 'success'");
+    }
     const steps = destroy.steps.map(({ name }) => name).filter(Boolean);
     expect(steps.indexOf("Terraform init")).toBeLessThan(
       steps.indexOf("Disable stateful destroy guard for approved preview cleanup"),

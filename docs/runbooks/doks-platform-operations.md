@@ -40,6 +40,14 @@ For a preview-pool size repair, first verify that no active previews would be di
 
 Every live preview reserves pool memory until its namespace is deleted, so an idle draft preview holds a pool slot. `Platform Preview Cleanup` retires idle drafts; open non-draft previews are never retired because reviewers may use their URLs.
 
+The daily sweep also reconciles closed PR previews. GitHub blocks the old `pull_request_target` close trigger by default on public repositories. To free a slot sooner after a PR has closed, use the closed-only mode from the default branch; do not use the unconditional emergency cleanup:
+
+```bash
+gh workflow run platform-preview-cleanup.yml --ref main -f pr_number=<n> -f closed_pr_recheck=true
+````
+
+The destroy job checks the exact PR and repository through GitHub while holding the per-PR concurrency group. A reopened PR, a failed lookup, or a different base or repository prevents DNS, namespace and Terraform cleanup. Verify the namespace is gone before treating the slot as free. Do not combine this mode with the idle-draft recheck.
+
 - **Idle draft (D1).** A `chase-sets-pr-<n>` namespace is an idle draft when PR n is open and draft and the namespace `creationTimestamp` is at least 24h old. Every PR deploy deletes and recreates the namespace, so that timestamp is the last deploy. Retiring loses only the browsable URL; the next push rebuilds the preview.
 - **Selection (D2).** `node ./scripts/digitalocean-preview-cleanup-sweep.mjs discover-idle-drafts` lists namespaces once (`kubectl get namespaces -o json --request-timeout=60s`) and open PRs once (`GET /repos/{repo}/pulls?state=open&per_page=100`, every page until one returns fewer than 100 items, 30 s per request). Any failed, malformed or unbounded listing fails closed: nothing is dispatched and the record's `result` is `failure`. Each namespace gets one decision: `idle-draft`, `recent-draft`, `open-ready`, or `not-open`; `not-open` is left to the closed-PR sweep. A run selects at most 10 idle drafts, oldest first, and records the rest as `deferred`. The record is `platform-preview-idle-drafts/v1`, uploaded as the `platform-preview-idle-drafts-<run>-<attempt>` artifact.
 - **Scheduled job (D3).** `retire-idle-draft-previews` runs on both schedules, `17 10 * * *` and `47 */3 * * *`, in the `preview` environment. It is the only job with `actions: write`. For each selected PR it dispatches the existing per-PR destroy path with `idle_draft_recheck=true`. With the 3-hour cadence, an idle draft holds its slot for at most about 27h after its last deploy. It does not depend on the daily `Discover Preview Cleanup` job.

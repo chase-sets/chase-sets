@@ -24,6 +24,11 @@ on:
         required: false
         default: false
         type: boolean
+      closed_pr_recheck:
+        description: Destroy only if the default-branch PR is still closed or merged
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -163,6 +168,7 @@ jobs:
           PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
           DISPATCH_PR_NUMBER: ${{ inputs.pr_number || '' }}
           IDLE_DRAFT_RECHECK: ${{ inputs.idle_draft_recheck && 'true' || 'false' }}
+          CLOSED_PR_RECHECK: ${{ inputs.closed_pr_recheck && 'true' || 'false' }}
           CHECKOUT_REF: ${{ github.ref }}
           IMAGE_SHA: ${{ github.sha }}
         run: |
@@ -176,6 +182,11 @@ jobs:
               --out artifacts/release-health/platform-preview-cleanup-sweep.json \
               --github-output "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          if [ "${IDLE_DRAFT_RECHECK}" = "true" ] && [ "${CLOSED_PR_RECHECK}" = "true" ]; then
+            echo "Choose one preview cleanup re-check." >&2
+            exit 1
           fi
 
           # #9964: emits the single-PR matrix only if the PR is still an idle
@@ -194,8 +205,8 @@ jobs:
           const eventName = process.env.EVENT_NAME;
           const prNumber =
             eventName === "workflow_dispatch" ? process.env.DISPATCH_PR_NUMBER : process.env.PULL_REQUEST_NUMBER;
-          if (!/^\d+$/.test(prNumber ?? "")) {
-            throw new Error("Preview cleanup requires a pull request number.");
+          if (!/^[1-9]\d*$/.test(prNumber ?? "") || !Number.isSafeInteger(Number(prNumber))) {
+            throw new Error("Preview cleanup requires a positive safe pull request number.");
           }
           const checkoutRef =
             eventName === "workflow_dispatch"
@@ -381,6 +392,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: preview
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -508,8 +522,30 @@ jobs:
 
       - name: Resolve cleanup target numbers
         id: batch-targets
+        env:
+          CLOSED_PR_RECHECK: ${{ inputs.closed_pr_recheck && 'true' || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr_number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          # This job already holds the per-PR concurrency group. Do not rely
+          # on the earlier dispatch or a prior read that can predate a reopen.
+          if [ "$CLOSED_PR_RECHECK" = "true" ]; then
+            if [ "$GITHUB_REF_TYPE" != "branch" ] || [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ] ||
+               ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Closed preview cleanup requires a numbered PR and the default branch." >&2
+              exit 1
+            fi
+            if ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null |
+              jq -e --arg pr "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" --arg base "$DEFAULT_BRANCH" '
+                (.number | tostring) == $pr and .base.repo.full_name == $repo and .base.ref == $base
+                and .state == "closed" and (.closed_at | type == "string" and length > 0)
+              ' >/dev/null 2>&1; then
+              echo "Closed preview cleanup refused: exact closed PR was not confirmed." >&2
+              exit 1
+            fi
+          fi
           if [ "${{ github.event_name }}" = "schedule" ]; then
             node -e 'const fs=require("node:fs"); const batch=JSON.parse(fs.readFileSync("artifacts/release-health/platform-preview-cleanup-batch.json","utf8")); console.log(batch.targets.map((target)=>target.prNumber).join("\n"));' > "$RUNNER_TEMP/preview-cleanup-targets"
           else
@@ -532,7 +568,7 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: always()
+        if: always() && steps.batch-targets.outcome == 'success'
         run: |
           failed=0
           incomplete_targets="$RUNNER_TEMP/preview-cleanup-incomplete-targets"
@@ -565,7 +601,7 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: always()
+        if: always() && steps.batch-targets.outcome == 'success'
         working-directory: infrastructure/digitalocean/doks
         run: |
           set -euo pipefail
@@ -626,7 +662,7 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: always()
+        if: always() && steps.batch-targets.outcome == 'success'
         run: |
           set -uo pipefail
           failed=0
