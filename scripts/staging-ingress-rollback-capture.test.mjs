@@ -30,6 +30,8 @@ function fixture({
   wrongCluster = false,
   changedEnd = false,
   changedService = false,
+  liveTargetPort = 8080,
+  strategy,
   wrongOwner = false,
   wrongManifest = false,
   baselineTargetPort = 8080,
@@ -56,7 +58,7 @@ function fixture({
         ...(restored ? {} : { "chasesets.com/ingress-apply-id": "staging-ingress-200-1" }),
       },
     },
-    spec: { replicas: 1, selector: { matchLabels: selector }, template },
+    spec: { replicas: 1, selector: { matchLabels: selector }, template, strategy },
     status: { ...status, updatedReplicas: 1 },
   };
   const owner = (kind, name, ownerUID) => [{ apiVersion: "apps/v1", kind, name, uid: ownerUID, controller: true }];
@@ -120,8 +122,8 @@ function fixture({
       externalTrafficPolicy: "Local",
       clusterIP: "10.0.0.1",
       ports: [
-        { name: "http", port: 80, protocol: "TCP" },
-        { name: "https", port: 443, protocol: "TCP" },
+        { name: "http", port: 80, protocol: "TCP", targetPort: liveTargetPort, nodePort: 31080 },
+        { name: "https", port: 443, protocol: "TCP", targetPort: "https", nodePort: 31443 },
       ],
     },
     status: { loadBalancer: { ingress: [{ ip: "192.0.2.1" }] } },
@@ -180,6 +182,7 @@ function fixture({
           assert([14, selectedRevision].includes(how));
           const active = how === selectedRevision;
           const manifestDeployment = structuredClone(deployment);
+          delete manifestDeployment.spec.strategy;
           if (!active || wrongManifest)
             manifestDeployment.spec.template.spec.containers[0].image = "controller:baseline";
           const targetPort = active ? (changedClosingPayload && releaseReads >= 2 ? 8081 : 8080) : baselineTargetPort;
@@ -242,6 +245,28 @@ test("the actual staged capture binds predecessor Service targetPort beyond the 
   assert.equal(drifted.currentPayloadDigest, baseline.currentPayloadDigest);
 });
 
+test("the actual reducers retain live Service targetPort and Deployment strategy independently of image and template", () => {
+  const base = captureIngressRollback(fixture().input);
+  const rerouted = captureIngressRollback(fixture({ liveTargetPort: 8081 }).input);
+  const recreated = captureIngressRollback(fixture({ strategy: { type: "Recreate" } }).input);
+  assert.equal(base.service.routing.ports[0].targetPort, 8080);
+  assert.equal(rerouted.service.routing.ports[0].targetPort, 8081);
+  assert.equal(rerouted.service.uid, base.service.uid);
+  assert.equal(recreated.controller.rolloutPolicy.type, "Recreate");
+  assert.equal(recreated.controller.manifestComparableDigest, base.controller.manifestComparableDigest);
+  assert.equal(recreated.currentPayloadDigest, base.currentPayloadDigest);
+});
+
+test("omitted and explicit Kubernetes rollout defaults compare the same", () => {
+  const base = captureIngressRollback(fixture().input);
+  const explicit = captureIngressRollback(
+    fixture({
+      strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: "25%", maxUnavailable: "25%" } },
+    }).input,
+  );
+  assert.deepEqual(explicit.controller.rolloutPolicy, base.controller.rolloutPolicy);
+});
+
 for (const options of [
   { wrongCluster: true },
   { changedEnd: true },
@@ -249,6 +274,9 @@ for (const options of [
   { wrongOwner: true },
   { wrongManifest: true },
   { changedClosingPayload: true },
+  { liveTargetPort: 0 },
+  { strategy: { type: "Recreate", rollingUpdate: {} } },
+  { strategy: { type: false } },
 ]) {
   test(`refuses ${Object.keys(options)[0]}`, () => {
     const { input, calls } = fixture(options);

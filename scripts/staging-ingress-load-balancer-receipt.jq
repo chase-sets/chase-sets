@@ -1,4 +1,7 @@
 def optional($type): . == null or type == $type;
+def port_number: type == "number" and floor == . and . >= 1 and . <= 65535;
+def port_name: type == "string" and test("^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?\\z") and test("[a-z]");
+def target_port: port_number or port_name;
 
 def service_shape:
   type == "object" and .apiVersion == "v1" and .kind == "Service"
@@ -11,7 +14,21 @@ def service_shape:
     and (.type | optional("string")) and (.externalTrafficPolicy | optional("string"))
     and (.clusterIP | optional("string"))
     and (.ports | optional("array") and all(.[]?; type == "object"
-      and (.name | optional("string")) and (.port | type == "number") and (.protocol | optional("string")))))
+      and (.name | optional("string")) and (.port | port_number) and (.protocol | optional("string"))
+      and (.targetPort | target_port) and (.nodePort == null or (.nodePort | port_number))
+      and (.appProtocol | optional("string"))))
+    and (.healthCheckNodePort == null or (.healthCheckNodePort | port_number))
+    and (.internalTrafficPolicy == null or .internalTrafficPolicy == "Cluster" or .internalTrafficPolicy == "Local")
+    and (.sessionAffinity == null or .sessionAffinity == "None" or .sessionAffinity == "ClientIP")
+    and (.sessionAffinityConfig | optional("object"))
+    and (.allocateLoadBalancerNodePorts | optional("boolean"))
+    and (.loadBalancerClass | optional("string"))
+    and (.loadBalancerSourceRanges | optional("array") and all(.[]?; type == "string"))
+    and (.externalIPs | optional("array") and all(.[]?; type == "string"))
+    and (.clusterIPs | optional("array") and all(.[]?; type == "string"))
+    and (.ipFamilies | optional("array") and all(.[]?; . == "IPv4" or . == "IPv6"))
+    and (.ipFamilyPolicy | optional("string"))
+    and (.trafficDistribution | optional("string")))
   and (.status | optional("object") and (.loadBalancer | optional("object")
     and (.ingress | optional("array") and all(.[]?; type == "object"
       and (.ip | optional("string")) and (.hostname | optional("string"))))));
@@ -34,7 +51,18 @@ def matches_policy:
 
 select(length == 1) | .[0] | select(service_shape)
 | if matches_policy then
-    {uid: .metadata.uid, clusterIP: .spec.clusterIP, loadBalancerIPv4: .status.loadBalancer.ingress[0].ip}
+    {
+      uid: .metadata.uid, clusterIP: .spec.clusterIP, loadBalancerIPv4: .status.loadBalancer.ingress[0].ip,
+      routing: (.spec | {
+        ports: (.ports | map({name, port, protocol, targetPort, nodePort, appProtocol}) | sort_by(.name)),
+        clusterIPs: (.clusterIPs // [.clusterIP]), ipFamilies, ipFamilyPolicy, healthCheckNodePort,
+        internalTrafficPolicy: (.internalTrafficPolicy // "Cluster"), trafficDistribution,
+        sessionAffinity: (.sessionAffinity // "None"), sessionAffinityConfig,
+        allocateLoadBalancerNodePorts: (if .allocateLoadBalancerNodePorts == null then true else .allocateLoadBalancerNodePorts end),
+        loadBalancerClass, loadBalancerSourceRanges: ((.loadBalancerSourceRanges // []) | sort),
+        externalIPs: ((.externalIPs // []) | sort)
+      })
+    }
   elif $ARGS.named.allowDrift == true then
     {result: "drifted"}
   else empty end

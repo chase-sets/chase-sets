@@ -36,6 +36,14 @@ function fixture() {
     applyId: null,
     declaredImage: "controller:a",
     manifestComparableDigest: oldDigest,
+    rolloutPolicy: {
+      type: "RollingUpdate",
+      rollingUpdate: { maxSurge: "25%", maxUnavailable: "25%" },
+      paused: false,
+      minReadySeconds: 0,
+      progressDeadlineSeconds: 600,
+      revisionHistoryLimit: 10,
+    },
     pods: [pod("old-uid", "a")],
   };
   const afterPod = {
@@ -48,7 +56,18 @@ function fixture() {
     manifestComparableDigest: newDigest,
     pods: [pod("new-uid", "b")],
   };
-  const service = { uid: "service-uid", clusterIP: "10.0.0.1", loadBalancerIPv4: "192.0.2.10" };
+  const service = {
+    uid: "service-uid",
+    clusterIP: "10.0.0.1",
+    loadBalancerIPv4: "192.0.2.10",
+    routing: {
+      clusterIPs: ["10.0.0.1"],
+      ports: [
+        { name: "http", port: 80, protocol: "TCP", targetPort: 8080, nodePort: 31080 },
+        { name: "https", port: 443, protocol: "TCP", targetPort: "https", nodePort: 31443 },
+      ],
+    },
+  };
   const artifacts = {
     evidence: {
       schemaVersion: "staging-cluster-addons-evidence/v1",
@@ -251,6 +270,34 @@ for (const [label, edit, expected] of [
     [1, 0],
   ],
   [
+    "only the live Service targetPort changed",
+    (f) => {
+      f.current.service.routing.ports[0].targetPort = 8081;
+    },
+    [1, 0],
+  ],
+  [
+    "only the live Deployment strategy changed",
+    (f) => {
+      Object.assign(f.current.controller.rolloutPolicy, { type: "Recreate", rollingUpdate: null });
+    },
+    [1, 0],
+  ],
+  [
+    "source cluster receipt does not bind the controller rollout policy",
+    (f) => {
+      delete f.artifacts.afterPod.rolloutPolicy;
+    },
+    [1, 0],
+  ],
+  [
+    "source cluster receipt does not bind Service routing",
+    (f) => {
+      delete f.artifacts.beforeService.routing;
+    },
+    [1, 0],
+  ],
+  [
     "a changed current payload under the same template digest",
     (f) => {
       f.current.currentPayloadDigest = "1".repeat(64);
@@ -307,11 +354,19 @@ for (const response of ["already-spent", "unknown", true]) {
   });
 }
 
-for (const label of ["stale restored pods", "changed restored payload"])
+for (const label of [
+  "stale restored pods",
+  "changed restored payload",
+  "changed restored rollout policy",
+  "changed restored routing",
+])
   test(`accepted submission with ${label} fails readback without a second submission`, async () => {
     const f = fixture();
     if (label === "stale restored pods") f.restored.controller.pods[0].uid = f.current.controller.pods[0].uid;
-    else f.restored.currentPayloadDigest = "1".repeat(64);
+    else if (label === "changed restored payload") f.restored.currentPayloadDigest = "1".repeat(64);
+    else if (label === "changed restored rollout policy")
+      Object.assign(f.restored.controller.rolloutPolicy, { type: "Recreate", rollingUpdate: null });
+    else f.restored.service.routing.ports[0].targetPort = 8081;
     let submissions = 0;
     await assert.rejects(
       restoreStagingIngress(f.binding, f.artifacts, {
@@ -323,7 +378,9 @@ for (const label of ["stale restored pods", "changed restored payload"])
           return "acknowledged";
         },
       }),
-      { message: "restored-controller-mismatch" },
+      {
+        message: label === "changed restored routing" ? "restoration-capture-mismatch" : "restored-controller-mismatch",
+      },
     );
     assert.equal(submissions, 1);
   });

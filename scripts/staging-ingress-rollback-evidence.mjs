@@ -15,6 +15,27 @@ const sha = (value, length) =>
 const text = (value) => typeof value === "string" && value.length > 0 && value.length <= 253 && !/\s/.test(value);
 const tuple = ({ revision, chart, app_version }) => ({ revision, chart, app_version });
 const images = (controller) => controller.pods.map(({ image, imageID }) => `${image}\u0000${imageID}`).sort();
+const nonnegativeInteger = (value) => Number.isInteger(value) && value >= 0 && value <= 2_147_483_647;
+const surgeValue = (value) => nonnegativeInteger(value) || (typeof value === "string" && /^[0-9]{1,10}%$/u.test(value));
+const portNumber = (value) => Number.isInteger(value) && value >= 1 && value <= 65535;
+const portTarget = (value) =>
+  portNumber(value) ||
+  (typeof value === "string" && /^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$/u.test(value) && /[a-z]/u.test(value));
+
+function rolloutPolicy(policy) {
+  return (
+    policy &&
+    typeof policy.paused === "boolean" &&
+    nonnegativeInteger(policy.minReadySeconds) &&
+    nonnegativeInteger(policy.progressDeadlineSeconds) &&
+    policy.progressDeadlineSeconds > 0 &&
+    nonnegativeInteger(policy.revisionHistoryLimit) &&
+    ((policy.type === "Recreate" && policy.rollingUpdate === null) ||
+      (policy.type === "RollingUpdate" &&
+        surgeValue(policy.rollingUpdate?.maxSurge) &&
+        surgeValue(policy.rollingUpdate?.maxUnavailable)))
+  );
+}
 
 function history(rows) {
   return (
@@ -41,6 +62,7 @@ function controller(sample) {
     text(sample.templateHash) &&
     revision(sample.revision) &&
     sha(sample.manifestComparableDigest, 64) &&
+    rolloutPolicy(sample.rolloutPolicy) &&
     text(sample.declaredImage) &&
     Number.isInteger(sample.replicas) &&
     sample.replicas > 0 &&
@@ -56,8 +78,21 @@ function controller(sample) {
 }
 
 function service(sample) {
+  const ports = sample?.routing?.ports;
   return (
     sample &&
+    Array.isArray(ports) &&
+    ports.length === 2 &&
+    ports.every(
+      (entry, index) =>
+        entry?.name === ["http", "https"][index] &&
+        entry.port === [80, 443][index] &&
+        entry.protocol === "TCP" &&
+        portTarget(entry.targetPort) &&
+        (entry.nodePort === null || portNumber(entry.nodePort)),
+    ) &&
+    Array.isArray(sample.routing.clusterIPs) &&
+    sample.routing.clusterIPs[0] === sample.clusterIP &&
     text(sample.uid) &&
     text(sample.clusterIP) &&
     text(sample.loadBalancerIPv4) &&
@@ -212,6 +247,7 @@ export function verifyRestoration(binding, artifacts, current, restored) {
       sample.replicaSetUID !== current.controller.replicaSetUID &&
       sample.templateHash === baseline.templateHash &&
       sample.applyId === baseline.applyId &&
+      equal(sample.rolloutPolicy, baseline.rolloutPolicy) &&
       sample.declaredImage === baseline.declaredImage &&
       !sample.pods.some((pod) => current.controller.pods.some((previous) => previous.uid === pod.uid)) &&
       equal(images(sample), images(baseline)),

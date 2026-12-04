@@ -152,8 +152,8 @@ function ingressEvidenceFixture(check) {
       externalTrafficPolicy: "Local",
       clusterIP: "10.0.0.1",
       ports: [
-        { name: "http", port: 80, protocol: "TCP" },
-        { name: "https", port: 443, protocol: "TCP" },
+        { name: "http", port: 80, protocol: "TCP", targetPort: "http", nodePort: 31080 },
+        { name: "https", port: 443, protocol: "TCP", targetPort: "https", nodePort: 31443 },
       ],
     },
     status: { loadBalancer: { ingress: [{ ip: "192.0.2.1" }] } },
@@ -904,6 +904,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   it.each([
     ["unchanged", "verified-rollback", 0],
     ["changed", "drifted", 1],
+    ["changed targetPort only", "drifted", 1],
     ["changed with unreadable rollback manifest", "drifted", 1],
     ["missing IPv4", "drifted", 1],
     ["missing status", "drifted", 1],
@@ -922,10 +923,20 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           : JSON.stringify({
               ...service,
               spec:
-                scenario === "unrelated selector" ? { ...service.spec, selector: { app: "unrelated" } } : service.spec,
+                scenario === "unrelated selector"
+                  ? { ...service.spec, selector: { app: "unrelated" } }
+                  : scenario === "changed targetPort only"
+                    ? {
+                        ...service.spec,
+                        ports: [{ ...service.spec.ports[0], targetPort: 8081 }, service.spec.ports[1]],
+                      }
+                    : service.spec,
               metadata: {
                 ...service.metadata,
-                uid: scenario.startsWith("changed") ? "synthetic-changed-service" : service.metadata.uid,
+                uid:
+                  scenario.startsWith("changed") && scenario !== "changed targetPort only"
+                    ? "synthetic-changed-service"
+                    : service.metadata.uid,
                 name: scenario === "raw NUL" ? "ingress-nginx-con@NUL@troller" : service.metadata.name,
               },
               status:

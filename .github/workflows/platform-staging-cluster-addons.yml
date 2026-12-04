@@ -546,7 +546,7 @@ jobs:
               if [ "$controller" = "true" ]; then
                 images=drifted
                 if jq -e --arg release "$release" --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json" '
-                  def baseline: {deploymentUID, applyId, templateHash, replicas, declaredImage,
+                  def baseline: {deploymentUID, applyId, templateHash, replicas, declaredImage, rolloutPolicy,
                     images: (.pods | map({image, imageID}) | sort_by(.image, .imageID))};
                   if $release == "unchanged-baseline" then . == $prior[0]
                   else baseline == ($prior[0] | baseline) end' \
