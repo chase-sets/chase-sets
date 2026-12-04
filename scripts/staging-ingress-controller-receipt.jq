@@ -20,6 +20,33 @@ def matches_pinned_image($expected; $declared):
 def array_or_empty: if type == "array" then . else [] end;
 def nonempty: type == "string" and length > 0;
 def positive_int: type == "number" and . > 0 and . <= 2147483647 and floor == .;
+def nonnegative_int: . == 0 or positive_int;
+def surge_value: nonnegative_int or (type == "string" and test("^[0-9]{1,10}%\\z"));
+def rollout_policy:
+  select((.strategy == null or (.strategy | type == "object"))
+    and (.strategy.type == null or (.strategy.type | type == "string"))
+    and (.paused == null or (.paused | type == "boolean"))
+    and (.minReadySeconds == null or (.minReadySeconds | nonnegative_int))
+    and (.progressDeadlineSeconds == null or (.progressDeadlineSeconds | positive_int))
+    and (.revisionHistoryLimit == null or (.revisionHistoryLimit | nonnegative_int)))
+  | .strategy as $strategy
+  | ($strategy.type // "RollingUpdate") as $kind
+  | select(
+      ($kind == "Recreate" and $strategy.rollingUpdate == null) or
+      ($kind == "RollingUpdate"
+        and ($strategy.rollingUpdate == null or ($strategy.rollingUpdate | type == "object"))
+        and ($strategy.rollingUpdate.maxSurge == null or ($strategy.rollingUpdate.maxSurge | surge_value))
+        and ($strategy.rollingUpdate.maxUnavailable == null or ($strategy.rollingUpdate.maxUnavailable | surge_value)))
+    )
+  | {
+      type: $kind,
+      rollingUpdate: (if $kind == "Recreate" then null else {
+        maxSurge: ($strategy.rollingUpdate.maxSurge // "25%"),
+        maxUnavailable: ($strategy.rollingUpdate.maxUnavailable // "25%")
+      } end),
+      paused: (.paused // false), minReadySeconds: (.minReadySeconds // 0),
+      progressDeadlineSeconds: (.progressDeadlineSeconds // 600), revisionHistoryLimit: (.revisionHistoryLimit // 10)
+    };
 def revision: tostring | select(test("^[1-9][0-9]{0,9}\\z")) | tonumber | select(positive_int);
 def apply_id: type == "string" and test("^staging-ingress-[1-9][0-9]*-[1-9][0-9]*\\z");
 def apply_annotation: "chasesets.com/ingress-apply-id";
@@ -60,6 +87,7 @@ def controller:
   | $sample.deployment as $deployment
   | ($deployment.metadata.annotations[apply_annotation]) as $marker
   | ($deployment.spec.replicas | select(positive_int)) as $count
+  | ($deployment.spec | rollout_policy) as $policy
   | ($deployment.metadata.annotations["deployment.kubernetes.io/revision"] | revision) as $revision
   | select(length == 3 and $selector != null
       and ($deployment | .apiVersion == "apps/v1" and .kind == "Deployment"
@@ -91,7 +119,7 @@ def controller:
   | {
       deploymentUID: $deployment.metadata.uid, replicaSetUID: $replicaSet.metadata.uid,
       revision: $revision, applyId: $marker, templateHash: $hash, replicas: $count,
-      declaredImage: $declared[0], pods: $ready, manifestComparableDigest: $sample.digest
+      declaredImage: $declared[0], pods: $ready, manifestComparableDigest: $sample.digest, rolloutPolicy: $policy
     };
 
 def release_tuple: {revision: (.revision | revision), chart, app_version, status};

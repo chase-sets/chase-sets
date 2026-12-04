@@ -6,6 +6,7 @@ import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { repoRoot } from "./lib/repo.mjs";
+import { helmReleaseSecret } from "./staging-ingress-helm-payload.test-support.mjs";
 import { releaseQualificationScopeRegistry } from "./release-qualification-scope.mjs";
 import { stagingRefreshOverlapWorkflowFiles } from "./staging-refresh-preflight-config.mjs";
 import {
@@ -21,6 +22,7 @@ const source = read(workflowFile);
 
 const CONFIRM = "apply staging cluster addons";
 const CONFIRM_INGRESS = "apply staging ingress nginx";
+const CONFIRM_RESTORE = "restore staging ingress nginx";
 const REFUSE_JOB = "refuse-invalid-dispatch";
 const APPLY_JOB = "apply-staging-cluster-addons";
 const PLANNER = "node ./scripts/doks-cluster-addons.mjs";
@@ -36,6 +38,9 @@ const STEP = Object.freeze({
   evidence: "Write staging cluster add-on evidence",
   scan: "Scan evidence for the DigitalOcean token",
   upload: "Upload staging cluster add-on evidence",
+  restoreDeps: "Prepare staging ingress restore dependencies",
+  restore: "Restore verified staging ingress predecessor",
+  restoreUpload: "Upload staging ingress restore readback",
 });
 const TOKEN_STEPS = [STEP.context, STEP.probe, STEP.apply, STEP.scan];
 const MUTATING_COMMAND = /\bhelm\s+(?:upgrade|install)\b|\bkubectl\s+apply\b/;
@@ -147,8 +152,8 @@ function ingressEvidenceFixture(check) {
       externalTrafficPolicy: "Local",
       clusterIP: "10.0.0.1",
       ports: [
-        { name: "http", port: 80, protocol: "TCP" },
-        { name: "https", port: 443, protocol: "TCP" },
+        { name: "http", port: 80, protocol: "TCP", targetPort: "http", nodePort: 31080 },
+        { name: "https", port: 443, protocol: "TCP", targetPort: "https", nodePort: 31443 },
       ],
     },
     status: { loadBalancer: { ingress: [{ ip: "192.0.2.1" }] } },
@@ -247,6 +252,8 @@ wire_fixture() {
 }
 kubectl() {
   case " $* " in
+    *' get secret sh.helm.release.v1.ingress-nginx.v3 '*) wire_fixture "$BASELINE_RELEASE_FIXTURE"; return "$BASELINE_MANIFEST_EXIT" ;;
+    *' get secret sh.helm.release.v1.ingress-nginx.v4 '*) wire_fixture "$ATTEMPT_RELEASE_FIXTURE"; return "$ATTEMPT_MANIFEST_EXIT" ;;
     *' get service '*) test -n "$SERVICE_FIXTURE" || return 1; wire_fixture "$SERVICE_FIXTURE" ;;
     *' get deployment '*) wire_fixture "$DEPLOYMENT_FIXTURE" ;;
     *' get replicasets '*) wire_fixture "$REPLICASETS_FIXTURE" ;;
@@ -271,6 +278,10 @@ kubectl() {
     if (body === after && inventory[0]?.revision === "4") {
       history.unshift(historyEntry({ ...baseline, status: "superseded" }));
     }
+    const baselineManifest =
+      overrides.BASELINE_MANIFEST_FIXTURE ??
+      stringifyYaml(manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"));
+    const attemptedManifest = overrides.ATTEMPT_MANIFEST_FIXTURE ?? stringifyYaml(manifest("applied"));
     return spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
       input: `${fakeCommands}\n${body}`,
       cwd: repoRoot,
@@ -290,10 +301,8 @@ kubectl() {
         HISTORY_FIXTURE: JSON.stringify(history),
         HISTORY_RECHECK_FIXTURE: overrides.HISTORY_FIXTURE ?? JSON.stringify(history),
         VALUES_FIXTURE: JSON.stringify({ controller: { annotations: { [marker]: applyId } } }),
-        BASELINE_MANIFEST_FIXTURE: stringifyYaml(
-          manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"),
-        ),
-        ATTEMPT_MANIFEST_FIXTURE: stringifyYaml(manifest("applied")),
+        BASELINE_RELEASE_FIXTURE: JSON.stringify(helmReleaseSecret(3, baselineManifest.replaceAll("@NUL@", "\0"))),
+        ATTEMPT_RELEASE_FIXTURE: JSON.stringify(helmReleaseSecret(4, attemptedManifest.replaceAll("@NUL@", "\0"))),
         RESTORED_MANIFEST_FIXTURE: stringifyYaml(manifest("baseline")),
         BASELINE_MANIFEST_EXIT: "0",
         ATTEMPT_MANIFEST_EXIT: "0",
@@ -359,13 +368,21 @@ function assertDispatchBoundary(raw) {
     "confirm",
     "expected_ingress_release",
     "ingress_nginx_only",
+    "ingress_restore",
     "preflight_only",
     "release_ref",
+    "restore_source_attempt",
+    "restore_source_commit",
+    "restore_source_run",
   ]);
   expect(inputs.confirm).toMatchObject({ required: true, type: "string" });
   expect(inputs.release_ref).toMatchObject({ required: true, type: "string" });
   expect(inputs.preflight_only).toMatchObject({ type: "boolean", default: false });
   expect(inputs.ingress_nginx_only).toMatchObject({ type: "boolean", default: false });
+  expect(inputs.ingress_restore).toMatchObject({ type: "boolean", default: false });
+  for (const key of ["restore_source_attempt", "restore_source_commit", "restore_source_run"]) {
+    expect(inputs[key]).toMatchObject({ type: "string", required: false });
+  }
   expect(inputs.expected_ingress_release).toMatchObject({ type: "string", required: false });
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.concurrency).toEqual({ group: "platform-staging-mutating-operations", "cancel-in-progress": false });
@@ -382,14 +399,19 @@ function assertDispatchBoundary(raw) {
     PREFLIGHT_ONLY: "${{ inputs.preflight_only }}",
     INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
     EXPECTED_INGRESS_RELEASE: "${{ inputs.expected_ingress_release }}",
+    INGRESS_RESTORE_MODE: "${{ inputs.ingress_restore }}",
+    RESTORE_SOURCE_RUN: "${{ inputs.restore_source_run }}",
+    RESTORE_SOURCE_ATTEMPT: "${{ inputs.restore_source_attempt }}",
+    RESTORE_SOURCE_COMMIT: "${{ inputs.restore_source_commit }}",
   });
-  expect(refusal.run).toContain(`true) expected_confirmation="${CONFIRM_INGRESS}" ;;`);
-  expect(refusal.run).toContain(`false) expected_confirmation="${CONFIRM}" ;;`);
+  expect(refusal.run).toContain(`true,true,false) expected_confirmation="${CONFIRM_RESTORE}" ;;`);
+  expect(refusal.run).toContain(`false,true,true|false,true,false) expected_confirmation="${CONFIRM_INGRESS}" ;;`);
+  expect(refusal.run).toContain(`false,false,true|false,false,false) expected_confirmation="${CONFIRM}" ;;`);
   expect(refusal.run).toContain('if [ "$CONFIRM" != "$expected_confirmation" ]; then');
   expect(refusal.run).toContain('if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then');
   expect(refusal.run).toContain('if [ "$GITHUB_REF" != "refs/heads/main" ]; then');
   expect(refusal.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then');
-  expect(refusal.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$PREFLIGHT_ONLY" = "false" ]; then');
+  expect(refusal.run).toContain('elif [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$PREFLIGHT_ONLY" = "false" ]; then');
   expect(refusal.run).toContain('if ! [[ "$EXPECTED_INGRESS_RELEASE" =~ ^[1-9]');
   expect(refusal.run).toContain('elif [ -n "$EXPECTED_INGRESS_RELEASE" ]; then');
   expect(refusal.run.match(/^\s+exit 1$/gm)?.length ?? 0).toBeGreaterThanOrEqual(3);
@@ -398,6 +420,7 @@ function assertDispatchBoundary(raw) {
   expect(asList(apply.needs)).toEqual([REFUSE_JOB]);
   expect(apply.if).toBeUndefined();
   expect(apply.environment).toBe("staging");
+  expect(apply.permissions).toEqual({ contents: "read", actions: "read" });
   expect(Object.entries(workflow.jobs).filter(([, job]) => job.environment !== undefined)).toEqual([
     [APPLY_JOB, apply],
   ]);
@@ -409,6 +432,11 @@ function assertDispatchBoundary(raw) {
     PREFLIGHT_ONLY: "${{ inputs.preflight_only }}",
     INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
     EXPECTED_INGRESS_RELEASE: "${{ inputs.expected_ingress_release }}",
+    CONFIRM: "${{ inputs.confirm }}",
+    INGRESS_RESTORE_MODE: "${{ inputs.ingress_restore }}",
+    RESTORE_SOURCE_RUN: "${{ inputs.restore_source_run }}",
+    RESTORE_SOURCE_ATTEMPT: "${{ inputs.restore_source_attempt }}",
+    RESTORE_SOURCE_COMMIT: "${{ inputs.restore_source_commit }}",
   });
 
   for (const step of allSteps(workflow).filter((candidate) => candidate.run !== undefined)) {
@@ -469,11 +497,16 @@ function assertStagingOnlyContext(raw) {
   const staging = context.run.indexOf("*chase-sets-staging*)", guard);
   const fallthrough = context.run.indexOf("*)", staging + "*chase-sets-staging*)".length);
   const exported = context.run.indexOf('echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"');
+  const uid = context.run.indexOf('echo "KUBE_SYSTEM_UID=${staging_uid}" >> "$GITHUB_ENV"');
   expect(guard).toBeGreaterThan(0);
   expect(production).toBeGreaterThan(guard);
   expect(staging).toBeGreaterThan(production);
   expect(fallthrough).toBeGreaterThan(staging);
   expect(exported).toBeGreaterThan(fallthrough);
+  expect(uid).toBeGreaterThan(fallthrough);
+  expect(uid).toBeLessThan(exported);
+  expect(context.run.slice(fallthrough, uid)).toContain("get namespace kube-system --request-timeout=15s -o json");
+  expect(context.run.slice(fallthrough, uid)).toContain('.status.phase == "Active"');
   expect(context.run.slice(production, staging)).toMatch(/\n\s+exit 1\n/);
   expect(context.run.slice(fallthrough, exported)).toMatch(/\n\s+exit 1\n/);
 
@@ -484,7 +517,7 @@ function assertStagingOnlyContext(raw) {
   }
   const probe = stepNamed(workflow, STEP.probe);
   expect(stepIndex(workflow, STEP.probe) + 1).toBe(stepIndex(workflow, STEP.apply));
-  expect(probe.if).toBeUndefined();
+  expect(probe.if).toBe("inputs.ingress_restore == false");
   expect(probe.run).toContain('if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then');
   expect(probe.run).toContain('echo "DIGITALOCEAN_ACCESS_TOKEN presence count: ${token_presence_count}"');
   for (const step of steps.filter((candidate) => candidate.run !== undefined)) {
@@ -502,7 +535,7 @@ function assertScopedApply(raw) {
   const workflow = parseYaml(raw);
   const apply = stepNamed(workflow, STEP.apply);
   expect(apply.id).toBe("apply");
-  expect(apply.if).toBe("inputs.preflight_only == false");
+  expect(apply.if).toBe("inputs.preflight_only == false && inputs.ingress_restore == false");
   expect(apply.run).toMatch(/^set -euo pipefail$/m);
   const invocations = [...apply.run.matchAll(/node \.\/scripts\/doks-cluster-addons\.mjs([^|\n]*)/g)];
   expect(invocations.map((match) => match[1].trim())).toEqual(['--environment staging "${component_args[@]}" 2>&1']);
@@ -524,6 +557,18 @@ function assertScopedApply(raw) {
     expect(body, `${step.name} invokes the planner`).not.toContain("doks-cluster-addons.mjs");
     expect(step.run, `${step.name} mutates the cluster`).not.toMatch(MUTATING_COMMAND);
   }
+  const restoreDeps = stepNamed(workflow, STEP.restoreDeps);
+  const restore = stepNamed(workflow, STEP.restore);
+  expect(stepIndex(workflow, STEP.restoreDeps)).toBeGreaterThan(stepIndex(workflow, STEP.context));
+  expect(stepIndex(workflow, STEP.restore)).toBeGreaterThan(stepIndex(workflow, STEP.restoreDeps));
+  expect(restoreDeps.if).toBe("inputs.ingress_restore == true");
+  expect(restoreDeps.env).toBeUndefined();
+  expect(restoreDeps.run).toContain("pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts");
+  expect(restore.if).toBe("inputs.ingress_restore == true");
+  expect(restore.env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+  expect(restore.run).toContain(
+    'node ./scripts/staging-ingress-rollback.mjs > "$EVIDENCE_DIR/staging-ingress-restore-readback.json"',
+  );
 }
 
 function assertBoundedEvidence(raw) {
@@ -539,7 +584,7 @@ function assertBoundedEvidence(raw) {
   );
 
   const before = stepNamed(workflow, STEP.before);
-  expect(before.if).toBeUndefined();
+  expect(before.if).toBe("inputs.ingress_restore == false");
   expect(before.run).toContain('> "$EVIDENCE_DIR/helm-releases-before.json"');
   expect(before.run).toContain('.name == "ingress-nginx"))');
   expect(before.run).toContain(
@@ -551,7 +596,9 @@ function assertBoundedEvidence(raw) {
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
   const after = stepNamed(workflow, STEP.after);
-  expect(after.if).toBe("always() && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')");
+  expect(after.if).toBe(
+    "always() && inputs.ingress_restore == false && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')",
+  );
   expect(after.run).toContain('> "$EVIDENCE_DIR/helm-releases-after.json"');
   expect(after.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
   expect(after.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
@@ -567,7 +614,7 @@ function assertBoundedEvidence(raw) {
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json"');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"');
-  expect(after.run).toContain("unchanged/verified-rollback/unchanged) readback=verified-rollback");
+  expect(after.run).toContain("unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback");
   expect(after.run).toContain("unchanged/unchanged-baseline/unchanged) readback=unchanged-baseline");
   for (const step of [before, after]) {
     expect(step.run).toContain("{name, namespace, chart, app_version, revision, status}");
@@ -578,10 +625,12 @@ function assertBoundedEvidence(raw) {
 
   const evidence = stepNamed(workflow, STEP.evidence);
   expect(evidence.id).toBe("evidence");
-  expect(evidence.if).toBe("always()");
+  expect(evidence.if).toBe("always() && inputs.ingress_restore == false");
   for (const field of [
     "checkedOutSha",
     "preflightOnly",
+    'ingressNginxOnly: ($ENV.INGRESS_NGINX_ONLY == "true")',
+    'kubeSystemUID: text("KUBE_SYSTEM_UID")',
     "jobStartedAt",
     "plannerStartedAt",
     "endedAt",
@@ -605,8 +654,8 @@ function assertBoundedEvidence(raw) {
   expect(scan.run).not.toMatch(/grep[^\n]*-e\s+"?\$\{?DIGITALOCEAN_ACCESS_TOKEN/);
 
   const uploads = allSteps(workflow).filter((step) => String(step.uses ?? "").startsWith("actions/upload-artifact@"));
-  expect(uploads).toHaveLength(1);
-  const [upload] = uploads;
+  expect(uploads).toHaveLength(2);
+  const [upload, restoreUpload] = uploads;
   expect(upload.name).toBe(STEP.upload);
   expect(upload.if).toBe("always() && steps.scan.outcome == 'success'");
   expect(upload.with).toMatchObject({
@@ -615,6 +664,13 @@ function assertBoundedEvidence(raw) {
     "if-no-files-found": "error",
   });
   expect(upload.with["retention-days"]).toBeGreaterThan(0);
+  expect(restoreUpload.name).toBe(STEP.restoreUpload);
+  expect(restoreUpload.if).toBe("steps.ingress-restore.outcome == 'success'");
+  expect(restoreUpload.with).toMatchObject({
+    name: "staging-ingress-restore-${{ github.run_id }}-${{ github.run_attempt }}",
+    path: "${{ env.EVIDENCE_DIR }}/staging-ingress-restore-readback.json",
+    "if-no-files-found": "error",
+  });
   expect(raw).not.toMatch(/path:[^\n]*(?:RUNNER_TEMP|runner\.temp|kubeconfig)/i);
 }
 
@@ -668,6 +724,123 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
 }
 
 describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
+  const restoreInputs = {
+    CONFIRM: CONFIRM_RESTORE,
+    RELEASE_REF: "a".repeat(40),
+    GITHUB_SHA: "a".repeat(40),
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_RUN_ID: "300",
+    PREFLIGHT_ONLY: "false",
+    INGRESS_NGINX_ONLY: "true",
+    EXPECTED_INGRESS_RELEASE: "",
+    INGRESS_RESTORE_MODE: "true",
+    RESTORE_SOURCE_RUN: "200",
+    RESTORE_SOURCE_ATTEMPT: "2",
+    RESTORE_SOURCE_COMMIT: "b".repeat(40),
+  };
+  const clearSource = { RESTORE_SOURCE_RUN: "", RESTORE_SOURCE_ATTEMPT: "", RESTORE_SOURCE_COMMIT: "" };
+
+  it.each([
+    ["exact restore", {}, true],
+    [
+      "standalone ingress apply",
+      {
+        ...clearSource,
+        CONFIRM: CONFIRM_INGRESS,
+        INGRESS_RESTORE_MODE: "false",
+        EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.11.3,1.11.3",
+      },
+      true,
+    ],
+    [
+      "full add-on preflight",
+      {
+        ...clearSource,
+        CONFIRM,
+        INGRESS_RESTORE_MODE: "false",
+        INGRESS_NGINX_ONLY: "false",
+        PREFLIGHT_ONLY: "true",
+      },
+      true,
+    ],
+    ["ordinary apply with extra restore source", { CONFIRM: CONFIRM_INGRESS, INGRESS_RESTORE_MODE: "false" }, false],
+    ["restore with apply confirmation", { CONFIRM: CONFIRM_INGRESS }, false],
+    ["restore with preflight", { PREFLIGHT_ONLY: "true" }, false],
+    ["restore with full add-ons", { INGRESS_NGINX_ONLY: "false" }, false],
+    ["restore with legacy apply tuple", { EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.11.3,1.11.3" }, false],
+    ["restore from another main commit", { RELEASE_REF: "c".repeat(40) }, false],
+    ["restore from a named branch", { GITHUB_REF: "refs/heads/codex/restore" }, false],
+    ["restore points to itself", { RESTORE_SOURCE_RUN: "300" }, false],
+    ["restore without attempt", { RESTORE_SOURCE_ATTEMPT: "" }, false],
+    ["restore with non-canonical run id", { RESTORE_SOURCE_RUN: "0200" }, false],
+    ["restore with null source SHA", { RESTORE_SOURCE_COMMIT: "0".repeat(40) }, false],
+  ])("SYNTHETIC exact admission shell: %s", (_label, patch, accepted) => {
+    const workflow = parseYaml(source);
+    const { run } = workflow.jobs[REFUSE_JOB].steps[0];
+    const result = spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      timeout: 15_000,
+      input: run,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...restoreInputs, ...patch },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
+  });
+
+  it.each([
+    ["active namespace", { phase: "Active" }, "018fb168-1dce-43ae-a520-027ee8f4b28e", false, true],
+    ["terminating namespace", { phase: "Terminating" }, "018fb168-1dce-43ae-a520-027ee8f4b28e", true, false],
+    ["untyped UID", { phase: "Active" }, ["018fb168-1dce-43ae-a520-027ee8f4b28e"], false, false],
+  ])("SYNTHETIC exact staging cluster UID from %s", (_label, status, uid, deleting, accepted) => {
+    const workflow = parseYaml(source);
+    const { run } = stepNamed(workflow, STEP.context);
+    const start = run.indexOf('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
+    const end = run.indexOf('echo "KUBECONFIG=${kubeconfig}"');
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const prefix = `
+      set -euo pipefail
+      GITHUB_ENV="$1"
+      namespace_json="$2"
+      INGRESS_NGINX_ONLY=true
+      kubeconfig=synthetic-kubeconfig
+      current_context=do-nyc3-chase-sets-staging
+      kubectl() {
+        test "$*" = "--kubeconfig synthetic-kubeconfig --context do-nyc3-chase-sets-staging get namespace kube-system --request-timeout=15s -o json"
+        printf '%s' "$namespace_json"
+      }
+    `;
+    const metadata = { name: "kube-system", uid, ...(deleting ? { deletionTimestamp: "2026-12-04T00:00:00Z" } : {}) };
+    const directory = mkdtempSync(path.join(tmpdir(), "staging-ingress-uid-"));
+    const envPath = path.join(directory, "env.txt");
+    try {
+      const result = spawnSync(
+        bashLauncher,
+        [
+          "--noprofile",
+          "--norc",
+          "-s",
+          "--",
+          envPath.replaceAll("\\", "/"),
+          JSON.stringify({ apiVersion: "v1", kind: "Namespace", metadata, status }),
+        ],
+        { input: prefix + run.slice(start, end), cwd: repoRoot, encoding: "utf8", timeout: 15_000 },
+      );
+      expect(result.error).toBeUndefined();
+      if (accepted) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(readFileSync(envPath, "utf8").trim()).toBe(`KUBE_SYSTEM_UID=${uid}`);
+      } else {
+        expect(result.status, result.stderr).not.toBe(0);
+        expect(readdirSync(directory)).toEqual([]);
+      }
+    } finally {
+      rmSync(envPath, { force: true });
+      rmdirSync(directory);
+    }
+  });
+
   it("SYNTHETIC exact apply shell forwards its run marker and keeps a nonzero planner outcome", () =>
     ingressEvidenceFixture(({ apply, run }) => {
       const result = run(`node() { printf '%s\n' "$@"; return 27; }\n${apply}`);
@@ -722,15 +895,16 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           }[scenario],
         });
         expect(result.status, result.stderr).toBe(1);
-        expect(result.stderr).toContain("Could not read the exact baseline Helm controller template");
+        expect(result.stderr).toContain("Could not verify the exact baseline Helm payload");
         expect(result.stdout).not.toContain("planner-unexpectedly-reached");
         expect(() => readArtifact("template-before")).toThrow();
       }),
   );
 
   it.each([
-    ["unchanged", "verified-rollback", 0],
+    ["unchanged", "verified-template-rollback", 0],
     ["changed", "drifted", 1],
+    ["changed targetPort only", "drifted", 1],
     ["changed with unreadable rollback manifest", "drifted", 1],
     ["missing IPv4", "drifted", 1],
     ["missing status", "drifted", 1],
@@ -749,10 +923,20 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           : JSON.stringify({
               ...service,
               spec:
-                scenario === "unrelated selector" ? { ...service.spec, selector: { app: "unrelated" } } : service.spec,
+                scenario === "unrelated selector"
+                  ? { ...service.spec, selector: { app: "unrelated" } }
+                  : scenario === "changed targetPort only"
+                    ? {
+                        ...service.spec,
+                        ports: [{ ...service.spec.ports[0], targetPort: 8081 }, service.spec.ports[1]],
+                      }
+                    : service.spec,
               metadata: {
                 ...service.metadata,
-                uid: scenario.startsWith("changed") ? "synthetic-changed-service" : service.metadata.uid,
+                uid:
+                  scenario.startsWith("changed") && scenario !== "changed targetPort only"
+                    ? "synthetic-changed-service"
+                    : service.metadata.uid,
                 name: scenario === "raw NUL" ? "ingress-nginx-con@NUL@troller" : service.metadata.name,
               },
               status:
@@ -773,7 +957,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       expect(readReceipt()).toEqual({
         result: expected,
         service: status === 0 ? "unchanged" : expected,
-        release: unreadableRollback ? "unverified" : "verified-rollback",
+        release: unreadableRollback ? "unverified" : "verified-template-rollback",
         images: "unchanged",
       });
     }),
@@ -870,7 +1054,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         expect(readArtifact("success-readback")).toEqual({
           result: "unverified",
           reason: "helm-template-unchanged",
-          attemptedTemplate: { revision: 4, digest: readArtifact("template-before").digest },
+          attemptedTemplate: {
+            revision: 4,
+            digest: readArtifact("template-before").digest,
+            payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          },
         });
       }),
   );
@@ -923,12 +1111,13 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         expect(readArtifact("template-before")).toEqual({
           revision: 3,
           digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
         });
         expect(digest).not.toBe(readArtifact("template-before").digest);
         expect(readArtifact("success-readback")).toEqual({
           result: "new-rollout",
           reason: "helm-template-changed-and-matched",
-          attemptedTemplate: { revision: 4, digest },
+          attemptedTemplate: { revision: 4, digest, payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/) },
         });
         expect(JSON.stringify(readArtifact("controller-images"))).not.toContain("--synthetic-new-arg");
         expect(`${result.stdout}${result.stderr}`).not.toContain("--synthetic-new-arg");
@@ -1012,7 +1201,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         expect(readArtifact("success-readback")).toEqual({
           result: "unverified",
           reason: scenario === "duplicate JSON template key" ? "rollout-evidence-unverified" : "live-template-mismatch",
-          attemptedTemplate: { revision: 4, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+          attemptedTemplate: {
+            revision: 4,
+            digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+            payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          },
         });
         expect(`${result.stdout}${result.stderr}`).not.toContain("synthetic-raw-value");
       }),
@@ -1108,7 +1301,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
         });
 
-        const expected = scenario === "exact restoration" ? "verified-rollback" : "unverified";
+        const expected = scenario === "exact restoration" ? "verified-template-rollback" : "unverified";
         expect(readReceipt()).toMatchObject({ result: expected, release: expected, service: "unchanged" });
         expect(result.status, result.stderr).toBe(scenario === "exact restoration" ? 0 : 1);
         if (scenario === "exact restoration") {
@@ -1541,8 +1734,8 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         (raw) =>
           replaceOnce(
             raw,
-            "unchanged/verified-rollback/unchanged) readback=verified-rollback",
-            "*) readback=verified-rollback",
+            "unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback",
+            "*) readback=verified-template-rollback",
           ),
       ],
       ["bounded evidence", "no load balancer comparison", (raw) => replaceOnce(raw, "cmp -s", "test -e")],

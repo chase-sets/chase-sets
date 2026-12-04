@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { isAlias, isScalar, parseAllDocuments, visit } from "yaml";
 
 const identity = "ingress-nginx-controller";
@@ -128,31 +129,33 @@ function isController(deployment) {
   return deployment?.kind === "Deployment" && deployment.metadata?.name === identity;
 }
 
-try {
+export function ingressManifestTemplateDigest(source, expectedMarker) {
+  // Kubernetes manifests use YAML 1.1 scalar resolution. An omitted namespace
+  // resolves to the namespace of the exact Helm release read by the caller.
+  const resources = documents(source, { version: "1.1" }).map((doc) => doc.toJS({ maxAliasCount: 0 }));
+  requireValid(
+    resources.every(
+      (value) => value === null || (isRecord(value) && typeof value.kind === "string" && !value.kind.endsWith("List")),
+    ),
+  );
+  const [controller, ...duplicates] = resources.filter(isController);
+  requireValid(
+    controller &&
+      duplicates.length === 0 &&
+      (!Object.hasOwn(controller.metadata, "namespace") || controller.metadata.namespace === "ingress-nginx"),
+  );
+  requireValid(
+    expectedMarker === undefined ||
+      controller.metadata.annotations?.["chasesets.com/ingress-apply-id"] === expectedMarker,
+  );
+  return templateDigest(controller, true);
+}
+
+function cli() {
   const source = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(0));
   const mode = process.argv[2];
   if (mode === "manifest") {
-    // Kubernetes manifests use YAML 1.1 scalar resolution. An omitted namespace
-    // resolves to the namespace of the exact Helm release read by the caller.
-    const resources = documents(source, { version: "1.1" }).map((doc) => doc.toJS({ maxAliasCount: 0 }));
-    requireValid(
-      resources.every(
-        (value) =>
-          value === null || (isRecord(value) && typeof value.kind === "string" && !value.kind.endsWith("List")),
-      ),
-    );
-    const [controller, ...duplicates] = resources.filter(isController);
-    requireValid(
-      controller &&
-        duplicates.length === 0 &&
-        (!Object.hasOwn(controller.metadata, "namespace") || controller.metadata.namespace === "ingress-nginx"),
-    );
-    const expectedMarker = process.argv[3];
-    requireValid(
-      expectedMarker === undefined ||
-        controller.metadata.annotations?.["chasesets.com/ingress-apply-id"] === expectedMarker,
-    );
-    process.stdout.write(`${templateDigest(controller, true)}\n`);
+    process.stdout.write(`${ingressManifestTemplateDigest(source, process.argv[3])}\n`);
   } else {
     requireValid(mode === "live" && documents(source, { schema: "json" }).length === 1);
     const deployment = JSON.parse(source, (_key, value, context) => {
@@ -164,8 +167,14 @@ try {
     // the ownership checks. Only the template digest may reach artifacts.
     process.stdout.write(`${JSON.stringify({ deployment, digest: templateDigest(deployment) })}\n`);
   }
-} catch {
-  // Parser diagnostics can quote manifest values. Never relay them.
-  console.error("Could not verify a unique controller Deployment Pod template.");
-  process.exitCode = 1;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  try {
+    cli();
+  } catch {
+    // Parser diagnostics can quote manifest values. Never relay them.
+    console.error("Could not verify a unique controller Deployment Pod template.");
+    process.exitCode = 1;
+  }
 }
