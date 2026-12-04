@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { ProviderAdapterRegistry } from "../../source-observations/api/provider-adapters/registry";
+import { previewCatalogSyncProviderParticipation } from "../../source-observations/api/catalog-sync-scope-planner";
+import { catalogProviderIntegrationProfileVersions } from "../../source-observations/api/provider-integration-profiles";
 import { catalogFixtureTransports } from "../../source-observations/api/providers/catalog-fixture-transports";
 import { runCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
 import {
@@ -17,8 +20,15 @@ import {
   SCRYDEX_LORCANA_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
 } from "../../source-observations/api/providers/scrydex/adapter";
 import type { CountCaptureLifecycle } from "./count-capture-lifecycle";
+import { createScopeSyncBatchPlanner } from "./planner";
 import { scopeSyncBatchRoutes } from "./route";
 import type { ScopeSyncBatchServices } from "./runtime";
+import {
+  captureCountQuery,
+  captureScopeRecordId,
+  createCapturePlannerFixture,
+  createCaptureReaderFixture,
+} from "../tests/count-capture-planner-fixture";
 
 const context: EventStoreContext = {
   tenantId: "tnt_test",
@@ -77,7 +87,8 @@ describe("Catalog scope batch no-provider-send diagnostic", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(preview).toHaveBeenCalledWith({ selection: { mode: "ids", scopeRecordIds: [scopeRecordId] }, context });
-    expect(await response.json()).toEqual({
+    const receipt = await response.json();
+    expect(receipt).toEqual({
       scopeRecordId,
       diagnostic: "planned-without-provider-send",
       confirmAllowed: false,
@@ -85,7 +96,66 @@ describe("Catalog scope batch no-provider-send diagnostic", () => {
       counts: previewResult.counts,
       blockerCodes: [],
     });
+    // The isolated Hono mount uses its default error mapping, not the host response policy.
+    expect((await post(app, receipt, {}, "/scope-batches/confirm")).ok).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
+    confirm.mockResolvedValue({ batchId: "synthetic-batch" });
+    const ordinary = await post(
+      app,
+      {
+        selection: { mode: "ids", scopeRecordIds: [scopeRecordId] },
+        planFingerprint: previewResult.planFingerprint,
+      },
+      {},
+      "/scope-batches/confirm",
+    );
+    expect(ordinary.status).toBe(202);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it("uses the real batch planner and refuses the real provider participation before transport", async () => {
+    const reader = createCaptureReaderFixture();
+    const fixture = createCapturePlannerFixture((kind) => reader.read(captureCountQuery(kind)));
+    const cached = mount(
+      async (input: Parameters<ScopeSyncBatchServices["preview"]>[0]) => (await fixture.planner.resolve(input)).preview,
+    );
+    const request = { scopeRecordId: captureScopeRecordId };
+    const planned = await post(cached.app, request);
+    expect(planned.status).toBe(200);
+    expect(await planned.json()).toMatchObject({
+      ...request,
+      confirmAllowed: false,
+      diagnostic: "planned-without-provider-send",
+      planStatus: "ready",
+      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 3 },
+    });
+    expect(reader.countReader.read).toHaveBeenCalledTimes(2);
+    expect(reader.cacheStore.write).not.toHaveBeenCalled();
+
+    const fetch = vi.fn<typeof globalThis.fetch>(() => {
+      throw new Error("Provider transport must not be called.");
+    });
+    const adapter = createScrydexOnePieceProviderAdapter({
+      credentials: { apiKey: "synthetic-key", teamId: "synthetic-team" },
+      fetch,
+    });
+    const providerAdapterRegistry = new ProviderAdapterRegistry([adapter]);
+    const providerProfileVersions = catalogProviderIntegrationProfileVersions.filter(
+      ({ providerKey, profileKey }) => providerKey === "scrydex" && profileKey.startsWith("one-piece-"),
+    );
+    const planner = createScopeSyncBatchPlanner({
+      db: fixture.db,
+      previewCatalogSyncScope: (input) =>
+        previewCatalogSyncProviderParticipation({ ...input, providerProfileVersions, providerAdapterRegistry }),
+    });
+    const liveRead = mount(
+      async (input: Parameters<ScopeSyncBatchServices["preview"]>[0]) => (await planner.resolve(input)).preview,
+    );
+    const refused = await post(liveRead.app, request);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ ...request, confirmAllowed: false, diagnostic: "provider-send-required" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(liveRead.confirm).not.toHaveBeenCalled();
   });
 
   it("rejects capture, unauthorized access, foreign origin and broad or extra inputs before planning", async () => {
