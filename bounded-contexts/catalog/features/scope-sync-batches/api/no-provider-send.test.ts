@@ -66,7 +66,7 @@ function mount(preview: unknown, actor: ResolvedActor | null = admin, capture?: 
   return { app, confirm };
 }
 
-function post(
+async function post(
   app: ReturnType<typeof mount>["app"],
   body: unknown = { scopeRecordId },
   headers: Record<string, string> = {},
@@ -145,8 +145,14 @@ describe("Catalog scope batch no-provider-send diagnostic", () => {
     );
     const planner = createScopeSyncBatchPlanner({
       db: fixture.db,
-      previewCatalogSyncScope: (input) =>
-        previewCatalogSyncProviderParticipation({ ...input, providerProfileVersions, providerAdapterRegistry }),
+      previewCatalogSyncScope: ({ scope, acceptedScopeMappings = [], includeOperationalGates }) =>
+        previewCatalogSyncProviderParticipation({
+          scope,
+          acceptedScopeMappings,
+          includeOperationalGates,
+          providerProfileVersions,
+          providerAdapterRegistry,
+        }),
     });
     const liveRead = mount(
       async (input: Parameters<ScopeSyncBatchServices["preview"]>[0]) => (await planner.resolve(input)).preview,
@@ -256,8 +262,11 @@ describe("Catalog scope batch no-provider-send diagnostic", () => {
   it.each(["diagnostic first", "ordinary first"] as const)(
     "keeps cold Scrydex readiness independent with %s",
     async (order) => {
-      const response = Promise.withResolvers<Response>();
-      const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(response.promise);
+      let resolveResponse!: (value: Response) => void;
+      const response = new Promise<Response>((resolve) => {
+        resolveResponse = resolve;
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(response);
       const adapter = createScrydexOnePieceProviderAdapter({
         credentials: { apiKey: "synthetic-key", teamId: "synthetic-team" },
         fetch,
@@ -267,7 +276,7 @@ describe("Catalog scope batch no-provider-send diagnostic", () => {
       const diagnostic = () => runCatalogWithoutProviderSends(read);
       const [first, second] = order === "diagnostic first" ? [diagnostic(), read()] : [read(), diagnostic()];
       const [probe, ordinary] = order === "diagnostic first" ? [first, second] : [second, first];
-      response.resolve(Response.json({ data: {} }));
+      resolveResponse(Response.json({ data: {} }));
       await Promise.all([
         expect(probe).rejects.toBeInstanceOf(ProviderSendRequiredError),
         expect(ordinary).resolves.toHaveLength(5),
