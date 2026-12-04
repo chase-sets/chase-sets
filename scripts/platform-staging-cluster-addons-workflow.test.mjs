@@ -1470,6 +1470,31 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     }));
 
   it.each([
+    ["exact pinned runtime ID", "pinned", 0],
+    ["docker-pullable exact pin", "docker-pullable", 0],
+    ["different runtime digest", "different", 1],
+    ["unqualified runtime digest", "unqualified", 1],
+    ["different runtime repository", "other-repository", 1],
+  ])("SYNTHETIC config-digest image requires %s", (_name, runtime, exit) =>
+    ingressEvidenceFixture(({ before, after, run, appliedHelm, appliedPods, readSuccess }) => {
+      expect(run(before).status).toBe(0);
+      const pod = appliedPods.items[0];
+      const pinned = pod.spec.containers[0].image.replace(/:[^/@]+(?=@sha256:)/u, "");
+      const status = pod.status.containerStatuses[0];
+      status.image = `sha256:${"c".repeat(64)}`;
+      status.imageID = {
+        pinned,
+        "docker-pullable": `docker-pullable://${pinned}`,
+        different: pinned.replace(/sha256:.+$/u, `sha256:${"d".repeat(64)}`),
+        unqualified: pinned.split("@")[1],
+        "other-repository": pinned.replace("registry.k8s.io", "synthetic.invalid"),
+      }[runtime];
+      expect(run(after, [appliedHelm], undefined, { APPLY_OUTCOME: "success" }).status).toBe(exit);
+      expect(readSuccess()).toBe(exit === 0 ? "new-rollout" : "unverified");
+    }),
+  );
+
+  it.each([
     "old spec",
     "old runtime image",
     "missing runtime ID",

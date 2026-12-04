@@ -29,20 +29,24 @@ const artifactFiles = {
   afterService: "ingress-nginx-load-balancer-after.json",
 };
 const names = new Set(Object.values(artifactFiles));
+const diagnosticsFile = "ingress-nginx-controller-diagnostics.json";
+const failedReadbackNames = new Set([...names, diagnosticsFile]);
+const captureAfter = "Capture Helm releases after apply";
 const decimal = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/u.test(value);
 const sha = (value) => typeof value === "string" && /^[0-9a-f]{40}$/u.test(value) && !/^0+$/u.test(value);
 const namespaceUid = (value) =>
   typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value);
 const githubId = (value) => Number.isSafeInteger(value) && value > 0;
-const success = (value) => value?.status === "completed" && value.conclusion === "success";
+const completedWith = (value, conclusion = "success") =>
+  value?.status === "completed" && value.conclusion === conclusion;
 
 function requireProof(valid, reason) {
   if (!valid) throw new Error(reason);
 }
 
-function runMatches(run, workflowId, { runId, runAttempt, commit }) {
+function runMatches(run, workflowId, { runId, runAttempt, commit }, failure) {
   return (
-    success(run) &&
+    completedWith(run, failure ? "failure" : "success") &&
     githubId(run.id) &&
     String(run.id) === runId &&
     githubId(run.run_attempt) &&
@@ -59,9 +63,9 @@ function runMatches(run, workflowId, { runId, runAttempt, commit }) {
   );
 }
 
-function uploadStep(job, { runId, runAttempt, commit }) {
+function uploadStep(job, { runId, runAttempt, commit }, failure) {
   requireProof(
-    success(job) &&
+    completedWith(job, failure ? "failure" : "success") &&
       githubId(job.id) &&
       githubId(job.run_id) &&
       String(job.run_id) === runId &&
@@ -77,11 +81,25 @@ function uploadStep(job, { runId, runAttempt, commit }) {
     const steps = job.steps.filter((step) => step?.name === name);
     const step = steps[0];
     requireProof(
-      steps.length === 1 && success(step) && githubId(step.number) && step.number > priorNumber,
+      steps.length === 1 &&
+        completedWith(step, failure && name === captureAfter ? "failure" : "success") &&
+        githubId(step.number) &&
+        step.number > priorNumber,
       "staging-ingress-apply-step-incomplete",
     );
     priorNumber = step.number;
     upload = step;
+  }
+  if (failure) {
+    const failed = job.steps.filter((step) => step?.conclusion === "failure");
+    requireProof(
+      failed.length === 1 &&
+        failed[0].name === captureAfter &&
+        job.steps.every(
+          (step) => step?.status === "completed" && ["success", "failure", "skipped"].includes(step.conclusion),
+        ),
+      "staging-ingress-not-readback-only-failure",
+    );
   }
   requireProof(
     isStagingLineageInstant(upload.started_at) &&
@@ -119,18 +137,27 @@ function artifactIdentity(artifact, binding, repoId, upload, now) {
   return [artifact.id, artifact.size_in_bytes, artifact.digest, artifact.created_at, artifact.expires_at];
 }
 
-function openVerifiedArchive(bytes) {
-  const entries = unzipJsonEntries(bytes, { include: (name) => names.has(name), maxEntryBytes: 128 * 1024 });
-  requireProof(entries.size === names.size, "staging-ingress-evidence-entry-missing");
+function openVerifiedArchive(bytes, failure) {
+  const expected = failure ? failedReadbackNames : names;
+  const entries = unzipJsonEntries(bytes, { include: (name) => expected.has(name), maxEntryBytes: 128 * 1024 });
+  requireProof(entries.size === expected.size, "staging-ingress-evidence-entry-missing");
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  return Object.fromEntries(
-    Object.entries(artifactFiles).map(([key, file]) => [key, JSON.parse(decoder.decode(entries.get(file)))]),
+  if (failure) {
+    requireProof(entries.get(artifactFiles.afterPod)?.length === 0, "staging-ingress-failed-controller-not-empty");
+  }
+  const parsed = Object.fromEntries(
+    Object.entries(artifactFiles).map(([key, file]) => [
+      key,
+      failure && key === "afterPod" ? null : JSON.parse(decoder.decode(entries.get(file))),
+    ]),
   );
+  if (failure) parsed.controllerDiagnostics = JSON.parse(decoder.decode(entries.get(diagnosticsFile)));
+  return parsed;
 }
 
 // The protected caller supplies read-only GitHub ports and the independently
 // established staging scope. No point in this lookup initiates a cluster write.
-export async function readStagingIngressUpgradeEvidence(binding, { api, download, now = Date.now() }) {
+async function readEvidence(binding, { api, download, now = Date.now() }, failure) {
   binding = structuredClone(binding);
   const { runId, runAttempt, commit, context, clusterUID } = binding;
   requireProof(
@@ -152,8 +179,8 @@ export async function readStagingIngressUpgradeEvidence(binding, { api, download
   const attemptPath = `${runPath}/attempts/${runAttempt}`;
   const run = await api(attemptPath);
   requireProof(
-    runMatches(latest, source.id, binding) &&
-      runMatches(run, source.id, binding) &&
+    runMatches(latest, source.id, binding, failure) &&
+      runMatches(run, source.id, binding, failure) &&
       latest.repository.id === run.repository.id,
     "staging-ingress-run-identity-invalid",
   );
@@ -162,7 +189,13 @@ export async function readStagingIngressUpgradeEvidence(binding, { api, download
   const candidates = jobs.filter((job) => job?.name === applyJob);
   requireProof(candidates.length === 1, "staging-ingress-apply-job-ambiguous");
   const [job] = candidates;
-  const upload = uploadStep(job, binding);
+  if (failure) {
+    requireProof(
+      jobs.every((entry) => entry === job || completedWith(entry)),
+      "staging-ingress-other-job-not-successful",
+    );
+  }
+  const upload = uploadStep(job, binding, failure);
   const artifacts = await readCompletePages(api, `${runPath}/artifacts`, "artifacts");
   const name = `staging-cluster-addons-${runId}-${runAttempt}`;
   const matches = artifacts.filter((artifact) => artifact?.name === name);
@@ -179,7 +212,17 @@ export async function readStagingIngressUpgradeEvidence(binding, { api, download
       `sha256:${createHash("sha256").update(bytes).digest("hex")}` === archiveDigest,
     "staging-ingress-archive-digest-mismatch",
   );
-  const parsed = openVerifiedArchive(bytes);
+  const parsed = openVerifiedArchive(bytes, failure);
+  if (failure) {
+    requireProof(
+      parsed.success?.result === "unverified" &&
+        parsed.success.reason === "rollout-evidence-unverified" &&
+        Array.isArray(parsed.controllerDiagnostics) &&
+        parsed.controllerDiagnostics.length > 0 &&
+        parsed.controllerDiagnostics.length <= 40,
+      "staging-ingress-failed-readback-invalid",
+    );
+  }
   const { evidence } = parsed;
   requireProof(
     [parsed.baseline?.payloadDigest, parsed.success?.attemptedTemplate?.payloadDigest].every(
@@ -206,7 +249,7 @@ export async function readStagingIngressUpgradeEvidence(binding, { api, download
   );
   const closingRun = await api(runPath);
   requireProof(
-    runMatches(closingRun, source.id, binding) && closingRun.repository.id === repositoryId,
+    runMatches(closingRun, source.id, binding, failure) && closingRun.repository.id === repositoryId,
     "staging-ingress-run-superseded",
   );
   return {
@@ -214,4 +257,13 @@ export async function readStagingIngressUpgradeEvidence(binding, { api, download
     artifacts: parsed,
     native: { workflowId: source.id, jobId: job.id, artifactId, archiveDigest },
   };
+}
+
+export async function readStagingIngressUpgradeEvidence(binding, ports) {
+  return readEvidence(binding, ports, false);
+}
+
+// Failed run provenance stays distinct from successful upgrade evidence.
+export async function readStagingIngressFailedReadback(binding, ports) {
+  return readEvidence(binding, ports, true);
 }

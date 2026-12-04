@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { stagingIngressHelmReceipt } from "./staging-ingress-helm-payload.mjs";
 import { helmReleaseSecret } from "./staging-ingress-helm-payload.test-support.mjs";
-import { rollbackTarget, verifyRestoration } from "./staging-ingress-rollback-evidence.mjs";
+import {
+  reconcileStagingIngressReadback,
+  rollbackTarget,
+  verifyRestoration,
+} from "./staging-ingress-rollback-evidence.mjs";
 import { restoreStagingIngress } from "./staging-ingress-rollback.mjs";
 
 function fixture() {
@@ -138,6 +142,63 @@ test("selects only the prior ingress revision and does not describe it as execut
   assert.equal(result.currentRevision, 15);
   assert.equal(result.expectedRestorationRevision, 16);
 });
+
+function failedReadbackFixture() {
+  const fixtureValue = fixture();
+  const { artifacts, current } = fixtureValue;
+  artifacts.afterPod = null;
+  artifacts.success.result = "unverified";
+  artifacts.success.reason = "rollout-evidence-unverified";
+  const repository = "registry.k8s.io/ingress-nginx/controller";
+  const pin = `sha256:${"f".repeat(64)}`;
+  current.controller.declaredImage = `${repository}:v1.15.1@${pin}`;
+  const [pod] = current.controller.pods;
+  pod.image = `sha256:${"9".repeat(64)}`;
+  pod.imageID = `${repository}@${pin}`;
+  artifacts.controllerDiagnostics = [
+    {
+      pod: pod.pod,
+      podReady: true,
+      controllerReady: true,
+      declaredImage: current.controller.declaredImage,
+      image: pod.image,
+      imageID: pod.imageID,
+    },
+  ];
+  return fixtureValue;
+}
+
+test("reconciles only the failed readback of the still-active applied revision, never as a successful source", () => {
+  const { binding, artifacts, current } = failedReadbackFixture();
+  assert.throws(() => rollbackTarget(binding, artifacts, current), /upgrade-readback-mismatch/u);
+  const receipt = reconcileStagingIngressReadback(binding, artifacts, current);
+  assert.equal(receipt.result, "live-readback-reconciled-not-executed");
+  assert.equal(receipt.target.targetRevision, 14);
+  assert.equal(receipt.target.currentRevision, 15);
+  assert.equal(artifacts.success.result, "unverified");
+});
+
+for (const [name, mutate] of [
+  ["another failure", ({ artifacts }) => (artifacts.success.reason = "helm-template-unchanged")],
+  ["replacement Pod", ({ current }) => (current.controller.pods[0].pod = "replacement")],
+  ["duplicate diagnostic", ({ artifacts }) => artifacts.controllerDiagnostics.push(artifacts.controllerDiagnostics[0])],
+  [
+    "matching but wrong runtime index",
+    ({ artifacts, current }) => {
+      const wrong = `registry.k8s.io/ingress-nginx/controller@sha256:${"3".repeat(64)}`;
+      artifacts.controllerDiagnostics[0].imageID = wrong;
+      current.controller.pods[0].imageID = wrong;
+    },
+  ],
+  ["intervening Helm writer", ({ current }) => current.history.at(-1).revision++],
+  ["changed payload", ({ current }) => (current.currentPayloadDigest = "7".repeat(64))],
+]) {
+  test(`does not reconcile ${name}`, () => {
+    const scenario = failedReadbackFixture();
+    mutate(scenario);
+    assert.throws(() => reconcileStagingIngressReadback(scenario.binding, scenario.artifacts, scenario.current));
+  });
+}
 
 for (const [label, edit, reason] of [
   ["production context", (f) => (f.binding.context = "production-chase-sets-staging"), "staging-binding-invalid"],

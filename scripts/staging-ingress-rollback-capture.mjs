@@ -14,7 +14,7 @@ const labels = {
 const selector = "app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller";
 const uid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const reducerDigests = {
-  "staging-ingress-controller-receipt.jq": "57393e2654f070895785a1bb245a7d31c23482bc69ac60806ae03d5bfbd22e69",
+  "staging-ingress-controller-receipt.jq": "f0d2940dfd3e811ea55ff83ee53e23cd47f2f5ce064e319be5d0b3f960e6ce10",
   "staging-ingress-controller-template.mjs": "6c8ceefcdc0215a8d5c223e69a53639e92b64e8cc244020dd8c23fe3635f7ab8",
   "staging-ingress-load-balancer-receipt.jq": "9ad7f380567c3486fd9636f5170c1634115e91cfa0dec5a6338d89ec8aea3109",
 };
