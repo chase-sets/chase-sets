@@ -30,6 +30,7 @@ function fixture({
   wrongCluster = false,
   changedEnd = false,
   changedService = false,
+  nullClosingReadiness = false,
   liveTargetPort = 8080,
   publishNotReadyAddresses,
   strategy,
@@ -197,10 +198,12 @@ function fixture({
         },
         replicasets: () => replicasets,
         pods: () => pods,
-        service: () =>
-          ++services === 2 && changedService
-            ? { ...service, metadata: { ...service.metadata, uid: "replaced" } }
-            : service,
+        service: () => {
+          if (++services !== 2) return service;
+          if (changedService) return { ...service, metadata: { ...service.metadata, uid: "replaced" } };
+          if (nullClosingReadiness) return { ...service, spec: { ...service.spec, publishNotReadyAddresses: null } };
+          return service;
+        },
       }[args[5]](),
     );
   };
@@ -290,6 +293,8 @@ for (const options of [
   { changedClosingPayload: true },
   { liveTargetPort: 0 },
   { publishNotReadyAddresses: "false" },
+  { publishNotReadyAddresses: null },
+  { nullClosingReadiness: true },
   { strategy: { type: "Recreate", rollingUpdate: {} } },
   { strategy: { type: false } },
 ]) {

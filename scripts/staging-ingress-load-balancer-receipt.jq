@@ -18,7 +18,7 @@ def service_shape:
       and (.targetPort | target_port) and (.nodePort == null or (.nodePort | port_number))
       and (.appProtocol | optional("string"))))
     and (.healthCheckNodePort == null or (.healthCheckNodePort | port_number))
-    and (.publishNotReadyAddresses | optional("boolean"))
+    and ((has("publishNotReadyAddresses") | not) or (.publishNotReadyAddresses | type == "boolean"))
     and (.internalTrafficPolicy == null or .internalTrafficPolicy == "Cluster" or .internalTrafficPolicy == "Local")
     and (.sessionAffinity == null or .sessionAffinity == "None" or .sessionAffinity == "ClientIP")
     and (.sessionAffinityConfig | optional("object"))
