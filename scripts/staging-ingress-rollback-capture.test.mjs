@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { test } from "vitest";
+import { captureIngressRollback, exactReducers } from "./staging-ingress-rollback-capture.mjs";
+
+const context = "do-nyc3-chase-sets-staging";
+const clusterUID = "018fb168-1dce-43ae-a520-027ee8f4b28e";
+const namespace = "ingress-nginx";
+const controllerName = "ingress-nginx-controller";
+const selector = {
+  "app.kubernetes.io/component": "controller",
+  "app.kubernetes.io/instance": namespace,
+  "app.kubernetes.io/name": namespace,
+};
+const ownership = { "meta.helm.sh/release-name": namespace, "meta.helm.sh/release-namespace": namespace };
+const repoRoot = process.env.EXACT_INGRESS_REDUCER_FIXTURE_ROOT ?? fileURLToPath(new URL("../", import.meta.url));
+const reduce = exactReducers(repoRoot, (tool, args, input) =>
+  execFileSync(tool, args, {
+    input,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 15_000,
+    maxBuffer: 4 * 1024 * 1024,
+  }),
+);
+
+function fixture({
+  wrongCluster = false,
+  changedEnd = false,
+  changedService = false,
+  wrongOwner = false,
+  wrongManifest = false,
+  restored = false,
+  version = "v4.2.3",
+} = {}) {
+  const selectedRevision = restored ? 16 : 15;
+  const image = restored ? "controller:stable" : "controller:upgraded";
+  const template = { metadata: { labels: selector }, spec: { containers: [{ name: "controller", image }] } };
+  const status = { observedGeneration: 3, replicas: 1, availableReplicas: 1, readyReplicas: 1 };
+  const revision = { "deployment.kubernetes.io/revision": restored ? "13" : "12" };
+  const deployment = {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: {
+      name: controllerName,
+      namespace,
+      uid: "deployment",
+      generation: 3,
+      annotations: {
+        ...ownership,
+        ...revision,
+        ...(restored ? {} : { "chasesets.com/ingress-apply-id": "staging-ingress-200-1" }),
+      },
+    },
+    spec: { replicas: 1, selector: { matchLabels: selector }, template },
+    status: { ...status, updatedReplicas: 1 },
+  };
+  const owner = (kind, name, ownerUID) => [{ apiVersion: "apps/v1", kind, name, uid: ownerUID, controller: true }];
+  const labels = { ...selector, "pod-template-hash": restored ? "old" : "new" };
+  const replicasets = {
+    items: [
+      {
+        apiVersion: "apps/v1",
+        kind: "ReplicaSet",
+        metadata: {
+          name: "rs",
+          namespace,
+          uid: "rs",
+          generation: 3,
+          annotations: revision,
+          ownerReferences: owner("Deployment", controllerName, "deployment"),
+        },
+        spec: { replicas: 1, selector: { matchLabels: labels }, template: { ...template, metadata: { labels } } },
+        status,
+      },
+    ],
+  };
+  const pods = {
+    items: [
+      {
+        apiVersion: "v1",
+        kind: "Pod",
+        metadata: {
+          name: "pod",
+          namespace,
+          uid: "pod",
+          labels,
+          ownerReferences: owner("ReplicaSet", "rs", wrongOwner ? "foreign" : "rs"),
+        },
+        spec: template.spec,
+        status: {
+          phase: "Running",
+          conditions: [{ type: "Ready", status: "True" }],
+          containerStatuses: [{ name: "controller", image, imageID: "synthetic-runtime", ready: true }],
+        },
+      },
+    ],
+  };
+  const service = {
+    apiVersion: "v1",
+    kind: "Service",
+    metadata: {
+      name: controllerName,
+      namespace,
+      uid: "service",
+      annotations: {
+        ...ownership,
+        "service.beta.kubernetes.io/do-loadbalancer-name": "chase-sets-staging-doks-ingress",
+        "service.beta.kubernetes.io/do-loadbalancer-type": "REGIONAL_NETWORK",
+        "service.beta.kubernetes.io/do-loadbalancer-size-unit": "1",
+      },
+    },
+    spec: {
+      selector,
+      type: "LoadBalancer",
+      externalTrafficPolicy: "Local",
+      clusterIP: "10.0.0.1",
+      ports: [
+        { name: "http", port: 80, protocol: "TCP" },
+        { name: "https", port: 443, protocol: "TCP" },
+      ],
+    },
+    status: { loadBalancer: { ingress: [{ ip: "192.0.2.1" }] } },
+  };
+  const live = {
+    name: namespace,
+    namespace,
+    revision: String(selectedRevision),
+    status: "deployed",
+    chart: restored ? "ingress-nginx-4.11.3" : "ingress-nginx-4.15.1",
+    app_version: restored ? "1.11.3" : "1.15.1",
+  };
+  const calls = [];
+  let clusters = 0;
+  let histories = 0;
+  let services = 0;
+  const run = (tool, args) => {
+    calls.push([tool, ...args]);
+    assert(args.includes(context));
+    const json = JSON.stringify;
+    if (tool === "helm") {
+      switch (args[0]) {
+        case "version":
+          return version;
+        case "list":
+          assert(args.includes("^ingress-nginx$"));
+          assert.equal(args.includes("--all"), version.startsWith("v3."));
+          return json([live]);
+        case "history":
+          assert(args.includes("--max"));
+          return json([
+            {
+              ...live,
+              description:
+                ++histories === 2 && changedEnd ? "Rollback to 13" : restored ? "Rollback to 14" : "Upgrade complete",
+            },
+          ]);
+        case "get": {
+          assert.equal(args[1], "manifest");
+          const how = args[args.indexOf("--revision") + 1];
+          assert(["14", String(selectedRevision)].includes(how));
+          if (!wrongManifest && how !== "14") return json(deployment);
+          const other = structuredClone(deployment);
+          other.spec.template.spec.containers[0].image = "controller:baseline";
+          return json(other);
+        }
+        default:
+          assert.fail("unapproved Helm operation");
+      }
+    }
+    assert.equal(tool, "kubectl");
+    assert.equal(args[4], "get");
+    return json(
+      {
+        namespace: () => ({
+          apiVersion: "v1",
+          kind: "Namespace",
+          metadata: { name: "kube-system", uid: ++clusters === 1 && wrongCluster ? "foreign" : clusterUID },
+          status: { phase: "Active" },
+        }),
+        deployment: () => deployment,
+        replicasets: () => replicasets,
+        pods: () => pods,
+        service: () =>
+          ++services === 2 && changedService
+            ? { ...service, metadata: { ...service.metadata, uid: "replaced" } }
+            : service,
+      }[args[5]](),
+    );
+  };
+  return {
+    input: {
+      context,
+      clusterUID,
+      currentRevision: selectedRevision,
+      baselineRevision: restored ? undefined : 14,
+      run,
+      reduce,
+    },
+    calls,
+  };
+}
+
+test("actual pinned reducers capture pre-rollback proof without a write", () => {
+  for (const version of ["v3.19.4", "v4.2.3"]) {
+    const { input, calls } = fixture({ version });
+    const result = captureIngressRollback(input);
+    assert.equal(result.history[0].revision, 15);
+    assert.equal(result.controller.manifestComparableDigest, result.currentManifestDigest);
+    assert.notEqual(result.baselineManifestDigest, result.currentManifestDigest);
+    assert.equal(result.service.uid, "service");
+    assert.equal(result.clusterUID, clusterUID);
+    assert.equal(calls.filter((c) => c[0] === "helm" && c[1] === "get").length, 2);
+    assert.equal(calls.filter((c) => c[0] === "kubectl" && c[6] === "namespace").length, 2);
+  }
+});
+
+test("restoration captures a single manifest and the observed rollback target", () => {
+  const { input, calls } = fixture({ restored: true });
+  const result = captureIngressRollback(input);
+  assert.equal(result.history[0].rollbackTo, 14);
+  assert(!Object.hasOwn(result, "baselineManifestDigest"));
+  assert.equal(calls.filter((c) => c[0] === "helm" && c[1] === "get").length, 1);
+});
+
+for (const options of [
+  { wrongCluster: true },
+  { changedEnd: true },
+  { changedService: true },
+  { wrongOwner: true },
+  { wrongManifest: true },
+]) {
+  test(`refuses ${Object.keys(options)[0]}`, () => {
+    const { input, calls } = fixture(options);
+    assert.throws(() => captureIngressRollback(input));
+    if (options.wrongCluster) assert.equal(calls.length, 1);
+  });
+}
+
+test("refuses a production or malformed context and non-adjacent revisions before process calls", () => {
+  for (const patch of [
+    { context: "production-chase-sets-staging" },
+    { context: "--chase-sets-staging;cmd" },
+    { baselineRevision: 9 },
+  ]) {
+    const { input, calls } = fixture();
+    assert.throws(() => captureIngressRollback({ ...input, ...patch }));
+    assert.equal(calls.length, 0);
+  }
+});
