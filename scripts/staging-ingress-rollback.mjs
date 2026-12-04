@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { lstatSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { readStagingIngressUpgradeEvidence } from "./staging-ingress-rollback-artifact.mjs";
+import { captureIngressRollback, exactReducers } from "./staging-ingress-rollback-capture.mjs";
+import { restoreStagingIngress } from "./staging-ingress-rollback-evidence.mjs";
+import { stagingIngressRollbackSubmitter } from "./staging-ingress-rollback-submit.mjs";
+
+const repository = "chase-sets/chase-sets";
+const workflowRef = `${repository}/.github/workflows/platform-staging-cluster-addons.yml@refs/heads/main`;
+const root = fileURLToPath(new URL("../", import.meta.url));
+const sha = /^[0-9a-f]{40}$/u;
+const decimalId = /^[1-9][0-9]{0,19}$/u;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+
+export function stagingIngressRollbackLaunch(env) {
+  const id = (value) => typeof value === "string" && decimalId.test(value);
+  const commit = (value) => typeof value === "string" && sha.test(value) && !/^0+$/u.test(value);
+  if (
+    env.GITHUB_ACTIONS !== "true" ||
+    env.GITHUB_REPOSITORY !== repository ||
+    env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_WORKFLOW_REF !== workflowRef ||
+    env.CONFIRM !== "restore staging ingress nginx" ||
+    env.INGRESS_RESTORE_MODE !== "true" ||
+    env.INGRESS_NGINX_ONLY !== "true" ||
+    env.PREFLIGHT_ONLY !== "false" ||
+    !id(env.GITHUB_RUN_ID) ||
+    !id(env.RESTORE_SOURCE_RUN) ||
+    env.GITHUB_RUN_ID === env.RESTORE_SOURCE_RUN ||
+    !id(env.RESTORE_SOURCE_ATTEMPT) ||
+    !commit(env.GITHUB_SHA) ||
+    env.RELEASE_REF !== env.GITHUB_SHA ||
+    !commit(env.RESTORE_SOURCE_COMMIT) ||
+    typeof env.KUBE_CONTEXT !== "string" ||
+    env.KUBE_CONTEXT.length > 253 ||
+    !/^[a-z0-9][a-z0-9._-]*$/iu.test(env.KUBE_CONTEXT) ||
+    !env.KUBE_CONTEXT.includes("chase-sets-staging") ||
+    /production/iu.test(env.KUBE_CONTEXT) ||
+    typeof env.KUBE_SYSTEM_UID !== "string" ||
+    !uuid.test(env.KUBE_SYSTEM_UID)
+  ) {
+    throw new Error("staging-ingress-rollback-launch-refused");
+  }
+  return {
+    runId: env.RESTORE_SOURCE_RUN,
+    runAttempt: env.RESTORE_SOURCE_ATTEMPT,
+    commit: env.RESTORE_SOURCE_COMMIT,
+    context: env.KUBE_CONTEXT,
+    clusterUID: env.KUBE_SYSTEM_UID,
+  };
+}
+
+export async function executeStagingIngressRollback(env, ports) {
+  const binding = stagingIngressRollbackLaunch(env);
+  if (ports.head() !== env.GITHUB_SHA || !ports.isAncestor(binding.commit)) {
+    throw new Error("staging-ingress-rollback-checkout-refused");
+  }
+  const { artifacts, native } = await readStagingIngressUpgradeEvidence(binding, ports);
+  const reduce = exactReducers(ports.root, ports.reduce);
+  const capture = (options) => captureIngressRollback({ ...options, run: ports.cluster, reduce });
+  const applyId = `staging-ingress-${binding.runId}-${binding.runAttempt}`;
+  const submitOnce = stagingIngressRollbackSubmitter({ ...binding, applyId, run: ports.cluster });
+  return { ...(await restoreStagingIngress(binding, artifacts, { capture, submitOnce })), native };
+}
+
+function protectedPorts(env) {
+  if (
+    typeof env.GITHUB_TOKEN !== "string" ||
+    !env.GITHUB_TOKEN ||
+    !path.isAbsolute(env.RUNNER_TEMP ?? "") ||
+    env.KUBECONFIG !== path.join(env.RUNNER_TEMP, "chase-sets-staging.kubeconfig") ||
+    !lstatSync(env.KUBECONFIG).isFile() ||
+    realpathSync(env.KUBECONFIG) !== env.KUBECONFIG
+  ) {
+    throw new Error("staging-ingress-protected-context-missing");
+  }
+  const local = Object.fromEntries(
+    ["PATH", "HOME", "SystemRoot", "TMPDIR", "TMP", "TEMP"].filter((key) => env[key]).map((key) => [key, env[key]]),
+  );
+  const run = (tool, args, options) =>
+    execFileSync(tool, args, {
+      cwd: root,
+      env: local,
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 30_000,
+      maxBuffer: 4 * 1024 * 1024,
+      ...options,
+    });
+  const gh = (relativePath, maxBuffer) =>
+    run("gh", ["api", "--method", "GET", `repos/${repository}/${relativePath}`], {
+      env: { ...local, GH_TOKEN: env.GITHUB_TOKEN, GH_PROMPT_DISABLED: "1" },
+      maxBuffer,
+    });
+  return {
+    root,
+    head: () => run("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    isAncestor: (commit) => {
+      try {
+        run("git", ["merge-base", "--is-ancestor", commit, "HEAD"]);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    api: (relativePath) => JSON.parse(gh(relativePath, 4 * 1024 * 1024)),
+    download: gh,
+    reduce: (tool, args, input) => run(tool, args, { encoding: "utf8", input }),
+    cluster: (tool, args, input) =>
+      run(tool, ["--kubeconfig", env.KUBECONFIG, ...args], {
+        encoding: "utf8",
+        input,
+        timeout: tool === "helm" && args[0] === "rollback" ? 6 * 60_000 : 30_000,
+      }),
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  try {
+    stagingIngressRollbackLaunch(process.env);
+    const result = await executeStagingIngressRollback(process.env, protectedPorts(process.env));
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+  } catch {
+    process.stderr.write(
+      "Staging ingress restore did not produce verified readback. Reconcile this attempt; do not retry.\n",
+    );
+    process.exitCode = 1;
+  }
+}
