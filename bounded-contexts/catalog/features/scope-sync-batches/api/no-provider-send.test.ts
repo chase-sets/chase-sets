@@ -80,6 +80,11 @@ async function post(
 }
 
 describe("Catalog scope batch no-provider-send diagnostic", () => {
+  it("registers exactly one POST handler at the mounted diagnostic path", () => {
+    const { app } = mount(vi.fn());
+    expect(app.routes.filter((route) => route.method === "POST" && route.path === path)).toHaveLength(1);
+  });
+
   it("plans only the named scope and returns a diagnostic that cannot confirm", async () => {
     const preview = vi.fn(async () => previewResult);
     const { app, confirm } = mount(preview);

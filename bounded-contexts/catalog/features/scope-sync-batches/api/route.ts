@@ -36,7 +36,7 @@ const captureBodies = {
 };
 
 // Count and capture commands need a same-origin platform-admin with Catalog access.
-async function adminCountAccess(c: Context<Env>, next: Next) {
+function refuseAdminCountAccess(c: Context<Env>) {
   c.header("Cache-Control", "no-store");
   const actor = c.get("actor");
   if (!actor) return c.json({ error: { code: "unauthenticated" } }, 401);
@@ -51,6 +51,11 @@ async function adminCountAccess(c: Context<Env>, next: Next) {
       c.req.header("sec-fetch-site") === "cross-site")
   )
     return c.json({ error: { code: "forbidden" } }, 403);
+}
+
+async function adminCountAccess(c: Context<Env>, next: Next) {
+  const refusal = refuseAdminCountAccess(c);
+  if (refusal) return refusal;
   await next();
 }
 
@@ -221,7 +226,9 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
     return c.json(await services.preview({ ...request, context: c.get("context") }));
   });
 
-  app.post("/diagnostics/no-provider-send", adminCountAccess, async (c) => {
+  app.post("/diagnostics/no-provider-send", async (c) => {
+    const refusal = refuseAdminCountAccess(c);
+    if (refusal) return refusal;
     const { scopeRecordId } = z
       .object({ scopeRecordId: z.string().trim().min(1).max(128) })
       .strict()
