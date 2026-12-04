@@ -214,13 +214,7 @@ export function verifyRestoration(binding, artifacts, current, restored) {
   return { ...target, result: "restoration-readback-matched-smoke-not-verified", restoredRevision: latest.revision };
 }
 
-// The protected staging caller binds the hosted artifact, explicitly scoped
-// kubeconfig and cluster UID, and owns the exclusive writer window. submitOnce
-// durably consumes the attempt before launching Helm; this module has no CLI.
-export async function restoreStagingIngress(binding, artifacts, { capture, submitOnce }) {
-  const snapshot = structuredClone({ binding, artifacts });
-  binding = snapshot.binding;
-  artifacts = snapshot.artifacts;
+export function rollbackRevisionPair(binding, artifacts) {
   validateBinding(binding);
   const targetRevision = artifacts?.beforeHistory?.at(-1)?.revision;
   const currentRevision = artifacts?.afterHistory?.at(-1)?.revision;
@@ -231,35 +225,5 @@ export async function restoreStagingIngress(binding, artifacts, { capture, submi
       currentRevision === targetRevision + 1,
     "invalid-rollback-revision-pair",
   );
-  const stagedCapture = (revision, baselineRevision) =>
-    capture({
-      context: binding.context,
-      clusterUID: binding.clusterUID,
-      currentRevision: revision,
-      ...(baselineRevision === undefined ? {} : { baselineRevision }),
-    });
-  const current = structuredClone(await stagedCapture(currentRevision, targetRevision));
-  const target = rollbackTarget(binding, artifacts, current);
-  // A Helm transport failure does not establish that no rollback happened.
-  // The caller must reconcile the same attempt, not submit it again.
-  assert(
-    (await submitOnce({
-      attempt: { clusterUID: binding.clusterUID, applyId: target.applyId },
-      tool: "helm",
-      args: [
-        "rollback",
-        release,
-        String(target.targetRevision),
-        "--namespace",
-        release,
-        "--kube-context",
-        binding.context,
-        "--wait",
-        "--timeout",
-        "5m",
-      ],
-    })) === "acknowledged",
-    "rollback-command-not-acknowledged",
-  );
-  return verifyRestoration(binding, artifacts, current, await stagedCapture(target.expectedRestorationRevision));
+  return { targetRevision, currentRevision };
 }

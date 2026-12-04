@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { restoreStagingIngress, rollbackTarget, verifyRestoration } from "./staging-ingress-rollback-evidence.mjs";
+import { rollbackTarget, verifyRestoration } from "./staging-ingress-rollback-evidence.mjs";
+import { restoreStagingIngress } from "./staging-ingress-rollback.mjs";
 
 function fixture() {
   const commit = "a".repeat(40);

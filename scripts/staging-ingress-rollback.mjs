@@ -5,11 +5,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readStagingIngressUpgradeEvidence } from "./staging-ingress-rollback-artifact.mjs";
 import { captureIngressRollback, exactReducers } from "./staging-ingress-rollback-capture.mjs";
-import { restoreStagingIngress } from "./staging-ingress-rollback-evidence.mjs";
+import { rollbackRevisionPair, rollbackTarget, verifyRestoration } from "./staging-ingress-rollback-evidence.mjs";
 import { stagingIngressRollbackSubmitter } from "./staging-ingress-rollback-submit.mjs";
 
 const repository = "chase-sets/chase-sets";
 const workflowRef = `${repository}/.github/workflows/platform-staging-cluster-addons.yml@refs/heads/main`;
+const release = "ingress-nginx";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sha = /^[0-9a-f]{40}$/u;
 const decimalId = /^[1-9][0-9]{0,19}$/u;
@@ -52,6 +53,42 @@ export function stagingIngressRollbackLaunch(env) {
     context: env.KUBE_CONTEXT,
     clusterUID: env.KUBE_SYSTEM_UID,
   };
+}
+
+export async function restoreStagingIngress(binding, artifacts, { capture, submitOnce }) {
+  ({ binding, artifacts } = structuredClone({ binding, artifacts }));
+  const { targetRevision, currentRevision } = rollbackRevisionPair(binding, artifacts);
+  const stagedCapture = (revision, baselineRevision) =>
+    capture({
+      context: binding.context,
+      clusterUID: binding.clusterUID,
+      currentRevision: revision,
+      ...(baselineRevision === undefined ? {} : { baselineRevision }),
+    });
+  const current = structuredClone(await stagedCapture(currentRevision, targetRevision));
+  const target = rollbackTarget(binding, artifacts, current);
+  // An unacknowledged submission must be reconciled, never retried.
+  if (
+    (await submitOnce({
+      attempt: { clusterUID: binding.clusterUID, applyId: target.applyId },
+      tool: "helm",
+      args: [
+        "rollback",
+        release,
+        String(target.targetRevision),
+        "--namespace",
+        release,
+        "--kube-context",
+        binding.context,
+        "--wait",
+        "--timeout",
+        "5m",
+      ],
+    })) !== "acknowledged"
+  ) {
+    throw new Error("rollback-command-not-acknowledged");
+  }
+  return verifyRestoration(binding, artifacts, current, await stagedCapture(target.expectedRestorationRevision));
 }
 
 export async function executeStagingIngressRollback(env, ports) {
