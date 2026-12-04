@@ -22,6 +22,10 @@ import {
   type CountCaptureSession,
 } from "./count-capture-lifecycle";
 import { z } from "zod";
+import {
+  ProviderSendRequiredError,
+  runCatalogWithoutProviderSends,
+} from "../../source-observations/api/providers/provider-send-admission";
 
 type Env = { Variables: { context: EventStoreContext; actor: ResolvedActor | null } };
 // The explicit capture marker. Without it the capture paths stay unrouted.
@@ -215,6 +219,30 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
     const body = await c.req.json<unknown>();
     const request = parsePreviewRequest(body);
     return c.json(await services.preview({ ...request, context: c.get("context") }));
+  });
+
+  app.post("/diagnostics/no-provider-send", adminCountAccess, async (c) => {
+    const { scopeRecordId } = z
+      .object({ scopeRecordId: z.string().trim().min(1).max(128) })
+      .strict()
+      .parse(await c.req.json().catch(() => null));
+    const receipt = { scopeRecordId, confirmAllowed: false };
+    try {
+      const preview = await runCatalogWithoutProviderSends(() =>
+        services.preview({ selection: { mode: "ids", scopeRecordIds: [scopeRecordId] }, context: c.get("context") }),
+      );
+      return c.json({
+        ...receipt,
+        diagnostic: "planned-without-provider-send",
+        planStatus: preview.status,
+        counts: preview.counts,
+        blockerCodes: [...new Set(preview.blockers.map((blocker) => blocker.code))],
+      });
+    } catch (error) {
+      if (error instanceof ProviderSendRequiredError)
+        return c.json({ ...receipt, diagnostic: "provider-send-required" }, 409);
+      throw error;
+    }
   });
 
   app.post("/confirm", async (c) => {
