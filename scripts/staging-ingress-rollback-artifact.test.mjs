@@ -124,11 +124,14 @@ function fixture({ mutateFiles = (files) => files, mutateEvidence = () => {} } =
   mutateEvidence(evidence);
   const files = [
     ["staging-cluster-addons-evidence.json", evidence],
-    ["ingress-nginx-template-before.json", { digest: "b".repeat(64) }],
+    ["ingress-nginx-template-before.json", { digest: "b".repeat(64), payloadDigest: "d".repeat(64) }],
     ["ingress-nginx-history-before.json", [{ revision: 14 }]],
     ["ingress-nginx-history-after.json", [{ revision: 15 }]],
     ["ingress-nginx-release-transition.json", { result: "applied" }],
-    ["ingress-nginx-success-readback.json", { result: "new-rollout" }],
+    [
+      "ingress-nginx-success-readback.json",
+      { result: "new-rollout", attemptedTemplate: { payloadDigest: "e".repeat(64) } },
+    ],
     ["ingress-nginx-controller-images-before.json", {}],
     ["ingress-nginx-controller-images.json", {}],
     ["ingress-nginx-load-balancer-before.json", {}],
@@ -333,6 +336,16 @@ for (const [label, config, reason] of [
     /entry-missing/u,
   ],
   ["duplicate root entry", { mutateFiles: (f) => [...f, f[0]] }, /duplicate JSON entry/u],
+  [
+    "old verified source without a predecessor payload digest",
+    {
+      mutateFiles: (files) =>
+        files.map(([name, row]) =>
+          name === "ingress-nginx-template-before.json" ? [name, { digest: row.digest }] : [name, row],
+        ),
+    },
+    /helm-payload-evidence-missing/u,
+  ],
   [
     "invalid evidence context",
     {

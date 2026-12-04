@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
+import { stagingIngressHelmReceipt, stagingIngressHelmSecretName } from "./staging-ingress-helm-payload.mjs";
 
 const namespace = "ingress-nginx";
 const deployment = "ingress-nginx-controller";
@@ -11,11 +12,10 @@ const labels = {
   "app.kubernetes.io/component": "controller",
 };
 const selector = "app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller";
-const sha256 = /^[0-9a-f]{64}$/u;
 const uid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const reducerDigests = {
   "staging-ingress-controller-receipt.jq": "ad3320e03214dd24424eb5f00c5f7eab6eb9bab7ea36cab6b38b3ac330852a6d",
-  "staging-ingress-controller-template.mjs": "8e92e0b34bcefa20cb566a9f4bc590881775056c49dd81f48a2f0cec51a612e5",
+  "staging-ingress-controller-template.mjs": "6c8ceefcdc0215a8d5c223e69a53639e92b64e8cc244020dd8c23fe3635f7ab8",
   "staging-ingress-load-balancer-receipt.jq": "b3700aeb5c395359e564a7bd6df4218890dfb29d41caf50bc458f4a57064e437",
 };
 
@@ -93,25 +93,27 @@ export function captureIngressRollback({ context, clusterUID, currentRevision, b
   };
   const history = readHistory();
   const service = reduce("service", kube("service", deployment));
-  const manifest = (expected) => {
-    const digest = reduce(
-      "manifest",
-      helm(["get", "manifest", namespace, "--namespace", namespace, "--revision", String(expected)]),
-    );
-    requireMatch(typeof digest === "string" && sha256.test(digest));
-    return digest;
-  };
-  const currentManifestDigest = manifest(currentRevision);
-  const baselineManifestDigest = baselineRevision === undefined ? undefined : manifest(baselineRevision);
+  const readPayload = (expected) =>
+    stagingIngressHelmReceipt(kube("secret", stagingIngressHelmSecretName(expected)), expected, undefined, {
+      supportsServerSideApply: version.startsWith("v4."),
+    });
+  const activePayload = readPayload(currentRevision);
+  const baselinePayload = baselineRevision === undefined ? undefined : readPayload(baselineRevision);
   const controller = reduce("controller", [
     kube("deployment", deployment),
     kube("replicasets", null, ["--selector", selector]),
     kube("pods", null, ["--selector", selector]),
   ]);
-  requireMatch(controller?.manifestComparableDigest === currentManifestDigest);
+  requireMatch(controller?.manifestComparableDigest === activePayload.digest);
   const closingHistory = readHistory();
   const closingService = reduce("service", kube("service", deployment));
-  requireMatch(service && equal(service, closingService) && equal(history, closingHistory));
+  requireMatch(
+    service &&
+      equal(service, closingService) &&
+      equal(history, closingHistory) &&
+      equal(activePayload, readPayload(currentRevision)) &&
+      (baselinePayload === undefined || equal(baselinePayload, readPayload(baselineRevision))),
+  );
   checkCluster();
   return {
     context,
@@ -119,8 +121,14 @@ export function captureIngressRollback({ context, clusterUID, currentRevision, b
     history,
     controller,
     service,
-    currentManifestDigest,
-    ...(baselineManifestDigest === undefined ? {} : { baselineManifestDigest }),
+    currentManifestDigest: activePayload.digest,
+    currentPayloadDigest: activePayload.payloadDigest,
+    ...(baselinePayload === undefined
+      ? {}
+      : {
+          baselineManifestDigest: baselinePayload.digest,
+          baselinePayloadDigest: baselinePayload.payloadDigest,
+        }),
   };
 }
 
@@ -138,7 +146,6 @@ export function exactReducers(repo, execute) {
   const jq = (args, input) => JSON.parse(execute("jq", ["-esc", ...args], input));
   const jsonInput = (parts) => parts.join("\n");
   return (mode, input, inventory) => {
-    if (mode === "manifest") return execute(process.execPath, [template, "manifest"], input).trim();
     if (mode === "history")
       return jq(
         ["--arg", "mode", "history", "--argjson", "inventory", JSON.stringify([inventory]), "-f", controller],

@@ -126,7 +126,8 @@ export function rollbackTarget(binding, artifacts, current) {
       transition.attempt === applied.revision &&
       transition.revision === applied.revision &&
       baseline?.revision === prior.revision &&
-      sha(baseline.digest, 64),
+      sha(baseline.digest, 64) &&
+      sha(baseline.payloadDigest, 64),
     "unexpected-release-transition",
   );
   assert(
@@ -136,6 +137,7 @@ export function rollbackTarget(binding, artifacts, current) {
       success.reason === "helm-template-changed-and-matched" &&
       success.attemptedTemplate?.revision === applied.revision &&
       success.attemptedTemplate.digest === afterPod.manifestComparableDigest &&
+      sha(success.attemptedTemplate.payloadDigest, 64) &&
       beforePod.manifestComparableDigest === baseline.digest &&
       beforePod.manifestComparableDigest !== afterPod.manifestComparableDigest &&
       beforePod.deploymentUID === afterPod.deploymentUID &&
@@ -156,7 +158,9 @@ export function rollbackTarget(binding, artifacts, current) {
       equal(current.controller, afterPod) &&
       equal(current.service, afterService) &&
       current.baselineManifestDigest === baseline.digest &&
-      current.currentManifestDigest === afterPod.manifestComparableDigest,
+      current.baselinePayloadDigest === baseline.payloadDigest &&
+      current.currentManifestDigest === afterPod.manifestComparableDigest &&
+      current.currentPayloadDigest === success.attemptedTemplate.payloadDigest,
     "fresh-staging-capture-mismatch",
   );
   return {
@@ -170,6 +174,7 @@ export function rollbackTarget(binding, artifacts, current) {
     expectedRestorationRevision: applied.revision + 1,
     expectedRestoredRelease: tuple(prior),
     expectedRestoredDigest: baseline.digest,
+    expectedRestoredPayloadDigest: baseline.payloadDigest,
   };
 }
 
@@ -200,6 +205,7 @@ export function verifyRestoration(binding, artifacts, current, restored) {
   assert(
     controller(sample) &&
       restored.currentManifestDigest === target.expectedRestoredDigest &&
+      restored.currentPayloadDigest === target.expectedRestoredPayloadDigest &&
       sample.manifestComparableDigest === target.expectedRestoredDigest &&
       sample.deploymentUID === baseline.deploymentUID &&
       sample.revision > current.controller.revision &&

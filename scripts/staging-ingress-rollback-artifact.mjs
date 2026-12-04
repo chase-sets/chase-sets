@@ -182,6 +182,12 @@ export async function readStagingIngressUpgradeEvidence(binding, { api, download
   const parsed = openVerifiedArchive(bytes);
   const { evidence } = parsed;
   requireProof(
+    [parsed.baseline?.payloadDigest, parsed.success?.attemptedTemplate?.payloadDigest].every(
+      (digest) => typeof digest === "string" && /^[0-9a-f]{64}$/u.test(digest) && !/^0+$/u.test(digest),
+    ),
+    "staging-ingress-helm-payload-evidence-missing",
+  );
+  requireProof(
     evidence?.schemaVersion === "staging-cluster-addons-evidence/v1" &&
       evidence.repository === repository &&
       evidence.workflowRef === `${repository}/${workflow}@refs/heads/main` &&

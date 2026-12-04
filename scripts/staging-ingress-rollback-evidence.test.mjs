@@ -7,6 +7,8 @@ function fixture() {
   const commit = "a".repeat(40);
   const oldDigest = "b".repeat(64);
   const newDigest = "c".repeat(64);
+  const oldPayload = "d".repeat(64);
+  const newPayload = "e".repeat(64);
   const context = "do-nyc3-chase-sets-staging";
   const applyId = "staging-ingress-200-1";
   const clusterUID = "018fb168-1dce-43ae-a520-027ee8f4b28e";
@@ -63,14 +65,14 @@ function fixture() {
       tokenPresenceCount: 1,
       plannerStep: { id: "apply", outcome: "success" },
     },
-    baseline: { revision: 14, digest: oldDigest },
+    baseline: { revision: 14, digest: oldDigest, payloadDigest: oldPayload },
     beforeHistory,
     afterHistory,
     transition: { result: "applied", applyId, attempt: 15, revision: 15 },
     success: {
       result: "new-rollout",
       reason: "helm-template-changed-and-matched",
-      attemptedTemplate: { revision: 15, digest: newDigest },
+      attemptedTemplate: { revision: 15, digest: newDigest, payloadDigest: newPayload },
     },
     beforePod,
     afterPod,
@@ -84,7 +86,9 @@ function fixture() {
     controller: afterPod,
     service,
     baselineManifestDigest: oldDigest,
+    baselinePayloadDigest: oldPayload,
     currentManifestDigest: newDigest,
+    currentPayloadDigest: newPayload,
   });
   const restored = structuredClone({
     context,
@@ -97,6 +101,7 @@ function fixture() {
     controller: { ...beforePod, revision: 32, pods: [pod("restored-uid", "a")] },
     service,
     currentManifestDigest: oldDigest,
+    currentPayloadDigest: oldPayload,
   });
   return { binding, artifacts, current, restored };
 }
@@ -239,6 +244,20 @@ for (const [label, edit, expected] of [
     [1, 0],
   ],
   [
+    "a changed predecessor payload under the same template digest",
+    (f) => {
+      f.current.baselinePayloadDigest = "1".repeat(64);
+    },
+    [1, 0],
+  ],
+  [
+    "a changed current payload under the same template digest",
+    (f) => {
+      f.current.currentPayloadDigest = "1".repeat(64);
+    },
+    [1, 0],
+  ],
+  [
     "a restored release presented to a replayed invocation",
     (f) => {
       f.current = f.restored;
@@ -288,21 +307,23 @@ for (const response of ["already-spent", "unknown", true]) {
   });
 }
 
-test("accepted submission with stale restored pods fails readback without a second submission", async () => {
-  const f = fixture();
-  f.restored.controller.pods[0].uid = f.current.controller.pods[0].uid;
-  let submissions = 0;
-  await assert.rejects(
-    restoreStagingIngress(f.binding, f.artifacts, {
-      async capture(input) {
-        return input.baselineRevision ? f.current : f.restored;
-      },
-      async submitOnce() {
-        submissions++;
-        return "acknowledged";
-      },
-    }),
-    { message: "restored-controller-mismatch" },
-  );
-  assert.equal(submissions, 1);
-});
+for (const label of ["stale restored pods", "changed restored payload"])
+  test(`accepted submission with ${label} fails readback without a second submission`, async () => {
+    const f = fixture();
+    if (label === "stale restored pods") f.restored.controller.pods[0].uid = f.current.controller.pods[0].uid;
+    else f.restored.currentPayloadDigest = "1".repeat(64);
+    let submissions = 0;
+    await assert.rejects(
+      restoreStagingIngress(f.binding, f.artifacts, {
+        async capture(input) {
+          return input.baselineRevision ? f.current : f.restored;
+        },
+        async submitOnce() {
+          submissions++;
+          return "acknowledged";
+        },
+      }),
+      { message: "restored-controller-mismatch" },
+    );
+    assert.equal(submissions, 1);
+  });

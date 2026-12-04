@@ -331,13 +331,13 @@ jobs:
                 -f ./scripts/staging-ingress-controller-receipt.jq > "$EVIDENCE_DIR/ingress-nginx-history-before.json"
             pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts
             baseline_revision="$(jq -er '.[-1].revision' "$EVIDENCE_DIR/ingress-nginx-history-before.json")"
-            if ! baseline_digest="$(helm get manifest ingress-nginx --namespace ingress-nginx --revision "$baseline_revision" 2>/dev/null \
-              | node ./scripts/staging-ingress-controller-template.mjs manifest)"; then
-              echo 'Could not read the exact baseline Helm controller template; refusing to proceed.' >&2
+            if ! before_receipt="$(kubectl --namespace ingress-nginx get secret "sh.helm.release.v1.ingress-nginx.v${baseline_revision}" \
+              --request-timeout=15s --output json 2>/dev/null \
+              | node ./scripts/staging-ingress-helm-payload.mjs "$baseline_revision")"; then
+              echo 'Could not verify the exact baseline Helm payload; refusing to proceed.' >&2
               exit 1
             fi
-            jq -n --argjson revision "$baseline_revision" --arg digest "$baseline_digest" '{revision: $revision, digest: $digest}' \
-              > "$EVIDENCE_DIR/ingress-nginx-template-before.json"
+            printf '%s\n' "$before_receipt" > "$EVIDENCE_DIR/ingress-nginx-template-before.json"
             kubectl --namespace ingress-nginx get service ingress-nginx-controller --request-timeout=15s --output json \
               | jq -esc --argjson selector "$INGRESS_CONTROLLER_LABELS" \
                 'select(length == 1) | .[0] | select(.spec.selector == $selector)' \
@@ -475,20 +475,26 @@ jobs:
             fi
             baseline_digest=
             attempt_digest=
+            attempt_receipt=null
             if [ "$release" = "applied" ] || [ "$release" = "rollback-candidate" ]; then
               if ! baseline_digest="$(jq -ers --slurpfile prior "$EVIDENCE_DIR/ingress-nginx-history-before.json" '
-                select(length == 1) | .[0] | select(.revision == $prior[0][-1].revision) | .digest | select(test("^[0-9a-f]{64}\\z"))' \
+                select(length == 1) | .[0] | select(.revision == $prior[0][-1].revision and
+                  (.payloadDigest | type == "string" and test("^[0-9a-f]{64}\\z"))) |
+                .digest | select(test("^[0-9a-f]{64}\\z"))' \
                 "$EVIDENCE_DIR/ingress-nginx-template-before.json" 2>/dev/null)"; then
                 baseline_digest=
                 echo 'Could not verify the saved baseline Helm template digest.' >&2
               fi
             fi
             if [ "$release" = "applied" ]; then
-              if ! attempt_digest="$(helm get manifest ingress-nginx --namespace ingress-nginx --revision "$attempt" 2>/dev/null \
-                | node ./scripts/staging-ingress-controller-template.mjs manifest "$INGRESS_APPLY_ID")"; then
-                # Even valid partial stdout is not evidence after a failed Helm read.
+              if ! attempt_receipt="$(kubectl --namespace ingress-nginx get secret "sh.helm.release.v1.ingress-nginx.v${attempt}" \
+                --request-timeout=15s --output json 2>/dev/null \
+                | node ./scripts/staging-ingress-helm-payload.mjs "$attempt" "$INGRESS_APPLY_ID")" \
+                || ! attempt_digest="$(jq -er '.digest' <<<"$attempt_receipt")"; then
+                # Even valid partial stdout is not evidence after a failed read.
+                attempt_receipt=null
                 attempt_digest=
-                echo 'Could not read the exact attempted Helm controller template.' >&2
+                echo 'Could not verify the exact attempted Helm payload.' >&2
               fi
             fi
             controller=false
@@ -586,9 +592,8 @@ jobs:
                   reason=live-template-mismatch
                 fi
               fi
-              jq -n --arg result "$readback" --arg reason "$reason" --arg attempt "$attempt" --arg digest "$attempt_digest" '
-                {result: $result, reason: $reason,
-                  attemptedTemplate: (if $digest == "" then null else {revision: ($attempt | tonumber), digest: $digest} end)}' \
+              jq -n --arg result "$readback" --arg reason "$reason" --argjson attemptedTemplate "$attempt_receipt" '
+                {result: $result, reason: $reason, attemptedTemplate: $attemptedTemplate}' \
                 > "$EVIDENCE_DIR/ingress-nginx-success-readback.json"
               echo "Staging ingress apply readback: ${readback} (${reason})."
               test "$readback" = "new-rollout"

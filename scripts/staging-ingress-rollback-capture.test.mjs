@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 import { captureIngressRollback, exactReducers } from "./staging-ingress-rollback-capture.mjs";
+import { helmReleaseSecret } from "./staging-ingress-helm-payload.test-support.mjs";
 
 const context = "do-nyc3-chase-sets-staging";
 const clusterUID = "018fb168-1dce-43ae-a520-027ee8f4b28e";
@@ -31,6 +32,8 @@ function fixture({
   changedService = false,
   wrongOwner = false,
   wrongManifest = false,
+  baselineTargetPort = 8080,
+  changedClosingPayload = false,
   restored = false,
   version = "v4.2.3",
 } = {}) {
@@ -135,6 +138,7 @@ function fixture({
   let clusters = 0;
   let histories = 0;
   let services = 0;
+  let releaseReads = 0;
   const run = (tool, args) => {
     calls.push([tool, ...args]);
     assert(args.includes(context));
@@ -156,15 +160,6 @@ function fixture({
                 ++histories === 2 && changedEnd ? "Rollback to 13" : restored ? "Rollback to 14" : "Upgrade complete",
             },
           ]);
-        case "get": {
-          assert.equal(args[1], "manifest");
-          const how = args[args.indexOf("--revision") + 1];
-          assert(["14", String(selectedRevision)].includes(how));
-          if (!wrongManifest && how !== "14") return json(deployment);
-          const other = structuredClone(deployment);
-          other.spec.template.spec.containers[0].image = "controller:baseline";
-          return json(other);
-        }
         default:
           assert.fail("unapproved Helm operation");
       }
@@ -180,6 +175,21 @@ function fixture({
           status: { phase: "Active" },
         }),
         deployment: () => deployment,
+        secret: () => {
+          const how = Number(/^sh\.helm\.release\.v1\.ingress-nginx\.v([0-9]+)$/u.exec(args[6])?.[1]);
+          assert([14, selectedRevision].includes(how));
+          const active = how === selectedRevision;
+          const manifestDeployment = structuredClone(deployment);
+          if (!active || wrongManifest)
+            manifestDeployment.spec.template.spec.containers[0].image = "controller:baseline";
+          const targetPort = active ? (changedClosingPayload && releaseReads >= 2 ? 8081 : 8080) : baselineTargetPort;
+          releaseReads++;
+          const manifest = `${json(manifestDeployment)}\n---\n${json({
+            kind: "Service",
+            spec: { ports: [{ port: 80, targetPort }] },
+          })}`;
+          return helmReleaseSecret(how, manifest, { status: active ? "deployed" : "superseded" });
+        },
         replicasets: () => replicasets,
         pods: () => pods,
         service: () =>
@@ -211,7 +221,7 @@ test("actual pinned reducers capture pre-rollback proof without a write", () => 
     assert.notEqual(result.baselineManifestDigest, result.currentManifestDigest);
     assert.equal(result.service.uid, "service");
     assert.equal(result.clusterUID, clusterUID);
-    assert.equal(calls.filter((c) => c[0] === "helm" && c[1] === "get").length, 2);
+    assert.equal(calls.filter((c) => c[0] === "kubectl" && c[6] === "secret").length, 4);
     assert.equal(calls.filter((c) => c[0] === "kubectl" && c[6] === "namespace").length, 2);
   }
 });
@@ -221,7 +231,15 @@ test("restoration captures a single manifest and the observed rollback target", 
   const result = captureIngressRollback(input);
   assert.equal(result.history[0].rollbackTo, 14);
   assert(!Object.hasOwn(result, "baselineManifestDigest"));
-  assert.equal(calls.filter((c) => c[0] === "helm" && c[1] === "get").length, 1);
+  assert.equal(calls.filter((c) => c[0] === "kubectl" && c[6] === "secret").length, 2);
+});
+
+test("the actual staged capture binds predecessor Service targetPort beyond the Pod template", () => {
+  const baseline = captureIngressRollback(fixture().input);
+  const drifted = captureIngressRollback(fixture({ baselineTargetPort: 8081 }).input);
+  assert.equal(drifted.baselineManifestDigest, baseline.baselineManifestDigest);
+  assert.notEqual(drifted.baselinePayloadDigest, baseline.baselinePayloadDigest);
+  assert.equal(drifted.currentPayloadDigest, baseline.currentPayloadDigest);
 });
 
 for (const options of [
@@ -230,6 +248,7 @@ for (const options of [
   { changedService: true },
   { wrongOwner: true },
   { wrongManifest: true },
+  { changedClosingPayload: true },
 ]) {
   test(`refuses ${Object.keys(options)[0]}`, () => {
     const { input, calls } = fixture(options);

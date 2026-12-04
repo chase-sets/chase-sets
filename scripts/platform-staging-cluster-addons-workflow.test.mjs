@@ -6,6 +6,7 @@ import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { repoRoot } from "./lib/repo.mjs";
+import { helmReleaseSecret } from "./staging-ingress-helm-payload.test-support.mjs";
 import { releaseQualificationScopeRegistry } from "./release-qualification-scope.mjs";
 import { stagingRefreshOverlapWorkflowFiles } from "./staging-refresh-preflight-config.mjs";
 import {
@@ -251,6 +252,8 @@ wire_fixture() {
 }
 kubectl() {
   case " $* " in
+    *' get secret sh.helm.release.v1.ingress-nginx.v3 '*) wire_fixture "$BASELINE_RELEASE_FIXTURE"; return "$BASELINE_MANIFEST_EXIT" ;;
+    *' get secret sh.helm.release.v1.ingress-nginx.v4 '*) wire_fixture "$ATTEMPT_RELEASE_FIXTURE"; return "$ATTEMPT_MANIFEST_EXIT" ;;
     *' get service '*) test -n "$SERVICE_FIXTURE" || return 1; wire_fixture "$SERVICE_FIXTURE" ;;
     *' get deployment '*) wire_fixture "$DEPLOYMENT_FIXTURE" ;;
     *' get replicasets '*) wire_fixture "$REPLICASETS_FIXTURE" ;;
@@ -275,6 +278,10 @@ kubectl() {
     if (body === after && inventory[0]?.revision === "4") {
       history.unshift(historyEntry({ ...baseline, status: "superseded" }));
     }
+    const baselineManifest =
+      overrides.BASELINE_MANIFEST_FIXTURE ??
+      stringifyYaml(manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"));
+    const attemptedManifest = overrides.ATTEMPT_MANIFEST_FIXTURE ?? stringifyYaml(manifest("applied"));
     return spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
       input: `${fakeCommands}\n${body}`,
       cwd: repoRoot,
@@ -294,10 +301,8 @@ kubectl() {
         HISTORY_FIXTURE: JSON.stringify(history),
         HISTORY_RECHECK_FIXTURE: overrides.HISTORY_FIXTURE ?? JSON.stringify(history),
         VALUES_FIXTURE: JSON.stringify({ controller: { annotations: { [marker]: applyId } } }),
-        BASELINE_MANIFEST_FIXTURE: stringifyYaml(
-          manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"),
-        ),
-        ATTEMPT_MANIFEST_FIXTURE: stringifyYaml(manifest("applied")),
+        BASELINE_RELEASE_FIXTURE: JSON.stringify(helmReleaseSecret(3, baselineManifest.replaceAll("@NUL@", "\0"))),
+        ATTEMPT_RELEASE_FIXTURE: JSON.stringify(helmReleaseSecret(4, attemptedManifest.replaceAll("@NUL@", "\0"))),
         RESTORED_MANIFEST_FIXTURE: stringifyYaml(manifest("baseline")),
         BASELINE_MANIFEST_EXIT: "0",
         ATTEMPT_MANIFEST_EXIT: "0",
@@ -890,7 +895,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           }[scenario],
         });
         expect(result.status, result.stderr).toBe(1);
-        expect(result.stderr).toContain("Could not read the exact baseline Helm controller template");
+        expect(result.stderr).toContain("Could not verify the exact baseline Helm payload");
         expect(result.stdout).not.toContain("planner-unexpectedly-reached");
         expect(() => readArtifact("template-before")).toThrow();
       }),
@@ -1038,7 +1043,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         expect(readArtifact("success-readback")).toEqual({
           result: "unverified",
           reason: "helm-template-unchanged",
-          attemptedTemplate: { revision: 4, digest: readArtifact("template-before").digest },
+          attemptedTemplate: {
+            revision: 4,
+            digest: readArtifact("template-before").digest,
+            payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          },
         });
       }),
   );
@@ -1091,12 +1100,13 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         expect(readArtifact("template-before")).toEqual({
           revision: 3,
           digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
         });
         expect(digest).not.toBe(readArtifact("template-before").digest);
         expect(readArtifact("success-readback")).toEqual({
           result: "new-rollout",
           reason: "helm-template-changed-and-matched",
-          attemptedTemplate: { revision: 4, digest },
+          attemptedTemplate: { revision: 4, digest, payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/) },
         });
         expect(JSON.stringify(readArtifact("controller-images"))).not.toContain("--synthetic-new-arg");
         expect(`${result.stdout}${result.stderr}`).not.toContain("--synthetic-new-arg");
@@ -1180,7 +1190,11 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         expect(readArtifact("success-readback")).toEqual({
           result: "unverified",
           reason: scenario === "duplicate JSON template key" ? "rollout-evidence-unverified" : "live-template-mismatch",
-          attemptedTemplate: { revision: 4, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+          attemptedTemplate: {
+            revision: 4,
+            digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+            payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          },
         });
         expect(`${result.stdout}${result.stderr}`).not.toContain("synthetic-raw-value");
       }),
