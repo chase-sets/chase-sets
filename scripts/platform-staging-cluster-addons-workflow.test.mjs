@@ -614,7 +614,7 @@ function assertBoundedEvidence(raw) {
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json"');
   expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"');
-  expect(after.run).toContain("unchanged/verified-rollback/unchanged) readback=verified-rollback");
+  expect(after.run).toContain("unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback");
   expect(after.run).toContain("unchanged/unchanged-baseline/unchanged) readback=unchanged-baseline");
   for (const step of [before, after]) {
     expect(step.run).toContain("{name, namespace, chart, app_version, revision, status}");
@@ -902,7 +902,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   );
 
   it.each([
-    ["unchanged", "verified-rollback", 0],
+    ["unchanged", "verified-template-rollback", 0],
     ["changed", "drifted", 1],
     ["changed targetPort only", "drifted", 1],
     ["changed with unreadable rollback manifest", "drifted", 1],
@@ -957,7 +957,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       expect(readReceipt()).toEqual({
         result: expected,
         service: status === 0 ? "unchanged" : expected,
-        release: unreadableRollback ? "unverified" : "verified-rollback",
+        release: unreadableRollback ? "unverified" : "verified-template-rollback",
         images: "unchanged",
       });
     }),
@@ -1301,7 +1301,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           REPLICASETS_FIXTURE: JSON.stringify({ items: [replicaSet] }),
         });
 
-        const expected = scenario === "exact restoration" ? "verified-rollback" : "unverified";
+        const expected = scenario === "exact restoration" ? "verified-template-rollback" : "unverified";
         expect(readReceipt()).toMatchObject({ result: expected, release: expected, service: "unchanged" });
         expect(result.status, result.stderr).toBe(scenario === "exact restoration" ? 0 : 1);
         if (scenario === "exact restoration") {
@@ -1734,8 +1734,8 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         (raw) =>
           replaceOnce(
             raw,
-            "unchanged/verified-rollback/unchanged) readback=verified-rollback",
-            "*) readback=verified-rollback",
+            "unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback",
+            "*) readback=verified-template-rollback",
           ),
       ],
       ["bounded evidence", "no load balancer comparison", (raw) => replaceOnce(raw, "cmp -s", "test -e")],

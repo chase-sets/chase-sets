@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import { stagingIngressHelmReceipt } from "./staging-ingress-helm-payload.mjs";
+import { helmReleaseSecret } from "./staging-ingress-helm-payload.test-support.mjs";
 import { rollbackTarget, verifyRestoration } from "./staging-ingress-rollback-evidence.mjs";
 import { restoreStagingIngress } from "./staging-ingress-rollback.mjs";
 
@@ -62,6 +64,7 @@ function fixture() {
     loadBalancerIPv4: "192.0.2.10",
     routing: {
       clusterIPs: ["10.0.0.1"],
+      publishNotReadyAddresses: false,
       ports: [
         { name: "http", port: 80, protocol: "TCP", targetPort: 8080, nodePort: 31080 },
         { name: "https", port: 443, protocol: "TCP", targetPort: "https", nodePort: 31443 },
@@ -179,6 +182,56 @@ test("attributes exact restored template, image IDs, and Service to a new rollba
   assert.equal(outcome.restoredRevision, 16);
 });
 
+for (const schemaModTime of ["0001-01-01T00:00:00Z", "2026-12-01T00:00:00Z"]) {
+  test(`checks Helm 4 readback of a Helm 3 rollback target with schema time ${schemaModTime}`, async () => {
+    const f = fixture();
+    const manifest = JSON.stringify({
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: { name: "ingress-nginx-controller" },
+      spec: {
+        template: {
+          metadata: { labels: { app: "ingress" } },
+          spec: { containers: [{ name: "controller", image: "controller:a" }] },
+        },
+      },
+    });
+    const chart = { metadata: { name: "ingress-nginx", version: "4.11.3" }, schema: null };
+    const before = stagingIngressHelmReceipt(JSON.stringify(helmReleaseSecret(14, manifest, { patch: { chart } })), 14);
+    const after = stagingIngressHelmReceipt(
+      JSON.stringify(
+        helmReleaseSecret(16, manifest, {
+          patch: { apply_method: "csa", chart: { ...chart, schemamodtime: schemaModTime } },
+        }),
+      ),
+      16,
+    );
+    f.artifacts.baseline = before;
+    f.artifacts.beforePod.manifestComparableDigest = before.digest;
+    f.current.baselineManifestDigest = before.digest;
+    f.current.baselinePayloadDigest = before.payloadDigest;
+    f.restored.controller.manifestComparableDigest = after.digest;
+    f.restored.currentManifestDigest = after.digest;
+    f.restored.currentPayloadDigest = after.payloadDigest;
+    let submissions = 0;
+    const result = restoreStagingIngress(f.binding, f.artifacts, {
+      async capture(input) {
+        return input.baselineRevision ? f.current : f.restored;
+      },
+      async submitOnce() {
+        submissions++;
+        return "acknowledged";
+      },
+    });
+    if (schemaModTime.startsWith("0001-")) {
+      assert.equal((await result).result, "restoration-readback-matched-smoke-not-verified");
+    } else {
+      await assert.rejects(result, { message: "restored-controller-mismatch" });
+    }
+    assert.equal(submissions, 1);
+  });
+}
+
 for (const [label, edit, reason] of [
   ["unrelated Helm revision", (r) => (r.history.at(-1).rollbackTo = 13), "restoration-history-mismatch"],
   ["wrong Helm app version", (r) => (r.history.at(-1).app_version = "unknown"), "restoration-history-mismatch"],
@@ -277,6 +330,21 @@ for (const [label, edit, expected] of [
     [1, 0],
   ],
   [
+    "only live Service readiness routing changed",
+    (f) => {
+      f.current.service.routing.publishNotReadyAddresses = true;
+    },
+    [1, 0],
+  ],
+  [
+    "the source Service receipt omits readiness routing",
+    (f) => {
+      delete f.artifacts.beforeService.routing.publishNotReadyAddresses;
+      delete f.current.service.routing.publishNotReadyAddresses;
+    },
+    [1, 0],
+  ],
+  [
     "only the live Deployment strategy changed",
     (f) => {
       Object.assign(f.current.controller.rolloutPolicy, { type: "Recreate", rollingUpdate: null });
@@ -359,6 +427,7 @@ for (const label of [
   "changed restored payload",
   "changed restored rollout policy",
   "changed restored routing",
+  "changed restored readiness routing",
 ])
   test(`accepted submission with ${label} fails readback without a second submission`, async () => {
     const f = fixture();
@@ -366,6 +435,7 @@ for (const label of [
     else if (label === "changed restored payload") f.restored.currentPayloadDigest = "1".repeat(64);
     else if (label === "changed restored rollout policy")
       Object.assign(f.restored.controller.rolloutPolicy, { type: "Recreate", rollingUpdate: null });
+    else if (label === "changed restored readiness routing") f.restored.service.routing.publishNotReadyAddresses = true;
     else f.restored.service.routing.ports[0].targetPort = 8081;
     let submissions = 0;
     await assert.rejects(
@@ -379,7 +449,7 @@ for (const label of [
         },
       }),
       {
-        message: label === "changed restored routing" ? "restoration-capture-mismatch" : "restored-controller-mismatch",
+        message: label.endsWith("routing") ? "restoration-capture-mismatch" : "restored-controller-mismatch",
       },
     );
     assert.equal(submissions, 1);

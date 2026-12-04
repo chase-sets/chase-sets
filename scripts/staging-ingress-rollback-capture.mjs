@@ -16,7 +16,7 @@ const uid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const reducerDigests = {
   "staging-ingress-controller-receipt.jq": "57393e2654f070895785a1bb245a7d31c23482bc69ac60806ae03d5bfbd22e69",
   "staging-ingress-controller-template.mjs": "6c8ceefcdc0215a8d5c223e69a53639e92b64e8cc244020dd8c23fe3635f7ab8",
-  "staging-ingress-load-balancer-receipt.jq": "3b8bf8c6405378fbf0652b1e609c4c434d9c88ad052105b60746bd16f996328e",
+  "staging-ingress-load-balancer-receipt.jq": "6ad68e83e8f49c407f983cdc5b0054500e9c5d5531b039d268900bc6364a003b",
 };
 
 function requireMatch(valid) {

@@ -519,7 +519,7 @@ jobs:
             fi
             if [ "$release" = "rollback-candidate" ]; then
               restored_revision="$(jq -er .revision <<<"$transition")"
-              # Read the exact rollback manifest, then confirm that bounded history still ends at that revision.
+              # Compare the controller template only, then confirm that bounded history still ends at that revision.
               if [ "$controller" = "true" ] && [ -n "$baseline_digest" ] \
                 && restored_digest="$(helm get manifest ingress-nginx --namespace ingress-nginx --revision "$restored_revision" 2>/dev/null \
                   | node ./scripts/staging-ingress-controller-template.mjs manifest)" \
@@ -531,7 +531,7 @@ jobs:
                   | jq -es --arg mode history --slurpfile inventory "$EVIDENCE_DIR/helm-releases-after.json" \
                     -f ./scripts/staging-ingress-controller-receipt.jq 2>/dev/null \
                   | cmp -s "$EVIDENCE_DIR/ingress-nginx-history-after.json" -; then
-                release=verified-rollback
+                release=verified-template-rollback
               else
                 release=unverified
                 echo 'Could not verify exact ingress controller template restoration on the observed Helm revision.' >&2
@@ -558,13 +558,13 @@ jobs:
               case "$load_balancer/$release/$images" in
                 *drifted*) readback=drifted ;;
                 unchanged/unchanged-baseline/unchanged) readback=unchanged-baseline ;;
-                unchanged/verified-rollback/unchanged) readback=verified-rollback ;;
+                unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback ;;
               esac
               jq -n --arg result "$readback" --arg service "$load_balancer" --arg release "$release" --arg images "$images" \
                 '{result: $result, service: $service, release: $release, images: $images}' \
                 > "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"
               echo "Failed staging ingress apply; bounded readback: ${readback}." >&2
-              test "$readback" = "unchanged-baseline" || test "$readback" = "verified-rollback"
+              test "$readback" = "unchanged-baseline" || test "$readback" = "verified-template-rollback"
             else
               readback=unverified
               reason='rollout-evidence-unverified'

@@ -93,6 +93,7 @@ function service(sample) {
     ) &&
     Array.isArray(sample.routing.clusterIPs) &&
     sample.routing.clusterIPs[0] === sample.clusterIP &&
+    typeof sample.routing.publishNotReadyAddresses === "boolean" &&
     text(sample.uid) &&
     text(sample.clusterIP) &&
     text(sample.loadBalancerIPv4) &&

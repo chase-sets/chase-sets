@@ -31,6 +31,7 @@ function fixture({
   changedEnd = false,
   changedService = false,
   liveTargetPort = 8080,
+  publishNotReadyAddresses,
   strategy,
   wrongOwner = false,
   wrongManifest = false,
@@ -121,6 +122,7 @@ function fixture({
       type: "LoadBalancer",
       externalTrafficPolicy: "Local",
       clusterIP: "10.0.0.1",
+      publishNotReadyAddresses,
       ports: [
         { name: "http", port: 80, protocol: "TCP", targetPort: liveTargetPort, nodePort: 31080 },
         { name: "https", port: 443, protocol: "TCP", targetPort: "https", nodePort: 31443 },
@@ -267,6 +269,18 @@ test("omitted and explicit Kubernetes rollout defaults compare the same", () => 
   assert.deepEqual(explicit.controller.rolloutPolicy, base.controller.rolloutPolicy);
 });
 
+test("the actual reducer binds endpoint readiness and normalizes the Kubernetes default", () => {
+  const omitted = captureIngressRollback(fixture().input).service;
+  const explicit = captureIngressRollback(fixture({ publishNotReadyAddresses: false }).input).service;
+  const routesToUnready = captureIngressRollback(fixture({ publishNotReadyAddresses: true }).input).service;
+  assert.deepEqual(explicit, omitted);
+  assert.equal(omitted.routing.publishNotReadyAddresses, false);
+  assert.deepEqual(routesToUnready, {
+    ...omitted,
+    routing: { ...omitted.routing, publishNotReadyAddresses: true },
+  });
+});
+
 for (const options of [
   { wrongCluster: true },
   { changedEnd: true },
@@ -275,6 +289,7 @@ for (const options of [
   { wrongManifest: true },
   { changedClosingPayload: true },
   { liveTargetPort: 0 },
+  { publishNotReadyAddresses: "false" },
   { strategy: { type: "Recreate", rollingUpdate: {} } },
   { strategy: { type: false } },
 ]) {

@@ -94,13 +94,16 @@ export function stagingIngressHelmReceipt(wire, revision, expectedMarker, { supp
   )
     fail();
 
-  // Helm copies these fields on rollback. Only hook execution bookkeeping may
-  // change as a result of performing that rollback.
+  // Helm 4 writes Go's zero schema time when it re-encodes a Helm 3 chart.
+  // Keep every other value, including a nonzero time and the schema itself.
+  const chart = { ...stored.chart };
+  if (chart.schemamodtime === "0001-01-01T00:00:00Z") delete chart.schemamodtime;
+  // Ignore hook execution bookkeeping, which is updated during rollback.
   const payload = {
     // Helm 4 auto uses client-side apply for Helm 3 (missing) and CSA records.
     applyMethod: stored.apply_method ?? "csa",
     labels: Object.fromEntries(Object.entries(labels).filter(([key]) => !systemLabels.has(key))),
-    chart: stored.chart,
+    chart,
     config: stored.config ?? null,
     manifest: stored.manifest,
     hooks: (stored.hooks ?? []).map(({ last_run: _lastRun, ...hook }) => hook),

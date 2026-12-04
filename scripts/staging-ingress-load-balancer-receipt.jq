@@ -1,4 +1,4 @@
-def optional($type): . == null or type == $type;
+def optional($expected): . == null or type == $expected;
 def port_number: type == "number" and floor == . and . >= 1 and . <= 65535;
 def port_name: type == "string" and test("^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?\\z") and test("[a-z]");
 def target_port: port_number or port_name;
@@ -18,6 +18,7 @@ def service_shape:
       and (.targetPort | target_port) and (.nodePort == null or (.nodePort | port_number))
       and (.appProtocol | optional("string"))))
     and (.healthCheckNodePort == null or (.healthCheckNodePort | port_number))
+    and (.publishNotReadyAddresses | optional("boolean"))
     and (.internalTrafficPolicy == null or .internalTrafficPolicy == "Cluster" or .internalTrafficPolicy == "Local")
     and (.sessionAffinity == null or .sessionAffinity == "None" or .sessionAffinity == "ClientIP")
     and (.sessionAffinityConfig | optional("object"))
@@ -56,6 +57,7 @@ select(length == 1) | .[0] | select(service_shape)
       routing: (.spec | {
         ports: (.ports | map({name, port, protocol, targetPort, nodePort, appProtocol}) | sort_by(.name)),
         clusterIPs: (.clusterIPs // [.clusterIP]), ipFamilies, ipFamilyPolicy, healthCheckNodePort,
+        publishNotReadyAddresses: (.publishNotReadyAddresses // false),
         internalTrafficPolicy: (.internalTrafficPolicy // "Cluster"), trafficDistribution,
         sessionAffinity: (.sessionAffinity // "None"), sessionAffinityConfig,
         allocateLoadBalancerNodePorts: (if .allocateLoadBalancerNodePorts == null then true else .allocateLoadBalancerNodePorts end),
