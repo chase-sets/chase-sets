@@ -34,6 +34,9 @@ function fixture({
   liveTargetPort = 8080,
   publishNotReadyAddresses,
   strategy,
+  liveRollout,
+  storedRollout,
+  reconciled,
   wrongOwner = false,
   wrongManifest = false,
   baselineTargetPort = 8080,
@@ -60,7 +63,7 @@ function fixture({
         ...(restored ? {} : { "chasesets.com/ingress-apply-id": "staging-ingress-200-1" }),
       },
     },
-    spec: { replicas: 1, selector: { matchLabels: selector }, template, strategy },
+    spec: { replicas: 1, selector: { matchLabels: selector }, template, strategy, ...liveRollout },
     status: { ...status, updatedReplicas: 1 },
   };
   const owner = (kind, name, ownerUID) => [{ apiVersion: "apps/v1", kind, name, uid: ownerUID, controller: true }];
@@ -185,7 +188,12 @@ function fixture({
           assert([14, selectedRevision].includes(how));
           const active = how === selectedRevision;
           const manifestDeployment = structuredClone(deployment);
-          delete manifestDeployment.spec.strategy;
+          manifestDeployment.spec = {
+            replicas: 1,
+            selector: { matchLabels: selector },
+            template: structuredClone(template),
+            ...storedRollout,
+          };
           if (!active || wrongManifest)
             manifestDeployment.spec.template.spec.containers[0].image = "controller:baseline";
           const targetPort = active ? (changedClosingPayload && releaseReads >= 2 ? 8081 : 8080) : baselineTargetPort;
@@ -213,6 +221,7 @@ function fixture({
       clusterUID,
       currentRevision: selectedRevision,
       baselineRevision: restored ? undefined : 14,
+      reconciled,
       run,
       reduce,
     },
@@ -270,6 +279,34 @@ test("omitted and explicit Kubernetes rollout defaults compare the same", () => 
     }).input,
   );
   assert.deepEqual(explicit.controller.rolloutPolicy, base.controller.rolloutPolicy);
+});
+
+test("recovery derives expected policy from the stored Helm revision, not the live Deployment", () => {
+  const storedRollout = {
+    strategy: { type: "RollingUpdate", rollingUpdate: { maxSurge: 1, maxUnavailable: "10%" } },
+    minReadySeconds: 4,
+    progressDeadlineSeconds: 300,
+    revisionHistoryLimit: 2,
+  };
+  for (const rollout of [{}, storedRollout, { strategy: { type: "Recreate" } }]) {
+    const observed = captureIngressRollback(
+      fixture({ reconciled: true, storedRollout: rollout, liveRollout: rollout }).input,
+    );
+    assert.deepEqual(observed.currentManifestRolloutPolicy, observed.controller.rolloutPolicy);
+    const paused = captureIngressRollback(
+      fixture({ reconciled: true, storedRollout: rollout, liveRollout: { ...rollout, paused: true } }).input,
+    );
+    assert.equal(paused.currentManifestDigest, observed.currentManifestDigest);
+    assert.equal(paused.currentPayloadDigest, observed.currentPayloadDigest);
+    assert.deepEqual(paused.currentManifestRolloutPolicy, observed.controller.rolloutPolicy);
+    assert.deepEqual(paused.controller.rolloutPolicy, { ...observed.controller.rolloutPolicy, paused: true });
+  }
+});
+
+test("malformed Helm rollout policy refuses reconciliation without changing the ordinary capture", () => {
+  const options = { storedRollout: { paused: "false" } };
+  assert.doesNotThrow(() => captureIngressRollback(fixture(options).input));
+  assert.throws(() => captureIngressRollback(fixture({ ...options, reconciled: true }).input));
 });
 
 test("the actual reducer binds endpoint readiness and normalizes the Kubernetes default", () => {

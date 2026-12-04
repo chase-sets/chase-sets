@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type "apply staging cluster addons", "apply staging ingress nginx", or "restore staging ingress nginx" for the selected mode.
+        description: Exact apply or restore confirmation; use "restore reconciled staging ingress nginx" only for a verification-only apply failure.
         required: true
         type: string
       release_ref:
@@ -35,16 +35,16 @@ on:
         required: false
         type: string
       ingress_restore:
-        description: Restore only the captured predecessor of a verified ingress-only apply.
+        description: Restore only the captured predecessor of a verified or explicitly reconciled ingress-only apply.
         required: false
         default: false
         type: boolean
       restore_source_run:
-        description: Run ID of the successful ingress-only apply.
+        description: Run ID of the exact ingress-only apply.
         required: false
         type: string
       restore_source_attempt:
-        description: Exact latest successful attempt of the source run.
+        description: Exact latest attempt of the source run.
         required: false
         type: string
       restore_source_commit:
@@ -78,16 +78,12 @@ jobs:
           RESTORE_SOURCE_COMMIT: ${{ inputs.restore_source_commit }}
         run: |
           set -euo pipefail
-          case "$INGRESS_RESTORE_MODE,$INGRESS_NGINX_ONLY,$PREFLIGHT_ONLY" in
-            true,true,false) expected_confirmation="restore staging ingress nginx" ;;
-            false,true,true|false,true,false) expected_confirmation="apply staging ingress nginx" ;;
-            false,false,true|false,false,false) expected_confirmation="apply staging cluster addons" ;;
-            *) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;
+          case "$INGRESS_RESTORE_MODE,$INGRESS_NGINX_ONLY,$PREFLIGHT_ONLY,$CONFIRM" in
+            "true,true,false,restore staging ingress nginx"|"true,true,false,restore reconciled staging ingress nginx") ;;
+            "false,true,true,apply staging ingress nginx"|"false,true,false,apply staging ingress nginx") ;;
+            "false,false,true,apply staging cluster addons"|"false,false,false,apply staging cluster addons") ;;
+            *) echo 'Confirmation text did not match the selected mode.' >&2; exit 1 ;;
           esac
-          if [ "$CONFIRM" != "$expected_confirmation" ]; then
-            echo "Confirmation text did not match the selected mode." >&2
-            exit 1
-          fi
           if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "release_ref must be a 40-character lowercase hexadecimal commit SHA." >&2
             exit 1

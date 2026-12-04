@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { test } from "vitest";
-import { readStagingIngressUpgradeEvidence } from "./staging-ingress-rollback-artifact.mjs";
+import { repoRoot } from "./lib/repo.mjs";
+import {
+  readStagingIngressFailedReadback,
+  readStagingIngressUpgradeEvidence,
+} from "./staging-ingress-rollback-artifact.mjs";
+import { executeStagingIngressRollback } from "./staging-ingress-rollback.mjs";
 
 const repository = "chase-sets/chase-sets";
 const workflow = ".github/workflows/platform-staging-cluster-addons.yml";
@@ -64,7 +69,7 @@ function buildZip(entries) {
   return Buffer.concat([...localParts, ...centralParts, end]);
 }
 
-function fixture({ mutateFiles = (files) => files, mutateEvidence = () => {} } = {}) {
+function fixture({ mutateFiles = (files) => files, mutateEvidence = () => {}, failedReadback = false } = {}) {
   const repos = { id: 1151866225, full_name: repository };
   const run = {
     id: 200,
@@ -137,7 +142,19 @@ function fixture({ mutateFiles = (files) => files, mutateEvidence = () => {} } =
     ["ingress-nginx-load-balancer-before.json", {}],
     ["ingress-nginx-load-balancer-after.json", {}],
   ];
-  const bytes = buildZip(mutateFiles(files).map(([file, value]) => [file, JSON.stringify(value), 8]));
+  if (failedReadback) {
+    run.conclusion = "failure";
+    job.conclusion = "failure";
+    job.steps.find(({ name }) => name === "Capture Helm releases after apply").conclusion = "failure";
+    files.find(([file]) => file === "ingress-nginx-controller-images.json")[1] = undefined;
+    const readback = files.find(([file]) => file === "ingress-nginx-success-readback.json")[1];
+    readback.result = "unverified";
+    readback.reason = "rollout-evidence-unverified";
+    files.push(["ingress-nginx-controller-diagnostics.json", [{ pod: "applied-pod" }]]);
+  }
+  const bytes = buildZip(
+    mutateFiles(files).map(([file, value]) => [file, value === undefined ? "" : JSON.stringify(value), 8]),
+  );
   const artifact = {
     id: 900,
     name: "staging-cluster-addons-200-3",
@@ -181,6 +198,89 @@ function fixture({ mutateFiles = (files) => files, mutateEvidence = () => {} } =
   };
   return { paths, responses, ports, artifact, job, files };
 }
+
+for (const [failedReadback, reconciled] of [
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+]) {
+  test(`protected adapter selects only the requested native source verdict (${failedReadback}, ${reconciled})`, async () => {
+    const f = fixture({ failedReadback });
+    const checksumReached = new Error("fixture stop before any cluster I/O");
+    const head = "b".repeat(40);
+    await assert.rejects(
+      executeStagingIngressRollback(
+        {
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: repository,
+          GITHUB_EVENT_NAME: "workflow_dispatch",
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main`,
+          CONFIRM: reconciled ? "restore reconciled staging ingress nginx" : "restore staging ingress nginx",
+          INGRESS_RESTORE_MODE: "true",
+          INGRESS_NGINX_ONLY: "true",
+          PREFLIGHT_ONLY: "false",
+          GITHUB_RUN_ID: "300",
+          GITHUB_SHA: head,
+          RELEASE_REF: head,
+          RESTORE_SOURCE_RUN: binding.runId,
+          RESTORE_SOURCE_ATTEMPT: binding.runAttempt,
+          RESTORE_SOURCE_COMMIT: binding.commit,
+          KUBE_CONTEXT: binding.context,
+          KUBE_SYSTEM_UID: binding.clusterUID,
+        },
+        {
+          ...f.ports,
+          head: () => head,
+          isAncestor: () => true,
+          root: repoRoot,
+          get cluster() {
+            throw checksumReached;
+          },
+        },
+      ),
+      failedReadback === reconciled
+        ? (error) => error === checksumReached
+        : { message: "staging-ingress-run-identity-invalid" },
+    );
+    assert.deepEqual(f.paths, failedReadback === reconciled ? expectedQueries : expectedQueries.slice(0, 3));
+  });
+}
+
+test("authenticates the exact failed-readback archive without treating it as a successful source", async () => {
+  const f = fixture({ failedReadback: true });
+  const result = await readStagingIngressFailedReadback(binding, f.ports);
+  assert.equal(result.artifacts.afterPod, null);
+  assert.equal(result.artifacts.success.result, "unverified");
+  assert.deepEqual(result.artifacts.controllerDiagnostics, [{ pod: "applied-pod" }]);
+  assert.deepEqual(f.paths, expectedQueries);
+  await assert.rejects(
+    readStagingIngressUpgradeEvidence(binding, fixture({ failedReadback: true }).ports),
+    /staging-ingress-run-identity-invalid/u,
+  );
+});
+
+test("failed-readback authentication rejects a second failed step", async () => {
+  const f = fixture({ failedReadback: true });
+  f.job.steps.push({ name: "Other check", status: "completed", conclusion: "failure" });
+  await assert.rejects(
+    readStagingIngressFailedReadback(binding, f.ports),
+    /staging-ingress-not-readback-only-failure/u,
+  );
+});
+
+test("failed-readback authentication rejects a nonempty controller receipt in the failure archive", async () => {
+  const f = fixture({
+    failedReadback: true,
+    mutateFiles: (files) =>
+      files.map(([name, value]) => [name, name === "ingress-nginx-controller-images.json" ? {} : value]),
+  });
+  await assert.rejects(
+    readStagingIngressFailedReadback(binding, f.ports),
+    /staging-ingress-failed-controller-not-empty/u,
+  );
+});
 
 test("accepts a unique exact ZIP from a successful trusted workflow attempt", async () => {
   const f = fixture();

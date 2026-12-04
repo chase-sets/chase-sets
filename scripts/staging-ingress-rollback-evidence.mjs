@@ -117,7 +117,32 @@ function validateBinding({ runId, runAttempt, commit, context, clusterUID }) {
   );
 }
 
-export function rollbackTarget(binding, artifacts, current) {
+function confirmRecoveredImage(afterPod, diagnostics) {
+  const expected = afterPod?.declaredImage?.match(
+    /^(registry\.k8s\.io\/ingress-nginx\/controller):[^/@]+@(sha256:[a-f0-9]{64})$/u,
+  );
+  return (
+    expected &&
+    Array.isArray(diagnostics) &&
+    diagnostics.length === afterPod.pods?.length &&
+    afterPod.pods.every(
+      ({ pod, image, imageID }) =>
+        /^sha256:[a-f0-9]{64}$/u.test(image) &&
+        [`${expected[1]}@${expected[2]}`, `docker-pullable://${expected[1]}@${expected[2]}`].includes(imageID) &&
+        diagnostics.filter(
+          (sample) =>
+            sample?.pod === pod &&
+            sample.podReady === true &&
+            sample.controllerReady === true &&
+            sample.declaredImage === afterPod.declaredImage &&
+            sample.image === image &&
+            sample.imageID === imageID,
+        ).length === 1,
+    )
+  );
+}
+
+function verifiedTarget(binding, artifacts, current, recoveringReadback) {
   validateBinding(binding);
   const { runId, runAttempt, commit, context, clusterUID } = binding;
   const applyId = `staging-ingress-${runId}-${runAttempt}`;
@@ -129,10 +154,10 @@ export function rollbackTarget(binding, artifacts, current) {
     transition,
     success,
     beforePod,
-    afterPod,
     beforeService,
     afterService,
   } = artifacts;
+  const afterPod = recoveringReadback ? current?.controller : artifacts.afterPod;
   assert(
     evidence?.schemaVersion === "staging-cluster-addons-evidence/v1" &&
       evidence.mode === "apply" &&
@@ -169,8 +194,12 @@ export function rollbackTarget(binding, artifacts, current) {
   assert(
     controller(beforePod) &&
       controller(afterPod) &&
-      success?.result === "new-rollout" &&
-      success.reason === "helm-template-changed-and-matched" &&
+      (recoveringReadback
+        ? artifacts.afterPod === null &&
+          success?.result === "unverified" &&
+          success.reason === "rollout-evidence-unverified" &&
+          confirmRecoveredImage(afterPod, artifacts.controllerDiagnostics)
+        : success?.result === "new-rollout" && success.reason === "helm-template-changed-and-matched") &&
       success.attemptedTemplate?.revision === applied.revision &&
       success.attemptedTemplate.digest === afterPod.manifestComparableDigest &&
       sha(success.attemptedTemplate.payloadDigest, 64) &&
@@ -199,6 +228,12 @@ export function rollbackTarget(binding, artifacts, current) {
       current.currentPayloadDigest === success.attemptedTemplate.payloadDigest,
     "fresh-staging-capture-mismatch",
   );
+  if (recoveringReadback) {
+    assert(
+      equal(current.currentManifestRolloutPolicy, afterPod.rolloutPolicy),
+      "fresh-staging-rollout-policy-mismatch",
+    );
+  }
   return {
     schemaVersion: "staging-ingress-rollback-target/v1",
     result: "target-matched-not-executed",
@@ -214,8 +249,21 @@ export function rollbackTarget(binding, artifacts, current) {
   };
 }
 
-export function verifyRestoration(binding, artifacts, current, restored) {
-  const target = rollbackTarget(binding, artifacts, current);
+export function rollbackTarget(binding, artifacts, current) {
+  return verifiedTarget(binding, artifacts, current, false);
+}
+
+// These inputs still require independent native run/archive provenance and the
+// fenced live capture. This function never grants or executes a rollback.
+export function reconcileStagingIngressReadback(binding, artifacts, current) {
+  return {
+    schemaVersion: "staging-ingress-readback-reconciliation/v1",
+    result: "live-readback-reconciled-not-executed",
+    target: verifiedTarget(binding, artifacts, current, true),
+  };
+}
+
+function verifyRestoredTarget(binding, artifacts, current, restored, target) {
   const after = artifacts.afterHistory.at(-1);
   assert(
     restored?.context === binding.context &&
@@ -255,6 +303,18 @@ export function verifyRestoration(binding, artifacts, current, restored) {
     "restored-controller-mismatch",
   );
   return { ...target, result: "restoration-readback-matched-smoke-not-verified", restoredRevision: latest.revision };
+}
+
+export function verifyRestoration(binding, artifacts, current, restored) {
+  return verifyRestoredTarget(binding, artifacts, current, restored, rollbackTarget(binding, artifacts, current));
+}
+
+export function verifyReconciledRestoration(binding, artifacts, current, restored) {
+  const proof = reconcileStagingIngressReadback(binding, artifacts, current);
+  return {
+    ...verifyRestoredTarget(binding, artifacts, current, restored, proof.target),
+    sourceVerification: "verification-only-failure-reconciled",
+  };
 }
 
 export function rollbackRevisionPair(binding, artifacts) {

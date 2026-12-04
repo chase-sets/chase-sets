@@ -11,10 +11,15 @@ def valid_runtime_id($repository):
 
 def matches_pinned_image($expected; $declared):
   ($expected | split("@")[0] | sub(":[^/:]+$"; "")) as $repository
+  | ($repository + "@" + ($expected | split("@")[1])) as $pinned_id
   |
   $declared == [$expected]
   and (.image == $expected or .image == ($expected | split("@")[0])
-    or .image == ($expected | sub(":[^/@]+(?=@sha256:)"; "")))
+    or .image == ($expected | sub(":[^/@]+(?=@sha256:)"; ""))
+    # Some CRI versions report the config digest in status.image. In this
+    # shape, only the exact repository-qualified immutable imageID is proof.
+    or ((.image | type == "string" and test("^sha256:[0-9a-f]{64}\\z"))
+      and ((.imageID == $pinned_id) or (.imageID == ("docker-pullable://" + $pinned_id)))))
   and (.imageID | valid_runtime_id($repository));
 
 def array_or_empty: if type == "array" then . else [] end;

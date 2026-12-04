@@ -14,8 +14,8 @@ const labels = {
 const selector = "app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller";
 const uid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const reducerDigests = {
-  "staging-ingress-controller-receipt.jq": "57393e2654f070895785a1bb245a7d31c23482bc69ac60806ae03d5bfbd22e69",
-  "staging-ingress-controller-template.mjs": "6c8ceefcdc0215a8d5c223e69a53639e92b64e8cc244020dd8c23fe3635f7ab8",
+  "staging-ingress-controller-receipt.jq": "f0d2940dfd3e811ea55ff83ee53e23cd47f2f5ce064e319be5d0b3f960e6ce10",
+  "staging-ingress-controller-template.mjs": "8a4efb1bb539e3c897f3f5579ad2b6258b1352f6689ec5f0bc430c7b9f882dfe",
   "staging-ingress-load-balancer-receipt.jq": "9ad7f380567c3486fd9636f5170c1634115e91cfa0dec5a6338d89ec8aea3109",
 };
 
@@ -27,7 +27,15 @@ function revision(value) {
   return Number.isSafeInteger(value) && value >= 1 && value <= 2_147_483_647;
 }
 
-export function captureIngressRollback({ context, clusterUID, currentRevision, baselineRevision, run, reduce }) {
+export function captureIngressRollback({
+  context,
+  clusterUID,
+  currentRevision,
+  baselineRevision,
+  reconciled,
+  run,
+  reduce,
+}) {
   requireMatch(
     typeof context === "string" &&
       context.length <= 253 &&
@@ -96,6 +104,7 @@ export function captureIngressRollback({ context, clusterUID, currentRevision, b
   const readPayload = (expected) =>
     stagingIngressHelmReceipt(kube("secret", stagingIngressHelmSecretName(expected)), expected, undefined, {
       supportsServerSideApply: version.startsWith("v4."),
+      includeRolloutPolicy: reconciled === true && expected === currentRevision,
     });
   const activePayload = readPayload(currentRevision);
   const baselinePayload = baselineRevision === undefined ? undefined : readPayload(baselineRevision);
@@ -123,6 +132,7 @@ export function captureIngressRollback({ context, clusterUID, currentRevision, b
     service,
     currentManifestDigest: activePayload.digest,
     currentPayloadDigest: activePayload.payloadDigest,
+    ...(reconciled === true ? { currentManifestRolloutPolicy: activePayload.rolloutPolicy } : {}),
     ...(baselinePayload === undefined
       ? {}
       : {

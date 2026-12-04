@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { parseDocument } from "yaml";
-import { ingressManifestTemplateDigest } from "./staging-ingress-controller-template.mjs";
+import { ingressManifestReceipt } from "./staging-ingress-controller-template.mjs";
 
 const name = "ingress-nginx";
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -48,7 +48,12 @@ function canonical(value) {
     : value;
 }
 
-export function stagingIngressHelmReceipt(wire, revision, expectedMarker, { supportsServerSideApply = true } = {}) {
+export function stagingIngressHelmReceipt(
+  wire,
+  revision,
+  expectedMarker,
+  { supportsServerSideApply = true, includeRolloutPolicy = false } = {},
+) {
   const secretName = stagingIngressHelmSecretName(revision);
   if (typeof wire !== "string" || Buffer.byteLength(wire) > maxEnvelopeBytes) fail();
   const envelope = JSON.parse(wire);
@@ -110,7 +115,7 @@ export function stagingIngressHelmReceipt(wire, revision, expectedMarker, { supp
   };
   return {
     revision,
-    digest: ingressManifestTemplateDigest(stored.manifest, expectedMarker),
+    ...ingressManifestReceipt(stored.manifest, expectedMarker, includeRolloutPolicy),
     payloadDigest: createHash("sha256")
       .update(JSON.stringify(canonical(payload)))
       .digest("hex"),

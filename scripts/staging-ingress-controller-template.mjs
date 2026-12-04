@@ -129,7 +129,43 @@ function isController(deployment) {
   return deployment?.kind === "Deployment" && deployment.metadata?.name === identity;
 }
 
-export function ingressManifestTemplateDigest(source, expectedMarker) {
+function manifestRolloutPolicy(spec) {
+  // Keep these Kubernetes defaults aligned with rollout_policy in the live
+  // controller receipt. Do not include policy in the historical template hash.
+  const strategy = spec.strategy ?? {};
+  requireValid(isRecord(strategy));
+  const type = strategy.type ?? "RollingUpdate";
+  const limit = (value, fallback, minimum) => {
+    if (value == null) return fallback;
+    requireValid(typeof value === "bigint" && value >= minimum && value <= 2_147_483_647n);
+    return Number(value);
+  };
+  const surge = (value) => {
+    if (value == null) return "25%";
+    if (typeof value === "string" && /^[0-9]{1,10}%$/u.test(value)) return value;
+    return limit(value, 0, 0n);
+  };
+  let rollingUpdate = null;
+  if (type === "RollingUpdate") {
+    const rolling = strategy.rollingUpdate ?? {};
+    requireValid(isRecord(rolling));
+    rollingUpdate = { maxSurge: surge(rolling.maxSurge), maxUnavailable: surge(rolling.maxUnavailable) };
+  } else {
+    requireValid(type === "Recreate" && strategy.rollingUpdate == null);
+  }
+  const paused = spec.paused ?? false;
+  requireValid(typeof paused === "boolean");
+  return {
+    type,
+    rollingUpdate,
+    paused,
+    minReadySeconds: limit(spec.minReadySeconds, 0, 0n),
+    progressDeadlineSeconds: limit(spec.progressDeadlineSeconds, 600, 1n),
+    revisionHistoryLimit: limit(spec.revisionHistoryLimit, 10, 0n),
+  };
+}
+
+export function ingressManifestReceipt(source, expectedMarker, includeRolloutPolicy = false) {
   // Kubernetes manifests use YAML 1.1 scalar resolution. An omitted namespace
   // resolves to the namespace of the exact Helm release read by the caller.
   const resources = documents(source, { version: "1.1" }).map((doc) => doc.toJS({ maxAliasCount: 0 }));
@@ -148,7 +184,14 @@ export function ingressManifestTemplateDigest(source, expectedMarker) {
     expectedMarker === undefined ||
       controller.metadata.annotations?.["chasesets.com/ingress-apply-id"] === expectedMarker,
   );
-  return templateDigest(controller, true);
+  return {
+    digest: templateDigest(controller, true),
+    ...(includeRolloutPolicy ? { rolloutPolicy: manifestRolloutPolicy(controller.spec) } : {}),
+  };
+}
+
+export function ingressManifestTemplateDigest(source, expectedMarker) {
+  return ingressManifestReceipt(source, expectedMarker).digest;
 }
 
 function cli() {

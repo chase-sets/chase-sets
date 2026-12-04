@@ -3,9 +3,18 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStagingIngressUpgradeEvidence } from "./staging-ingress-rollback-artifact.mjs";
+import {
+  readStagingIngressFailedReadback,
+  readStagingIngressUpgradeEvidence,
+} from "./staging-ingress-rollback-artifact.mjs";
 import { captureIngressRollback, exactReducers } from "./staging-ingress-rollback-capture.mjs";
-import { rollbackRevisionPair, rollbackTarget, verifyRestoration } from "./staging-ingress-rollback-evidence.mjs";
+import {
+  reconcileStagingIngressReadback,
+  rollbackRevisionPair,
+  rollbackTarget,
+  verifyReconciledRestoration,
+  verifyRestoration,
+} from "./staging-ingress-rollback-evidence.mjs";
 import { stagingIngressRollbackSubmitter } from "./staging-ingress-rollback-submit.mjs";
 
 const repository = "chase-sets/chase-sets";
@@ -15,6 +24,8 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const sha = /^[0-9a-f]{40}$/u;
 const decimalId = /^[1-9][0-9]{0,19}$/u;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const restoreConfirmation = "restore staging ingress nginx";
+const reconcileConfirmation = "restore reconciled staging ingress nginx";
 
 export function stagingIngressRollbackLaunch(env) {
   const id = (value) => typeof value === "string" && decimalId.test(value);
@@ -25,7 +36,7 @@ export function stagingIngressRollbackLaunch(env) {
     env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
     env.GITHUB_REF !== "refs/heads/main" ||
     env.GITHUB_WORKFLOW_REF !== workflowRef ||
-    env.CONFIRM !== "restore staging ingress nginx" ||
+    ![restoreConfirmation, reconcileConfirmation].includes(env.CONFIRM) ||
     env.INGRESS_RESTORE_MODE !== "true" ||
     env.INGRESS_NGINX_ONLY !== "true" ||
     env.PREFLIGHT_ONLY !== "false" ||
@@ -55,7 +66,7 @@ export function stagingIngressRollbackLaunch(env) {
   };
 }
 
-export async function restoreStagingIngress(binding, artifacts, { capture, submitOnce }) {
+async function restorePredecessor(binding, artifacts, { capture, submitOnce }, reconciled) {
   ({ binding, artifacts } = structuredClone({ binding, artifacts }));
   const { targetRevision, currentRevision } = rollbackRevisionPair(binding, artifacts);
   const stagedCapture = (revision, baselineRevision) =>
@@ -63,10 +74,12 @@ export async function restoreStagingIngress(binding, artifacts, { capture, submi
       context: binding.context,
       clusterUID: binding.clusterUID,
       currentRevision: revision,
-      ...(baselineRevision === undefined ? {} : { baselineRevision }),
+      ...(baselineRevision === undefined ? {} : { baselineRevision, ...(reconciled ? { reconciled: true } : {}) }),
     });
   const current = structuredClone(await stagedCapture(currentRevision, targetRevision));
-  const target = rollbackTarget(binding, artifacts, current);
+  const target = reconciled
+    ? reconcileStagingIngressReadback(binding, artifacts, current).target
+    : rollbackTarget(binding, artifacts, current);
   // An unacknowledged submission must be reconciled, never retried.
   if (
     (await submitOnce({
@@ -88,7 +101,18 @@ export async function restoreStagingIngress(binding, artifacts, { capture, submi
   ) {
     throw new Error("rollback-command-not-acknowledged");
   }
-  return verifyRestoration(binding, artifacts, current, await stagedCapture(target.expectedRestorationRevision));
+  const restored = await stagedCapture(target.expectedRestorationRevision);
+  return reconciled
+    ? verifyReconciledRestoration(binding, artifacts, current, restored)
+    : verifyRestoration(binding, artifacts, current, restored);
+}
+
+export function restoreStagingIngress(binding, artifacts, ports) {
+  return restorePredecessor(binding, artifacts, ports, false);
+}
+
+export function restoreReconciledStagingIngress(binding, artifacts, ports) {
+  return restorePredecessor(binding, artifacts, ports, true);
 }
 
 export async function executeStagingIngressRollback(env, ports) {
@@ -96,12 +120,14 @@ export async function executeStagingIngressRollback(env, ports) {
   if (ports.head() !== env.GITHUB_SHA || !ports.isAncestor(binding.commit)) {
     throw new Error("staging-ingress-rollback-checkout-refused");
   }
-  const { artifacts, native } = await readStagingIngressUpgradeEvidence(binding, ports);
+  const reconciled = env.CONFIRM === reconcileConfirmation;
+  const readEvidence = reconciled ? readStagingIngressFailedReadback : readStagingIngressUpgradeEvidence;
+  const { artifacts, native } = await readEvidence(binding, ports);
   const reduce = exactReducers(ports.root, ports.reduce);
   const capture = (options) => captureIngressRollback({ ...options, run: ports.cluster, reduce });
   const applyId = `staging-ingress-${binding.runId}-${binding.runAttempt}`;
   const submitOnce = stagingIngressRollbackSubmitter({ ...binding, applyId, run: ports.cluster });
-  return { ...(await restoreStagingIngress(binding, artifacts, { capture, submitOnce })), native };
+  return { ...(await restorePredecessor(binding, artifacts, { capture, submitOnce }, reconciled)), native };
 }
 
 function protectedPorts(env) {
