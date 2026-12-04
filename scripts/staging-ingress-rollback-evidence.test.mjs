@@ -7,6 +7,7 @@ import {
   rollbackTarget,
   verifyRestoration,
 } from "./staging-ingress-rollback-evidence.mjs";
+import { stagingIngressRollbackSubmitter } from "./staging-ingress-rollback-submit.mjs";
 import { restoreReconciledStagingIngress, restoreStagingIngress } from "./staging-ingress-rollback.mjs";
 
 function fixture() {
@@ -146,6 +147,7 @@ test("selects only the prior ingress revision and does not describe it as execut
 function failedReadbackFixture() {
   const fixtureValue = fixture();
   const { artifacts, current } = fixtureValue;
+  current.currentManifestRolloutPolicy = structuredClone(current.controller.rolloutPolicy);
   artifacts.afterPod = null;
   artifacts.success.result = "unverified";
   artifacts.success.reason = "rollout-evidence-unverified";
@@ -178,6 +180,47 @@ test("reconciles only the failed readback of the still-active applied revision, 
   assert.equal(artifacts.success.result, "unverified");
 });
 
+test("policy drift prevents the real one-shot submitter from reserving or calling Helm", async () => {
+  for (const paused of [false, true]) {
+    const { binding, artifacts, current, restored } = failedReadbackFixture();
+    current.controller.rolloutPolicy.paused = paused;
+    const effects = [];
+    const submitOnce = stagingIngressRollbackSubmitter({
+      ...binding,
+      applyId: "staging-ingress-200-1",
+      run(tool, args, input) {
+        if (tool === "kubectl" && args[0] === "get") {
+          return JSON.stringify({
+            apiVersion: "v1",
+            kind: "Namespace",
+            metadata: { name: "kube-system", uid: binding.clusterUID },
+            status: { phase: "Active" },
+          });
+        }
+        if (tool === "kubectl" && args[0] === "create") {
+          const record = JSON.parse(input);
+          effects.push(`reserve:${record.data.targetRevision}`);
+          Object.assign(record.metadata, { uid: binding.clusterUID, resourceVersion: "1" });
+          return JSON.stringify(record);
+        }
+        assert.equal(tool, "helm");
+        effects.push(`helm:${args[2]}`);
+      },
+    });
+    const work = restoreReconciledStagingIngress(binding, artifacts, {
+      capture({ currentRevision, baselineRevision, reconciled }) {
+        effects.push(`capture:${currentRevision}`);
+        assert.equal(reconciled, baselineRevision ? true : undefined);
+        return baselineRevision ? current : restored;
+      },
+      submitOnce,
+    });
+    if (paused) await assert.rejects(work, { message: "fresh-staging-rollout-policy-mismatch" });
+    else assert.equal((await work).restoredRevision, 16);
+    assert.deepEqual(effects, paused ? ["capture:15"] : ["capture:15", "reserve:14", "helm:14", "capture:16"]);
+  }
+});
+
 for (const [name, change, reply, expected, error] of [
   ["exact source", () => {}, "acknowledged", ["capture:15", "helm:14", "capture:16"]],
   [
@@ -193,6 +236,27 @@ for (const [name, change, reply, expected, error] of [
     "acknowledged",
     ["capture:15"],
     "fresh-staging-capture-mismatch",
+  ],
+  [
+    "paused live Deployment",
+    (f) => (f.current.controller.rolloutPolicy.paused = true),
+    "acknowledged",
+    ["capture:15"],
+    "fresh-staging-rollout-policy-mismatch",
+  ],
+  [
+    "changed surge policy",
+    (f) => (f.current.controller.rolloutPolicy.rollingUpdate.maxSurge = 1),
+    "acknowledged",
+    ["capture:15"],
+    "fresh-staging-rollout-policy-mismatch",
+  ],
+  [
+    "missing expected Helm rollout policy",
+    (f) => delete f.current.currentManifestRolloutPolicy,
+    "acknowledged",
+    ["capture:15"],
+    "fresh-staging-rollout-policy-mismatch",
   ],
   [
     "a different after-apply failure",

@@ -228,6 +228,12 @@ function verifiedTarget(binding, artifacts, current, recoveringReadback) {
       current.currentPayloadDigest === success.attemptedTemplate.payloadDigest,
     "fresh-staging-capture-mismatch",
   );
+  if (recoveringReadback) {
+    assert(
+      equal(current.currentManifestRolloutPolicy, afterPod.rolloutPolicy),
+      "fresh-staging-rollout-policy-mismatch",
+    );
+  }
   return {
     schemaVersion: "staging-ingress-rollback-target/v1",
     result: "target-matched-not-executed",

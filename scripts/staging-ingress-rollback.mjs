@@ -74,7 +74,7 @@ async function restorePredecessor(binding, artifacts, { capture, submitOnce }, r
       context: binding.context,
       clusterUID: binding.clusterUID,
       currentRevision: revision,
-      ...(baselineRevision === undefined ? {} : { baselineRevision }),
+      ...(baselineRevision === undefined ? {} : { baselineRevision, ...(reconciled ? { reconciled: true } : {}) }),
     });
   const current = structuredClone(await stagedCapture(currentRevision, targetRevision));
   const target = reconciled
