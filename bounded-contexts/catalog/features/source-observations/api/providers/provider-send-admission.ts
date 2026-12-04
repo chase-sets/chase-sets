@@ -226,6 +226,14 @@ export function runProviderSendRequest<T>(request: Omit<ProviderSendRequest, "bi
   return context ? providerSendContext.run({ ...context, request }, work) : work();
 }
 
+export function requireCatalogProviderActivityOutsideDiagnostic(): void {
+  const probe = providerSendProbe.getStore();
+  if (probe) {
+    probe.attempted = true;
+    throw new ProviderSendRequiredError();
+  }
+}
+
 export function sendCatalogProviderRequest(
   provider: ProviderSendProvider,
   transport: typeof fetch,
@@ -234,11 +242,7 @@ export function sendCatalogProviderRequest(
   category?: ProviderSendCategory,
   fallbackCategory?: ProviderSendCategory,
 ): Promise<Response> {
-  const probe = providerSendProbe.getStore();
-  if (probe) {
-    probe.attempted = true;
-    throw new ProviderSendRequiredError();
-  }
+  requireCatalogProviderActivityOutsideDiagnostic();
   // A bound count capture debits every possible send, fixture transports included.
   transport =
     countCaptureTransport(

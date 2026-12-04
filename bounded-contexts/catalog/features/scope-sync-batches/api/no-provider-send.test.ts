@@ -6,7 +6,9 @@ import { catalogFixtureTransports } from "../../source-observations/api/provider
 import { runCountCaptureRequest } from "../../source-observations/api/providers/count-capture-transport";
 import {
   createProviderSendAdmission,
+  ProviderSendRequiredError,
   runCatalogProviderWork,
+  runCatalogWithoutProviderSends,
   sendCatalogProviderRequest,
   type ProviderSendLedger,
 } from "../../source-observations/api/providers/provider-send-admission";
@@ -180,4 +182,29 @@ describe("Catalog scope batch no-provider-send diagnostic", () => {
     expect((await post(app)).status).toBe(409);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it.each(["diagnostic first", "ordinary first"] as const)(
+    "keeps cold Scrydex readiness independent with %s",
+    async (order) => {
+      const response = Promise.withResolvers<Response>();
+      const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(response.promise);
+      const adapter = createScrydexOnePieceProviderAdapter({
+        credentials: { apiKey: "synthetic-key", teamId: "synthetic-team" },
+        fetch,
+        now: () => new Date("2026-01-01T00:00:00Z"),
+      });
+      const read = () => adapter.getCredentialReadiness();
+      const diagnostic = () => runCatalogWithoutProviderSends(read);
+      const [first, second] = order === "diagnostic first" ? [diagnostic(), read()] : [read(), diagnostic()];
+      const [probe, ordinary] = order === "diagnostic first" ? [first, second] : [second, first];
+      response.resolve(Response.json({ data: {} }));
+      await Promise.all([
+        expect(probe).rejects.toBeInstanceOf(ProviderSendRequiredError),
+        expect(ordinary).resolves.toHaveLength(5),
+      ]);
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect(diagnostic()).resolves.toEqual(await ordinary);
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
 });
