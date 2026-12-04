@@ -510,6 +510,18 @@ For an approved ingress-only apply, first retain the read-only preflight on the 
 
 For either apply outcome, inspect the exact run's Helm inventory, Service identity and controller image receipts. On success, compare every ready controller runtime image ID with the immutable controller digest in the reviewed deployment render for the staged architecture, check the Kubernetes server version, then verify staging TLS and application routes and run smoke tests. On a failed apply, the readback compares the prior chart and app version, controller image set, and Service UID and addresses; `restored-baseline` is not an app or provider health proof. Confirm Helm history, smoke the incumbent, and stop on drift or unavailable readback. Do not infer or trigger an extra rollback; any separately approved staging rollback must target the exact recorded prior revision and repeat the checks. This workflow alone does not prove production readiness, start Platform Deploy or change the production marker.
 
+To rehearse the restore after a successful ingress-only apply, retain its source run ID, exact latest successful attempt, and the SHA it applied. Keep the staging writer window exclusive across the source capture and restore. Dispatch from the current trusted `main` SHA, which must include the source commit. Do not supply the apply preflight tuple in restore mode.
+
+```bash
+gh workflow run platform-staging-cluster-addons.yml --ref main \
+  -f confirm="restore staging ingress nginx" -f release_ref=<current-main-sha> \
+  -f ingress_nginx_only=true -f ingress_restore=true \
+  -f restore_source_run=<source-run> -f restore_source_attempt=<source-attempt> \
+  -f restore_source_commit=<source-sha>
+```
+
+Restore authenticates the source archive, refuses changed staging cluster, Helm history, Service or controller evidence, and reserves one attempt before invoking Helm. It never runs the add-on planner. Keep the immutable `ingress-restore-<source-run>-<source-attempt>` record in the `ingress-nginx` namespace; do not delete or reuse it to retry a failed or uncertain restore. Reconcile the same attempt read-only. The `staging-ingress-restore-<run>-<attempt>` artifact verifies the restored deployment and Service, not application smoke. Repeat the staging webhook, TLS and route smoke after restore before proceeding.
+
 The environment DNS target must equal the ingress-nginx LoadBalancer IPv4 address. A target mismatch fails Terraform checks. Production live-host certificates use DNS-01; staging live hosts use HTTP-01. Preview namespaces copy the shared wildcard Secret rather than issuing per-preview certificates.
 
 ### Preview Wildcard Renewal (#9268)
