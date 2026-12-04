@@ -501,9 +501,14 @@ Cluster-scoped ingress-nginx, cert-manager, issuers, Argo Rollouts, and preview 
 ```bash
 node scripts/doks-cluster-addons.mjs --environment staging --dry-run
 gh workflow run platform-staging-cluster-addons.yml --ref main -f confirm="apply staging cluster addons" -f release_ref=<main-sha> -f preflight_only=true  # false runs the full staging plan
+gh workflow run platform-staging-cluster-addons.yml --ref main -f confirm="apply staging ingress nginx" -f release_ref=<main-sha> -f ingress_nginx_only=true -f preflight_only=true
 kubectl --namespace ingress-nginx get service ingress-nginx-controller
 kubectl --namespace chase-sets-platform get ingress
 ```
+
+For an approved ingress-only apply, first retain the read-only preflight on the reviewed commit currently at `main`; older ancestors are refused. Verify the current chart, app version, revision, Service UID and addresses, and ready controller digests. In the apply dispatch set `preflight_only=false` and `expected_ingress_release` to the exact preflight `revision,chart,app_version`. The apply rechecks that tuple, requires the configured staging load-balancer Service, and never installs a release or namespace.
+
+For either apply outcome, inspect the exact run's Helm inventory, Service identity and controller image receipts. On success, compare every ready controller runtime image ID with the immutable controller digest in the reviewed deployment render for the staged architecture, check the Kubernetes server version, then verify staging TLS and application routes and run smoke tests. On a failed apply, the readback compares the prior chart and app version, controller image set, and Service UID and addresses; `restored-baseline` is not an app or provider health proof. Confirm Helm history, smoke the incumbent, and stop on drift or unavailable readback. Do not infer or trigger an extra rollback; any separately approved staging rollback must target the exact recorded prior revision and repeat the checks. This workflow alone does not prove production readiness, start Platform Deploy or change the production marker.
 
 The environment DNS target must equal the ingress-nginx LoadBalancer IPv4 address. A target mismatch fails Terraform checks. Production live-host certificates use DNS-01; staging live hosts use HTTP-01. Preview namespaces copy the shared wildcard Secret rather than issuing per-preview certificates.
 
