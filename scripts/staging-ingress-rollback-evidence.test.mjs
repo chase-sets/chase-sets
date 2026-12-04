@@ -7,7 +7,7 @@ import {
   rollbackTarget,
   verifyRestoration,
 } from "./staging-ingress-rollback-evidence.mjs";
-import { restoreStagingIngress } from "./staging-ingress-rollback.mjs";
+import { restoreReconciledStagingIngress, restoreStagingIngress } from "./staging-ingress-rollback.mjs";
 
 function fixture() {
   const commit = "a".repeat(40);
@@ -177,6 +177,72 @@ test("reconciles only the failed readback of the still-active applied revision, 
   assert.equal(receipt.target.currentRevision, 15);
   assert.equal(artifacts.success.result, "unverified");
 });
+
+for (const [name, change, reply, expected, error] of [
+  ["exact source", () => {}, "acknowledged", ["capture:15", "helm:14", "capture:16"]],
+  [
+    "a skipped attempt after uncertain submission",
+    () => {},
+    "reserved-outcome-unconfirmed",
+    ["capture:15", "helm:14"],
+    "rollback-command-not-acknowledged",
+  ],
+  [
+    "changed current Service routing",
+    (f) => (f.current.service.routing.ports[0].targetPort = 8081),
+    "acknowledged",
+    ["capture:15"],
+    "fresh-staging-capture-mismatch",
+  ],
+  [
+    "a different after-apply failure",
+    (f) => (f.artifacts.success.reason = "helm-template-unchanged"),
+    "acknowledged",
+    ["capture:15"],
+    "upgrade-readback-mismatch",
+  ],
+  [
+    "an already-restored release",
+    (f) => (f.current = f.restored),
+    "acknowledged",
+    ["capture:15"],
+    "upgrade-readback-mismatch",
+  ],
+  [
+    "wrong post-restore payload",
+    (f) => (f.restored.currentPayloadDigest = "1".repeat(64)),
+    "acknowledged",
+    ["capture:15", "helm:14", "capture:16"],
+    "restored-controller-mismatch",
+  ],
+]) {
+  test(`protected reconciled restore: ${name}`, async () => {
+    const f = failedReadbackFixture();
+    change(f);
+    const effects = [];
+    const work = restoreReconciledStagingIngress(f.binding, f.artifacts, {
+      async capture({ currentRevision, baselineRevision }) {
+        effects.push(`capture:${currentRevision}`);
+        return baselineRevision ? f.current : f.restored;
+      },
+      async submitOnce({ tool, args, attempt }) {
+        assert.deepEqual(attempt, { clusterUID: f.binding.clusterUID, applyId: "staging-ingress-200-1" });
+        assert.deepEqual(args.slice(0, 3), ["rollback", "ingress-nginx", "14"]);
+        effects.push(`${tool}:${args[2]}`);
+        return reply;
+      },
+    });
+    if (error) await assert.rejects(work, { message: error });
+    else {
+      const result = await work;
+      assert.equal(result.result, "restoration-readback-matched-smoke-not-verified");
+      assert.equal(result.sourceVerification, "verification-only-failure-reconciled");
+      assert.equal(result.restoredRevision, 16);
+    }
+    assert.equal(f.artifacts.success.result, "unverified");
+    assert.deepEqual(effects, expected);
+  });
+}
 
 for (const [name, mutate] of [
   ["another failure", ({ artifacts }) => (artifacts.success.reason = "helm-template-unchanged")],

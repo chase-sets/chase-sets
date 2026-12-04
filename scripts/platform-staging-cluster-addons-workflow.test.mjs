@@ -23,6 +23,7 @@ const source = read(workflowFile);
 const CONFIRM = "apply staging cluster addons";
 const CONFIRM_INGRESS = "apply staging ingress nginx";
 const CONFIRM_RESTORE = "restore staging ingress nginx";
+const CONFIRM_RECONCILED_RESTORE = "restore reconciled staging ingress nginx";
 const REFUSE_JOB = "refuse-invalid-dispatch";
 const APPLY_JOB = "apply-staging-cluster-addons";
 const PLANNER = "node ./scripts/doks-cluster-addons.mjs";
@@ -404,10 +405,11 @@ function assertDispatchBoundary(raw) {
     RESTORE_SOURCE_ATTEMPT: "${{ inputs.restore_source_attempt }}",
     RESTORE_SOURCE_COMMIT: "${{ inputs.restore_source_commit }}",
   });
-  expect(refusal.run).toContain(`true,true,false) expected_confirmation="${CONFIRM_RESTORE}" ;;`);
-  expect(refusal.run).toContain(`false,true,true|false,true,false) expected_confirmation="${CONFIRM_INGRESS}" ;;`);
-  expect(refusal.run).toContain(`false,false,true|false,false,false) expected_confirmation="${CONFIRM}" ;;`);
-  expect(refusal.run).toContain('if [ "$CONFIRM" != "$expected_confirmation" ]; then');
+  expect(refusal.run).toContain(
+    `"true,true,false,${CONFIRM_RESTORE}"|"true,true,false,${CONFIRM_RECONCILED_RESTORE}") ;;`,
+  );
+  expect(refusal.run).toContain(`"false,true,true,${CONFIRM_INGRESS}"|"false,true,false,${CONFIRM_INGRESS}") ;;`);
+  expect(refusal.run).toContain(`"false,false,true,${CONFIRM}"|"false,false,false,${CONFIRM}") ;;`);
   expect(refusal.run).toContain('if ! [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then');
   expect(refusal.run).toContain('if [ "$GITHUB_REF" != "refs/heads/main" ]; then');
   expect(refusal.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then');
@@ -742,6 +744,22 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
 
   it.each([
     ["exact restore", {}, true],
+    ["exact reconciled restore", { CONFIRM: CONFIRM_RECONCILED_RESTORE }, true],
+    [
+      "reconciliation cannot select the apply path",
+      { ...clearSource, CONFIRM: CONFIRM_RECONCILED_RESTORE, INGRESS_RESTORE_MODE: "false", PREFLIGHT_ONLY: "true" },
+      false,
+    ],
+    [
+      "reconciliation cannot read a different branch",
+      { CONFIRM: CONFIRM_RECONCILED_RESTORE, GITHUB_REF: "refs/heads/fix" },
+      false,
+    ],
+    [
+      "reconciliation cannot accept another revision tuple",
+      { CONFIRM: CONFIRM_RECONCILED_RESTORE, EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.11.3,1.11.3" },
+      false,
+    ],
     [
       "standalone ingress apply",
       {

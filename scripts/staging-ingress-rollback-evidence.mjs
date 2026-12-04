@@ -257,8 +257,7 @@ export function reconcileStagingIngressReadback(binding, artifacts, current) {
   };
 }
 
-export function verifyRestoration(binding, artifacts, current, restored) {
-  const target = rollbackTarget(binding, artifacts, current);
+function verifyRestoredTarget(binding, artifacts, current, restored, target) {
   const after = artifacts.afterHistory.at(-1);
   assert(
     restored?.context === binding.context &&
@@ -298,6 +297,18 @@ export function verifyRestoration(binding, artifacts, current, restored) {
     "restored-controller-mismatch",
   );
   return { ...target, result: "restoration-readback-matched-smoke-not-verified", restoredRevision: latest.revision };
+}
+
+export function verifyRestoration(binding, artifacts, current, restored) {
+  return verifyRestoredTarget(binding, artifacts, current, restored, rollbackTarget(binding, artifacts, current));
+}
+
+export function verifyReconciledRestoration(binding, artifacts, current, restored) {
+  const proof = reconcileStagingIngressReadback(binding, artifacts, current);
+  return {
+    ...verifyRestoredTarget(binding, artifacts, current, restored, proof.target),
+    sourceVerification: "verification-only-failure-reconciled",
+  };
 }
 
 export function rollbackRevisionPair(binding, artifacts) {
