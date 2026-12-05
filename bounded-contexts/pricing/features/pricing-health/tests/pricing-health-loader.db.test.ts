@@ -19,7 +19,7 @@ import { dryRunBody, dryRunContext, seedDryRunListings } from "../../repricing-e
 import {
   projectSyntheticPricingHealthPolicy,
   seedSyntheticPricingHealthInputs,
-} from "../../../support/runtime-support/pricing-health-browser-seed";
+} from "../read-model/pricing-health-browser-seed";
 import { gradingRulesVersion } from "../../forecast-ledger/domain/grade-ledger";
 import { FORECAST_LEDGER_LAUNCH_POLICY_VALUE } from "../../forecast-ledger/domain/policy";
 import { listForecastGrades } from "../../forecast-ledger/read-model/queries";

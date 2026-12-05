@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { recordRealtimeProjectionPatch } from "@chase-sets/platform-runtime/realtime";
-import { createPricingProductMarketStatsPatch } from "../../../support/realtime-support/patches";
+import { createPricingProductMarketStatsPatch } from "./realtime-patches";
 import {
   MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
   type MarketStatHygienePolicyValue,

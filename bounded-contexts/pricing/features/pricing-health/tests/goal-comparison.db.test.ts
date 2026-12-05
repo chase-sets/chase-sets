@@ -21,7 +21,7 @@ import { createRepricingConfigurationWriter } from "../../repricing-policies/api
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "../../repricing-engine/tests/dry-run-fixture";
-import { projectSyntheticPricingHealthPolicy } from "../../../support/runtime-support/pricing-health-browser-seed";
+import { projectSyntheticPricingHealthPolicy } from "../read-model/pricing-health-browser-seed";
 import {
   comparisonAccountId,
   comparisonAdvancedTargets,

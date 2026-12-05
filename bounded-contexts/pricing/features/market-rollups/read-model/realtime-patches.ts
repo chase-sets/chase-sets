@@ -1,6 +1,6 @@
 import type { RealtimeProjectionPatch } from "@chase-sets/platform-runtime/realtime";
-import type { ProductMarketStatsSnapshot } from "../../features/market-rollups/read-model/queries";
-import { pricingRealtimeTopics } from "./topics";
+import { pricingRealtimeTopics } from "../../../support/realtime-support/topics";
+import type { ProductMarketStatsSnapshot } from "./queries";
 
 const PRICING_MARKET_ROLLUPS_PROJECTION = "pricing-market-rollups-closer";
 

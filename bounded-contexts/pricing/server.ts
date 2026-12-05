@@ -9,7 +9,7 @@ export { seedSyntheticOfferMarketPrice } from "./support/runtime-support/seed";
 export {
   seedSyntheticPricingHealthInputs,
   projectSyntheticPricingHealthPolicy,
-} from "./support/runtime-support/pricing-health-browser-seed";
+} from "./features/pricing-health/read-model/pricing-health-browser-seed";
 export type {
   BuyerMarketPrice,
   BuyerOfferTargetEvidence,

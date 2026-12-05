@@ -3,7 +3,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   projectSyntheticPricingHealthPolicy,
   seedSyntheticPricingHealthInputs,
-} from "../../../support/runtime-support/pricing-health-browser-seed";
+} from "../read-model/pricing-health-browser-seed";
 
 describe("Pricing Health browser input fixture", () => {
   it("isolates what-if reference-id and null portfolios from the verdict fixture's grades (F3 F5)", async () => {
