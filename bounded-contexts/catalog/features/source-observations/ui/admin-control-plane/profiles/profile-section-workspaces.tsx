@@ -12,7 +12,7 @@ import {
   WorkbenchStack,
   type SectionNavigationGroup,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import { actionTone, stateLabel } from "../import-to-promotion/workbench-formatting";
 import { ProfileBlockerList } from "./profile-blocker-list";

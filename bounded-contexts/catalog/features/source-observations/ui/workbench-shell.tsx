@@ -7,7 +7,7 @@ import {
   OperationalStatusBanner,
   WorkbenchStack,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../api/primary-workbench-admin-contracts";
 import type { CatalogControlPlaneRouteSurfaceKey } from "./admin-control-plane/information-architecture";
 import { CatalogIntegrationCommandActionProvider } from "./admin-control-plane/import-to-promotion/command-action-context";

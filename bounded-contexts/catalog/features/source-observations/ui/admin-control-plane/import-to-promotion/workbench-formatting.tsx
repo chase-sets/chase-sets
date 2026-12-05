@@ -7,7 +7,7 @@ import {
   WorkbenchStack,
   WorkbenchText,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type {
   CatalogPrimaryWorkbenchActionState,
   CatalogPrimaryWorkbenchBlockerCategory,

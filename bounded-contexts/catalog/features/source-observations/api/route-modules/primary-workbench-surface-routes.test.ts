@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceObservationRouteServices } from "../route";
-import { ProviderAdapterRegistry } from "../provider-adapters/registry";
-import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
-import { buildCatalogAuthoringTestApp } from "../../../../support/authoring-support/test-support";
-import type { CatalogServices } from "../../../../support/authoring-support/services";
-import { context } from "./route-test-harness";
-import type { ProviderRefreshScheduleRecord } from "../../../provider-scope-discovery/api/refresh-schedule-store";
-import { buildApp, mutableProfileStore, viewOnlyActor } from "./route-test-harness";
+import { buildApp, context, mutableProfileStore, viewOnlyActor } from "./route-test-harness";
 import {
   buildDailyMergeCandidateQuery,
   MAX_SOURCE_OPTION_CONTINUATION_PAGES,
@@ -26,94 +20,22 @@ import { catalogImportPreviewMatchesSelection } from "../admin/daily-import-prev
 import type { SourceObservationIntegrationImportPreview } from "../../ui/contracts";
 import { buildCatalogAliasReviewReadModel } from "../../../alias-equivalence/api/alias-review-admin-contracts";
 import {
-  controlPlaneOverview,
   sourceObservationListItem,
   sourceObservationScope,
   syntheticPromotionPreviewResponse,
 } from "../../ui/primary-workbench-test-fixtures";
+import {
+  NOW,
+  TCGDEX_UNIT,
+  providerActor,
+  readiness,
+  readinessUnit,
+  refreshSchedule,
+  surfacePath,
+  surfaceServices,
+} from "../../tests/primary-workbench-surface-fixtures";
 
-const NOW = "2026-07-14T12:00:00.000Z";
-const TCGDEX_UNIT = "tcgdex:pokemon:single-card:source-observation-import";
 const POKEMON_UNIT = "tcgplayer:pokemon:single-card:source-observation-import";
-
-function providerActor(): NonNullable<CatalogAuthoringEnv["Variables"]["actor"]> {
-  return { permissions: ["catalog.view"], roleKey: "platform-admin", userId: "user-a", membershipId: "membership-a" };
-}
-
-function refreshSchedule(providerKey: string): ProviderRefreshScheduleRecord {
-  return {
-    providerKey,
-    scheduleEnabled: true,
-    manualOnly: false,
-    creditAware: false,
-    intervalMs: 60000,
-    paused: false,
-    pausedBy: null,
-    pausedReason: null,
-    pausedAt: null,
-    nextRunAt: NOW,
-    lastRunStartedAt: NOW,
-    lastRunCompletedAt: NOW,
-    lastRunStatus: "succeeded",
-    lastRunObservationCount: 2,
-    lastRunError: null,
-    lastRunTriggeredBy: "synthetic",
-  };
-}
-
-function readinessUnit(unitKey: string, providerKey: string, profileVersion: string) {
-  return {
-    unitKey,
-    providerKey,
-    displayName: unitKey,
-    productDomain: "pokemon",
-    productForm: "single-card",
-    ingestionPurpose: "source-observation-import",
-    profileVersion,
-    semanticReadiness: "ready",
-    credentialReadiness: "ready",
-    credentialReadinessState: "configured",
-    credentialRequirement: "required",
-    credentialDiagnosticCode: null,
-    transportReadiness: "ready",
-    fixtureValidationStatus: "ready",
-    dryRunStatus: "completed",
-    observationFacts: 1,
-    diagnosticCounts: { info: 0, warning: 0, error: 0 },
-    diagnostics: [],
-    latestDiagnosticText: null,
-    dryRunEvidence: [],
-  };
-}
-
-function readiness(units: readonly ReturnType<typeof readinessUnit>[]) {
-  const base = controlPlaneOverview().readiness;
-  return {
-    ...base,
-    generatedAt: NOW,
-    providerUsage: [],
-    rolloutControls: { ...base.rolloutControls, generatedAt: NOW },
-    units,
-  };
-}
-
-function surfaceServices(overrides: Partial<Record<keyof SourceObservationRouteServices, unknown>> = {}) {
-  return {
-    listIntegrationScopes: vi.fn(async () => [sourceObservationScope({ provider_key: "tcgdex" })]),
-    getCatalogIntegrationControlPlaneReadiness: vi.fn(async () =>
-      readiness([readinessUnit(TCGDEX_UNIT, "tcgdex", "2026.06.03")]),
-    ),
-    listRecentIntegrationJobs: vi.fn(async () => []),
-    listActiveIntegrationJobs: vi.fn(async () => []),
-    listSourceObservations: vi.fn(async () => ({ items: [sourceObservationListItem()], total: 1 })),
-    listCatalogMergeCandidates: vi.fn(async () => ({ items: [], total: 0, count: 0 })),
-    ...overrides,
-  } as unknown as SourceObservationRouteServices;
-}
-
-function surfacePath(surface: string, location: string): string {
-  return `/source-observations/workbench-surfaces/${surface}?${new URLSearchParams({ location })}`;
-}
 
 async function getJson(app: ReturnType<typeof buildApp>, path: string) {
   const response = await app.request(path);
@@ -1084,71 +1006,6 @@ describe("Catalog primary workbench surface routes", () => {
     );
     expect(response.status).toBe(status);
     expect(list).not.toHaveBeenCalled();
-  });
-
-  it("binds the real schedule service through buildCatalogAuthoringApi exactly once", async () => {
-    const listRefreshSchedules = vi.fn(async () => [refreshSchedule("tcgdex"), refreshSchedule("tcgplayer")]);
-    const services = {
-      operatorSession: {} as never,
-      dimensions: {} as never,
-      displayTemplates: {} as never,
-      fields: {} as never,
-      referenceData: {} as never,
-      components: {} as never,
-      blueprints: {} as never,
-      categories: {} as never,
-      items: {} as never,
-      productContents: {} as never,
-      productMeasures: {} as never,
-      scopeRegistry: {} as never,
-      providerScopeMappings: {} as never,
-      countCapture: null,
-      providerScopeDiscovery: {
-        listRefreshSchedules,
-        recordExtensionScopeObservations: async () => {
-          throw new Error("Unexpected observation post");
-        },
-        processScheduledRefresh: async () => {
-          throw new Error("Unexpected refresh");
-        },
-        runProviderRefreshNow: async () => {
-          throw new Error("Unexpected refresh");
-        },
-        setRefreshPaused: async () => {
-          throw new Error("Unexpected command");
-        },
-        listScopeObservations: async () => [],
-        listCanonicalScopeRecordProposals: async () => [],
-        acceptCanonicalScopeRecordProposal: async () => {
-          throw new Error("Unexpected command");
-        },
-      },
-      providerIntegrationProfiles: mutableProfileStore(),
-      sourceObservations: {
-        ...surfaceServices(),
-        getProviderSendWindow: async () => ({ state: "unarmed" as const }),
-        commandHandler: async () => {
-          throw new Error("Unexpected source observation command");
-        },
-        providerAdapterRegistry: new ProviderAdapterRegistry([]),
-        pruneSourceObservationJobRetention: async () => {
-          throw new Error("Unexpected retention command");
-        },
-        projectors: [],
-      },
-      scopeSyncBatches: {} as never,
-      catalogAliases: {} as never,
-      attentionQueue: {} as never,
-      authoringBulkJobs: {} as never,
-      projectors: [],
-      pool: {} as never,
-      db: {} as never,
-    } satisfies CatalogServices;
-    const app = buildCatalogAuthoringTestApp(services, context, providerActor());
-    const response = await app.request(`/api/catalog${surfacePath("health", "/catalog/providers/tcgdex")}`);
-    expect(response.status).toBe(200);
-    expect((await response.json()).providerRefreshSchedules).toEqual([refreshSchedule("tcgdex")]);
-    expect(listRefreshSchedules).toHaveBeenCalledTimes(1);
   });
 
   it.each([

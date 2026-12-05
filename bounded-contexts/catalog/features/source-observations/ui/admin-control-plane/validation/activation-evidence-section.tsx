@@ -19,7 +19,7 @@ import {
   WorkflowReadinessChecklist,
   type WorkflowReadinessItem,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import { getCatalogPrimaryWorkbenchBlockerCopy } from "../../primary-workbench-copy";
 import {

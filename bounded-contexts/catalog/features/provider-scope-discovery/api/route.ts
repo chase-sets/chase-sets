@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { authenticationRequiredResponse, forbiddenResponse } from "@chase-sets/http/responses";
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
 import type { Context } from "hono";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import type {

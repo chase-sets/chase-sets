@@ -1,6 +1,6 @@
 import { authenticationRequiredResponse, forbiddenResponse } from "@chase-sets/http/responses";
 import { Hono, type Context } from "hono";
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import type { CatalogScopeRegistryRuntimeDeps } from "./runtime";
 import type { createCatalogScopeRegistryRuntime } from "./runtime";

@@ -1,0 +1,259 @@
+import type {
+  CatalogProviderProfileVersionReview,
+  SourceObservationPromotionScope,
+} from "../../../../../support/client-support/contracts";
+import { ApiError as CatalogApiError } from "../../../../../support/shell-support/api/client";
+import type { CatalogSyncScope, CatalogSyncScopeReferenceKind } from "../../../api/catalog-sync-scope-planner";
+import type { CatalogControlPlaneActionId } from "../../admin-control-plane/information-architecture-v2";
+import type { SourceObservationIntegrationJobScope } from "../../contracts";
+import type { createCatalogRequestApiClient } from "../../../../../support/request-support/api-client";
+import { parseCatalogPrimaryWorkbenchRouteContext } from "../../primary-workbench-route-context";
+import {
+  importScopeFromScopeContext,
+  importScopeMatchesStructuredSelection,
+  integrationJobScopeForUnit,
+  reapplyScopeForUnit,
+  type CatalogPrimaryWorkbenchReapplyScope,
+  scopeContextFromFormData,
+  scopeContextFromRouteContext,
+  scopeContextToObservationFilterScope,
+} from "../../primary-workbench-scope-context";
+import type { CatalogPrimaryWorkbenchCommandFeedback } from "../../primary-workbench-command-feedback";
+import { recordValue, stringValue } from "./integrations-form-values";
+
+export type CatalogPrimaryWorkbenchFormIntent = CatalogControlPlaneActionId;
+
+type ProviderProfileLifecycleIntent = Extract<
+  CatalogPrimaryWorkbenchFormIntent,
+  "provider-profile.rollback" | "provider-profile.deprecate" | "provider-profile.retire"
+>;
+
+export type CatalogCommandJobResponse = Readonly<{
+  jobId?: unknown;
+  status?: unknown;
+  progress?: unknown;
+}>;
+
+type RouteContext = ReturnType<typeof parseCatalogPrimaryWorkbenchRouteContext>;
+
+export function commandContextFromFormData(requestUrl: string, formData: FormData) {
+  const parsedContext = parseCatalogPrimaryWorkbenchRouteContext(requestUrl);
+  const selectedObservationIds = observationIdsFromFormData(formData, parsedContext.selectedObservationIds);
+  const providerKey = stringValue(formData.get("providerKey")) ?? parsedContext.providerKey;
+  const importScope = formData.has("importScope")
+    ? stringValue(formData.get("importScope"))
+    : parsedContext.importScope;
+  const baseScope = scopeContextFromRouteContext({ ...parsedContext, providerKey, importScope });
+  const scope = clearExplicitEmptyScopeFields(scopeContextFromFormData(formData, baseScope), formData);
+  // The read keeps an import scope that still names the structured selection and
+  // derives one only otherwise; the command applies the same rule, so its receipt
+  // and descriptor carry the import scope the page was read with.
+  const selectedImportScope =
+    importScope && importScopeMatchesStructuredSelection(importScope, scope) ? importScope : null;
+
+  return {
+    ...parsedContext,
+    providerKey,
+    unitKey: (stringValue(formData.get("unitKey")) ?? parsedContext.unitKey) as typeof parsedContext.unitKey,
+    scope,
+    importScope: selectedImportScope ?? importScopeFromScopeContext(scope) ?? importScope,
+    profileVersion: stringValue(formData.get("profileVersion")) ?? parsedContext.profileVersion,
+    selectedObservationIds,
+    jobId: stringValue(formData.get("jobId")) ?? parsedContext.jobId,
+    promotionPreviewId: stringValue(formData.get("promotionPreviewId")) ?? parsedContext.promotionPreviewId,
+    promoteAsDraft: promoteAsDraftFromFormData(formData, parsedContext.promoteAsDraft === true),
+    scopeRecordId: stringValue(formData.get("scopeRecordId")) ?? parsedContext.scopeRecordId ?? null,
+  };
+}
+
+// The explicit review choice. A submitted form always states it (the stage's
+// hidden input carries "true"/"false"); only a literal "true" counts, and a
+// form that does not carry the field keeps the URL's value.
+export function promoteAsDraftFromFormData(formData: FormData, fallback: boolean): boolean {
+  const submitted = stringValue(formData.get("promoteAsDraft"));
+  return submitted === null ? fallback : submitted === "true";
+}
+
+function clearExplicitEmptyScopeFields(
+  scope: ReturnType<typeof scopeContextFromFormData>,
+  formData: FormData,
+): ReturnType<typeof scopeContextFromFormData> {
+  return {
+    ...scope,
+    productId: explicitEmptyScopeField(formData, ["productId"]) ? null : scope.productId,
+    languageCode: explicitEmptyScopeField(formData, ["languageCode", "language"]) ? null : scope.languageCode,
+    productLineId: explicitEmptyScopeField(formData, ["productLineId"]) ? null : scope.productLineId,
+    productLineName: explicitEmptyScopeField(formData, ["productLineName"]) ? null : scope.productLineName,
+    seriesId: explicitEmptyScopeField(formData, ["seriesId"]) ? null : scope.seriesId,
+    seriesName: explicitEmptyScopeField(formData, ["seriesName"]) ? null : scope.seriesName,
+    expansionId: explicitEmptyScopeField(formData, ["expansionId", "setId"]) ? null : scope.expansionId,
+    expansionName: explicitEmptyScopeField(formData, ["expansionName", "setName"]) ? null : scope.expansionName,
+    status: explicitEmptyScopeField(formData, ["status"]) ? null : scope.status,
+  };
+}
+
+function explicitEmptyScopeField(formData: FormData, names: readonly string[]): boolean {
+  const presentNames = names.filter((name) => formData.has(name));
+  if (presentNames.length === 0) {
+    return false;
+  }
+
+  return presentNames.every((name) => !stringValue(formData.get(name)));
+}
+
+export function observationIdsFromFormData(formData: FormData, fallback: readonly string[]): readonly string[] {
+  const values = String(formData.get("selectedObservationIds") ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  return values.length > 0 ? [...new Set(values)] : fallback;
+}
+
+// Whether the product coordinate may be imported on its own is the Catalog API's rule
+// (assertProductCoordinateImportAllowed). The page only refuses a review filter whose
+// language contradicts the product coordinate it was asked to import.
+export function integrationScopeFromContext(context: RouteContext): SourceObservationIntegrationJobScope {
+  const scope = context.scope ?? scopeContextFromRouteContext(context);
+  const filterLanguage = context.sourceObservationFilters.language;
+  if (scope.productId && filterLanguage && scope.languageCode && filterLanguage !== scope.languageCode) {
+    throw new Error("Product import requires an unmixed product coordinate.");
+  }
+  return integrationJobScopeForUnit(scope, context.unitKey, context.sourceObservationFilters);
+}
+
+export function catalogSyncScopeFromContext(context: RouteContext, formData: FormData): CatalogSyncScope | null {
+  const scope = scopeContextFromRouteContext(context);
+  const productDomain = stringValue(formData.get("productDomain"));
+  const productForm = stringValue(formData.get("productForm"));
+  const languageCode = stringValue(formData.get("languageCode")) ?? scope.languageCode;
+  const selectedUnitKeys = formData
+    .getAll("selectedUnitKeys")
+    .map((value) => stringValue(value))
+    .filter((value): value is string => Boolean(value));
+  const excludedUnitKeys = formData
+    .getAll("excludedUnitKeys")
+    .map((value) => stringValue(value))
+    .filter((value): value is string => Boolean(value));
+  const reference = catalogSyncReferenceFromContext(context, formData);
+
+  if (!productDomain || !productForm || !languageCode || !reference) {
+    return null;
+  }
+
+  return {
+    scopeVersion: "catalog-sync-scope-v2",
+    productDomain,
+    productForm,
+    languageCode,
+    reference,
+    providerParticipation: {
+      requiredUnitKeys: [],
+      selectedUnitKeys: [...new Set(selectedUnitKeys)],
+      excludedUnitKeys: [...new Set(excludedUnitKeys)],
+    },
+  };
+}
+
+export function observationDecisionScopeFromContext(context: RouteContext): SourceObservationPromotionScope {
+  return scopeContextToObservationFilterScope(scopeContextFromRouteContext(context), context.sourceObservationFilters);
+}
+
+export function reapplyScopeFromContext(context: RouteContext): CatalogPrimaryWorkbenchReapplyScope {
+  return reapplyScopeForUnit(scopeContextFromRouteContext(context), context.unitKey, context.sourceObservationFilters);
+}
+
+/** The Catalog API's refusal of a promotion whose preview token is missing or stale. */
+export function isStalePromotionPreviewError(error: unknown): boolean {
+  return (
+    error instanceof CatalogApiError &&
+    error.status === 409 &&
+    recordValue(recordValue(error.body)?.error)?.code === "stale_promotion_preview"
+  );
+}
+
+export async function runProviderProfileLifecycleCommand(
+  api: ReturnType<typeof createCatalogRequestApiClient>,
+  intent: ProviderProfileLifecycleIntent,
+  providerKey: string,
+  profileVersion: string,
+  lifecycleConfirmation: string | null,
+): Promise<CatalogProviderProfileVersionReview> {
+  if (intent === "provider-profile.rollback") {
+    return api.rollbackSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(
+      providerKey,
+      profileVersion,
+      lifecycleConfirmation,
+    );
+  }
+  if (intent === "provider-profile.deprecate") {
+    return api.deprecateSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(
+      providerKey,
+      profileVersion,
+      lifecycleConfirmation,
+    );
+  }
+
+  return api.retireSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(
+    providerKey,
+    profileVersion,
+    lifecycleConfirmation,
+  );
+}
+
+export function lifecycleSuccessResult(
+  intent: ProviderProfileLifecycleIntent,
+): Extract<
+  CatalogPrimaryWorkbenchCommandFeedback["result"],
+  "profile-rolled-back" | "profile-deprecated" | "profile-retired"
+> {
+  if (intent === "provider-profile.rollback") {
+    return "profile-rolled-back";
+  }
+  if (intent === "provider-profile.deprecate") {
+    return "profile-deprecated";
+  }
+
+  return "profile-retired";
+}
+
+export function lifecycleFailureResult(
+  error: unknown,
+): Extract<
+  CatalogPrimaryWorkbenchCommandFeedback["result"],
+  "confirmation-required" | "lifecycle-conflict" | "command-failed"
+> {
+  if (error instanceof CatalogApiError && error.status === 400) {
+    const detail = recordValue(recordValue(error.body)?.error);
+    if (detail?.code === "lifecycle_confirmation_required") {
+      return "confirmation-required";
+    }
+  }
+  if (error instanceof CatalogApiError && error.status === 409) {
+    return "lifecycle-conflict";
+  }
+
+  return "command-failed";
+}
+
+// A Catalog sync scope v2 reference is a canonical scope record id plus its
+// classification kind. Provider coordinates are no longer assembled here: the
+// server resolves them from the scope record's accepted Provider Scope Mappings.
+function catalogSyncReferenceFromContext(
+  context: RouteContext,
+  formData: FormData,
+): CatalogSyncScope["reference"] | null {
+  const scope = scopeContextFromRouteContext(context);
+  const kind = stringValue(formData.get("referenceKind")) as CatalogSyncScopeReferenceKind | null;
+  const scopeRecordId =
+    stringValue(formData.get("scopeRecordId")) ??
+    stringValue(formData.get("referenceId")) ??
+    scope.expansionId ??
+    scope.seriesId ??
+    scope.productLineId;
+  if (!kind || !scopeRecordId) {
+    return null;
+  }
+
+  return { kind, scopeRecordId };
+}

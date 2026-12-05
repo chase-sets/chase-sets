@@ -1,0 +1,83 @@
+{
+  "slice": "reference-data",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/reference-data/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/reference-data/ui/localization/locales/en/routes.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own reference types and reference records that attach rich reusable facts to catalog item field values.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "mcpWriteTools": [
+    { "name": "catalog.create-reference-record", "ownerSlice": "reference-data" },
+    { "name": "catalog.publish-reference-record", "ownerSlice": "reference-data" }
+  ],
+  "mcpReadTools": [{ "name": "catalog.list-reference-records", "ownerSlice": "reference-data" }],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "reference-types",
+        "routePath": "reference-types",
+        "fileExport": "./routes/admin/reference-types",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "reference-types-detail",
+        "routePath": "reference-types/:id",
+        "fileExport": "./routes/admin/reference-types-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "reference-records",
+        "routePath": "reference-records",
+        "fileExport": "./routes/admin/reference-records",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "reference-records-detail",
+        "routePath": "reference-records/:id",
+        "fileExport": "./routes/admin/reference-records-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "reference-records",
+    "label": "Reference Data",
+    "icon": "book",
+    "href": "/reference-records",
+    "order": 65,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

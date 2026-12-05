@@ -1193,6 +1193,46 @@
       "path": "bounded-contexts/fulfillment/routes/seller-shipping-setup.tsx",
       "trackedCandidates": 0,
       "synthetic": true
+    },
+    {
+      "family": "boundedContextRouteSuiteOwnership:53",
+      "pattern": "/^bounded-contexts\\/catalog\\/features\\/(?:catalog-items\\/ui\\/routes\\/catalog-items|reference-data\\/ui\\/routes\\/reference-(?:types|records)|provider-scope-mapping\\/ui\\/routes\\/scope-coverage)(?:-detail)?\\.tsx$/",
+      "suites": ["catalog_admin_modeling"],
+      "path": "bounded-contexts/catalog/features/catalog-items/ui/routes/catalog-items.tsx",
+      "trackedCandidates": 8,
+      "synthetic": false
+    },
+    {
+      "family": "boundedContextRouteSuiteOwnership:54",
+      "pattern": "/^bounded-contexts\\/catalog\\/features\\/source-observations\\/ui\\/routes\\/integrations(?:-governance|-settings|-health|-observation-evidence)?\\.tsx$/",
+      "suites": ["catalog_admin_integrations"],
+      "path": "bounded-contexts/catalog/features/source-observations/ui/routes/integrations.tsx",
+      "trackedCandidates": 5,
+      "synthetic": false
+    },
+    {
+      "family": "boundedContextRouteSuiteOwnership:55",
+      "pattern": "/^bounded-contexts\\/catalog\\/features\\/blueprints\\/ui\\/routes\\/blueprints(?:-detail)?\\.tsx$/",
+      "suites": ["catalog_admin_modeling"],
+      "path": "bounded-contexts/catalog/features/blueprints/ui/routes/blueprints.tsx",
+      "trackedCandidates": 2,
+      "synthetic": false
+    },
+    {
+      "family": "boundedContextRouteSuiteOwnership:56",
+      "pattern": "/^bounded-contexts\\/catalog\\/features\\/(categories|components|display-templates|fields)\\/ui\\/routes\\/\\1(?:-detail)?\\.tsx$/",
+      "suites": ["catalog_admin_modeling"],
+      "path": "bounded-contexts/catalog/features/categories/ui/routes/categories.tsx",
+      "trackedCandidates": 8,
+      "synthetic": false
+    },
+    {
+      "family": "boundedContextRouteSuiteOwnership:57",
+      "pattern": "/^bounded-contexts\\/catalog\\/features\\/(?:source-observations\\/ui\\/routes\\/(?:catalog-provider-detail|source-observations-detail|scope-landing|scope-detail)|scope-sync-batches\\/ui\\/routes\\/scope-sync-batches)\\.tsx$/",
+      "suites": ["catalog_admin_modeling"],
+      "path": "bounded-contexts/catalog/features/scope-sync-batches/ui/routes/scope-sync-batches.tsx",
+      "trackedCandidates": 5,
+      "synthetic": false
     }
   ],
   "cases": [
@@ -2061,7 +2101,9 @@
       "cortenMarketplaceBrowser": false
     },
     {
-      "changedFiles": ["contracts/localization/locales/en/catalog/operator-extension.ts"],
+      "changedFiles": [
+        "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts"
+      ],
       "suiteIds": ["tcgplayer_operator_extension"],
       "batches": ["tcgplayer_operator_extension"],
       "cortenMarketplaceBrowser": false
@@ -2543,6 +2585,36 @@
       "suiteIds": [],
       "batches": [],
       "cortenMarketplaceBrowser": true
+    },
+    {
+      "changedFiles": ["bounded-contexts/catalog/features/catalog-items/ui/routes/catalog-items.tsx"],
+      "suiteIds": ["catalog_admin_modeling"],
+      "batches": ["catalog_admin_modeling"],
+      "cortenMarketplaceBrowser": false
+    },
+    {
+      "changedFiles": ["bounded-contexts/catalog/features/source-observations/ui/routes/integrations.tsx"],
+      "suiteIds": ["catalog_admin_integrations"],
+      "batches": ["catalog_admin_integrations"],
+      "cortenMarketplaceBrowser": false
+    },
+    {
+      "changedFiles": ["bounded-contexts/catalog/features/blueprints/ui/routes/blueprints.tsx"],
+      "suiteIds": ["catalog_admin_modeling"],
+      "batches": ["catalog_admin_modeling"],
+      "cortenMarketplaceBrowser": false
+    },
+    {
+      "changedFiles": ["bounded-contexts/catalog/features/categories/ui/routes/categories.tsx"],
+      "suiteIds": ["catalog_admin_modeling"],
+      "batches": ["catalog_admin_modeling"],
+      "cortenMarketplaceBrowser": false
+    },
+    {
+      "changedFiles": ["bounded-contexts/catalog/features/scope-sync-batches/ui/routes/scope-sync-batches.tsx"],
+      "suiteIds": ["catalog_admin_modeling"],
+      "batches": ["catalog_admin_modeling"],
+      "cortenMarketplaceBrowser": false
     }
   ]
 }

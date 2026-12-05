@@ -13,7 +13,8 @@ import {
   WorkflowModule,
   type KeyValueItem,
 } from "@chase-sets/design-system";
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t } from "../localization/translator";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { validateOperatorSessionInstant, validateOperatorSessionRevision } from "../../domain/value";
 import {

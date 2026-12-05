@@ -506,6 +506,30 @@ const boundedContextRouteSuiteOwnership = [
     pattern: /^bounded-contexts\/fulfillment\/routes\/seller-shipping-setup\.tsx$/,
     suites: [marketplaceBrowser],
   },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/(?:catalog-items\/ui\/routes\/catalog-items|reference-data\/ui\/routes\/reference-(?:types|records)|provider-scope-mapping\/ui\/routes\/scope-coverage)(?:-detail)?\.tsx$/,
+    suites: ["catalog_admin_modeling"],
+  },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/source-observations\/ui\/routes\/integrations(?:-governance|-settings|-health|-observation-evidence)?\.tsx$/,
+    suites: ["catalog_admin_integrations"],
+  },
+  {
+    pattern: /^bounded-contexts\/catalog\/features\/blueprints\/ui\/routes\/blueprints(?:-detail)?\.tsx$/,
+    suites: ["catalog_admin_modeling"],
+  },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/(categories|components|display-templates|fields)\/ui\/routes\/\1(?:-detail)?\.tsx$/,
+    suites: ["catalog_admin_modeling"],
+  },
+  {
+    pattern:
+      /^bounded-contexts\/catalog\/features\/(?:source-observations\/ui\/routes\/(?:catalog-provider-detail|source-observations-detail|scope-landing|scope-detail)|scope-sync-batches\/ui\/routes\/scope-sync-batches)\.tsx$/,
+    suites: ["catalog_admin_modeling"],
+  },
 ];
 
 function normalizeFilePath(filePath) {
@@ -674,8 +698,7 @@ function ordinaryE2eSuiteIdsForChangedFile(filePath) {
     normalized.startsWith("bounded-contexts/catalog/features/operator-session/domain/extension/") ||
     normalized.startsWith("bounded-contexts/catalog/features/operator-session/ui/extension-popup/") ||
     normalized.startsWith("bounded-contexts/catalog/features/operator-session/tests/extension/") ||
-    normalized === "bounded-contexts/catalog/client.ts" ||
-    normalized === "contracts/localization/locales/en/catalog/operator-extension.ts"
+    normalized === "bounded-contexts/catalog/client.ts"
   ) {
     return ["tcgplayer_operator_extension"];
   }

@@ -15,7 +15,7 @@ import {
   WorkflowModule,
   type ProgressiveDisclosureItem,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../../localization/translator";
 import type {
   CatalogAliasReviewActionKey,
   CatalogAliasReviewCandidateSummary,

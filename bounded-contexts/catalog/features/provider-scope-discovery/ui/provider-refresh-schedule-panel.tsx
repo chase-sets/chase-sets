@@ -10,7 +10,7 @@ import {
   WorkbenchStack,
   WorkbenchText,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 
 // Serializable schedule row the providers surface loader hands the panel.
 // Mirrors ProviderRefreshScheduleRecord from the API read model.

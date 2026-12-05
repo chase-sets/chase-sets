@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
 import { catalogIsoUtcTimestamp } from "../../../support/runtime-support/iso-utc-timestamp";
 import {
   catalogSyncAcceptedScopeMappingFromRow,

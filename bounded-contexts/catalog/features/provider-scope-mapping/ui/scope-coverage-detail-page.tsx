@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { EntityDetailPage } from "../../../support/shell-support/ui/entity-detail-page";
 import { toCatalogAdminHref } from "../../../support/shell-support/ui/catalog-admin-hrefs";
 import type { ScopeCoverageMatrix } from "./contracts";

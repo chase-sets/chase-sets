@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import type {
   CatalogPrimaryWorkbenchGuidedScopeField,
   CatalogPrimaryWorkbenchRouteContext,

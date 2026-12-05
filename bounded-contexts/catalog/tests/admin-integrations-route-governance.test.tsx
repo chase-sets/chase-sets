@@ -10,7 +10,7 @@ import { action as settingsAction } from "../routes/admin/integrations-settings"
 import { action as healthAction } from "../routes/admin/integrations-health";
 import { action as scopeLandingAction } from "../routes/admin/scope-landing";
 import { CATALOG_ATTENTION_DISMISS_INTENT } from "../features/attention-queue/read-model/attention-intents";
-import type { CatalogIntegrationsCommandResult } from "../support/route-support/admin-integrations/integrations-command-result";
+import type { CatalogIntegrationsCommandResult } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../features/source-observations/ui/primary-workbench-read-model";
 import { catalogPrimaryWorkbenchSourceOptionHref } from "../features/source-observations/ui/primary-workbench-source-option-refresh";
 import {

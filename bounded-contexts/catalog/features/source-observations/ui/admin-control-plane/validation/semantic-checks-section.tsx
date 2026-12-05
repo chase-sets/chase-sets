@@ -12,7 +12,7 @@ import {
   WorkflowModule,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { statusLabel, type BadgeTone, type SemanticSection, type ValidationReadiness } from "./validation-shared";
 
 export function SemanticCompareSection({ validation }: { validation: ValidationReadiness }) {

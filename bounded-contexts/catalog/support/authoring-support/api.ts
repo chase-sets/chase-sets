@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
 import type { CatalogServices } from "./services";

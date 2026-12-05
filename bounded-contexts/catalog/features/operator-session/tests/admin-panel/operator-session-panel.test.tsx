@@ -41,7 +41,7 @@ vi.mock("@chase-sets/platform-runtime/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chase-sets/platform-runtime/auth")>()),
   resolveActorFromAuthApi: mocks.resolveActor,
 }));
-vi.mock("../../../../support/route-support/admin-integrations/integrations-loader-support", () => ({
+vi.mock("../../../source-observations/ui/route-support/admin-integrations/integrations-loader-support", () => ({
   loadHealthSurface: mocks.loadHealthSurface,
 }));
 vi.mock("../../../../support/request-support/api-client", () => ({

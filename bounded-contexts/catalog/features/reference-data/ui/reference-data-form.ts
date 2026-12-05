@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import type { ReferenceRelationship } from "./contracts";
 
 export function parseKeyList(value: string): string[] {

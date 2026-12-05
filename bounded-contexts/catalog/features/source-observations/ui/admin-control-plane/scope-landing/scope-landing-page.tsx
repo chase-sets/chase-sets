@@ -13,7 +13,8 @@ import {
   type BadgeTone,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import { useSearchParams } from "react-router";
 import { catalogScopeProductDomains } from "../../../../scope-registry/domain/contract";
 import { EntityListPage } from "../../../../../support/shell-support/ui/entity-list-page";
@@ -202,7 +203,7 @@ export function CatalogScopeLandingPage({
             <HiddenInput name="_intent" value="restore-attention-item" />
             <HiddenInput name="itemKey" value={attentionItemKey} />
             <Button type="submit" size="sm" tone="secondary" disabled={!canManage}>
-              {t("catalog.features.attentionQueue.action.restore")}
+              {tAttentionQueue("catalog.features.attentionQueue.action.restore")}
             </Button>
           </WorkbenchForm>
         ) : null}
@@ -309,8 +310,8 @@ function AttentionQueueHomeSlot({
     <OperationalStatusBanner
       tone="warning"
       role="status"
-      title={t("catalog.features.attentionQueue.unavailable.title")}
-      description={t("catalog.features.attentionQueue.unavailable.description")}
+      title={tAttentionQueue("catalog.features.attentionQueue.unavailable.title")}
+      description={tAttentionQueue("catalog.features.attentionQueue.unavailable.description")}
     />
   );
 }

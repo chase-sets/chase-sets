@@ -2,7 +2,8 @@ import type { CatalogDailyImportPreview } from "../api/admin/daily-import-previe
 import { Suspense, useMemo, useState, type ReactElement } from "react";
 import { Await, type Location } from "react-router";
 import { OperationalStatusBanner, ProgressiveDisclosure } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t as tAttentionQueue } from "../../attention-queue/ui/localization/translator";
+import { t } from "./localization/translator";
 import type { CatalogControlPlaneRouteSurfaceKey } from "./admin-control-plane/information-architecture";
 import type { CatalogPrimaryWorkbenchReadModel } from "../api/primary-workbench-admin-contracts";
 import type {
@@ -371,8 +372,8 @@ function DeferredAttentionQueueSlot({
     <Suspense
       fallback={
         <DeferredSupplementaryPanel
-          title={t("catalog.features.attentionQueue.title")}
-          label={t("catalog.features.attentionQueue.loading")}
+          title={tAttentionQueue("catalog.features.attentionQueue.title")}
+          label={tAttentionQueue("catalog.features.attentionQueue.loading")}
         />
       }
     >
@@ -383,8 +384,8 @@ function DeferredAttentionQueueSlot({
             tone="warning"
             role="status"
             data-catalog-attention-queue="unavailable"
-            title={t("catalog.features.attentionQueue.unavailable.title")}
-            description={t("catalog.features.attentionQueue.unavailable.description")}
+            title={tAttentionQueue("catalog.features.attentionQueue.unavailable.title")}
+            description={tAttentionQueue("catalog.features.attentionQueue.unavailable.description")}
           />
         }
       >
@@ -400,8 +401,8 @@ function DeferredAttentionQueueSlot({
               tone="warning"
               role="status"
               data-catalog-attention-queue="unavailable"
-              title={t("catalog.features.attentionQueue.unavailable.title")}
-              description={t("catalog.features.attentionQueue.unavailable.description")}
+              title={tAttentionQueue("catalog.features.attentionQueue.unavailable.title")}
+              description={tAttentionQueue("catalog.features.attentionQueue.unavailable.description")}
             />
           )
         }

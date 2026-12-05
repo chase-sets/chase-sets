@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { t, translationCatalogs } from "@chase-sets/localization";
+import { translationCatalogs } from "@chase-sets/localization";
+import type { TranslationCatalog } from "@chase-sets/localization/core";
 import type { CatalogAliasCandidateRow } from "../../alias-equivalence/read-model/queries";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import type { CatalogScopeRecordRow } from "../../scope-registry/read-model/queries";
 import type { CatalogMergeCandidateAttentionRow } from "../../source-observations/read-model/queries";
 import type { CatalogIntegrationControlPlaneUnitReadiness } from "../../source-observations/api/runtime";
 import type { CatalogIntegrationUnitActivity } from "../../source-observations/api/admin-control-plane-overview";
+import { catalogAttentionQueueEnglishTranslations } from "../ui/localization/locales/en";
+import { t } from "../ui/localization/translator";
 import type { CatalogAttentionItem } from "./attention-item";
 import {
   collectAliasCandidateItems,
@@ -379,7 +382,8 @@ describe("attention destination matrix", () => {
 // pattern the translator substitutes; a placeholder counts only when that
 // message's own params supply a value the translator would substitute.
 function missingMessageArguments(key: string, params: CatalogAttentionItem["titleParams"]): string[] {
-  const template = translationCatalogs.en[key];
+  const templates: TranslationCatalog = catalogAttentionQueueEnglishTranslations;
+  const template = templates[key];
   if (template === undefined) {
     return [`missing message ${key}`];
   }
@@ -452,5 +456,22 @@ describe("attention item messages", () => {
       ["Review alias Elsa", "tcgplayer · printed-name · confidence 0.92"],
       ["Re-sync Scarlet & Violet (pokemon)", "set · last refreshed 2026-06-01T00:00:00.000Z"],
     ]);
+  });
+
+  it("resolves every computed action label through the Attention Queue translator", () => {
+    const labels = new Set(
+      items.flatMap((item) => [item.resolution, ...item.secondaryResolutions].map(({ labelKey }) => t(labelKey))),
+    );
+    expect(labels).toEqual(
+      new Set([
+        "Review mapping",
+        "Resolve conflict",
+        "Review health",
+        "Review job",
+        "Accept",
+        "Reject",
+        "Review scope",
+      ]),
+    );
   });
 });

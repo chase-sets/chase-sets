@@ -17,7 +17,7 @@ import {
   WorkbenchForm,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import type { FormEventHandler } from "react";
 import { catalogScopeProductDomains } from "../../scope-registry/domain/contract";
 import type { ScopeSyncBatchPreview } from "../domain/batch";
