@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildManagedPostgresAuthorityFailure,
   databaseUrlsFromTerraformState,
+  discoveryStagingOwnerAuthorityPath,
   exportTerraformStateDatabaseUrls,
   fetchDigitalOceanManagedPostgresCa,
   githubEnvLinesForDatabaseUrls,
@@ -103,6 +104,139 @@ function pooledTerraformState() {
   });
   return state;
 }
+
+const discoveryStagingId = "22222222-2222-4222-8222-222222222222";
+
+function discoveryStagingOwnerFixture(directory) {
+  const state = terraformState();
+  state.resources[0].instances[0].attributes.id = discoveryStagingId;
+  state.resources[1].instances.push({
+    index_key: "discovery",
+    attributes: { name: "chase_sets_staging_discovery", cluster_id: discoveryStagingId },
+  });
+  state.resources[2].instances.push({
+    index_key: "discovery",
+    attributes: {
+      name: "cs_staging_discovery",
+      password: "synthetic Discovery password",
+      cluster_id: discoveryStagingId,
+    },
+  });
+  const statePath = join(directory, "state.json");
+  const envPath = join(directory, "github.env");
+  const argv = [
+    "--mode",
+    "staging-discovery-owner-file",
+    "--state",
+    statePath,
+    "--environment",
+    "staging",
+    "--approved-cluster-id",
+    discoveryStagingId,
+  ];
+  const env = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "chase-sets/chase-sets",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF:
+      "chase-sets/chase-sets/.github/workflows/discovery-suggestion-staging-owner.yml@refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    DEPLOYMENT_ENVIRONMENT: "staging",
+    RUNNER_TEMP: directory,
+    GITHUB_ENV: envPath,
+    DIGITALOCEAN_ACCESS_TOKEN: "synthetic-token",
+  };
+  return { state, statePath, envPath, argv, env };
+}
+
+it("prepares only the fixed direct Discovery owner in a private, exclusive file, never in GitHub env", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "discovery-staging-export-"));
+  tempDirectories.push(directory);
+  const { state, statePath, envPath, argv, env } = discoveryStagingOwnerFixture(directory);
+  const requests = [];
+  const messages = [];
+  await writeFile(statePath, JSON.stringify(state));
+  await writeFile(envPath, "unrelated=value\n");
+  const deps = {
+    fetch: async (url) => {
+      requests.push(url);
+      return Response.json({ ca: { certificate: Buffer.from(certificate).toString("base64") } });
+    },
+    errorLog: (line) => messages.push(line),
+    log: (line) => messages.push(line),
+  };
+  await expect(main(argv, env, deps)).resolves.toBe(0);
+  expect(requests).toEqual([`https://api.digitalocean.com/v2/databases/${discoveryStagingId}/ca`]);
+  expect(messages).toEqual([]);
+  expect(await readFile(envPath, "utf8")).toBe("unrelated=value\n");
+  const savedPath = discoveryStagingOwnerAuthorityPath(directory);
+  const saved = JSON.parse(await readFile(savedPath, "utf8"));
+  expect(Object.keys(saved)).toEqual(["clusterId", "connectionString"]);
+  expect(saved.clusterId).toBe(discoveryStagingId);
+  const target = new URL(saved.connectionString);
+  expect([target.username, target.hostname, target.pathname]).toEqual([
+    "cs_staging_discovery",
+    "db.example.internal",
+    "/chase_sets_staging_discovery",
+  ]);
+  expect(admitPostgresClientConnection(saved.connectionString, env).transport).toBe("verified-managed");
+  if (process.platform !== "win32") expect((await stat(savedPath)).mode & 0o777).toBe(0o600);
+  expect(await readFile(managedPostgresRunnerCaPath(directory), "utf8")).toBe(certificate);
+  await writeFile(savedPath, "prior file");
+  await expect(main(argv, env, deps)).resolves.toBe(1);
+  expect(await readFile(savedPath, "utf8")).toBe("prior file");
+});
+
+it.each([
+  (state) => {
+    state.resources[0].instances[0].attributes.id = "33333333-3333-4333-8333-333333333333";
+  },
+  (state) => {
+    state.resources[1].instances.at(-1).attributes.name = "wrong_db";
+  },
+  (state) => {
+    state.resources[2].instances.at(-1).attributes.name = "wrong_owner";
+  },
+  (state) => {
+    state.resources[1].instances.at(-1).attributes.cluster_id = "33333333-3333-4333-8333-333333333333";
+  },
+  (state) => {
+    state.resources[2].instances.at(-1).attributes.cluster_id = "33333333-3333-4333-8333-333333333333";
+  },
+  (state) => {
+    delete state.resources[1].instances.at(-1).attributes.cluster_id;
+  },
+  (state) => {
+    delete state.resources[2].instances.at(-1).attributes.cluster_id;
+  },
+])("refuses a mismatched staging owner snapshot before provider calls or output writes", async (change) => {
+  const directory = join(tmpdir(), "discovery-staging-export-synthetic");
+  const { state, argv, env } = discoveryStagingOwnerFixture(directory);
+  change(state);
+  const calls = [];
+  await expect(
+    main(argv, env, {
+      readFile: async () => {
+        calls.push("read");
+        return JSON.stringify(state);
+      },
+      fetch: async () => {
+        calls.push("fetch");
+      },
+      writeCa: async () => {
+        calls.push("ca");
+      },
+      writeFile: async () => {
+        calls.push("file");
+      },
+      appendFile: async () => {
+        calls.push("env");
+      },
+      errorLog: () => {},
+    }),
+  ).resolves.toBe(1);
+  expect(calls).toEqual(["read"]);
+});
 
 function mixedPooledTerraformState() {
   const state = pooledTerraformState();
@@ -833,6 +967,7 @@ describe("Terraform state database URL export", () => {
       "checkout-order-readiness-trace.yml",
       "collections-anonymous-owner-redaction.yml",
       "collections-cutover-authority-capture.yml",
+      "discovery-suggestion-staging-owner.yml",
       "marketplace-provider-proof-status.yml",
       "platform-postgres-growth-evidence.yml",
       "platform-postgres-slow-query-digest.yml",
@@ -863,7 +998,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(19);
+    expect(invocationCount).toBe(20);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -910,6 +1045,14 @@ describe("Terraform state database URL export", () => {
         "capture",
         "Export Collections database authority",
         "url-export",
+        "direct",
+        undefined,
+      ],
+      [
+        "discovery-suggestion-staging-owner.yml",
+        "install-views",
+        "Export only the direct Discovery staging owner",
+        "staging-discovery-owner-file",
         "direct",
         undefined,
       ],
@@ -1026,7 +1169,7 @@ describe("Terraform state database URL export", () => {
           .map((step) => ({ name, jobName, step, key: [name, jobName, step.name ?? step.id].join("|") })),
       );
     });
-    expect(authorityCalls).toHaveLength(19);
+    expect(authorityCalls).toHaveLength(20);
     expect(authorityCalls.map(({ key }) => key).sort()).toEqual(
       expectedAuthorityCalls.map(([name, jobName, stepName]) => [name, jobName, stepName].join("|")).sort(),
     );
