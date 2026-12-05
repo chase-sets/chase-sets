@@ -255,7 +255,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             actor(&["platform-feedback.view", "customer-feedback.privacy.export-sensitive-feedback"])
         } else if cookie.contains("chase_sets_session=feedback-viewer") {
             actor(&["platform-feedback.view"])
-        } else if cookie.contains("chase_sets_session=support-viewer") || cookie.contains("chase_sets_session=attention-down") {
+        } else if cookie.contains("chase_sets_session=attention-") {
+            actor(&["support.platform.view"])
+        } else if cookie.contains("chase_sets_session=support-viewer") {
             actor(&["support.view"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
@@ -792,6 +794,12 @@ fn platform_feedback(method: &Method, rest: &str, body: &str) -> Response {
 /// API's, so the page draws it as given whatever the clock says. A `caseId` keeps only that
 /// case's items; one that is not a case ID is refused with a 400, as the API refuses it.
 fn feedback_attention(cookie: &str, query: &str) -> Response {
+    if cookie.contains("attention-forbidden") {
+        return refusal(StatusCode::FORBIDDEN, "forbidden", "Forbidden.");
+    }
+    if cookie.contains("attention-missing") {
+        return refusal(StatusCode::NOT_FOUND, "not_found", "Not found.");
+    }
     if cookie.contains("attention-down") {
         return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.");
     }
@@ -7137,7 +7145,7 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
 async fn the_feedback_attention_queue_shows_its_figures_and_each_cases_sla() {
     let pilot = Pilot::new().await;
     let at = "/support/customer-feedback/attention";
-    let (status, _, html) = pilot.send(get(at, Some("support-viewer"))).await;
+    let (status, _, html) = pilot.send(get(at, Some("attention-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         r#"<dd class="stats__value">4</dd>"#,
@@ -7170,28 +7178,54 @@ async fn the_feedback_attention_queue_shows_its_figures_and_each_cases_sla() {
     assert!(!html.contains("Show all cases"), "the whole queue needs no way back: {html}");
     assert!(marks_current(&html, "/support/customer-feedback/attention"), "the nav serves it: {html}");
     assert_eq!(pilot.calls_to("/api/customer-feedback/attention").len(), 1);
+}
 
-    assert_eq!(pilot.send(get(at, Some("attention-down"))).await.0, StatusCode::BAD_GATEWAY);
-    assert_eq!(pilot.send(get(at, Some("support-agent"))).await.0, StatusCode::FORBIDDEN, "admin-web's route needs support.view");
+#[tokio::test]
+async fn feedback_attention_denies_scoped_support_before_reading_the_queue() {
+    let pilot = Pilot::new().await;
+    for session in ["support-viewer", "support-agent"] {
+        let (status, _, _) = pilot.send(get("/support/customer-feedback/attention", Some(session))).await;
+        let reads = pilot.calls_to("/api/");
+        assert!(reads.iter().all(|c| c.path == "/api/auth/admin/session"), "{session} reached a non-session API");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+}
+
+#[tokio::test]
+async fn feedback_attention_preserves_upstream_refusals_and_maps_server_errors_to_bad_gateway() {
+    let pilot = Pilot::new().await;
+    for (i, (session, expected)) in [
+        ("attention-forbidden", StatusCode::FORBIDDEN),
+        ("attention-missing", StatusCode::NOT_FOUND),
+        ("attention-down", StatusCode::BAD_GATEWAY),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(pilot.send(get("/support/customer-feedback/attention", Some(session))).await.0, expected, "{session}");
+        assert_eq!(pilot.calls_to("/api/customer-feedback/attention").len(), i + 1, "{session} must reach the feedback API");
+    }
 }
 
 #[tokio::test]
 async fn a_cases_link_opens_the_attention_queue_for_that_case_alone() {
     let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_2", Some("support-viewer"))).await;
+    let at = "/support/customer-feedback/attention?caseId=fbcase_2";
+    let (status, _, html) = pilot.send(get(at, Some("attention-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Showing attention for case fbcase_2."), "{html}");
     assert!(html.contains(r#"href="/support/customer-feedback/attention">Show all cases</a>"#), "{html}");
     assert!(html.contains("usr_ops") && !html.contains("fbcase_1"), "only that case's items: {html}");
     assert_eq!(pilot.calls_to("/api/customer-feedback/attention?caseId=fbcase_2").len(), 1, "the API reads the case");
 
-    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_9", Some("support-viewer"))).await;
+    let at = "/support/customer-feedback/attention?caseId=fbcase_9";
+    let (status, _, html) = pilot.send(get(at, Some("attention-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Case fbcase_9 has no active attention."), "{html}");
 
     let at = "/support/customer-feedback/attention?caseId=case_1";
     assert_eq!(
-        pilot.send(get(at, Some("support-viewer"))).await.0,
+        pilot.send(get(at, Some("attention-viewer"))).await.0,
         StatusCode::BAD_REQUEST,
         "a malformed case ID is the API's 400"
     );

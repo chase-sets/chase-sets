@@ -114,8 +114,8 @@ rules! {
     GoogleShoppingView => "google-shopping.view";
     /// Platform > Insights (Offer Economics and the Ops Dashboard; the API asks for the same).
     InsightsView => "insights-dashboards.view";
-    /// Support > Customer Feedback (admin-web's route takes its nav entry's permission).
-    SupportView => "support.view";
+    /// Support > Customer Feedback attention queue (the platform route and nav permission).
+    SupportPlatformView => "support.platform.view";
     /// Catalog's bulk previews: a `GET` that writes nothing, for the staff who may make the change
     /// it previews (the bar is theirs alone, and the API asks for the same).
     CatalogManage => crate::catalog::MANAGE;
