@@ -239,7 +239,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 
 | Route entry | Owning context | Risk | Freshness contract | Wave posture (staging) |
 | --- | --- | --- | --- | --- |
-| `auth.admin-current-session-fresh-read` | auth | important | exact wait | deferred until wave 4 |
+| `auth.admin-current-session-fresh-read` | auth | important | exact wait | deferred until wave 3 |
 | `auth.browser-registration-identity-freshness-carrier` | auth | important | accepted exception (auth, review 2026-07-31) | deferred until wave 4 |
 | `auth.current-session-fresh-read` | auth | critical | exact wait | deferred until wave 4 |
 | `auth.guest-payment-claim-eligibility` | auth | critical | exact wait | deferred until wave 3 |
