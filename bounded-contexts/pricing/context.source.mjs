@@ -142,7 +142,7 @@ export const contextManifest = {
     "forecast-ledger",
     "pricing-health",
   ],
-  allowedSupportDirectories: ["realtime-support", "request-support", "route-support", "runtime-support"],
+  allowedSupportDirectories: ["request-support", "route-support", "runtime-support"],
   publicExports: [".", "./context", "./server", "./test-support", "./integration/link-intents"],
   allowedContextDependencies: [
     "@chase-sets/channels",
@@ -1029,13 +1029,7 @@ export const contextManifest = {
     "runtime-support": {
       classification: "support",
       purpose: "Provide reusable runtime-support assets shared by pricing-owned features and composition seams.",
-      expectedConsumers: ["economics", "pricing-health", "recommendations", "repricing-engine"],
-    },
-    "realtime-support": {
-      classification: "support",
-      purpose:
-        "Provide Pricing-owned realtime topic/patch helpers so the market-rollups closer job can advance Discovery's item-detail market panel over the shared item: topic namespace.",
-      expectedConsumers: ["market-rollups"],
+      expectedConsumers: ["economics", "repricing-engine"],
     },
     "request-support": {
       classification: "support",
