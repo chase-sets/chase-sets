@@ -1,0 +1,4 @@
+apiVersion: v2
+name: doks-values-probe
+type: application
+version: 0.0.0

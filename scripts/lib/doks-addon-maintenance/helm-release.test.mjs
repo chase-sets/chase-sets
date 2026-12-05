@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, unlink, rmdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import process from "node:process";
+import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
+import { pinned, planClusterAddons } from "../../doks-cluster-addons.mjs";
+import { decodeDoksValuesRender, planDoksValuesRender, readDoksHelmUpgrade } from "./expected-values.mjs";
+import { verifyDoksHelmRelease } from "./helm-release.mjs";
+
+const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
+
+const context = "do-nyc1-chase-sets-staging";
+const deployedAt = "2026-12-02T18:00:00Z";
+const expectation = {
+  release: "argo-rollouts",
+  namespace: "argo-rollouts",
+  chart: "argo-rollouts",
+  version: "2.41.0",
+  appVersion: "v1.9.0",
+  values: { controller: { replicas: 2, extraArgs: ["a", "b"] }, dashboard: { enabled: false } },
+};
+const metadata = {
+  name: expectation.release,
+  namespace: expectation.namespace,
+  chart: expectation.chart,
+  version: expectation.version,
+  appVersion: expectation.appVersion,
+  status: "deployed",
+  revision: 42,
+  deployedAt,
+};
+const latest = {
+  chart: "argo-rollouts-2.41.0",
+  app_version: "v1.9.0",
+  status: "deployed",
+  revision: 42,
+  updated: "2026-12-02T18:00:00.123456Z",
+  description: "unchanged",
+};
+
+function recorder(replies, overrides = {}) {
+  const calls = [];
+  const verify = verifyDoksHelmRelease({
+    kubeContext: context,
+    expected: expectation,
+    async readHelm(args) {
+      const next = replies[calls.length];
+      calls.push(args);
+      if (next instanceof Error) throw next;
+      return typeof next === "string" ? next : JSON.stringify(next);
+    },
+    ...overrides,
+  });
+  return { calls, verify };
+}
+
+test("binds all three reads to the verified context and checks values for the exact installed revision", async () => {
+  const { calls, verify } = recorder([metadata, expectation.values, [latest]]);
+  assert.deepEqual(await verify, { status: "verified", revision: 42, deployedAt });
+  const scope = ["--namespace", "argo-rollouts", `--kube-context=${context}`, "--output", "json"];
+  assert.deepEqual(calls, [
+    ["get", "metadata", "argo-rollouts", ...scope],
+    ["get", "values", "argo-rollouts", "--revision", "42", ...scope],
+    ["history", "argo-rollouts", "--max", "1", ...scope],
+  ]);
+});
+
+test("refuses incomplete pins or missing context before any read", async () => {
+  for (const overrides of [{ kubeContext: "" }, { expected: { ...expectation, appVersion: undefined } }]) {
+    const { calls, verify } = recorder([], overrides);
+    assert.deepEqual(await verify, { status: "unknown", reason: "invalid-expectation" });
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("metadata identity is pinned, not merely well-shaped", async () => {
+  for (const change of [
+    { name: "other" },
+    { namespace: "default" },
+    { chart: "other" },
+    { version: "0.0.0" },
+    { appVersion: "v0.0.0" },
+    { status: "pending-upgrade" },
+  ]) {
+    const { calls, verify } = recorder([{ ...metadata, ...change }]);
+    assert.deepEqual(await verify, { status: "drift", reason: "metadata-mismatch" });
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("values must be complete even when release description is unchanged", async () => {
+  for (const observed of [
+    {},
+    { ...expectation.values, controller: { replicas: 9, extraArgs: ["a", "b"] } },
+    { ...expectation.values, controller: { replicas: 2, extraArgs: ["b", "a"] } },
+    { ...expectation.values, extra: true },
+  ]) {
+    const { calls, verify } = recorder([metadata, observed, [latest]]);
+    assert.deepEqual(await verify, { status: "drift", reason: "values-mismatch" });
+    assert.equal(calls.length, 2);
+  }
+});
+
+test("same-revision history must independently match the pinned chart and app version", async () => {
+  for (const change of [{ chart: "argo-rollouts-0.0.0" }, { app_version: "v0.0.0" }, { status: "superseded" }]) {
+    const { verify } = recorder([metadata, expectation.values, [{ ...latest, ...change }]]);
+    assert.deepEqual(await verify, { status: "drift", reason: "history-mismatch" });
+  }
+});
+
+test("a newer history revision cannot verify values read from an older deployment", async () => {
+  const { verify } = recorder([metadata, expectation.values, [{ ...latest, revision: 43 }]]);
+  assert.deepEqual(await verify, { status: "unknown", reason: "revision-changed" });
+});
+
+test("same-revision history must come from the same deployment, not a replacement", async () => {
+  const { verify } = recorder([metadata, expectation.values, [{ ...latest, updated: "2026-12-02T18:00:01Z" }]]);
+  assert.deepEqual(await verify, { status: "unknown", reason: "deployment-time-changed" });
+});
+
+test("failed or malformed reads return a bounded reason and no provider output", async () => {
+  for (const [replies, reason] of [
+    [[new Error("do-not-echo-provider-stderr")], "metadata-unavailable"],
+    [['{"status":'], "metadata-unavailable"],
+    [[{ ...metadata, revision: Number.MAX_SAFE_INTEGER + 1 }], "metadata-unavailable"],
+    [[{ ...metadata, deployedAt: undefined }], "metadata-unavailable"],
+    [[metadata, null], "values-unavailable"],
+    [[metadata, expectation.values, []], "history-unavailable"],
+    [[metadata, expectation.values, [latest, latest]], "history-unavailable"],
+    [[metadata, expectation.values, [{ ...latest, updated: "invalid" }]], "history-unavailable"],
+  ]) {
+    const { verify } = recorder(replies);
+    assert.deepEqual(await verify, { status: "unknown", reason });
+  }
+});
+
+function helmStorageFixture(revision, expected = expectation) {
+  const { release, namespace, chart, version, appVersion, values } = expected;
+  const encoded = gzipSync(
+    JSON.stringify({
+      name: release,
+      namespace,
+      version: revision,
+      info: { last_deployed: latest.updated, status: "deployed", description: latest.description },
+      chart: { metadata: { name: chart, version, appVersion } },
+      config: values,
+    }),
+  ).toString("base64");
+  return {
+    apiVersion: "v1",
+    kind: "Secret",
+    type: "helm.sh/release.v1",
+    metadata: {
+      name: `sh.helm.release.v1.${release}.v${revision}`,
+      namespace,
+      labels: { name: release, owner: "helm", status: "deployed", version: String(revision) },
+    },
+    data: { release: Buffer.from(encoded).toString("base64") },
+  };
+}
+
+const helmBinary = process.env.DOKS_TEST_OFFLINE_HELM;
+if (helmBinary !== undefined) {
+  test("real Helm 4 serializes protected maintenance reads without fetches or writes", async () => {
+    assert(isAbsolute(helmBinary));
+    const storage = new Map();
+    const reads = [];
+    const refused = [];
+    let readType;
+    const server = createServer((request, response) => {
+      const { pathname, searchParams } = new URL(request.url, "http://127.0.0.1");
+      function send(body, code = 200) {
+        response.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+      }
+      reads.push([readType, request.method, pathname]);
+      if (request.method === "GET") {
+        if (pathname === "/version") return send({ major: "1", minor: "32", gitVersion: "v1.32.0" });
+        for (const { metadata, values, history } of storage.values()) {
+          const { namespace, labels: released } = metadata.metadata;
+          const api = `/api/v1/namespaces/${namespace}/secrets`;
+          if (pathname === `${api}/${values.metadata.name}` && readType === "values") return send(values);
+          const labels = new Set((searchParams.get("labelSelector") ?? "").split(","));
+          if (
+            pathname === api &&
+            ["metadata", "history"].includes(readType) &&
+            labels.has(`name=${released.name}`) &&
+            labels.has("owner=helm")
+          ) {
+            return send({
+              apiVersion: "v1",
+              kind: "SecretList",
+              items: [readType === "history" ? history : metadata],
+            });
+          }
+        }
+      }
+      refused.push([request.method, pathname]);
+      return send({ apiVersion: "v1", kind: "Status", status: "Failure", reason: "Forbidden", code: 403 }, 403);
+    });
+    const home = await mkdtemp(join(tmpdir(), "doks-helm-wire-"));
+    const config = join(home, "config.json");
+    try {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      await writeFile(
+        config,
+        JSON.stringify({
+          apiVersion: "v1",
+          kind: "Config",
+          clusters: [{ name: "fixture", cluster: { server: `http://127.0.0.1:${server.address().port}` } }],
+          contexts: ["staging", "production"].map((name) => ({
+            name,
+            context: { cluster: "fixture", user: "fixture" },
+          })),
+          users: [{ name: "fixture", user: {} }],
+        }),
+      );
+      const exec = promisify(execFile);
+      const commands = [];
+      async function helm(type, args) {
+        readType = type;
+        commands.push(type);
+        return (
+          await exec(helmBinary, args, {
+            env: {
+              SystemRoot: process.env.SystemRoot ?? "",
+              KUBECONFIG: config,
+              HELM_DRIVER: "secret",
+              HELM_CACHE_HOME: home,
+              HELM_CONFIG_HOME: home,
+              HELM_DATA_HOME: home,
+              HELM_PLUGINS: join(home, "no-plugins"),
+              HTTP_PROXY: "http://127.0.0.1:0",
+              HTTPS_PROXY: "http://127.0.0.1:0",
+              NO_PROXY: "127.0.0.1",
+            },
+            timeout: 5000,
+            maxBuffer: 64 * 1024,
+            windowsHide: true,
+          })
+        ).stdout;
+      }
+      assert.match(await helm("version", ["version", "--short"]), /^v4\./u);
+      const readHelm = (args) => {
+        assert(args[0] === "history" || (args[0] === "get" && ["values", "metadata"].includes(args[1])));
+        return helm(args[0] === "history" ? "history" : args[1], args);
+      };
+      function setRelease(expected, overrides = {}) {
+        const fixture = helmStorageFixture(42, expected);
+        storage.set(expected.release, { metadata: fixture, values: fixture, history: fixture, ...overrides });
+      }
+      for (const environment of ["staging", "production"]) {
+        const commands = planClusterAddons({ environment })
+          .map(({ command }) => command)
+          .filter(([tool, verb]) => tool === "helm" && verb === "upgrade");
+        for (const { releaseName: release, namespace, version, appVersion } of [
+          pinned.ingressNginx,
+          ...(environment === "production" ? [pinned.argoRollouts] : []),
+        ]) {
+          const command = commands.find((args) => readDoksHelmUpgrade(args).release === release);
+          const material =
+            environment === "staging"
+              ? [
+                  ...command,
+                  "--set-string",
+                  "controller.annotations.chasesets\\.com/ingress-apply-id=staging-ingress-1-1",
+                ]
+              : command;
+          const values = decodeDoksValuesRender(
+            await helm("template", planDoksValuesRender(material, pinned.clusterIssuers.chartPath)),
+          );
+          if (release === "ingress-nginx") {
+            assert.equal(
+              values.controller.service.annotations["service.beta.kubernetes.io/do-loadbalancer-name"],
+              `chase-sets-${environment}-doks-ingress`,
+            );
+            assert.equal(
+              values.controller.annotations?.["chasesets.com/ingress-apply-id"],
+              environment === "staging" ? "staging-ingress-1-1" : undefined,
+            );
+          }
+          const entry = { release, namespace, chart: release, version, appVersion, values };
+          setRelease(entry);
+          assert.deepEqual(await verifyDoksHelmRelease({ kubeContext: environment, expected: entry, readHelm }), {
+            status: "verified",
+            revision: 42,
+            deployedAt,
+          });
+          const verify = () => verifyDoksHelmRelease({ kubeContext: environment, expected: entry, readHelm });
+          for (const [type, change, reason] of [
+            ["metadata", { appVersion: "v0.0.0" }, "metadata-mismatch"],
+            ["history", { chart: "foreign-chart" }, "history-mismatch"],
+            ["history", { appVersion: "v0.0.0" }, "history-mismatch"],
+            ["values", { values: { ...entry.values, unexpectedAdditionalValue: true } }, "values-mismatch"],
+          ]) {
+            setRelease(entry, { [type]: helmStorageFixture(42, { ...entry, ...change }) });
+            assert.deepEqual(await verify(), { status: "drift", reason }, `${environment} ${entry.release} ${type}`);
+          }
+          setRelease(entry, { history: helmStorageFixture(43, entry) });
+          assert.deepEqual(await verify(), { status: "unknown", reason: "revision-changed" });
+        }
+      }
+      assert.deepEqual(refused, []);
+      assert(!reads.some(([type]) => type === "template"), "local values rendering contacted the cluster");
+      assert.equal(commands.filter((type) => type === "template").length, 3);
+      assert(reads.every(([, method]) => method === "GET"));
+    } finally {
+      if (server.listening) await new Promise((resolve) => server.close(resolve));
+      await unlink(config).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      await rmdir(home);
+    }
+  });
+}
