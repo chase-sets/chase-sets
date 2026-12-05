@@ -22,6 +22,26 @@ const context = {
 };
 
 describe("commercial terms agreement runtime", () => {
+  it.each([
+    { input: "omitted parameters", params: undefined },
+    { input: "omitted account ID", params: {} },
+    { input: "null account ID", params: { accountId: null } },
+    { input: "blank account ID", params: { accountId: " " } },
+    { input: "malformed account ID", params: { accountId: "seller_synthetic" } },
+    { input: "prefix-only account ID", params: { accountId: "acc_" } },
+    { input: "padded account ID", params: { accountId: " acc_synthetic " } },
+  ])("refuses $input before querying agreements", async ({ params }) => {
+    const db = { query: vi.fn(async () => ({ rows: [] })) };
+    const { eventStore } = createInMemoryEventStore();
+    const policies = createCommercialTermsPolicyRuntime({ eventStore, db });
+    const runtime = createAgreementRuntime({ policies, db });
+
+    await expect(Reflect.apply(runtime.listAccountAgreements, undefined, [params])).rejects.toThrow(
+      "A valid Account ID is required.",
+    );
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
   it("propagates account name, display name and id through list, detail and options", async () => {
     const identity = {
       account_id: "acc_demo",
@@ -48,7 +68,10 @@ describe("commercial terms agreement runtime", () => {
     };
     const policies = createCommercialTermsPolicyRuntime({ eventStore, db: db as never });
     const runtime = createAgreementRuntime({ policies, db: db as never });
-    expect(await runtime.listAgreements({})).toMatchObject({ items: [identity], total: 1 });
+    expect(await runtime.listAccountAgreements({ accountId: identity.account_id })).toMatchObject({
+      items: [identity],
+      total: 1,
+    });
     expect(await runtime.getAgreement("cag_demo")).toMatchObject({ ...identity, history: [] });
     expect(await runtime.listAccountOptions()).toEqual([option]);
   });
