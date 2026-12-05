@@ -223,7 +223,9 @@ import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
-  type MarketplaceServices,
+  readMarketplaceChannelInboundClampSource,
+  readMarketplaceInventoryDraftListingConsumer,
+  readMarketplaceOfferAcceptanceTerms,
 } from "@chase-sets/marketplace/server";
 
 export type PlatformIdentityServices = Readonly<{
@@ -279,10 +281,8 @@ export function createPlatformApiHost(
     }>,
 ): ApiHostRuntime & Readonly<{ initializeListingAuthority: () => Promise<void> }> {
   let runtime: ApiHostRuntime | null = null;
-  const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer(
-    () =>
-      (runtime?.services.marketplace as Pick<MarketplaceServices, "inventoryDraftListingConsumer"> | undefined)
-        ?.inventoryDraftListingConsumer,
+  const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer(() =>
+    readMarketplaceInventoryDraftListingConsumer(runtime?.services.marketplace),
   );
   const runtimeProfile = options.runtimeProfile ?? "public";
   const commercialTermsPool = getPlatformApiPool(options.pools["commercial-terms"]);
@@ -529,8 +529,8 @@ export function createPlatformApiHost(
             }),
           }
         : {}),
-      offerAcceptanceTermsSource: createMarketplaceOfferAcceptanceTermsSource(
-        () => (runtime?.services.marketplace as MarketplaceServices | undefined)?.offers,
+      offerAcceptanceTermsSource: createMarketplaceOfferAcceptanceTermsSource(() =>
+        readMarketplaceOfferAcceptanceTerms(runtime?.services.marketplace),
       ) satisfies CheckoutOfferAcceptanceTermsSource,
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
@@ -578,9 +578,8 @@ export function createPlatformApiHost(
           }
         : {}),
       inventorySavedListImportBatchCreator,
-      marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(
-        Boolean(marketplacePool),
-        () => runtime?.services.marketplace as Pick<MarketplaceServices, "channelInboundClamp"> | undefined,
+      marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
+        readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createConnectorOAuthService(

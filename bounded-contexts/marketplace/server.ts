@@ -23,7 +23,12 @@ export {
   type MarketplaceChannelInboundClampRecoveryResult,
   type MarketplaceChannelInboundClampResult,
 } from "./features/channel-inbound-clamp/domain/contracts";
-export type { MarketplaceServices } from "./support/runtime-support/services";
+export {
+  readMarketplaceChannelInboundClampSource,
+  readMarketplaceInventoryDraftListingConsumer,
+  readMarketplaceOfferAcceptanceTerms,
+  type MarketplaceServices,
+} from "./support/runtime-support/services";
 export {
   bindInventoryDraftListingConsumer,
   type InventoryDraftListingConsumer,
