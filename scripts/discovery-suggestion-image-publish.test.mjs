@@ -93,11 +93,18 @@ it("requires the exact archive, config, platform, user and command on load", () 
   expect(() => verifyArchiveHash(hash, hash)).not.toThrow();
   expect(() => verifyArchiveHash("b".repeat(64), hash)).toThrow("archive");
   expect(() => verifyTestedImage([inspected], id)).not.toThrow();
+  const configWithoutEntrypoint = { User: "65532:65532", Cmd: ["/usr/local/bin/corten-discovery-api"] };
+  expect(() => verifyTestedImage([{ ...inspected, Config: configWithoutEntrypoint }], id)).not.toThrow();
+  expect(() =>
+    verifyTestedImage([{ ...inspected, Config: { ...configWithoutEntrypoint, Entrypoint: [] } }], id),
+  ).not.toThrow();
   for (const row of [
     { ...inspected, Id: other },
     { ...inspected, Architecture: "arm64" },
     { ...inspected, Config: { ...inspected.Config, User: "0" } },
     { ...inspected, Config: { ...inspected.Config, Cmd: ["sh"] } },
+    { ...inspected, Config: { ...configWithoutEntrypoint, Entrypoint: ["/bin/sh"] } },
+    { ...inspected, Config: { ...configWithoutEntrypoint, Entrypoint: "" } },
   ]) {
     expect(() => verifyTestedImage([row], id)).toThrow("tested config and platform");
   }

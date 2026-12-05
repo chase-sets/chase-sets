@@ -98,6 +98,8 @@ export async function assertUnusedTag(read) {
 }
 
 export function verifyTestedImage(inspect, imageId) {
+  // Docker can omit an unset Entrypoint from image inspect.
+  const entrypoint = inspect?.[0]?.Config?.Entrypoint;
   requireProof(
     matches(digest, imageId) &&
       Array.isArray(inspect) &&
@@ -107,8 +109,7 @@ export function verifyTestedImage(inspect, imageId) {
       inspect[0].Architecture === "amd64" &&
       !inspect[0].Variant &&
       inspect[0].Config?.User === "65532:65532" &&
-      (inspect[0].Config.Entrypoint === null ||
-        (Array.isArray(inspect[0].Config.Entrypoint) && inspect[0].Config.Entrypoint.length === 0)) &&
+      (entrypoint === undefined || entrypoint === null || (Array.isArray(entrypoint) && entrypoint.length === 0)) &&
       JSON.stringify(inspect[0].Config.Cmd) === '["/usr/local/bin/corten-discovery-api"]',
     "Local image does not match the required tested config and platform.",
   );
