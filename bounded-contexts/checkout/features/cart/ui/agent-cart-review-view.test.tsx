@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectUcpCapture } from "@chase-sets/platform-runtime/ucp-schema-test-support";
 import { AgentCartReviewView } from "./agent-cart-review-view";
-import fixtures from "./agent-checkout-fixtures.json";
-import requiresAction from "./requires_action.negative.json";
+import fixtures from "../../sessions/ui/agent-checkout-fixtures.json";
+import requiresAction from "../../sessions/ui/requires_action.negative.json";
 
 const result = (structuredContent: unknown) => ({ kind: "result" as const, result: { structuredContent } });
 const continueButton = () => screen.queryByRole("button", { name: "Continue checkout" });
