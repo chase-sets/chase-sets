@@ -298,6 +298,16 @@
           ]
         },
         {
+          "routePath": "/admin/session",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            { "readModelTable": "identity_sessions" },
+            { "readModelTable": "auth_identity_user_memberships" },
+            { "readModelTable": "auth_identity_memberships" },
+            { "readModelTable": "auth_identity_users" }
+          ]
+        },
+        {
           "routePath": "/sessions/:id",
           "methods": ["GET", "HEAD"],
           "dependencies": [
@@ -311,6 +321,9 @@
   ],
   "anonymousRoutes": [
     { "routePath": "/api/auth/session", "methods": ["GET", "HEAD"] },
+    { "routePath": "/api/auth/admin/session", "methods": ["GET", "HEAD"] },
+    { "routePath": "/api/auth/admin/social/google/start", "methods": ["GET", "HEAD"] },
+    { "routePath": "/api/auth/admin/pilot/social/google/start", "methods": ["GET", "HEAD"] },
     { "routePath": "/api/auth/registration-consent", "methods": ["GET", "HEAD"] },
     { "routePath": "/api/auth/register", "methods": ["POST"] },
     { "routePath": "/api/auth/password-sign-in", "methods": ["POST"] },
@@ -962,6 +975,34 @@
       },
       "proof": {
         "tests": ["infrastructure/platform-runtime/auth.test.ts"]
+      }
+    },
+    {
+      "id": "auth.admin-current-session-fresh-read",
+      "owner": "auth",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeIds": ["sign-in", "account-select"],
+        "actions": ["Complete Admin sign-in or account selection"],
+        "command": "Auth browser authentication that starts the selected account session"
+      },
+      "destination": {
+        "routeIds": ["sessions"],
+        "apiContextName": "auth",
+        "apiRoutePath": "/admin/session",
+        "readModelTables": ["identity_sessions"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Admin forwards the Auth receipt to the admin session read. That route waits before resolving the current actor and does not fall back to the ordinary session route."
+        }
+      },
+      "proof": {
+        "tests": ["deployables/platform-api/__tests__/app.test.ts", "bounded-contexts/auth/support/route-support/auth-host.test.ts"]
       }
     },
     {

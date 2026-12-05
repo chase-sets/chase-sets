@@ -241,6 +241,8 @@ export const PERMISSION_KEYS = [
   "reputation.manage",
   "reputation.view",
   "support.manage",
+  "support.platform.manage",
+  "support.platform.view",
   // Customer Feedback attention checks this; no role grants it.
   "support.notify",
   "support.remedies.approve",
@@ -323,6 +325,8 @@ export const ROLE_PERMISSIONS = {
     "reported-content.view",
     "security.manage",
     "support.manage",
+    "support.platform.manage",
+    "support.platform.view",
     "support.remedies.approve",
     "support.remedies.approve-elevated",
     "support.remedies.correct",

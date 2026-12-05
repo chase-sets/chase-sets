@@ -1,7 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { sessionRoutes } from "../../features/sessions/api/route";
 import { revokeSession, type AuthServices } from "../runtime-support/services";
-import { resolveActorFromRequest } from "../runtime-support/runtime";
+import { resolveActorFromRequest, resolveAdminActorFromRequest } from "../runtime-support/runtime";
 import { createPermissionGuard, getRequiredContext, type AuthApiApp } from "./support";
 
 export function registerSessionApiRoutes(app: AuthApiApp, services: AuthServices) {
@@ -29,6 +29,16 @@ export function registerSessionApiRoutes(app: AuthApiApp, services: AuthServices
     // `sessionProvenance` stays server-side: in-process readers decide current
     // Session eligibility through `currentAuthSessionIdOf`, and the public
     // `/session` actor keeps its existing shape.
+    const { sessionProvenance: _sessionProvenance, ...publicActor } = actor;
+    return c.json({ actor: publicActor });
+  });
+
+  app.get("/admin/session", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const actor = await resolveAdminActorFromRequest(services, c.req.raw);
+    if (!actor) {
+      return c.json({ error: t("auth.support.apiSupport.sessionRoutes.authentication.required") }, 401);
+    }
     const { sessionProvenance: _sessionProvenance, ...publicActor } = actor;
     return c.json({ actor: publicActor });
   });
