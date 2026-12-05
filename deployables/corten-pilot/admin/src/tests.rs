@@ -77,11 +77,12 @@ fn written(status: StatusCode, id: &str) -> Response {
     (status, headers, Json(json!({ "id": id, "version": 2 }))).into_response()
 }
 
-/// Auth's Google Workspace sign-in: the start redirects to the provider, back to the origin the
-/// request's `Host` names; the return with code `good` starts a session and goes to `/catalog`, and
-/// any other code goes back to the sign-in with `admin_permission_required`. A return with no code (a
-/// cancelled sign-in) or the state `spent` is Auth's `invalid_state`, which it answers before it reads the
-/// state's journey, so at its journey-less `/sign-in` (social-login-routes.ts's `redirectToFallback`).
+const WORKSPACE_MARKER: &str = "x-auth-admin-pilot-workspace";
+const BOUND_PAGE: &str = "/catalog/integrations/evidence/obs1?caseId=x&order=2";
+const WEB_ONLY_PAGE: &str = "/catalog/integrations/observation-evidence/obs1";
+
+/// Auth marks only outcomes belonging to the pilot Workspace start. Missing/spent state and
+/// ordinary Google sign-in share the callback but have no such proof.
 fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let step = match uri.path() {
         "/api/auth/admin/pilot/social/google/start" => "start",
@@ -93,6 +94,11 @@ fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Resp
     }
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let found = |to: String| (StatusCode::FOUND, [(header::LOCATION, to)]).into_response();
+    let marked = |mut res: Response| {
+        res.headers_mut().insert(WORKSPACE_MARKER, "1".parse().unwrap());
+        res.headers_mut().insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
+        res
+    };
     Some(match step {
         "start" => {
             found(format!("https://provider.test/authorize?hd=chasesets.test&back=http://{host}/api/auth/social/google/callback"))
@@ -101,21 +107,38 @@ fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Resp
             found("/sign-in?socialLoginError=invalid_state".to_owned())
         }
         "callback" if uri.query().is_some_and(|q| q.contains("code=good")) => {
-            let mut res = found("/not-an-admin-route?caseId=x&order=2".to_owned());
+            let mut res = found(BOUND_PAGE.to_owned());
             let cookie = format!("{}={}; Path=/; SameSite=Lax", "chase_sets_session", "tok_workspace");
             res.headers_mut().append(header::SET_COOKIE, cookie.parse().unwrap());
+            marked(res)
+        }
+        "callback" if uri.query() == Some("code=two") => marked(
+            (
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, "/access/account-select"),
+                    (header::SET_COOKIE, "chase_sets_account_selection=sel_workspace; Path=/"),
+                ],
+            )
+                .into_response(),
+        ),
+        "callback" if uri.query() == Some("code=invalid") => marked(found("https://outside.test".into())),
+        "callback" if uri.query() == Some("code=bound-other") => marked(found(WEB_ONLY_PAGE.into())),
+        "callback" if matches!(uri.query(), Some("code=ordinary" | "code=zero" | "code=true")) => {
+            let mut res = found(WEB_ONLY_PAGE.into());
+            if let Some(value) = match uri.query() {
+                Some("code=zero") => Some("0"),
+                Some("code=true") => Some("true"),
+                _ => None,
+            } {
+                res.headers_mut().insert(WORKSPACE_MARKER, value.parse().unwrap());
+            }
+            for cookie in ["chase_sets_session=ordinary; Path=/", "chase_sets_account_selection=; Max-Age=0"] {
+                res.headers_mut().append(header::SET_COOKIE, cookie.parse().unwrap());
+            }
             res
         }
-        "callback" if uri.query() == Some("code=two") => (
-            StatusCode::FOUND,
-            [
-                (header::LOCATION, "/access/account-select"),
-                (header::SET_COOKIE, "chase_sets_account_selection=sel_workspace; Path=/"),
-            ],
-        )
-            .into_response(),
-        "callback" if uri.query() == Some("code=invalid") => found("https://outside.test".into()),
-        _ => found("/access/sign-in?socialLoginError=admin_permission_required".to_owned()),
+        _ => marked(found("/access/sign-in?socialLoginError=admin_permission_required".to_owned())),
     })
 }
 /// Auth's sign-in routes, as far as the sign-in page uses them: `staff@example.test` with `right`
@@ -182,7 +205,7 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
                 "acc_ops" => "/catalog",
                 "acc_root" => "/",
                 "acc_unknown" => "/not-an-admin-route?caseId=x&order=2",
-                "acc_platform" => "/not-an-admin-route?caseId=x&order=2",
+                "acc_platform" => BOUND_PAGE,
                 "acc_fragment" => "/catalog#fragment",
                 "acc_unsafe" => "//outside.test",
                 _ => return Some((StatusCode::FORBIDDEN, Json(json!({"error": "Account selection denied."}))).into_response()),
@@ -1415,7 +1438,48 @@ async fn workspace_hint_uses_the_mounted_get_page_in_both_the_browser_and_local_
         assert_eq!(pilot.calls_to(START).pop().unwrap().path, format!("{START}?returnTo={href}"));
     }
     let (_, headers, _) = pilot.send(get("/support/customer-feedback/attention?caseId=x", None)).await;
-    assert_eq!(headers[header::LOCATION], "/access/sign-in?returnTo=%2Fsupport%2Fcustomer-feedback%2Fattention%3FcaseId%3Dx");
+    let sign_in = headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(
+        sign_in,
+        "/access/sign-in?returnTo=%2Fsupport%2Fcustomer-feedback&workspaceReturnTo=%2Fsupport%2Fcustomer-feedback%2Fattention%3FcaseId%3Dx"
+    );
+    let (_, _, html) = pilot.send(get(sign_in, None)).await;
+    assert!(html.contains(r#"name="returnTo" value="/support/customer-feedback""#));
+    assert!(html.contains(&format!(r#"href="{START}?returnTo=%2Fsupport%2Fcustomer-feedback%2Fattention%3FcaseId%3Dx""#)));
+}
+
+#[tokio::test]
+async fn a_guarded_post_returns_password_and_workspace_to_the_list_not_the_action() {
+    let pilot = Pilot::new().await;
+    let (status, headers, _) =
+        pilot.send(visitor_post("/catalog/integrations/catalog-sync?providerKey=tcgplayer", None, "")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sign_in = headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(sign_in, "/access/sign-in?returnTo=%2Fcatalog%2Fintegrations");
+    let (_, _, html) = pilot.send(get(sign_in, None)).await;
+    assert!(html.contains(r#"href="/api/auth/admin/pilot/social/google/start?returnTo=%2Fcatalog%2Fintegrations""#));
+    let (status, headers, _) =
+        pilot.send(visitor_post(sign_in, None, "intent=password&email=staff%40example.test&password=right")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/catalog/integrations");
+    assert!(set_cookies(&headers).iter().any(|c| c.starts_with("chase_sets_session=tok_staff;")));
+}
+
+#[tokio::test]
+async fn ordinary_google_callback_without_workspace_proof_keeps_the_web_fallback_and_cookies() {
+    let pilot = Pilot::new().await;
+    for code in ["ordinary", "zero", "true"] {
+        let mut request = get(&format!("/api/auth/social/google/callback?code={code}"), None);
+        request.headers_mut().insert(WORKSPACE_MARKER, "1".parse().unwrap());
+        let (status, headers, _) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(headers[header::LOCATION].to_str().unwrap(), format!("http://localhost:7752{WEB_ONLY_PAGE}"));
+        assert_eq!(set_cookies(&headers), ["chase_sets_session=ordinary; Path=/", "chase_sets_account_selection=; Max-Age=0"]);
+        assert!(!headers.contains_key(WORKSPACE_MARKER));
+    }
+    let calls = pilot.calls_to("/api/auth/social/google/callback");
+    assert_eq!(calls.len(), 3, "one upstream request per callback");
+    assert!(calls.iter().all(|c| !c.headers.contains_key(WORKSPACE_MARKER)));
 }
 
 #[tokio::test]
@@ -1441,17 +1505,18 @@ async fn google_workspace_goes_through_auth_and_comes_back_to_the_pages_origin()
     let callback = pilot.calls_to("/api/auth/social/").pop().unwrap();
     assert_eq!(callback.method, Method::GET);
     assert_eq!(callback.path, "/api/auth/social/google/callback?state=st_1&code=good");
-    assert_eq!(
-        (status, headers[header::LOCATION].to_str().unwrap()),
-        (StatusCode::FOUND, "/not-an-admin-route?caseId=x&order=2")
-    );
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::FOUND, BOUND_PAGE));
     assert!(set_cookies(&headers).iter().any(|c| c.starts_with("chase_sets_session=tok_workspace;")), "{headers:?}");
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "a session's answer: {headers:?}");
 
     let (_, invalid, _) = pilot.send(get("/api/auth/social/google/callback?code=invalid", None)).await;
+    assert!(!headers.contains_key(WORKSPACE_MARKER));
     assert_eq!(invalid[header::LOCATION], "/");
+    let (_, bound, _) = pilot.send(get("/api/auth/social/google/callback?code=bound-other", None)).await;
+    assert_eq!(bound[header::LOCATION], WEB_ONLY_PAGE, "do not select another host after issuance");
     let (_, two, _) = pilot.send(get("/api/auth/social/google/callback?code=two", None)).await;
     assert_eq!(two[header::LOCATION], "/access/account-select");
+    assert!(!two.contains_key(WORKSPACE_MARKER));
     let cookies = set_cookies(&two);
     let cookie = cookies[0].split(';').next().unwrap();
     let mut select = get("/access/account-select", None);
@@ -1466,6 +1531,8 @@ async fn google_workspace_goes_through_auth_and_comes_back_to_the_pages_origin()
     let (_, headers, _) = pilot.send(get("/api/auth/social/google/callback?state=st_1&code=outsider", None)).await;
     let back = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert_eq!(back, "/access/sign-in?socialLoginError=admin_permission_required");
+    assert!(!headers.contains_key(WORKSPACE_MARKER));
+    assert!(set_cookies(&headers).is_empty());
     let (status, _, html) = pilot.send(get(&back, None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("This Workspace user does not have access to this admin area."), "{html}");
@@ -2872,7 +2939,10 @@ async fn the_catalog_is_an_area_with_its_own_guard_and_stylesheet() {
     let pilot = Pilot::new().await;
     let (status, headers, _) = pilot.send(get("/catalog/dimensions/dim_seed", None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/access/sign-in?returnTo=%2Fcatalog%2Fdimensions%2Fdim_seed");
+    assert_eq!(
+        headers[header::LOCATION],
+        "/access/sign-in?returnTo=%2Fcatalog%2Fdimensions&workspaceReturnTo=%2Fcatalog%2Fdimensions%2Fdim_seed"
+    );
     let (status, _, _) = pilot.send(get("/catalog/dimensions", Some("reader"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "catalog.view is needed to read");
     let (status, _, _) = pilot.send(get("/catalog/dimensions", Some("catalog-reader"))).await;

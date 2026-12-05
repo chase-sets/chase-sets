@@ -107,6 +107,7 @@ pub mod sign_out {
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
     pub return_to: Option<String>,
+    pub workspace_return_to: Option<String>,
     pub sign_in_identifier: Option<String>,
     pub sign_in_method: Option<String>,
     pub social_login_error: Option<String>,
@@ -352,16 +353,22 @@ pub(crate) async fn workspace_start(
 ) -> corten::Result<Relay> {
     let caller = config.platform.caller(&headers, config.proto, None);
     let path = workspace(&req, start.back.return_to.as_deref()).href();
-    workspace_relay(&caller, &headers, &path, false).await
+    workspace_relay(&caller, &headers, &path, None).await
 }
 
-async fn workspace_relay(caller: &Caller<'_>, headers: &HeaderMap, path: &str, callback: bool) -> corten::Result<Relay> {
+async fn workspace_relay(caller: &Caller<'_>, headers: &HeaderMap, path: &str, callback: Option<&Req>) -> corten::Result<Relay> {
     let mut sent = caller.request_unfollowed(crate::api::Method::GET, path, "auth");
-    if let Some(host) = headers.get(header::HOST) {
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         sent = sent.header(header::HOST, host);
     }
     let gateway = |error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY);
     let res = sent.send().await.map_err(gateway)?;
+    if let Some(req) = callback {
+        let mut markers = res.headers().get_all("x-auth-admin-pilot-workspace").iter();
+        if !(markers.next().is_some_and(|v| v == "1") && markers.next().is_none()) {
+            return platform::auth::social_answer(res, |path| ordinary_target(req, path)).await;
+        }
+    }
     let status = res.status();
     let mut kept = HeaderMap::new();
     for name in [header::CACHE_CONTROL, header::CONTENT_TYPE, header::REFERRER_POLICY] {
@@ -370,16 +377,14 @@ async fn workspace_relay(caller: &Caller<'_>, headers: &HeaderMap, path: &str, c
         }
     }
     if let Some(location) = res.headers().get(header::LOCATION) {
-        let value = if callback {
-            let path = location.to_str().unwrap_or("/");
-            let refusal = if res.headers().contains_key(header::SET_COOKIE) { None } else { journeyless_refusal(path) };
-            refusal.unwrap_or_else(|| bound_target(path)).parse().map_err(corten::Error::new)?
+        let value = if callback.is_some() {
+            bound_target(location.to_str().unwrap_or("/")).parse().map_err(corten::Error::new)?
         } else {
             location.clone()
         };
         kept.insert(header::LOCATION, value);
     }
-    if callback {
+    if callback.is_some() {
         for cookie in res.headers().get_all(header::SET_COOKIE) {
             kept.append(header::SET_COOKIE, cookie.clone());
         }
@@ -439,7 +444,7 @@ fn with_auth_cookie(res: corten::HtmlResponse, config: &Config, keep: SetCookie)
 
 fn render(req: &Req, status: StatusCode, screen: &SignInScreen) -> HtmlResult {
     let t: SignInMsg = req.t();
-    let workspace = workspace(req, screen.ask.return_to.as_deref());
+    let workspace = workspace(req, screen.ask.workspace_return_to.as_deref().or(screen.ask.return_to.as_deref()));
     let page = html! {
         <Layout req={req} viewer={None} title={t.route_sign_in()} head={html! { <meta name="robots" content="noindex"> }}>
             <views::SignInPage t={t} screen={screen} workspace={&workspace} />
@@ -477,10 +482,14 @@ pub(crate) async fn social(
     if route.provider.as_str() == "google" && route.step.as_str() == "callback" {
         let callback = crate::site::files::SocialSignIn { provider: "google", step: "callback" }.href().to_string();
         let path = uri.query().map_or_else(|| callback.clone(), |query| format!("{callback}?{query}"));
-        return workspace_relay(&caller, &headers, &path, true).await;
+        return workspace_relay(&caller, &headers, &path, Some(&req)).await;
     }
-    let place = |path: &str| journeyless_refusal(path).or_else(|| destination(&req, path).map(|to| to.to_string()));
+    let place = |path: &str| ordinary_target(&req, path);
     platform::auth::social(&caller, &headers, route.provider.as_str(), route.step.as_str(), uri.query(), place).await
+}
+
+fn ordinary_target(req: &Req, path: &str) -> Option<String> {
+    journeyless_refusal(path).or_else(|| destination(req, path).map(|to| to.to_string()))
 }
 
 /// The catalog's sign-in: the same page, at the access sign-in's address.

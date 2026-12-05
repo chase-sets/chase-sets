@@ -60,7 +60,8 @@ struct AdminSession {
 
 /// Older social sessions without Auth's Workspace proof must sign in again at the admin entry.
 async fn viewer(parts: &Parts, config: &Shared) -> Result<Viewer, Refused> {
-    let sign_in = || match crate::app::sign_in_at(parts.uri.path_and_query().map_or("/", |target| target.as_str())) {
+    let workspace_get = parts.uri.path_and_query().filter(|_| parts.method == Method::GET);
+    let sign_in = || match crate::app::guard_sign_in_at(parts.uri.path(), workspace_get.map(|target| target.as_str())) {
         Some(to) => Refused::sign_in(&to),
         None => Refused::unavailable("admin-web's sign-in address does not parse"),
     };
