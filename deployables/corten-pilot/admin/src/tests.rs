@@ -83,7 +83,11 @@ fn written(status: StatusCode, id: &str) -> Response {
 /// cancelled sign-in) or the state `spent` is Auth's `invalid_state`, which it answers before it reads the
 /// state's journey, so at its journey-less `/sign-in` (social-login-routes.ts's `redirectToFallback`).
 fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
-    let step = uri.path().strip_prefix("/api/auth/social/google/")?;
+    let step = match uri.path() {
+        "/api/auth/admin/pilot/social/google/start" => "start",
+        "/api/auth/social/google/callback" => "callback",
+        _ => return None,
+    };
     if *method != Method::GET {
         return None;
     }
@@ -97,11 +101,20 @@ fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Resp
             found("/sign-in?socialLoginError=invalid_state".to_owned())
         }
         "callback" if uri.query().is_some_and(|q| q.contains("code=good")) => {
-            let mut res = found("/catalog".to_owned());
+            let mut res = found("/not-an-admin-route?caseId=x&order=2".to_owned());
             let cookie = format!("{}={}; Path=/; SameSite=Lax", "chase_sets_session", "tok_workspace");
             res.headers_mut().append(header::SET_COOKIE, cookie.parse().unwrap());
             res
         }
+        "callback" if uri.query() == Some("code=two") => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, "/access/account-select"),
+                (header::SET_COOKIE, "chase_sets_account_selection=sel_workspace; Path=/"),
+            ],
+        )
+            .into_response(),
+        "callback" if uri.query() == Some("code=invalid") => found("https://outside.test".into()),
         _ => found("/access/sign-in?socialLoginError=admin_permission_required".to_owned()),
     })
 }
@@ -152,15 +165,29 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             ("pc_1", "123456") => started("tok_phone"),
             _ => unknown(),
         },
-        "/api/auth/account-selection/resolve" if text("selectionToken") == "sel_1" => Json(json!({
-            "memberships": [
-                { "accountId": "acc_platform", "accountName": "Chase Sets Platform", "roleLabel": "Platform admin" },
-                { "accountId": "acc_ops", "accountName": "Chase Sets Operations", "roleLabel": "Operator" },
-            ],
-        }))
-        .into_response(),
+        "/api/auth/account-selection/resolve" if matches!(text("selectionToken").as_str(), "sel_1" | "sel_workspace") => {
+            Json(json!({
+                "memberships": [
+                    { "accountId": "acc_platform", "accountName": "Chase Sets Platform", "roleLabel": "Platform admin" },
+                    { "accountId": "acc_ops", "accountName": "Chase Sets Operations", "roleLabel": "Operator" },
+                ],
+            }))
+            .into_response()
+        }
         "/api/auth/account-selection/complete" if text("selectionToken") == "sel_1" && text("accountId") == "acc_ops" => {
             started("tok_ops")
+        }
+        "/api/auth/account-selection/complete" if text("selectionToken") == "sel_workspace" => {
+            let bound = match text("accountId").as_str() {
+                "acc_ops" => "/catalog",
+                "acc_root" => "/",
+                "acc_unknown" => "/not-an-admin-route?caseId=x&order=2",
+                "acc_platform" => "/not-an-admin-route?caseId=x&order=2",
+                "acc_fragment" => "/catalog#fragment",
+                "acc_unsafe" => "//outside.test",
+                _ => return Some((StatusCode::FORBIDDEN, Json(json!({"error": "Account selection denied."}))).into_response()),
+            };
+            Json(json!({"type": "session-started", "sessionToken": "tok_workspace", "session": {"expires_at": later}, "returnTo": bound})).into_response()
         }
         "/api/auth/account-selection/resolve" | "/api/auth/account-selection/complete" => unknown(),
         "/api/auth/sign-out" => Json(json!({ "ok": true })).into_response(),
@@ -191,7 +218,13 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
-    if uri.path() == "/api/auth/session" {
+    if uri.path() == "/api/auth/session" && cookie.contains("chase_sets_session=ordinary-social") {
+        return Json(json!({ "actor": { "userId": "usr_1", "accountId": "acc_platform", "roleKey": "platform-admin", "permissions": ["catalog.view"] } })).into_response();
+    }
+    if uri.path() == "/api/auth/admin/session" {
+        if cookie.contains("chase_sets_session=no-actor") {
+            return Json(json!({ "actor": null })).into_response();
+        }
         let actor = |permissions: &[&str]| {
             Json(json!({ "actor": { "userId": "usr_1", "accountId": "acc_platform", "roleKey": "platform_admin", "permissions": permissions } }))
                 .into_response()
@@ -235,7 +268,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             actor(&["platform-feedback.view", "customer-feedback.privacy.export-sensitive-feedback"])
         } else if cookie.contains("chase_sets_session=feedback-viewer") {
             actor(&["platform-feedback.view"])
-        } else if cookie.contains("chase_sets_session=support-viewer") || cookie.contains("chase_sets_session=attention-down") {
+        } else if cookie.contains("chase_sets_session=attention-") {
+            actor(&["support.platform.view"])
+        } else if cookie.contains("chase_sets_session=support-viewer") {
             actor(&["support.view"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
@@ -772,6 +807,12 @@ fn platform_feedback(method: &Method, rest: &str, body: &str) -> Response {
 /// API's, so the page draws it as given whatever the clock says. A `caseId` keeps only that
 /// case's items; one that is not a case ID is refused with a 400, as the API refuses it.
 fn feedback_attention(cookie: &str, query: &str) -> Response {
+    if cookie.contains("attention-forbidden") {
+        return refusal(StatusCode::FORBIDDEN, "forbidden", "Forbidden.");
+    }
+    if cookie.contains("attention-missing") {
+        return refusal(StatusCode::NOT_FOUND, "not_found", "Not found.");
+    }
     if cookie.contains("attention-down") {
         return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.");
     }
@@ -1277,7 +1318,7 @@ async fn the_sign_in_asks_for_an_email_or_phone_then_offers_its_methods() {
     let (status, _, html) = pilot.send(get("/access/sign-in?returnTo=%2Fcatalog", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"href="/api/auth/social/google/start?journey=admin&amp;returnTo=%2Fcatalog" data-reload>"#),
+        html.contains(r#"href="/api/auth/admin/pilot/social/google/start?returnTo=%2Fcatalog" data-reload>"#),
         "Google Workspace through the pilot's relay, back to the page, never prefetched: {html}"
     );
     assert!(html.contains(r#"<form class="sign-in-page__form" method="get" action="/access/sign-in">"#), "{html}");
@@ -1341,21 +1382,88 @@ async fn a_password_starts_the_session_and_goes_back_to_the_page() {
 }
 
 #[tokio::test]
+async fn workspace_hint_uses_the_mounted_get_page_in_both_the_browser_and_local_relay() {
+    let pilot = Pilot::new().await;
+    const START: &str = "/api/auth/admin/pilot/social/google/start";
+    for (hint, expected) in [
+        (
+            "/catalog/integrations/evidence/obs1?stage=review&scope=a%2Fb",
+            "/catalog/integrations/evidence/obs1?stage=review&scope=a%2Fb",
+        ),
+        ("/catalog/integrations/import-preview?scope=one&scope=two", "/catalog/integrations/import-preview?scope=one&scope=two"),
+        ("/catalog/integrations/observation-evidence/obs1", "/"),
+        ("/catalog/integrations/catalog-sync", "/"),
+        ("/access/sign-in", "/"),
+        ("/access/account-select", "/"),
+        ("/api/auth/social/google/callback", "/"),
+        ("/offline", "/"),
+        ("/growth/waitlist/export", "/"),
+        ("/health/ready", "/"),
+        ("/favicon.ico", "/"),
+        ("https://outside.test", "/"),
+        ("//outside.test", "/"),
+        ("/catalog/fields/a\\b", "/"),
+        ("/catalog/fields/a\nb", "/"),
+        ("/catalog/fields/a%2Fb", "/"),
+        ("/catalog#fragment", "/"),
+        ("/catalog/fields/%ZZ", "/"),
+    ] {
+        let encoded = crate::api::segment(hint);
+        let (_, _, html) = pilot.send(get(&format!("/access/sign-in?returnTo={encoded}"), None)).await;
+        let href = html.split_once(&format!("href=\"{START}?returnTo=")).unwrap().1.split('"').next().unwrap();
+        assert_eq!(percent_encoding::percent_decode_str(href).decode_utf8().unwrap(), expected, "{hint}");
+        let (status, _, _) = pilot.send(get(&format!("{START}?returnTo={encoded}&journey=link"), None)).await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(pilot.calls_to(START).pop().unwrap().path, format!("{START}?returnTo={href}"));
+    }
+    let (_, headers, _) = pilot.send(get("/support/customer-feedback/attention?caseId=x", None)).await;
+    assert_eq!(headers[header::LOCATION], "/access/sign-in?returnTo=%2Fsupport%2Fcustomer-feedback%2Fattention%3FcaseId%3Dx");
+}
+
+#[tokio::test]
 async fn google_workspace_goes_through_auth_and_comes_back_to_the_pages_origin() {
     let pilot = Pilot::new().await;
-    let start = "/api/auth/social/google/start?journey=admin&returnTo=%2Fcatalog";
+    let start = "/api/auth/admin/pilot/social/google/start?journey=link&returnTo=%2Fcatalog&extra=discard";
     let (status, headers, _) = pilot.send(get(start, None)).await;
     assert_eq!(status, StatusCode::FOUND, "not followed here: {headers:?}");
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.ends_with("back=http://localhost:7790/api/auth/social/google/callback"), "back to the page's origin: {to}");
-    let sent = pilot.calls.lock().unwrap().iter().find(|c| c.path.starts_with("/api/auth/social/")).cloned().unwrap();
-    assert_eq!(sent.path, start, "the query as sent");
+    let sent = pilot.calls_to("/api/auth/admin/pilot/social/").pop().unwrap();
+    assert_eq!(sent.method, Method::GET);
+    assert_eq!(sent.path, "/api/auth/admin/pilot/social/google/start?returnTo=%2Fcatalog");
     assert_eq!(sent.headers[header::HOST.as_str()], "localhost:7790");
+    let (status, _, _) = pilot.send(get("/api/auth/admin/pilot/social/google/start?journey=admin", None)).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(
+        pilot.calls_to("/api/auth/admin/pilot/social/").pop().unwrap().path,
+        "/api/auth/admin/pilot/social/google/start?returnTo=%2F"
+    );
 
     let (status, headers, _) = pilot.send(get("/api/auth/social/google/callback?state=st_1&code=good", None)).await;
-    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::FOUND, "/catalog"));
+    let callback = pilot.calls_to("/api/auth/social/").pop().unwrap();
+    assert_eq!(callback.method, Method::GET);
+    assert_eq!(callback.path, "/api/auth/social/google/callback?state=st_1&code=good");
+    assert_eq!(
+        (status, headers[header::LOCATION].to_str().unwrap()),
+        (StatusCode::FOUND, "/not-an-admin-route?caseId=x&order=2")
+    );
     assert!(set_cookies(&headers).iter().any(|c| c.starts_with("chase_sets_session=tok_workspace;")), "{headers:?}");
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "a session's answer: {headers:?}");
+
+    let (_, invalid, _) = pilot.send(get("/api/auth/social/google/callback?code=invalid", None)).await;
+    assert_eq!(invalid[header::LOCATION], "/");
+    let (_, two, _) = pilot.send(get("/api/auth/social/google/callback?code=two", None)).await;
+    assert_eq!(two[header::LOCATION], "/access/account-select");
+    let cookies = set_cookies(&two);
+    let cookie = cookies[0].split(';').next().unwrap();
+    let mut select = get("/access/account-select", None);
+    select.headers_mut().insert(header::COOKIE, cookie.parse().unwrap());
+    let (status, _, choices) = pilot.send(select).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(choices.contains("acc_ops") && choices.contains("acc_platform"));
+    let (_, done, _) =
+        pilot.send(visitor_post("/access/account-select?returnTo=%2Fcommerce", Some(cookie), "accountId=acc_platform")).await;
+    assert_eq!(done[header::LOCATION], headers[header::LOCATION]);
 
     let (_, headers, _) = pilot.send(get("/api/auth/social/google/callback?state=st_1&code=outsider", None)).await;
     let back = headers[header::LOCATION].to_str().unwrap().to_owned();
@@ -1484,6 +1592,29 @@ async fn a_user_of_two_accounts_chooses_one() {
     );
 }
 
+#[tokio::test]
+async fn workspace_selection_uses_only_auths_bound_destination() {
+    let pilot = Pilot::new().await;
+    let at = "/access/account-select?returnTo=%2Faccess";
+    let cookie = Some("chase_sets_account_selection=sel_workspace");
+    for (form, expected) in [
+        ("accountId=acc_ops", "/catalog"),
+        ("accountId=acc_root", "/"),
+        ("accountId=acc_unknown", "/not-an-admin-route?caseId=x&order=2"),
+        ("accountId=acc_fragment", "/"),
+        ("accountId=acc_unsafe", "/"),
+    ] {
+        let (status, headers, _) = pilot.send(visitor_post(at, cookie, form)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], expected);
+        assert!(set_cookies(&headers).iter().any(|c| c.starts_with("chase_sets_session=tok_workspace;")));
+    }
+    let (status, headers, html) = pilot.send(visitor_post(at, cookie, "accountId=refused")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(html.contains(r#"role="alert""#));
+    assert!(set_cookies(&headers).is_empty());
+}
+
 /// A session token sent as `Authorization: Bearer`, as the deploy smoke signs in, is a session as
 /// the cookie is (admin-web's `readAuthSessionToken`), and each API call forwards it; another
 /// scheme is no one.
@@ -1505,10 +1636,10 @@ async fn a_bearer_session_token_signs_in_as_the_session_cookie_does() {
         "{shell}"
     );
     let calls = pilot.calls.lock().unwrap().clone();
-    assert!(calls.iter().any(|c| c.path == "/api/auth/session"), "{calls:?}");
+    assert!(calls.iter().any(|c| c.path == "/api/auth/admin/session"), "{calls:?}");
     assert!(calls.iter().all(|c| c.headers.get(header::AUTHORIZATION).is_some_and(|v| v == "Bearer staff")), "{calls:?}");
 
-    for refused in ["Basic c3RhZmY6eA==", "Bearer nobody"] {
+    for refused in ["Basic c3RhZmY6eA==", "Bearer nobody", "Bearer ordinary-social", "Bearer no-actor"] {
         let (status, headers, _) = pilot.send(request(refused)).await;
         assert_eq!(
             (status, &headers[header::LOCATION]),
@@ -1516,6 +1647,7 @@ async fn a_bearer_session_token_signs_in_as_the_session_cookie_does() {
             "{refused}"
         );
     }
+    assert!(pilot.calls_to("/api/auth/session").is_empty(), "no generic fallback");
 }
 
 #[tokio::test]
@@ -2742,7 +2874,7 @@ async fn the_catalog_is_an_area_with_its_own_guard_and_stylesheet() {
     let pilot = Pilot::new().await;
     let (status, headers, _) = pilot.send(get("/catalog/dimensions/dim_seed", None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/access/sign-in?returnTo=%2Fcatalog%2Fdimensions");
+    assert_eq!(headers[header::LOCATION], "/access/sign-in?returnTo=%2Fcatalog%2Fdimensions%2Fdim_seed");
     let (status, _, _) = pilot.send(get("/catalog/dimensions", Some("reader"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "catalog.view is needed to read");
     let (status, _, _) = pilot.send(get("/catalog/dimensions", Some("catalog-reader"))).await;
@@ -7087,7 +7219,7 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
 async fn the_feedback_attention_queue_shows_its_figures_and_each_cases_sla() {
     let pilot = Pilot::new().await;
     let at = "/support/customer-feedback/attention";
-    let (status, _, html) = pilot.send(get(at, Some("support-viewer"))).await;
+    let (status, _, html) = pilot.send(get(at, Some("attention-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         r#"<dd class="stats__value">4</dd>"#,
@@ -7120,28 +7252,54 @@ async fn the_feedback_attention_queue_shows_its_figures_and_each_cases_sla() {
     assert!(!html.contains("Show all cases"), "the whole queue needs no way back: {html}");
     assert!(marks_current(&html, "/support/customer-feedback/attention"), "the nav serves it: {html}");
     assert_eq!(pilot.calls_to("/api/customer-feedback/attention").len(), 1);
+}
 
-    assert_eq!(pilot.send(get(at, Some("attention-down"))).await.0, StatusCode::BAD_GATEWAY);
-    assert_eq!(pilot.send(get(at, Some("support-agent"))).await.0, StatusCode::FORBIDDEN, "admin-web's route needs support.view");
+#[tokio::test]
+async fn feedback_attention_denies_scoped_support_before_reading_the_queue() {
+    let pilot = Pilot::new().await;
+    for session in ["support-viewer", "support-agent"] {
+        let (status, _, _) = pilot.send(get("/support/customer-feedback/attention", Some(session))).await;
+        let reads = pilot.calls_to("/api/");
+        assert!(reads.iter().all(|c| c.path == "/api/auth/admin/session"), "{session} reached a non-session API");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+}
+
+#[tokio::test]
+async fn feedback_attention_preserves_upstream_refusals_and_maps_server_errors_to_bad_gateway() {
+    let pilot = Pilot::new().await;
+    for (i, (session, expected)) in [
+        ("attention-forbidden", StatusCode::FORBIDDEN),
+        ("attention-missing", StatusCode::NOT_FOUND),
+        ("attention-down", StatusCode::BAD_GATEWAY),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(pilot.send(get("/support/customer-feedback/attention", Some(session))).await.0, expected, "{session}");
+        assert_eq!(pilot.calls_to("/api/customer-feedback/attention").len(), i + 1, "{session} must reach the feedback API");
+    }
 }
 
 #[tokio::test]
 async fn a_cases_link_opens_the_attention_queue_for_that_case_alone() {
     let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_2", Some("support-viewer"))).await;
+    let at = "/support/customer-feedback/attention?caseId=fbcase_2";
+    let (status, _, html) = pilot.send(get(at, Some("attention-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Showing attention for case fbcase_2."), "{html}");
     assert!(html.contains(r#"href="/support/customer-feedback/attention">Show all cases</a>"#), "{html}");
     assert!(html.contains("usr_ops") && !html.contains("fbcase_1"), "only that case's items: {html}");
     assert_eq!(pilot.calls_to("/api/customer-feedback/attention?caseId=fbcase_2").len(), 1, "the API reads the case");
 
-    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_9", Some("support-viewer"))).await;
+    let at = "/support/customer-feedback/attention?caseId=fbcase_9";
+    let (status, _, html) = pilot.send(get(at, Some("attention-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Case fbcase_9 has no active attention."), "{html}");
 
     let at = "/support/customer-feedback/attention?caseId=case_1";
     assert_eq!(
-        pilot.send(get(at, Some("support-viewer"))).await.0,
+        pilot.send(get(at, Some("attention-viewer"))).await.0,
         StatusCode::BAD_REQUEST,
         "a malformed case ID is the API's 400"
     );
@@ -11291,8 +11449,11 @@ async fn a_source_options_control_reads_them_with_its_intent_and_lands_without_i
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], format!("/catalog/integrations?{at}").as_str(), "no intent to send again on reload");
-    let sent: Vec<String> =
-        pilot.calls.lock().unwrap()[before..].iter().map(|c| c.path.clone()).filter(|path| path != "/api/auth/session").collect();
+    let sent: Vec<String> = pilot.calls.lock().unwrap()[before..]
+        .iter()
+        .map(|c| c.path.clone())
+        .filter(|path| path != "/api/auth/admin/session")
+        .collect();
     assert_eq!(
         sent,
         [

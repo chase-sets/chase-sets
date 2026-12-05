@@ -12,7 +12,7 @@ pub use platform::{
     session::ColorMode,
 };
 
-use crate::{api::Identity, app::Shared};
+use crate::app::Shared;
 
 /// What an area asks of who is asking: the permission a request needs, by its method.
 pub trait Rule: Clone + Hash + Send + Sync + 'static {
@@ -53,21 +53,35 @@ impl Identify<Shared> for Viewer {
     }
 }
 
-/// The signed-in staff member, or why there is none.
+#[derive(serde::Deserialize)]
+struct AdminSession {
+    actor: Option<platform::api::Actor>,
+}
+
+/// Older social sessions without Auth's Workspace proof must sign in again at the admin entry.
 async fn viewer(parts: &Parts, config: &Shared) -> Result<Viewer, Refused> {
-    let sign_in = || match crate::app::sign_in_at(parts.uri.path()) {
+    let sign_in = || match crate::app::sign_in_at(parts.uri.path_and_query().map_or("/", |target| target.as_str())) {
         Some(to) => Refused::sign_in(&to),
         None => Refused::unavailable("admin-web's sign-in address does not parse"),
     };
     let Some(forward) = session::forwarded(&parts.headers) else { return Err(sign_in()) };
     let color_mode = ColorMode::from_headers(&parts.headers);
-    match config.platform.caller(&forward, config.proto, None).identify().await {
-        Identity::Actor(actor) => {
+    match config.platform.caller(&forward, config.proto, None).read::<AdminSession>("/api/auth/admin/session", "auth").await {
+        Ok(AdminSession { actor: Some(actor) }) => {
             Ok(Viewer { user_id: actor.user_id, role_key: actor.role_key, permissions: actor.permissions, color_mode })
         }
-        Identity::SignedOut => Err(sign_in()),
-        Identity::Unknown => Err(Refused::unavailable("the platform API could not say whose the session is")),
+        Ok(AdminSession { actor: None }) => Err(sign_in()),
+        Err(error) if error.status().is_some_and(|s| s.is_client_error()) => Err(sign_in()),
+        Err(error) => {
+            warn_unavailable(error.status());
+            Err(Refused::unavailable("the platform API could not say whose the session is"))
+        }
     }
+}
+
+fn warn_unavailable(status: Option<corten::http::StatusCode>) {
+    let status = status.map_or_else(|| "no response".to_owned(), |s| s.as_u16().to_string());
+    tracing::warn!(%status, "admin session lookup unavailable");
 }
 
 /// A rule of one permission, whatever the method.
@@ -108,8 +122,8 @@ rules! {
     GoogleShoppingView => "google-shopping.view";
     /// Platform > Insights (Offer Economics and the Ops Dashboard; the API asks for the same).
     InsightsView => "insights-dashboards.view";
-    /// Support > Customer Feedback (admin-web's route takes its nav entry's permission).
-    SupportView => "support.view";
+    /// Support > Customer Feedback attention queue (the platform route and nav permission).
+    SupportPlatformView => "support.platform.view";
     /// Catalog's bulk previews: a `GET` that writes nothing, for the staff who may make the change
     /// it previews (the bar is theirs alone, and the API asks for the same).
     CatalogManage => crate::catalog::MANAGE;
@@ -288,6 +302,35 @@ pub fn sections(viewer: &Viewer) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_unavailable_warning_contains_only_the_status() {
+        use tracing_subscriber::layer::{Context, SubscriberExt};
+        #[derive(Clone, Default)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+            fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+                assert_eq!(*event.metadata().level(), tracing::Level::WARN);
+                let mut fields = Vec::new();
+                event.record(&mut |key: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    fields.push(format!("{}={value:?}", key.name()));
+                });
+                self.0.lock().unwrap().push(fields.join(" "));
+            }
+        }
+        let capture = Capture::default();
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(capture.clone()), || {
+            warn_unavailable(Some(corten::http::StatusCode::BAD_GATEWAY));
+            warn_unavailable(None);
+        });
+        assert_eq!(
+            *capture.0.lock().unwrap(),
+            [
+                "message=admin session lookup unavailable status=502",
+                "message=admin session lookup unavailable status=no response",
+            ]
+        );
+    }
 
     fn viewer(permissions: &[&str]) -> Viewer {
         Viewer {

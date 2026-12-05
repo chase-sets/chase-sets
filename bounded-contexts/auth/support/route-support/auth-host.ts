@@ -102,6 +102,7 @@ type PasskeyRegistrationResult = Readonly<{
 
 export type AuthHostConfig = Readonly<{
   signInPath: string;
+  sessionPath?: "admin/session";
   fallbackPath: string;
   defaultSuccessPath: string;
   accountSelectionPath: string;
@@ -175,6 +176,7 @@ export async function resolveActorFromAuthContext(
   options: Readonly<{
     request: Request;
     authApiBasePath?: string;
+    sessionPath?: AuthHostConfig["sessionPath"];
     fetch?: typeof globalThis.fetch;
   }>,
 ) {
@@ -185,7 +187,7 @@ export async function resolveActorFromAuthContext(
     return await resolveActorFromAuthApi({
       request: options.request,
       authApiBaseUrl,
-      sessionPath: "session",
+      sessionPath: options.sessionPath,
       fetch: options.fetch,
     });
   } catch (error) {
@@ -196,7 +198,7 @@ export async function resolveActorFromAuthContext(
     return resolveActorFromAuthApi({
       request: requestWithoutFreshWrite(options.request),
       authApiBaseUrl,
-      sessionPath: "session",
+      sessionPath: options.sessionPath,
       fetch: options.fetch,
     });
   }
@@ -375,7 +377,7 @@ function requireAccountSelectionTokenOrRedirect(
 
 export function completeBrowserAuthentication(
   request: Request,
-  result: InteractiveAuthResult,
+  result: InteractiveAuthResult & Readonly<{ returnTo?: string }>,
   options: Readonly<{
     defaultSuccessPath: string;
     accountSelectionPath: string;
@@ -384,7 +386,7 @@ export function completeBrowserAuthentication(
 ) {
   const headers = new Headers();
   clearAccountSelectionCookie(headers, request);
-  const successPath = getSafeReturnTo(request, options.defaultSuccessPath);
+  const successPath = result.returnTo ?? getSafeReturnTo(request, options.defaultSuccessPath);
 
   if (result.type === "account-selection-required") {
     appendAccountSelectionCookie(headers, result.selectionToken, result.selectionExpiresAt, request);
@@ -441,7 +443,7 @@ export function defineAuthHost(options: AuthHostConfig): AuthHost {
   }
 
   async function resolveActor(request: Request) {
-    return resolveActorFromAuthContext({ request });
+    return resolveActorFromAuthContext({ request, sessionPath: options.sessionPath });
   }
 
   async function requireActor(request: Request, permission?: string) {
@@ -683,7 +685,7 @@ export function defineAuthHost(options: AuthHostConfig): AuthHost {
             signInPath: options.signInPath,
             fallbackPath: options.fallbackPath,
           });
-          const result = await api.completeAccountSelection<InteractiveAuthResult>({
+          const result = await api.completeAccountSelection<InteractiveAuthResult & Readonly<{ returnTo?: string }>>({
             selectionToken,
             accountId: formData.get("accountId"),
           });

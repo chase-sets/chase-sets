@@ -241,6 +241,8 @@ export const PERMISSION_KEYS = [
   "reputation.manage",
   "reputation.view",
   "support.manage",
+  "support.platform.manage",
+  "support.platform.view",
   // Customer Feedback attention checks this; no role grants it.
   "support.notify",
   "support.remedies.approve",
@@ -252,6 +254,7 @@ export const PERMISSION_KEYS = [
   "support.remedies.waive",
   "support.view",
   "security.manage",
+  "security.platform.manage",
   // Platform Wallet Adjustment authority ratified by ADR 0020: purpose-specific,
   // never bundled into `payouts.*`, and granted to platform-admin only. Read,
   // create (request), approve (approve/reject), and reverse are independently
@@ -322,7 +325,10 @@ export const ROLE_PERMISSIONS = {
     "recovered-inventory.view",
     "reported-content.view",
     "security.manage",
+    "security.platform.manage",
     "support.manage",
+    "support.platform.manage",
+    "support.platform.view",
     "support.remedies.approve",
     "support.remedies.approve-elevated",
     "support.remedies.correct",

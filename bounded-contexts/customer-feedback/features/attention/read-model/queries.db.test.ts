@@ -397,8 +397,8 @@ function recordingAttentionApp(pool: PgTransactionalPool) {
       userId: "usr_operator",
       accountId: "acc_platform",
       membershipId: "mem_1",
-      roleKey: "support",
-      permissions: ["support.view"],
+      roleKey: "platform-admin",
+      permissions: ["support.platform.view"],
     } as never);
     await next();
   });

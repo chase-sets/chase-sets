@@ -1219,7 +1219,7 @@ describe("platform api app wiring", () => {
     expect(resolveActor).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the Auth session route wait for fresh session and membership projections before resolving the actor", async () => {
+  it.each(["session", "admin/session"])("waits for fresh Auth projections at %s", async (path) => {
     type AuthenticatedSessionRead = NonNullable<
       Awaited<ReturnType<Parameters<typeof authModule.buildApis>[0]["sessions"]["readAuthenticatedSession"]>>
     >;
@@ -1363,7 +1363,7 @@ describe("platform api app wiring", () => {
       ],
     });
 
-    const response = await app.request("/api/auth/session", {
+    const response = await app.request(`/api/auth/${path}`, {
       headers: {
         cookie: "chase_sets_session=session_token",
         [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt,

@@ -233,12 +233,13 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 
 Totals: 147 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
 
-## Read-After-Write Route Inventory (92)
+## Read-After-Write Route Inventory (93)
 
 Every route inventory entry keeps its exact durable wait or carries an owner-approved exception recorded in the owning context's `context.json` (validated by #1233). "Wave posture" describes whether commits behind the route's freshness dependencies currently emit push wakes in staging; exact waits and recovery contracts hold in every posture.
 
 | Route entry | Owning context | Risk | Freshness contract | Wave posture (staging) |
 | --- | --- | --- | --- | --- |
+| `auth.admin-current-session-fresh-read` | auth | important | exact wait | deferred until wave 4 |
 | `auth.browser-registration-identity-freshness-carrier` | auth | important | accepted exception (auth, review 2026-07-31) | deferred until wave 4 |
 | `auth.current-session-fresh-read` | auth | critical | exact wait | deferred until wave 4 |
 | `auth.guest-payment-claim-eligibility` | auth | critical | exact wait | deferred until wave 3 |

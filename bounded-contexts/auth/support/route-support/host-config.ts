@@ -30,6 +30,7 @@ export const marketplaceAuthHostConfig = {
 
 export const adminAuthHostConfig = {
   hostLabel: "Admin",
+  sessionPath: "admin/session",
   signInPath: "/access/sign-in",
   fallbackPath: "/",
   defaultSuccessPath: "/",

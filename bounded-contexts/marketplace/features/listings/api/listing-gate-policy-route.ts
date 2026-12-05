@@ -19,7 +19,7 @@ import {
 
 function requireAccess(
   c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] },
-  permission: "listings.view" | "listings.manage",
+  permission: "listings.view" | "platform-policy.manage",
 ) {
   const actor = c.get("actor");
   if (!actor) {
@@ -139,7 +139,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
 
   app.post("/", async (c) => {
     try {
-      const access = requireAccess(c, "listings.manage");
+      const access = requireAccess(c, "platform-policy.manage");
       if (access.response) {
         return access.response;
       }
@@ -171,7 +171,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
 
   app.put("/:id", async (c) => {
     try {
-      const access = requireAccess(c, "listings.manage");
+      const access = requireAccess(c, "platform-policy.manage");
       if (access.response) {
         return access.response;
       }

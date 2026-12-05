@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { findOverlappingActivePolicyDocument } from "@chase-sets/platform-policy/queries";
+import { assert } from "../../../support/runtime-support/common";
 import { commercialTermsAgreementPolicyKey } from "../../../support/runtime-support/terms-policy";
 
 /**
@@ -73,19 +74,37 @@ const agreementSelect = `
     ON account.account_id = agreement.value->>'accountId'
 `;
 
-export async function listAgreements(db: PgQueryable, params: Readonly<{ limit?: number; offset?: number }> = {}) {
+type AgreementPage = Readonly<{ limit?: number; offset?: number }>;
+type AccountAgreementPage = AgreementPage & Readonly<{ accountId: string }>;
+
+export async function listAccountAgreements(db: PgQueryable, params: AccountAgreementPage) {
+  const accountId = params?.accountId;
+  assert(typeof accountId === "string" && /^acc_[A-Za-z0-9_-]+$/.test(accountId), "A valid Account ID is required.");
+  return listAgreementPage(db, params, [accountId]);
+}
+
+export function listPlatformAgreements(db: PgQueryable, params: AgreementPage = {}) {
+  return listAgreementPage(db, params, []);
+}
+
+async function listAgreementPage(
+  db: PgQueryable,
+  params: AgreementPage,
+  scope: readonly [] | readonly [accountId: string],
+) {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
   const offset = Math.max(0, params.offset ?? 0);
+  const where = `WHERE agreement.policy_key LIKE 'commercial-terms.agreement.%'${
+    scope.length ? " AND agreement.value->>'accountId' = $1" : ""
+  }`;
   const [countResult, itemsResult] = await Promise.all([
-    db.query<{ count: string }>(
-      `SELECT COUNT(*) AS count FROM platform_policy_documents WHERE policy_key LIKE 'commercial-terms.agreement.%'`,
-    ),
+    db.query<{ count: string }>(`SELECT COUNT(*) AS count FROM platform_policy_documents AS agreement ${where}`, scope),
     db.query<CommercialAgreementRow>(
       `${agreementSelect}
-       WHERE agreement.policy_key LIKE 'commercial-terms.agreement.%'
+       ${where}
        ORDER BY agreement.updated_at DESC, agreement.document_id DESC
-       LIMIT $1 OFFSET $2`,
-      [limit, offset],
+       LIMIT $${scope.length + 1} OFFSET $${scope.length + 2}`,
+      [...scope, limit, offset],
     ),
   ]);
 

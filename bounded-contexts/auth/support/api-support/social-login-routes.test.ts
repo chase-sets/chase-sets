@@ -120,6 +120,7 @@ function createServices(
       return_to: string;
       expires_at: string;
       consumed_at: string | null;
+      admin_destination: unknown;
     }
   >();
   const db = {
@@ -132,6 +133,7 @@ function createServices(
           return_to: String(params[3]),
           expires_at: String(params[4]),
           consumed_at: null,
+          admin_destination: params[5],
         });
         return { rows: [] };
       }
@@ -177,8 +179,8 @@ function createServices(
         user_id: userId,
         status: "active",
       })),
-      listActiveMembershipsForUser: vi.fn(
-        async () =>
+      listActiveMembershipsForUser: vi.fn(async () =>
+        (
           options.memberships ?? [
             {
               membershipId: "mbr_existing",
@@ -187,7 +189,8 @@ function createServices(
               status: "active",
               rolePermissions: [],
             },
-          ],
+          ]
+        ).filter(({ accountId }) => !options.accounts || options.accounts[accountId] === "active"),
       ),
     },
     socialLoginProviders: [
@@ -230,6 +233,15 @@ afterEach(() => {
 });
 
 describe("social login routes", () => {
+  it("does not select the admin journey from the generic start", async () => {
+    const services = createServices({});
+    const response = await buildApp(services).request("/social/google/start?journey=admin&returnTo=/catalog");
+
+    expect(response.status).toBe(302);
+    expect(services.socialLoginProviders[0]!.createAuthorizationUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ hostedDomain: undefined }),
+    );
+  });
   it.each([...UNSAFE_AUTH_PATHS, ...VALID_AUTH_PATHS])(
     "Auth same-site path caller matrix: Social Login %j",
     async (path) => {
@@ -628,7 +640,11 @@ describe("social login routes", () => {
       mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
       const app = buildApp(services, actorUserId ? createAccountUserTestActor({ userId: actorUserId }) : null);
 
-      await app.request(`/social/google/start?journey=${journey}&returnTo=/account`);
+      await app.request(
+        journey === "admin"
+          ? "/admin/social/google/start"
+          : `/social/google/start?journey=${journey}&returnTo=/account`,
+      );
       const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
       expect(response.headers.get("Location")).toBe(`${fallback}?socialLoginError=provider_link_repair_required`);
@@ -791,7 +807,7 @@ describe("social login routes", () => {
     });
     const app = buildApp(services);
 
-    const response = await app.request("/social/google/start?journey=admin&returnTo=/access/accounts");
+    const response = await app.request("/admin/social/google/start?returnTo=/access/accounts");
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("https://provider.test/auth?state=social_token");
@@ -812,7 +828,7 @@ describe("social login routes", () => {
     });
     const app = buildApp(services);
 
-    const response = await app.request("/social/google/start?journey=admin&returnTo=//evil.example/access");
+    const response = await app.request("/admin/social/google/start?returnTo=//evil.example/access");
 
     expect(response.status).toBe(302);
     expect(services.db.query).toHaveBeenCalledWith(
@@ -833,7 +849,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/access/accounts");
+    await app.request("/admin/social/google/start?returnTo=/access/accounts");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -854,7 +870,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/access/accounts");
+    await app.request("/admin/social/google/start?returnTo=/access/accounts");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -880,13 +896,13 @@ describe("social login routes", () => {
     });
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
-    await app.request("/social/google/start?journey=admin&returnTo=/access/accounts");
+    await app.request("/admin/social/google/start?returnTo=/access/accounts");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
     expect(services.sessions.commandHandler).not.toHaveBeenCalled();
     expect(response.headers.getSetCookie().join(";")).not.toContain("chase_sets_session=");
   });
 
-  it("filters admin account selection to memberships that can access the admin surface", async () => {
+  it.each(["/", "/access/accounts"])("chooses the platform admin for the admin root or fallback (%s)", async (path) => {
     const services = createServices({
       existingUser: { user_id: "usr_existing", status: "active" },
       profile: {
@@ -914,12 +930,13 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/access/accounts");
+    await app.request(`/admin/social/google/start?returnTo=${encodeURIComponent(path)}`);
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe("/access/account-select?returnTo=%2Faccess%2Faccounts");
-    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+    expect(response.headers.get("Location")).toBe(path);
+    expect(response.headers.getSetCookie().join(";")).toContain("chase_sets_session=session_token");
+    expect(services.sessions.commandHandler).toHaveBeenCalledOnce();
   });
 
   it("filters admin SSO memberships by the requested Support route permission", async () => {
@@ -943,7 +960,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/support/platform-feedback");
+    await app.request("/admin/social/google/start?returnTo=/support/platform-feedback");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -980,7 +997,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/growth/waitlist");
+    await app.request("/admin/social/google/start?returnTo=/growth/waitlist");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -1010,7 +1027,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/commerce/terms/schedules");
+    await app.request("/admin/social/google/start?returnTo=/commerce/terms/schedules");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -1039,7 +1056,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/commerce");
+    await app.request("/admin/social/google/start?returnTo=/commerce");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -1068,7 +1085,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/platform/projections");
+    await app.request("/admin/social/google/start?returnTo=/platform/projections");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -1105,7 +1122,7 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/platform");
+    await app.request("/admin/social/google/start?returnTo=/platform");
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
@@ -1136,7 +1153,7 @@ describe("social login routes", () => {
       mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
       const app = buildApp(services);
 
-      await app.request(`/social/google/start?journey=admin&returnTo=${path}`);
+      await app.request(`/admin/social/google/start?returnTo=${path}`);
       const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
       expect(response.status).toBe(302);
@@ -1146,34 +1163,37 @@ describe("social login routes", () => {
     },
   );
 
-  it("rejects admin SSO when memberships do not match the requested route permission", async () => {
-    const services = createServices({
-      existingUser: { user_id: "usr_existing", status: "active" },
-      profile: {
-        email: "operator@chasesets.com",
-        emailVerified: true,
-        hostedDomain: "chasesets.com",
-      },
-      memberships: [
-        {
-          membershipId: "mbr_accounts",
-          accountId: "acc_accounts",
-          roleKey: "viewer",
-          status: "active",
-          rolePermissions: ["accounts.view"],
+  it.each(["/", "/access/accounts", "/support/platform-feedback"])(
+    "rejects admin SSO based only on accounts.view for %s",
+    async (path) => {
+      const services = createServices({
+        existingUser: { user_id: "usr_existing", status: "active" },
+        profile: {
+          email: "operator@chasesets.com",
+          emailVerified: true,
+          hostedDomain: "chasesets.com",
         },
-      ],
-    });
-    mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
-    const app = buildApp(services);
+        memberships: [
+          {
+            membershipId: "mbr_accounts",
+            accountId: "acc_accounts",
+            roleKey: "viewer",
+            status: "active",
+            rolePermissions: ["accounts.view"],
+          },
+        ],
+      });
+      mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+      const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/support/platform-feedback");
-    const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
+      await app.request(`/admin/social/google/start?returnTo=${encodeURIComponent(path)}`);
+      const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toContain("/access/sign-in?socialLoginError=");
-    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toContain("/access/sign-in?socialLoginError=");
+      expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects a second callback that replays an already-consumed social login state", async () => {
     const services = createServices({

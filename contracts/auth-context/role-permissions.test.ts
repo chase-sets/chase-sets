@@ -25,6 +25,11 @@ const PLATFORM_ONLY_PERMISSIONS = [
   "public-presence.view",
 ] as const satisfies readonly PermissionKey[];
 const platformOnly = new Set<string>(PLATFORM_ONLY_PERMISSIONS);
+const newPlatformGrants = [
+  "security.platform.manage",
+  "support.platform.manage",
+  "support.platform.view",
+] as const satisfies readonly PermissionKey[];
 
 type PreMoveFixture = Readonly<{
   source: Readonly<{ commit: string; path: string; blob: string; export: string }>;
@@ -50,7 +55,9 @@ function assertAuthorizedPermissionChanges(roles: Readonly<Record<string, readon
   expect({
     ...roles,
     "platform-admin": roles["platform-admin"]!.filter(
-      (key) => key !== "customer-feedback.privacy.export-sensitive-feedback",
+      (key) =>
+        key !== "customer-feedback.privacy.export-sensitive-feedback" &&
+        !newPlatformGrants.some((permission) => permission === key),
     ),
   }).toEqual({
     ...Object.fromEntries(
@@ -127,14 +134,17 @@ describe("canonical role-to-permission table", () => {
 });
 
 describe("role permission grants", () => {
-  it.each(PLATFORM_ONLY_PERMISSIONS)("grants %s once to platform-admin and never to another role or preset", (key) => {
-    for (const [role, grants] of Object.entries(ROLE_PERMISSIONS)) {
-      expect(grants.filter((grant) => grant === key)).toEqual(role === "platform-admin" ? [key] : []);
-    }
-    for (const grants of Object.values(PERMISSION_PRESETS)) {
-      expect(grants).not.toContain(key);
-    }
-  });
+  it.each([...PLATFORM_ONLY_PERMISSIONS, ...newPlatformGrants])(
+    "grants %s once to platform-admin and never to another role or preset",
+    (key) => {
+      for (const [role, grants] of Object.entries(ROLE_PERMISSIONS)) {
+        expect(grants.filter((grant) => grant === key)).toEqual(role === "platform-admin" ? [key] : []);
+      }
+      for (const grants of Object.values(PERMISSION_PRESETS)) {
+        expect(grants).not.toContain(key);
+      }
+    },
+  );
 
   it("declares payout review hold management once and grants it only once to platform-admin, never a preset", () => {
     expect(PERMISSION_KEYS.filter((key) => key === "payout-review-holds.manage")).toEqual([
