@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { pinned, planClusterAddons } from "../../doks-cluster-addons.mjs";
-import { ingressManifestTemplateDigest } from "../../staging-ingress-controller-template.mjs";
+import { ingressManifestReceipt } from "../../staging-ingress-controller-template.mjs";
 import {
   reconcileStagingIngressReadback,
   rollbackTarget,
@@ -222,17 +223,20 @@ async function readHelmController({ readKubectl, kubeContext }, expected) {
       reason = "deployment-rollout-mismatch";
     } else {
       try {
-        // Match the incident capture's normalized Pod template, not attributes
-        // that a different rollout could share (marker, image and replica count).
-        const digest = ingressManifestTemplateDigest(
+        // A policy-only change can keep the same rollout revision and Pod template.
+        const { digest, rolloutPolicy } = ingressManifestReceipt(
           JSON.stringify({
             apiVersion: object.apiVersion,
             kind: object.kind,
             metadata: { name, namespace },
-            spec: { template: object.spec.template },
+            spec: object.spec,
           }),
+          undefined,
+          true,
         );
         if (digest !== expected.capture.manifestComparableDigest) reason = "deployment-template-mismatch";
+        else if (!isDeepStrictEqual(rolloutPolicy, expected.capture.rolloutPolicy))
+          reason = "deployment-rollout-policy-mismatch";
       } catch {
         reason = "deployment-template-mismatch";
       }

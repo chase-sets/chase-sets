@@ -577,6 +577,32 @@ test("F3 refuses a different ingress rollout with the old marker and image", asy
   }
 });
 
+for (const [transition, options] of [
+  ["apply", {}],
+  ["restore", { restore: true }],
+  ["reconciled restore", { restore: true, reconciled: true }],
+]) {
+  test(`F3 refuses ingress rollout policy drift after ${transition} with the same revision and template`, async () => {
+    const f = fixture(options);
+    const read = f.opts.readKubectl;
+    f.opts.readKubectl = async (args) => {
+      const object = JSON.parse(await read(args));
+      if (args[2] === "ingress-nginx-controller") {
+        assert.equal(object.spec.minReadySeconds ?? 0, 0);
+        object.spec.minReadySeconds = 42;
+        object.metadata.generation += 1;
+        object.status.observedGeneration = object.metadata.generation;
+      }
+      return JSON.stringify(object);
+    };
+    assert.deepEqual(await f.verify(), {
+      status: "drift",
+      check: "ingress-nginx-controller",
+      reason: "deployment-rollout-policy-mismatch",
+    });
+  });
+}
+
 test("F3 refuses a different rollback target and substituted predecessor values", async () => {
   for (const [change, reason] of [
     [
