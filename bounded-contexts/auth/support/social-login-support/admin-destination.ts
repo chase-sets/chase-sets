@@ -39,7 +39,7 @@ export type AdminSocialSurface = "web" | "pilot";
 type FixedAdminSocialDestination = Readonly<{
   returnTo: string;
   policy: keyof typeof policies;
-  surface?: AdminSocialSurface;
+  surface: AdminSocialSurface;
 }>;
 export type AdminSocialDestination = FixedAdminSocialDestination | LegacyAdminSocialDestination;
 
@@ -59,6 +59,11 @@ const routes: readonly (readonly [RegExp, FixedAdminSocialDestination["policy"],
   [/^\/catalog\/integrations(?:\/(?:governance|settings|health))?$/, "catalog"],
   [/^\/catalog\/integrations\/observation-evidence\/[^/]+$/, "catalog", "web"],
   [/^\/catalog\/integrations\/(?:evidence\/[^/]+|import-preview)$/, "catalog", "pilot"],
+  [/^\/catalog\/scopes\/attention\/review$/, "catalog", "pilot"],
+  [/^\/catalog\/blueprints\/[^/]+\/(?:field-rules|dimension-rules|product-resolution-rules)$/, "catalog", "pilot"],
+  [/^\/catalog\/catalog-items\/[^/]+\/(?:publish|fields|contents)$/, "catalog", "pilot"],
+  [/^\/catalog\/dimensions\/[^/]+\/options\/[^/]+$/, "catalog", "pilot"],
+  [/^\/catalog\/reference-records\/[^/]+\/edit$/, "catalog", "pilot"],
   [/^\/growth$/, "growth"],
   [/^\/growth\/google-shopping$/, "shopping"],
   [/^\/growth\/(?:waitlist|promo-bar|campaign-analytics)$/, "presence"],
@@ -82,11 +87,11 @@ const routes: readonly (readonly [RegExp, FixedAdminSocialDestination["policy"],
   [/^\/platform\/insights\/(?:ops-dashboard|offer-economics)$/, "insights"],
 ];
 
-// Some static resource routes shadow a parameterized HTML page. A live
-// stream or download is not a landing, even when its path matches an ID shape.
-const pilotResources = [
+// Non-page handlers can shadow an ID shape. They are not sign-in landings.
+const pilotNonPages = [
   /^\/catalog\/(?:dimensions|fields|categories|components|blueprints|display-templates|reference-types|reference-records|catalog-items)\/live$/,
   /^\/catalog\/jobs\/[^/]+\/live$/,
+  /^\/catalog\/dimensions\/[^/]+\/options\/order$/,
   /^\/platform\/(?:projections|operations-attention)\/live$/,
   /^\/commerce\/payout-operations\/live$/,
   /^\/growth\/(?:google-shopping\/live|waitlist\/export)$/,
@@ -94,11 +99,14 @@ const pilotResources = [
 ];
 
 function isPilotLandingHint(returnTo: string, url: URL, pathname: string): boolean {
-  return (
-    !/[^\x21-\x7e]|#|%(?![0-9a-f]{2})|%(?:[01][0-9a-f]|5c|7f)/i.test(returnTo) &&
-    url.pathname === returnTo.split("?", 1)[0] &&
-    !pilotResources.some((resource) => resource.test(pathname))
-  );
+  if (/[^\x21-\x7e]|#|%(?![0-9a-f]{2})|%(?:[01][0-9a-f]|5c|7f)/i.test(returnTo)) return false;
+  if (url.pathname !== returnTo.split("?", 1)[0]) return false;
+  try {
+    const decodedPath = decodeURIComponent(pathname);
+    return !pilotNonPages.some((pattern) => pattern.test(decodedPath));
+  } catch {
+    return false;
+  }
 }
 
 export function resolveAdminSocialDestination(
@@ -129,15 +137,10 @@ export function readAdminSocialDestination(value: unknown): AdminSocialDestinati
   if (typeof returnTo !== "string" || getSafeSameSitePath(returnTo) !== returnTo) return null;
   if (surface === "legacy") return policy === "legacy" ? resolveLegacyAdminSocialDestination(returnTo) : null;
   if (typeof policy !== "string" || !Object.hasOwn(policies, policy)) return null;
-  if (surface !== undefined && surface !== "pilot" && surface !== "web") return null;
-  if (surface) {
-    const resolved = resolveAdminSocialDestination(returnTo, surface);
-    if (resolved.returnTo !== returnTo || resolved.policy !== policy) return null;
-    return resolved;
-  }
-  // Destination receipts written before the callback was surface-aware can
-  // still settle, but cannot opt in to the pilot relay's new behavior.
-  return { policy: policy as FixedAdminSocialDestination["policy"], returnTo };
+  if (surface !== "pilot" && surface !== "web") return null;
+  const resolved = resolveAdminSocialDestination(returnTo, surface);
+  if (resolved.returnTo !== returnTo || resolved.policy !== policy) return null;
+  return resolved;
 }
 
 export function canReachAdminSocialDestination(roleKey: string, destination: AdminSocialDestination): boolean {

@@ -351,6 +351,15 @@ describe("mounted admin social authentication", () => {
   it.each([
     "/catalog/integrations/evidence/obs_synthetic?unitKey=pokemon",
     "/catalog/integrations/import-preview?unitKey=pokemon",
+    "/catalog/scopes/attention/review?item=scope_synthetic&direction=next",
+    "/catalog/blueprints/bp_synthetic/field-rules",
+    "/catalog/blueprints/bp_synthetic/dimension-rules",
+    "/catalog/blueprints/bp_synthetic/product-resolution-rules",
+    "/catalog/catalog-items/itm_synthetic/publish",
+    "/catalog/catalog-items/itm_synthetic/fields",
+    "/catalog/catalog-items/itm_synthetic/contents",
+    "/catalog/dimensions/dim_synthetic/options/opt_synthetic",
+    "/catalog/reference-records/rec_synthetic/edit",
     "/support/customer-feedback/attention?caseId=fbcase_synthetic",
   ])("binds the pilot destination %s before either kind of session issuance", async (path) => {
     const direct = fixture([admin("acc_first")]);
@@ -369,6 +378,31 @@ describe("mounted admin social authentication", () => {
     const completed = await selection(selected, "complete", token, "acc_second");
     expect(completed.status).toBe(200);
     expect(await completed.json()).toMatchObject({ returnTo: path, session: { account_id: "acc_second" } });
+  });
+
+  it.each([
+    [ADMIN_START, "/access/sign-in", null],
+    [PILOT_ADMIN_START, "/access/sign-in", "1"],
+    ["/api/auth/social/google/start?journey=admin", "/sign-in", null],
+    ["/api/auth/social/google/start", "/sign-in", null],
+  ])("returns cancellation from %s to its own sign-in page", async (start, signIn, marker) => {
+    const f = fixture([admin("acc_admin")]);
+    const authorize = await f.app.request(start);
+    expect(authorize.status).toBe(302);
+    const state = new URL(authorize.headers.get("Location")!).searchParams.get("state");
+    expect(state).toBeTruthy();
+    const callback = `${CALLBACK}?error=access_denied&state=${encodeURIComponent(state!)}`;
+    const response = await f.app.request(callback);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(`${signIn}?socialLoginError=invalid_state`);
+    expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBe(marker);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const replay = await f.app.request(callback);
+    expect(replay.headers.get("Location")).toBe("/sign-in?socialLoginError=invalid_state");
+    expect(replay.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    expect(replay.headers.getSetCookie()).toEqual([]);
+    expect(f.providers[0]!.exchangeCallback).not.toHaveBeenCalled();
+    expectNoStart(f);
   });
 
   it("marks a consumed pilot refusal without issuing any cookies or redirecting to the requested path", async () => {
@@ -395,9 +429,12 @@ describe("mounted admin social authentication", () => {
   it.each([
     [PILOT_ADMIN_START, "/catalog/integrations/observation-evidence/obs_synthetic"],
     [`${ADMIN_START}?surface=pilot`, "/catalog/integrations/evidence/obs_synthetic"],
+    [ADMIN_START, "/catalog/scopes/attention/review?item=scope_synthetic"],
     [PILOT_ADMIN_START, "/unknown"],
     [PILOT_ADMIN_START, "//untrusted.synthetic.test/catalog"],
     [PILOT_ADMIN_START, "/catalog/fields/live"],
+    [PILOT_ADMIN_START, "/catalog/dimensions/dim_synthetic/options/order"],
+    [PILOT_ADMIN_START, "/catalog/dimensions/dim_synthetic/options/%6Frder"],
     [PILOT_ADMIN_START, "/support/platform-feedback/export?format=csv"],
     [PILOT_ADMIN_START, "/catalog#fragment"],
     [PILOT_ADMIN_START, "/support/customer-feedback/attention?caseId=%ZZ"],
@@ -644,7 +681,10 @@ describe("mounted admin social authentication", () => {
     expect((await selection(f, "complete", "old-selection", "acc_second")).status).toBe(401);
   });
 
-  it("does not reinterpret a malformed bound receipt as a legacy callback", async () => {
+  it.each([
+    { surface: "legacy", policy: "root", returnTo: "/" },
+    { policy: "catalog", returnTo: "/catalog/unsupported/catalog/deep/path" },
+  ])("does not reinterpret a malformed bound receipt as a legacy callback (%j)", async (destination) => {
     const f = fixture([admin("acc_admin")]);
     f.states.set("hashed:invalid", {
       journey: "admin",
@@ -652,7 +692,7 @@ describe("mounted admin social authentication", () => {
       provider_name: "google",
       consumed_at: null,
       expires_at: new Date(Date.now() + 60_000).toISOString(),
-      admin_destination: { surface: "legacy", policy: "root", returnTo: "/" },
+      admin_destination: destination,
     });
     const response = await f.app.request(`${CALLBACK}?state=invalid&code=synthetic-code`);
     expect(response.headers.get("Location")).toBe("/access/sign-in?socialLoginError=invalid_state");

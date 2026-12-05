@@ -998,11 +998,11 @@
         "readModelTables": ["identity_sessions"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "Admin forwards the Auth receipt to the admin session read. That route waits before resolving the current actor and does not fall back to the ordinary session route."
+          "behavior": "When supplied an Auth receipt, the admin session read waits before resolving the current actor. The route does not fall back to the ordinary session route."
         }
       },
       "proof": {
-        "tests": ["deployables/platform-api/__tests__/app.test.ts", "bounded-contexts/auth/support/route-support/auth-host.test.ts"]
+        "tests": ["deployables/platform-api/__tests__/app.test.ts"]
       }
     },
     {

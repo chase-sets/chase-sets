@@ -272,8 +272,10 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return response;
     };
     const fallback = (reason: SocialLoginErrorCode) => callbackResponse(redirectToFallback(reason, journey));
-    if (!code)
-      return adminDestination?.surface === "pilot" ? fallback("invalid_state") : redirectToFallback("invalid_state");
+    if (!code) {
+      const surface = adminDestination?.surface;
+      return surface === "pilot" || surface === "web" ? fallback("invalid_state") : redirectToFallback("invalid_state");
+    }
     let profile: Awaited<ReturnType<typeof provider.exchangeCallback>>;
     try {
       profile = await provider.exchangeCallback({
