@@ -146,6 +146,7 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
       email: "operator@synthetic.test",
       emailVerified: true,
       hostedDomain,
+      displayName: null,
     })),
   }));
   identity.resolveSocialLoginSubject.mockResolvedValue({ status: "unclaimed" });
