@@ -366,10 +366,10 @@ describe("mounted admin social authentication", () => {
     },
   );
 
-  it.each([DESTINATION, "/support/requests/not/a/route", "/unknown", "/"])(
+  it.each([DESTINATION, "/support/reference-lookup", "/support/requests/not/a/route", "/unknown", "/"])(
     "does not link or issue to a seller for the guarded destination %s",
     async (returnTo) => {
-      const f = fixture([seller("acc_seller")]);
+      const f = fixture([seller("acc_seller"), seller("acc_second_seller")]);
       const response = await social(f, ADMIN_START, returnTo);
       expect(response.headers.get("Location")).toBe("/access/sign-in?socialLoginError=admin_permission_required");
       expect(identity.linkSocialLogin).not.toHaveBeenCalled();
@@ -377,6 +377,21 @@ describe("mounted admin social authentication", () => {
       expectNoStart(f);
     },
   );
+
+  it("keeps Reference Lookup platform-only without displacing scoped Support Requests", async () => {
+    const path = "/support/reference-lookup";
+    const f = fixture([seller("acc_seller"), admin("acc_platform")]);
+    const response = await social(f, ADMIN_START, path);
+    expect(response.headers.get("Location")).toBe(path);
+    expect(cookieValue(response, "chase_sets_account_selection")).toBeUndefined();
+    expect(
+      (await (await requestSession(f, ADMIN_SESSION, cookieValue(response, "chase_sets_session"))).json()).actor,
+    ).toMatchObject({ accountId: "acc_platform" });
+
+    const scoped = fixture([seller("acc_seller")]);
+    const requests = "/support/requests";
+    expect((await social(scoped, ADMIN_START, requests)).headers.get("Location")).toBe(requests);
+  });
 
   it("allows a scoped seller on the existing membership route and lands unrecognized paths on guarded root", async () => {
     const scoped = fixture([seller("acc_seller")]);
