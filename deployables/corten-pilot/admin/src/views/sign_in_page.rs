@@ -7,13 +7,14 @@ use corten::prelude::*;
 use platform::auth::{Kind, Membership, Method, passkey};
 
 use crate::{
-    sign_in::{Ask, Back, Notice, SelectForm, SignInForm, SignInScreen, label, url, workspace},
+    sign_in::{Ask, Back, Notice, SelectForm, SignInForm, SignInScreen, label, url},
+    site::files::WorkspaceStart,
     text::SignInMsg,
 };
 
 /// The page.
 #[component(css)]
-pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen) -> impl Render {
+pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a WorkspaceStart) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -54,7 +55,7 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen) -> impl Render {
                     notice={screen.notice.as_ref()}
                 />
             } else {
-                <Start t={t} ask={&screen.ask} />
+                <Start t={t} ask={&screen.ask} workspace={workspace} />
             }
         </div>
     }
@@ -63,12 +64,12 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen) -> impl Render {
 /// The first step: Google Workspace, or an email or phone (a GET to the page, which offers its
 /// methods).
 #[component(css = SignInPage)]
-fn Start<'a>(t: SignInMsg, ask: &'a Ask) -> impl Render {
+fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl Render {
     let f = Ask::FIELDS;
     html! {
         <section class={(Card, Flush)}>
             <p class={Muted}>{t.page_continue_with_workspace_account()}</p>
-            <a class={(Button, Secondary)} href={workspace(ask)} data-reload>
+            <a class={(Button, Secondary)} href={workspace} data-reload>
                 {t.page_continue_with_google_workspace()}
             </a>
         </section>

@@ -51,7 +51,7 @@ pub mod files {
 
     /// Fixed admin start, also used directly by ingress. Only the return hint is part of this route.
     #[derive(Clone, Debug, Default)]
-    #[route("/api/auth/admin/social/google/start", get = crate::sign_in::workspace_start, no_store)]
+    #[route("/api/auth/admin/pilot/social/google/start", get = crate::sign_in::workspace_start, no_store)]
     pub struct WorkspaceStart {
         #[route(query)]
         pub back: crate::sign_in::Back,
