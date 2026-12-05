@@ -48,7 +48,7 @@ import {
   catalogApiPermissionMiddleware,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
-  type CatalogServices,
+  readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
 import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
@@ -471,9 +471,7 @@ export function createPlatformApiHost(
   });
 
   const providerConnectionsCrossContext: ProviderConnectionsCrossContextPort = {
-    catalog: createCatalogProviderConnectionsReadSource(
-      () => (runtime?.services.catalog as CatalogServices | undefined)?.sourceObservations,
-    ),
+    catalog: createCatalogProviderConnectionsReadSource(() => readCatalogProviderReadiness(runtime?.services.catalog)),
     ...(channelsPool ? { channels: createChannelConnectionsOperatorReadSourceFromReadModel(channelsPool) } : {}),
   };
   runtime = createApiHost(apiContextRegistry, "platform-api", {
