@@ -10,6 +10,7 @@ import { stagingIngressTransitionFixture } from "../../staging-ingress-rollback-
 import { syntheticObject, syntheticProductionArgoDeployment } from "./direct-health.test-support.mjs";
 import { helmChartDigest } from "./chart-content.mjs";
 import * as readback from "./readback.mjs";
+import { createDoksStagingIngressReceipt } from "./staging-ingress-receipt.mjs";
 
 const markerKey = "chasesets.com/ingress-apply-id";
 const time = "2026-12-05T10:00:00Z";
@@ -294,13 +295,98 @@ function fixture({
       return (tool === "helm" ? opts.readHelm : opts.readKubectl)(args.slice(0, -1), limits);
     },
   };
-  const read = readback.createDoksAddonMaintenanceReadback(connection);
-  const verify = (override) => {
+  const request = (read, override) => {
     const { readHelm: _helm, readKubectl: _kube, renderHelm: _render, ...request } = opts;
     return read({ ...request, ...override });
   };
-  return { opts, releases, inputs, calls, marker: readbackMarker, verify, connection, baseline };
+  const read = readback.createDoksAddonMaintenanceReadback(connection);
+  const reviewedCommit = binding.commit;
+  const verify = (override) => request(read, override);
+  const capture = (override, reviewedSourceSha = reviewedCommit) =>
+    request(createDoksStagingIngressReceipt(connection, reviewedSourceSha), override);
+  return { opts, releases, inputs, calls, marker: readbackMarker, verify, capture, connection, baseline };
 }
+
+test("staging ingress receipt round trips an actual verified fixture as candidate evidence only", async () => {
+  const f = fixture();
+  const cert = f.releases.get("cert-manager");
+  cert.metadata.deployedAt = "2026-12-05T04:00:00-06:00";
+  const stagingIngress = JSON.parse(JSON.stringify(f.opts.stagingIngress));
+  const { binding, artifacts, applied } = stagingIngress;
+  const candidate = await f.capture({ stagingIngress });
+  assert.equal(candidate.status, "candidate", JSON.stringify(candidate));
+  const wire = JSON.stringify(candidate.receipt);
+  assert.ok(Buffer.byteLength(wire) <= 2048);
+  assert.deepEqual(JSON.parse(wire), {
+    schema: "doks-staging-ingress-receipt-candidate/v1",
+    environment: "staging",
+    kubeContext: binding.context,
+    clusterUID: binding.clusterUID,
+    argoRolloutsEnabled: true,
+    source: { commit: binding.commit, runId: binding.runId, attempt: binding.runAttempt },
+    ingress: {
+      kind: "apply",
+      revision: 15,
+      applyId: artifacts.transition.applyId,
+      payloadDigest: applied.currentPayloadDigest,
+      manifestDigest: applied.currentManifestDigest,
+    },
+    helmDeployments: [
+      { release: "ingress-nginx", namespace: "ingress-nginx", revision: 15, deployedAt: "2026-12-05T10:00:00.000Z" },
+      { release: "cert-manager", namespace: "cert-manager", revision: 41, deployedAt: "2026-12-05T10:00:00.000Z" },
+      {
+        release: "chase-sets-doks-ingress",
+        namespace: "cert-manager",
+        revision: 42,
+        deployedAt: "2026-12-05T10:00:00.000Z",
+      },
+    ],
+  });
+  const calls = f.calls.length;
+  const capture = createDoksStagingIngressReceipt(f.connection, binding.commit);
+  assert.equal((await capture(JSON.parse(wire))).reason, "staging-receipt-source-mismatch");
+  assert.equal(f.calls.length, calls, "candidate JSON cannot stand in for fresh readback");
+});
+
+test("staging ingress receipt refuses wrong target, unreviewed source and invalid apply evidence", async () => {
+  for (const [options, alter, reason] of [
+    [{ environment: "production" }, () => {}, "staging-receipt-target-invalid"],
+    [{}, (f) => (f.opts.clusterUID = "11111111-2222-4333-8444-555555555555"), "invalid-maintenance-target"],
+    [{}, (f) => (f.opts.stagingIngress.binding.commit = "f".repeat(40)), "staging-receipt-source-mismatch"],
+    [{}, (f) => (f.opts.stagingIngress.artifacts.success = null), "staging-transition-unverified"],
+    [{}, (f) => (f.opts.stagingIngress.applied.currentPayloadDigest = "0".repeat(64)), "staging-transition-unverified"],
+    [
+      {},
+      (f) => (f.opts.stagingIngress.artifacts.evidence.plannerStep.outcome = "failure"),
+      "staging-transition-unverified",
+    ],
+    [{ reconciled: true }, () => {}, "staging-transition-unverified"],
+    [{ restore: true }, () => {}, "staging-receipt-apply-required"],
+    [{ restore: true, reconciled: true }, () => {}, "staging-receipt-apply-required"],
+  ]) {
+    const f = fixture(options);
+    alter(f);
+    const result = await f.capture();
+    assert.equal(result.status, "unknown");
+    assert.equal(result.reason, reason);
+    assert.equal(Object.hasOwn(result, "receipt"), false);
+    assert.deepEqual(f.calls, []);
+  }
+  const f = fixture();
+  assert.throws(() => f.capture({}, "unreviewed"), /Invalid reviewed DOKS maintenance source/u);
+});
+
+test("staging ingress receipt cannot turn drift or malformed readback into a candidate", async () => {
+  for (const [release, alter, status, reason] of [
+    ["ingress-nginx", (row) => (row.metadata.revision += 1), "drift", "transition-revision-mismatch"],
+    ["cert-manager", (row) => (row.history.app_version = "synthetic-drift"), "drift", "history-mismatch"],
+    ["cert-manager", (row) => (row.metadata.revision = "41"), "unknown", "metadata-unavailable"],
+  ]) {
+    const f = fixture();
+    alter(f.releases.get(release));
+    assert.deepEqual(await f.capture(), { status, check: release, reason });
+  }
+});
 
 test("both protected readbacks use the environment's Helm and controller ownership", async () => {
   for (const environment of ["staging", "production"]) {
