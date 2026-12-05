@@ -10,6 +10,7 @@ import {
 } from "@chase-sets/http/responses";
 import { CHASE_SETS_INTERNAL_API_ORIGIN_ENV } from "@chase-sets/platform-runtime/http";
 import { defineAuthHost } from "./auth-host";
+import { adminAuthHostConfig, marketplaceAuthHostConfig } from "./host-config";
 
 const host = defineAuthHost({
   signInPath: "/sign-in",
@@ -25,6 +26,52 @@ afterEach(() => {
 });
 
 describe("auth host", () => {
+  it("uses only the admin read for the admin host and keeps the Marketplace read", async () => {
+    vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "https://api.test");
+    const paths: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        paths.push(new URL(url).pathname);
+        return paths.at(-1) === "/api/auth/admin/session"
+          ? Response.json({ error: "Authentication required" }, { status: 401 })
+          : Response.json({ actor: { sessionId: "ses_ordinary" } });
+      }),
+    );
+    const request = new Request("https://admin.test/access", { headers: { Cookie: "chase_sets_session=ordinary" } });
+    await expect(defineAuthHost(adminAuthHostConfig).resolveActor(request)).resolves.toBeNull();
+    expect(paths).toEqual(["/api/auth/admin/session"]);
+    await expect(defineAuthHost(marketplaceAuthHostConfig).resolveActor(request)).resolves.toMatchObject({
+      sessionId: "ses_ordinary",
+    });
+    expect(paths).toEqual(["/api/auth/admin/session", "/api/auth/session"]);
+  });
+
+  it("redirects admin selection to the Auth result instead of the browser's requested destination", async () => {
+    vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "https://api.test");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          type: "session-started",
+          sessionToken: "synthetic-session",
+          session: { expires_at: new Date(Date.now() + 60_000).toISOString() },
+          returnTo: "/support/platform-feedback?status=open",
+        }),
+      ),
+    );
+    const request = new Request("https://admin.test/access/account-select?returnTo=/access", {
+      method: "POST",
+      headers: { Cookie: "chase_sets_account_selection=synthetic-selection" },
+      body: new URLSearchParams({ accountId: "acc_synthetic" }),
+    });
+    const response = await defineAuthHost(adminAuthHostConfig).createAccountSelectionAction()(
+      createActionArgs(request),
+    );
+    expect(response).toBeInstanceOf(Response);
+    expect((response as Response).headers.get("Location")).toBe("/support/platform-feedback?status=open");
+  });
+
   it.each([
     "registration_consent_not_server_minted",
     "registration_consent_expired",

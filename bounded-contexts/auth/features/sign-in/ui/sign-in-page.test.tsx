@@ -239,7 +239,7 @@ describe("sign-in page two-step journey", () => {
             socialLoginDescription="Use your Chase Sets Google Workspace account."
             socialLoginLinks={[
               {
-                href: "/api/auth/social/google/start?journey=admin&returnTo=%2Faccess%2Faccounts",
+                href: "/api/auth/admin/social/google/start?returnTo=%2Faccess%2Faccounts",
                 label: "Continue with Google Workspace",
                 icon: "badgeCheck",
               },
@@ -251,7 +251,7 @@ describe("sign-in page two-step journey", () => {
 
     expect(screen.getByText("Use your Chase Sets Google Workspace account.")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Continue with Google Workspace" });
-    expect(link.getAttribute("href")).toBe("/api/auth/social/google/start?journey=admin&returnTo=%2Faccess%2Faccounts");
+    expect(link.getAttribute("href")).toBe("/api/auth/admin/social/google/start?returnTo=%2Faccess%2Faccounts");
     expectDocumentNavigation(link);
     expect(screen.queryByRole("link", { name: "Continue with Facebook" })).toBeNull();
   });

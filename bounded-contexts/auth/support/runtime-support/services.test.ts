@@ -16,7 +16,7 @@ describe("Account lifecycle proof enrollment", () => {
     expect(existsSync(new URL("./account-lifecycle-authorization.db.test.ts", import.meta.url))).toBe(true);
   });
 
-  it("classifies every current interactive caller and all seven overrides", () => {
+  it("classifies every interactive caller, membership override, and Workspace continuation", () => {
     const routes = new URL("../api-support/", import.meta.url);
     const files = readdirSync(routes).filter((name) => name.endsWith("-routes.ts"));
     const matching = (pattern: RegExp) =>
@@ -39,8 +39,8 @@ describe("Account lifecycle proof enrollment", () => {
       "passkey-routes.ts",
       "phone-code-routes.ts",
       "register-routes.ts",
-      "social-login-routes.ts",
     ]);
+    expect(matching(/startAdminWorkspaceAuth\(/)).toEqual(["account-selection-routes.ts", "social-login-routes.ts"]);
     // Only Pending Registration consume starts or resumes a reserved Session id.
     expect(matching(/startOrResumeReservedAuth\(/)).toEqual(["magic-link-routes.ts"]);
   });
@@ -238,7 +238,7 @@ describe("startOrResumeReservedAuth", () => {
     });
     expect(commandHandler).not.toHaveBeenCalled();
     expect(writes("identity_account_selection_tokens")).toEqual([
-      [expect.stringMatching(/^cmd_/), RESERVED_USER, "magic-link", "hashed:session_token", expect.any(String)],
+      [expect.stringMatching(/^cmd_/), RESERVED_USER, "magic-link", "hashed:session_token", expect.any(String), null],
     ]);
     expect(writes("identity_session_tokens")).toEqual([]);
     expect(epochs.enrollOnClient).not.toHaveBeenCalled();

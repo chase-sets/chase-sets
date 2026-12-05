@@ -12,7 +12,7 @@ import { readAuthSessionToken, readCookie } from "../auth-support/http";
 import type { AuthServices } from "./services";
 import { createAuthBootstrapContext as createAuthBootstrapEventContext } from "../auth-support/identity-projection";
 import { getGuestCheckoutTokenByHash, getSessionByTokenHash } from "../auth-support/store";
-import { resolveActorFromSessionId } from "./services";
+import { resolveActorFromSessionId, resolveAdminActorFromSessionId } from "./services";
 import { resolveUcpScopedPermissions } from "../ucp-support/oauth";
 export { readAuthSessionToken } from "../auth-support/http";
 
@@ -46,13 +46,26 @@ export async function resolveActorFromSessionToken(
   services: AuthServices,
   sessionToken: string,
 ): Promise<ResolvedActor | null> {
+  const sessionId = await resolveSessionTokenId(services, sessionToken);
+  return sessionId ? resolveActorFromSessionId(services, sessionId) : null;
+}
+
+export async function resolveAdminActorFromRequest(services: AuthServices, request: Request) {
+  if (readBearerToken(request)?.startsWith("cc_")) return null;
+  const sessionToken = readAuthSessionToken(request);
+  if (!sessionToken) return null;
+  const sessionId = await resolveSessionTokenId(services, sessionToken);
+  return sessionId ? resolveAdminActorFromSessionId(services, sessionId) : null;
+}
+
+async function resolveSessionTokenId(services: AuthServices, sessionToken: string) {
   const tokenRecord = await getSessionByTokenHash(services.db, services.auth.hashSecret(sessionToken));
 
   if (!tokenRecord || new Date(tokenRecord.expires_at).getTime() <= Date.now()) {
     return null;
   }
 
-  return resolveActorFromSessionId(services, tokenRecord.session_id);
+  return tokenRecord.session_id;
 }
 
 export function isGuestCheckoutActor(actor: ResolvedActor | null | undefined): actor is ResolvedActor {
