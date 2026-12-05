@@ -26,6 +26,7 @@ import type { OrderingApiEnv } from "../../../api";
 import { buildOrderingOrderProjectionHandlers } from "../read-model/projection";
 import { module as orderingModule } from "../../../index";
 import { createAccountPurchaseOrderRoutes } from "./route";
+import { evidenceWindowSourceRestartTimeoutMs, killEvidenceWindowSourceAtCut } from "./evidence-window-source-child";
 import { claimPlanPurchaseLimitUsage, releasePurchaseLimitClaimsForOrder } from "./purchase-limits";
 import { claimOrderSource, compensatePendingOrderSourceClaim, getOrderSourceClaim } from "./order-source-claims";
 import { closeEvidenceWindowSource, readEvidenceWindowSources } from "./evidence-window-source-release";
@@ -457,32 +458,7 @@ describeDb("ordering purchase limits db", () => {
       env: { ...childEnv, TEST_SOURCE_CUT: "last Order/pre-complete" },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    let output = "";
-    let stderr = "";
-    creator.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    const reached = new Promise<void>((resolve, reject) => {
-      creator.stdout.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-        if (output.includes("CUT:last Order/pre-complete\n")) resolve();
-      });
-      creator.on("error", reject);
-      creator.on("exit", (code) => reject(new Error(`creator exited before last Order: ${code} ${stderr}`)));
-    });
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        reached,
-        new Promise<never>((_, reject) => {
-          watchdog = setTimeout(() => reject(new Error(`creator did not reach last Order: ${stderr}`)), 8000);
-        }),
-      ]);
-    } finally {
-      if (watchdog) clearTimeout(watchdog);
-      creator.kill();
-      if (creator.exitCode === null) await new Promise<void>((resolve) => creator.once("exit", () => resolve()));
-    }
+    await killEvidenceWindowSourceAtCut(creator, "last Order/pre-complete");
     expect((await snapshot()).streams).toHaveLength(1);
     expect(await readEvidenceWindowSources(pools.ordering, windowId)).toHaveLength(1);
     expect(
@@ -498,7 +474,9 @@ describeDb("ordering purchase limits db", () => {
       cwd: process.cwd(),
       encoding: "utf8",
       env: childEnv,
+      timeout: evidenceWindowSourceRestartTimeoutMs,
     });
+    expect(child.error).toBeUndefined();
     expect(child.status, child.stderr).toBe(0);
     expect(JSON.parse(child.stdout.trim())).toEqual({ outcome: "discharged" });
     expect((await snapshot()).sources).toEqual([]);
@@ -534,32 +512,7 @@ describeDb("ordering purchase limits db", () => {
       env: { ...childEnv, TEST_SOURCE_CUT: cut },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    let output = "";
-    let errorOutput = "";
-    creator.stderr.on("data", (chunk: Buffer) => {
-      errorOutput += chunk.toString();
-    });
-    const reached = new Promise<void>((resolve, reject) => {
-      creator.stdout.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-        if (output.includes(`CUT:${cut}\n`)) resolve();
-      });
-      creator.on("error", reject);
-      creator.on("exit", (code) => reject(new Error(`creator exited before cut ${cut}: ${code} ${errorOutput}`)));
-    });
-    let watchdog: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        reached,
-        new Promise<never>((_, reject) => {
-          watchdog = setTimeout(() => reject(new Error(`creator did not reach ${cut}: ${errorOutput}`)), 8000);
-        }),
-      ]);
-    } finally {
-      if (watchdog) clearTimeout(watchdog);
-      creator.kill();
-      if (creator.exitCode === null) await new Promise<void>((resolve) => creator.once("exit", () => resolve()));
-    }
+    await killEvidenceWindowSourceAtCut(creator, cut);
     if (cut === "pre-source") {
       expect(await readEvidenceWindowSources(pools.ordering, windowId)).toHaveLength(0);
       expect((await snapshot()).streams).toHaveLength(0);
@@ -609,7 +562,9 @@ describeDb("ordering purchase limits db", () => {
       cwd: process.cwd(),
       encoding: "utf8",
       env: childEnv,
+      timeout: evidenceWindowSourceRestartTimeoutMs,
     });
+    expect(restarted.error).toBeUndefined();
     expect(restarted.status, restarted.stderr).toBe(0);
     expect(JSON.parse(restarted.stdout.trim())).toEqual({ outcome: "discharged" });
     const after = await snapshot();
