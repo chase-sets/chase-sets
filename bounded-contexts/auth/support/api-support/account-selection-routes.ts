@@ -1,9 +1,17 @@
 import { t } from "@chase-sets/localization";
+import type { Context } from "hono";
 import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
 import { listAccountSelectionMemberships } from "../../features/account-selection/read-model/queries";
 import { consumeAccountSelectionToken, getAccountSelectionTokenByHash } from "../auth-support/store";
-import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
-import { getBootstrapContext, type AuthApiApp } from "./support";
+import {
+  AdminWorkspaceEligibilityError,
+  listEligibleAdminWorkspaceMemberships,
+  startAdminWorkspaceAuth,
+  startInteractiveAuth,
+  type AuthServices,
+} from "../runtime-support/services";
+import { readAdminSocialDestination } from "../social-login-support/admin-destination";
+import { getBootstrapContext, type AuthApiApp, type AuthApiEnv } from "./support";
 
 export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/account-selection/resolve", async (c) => {
@@ -19,6 +27,15 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
     }
 
     const memberships = await listAccountSelectionMemberships(services.db, selection.user_id);
+    if (selection.admin_destination != null) {
+      const destination = readAdminSocialDestination(selection.admin_destination);
+      if (!destination || selection.authentication_method !== "google") return adminSelectionDenied(c);
+      const eligible = await listEligibleAdminWorkspaceMemberships(services, selection.user_id, destination);
+      const eligibleAccounts = new Set(eligible.map(({ accountId }) => accountId));
+      const choices = memberships.filter(({ accountId }) => eligibleAccounts.has(accountId));
+      if (choices.length === 0) return adminSelectionDenied(c);
+      return c.json({ userId: selection.user_id, memberships: choices });
+    }
 
     return c.json({
       userId: selection.user_id,
@@ -38,9 +55,28 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
       );
     }
 
+    const accountId = typeof body.accountId === "string" ? body.accountId : undefined;
+    if (selection.admin_destination != null) {
+      const destination = readAdminSocialDestination(selection.admin_destination);
+      if (!destination || selection.authentication_method !== "google" || !accountId) return adminSelectionDenied(c);
+      try {
+        const authResult = await startAdminWorkspaceAuth(services, {
+          userId: selection.user_id,
+          accountId,
+          context: getBootstrapContext(c),
+          destination,
+        });
+        if (authResult.type !== "session-started") return adminSelectionDenied(c);
+        return c.json({ ...authResult, returnTo: destination.returnTo });
+      } catch (error) {
+        if (error instanceof AdminWorkspaceEligibilityError) return adminSelectionDenied(c);
+        throw error;
+      }
+    }
+
     const authResult = await startInteractiveAuth(services, {
       userId: selection.user_id,
-      accountId: typeof body.accountId === "string" ? body.accountId : undefined,
+      accountId,
       authenticationMethod: selection.authentication_method as AuthMethod,
       context: getBootstrapContext(c),
     });
@@ -54,4 +90,11 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
 
     return c.json(authResult);
   });
+}
+
+function adminSelectionDenied(c: Context<AuthApiEnv>) {
+  return c.json(
+    { error: t("auth.support.apiSupport.accountSelectionRoutes.account.selection.could.not.be.completed") },
+    403,
+  );
 }

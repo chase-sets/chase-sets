@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS identity_account_selection_tokens (
   token_hash text NOT NULL UNIQUE,
   expires_at timestamptz NOT NULL,
   consumed_at timestamptz NULL,
+  admin_destination jsonb NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -167,6 +168,7 @@ CREATE TABLE IF NOT EXISTS identity_social_login_states (
   return_to text NOT NULL,
   expires_at timestamptz NOT NULL,
   consumed_at timestamptz NULL,
+  admin_destination jsonb NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -241,6 +243,18 @@ export const authSessionGenerationSchemaMigrations: readonly BcSchemaMigration[]
     statements: [
       "SET lock_timeout = '5s';",
       "ALTER TABLE identity_sessions ADD COLUMN IF NOT EXISTS session_generation integer NOT NULL DEFAULT 0;",
+    ],
+  },
+];
+
+export const authAdminSocialSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261205_auth_admin_social_destination",
+    description: "Bind the admin Workspace landing and permission policy to Auth continuations.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      "ALTER TABLE identity_social_login_states ADD COLUMN IF NOT EXISTS admin_destination jsonb NULL;",
+      "ALTER TABLE identity_account_selection_tokens ADD COLUMN IF NOT EXISTS admin_destination jsonb NULL;",
     ],
   },
 ];

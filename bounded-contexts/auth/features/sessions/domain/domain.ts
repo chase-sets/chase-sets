@@ -42,6 +42,7 @@ export type SessionState = Readonly<{
   accountId: AccountId | null;
   availableAccountIds: readonly string[];
   authenticationMethod: AuthMethod | null;
+  adminWorkspaceSso?: true;
   status: SessionStatus;
   expiresAt: string | null;
   /** The User Session Authority generation this Session started in; `null` when its start event is malformed. */
@@ -67,6 +68,7 @@ export type StartSessionRequest = Readonly<{
   accountId: AccountId;
   availableAccountIds: string[];
   authenticationMethod: AuthMethod;
+  adminWorkspaceSso?: true;
   expiresAt: string;
 }>;
 
@@ -98,6 +100,7 @@ export type SessionStartedEvent = DomainEvent<
     accountId: AccountId;
     availableAccountIds: string[];
     authenticationMethod: AuthMethod;
+    adminWorkspaceSso?: true;
     expiresAt: string;
     /** Absent on every start recorded before the Session Generation floor; read as 0. */
     sessionGeneration?: number;
@@ -123,6 +126,10 @@ export const decideSession: AggregateDecider<SessionState, SessionCommand, Sessi
       assert(state.id === null, "Session has already been started.");
       assert(!isSyntheticAuthSessionId(command.sessionId), "A synthetic actor handle cannot start a Session.");
       assert(isSessionGeneration(command.sessionGeneration), "Session start requires its authority generation.");
+      assert(
+        !command.adminWorkspaceSso || command.authenticationMethod === "google",
+        "Admin Workspace SSO requires Google.",
+      );
       return [
         {
           type: "auth.session.started",
@@ -132,6 +139,7 @@ export const decideSession: AggregateDecider<SessionState, SessionCommand, Sessi
             accountId: command.accountId,
             availableAccountIds: [...toSortedUniqueList(command.availableAccountIds)],
             authenticationMethod: command.authenticationMethod,
+            ...(command.adminWorkspaceSso === true ? { adminWorkspaceSso: true } : {}),
             expiresAt: command.expiresAt,
             sessionGeneration: command.sessionGeneration,
           },
@@ -174,6 +182,9 @@ export const evolveSession: AggregateEvolver<SessionState, SessionEvent> = (stat
         accountId: event.data.accountId,
         availableAccountIds: event.data.availableAccountIds,
         authenticationMethod: event.data.authenticationMethod,
+        ...(event.data.authenticationMethod === "google" && event.data.adminWorkspaceSso === true
+          ? { adminWorkspaceSso: true }
+          : {}),
         status: "active",
         expiresAt: event.data.expiresAt,
         sessionGeneration: sessionGenerationOf(event.data),

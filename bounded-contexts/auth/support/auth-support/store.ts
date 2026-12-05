@@ -2,6 +2,7 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import { createAuthSessionEpochs, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
 import { sessionExpiry } from "../../features/sessions/api/session-authority";
 import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
+import type { AdminSocialDestination } from "../social-login-support/admin-destination";
 import type { RegistrationConsentSubmission } from "../api-support/support";
 
 export type PendingRegistrationPasskey = Readonly<{
@@ -719,6 +720,7 @@ export async function insertAccountSelectionToken(
     authenticationMethod: AuthMethod;
     tokenHash: string;
     expiresAt: string;
+    adminDestination?: AdminSocialDestination;
   }>,
 ) {
   await db.query(
@@ -728,10 +730,18 @@ export async function insertAccountSelectionToken(
        authentication_method,
        token_hash,
        expires_at,
+       admin_destination,
        created_at
      )
-     VALUES ($1, $2, $3, $4, $5, now())`,
-    [params.tokenId, params.userId, params.authenticationMethod, params.tokenHash, params.expiresAt],
+     VALUES ($1, $2, $3, $4, $5, $6, now())`,
+    [
+      params.tokenId,
+      params.userId,
+      params.authenticationMethod,
+      params.tokenHash,
+      params.expiresAt,
+      params.adminDestination ?? null,
+    ],
   );
 }
 
@@ -743,6 +753,7 @@ export async function insertSocialLoginState(
     journey: string;
     returnTo: string;
     expiresAt: string;
+    adminDestination?: AdminSocialDestination;
   }>,
 ) {
   await db.query(
@@ -752,10 +763,18 @@ export async function insertSocialLoginState(
        journey,
        return_to,
        expires_at,
+       admin_destination,
        created_at
      )
-     VALUES ($1, $2, $3, $4, $5, now())`,
-    [params.stateHash, params.providerName, params.journey, params.returnTo, params.expiresAt],
+     VALUES ($1, $2, $3, $4, $5, $6, now())`,
+    [
+      params.stateHash,
+      params.providerName,
+      params.journey,
+      params.returnTo,
+      params.expiresAt,
+      params.adminDestination ?? null,
+    ],
   );
 }
 
@@ -773,6 +792,7 @@ export async function consumeSocialLoginState(
     return_to: string;
     expires_at: string;
     consumed_at: string | null;
+    admin_destination: unknown;
   }>(
     `UPDATE identity_social_login_states
      SET consumed_at = now()
@@ -780,7 +800,7 @@ export async function consumeSocialLoginState(
        AND provider_name = $2
        AND consumed_at IS NULL
        AND expires_at > now()
-     RETURNING state_hash, provider_name, journey, return_to, expires_at, consumed_at`,
+     RETURNING state_hash, provider_name, journey, return_to, expires_at, consumed_at, admin_destination`,
     [params.stateHash, params.providerName],
   );
 
@@ -795,8 +815,9 @@ export async function getAccountSelectionTokenByHash(db: PgQueryable, tokenHash:
     token_hash: string;
     expires_at: string;
     consumed_at: string | null;
+    admin_destination: unknown;
   }>(
-    `SELECT token_id, user_id, authentication_method, token_hash, expires_at, consumed_at
+    `SELECT token_id, user_id, authentication_method, token_hash, expires_at, consumed_at, admin_destination
      FROM identity_account_selection_tokens
      WHERE token_hash = $1
        AND consumed_at IS NULL
@@ -815,13 +836,14 @@ export async function consumeAccountSelectionToken(db: PgQueryable, tokenHash: s
     token_hash: string;
     expires_at: string;
     consumed_at: string | null;
+    admin_destination: unknown;
   }>(
     `UPDATE identity_account_selection_tokens
      SET consumed_at = now()
      WHERE token_hash = $1
        AND consumed_at IS NULL
        AND expires_at > now()
-     RETURNING token_id, user_id, authentication_method, token_hash, expires_at, consumed_at`,
+     RETURNING token_id, user_id, authentication_method, token_hash, expires_at, consumed_at, admin_destination`,
     [tokenHash],
   );
 
