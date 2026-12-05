@@ -1,11 +1,10 @@
 import { contextManifest as authManifest, module as authModule } from "@chase-sets/auth";
 import { createAuthBootstrapContext } from "@chase-sets/auth-context";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import type { PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV } from "@chase-sets/platform-runtime/http";
+import { createId, type AccountId, type UserId } from "@chase-sets/primitives/typed-ids";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSessionRuntime } from "../../../bounded-contexts/auth/features/sessions/api/runtime";
-import { createAuthServicesFake } from "../../../bounded-contexts/auth/support/auth-support/test-support";
-import { startInteractiveAuth } from "../../../bounded-contexts/auth/support/runtime-support/services";
 import { buildPlatformApiApp } from "../src/app";
 
 const USER = "usr_synthetic_workspace";
@@ -15,6 +14,16 @@ const CALLBACK = "/api/auth/social/google/callback";
 const ADMIN_START = "/api/auth/admin/social/google/start";
 const ADMIN_SESSION = "/api/auth/admin/session";
 const SESSION = "/api/auth/session";
+
+const storesByPool = vi.hoisted(() => new WeakMap<PgTransactionalPool, PostgresEventStore>());
+vi.mock("@chase-sets/event-core-postgres", async (original) => {
+  const actual = await original<typeof import("@chase-sets/event-core-postgres")>();
+  return {
+    ...actual,
+    createPostgresEventStore: (options: Parameters<typeof actual.createPostgresEventStore>[0]) =>
+      storesByPool.get(options.pool) ?? actual.createPostgresEventStore(options),
+  };
+});
 
 const identity = vi.hoisted(() => ({
   resolveSocialLoginSubject: vi.fn(),
@@ -55,6 +64,18 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
       const [a, b, c, d, e] = values as string[];
       const destination = values[5];
       const consume = (row: Continuation) => (row.consumed_at = new Date().toISOString());
+      if (sql.includes("SELECT store_id, incarnation FROM event_configuration_store_identity")) {
+        return { rows: [{ store_id: "auth", incarnation: "synthetic-auth-store" }] };
+      }
+      // The fixture holds no configuration consumers. Event rows live in the in-memory port.
+      if (
+        ["BEGIN ISOLATION LEVEL READ COMMITTED", "COMMIT", "ROLLBACK", "SAVEPOINT auth_session_work"].includes(sql) ||
+        sql.startsWith("INSERT INTO event_configuration_store_identity") ||
+        sql.startsWith("SELECT pg_advisory_xact_lock(hashtextextended('configuration_epoch:'") ||
+        sql.startsWith("SELECT stream_id FROM event_store_streams WHERE stream_id")
+      ) {
+        return { rows: [] };
+      }
       if (sql.includes("INSERT INTO identity_social_login_states")) {
         states.set(a, {
           provider_name: b,
@@ -92,13 +113,24 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
       } else if (sql.includes("FROM auth_identity_user_memberships")) {
         return {
           rows: memberships
-            .filter((m) => !m.status || m.status === "active")
+            .filter((m) => (!m.status || m.status === "active") && (!b || m.accountId === b))
             .map((m) => ({
+              membership_id: `mem_${m.accountId}`,
               account_id: m.accountId,
               account_name: m.accountId,
               role_key: m.roleKey,
+              status: m.status ?? "active",
+              // Presentation grants are not authority for an admin destination.
+              role_permissions: ["platform-feedback.view"],
             })),
         };
+      } else if (sql.includes("FROM auth_identity_user_emails") || sql.includes("FROM auth_identity_users")) {
+        return { rows: [{ user_id: USER, status: userStatus }] };
+      } else if (
+        sql.includes("FROM auth_identity_memberships") ||
+        sql.includes("FROM auth_identity_account_capabilities")
+      ) {
+        return { rows: [] };
       } else if (!sql.includes("FROM identity_sessions")) {
         throw new Error(`Unexpected Auth fixture query: ${sql}`);
       }
@@ -117,30 +149,28 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
     })),
   }));
   identity.resolveSocialLoginSubject.mockResolvedValue({ status: "unclaimed" });
-  const auth = createAuthServicesFake({
-    db,
-    eventStore,
-    auth: { issueOpaqueToken: (prefix: string) => `${prefix}_synthetic_${++serial}` },
-    identity: {
-      getUserByEmail: async () => ({ user_id: USER, status: userStatus }),
-      getUser: async () => ({ user_id: USER, status: userStatus }),
-      listActiveMembershipsForUser: async () =>
-        memberships.map((m) => ({
-          ...m,
-          membershipId: `mem_${m.accountId}`,
-          status: m.status ?? "active",
-          // Never treat membership's presentation grants as authority.
-          rolePermissions: ["platform-feedback.view"],
-        })),
-      getActiveMembershipForUserAccount: async (_userId: string, accountId: string) => {
-        const membership = memberships.find((m) => m.accountId === accountId && (!m.status || m.status === "active"));
-        return membership ? { membership_id: `mem_${accountId}`, role_key: membership.roleKey } : null;
-      },
-    },
-    sessions: createSessionRuntime({ eventStore, checkpointStore: {} as never, db: db as never }),
+  const pool = {
+    query: db.query,
+    connect: async () => ({ query: db.query, release() {} }),
+  } as unknown as PgTransactionalPool;
+  storesByPool.set(pool, {
+    ...eventStore,
+    appendToStreamInTransaction: (_db, input) => eventStore.appendToStream(input),
+    appendToStreamsInTransaction: (_db, inputs) => eventStore.appendToStreams!(inputs),
+    readStreamInTransaction: (_db, input) => eventStore.readStream(input),
+  });
+  const services = authModule.createServices!(pool, {
     socialLoginProviders: providers,
     adminGoogleWorkspaceSso: { allowedHostedDomains: [WORKSPACE] },
   });
+  const auth = {
+    ...services,
+    auth: {
+      ...services.auth,
+      issueOpaqueToken: (prefix: string) => `${prefix}_synthetic_${++serial}`,
+      hashSecret: (value: string) => `hashed:${value}`,
+    },
+  };
   const app = buildPlatformApiApp(
     {
       mountedContexts: [
@@ -446,14 +476,27 @@ describe("mounted admin social authentication", () => {
     "reads existing %s sessions without retroactively adding Workspace proof",
     async (authenticationMethod) => {
       const f = fixture([admin("acc_admin")]);
-      const started = await startInteractiveAuth(f.auth, {
-        userId: USER,
-        authenticationMethod,
+      const sessionId = createId("ses");
+      const accountId = "acc_admin" as AccountId;
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      await f.auth.sessions.commandHandler({
+        streamId: `auth.session-${sessionId}`,
+        command: {
+          type: "StartSession",
+          sessionId,
+          userId: USER as UserId,
+          accountId,
+          availableAccountIds: [accountId],
+          authenticationMethod,
+          expiresAt,
+        },
         context: createAuthBootstrapContext(f.auth),
       });
-      if (started.type !== "session-started") throw new Error("Expected direct fixture session");
-      expect((await requestSession(f, SESSION, started.sessionToken)).status).toBe(200);
-      expect((await requestSession(f, ADMIN_SESSION, started.sessionToken)).status).toBe(
+      const token = "fixture-existing-token";
+      const tokenHash = f.auth.auth.hashSecret(token);
+      f.tokens.set(tokenHash, { session_id: sessionId, token_hash: tokenHash, expires_at: expiresAt });
+      expect((await requestSession(f, SESSION, token)).status).toBe(200);
+      expect((await requestSession(f, ADMIN_SESSION, token)).status).toBe(
         authenticationMethod === "google" ? 401 : 200,
       );
     },
