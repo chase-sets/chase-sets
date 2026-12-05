@@ -83,7 +83,11 @@ fn written(status: StatusCode, id: &str) -> Response {
 /// cancelled sign-in) or the state `spent` is Auth's `invalid_state`, which it answers before it reads the
 /// state's journey, so at its journey-less `/sign-in` (social-login-routes.ts's `redirectToFallback`).
 fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
-    let step = uri.path().strip_prefix("/api/auth/social/google/")?;
+    let step = match uri.path() {
+        "/api/auth/admin/social/google/start" => "start",
+        "/api/auth/social/google/callback" => "callback",
+        _ => return None,
+    };
     if *method != Method::GET {
         return None;
     }
@@ -162,6 +166,16 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/account-selection/complete" if text("selectionToken") == "sel_1" && text("accountId") == "acc_ops" => {
             started("tok_ops")
         }
+        "/api/auth/account-selection/complete" if text("selectionToken") == "sel_workspace" => {
+            let bound = match text("accountId").as_str() {
+                "acc_ops" => "/catalog",
+                "acc_root" => "/",
+                "acc_unknown" => "/not-an-admin-route",
+                "acc_unsafe" => "//outside.test",
+                _ => return Some((StatusCode::FORBIDDEN, Json(json!({"error": "Account selection denied."}))).into_response()),
+            };
+            Json(json!({"type": "session-started", "sessionToken": "tok_workspace", "session": {"expires_at": later}, "returnTo": bound})).into_response()
+        }
         "/api/auth/account-selection/resolve" | "/api/auth/account-selection/complete" => unknown(),
         "/api/auth/sign-out" => Json(json!({ "ok": true })).into_response(),
         _ => return None,
@@ -191,7 +205,13 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
-    if uri.path() == "/api/auth/session" {
+    if uri.path() == "/api/auth/session" && cookie.contains("chase_sets_session=ordinary-social") {
+        return Json(json!({ "actor": { "userId": "usr_1", "accountId": "acc_platform", "roleKey": "platform-admin", "permissions": ["catalog.view"] } })).into_response();
+    }
+    if uri.path() == "/api/auth/admin/session" {
+        if cookie.contains("chase_sets_session=no-actor") {
+            return Json(json!({ "actor": null })).into_response();
+        }
         let actor = |permissions: &[&str]| {
             Json(json!({ "actor": { "userId": "usr_1", "accountId": "acc_platform", "roleKey": "platform_admin", "permissions": permissions } }))
                 .into_response()
@@ -1283,7 +1303,7 @@ async fn the_sign_in_asks_for_an_email_or_phone_then_offers_its_methods() {
     let (status, _, html) = pilot.send(get("/access/sign-in?returnTo=%2Fcatalog", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"href="/api/auth/social/google/start?journey=admin&amp;returnTo=%2Fcatalog" data-reload>"#),
+        html.contains(r#"href="/api/auth/admin/social/google/start?returnTo=%2Fcatalog" data-reload>"#),
         "Google Workspace through the pilot's relay, back to the page, never prefetched: {html}"
     );
     assert!(html.contains(r#"<form class="sign-in-page__form" method="get" action="/access/sign-in">"#), "{html}");
@@ -1349,16 +1369,23 @@ async fn a_password_starts_the_session_and_goes_back_to_the_page() {
 #[tokio::test]
 async fn google_workspace_goes_through_auth_and_comes_back_to_the_pages_origin() {
     let pilot = Pilot::new().await;
-    let start = "/api/auth/social/google/start?journey=admin&returnTo=%2Fcatalog";
+    let start = "/api/auth/admin/social/google/start?journey=link&returnTo=%2Fcatalog&extra=discard";
     let (status, headers, _) = pilot.send(get(start, None)).await;
     assert_eq!(status, StatusCode::FOUND, "not followed here: {headers:?}");
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.ends_with("back=http://localhost:7790/api/auth/social/google/callback"), "back to the page's origin: {to}");
-    let sent = pilot.calls.lock().unwrap().iter().find(|c| c.path.starts_with("/api/auth/social/")).cloned().unwrap();
-    assert_eq!(sent.path, start, "the query as sent");
+    let sent = pilot.calls_to("/api/auth/admin/social/").pop().unwrap();
+    assert_eq!(sent.method, Method::GET);
+    assert_eq!(sent.path, "/api/auth/admin/social/google/start?returnTo=%2Fcatalog");
     assert_eq!(sent.headers[header::HOST.as_str()], "localhost:7790");
+    let (status, _, _) = pilot.send(get("/api/auth/admin/social/google/start?journey=admin", None)).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(pilot.calls_to("/api/auth/admin/social/").pop().unwrap().path, "/api/auth/admin/social/google/start");
 
     let (status, headers, _) = pilot.send(get("/api/auth/social/google/callback?state=st_1&code=good", None)).await;
+    let callback = pilot.calls_to("/api/auth/social/").pop().unwrap();
+    assert_eq!(callback.method, Method::GET);
+    assert_eq!(callback.path, "/api/auth/social/google/callback?state=st_1&code=good");
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::FOUND, "/catalog"));
     assert!(set_cookies(&headers).iter().any(|c| c.starts_with("chase_sets_session=tok_workspace;")), "{headers:?}");
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "a session's answer: {headers:?}");
@@ -1490,6 +1517,28 @@ async fn a_user_of_two_accounts_chooses_one() {
     );
 }
 
+#[tokio::test]
+async fn workspace_selection_uses_only_auths_bound_destination() {
+    let pilot = Pilot::new().await;
+    let at = "/access/account-select?returnTo=%2Faccess";
+    let cookie = Some("chase_sets_account_selection=sel_workspace");
+    for (form, expected) in [
+        ("accountId=acc_ops", "/catalog"),
+        ("accountId=acc_root", "/"),
+        ("accountId=acc_unknown", "/"),
+        ("accountId=acc_unsafe", "/"),
+    ] {
+        let (status, headers, _) = pilot.send(visitor_post(at, cookie, form)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], expected);
+        assert!(set_cookies(&headers).iter().any(|c| c.starts_with("chase_sets_session=tok_workspace;")));
+    }
+    let (status, headers, html) = pilot.send(visitor_post(at, cookie, "accountId=refused")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(html.contains(r#"role="alert""#));
+    assert!(set_cookies(&headers).is_empty());
+}
+
 /// A session token sent as `Authorization: Bearer`, as the deploy smoke signs in, is a session as
 /// the cookie is (admin-web's `readAuthSessionToken`), and each API call forwards it; another
 /// scheme is no one.
@@ -1511,10 +1560,10 @@ async fn a_bearer_session_token_signs_in_as_the_session_cookie_does() {
         "{shell}"
     );
     let calls = pilot.calls.lock().unwrap().clone();
-    assert!(calls.iter().any(|c| c.path == "/api/auth/session"), "{calls:?}");
+    assert!(calls.iter().any(|c| c.path == "/api/auth/admin/session"), "{calls:?}");
     assert!(calls.iter().all(|c| c.headers.get(header::AUTHORIZATION).is_some_and(|v| v == "Bearer staff")), "{calls:?}");
 
-    for refused in ["Basic c3RhZmY6eA==", "Bearer nobody"] {
+    for refused in ["Basic c3RhZmY6eA==", "Bearer nobody", "Bearer ordinary-social", "Bearer no-actor"] {
         let (status, headers, _) = pilot.send(request(refused)).await;
         assert_eq!(
             (status, &headers[header::LOCATION]),
@@ -1522,6 +1571,7 @@ async fn a_bearer_session_token_signs_in_as_the_session_cookie_does() {
             "{refused}"
         );
     }
+    assert!(pilot.calls_to("/api/auth/session").is_empty(), "no generic fallback");
 }
 
 #[tokio::test]
@@ -11303,8 +11353,11 @@ async fn a_source_options_control_reads_them_with_its_intent_and_lands_without_i
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], format!("/catalog/integrations?{at}").as_str(), "no intent to send again on reload");
-    let sent: Vec<String> =
-        pilot.calls.lock().unwrap()[before..].iter().map(|c| c.path.clone()).filter(|path| path != "/api/auth/session").collect();
+    let sent: Vec<String> = pilot.calls.lock().unwrap()[before..]
+        .iter()
+        .map(|c| c.path.clone())
+        .filter(|path| path != "/api/auth/admin/session")
+        .collect();
     assert_eq!(
         sent,
         [
