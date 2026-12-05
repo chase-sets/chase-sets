@@ -85,6 +85,25 @@ export type MarketplaceServices = Readonly<{
   channelInboundClamp: ReturnType<typeof createMarketplaceChannelInboundClampRuntime>;
 }>;
 
+export function readMarketplaceInventoryDraftListingConsumer(
+  services: unknown,
+): MarketplaceServices["inventoryDraftListingConsumer"] | undefined {
+  return (services as Pick<MarketplaceServices, "inventoryDraftListingConsumer"> | undefined)
+    ?.inventoryDraftListingConsumer;
+}
+
+type OfferAcceptanceTerms = Pick<MarketplaceServices["offers"], "previewOfferAcceptanceTerms">;
+
+export function readMarketplaceOfferAcceptanceTerms(services: unknown): OfferAcceptanceTerms | undefined {
+  return (services as MarketplaceServices | undefined)?.offers;
+}
+
+type ChannelInboundClampSource = Pick<MarketplaceServices, "channelInboundClamp">;
+
+export function readMarketplaceChannelInboundClampSource(services: unknown): ChannelInboundClampSource | undefined {
+  return services as ChannelInboundClampSource | undefined;
+}
+
 const listingPredicateEvents = new Set([
   "marketplace.listing.created",
   "marketplace.listing.price-updated",
