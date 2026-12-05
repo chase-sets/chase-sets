@@ -292,7 +292,8 @@ pub(crate) async fn workspace_start(
     Params(start): Params<crate::site::files::WorkspaceStart>,
 ) -> corten::Result<Relay> {
     let caller = config.platform.caller(&headers, config.proto, None);
-    let mut sent = caller.request_unfollowed(crate::api::Method::GET, &start.href().to_string(), "auth");
+    let path = crate::site::files::WorkspaceStart { back: start.back }.href();
+    let mut sent = caller.request_unfollowed(crate::api::Method::GET, &path.to_string(), "auth");
     if let Some(host) = headers.get(header::HOST) {
         sent = sent.header(header::HOST, host);
     }
