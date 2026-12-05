@@ -4974,6 +4974,7 @@ export const englishTranslations = {
   "checkout.shared.policyLinks.refunds": "Refunds and returns",
   "checkout.shared.policyLinks.terms": "Terms of service",
   "checkout.shell.cart.label": "Buy Cart",
+  "checkout.support.request.checkout.closed.until.public.launch": "Checkout is closed until public launch.",
   "collections.features.savedLists.api.route.account.forbidden": "This account cannot manage Saved Lists.",
   "collections.features.savedLists.api.route.anonymous.owner.required": "This Saved List addition is no longer available. Save the Product again.",
   "collections.features.savedLists.api.route.authentication.context.missing": "Your sign-in could not be verified. Sign in again and retry.",
