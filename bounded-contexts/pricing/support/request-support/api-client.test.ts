@@ -14,6 +14,138 @@ const policy = {
   updatedAt: "2026-11-17T00:00:00Z",
 };
 
+function createRecordingPricingClient() {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const api = createPricingApiClient({
+    baseUrl: "https://synthetic.test/api/marketplace",
+    fetch,
+    headers: () => ({ "X-Request-Id": "synthetic-request" }),
+  });
+  async function expectRequest(method: string, path: string, body?: unknown) {
+    const call = fetch.mock.lastCall;
+    if (!call) throw new Error("No Pricing request was recorded.");
+    const request = new Request(...call);
+    expect(request.url).toBe(`https://synthetic.test/api/marketplace${path}`);
+    expect(request.method).toBe(method);
+    expect(request.credentials).toBe("include");
+    expect(Object.fromEntries(request.headers)).toEqual({
+      "x-request-id": "synthetic-request",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    });
+    expect(await request.text()).toBe(body === undefined ? "" : JSON.stringify(body));
+  }
+  fetch.mockImplementation(() => Promise.reject(new Error("No synthetic Pricing response was queued.")));
+  return { api, fetch, expectRequest };
+}
+
+async function expectPricingError(result: Promise<unknown>, status: number, body: unknown) {
+  await expect(result).rejects.toBeInstanceOf(PricingApiError);
+  await expect(result).rejects.toMatchObject({ status, body });
+}
+
+describe("Pricing feature requests", () => {
+  it("sends health filters, compute and both comparison request shapes", async () => {
+    const { api, fetch, expectRequest } = createRecordingPricingClient();
+    const health = { canCompute: true, computing: false };
+    const run = { dryRunId: "synthetic-run" };
+    const goals = [{ goalId: "fixed-percentile", goalVersion: 1, parameters: { percentile: 65 } }];
+    const comparison = { runs: [{ goalId: "fixed-percentile", goalVersion: 1, ...run }] };
+
+    fetch.mockResolvedValueOnce(Response.json(health));
+    expect(await api.getPricingHealth()).toEqual(health);
+    await expectRequest("GET", "/account/pricing-health");
+
+    fetch.mockResolvedValueOnce(Response.json(health));
+    expect(await api.getPricingHealth("policy/one", goals)).toEqual(health);
+    await expectRequest(
+      "GET",
+      `/account/pricing-health?${new URLSearchParams({ policyId: "policy/one", goals: JSON.stringify(goals) })}`,
+    );
+
+    fetch.mockResolvedValueOnce(Response.json(run, { status: 202 }));
+    expect(await api.computePricingHealth("policy_one")).toEqual(run);
+    await expectRequest("POST", "/account/pricing-health/policy_one/compute");
+
+    fetch.mockResolvedValueOnce(Response.json(comparison, { status: 202 }));
+    expect(await api.comparePricingHealth("policy_one")).toEqual(comparison);
+    await expectRequest("POST", "/account/pricing-health/policy_one/compare");
+
+    fetch.mockResolvedValueOnce(Response.json(comparison, { status: 202 }));
+    expect(await api.comparePricingHealth("policy_one", goals)).toEqual(comparison);
+    await expectRequest("POST", "/account/pricing-health/policy_one/compare", { goals });
+
+    const error = { error: { code: "not_found" } };
+    fetch.mockResolvedValueOnce(Response.json(error, { status: 404 }));
+    await expectPricingError(api.computePricingHealth("missing"), 404, error);
+  });
+
+  it("uses the existing recommendation and recommendation-job paths and payloads", async () => {
+    const { api, fetch, expectRequest } = createRecordingPricingClient();
+    const recommendation = { id: "rec_synthetic" };
+    const list = { items: [recommendation], count: 1 };
+    const job = { jobId: "job_synthetic", status: "queued" };
+    const recommendationIds = [recommendation.id];
+
+    fetch.mockResolvedValueOnce(Response.json(list));
+    expect(await api.listAccountRecommendations()).toEqual(list);
+    await expectRequest("GET", "/account/recommendations");
+
+    fetch.mockResolvedValueOnce(Response.json(list));
+    expect(await api.listAccountRecommendations("?limit=1&limit=2&after=last+item")).toEqual(list);
+    await expectRequest("GET", "/account/recommendations?limit=2&after=last+item");
+
+    fetch.mockResolvedValueOnce(Response.json(recommendation));
+    expect(await api.getAccountRecommendation(recommendation.id)).toEqual(recommendation);
+    await expectRequest("GET", "/account/recommendations/rec_synthetic");
+
+    fetch.mockResolvedValueOnce(Response.json(job));
+    expect(await api.getRecommendationJob(job.jobId)).toEqual(job);
+    await expectRequest("GET", "/account/recommendation-jobs/job_synthetic");
+
+    fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
+    expect(await api.refreshRecommendations()).toEqual(job);
+    await expectRequest("POST", "/account/recommendations/refresh", {});
+
+    fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
+    expect(await api.applyRecommendations(recommendationIds)).toEqual(job);
+    await expectRequest("POST", "/account/recommendations/apply", { recommendationIds });
+
+    fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
+    expect(await api.dismissRecommendations(recommendationIds)).toEqual(job);
+    await expectRequest("POST", "/account/recommendations/dismiss", { recommendationIds });
+
+    const error = { error: { code: "not_found" } };
+    fetch.mockResolvedValueOnce(Response.json(error, { status: 404 }));
+    await expectPricingError(api.getRecommendationJob("missing"), 404, error);
+  });
+
+  it("returns null only for missing market page detail and keeps the sitemap limit optional", async () => {
+    const { api, fetch, expectRequest } = createRecordingPricingClient();
+    const page = { slug: "market-synthetic" };
+    const sitemap = { items: [page], count: 1 };
+
+    fetch.mockResolvedValueOnce(Response.json(page));
+    expect(await api.getPublicMarketPage(page.slug)).toEqual(page);
+    await expectRequest("GET", "/public/market-pages/market-synthetic");
+
+    fetch.mockResolvedValueOnce(new Response("not JSON", { status: 404 }));
+    expect(await api.getPublicMarketPage("missing")).toBeNull();
+
+    fetch.mockResolvedValueOnce(new Response("not JSON", { status: 503 }));
+    await expectPricingError(api.getPublicMarketPage(page.slug), 503, null);
+
+    for (const limit of [undefined, 0, 2]) {
+      fetch.mockResolvedValueOnce(Response.json(sitemap));
+      expect(await api.listPublicMarketPageSlugs(limit)).toEqual(sitemap);
+      await expectRequest("GET", `/public/market-pages${limit === 2 ? "?limit=2" : ""}`);
+    }
+
+    const error = { error: { code: "not_found" } };
+    fetch.mockResolvedValueOnce(Response.json(error, { status: 404 }));
+    await expectPricingError(api.listPublicMarketPageSlugs(), 404, error);
+  });
+});
+
 describe("Pricing authoring client", () => {
   it("separates installed reads from pending requests and retains read freshness metadata", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
@@ -47,8 +179,7 @@ describe("Pricing authoring client", () => {
     }
   });
   it("apply-goal pending and superseded results are receipts, not successful goal application", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>();
-    const api = createPricingApiClient({ baseUrl: "https://synthetic.test", fetch });
+    const { api, fetch, expectRequest } = createRecordingPricingClient();
     const body = {
       dryRunId: "synthetic-run",
       targetRevision: 1,
@@ -67,6 +198,7 @@ describe("Pricing authoring client", () => {
       };
       fetch.mockResolvedValueOnce(Response.json(receipt, { status: status === "accepted-pending" ? 202 : 409 }));
       expect(await api.applyPricingHealthGoal("rpp_synthetic", body)).toEqual(receipt);
+      await expectRequest("POST", "/account/pricing-health/rpp_synthetic/apply-goal", body);
       fetch.mockResolvedValueOnce(Response.json(receipt));
       await expect(api.applyPricingHealthGoal("rpp_synthetic", body)).rejects.toMatchObject({ status: 502 });
     }
