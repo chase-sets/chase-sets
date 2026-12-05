@@ -26,6 +26,7 @@ import {
   orderCreatedPayload,
 } from "../../../tests/test-support/cleanup-authority";
 import { context, createCheckpointStore, createOrderingOrderRuntimeForTest } from "./runtime-test-harness";
+import { evidenceWindowSourceRestartTimeoutMs, killEvidenceWindowSourceAtCut } from "./evidence-window-source-child";
 import {
   bindEvidenceWindowSource,
   closeEvidenceWindowSource,
@@ -412,37 +413,14 @@ describeDb("Ordering evidence-window source recovery DB", () => {
         env: { ...childEnv, TEST_SOURCE_RELEASE_CUT: cut },
         stdio: ["ignore", "pipe", "pipe"],
       });
-      let output = "";
-      let stderr = "";
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-      const reached = new Promise<void>((resolve, reject) => {
-        child.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          if (output.includes(`CUT:${cut}\n`)) resolve();
-        });
-        child.on("error", reject);
-        child.on("exit", (code) => reject(new Error(`release exited before ${cut}: ${code} ${stderr}`)));
-      });
-      let watchdog: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          reached,
-          new Promise<never>((_, reject) => {
-            watchdog = setTimeout(() => reject(new Error(`release did not reach ${cut}: ${stderr}`)), 8000);
-          }),
-        ]);
-      } finally {
-        if (watchdog) clearTimeout(watchdog);
-        child.kill();
-        if (child.exitCode === null) await new Promise<void>((resolve) => child.once("exit", () => resolve()));
-      }
+      await killEvidenceWindowSourceAtCut(child, cut);
       const restarted = spawnSync(process.execPath, ["--import", "tsx", script], {
         cwd: process.cwd(),
         encoding: "utf8",
         env: childEnv,
+        timeout: evidenceWindowSourceRestartTimeoutMs,
       });
+      expect(restarted.error).toBeUndefined();
       expect(restarted.status, restarted.stderr).toBe(0);
       expect(JSON.parse(restarted.stdout.trim())).toEqual({ outcome: "discharged" });
       expect((await db.query(`SELECT 1 FROM ordering_order_source_claims`)).rows).toHaveLength(0);
