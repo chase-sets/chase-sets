@@ -11,6 +11,7 @@ import type { AccountCapabilityCatalog } from "../../features/account-capabiliti
 import type { CapabilityAdministrationAuthority } from "../../features/account-capabilities/api/authority";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createAccountRuntime } from "../../features/accounts/api/runtime";
+import { createIdentityListingActivationAuthority } from "../../features/accounts/api/listing-activation-authority";
 import {
   createIdentityOwnerEpochs,
   type IdentityOwnerEpochs,
@@ -69,6 +70,34 @@ export type IdentityServices = Readonly<{
   db: PgQueryable;
   auth: ReturnType<typeof createIdentitySecretAdapters>;
 }>;
+
+type ListingActivationServices = Readonly<{
+  mutationPersistence: Parameters<typeof createIdentityListingActivationAuthority>[0];
+  ownerEpochs: Parameters<typeof createIdentityListingActivationAuthority>[1];
+}>;
+
+export function readIdentityListingActivationAuthority(
+  services: unknown,
+): ReturnType<typeof createIdentityListingActivationAuthority> | undefined {
+  if (!hasListingActivationServices(services)) return undefined;
+  return createIdentityListingActivationAuthority(services.mutationPersistence, services.ownerEpochs);
+}
+
+function hasListingActivationServices(services: unknown): services is ListingActivationServices {
+  if (!services || typeof services !== "object" || !("mutationPersistence" in services) || !("ownerEpochs" in services))
+    return false;
+  const { mutationPersistence, ownerEpochs } = services;
+  return (
+    !!mutationPersistence &&
+    typeof mutationPersistence === "object" &&
+    "transaction" in mutationPersistence &&
+    typeof mutationPersistence.transaction === "function" &&
+    !!ownerEpochs &&
+    typeof ownerEpochs === "object" &&
+    "source" in ownerEpochs &&
+    typeof ownerEpochs.source === "function"
+  );
+}
 
 export type IdentityHostPorts = Readonly<{
   capabilityAdministrationAuthority: CapabilityAdministrationAuthority;

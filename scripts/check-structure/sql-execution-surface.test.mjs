@@ -395,11 +395,21 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const result = classify([...new Set(cases.map(([file]) => file))]);
     for (const [file, line] of cases)
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe("sql-execution");
-    const identityServicesLines = readFileSync(
-      path.join(repoRoot, "bounded-contexts/identity/support/runtime-support/services.ts"),
-      "utf8",
-    ).split(/\r?\n/);
-    expect(identityServicesLines[100]).toContain("pool as PgQueryable");
+    const servicesFile = "bounded-contexts/identity/support/runtime-support/services.ts";
+    const source = ts.createSourceFile(
+      servicesFile,
+      readFileSync(path.join(repoRoot, servicesFile), "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const factory = source.statements.find(
+      (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "createIdentityServices",
+    );
+    const db = factory?.body?.statements
+      .filter(ts.isVariableStatement)
+      .flatMap((statement) => [...statement.declarationList.declarations])
+      .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === "db");
+    expect(db?.initializer?.getText(source)).toBe("pool as PgQueryable");
   });
 
   it("classifies canonical-only QA actor orchestration as non-SQL", () => {

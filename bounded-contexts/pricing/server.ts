@@ -31,6 +31,7 @@ export type {
 } from "./features/own-sale-observations/read-model/queries";
 export { createPricingRequestApiClient } from "./support/request-support/api-client";
 export { createPricingHostPorts } from "./support/runtime-support/host-ports";
+export { readListingPricingAuthority } from "./support/runtime-support/services";
 export type { PricingHostPorts, PricingServices } from "./support/runtime-support/services";
 export type {
   PricingEvaluationAuthority,

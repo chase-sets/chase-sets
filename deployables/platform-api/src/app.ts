@@ -7,6 +7,7 @@ import {
   createPostgresAgentWebhookOutbox,
   fenceAgentGrantActor,
   createConnectorOAuthService,
+  readAuthSessionAuthority,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type ReceiptLookupActorOptions,
   type RevokeAgentGrantPaymentInstruments,
@@ -59,6 +60,7 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityPolicyConsoleSource,
+  readIdentityListingActivationAuthority,
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
@@ -120,6 +122,7 @@ import {
   getSellerCohortWeeklyGmv,
   createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
+  readListingPricingAuthority,
   type PricingServices,
 } from "@chase-sets/pricing/server";
 import {
@@ -213,6 +216,7 @@ import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
   createChannelsApiExternalChannelSaleRecorder,
+  readChannelConnectionAuthority,
 } from "@chase-sets/channels/server";
 import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -306,19 +310,10 @@ export function createPlatformApiHost(
       ? createPlatformListingTargetAuthority({
           marketplace: marketplacePool,
           inventory: inventoryPool,
-          pricing: () => (runtime?.services.pricing as PricingServices | undefined)?.evaluationAuthority,
-          auth: () => {
-            if (!runtime) throw new Error("Auth runtime is unavailable.");
-            return runtime.services.auth as ReturnType<typeof authModule.createServices>;
-          },
-          identity: () => {
-            if (!runtime) throw new Error("Identity runtime is unavailable.");
-            return runtime.services.identity as ReturnType<typeof identityModule.createServices>;
-          },
-          channels: () => {
-            if (!runtime) throw new Error("Channels runtime is unavailable.");
-            return runtime.services.channels as import("@chase-sets/channels/server").ChannelsServices;
-          },
+          pricing: () => readListingPricingAuthority(runtime?.services.pricing),
+          auth: () => readAuthSessionAuthority(runtime?.services.auth),
+          identity: () => readIdentityListingActivationAuthority(runtime?.services.identity),
+          channels: () => readChannelConnectionAuthority(runtime?.services.channels),
         })
       : undefined;
   const sellerAttentionSources = [

@@ -9,7 +9,12 @@ export {
   acceptedReadyToShipInputByteLimit,
   type AcceptedReadyToShipQuery,
 } from "./features/order-fulfillment-observations/domain/contracts";
-export { channelsServicesMembers, isChannelsServices, type ChannelsServices } from "./support/runtime-support/services";
+export {
+  channelsServicesMembers,
+  isChannelsServices,
+  readChannelConnectionAuthority,
+  type ChannelsServices,
+} from "./support/runtime-support/services";
 export type {
   ChannelConnectionServices,
   ChannelStorageLocationAuthorityResolver,
