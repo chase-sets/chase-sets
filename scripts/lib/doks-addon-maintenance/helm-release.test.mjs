@@ -6,9 +6,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import process from "node:process";
+import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
+import { parse } from "yaml";
 import { pinned, planClusterAddons } from "../../doks-cluster-addons.mjs";
+import { createDoksLocalChartReader, helmChartDigest } from "./chart-content.mjs";
 import { decodeDoksValuesRender, planDoksValuesRender, readDoksHelmUpgrade } from "./expected-values.mjs";
 import { verifyDoksHelmRelease } from "./helm-release.mjs";
 
@@ -16,6 +19,10 @@ const { test } = process.env.VITEST ? await import("vitest") : await import("nod
 
 const context = "do-nyc1-chase-sets-staging";
 const deployedAt = "2026-12-02T18:00:00Z";
+const syntheticChart = {
+  metadata: { name: "argo-rollouts", version: "2.41.0", appVersion: "v1.9.0" },
+  templates: [{ name: "templates/synthetic-notes.txt", data: "YQ==" }],
+};
 const expectation = {
   release: "argo-rollouts",
   namespace: "argo-rollouts",
@@ -23,6 +30,7 @@ const expectation = {
   version: "2.41.0",
   appVersion: "v1.9.0",
   values: { controller: { replicas: 2, extraArgs: ["a", "b"] }, dashboard: { enabled: false } },
+  chartDigest: helmChartDigest(syntheticChart),
 };
 const metadata = {
   name: expectation.release,
@@ -54,12 +62,17 @@ function recorder(replies, overrides = {}) {
       if (next instanceof Error) throw next;
       return typeof next === "string" ? next : JSON.stringify(next);
     },
+    async readSecret(name, namespace) {
+      assert.equal(name, "sh.helm.release.v1.argo-rollouts.v42");
+      assert.equal(namespace, "argo-rollouts");
+      return JSON.stringify(helmStorageFixture(42, { ...expectation, chartContent: syntheticChart }));
+    },
     ...overrides,
   });
   return { calls, verify };
 }
 
-test("binds all three reads to the verified context and checks values for the exact installed revision", async () => {
+test("binds all Helm reads and the stored payload to the exact installed revision", async () => {
   const { calls, verify } = recorder([metadata, expectation.values, [latest]]);
   assert.deepEqual(await verify, { status: "verified", revision: 42, deployedAt });
   const scope = ["--namespace", "argo-rollouts", `--kube-context=${context}`, "--output", "json"];
@@ -137,6 +150,16 @@ test("failed or malformed reads return a bounded reason and no provider output",
     const { verify } = recorder(replies);
     assert.deepEqual(await verify, { status: "unknown", reason });
   }
+  for (const readSecret of [
+    () => {
+      throw new Error("do-not-echo-secret");
+    },
+    () => JSON.stringify({ data: { release: "do-not-echo-secret" } }),
+    () => JSON.stringify(helmStorageFixture(43)),
+  ]) {
+    const { verify } = recorder([metadata, expectation.values, [latest]], { readSecret });
+    assert.deepEqual(await verify, { status: "unknown", reason: "stored-release-unavailable" });
+  }
 });
 
 function helmStorageFixture(revision, expected = expectation) {
@@ -147,7 +170,10 @@ function helmStorageFixture(revision, expected = expectation) {
       namespace,
       version: revision,
       info: { last_deployed: latest.updated, status: "deployed", description: latest.description },
-      chart: { metadata: { name: chart, version, appVersion } },
+      chart: {
+        ...(expected.chartContent ?? {}),
+        metadata: { ...expected.chartContent?.metadata, name: chart, version, appVersion },
+      },
       config: values,
     }),
   ).toString("base64");
@@ -180,10 +206,11 @@ if (helmBinary !== undefined) {
       reads.push([readType, request.method, pathname]);
       if (request.method === "GET") {
         if (pathname === "/version") return send({ major: "1", minor: "32", gitVersion: "v1.32.0" });
-        for (const { metadata, values, history } of storage.values()) {
+        for (const { metadata, values, history, payload } of storage.values()) {
           const { namespace, labels: released } = metadata.metadata;
           const api = `/api/v1/namespaces/${namespace}/secrets`;
           if (pathname === `${api}/${values.metadata.name}` && readType === "values") return send(values);
+          if (pathname === `${api}/${payload.metadata.name}` && readType === "storage") return send(payload);
           const labels = new Set((searchParams.get("labelSelector") ?? "").split(","));
           if (
             pathname === api &&
@@ -222,7 +249,8 @@ if (helmBinary !== undefined) {
       );
       const exec = promisify(execFile);
       const commands = [];
-      async function helm(type, args) {
+      const localCharts = new Map();
+      async function helm(type, args, limits) {
         readType = type;
         commands.push(type);
         return (
@@ -240,7 +268,7 @@ if (helmBinary !== undefined) {
               NO_PROXY: "127.0.0.1",
             },
             timeout: 5000,
-            maxBuffer: 64 * 1024,
+            maxBuffer: limits?.maxBuffer ?? 64 * 1024,
             windowsHide: true,
           })
         ).stdout;
@@ -250,21 +278,71 @@ if (helmBinary !== undefined) {
         assert(args[0] === "history" || (args[0] === "get" && ["values", "metadata"].includes(args[1])));
         return helm(args[0] === "history" ? "history" : args[1], args);
       };
+      const readSecret = async (name, namespace) => {
+        readType = "storage";
+        const response = await fetch(
+          `http://127.0.0.1:${server.address().port}/api/v1/namespaces/${namespace}/secrets/${name}`,
+        );
+        assert.equal(response.status, 200);
+        return response.text();
+      };
+      const readLocalChart = createDoksLocalChartReader({
+        async renderHelm(args, limits) {
+          assert(args.includes("--dry-run=client") && !args.includes("--dependency-update"));
+          const output = await helm("local-chart", args, limits);
+          localCharts.set(args[1], JSON.parse(output).chart);
+          return output;
+        },
+      });
+      const chartLimits = { maxBuffer: 8 * 1024 * 1024 };
+      const issuer = pinned.clusterIssuers;
+      const issuerMetadata = parse(readFileSync(join(issuer.chartPath, "Chart.yaml"), "utf8"));
+      const localIssuer = { ...issuer, version: issuerMetadata.version, appVersion: issuerMetadata.appVersion };
       function setRelease(expected, overrides = {}) {
         const fixture = helmStorageFixture(42, expected);
-        storage.set(expected.release, { metadata: fixture, values: fixture, history: fixture, ...overrides });
+        storage.set(expected.release, {
+          metadata: fixture,
+          values: fixture,
+          history: fixture,
+          payload: fixture,
+          ...overrides,
+        });
       }
+      await assert.rejects(
+        readLocalChart(
+          {
+            reference: pinned.ingressNginx.chartPath,
+            archiveSha256: "f".repeat(64),
+            release: "ingress-nginx",
+            namespace: "ingress-nginx",
+          },
+          chartLimits,
+        ),
+      );
+      await assert.rejects(
+        readLocalChart(
+          {
+            reference: pinned.certManager.chart,
+            archiveSha256: "f".repeat(64),
+            release: "cert-manager",
+            namespace: "cert-manager",
+          },
+          chartLimits,
+        ),
+      );
+      assert(!commands.includes("local-chart"), "missing and unpinned archives must not invoke Helm");
       for (const environment of ["staging", "production"]) {
         const commands = planClusterAddons({ environment })
           .map(({ command }) => command)
           .filter(([tool, verb]) => tool === "helm" && verb === "upgrade");
-        for (const { releaseName: release, namespace, version, appVersion } of [
+        for (const { releaseName: release, namespace, version, appVersion, chartPath, sha256 } of [
           pinned.ingressNginx,
+          localIssuer,
           ...(environment === "production" ? [pinned.argoRollouts] : []),
         ]) {
           const command = commands.find((args) => readDoksHelmUpgrade(args).release === release);
           const material =
-            environment === "staging"
+            environment === "staging" && release === "ingress-nginx"
               ? [
                   ...command,
                   "--set-string",
@@ -284,19 +362,45 @@ if (helmBinary !== undefined) {
               environment === "staging" ? "staging-ingress-1-1" : undefined,
             );
           }
-          const entry = { release, namespace, chart: release, version, appVersion, values };
+          const chartDigest = await readLocalChart(
+            { reference: chartPath, archiveSha256: sha256, release, namespace },
+            chartLimits,
+          );
+          const entry = {
+            release,
+            namespace,
+            chart: release,
+            version,
+            appVersion,
+            values,
+            chartDigest,
+            chartContent: localCharts.get(release),
+          };
           setRelease(entry);
-          assert.deepEqual(await verifyDoksHelmRelease({ kubeContext: environment, expected: entry, readHelm }), {
-            status: "verified",
-            revision: 42,
-            deployedAt,
+          assert.deepEqual(
+            await verifyDoksHelmRelease({ kubeContext: environment, expected: entry, readHelm, readSecret }),
+            {
+              status: "verified",
+              revision: 42,
+              deployedAt,
+            },
+          );
+          const verify = () =>
+            verifyDoksHelmRelease({ kubeContext: environment, expected: entry, readHelm, readSecret });
+          setRelease({
+            ...entry,
+            chartContent: {
+              ...entry.chartContent,
+              templates: [{ name: "templates/synthetic-substitute.yaml", data: "c3Vic3RpdHV0ZQ==" }],
+            },
           });
-          const verify = () => verifyDoksHelmRelease({ kubeContext: environment, expected: entry, readHelm });
+          assert.deepEqual(await verify(), { status: "drift", reason: "stored-chart-mismatch" });
           for (const [type, change, reason] of [
             ["metadata", { appVersion: "v0.0.0" }, "metadata-mismatch"],
             ["history", { chart: "foreign-chart" }, "history-mismatch"],
             ["history", { appVersion: "v0.0.0" }, "history-mismatch"],
             ["values", { values: { ...entry.values, unexpectedAdditionalValue: true } }, "values-mismatch"],
+            ["payload", { values: { ...entry.values, unexpectedAdditionalValue: true } }, "stored-values-mismatch"],
           ]) {
             setRelease(entry, { [type]: helmStorageFixture(42, { ...entry, ...change }) });
             assert.deepEqual(await verify(), { status: "drift", reason }, `${environment} ${entry.release} ${type}`);
@@ -306,8 +410,12 @@ if (helmBinary !== undefined) {
         }
       }
       assert.deepEqual(refused, []);
-      assert(!reads.some(([type]) => type === "template"), "local values rendering contacted the cluster");
-      assert.equal(commands.filter((type) => type === "template").length, 3);
+      assert(
+        !reads.some(([type]) => ["template", "local-chart"].includes(type)),
+        "local rendering contacted the cluster",
+      );
+      assert.equal(commands.filter((type) => type === "template").length, 5);
+      assert.equal(commands.filter((type) => type === "local-chart").length, 5);
       assert(reads.every(([, method]) => method === "GET"));
     } finally {
       if (server.listening) await new Promise((resolve) => server.close(resolve));

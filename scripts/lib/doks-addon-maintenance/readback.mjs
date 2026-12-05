@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { pinned, planClusterAddons } from "../../doks-cluster-addons.mjs";
+import { ingressManifestTemplateDigest } from "../../staging-ingress-controller-template.mjs";
 import {
   reconcileStagingIngressReadback,
   rollbackTarget,
   verifyReconciledRestoration,
   verifyRestoration,
 } from "../../staging-ingress-rollback-evidence.mjs";
+import { createDoksLocalChartReader } from "./chart-content.mjs";
 import { deploymentReadback, helmOwns, verifyDoksDirectAddons } from "./direct-health.mjs";
 import { decodeDoksValuesRender, planDoksValuesRender, readDoksHelmUpgrade } from "./expected-values.mjs";
 import { verifyDoksHelmRelease } from "./helm-release.mjs";
@@ -18,6 +20,7 @@ const uid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const certManagerArchiveSha256 = "0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef";
 const certManagerAppVersion = "v1.16.2";
 const maxOutputBytes = 2 * 1024 * 1024;
+const maxLocalChartOutputBytes = 8 * 1024 * 1024;
 const ingressName = "ingress-nginx-controller";
 const deploymentKind = "deployment.apps";
 const certManagerDeployments = [
@@ -58,8 +61,7 @@ function stagingExpectation(input, kubeContext, clusterUID) {
         payloadDigest: applied.currentPayloadDigest,
       },
       image: pinned.ingressNginx.controllerImage,
-      deploymentUID: applied.controller.deploymentUID,
-      replicas: applied.controller.replicas,
+      controller: applied.controller,
     };
   }
 
@@ -94,8 +96,7 @@ function stagingExpectation(input, kubeContext, clusterUID) {
     },
     baseline: { version, appVersion, values },
     image: restored.controller.declaredImage,
-    deploymentUID: restored.controller.deploymentUID,
-    replicas: restored.controller.replicas,
+    controller: restored.controller,
   };
 }
 
@@ -107,12 +108,16 @@ function requiredReleases(environment, ingress) {
     .filter(([tool, verb]) => tool === "helm" && verb === "upgrade")
     .map((command) => ({ command, ...readDoksHelmUpgrade(command) }));
   if (commands.length !== Object.keys(pinned).length) throw new Error();
+  const transition = ingress && {
+    ...ingress.transition,
+    manifestDigest: ingress.controller.manifestComparableDigest,
+  };
   return pins.map((pin) => {
     const { releaseName: release, namespace } = pin;
     const chart = release;
     const common = { release, namespace, chart };
     if (pin === ingressNginx && ingress?.baseline) {
-      return { ...common, ...ingress.baseline, revision: ingress.transition.revision };
+      return { ...common, ...ingress.baseline, revision: transition.revision, transition };
     }
 
     const matches = commands.filter((upgrade) => upgrade.release === release);
@@ -151,24 +156,28 @@ function requiredReleases(environment, ingress) {
       ...common,
       version,
       appVersion,
-      expectedArtifactSha256,
-      ...(ingressApply && { revision: ingress.transition.revision }),
+      localChart: { reference, release, namespace, archiveSha256: expectedArtifactSha256 },
+      ...(ingressApply && { revision: transition.revision, transition }),
       renderArgs: planDoksValuesRender(material, clusterIssuers.chartPath),
     };
   });
 }
 
+function objectArgs(kubeContext, kind, name, namespace) {
+  return [
+    "get",
+    kind,
+    name,
+    `--context=${kubeContext}`,
+    "--request-timeout=15s",
+    "--output=json",
+    ...(namespace ? ["--namespace", namespace] : []),
+  ];
+}
+
 async function readObject(readKubectl, kubeContext, kind, name, namespace) {
   try {
-    const raw = await readKubectl([
-      "get",
-      kind,
-      name,
-      `--context=${kubeContext}`,
-      "--request-timeout=15s",
-      "--output=json",
-      ...(namespace ? ["--namespace", namespace] : []),
-    ]);
+    const raw = await readKubectl(objectArgs(kubeContext, kind, name, namespace));
     const resource = typeof raw === "string" ? JSON.parse(raw) : null;
     if (resource && typeof resource === "object" && !Array.isArray(resource)) return resource;
   } catch {
@@ -198,7 +207,7 @@ async function readHelmController({ readKubectl, kubeContext }, expected) {
   if (!object) return unavailable(name, "deployment-read-unavailable");
   let reason;
   if (!helmOwns(object, release, namespace)) reason = "deployment-ownership-mismatch";
-  else if (expected.deploymentUID !== undefined && object.metadata.uid !== expected.deploymentUID) {
+  else if (expected.capture && object.metadata.uid !== expected.capture.deploymentUID) {
     reason = "deployment-identity-mismatch";
   } else if (
     expected.marker !== undefined &&
@@ -208,39 +217,78 @@ async function readHelmController({ readKubectl, kubeContext }, expected) {
   )
     reason = "deployment-apply-mismatch";
   else reason = deploymentReadback(object, expected);
+  if (!reason && expected.capture) {
+    if (object.metadata.annotations["deployment.kubernetes.io/revision"] !== String(expected.capture.revision)) {
+      reason = "deployment-rollout-mismatch";
+    } else {
+      try {
+        // Match the incident capture's normalized Pod template, not attributes
+        // that a different rollout could share (marker, image and replica count).
+        const digest = ingressManifestTemplateDigest(
+          JSON.stringify({
+            apiVersion: object.apiVersion,
+            kind: object.kind,
+            metadata: { name, namespace },
+            spec: { template: object.spec.template },
+          }),
+        );
+        if (digest !== expected.capture.manifestComparableDigest) reason = "deployment-template-mismatch";
+      } catch {
+        reason = "deployment-template-mismatch";
+      }
+    }
+  }
   if (reason) return { status: "drift", check: name, reason };
   return null;
 }
 
-// The protected caller establishes authority, pins actual chart bytes before
-// maintenance, and supplies deadline/output-bounded Helm/Kubernetes read ports.
+// Construct once from independently established connection material, not the
+// request. The host owns the immutable kubeconfig snapshot and an isolated
+// runner (no ambient kube target or Helm storage overrides). Both tools get
+// exactly the same explicit snapshot. They cannot be combined per request.
+export function createDoksAddonMaintenanceReadback({
+  kubeContext,
+  clusterUID,
+  kubeconfig,
+  run,
+  renderHelm,
+  certManagerArchive,
+  readLocalChart = createDoksLocalChartReader({ certManagerArchive, renderHelm }),
+}) {
+  if (
+    typeof kubeContext !== "string" ||
+    !/^[a-z0-9][a-z0-9._:-]{0,252}$/iu.test(kubeContext ?? "") ||
+    typeof clusterUID !== "string" ||
+    !uid.test(clusterUID ?? "") ||
+    typeof kubeconfig !== "string" ||
+    !path.isAbsolute(kubeconfig) ||
+    /^[\\/]{2}/u.test(kubeconfig) ||
+    ![run, renderHelm, readLocalChart].every((read) => typeof read === "function")
+  )
+    throw new Error("Invalid DOKS maintenance read connection.");
+  const connection = Object.freeze({ kubeContext, clusterUID, kubeconfig });
+  return (input) => verifyDoksAddonMaintenanceReadback(input, connection, run, renderHelm, readLocalChart);
+}
+
 // Success is a redacted snapshot candidate, never a release or apply approval.
-export async function verifyDoksAddonMaintenanceReadback(input = {}) {
-  const {
-    environment,
-    argoRolloutsEnabled,
-    kubeContext,
-    clusterUID,
-    stagingIngress,
-    readHelm,
-    renderHelm,
-    readKubectl,
-  } = input;
+async function verifyDoksAddonMaintenanceReadback(input = {}, connection, run, renderHelm, readLocalChart) {
+  const { environment, argoRolloutsEnabled, stagingIngress } = input;
+  const { kubeContext, clusterUID, kubeconfig } = connection;
   if (
     !["staging", "production"].includes(environment) ||
     typeof argoRolloutsEnabled !== "boolean" ||
-    typeof kubeContext !== "string" ||
-    !/^[a-z0-9][a-z0-9._:-]{0,252}$/iu.test(kubeContext) ||
-    typeof clusterUID !== "string" ||
-    !uid.test(clusterUID) ||
-    ![readHelm, renderHelm, readKubectl].every((read) => typeof read === "function") ||
+    input.kubeContext !== kubeContext ||
+    input.clusterUID !== clusterUID ||
+    ["readHelm", "readKubectl", "kubeconfig", "run", "renderHelm", "readLocalChart"].some((key) =>
+      Object.hasOwn(input, key),
+    ) ||
     (environment === "production" && stagingIngress !== undefined)
   )
     return unavailable("target", "invalid-maintenance-target");
   let ingress;
   if (environment === "staging") {
     try {
-      ingress = stagingExpectation(stagingIngress, kubeContext, clusterUID);
+      ingress = stagingExpectation(structuredClone(stagingIngress), kubeContext, clusterUID);
     } catch {
       return unavailable("ingress-nginx", "staging-transition-unverified");
     }
@@ -253,22 +301,32 @@ export async function verifyDoksAddonMaintenanceReadback(input = {}) {
   }
 
   const signal = AbortSignal.timeout(120_000);
-  const bounded = (read) => async (args) => {
-    signal.throwIfAborted();
-    const commandSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-    const output = await read(args, { signal: commandSignal, maxBuffer: maxOutputBytes });
-    commandSignal.throwIfAborted();
-    if (typeof output !== "string" || Buffer.byteLength(output) > maxOutputBytes) throw new Error();
-    return output;
-  };
-  const options = { environment, argoRolloutsEnabled, kubeContext, clusterUID, readKubectl: bounded(readKubectl) };
-  const helmRead = bounded(readHelm);
-  const render = bounded(renderHelm);
+  const bounded =
+    (read, maxBuffer = maxOutputBytes) =>
+    async (args) => {
+      signal.throwIfAborted();
+      const commandSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+      const output = await read(args, { signal: commandSignal, maxBuffer });
+      commandSignal.throwIfAborted();
+      return output;
+    };
+  const output = (read) =>
+    bounded(async (args, limits) => {
+      const result = await read(args, limits);
+      if (typeof result !== "string" || Buffer.byteLength(result) > limits.maxBuffer) throw new Error();
+      return result;
+    });
+  const remote = (tool) => output((args, limits) => run(tool, [...args, `--kubeconfig=${kubeconfig}`], limits));
+  const options = { environment, argoRolloutsEnabled, kubeContext, clusterUID, readKubectl: remote("kubectl") };
+  const helmRead = remote("helm");
+  const readSecret = (name, namespace) => options.readKubectl(objectArgs(kubeContext, "secret", name, namespace));
+  const render = output(renderHelm);
+  const chartDigest = bounded(readLocalChart, maxLocalChartOutputBytes);
   const clusterFailure = await readCluster(options);
   if (clusterFailure) return clusterFailure;
   const releases = [];
-  let ingressReplicas = ingress?.replicas;
-  for (const { renderArgs, expectedArtifactSha256, ...expected } of required) {
+  let ingressReplicas = ingress?.controller.replicas;
+  for (const { renderArgs, localChart, ...expected } of required) {
     const { release, namespace } = expected;
     if (renderArgs) {
       try {
@@ -277,20 +335,29 @@ export async function verifyDoksAddonMaintenanceReadback(input = {}) {
         return unavailable(release, "expected-values-unavailable");
       }
     }
+    if (localChart) {
+      try {
+        expected.chartDigest = await chartDigest(localChart);
+        if (typeof expected.chartDigest !== "string" || !/^[0-9a-f]{64}$/u.test(expected.chartDigest))
+          throw new Error();
+      } catch {
+        return unavailable(release, "reviewed-chart-unavailable");
+      }
+    }
     if (release === "ingress-nginx" && ingressReplicas === undefined) {
       ingressReplicas = expected.values?.controller?.replicaCount;
       if (!Number.isSafeInteger(ingressReplicas) || ingressReplicas < 1) {
         return unavailable(release, "expected-replica-count-unavailable");
       }
     }
-    const result = await verifyDoksHelmRelease({ kubeContext, expected, readHelm: helmRead });
+    const result = await verifyDoksHelmRelease({ kubeContext, expected, readHelm: helmRead, readSecret });
     if (result.status !== "verified") return { ...result, check: release };
     releases.push({
       release,
       namespace,
       revision: result.revision,
       deployedAt: result.deployedAt,
-      ...(expectedArtifactSha256 && { expectedArtifactSha256 }),
+      ...(localChart?.archiveSha256 && { expectedArtifactSha256: localChart.archiveSha256 }),
     });
   }
   const controllers = [
@@ -302,7 +369,7 @@ export async function verifyDoksAddonMaintenanceReadback(input = {}) {
       image: ingress?.image ?? pinned.ingressNginx.controllerImage,
       marker: ingress ? ingress.transition.applyId : null,
       replicas: ingressReplicas,
-      deploymentUID: ingress?.deploymentUID,
+      capture: ingress?.controller,
     },
     ...certManagerDeployments.map(([name, container]) => ({
       name,

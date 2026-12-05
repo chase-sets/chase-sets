@@ -1,6 +1,24 @@
 import { isDeepStrictEqual } from "node:util";
+import { gunzipSync } from "node:zlib";
+import { parseDocument } from "yaml";
+import { stagingIngressHelmReceipt } from "../../staging-ingress-helm-payload.mjs";
+import { helmChartDigest } from "./chart-content.mjs";
 
 const label = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const sha256 = /^[0-9a-f]{64}$/u;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+const maxEnvelopeBytes = 2 * 1024 * 1024;
+const releaseKeys = new Set([
+  "name",
+  "namespace",
+  "version",
+  "info",
+  "chart",
+  "config",
+  "manifest",
+  "hooks",
+  "apply_method",
+]);
 
 function isText(value) {
   return typeof value === "string" && value.trim().length > 0 && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -44,9 +62,69 @@ async function readJson(readHelm, args) {
   return undefined;
 }
 
+function decodeBase64(value) {
+  if (typeof value !== "string" || !value || value.length > maxEnvelopeBytes) throw new Error();
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.toString("base64") !== value) throw new Error();
+  return bytes;
+}
+
+async function readStorage(readSecret, { release, namespace }, revision, status) {
+  try {
+    const name = `sh.helm.release.v1.${release}.v${revision}`;
+    const wire = await readSecret(name, namespace);
+    if (typeof wire !== "string" || Buffer.byteLength(wire) > maxEnvelopeBytes) return undefined;
+    const envelope = JSON.parse(wire);
+    const { metadata } = envelope;
+    const labels = metadata?.labels;
+    if (
+      envelope.apiVersion !== "v1" ||
+      envelope.kind !== "Secret" ||
+      envelope.type !== "helm.sh/release.v1" ||
+      metadata?.name !== name ||
+      metadata.namespace !== namespace ||
+      metadata.deletionTimestamp != null ||
+      labels?.owner !== "helm" ||
+      labels.name !== release ||
+      labels.version !== String(revision) ||
+      labels.status !== status
+    )
+      return undefined;
+    const compressed = decodeBase64(utf8.decode(decodeBase64(envelope.data?.release)));
+    const source = utf8.decode(gunzipSync(compressed, { maxOutputLength: 16 * 1024 * 1024 }));
+    if (parseDocument(source, { schema: "json", prettyErrors: false, uniqueKeys: true }).errors.length)
+      return undefined;
+    const stored = JSON.parse(source);
+    if (
+      stored.name !== release ||
+      !Object.keys(stored).every((key) => releaseKeys.has(key)) ||
+      stored.namespace !== namespace ||
+      stored.version !== revision ||
+      stored.info?.status !== status ||
+      !isRecord(stored.chart) ||
+      !isRecord(stored.config)
+    )
+      return undefined;
+    return { wire, stored };
+  } catch {
+    return undefined;
+  }
+}
+
+function stagingPayloadMatches(wire, revision, { payloadDigest, manifestDigest }) {
+  try {
+    const receipt = stagingIngressHelmReceipt(wire, revision);
+    return receipt.payloadDigest === payloadDigest && receipt.digest === manifestDigest;
+  } catch {
+    return false;
+  }
+}
+
 // The host binds kubeContext to the intended cluster and owns read deadlines.
 // This port supplies only read-only Helm arguments and has no repair path.
-export async function verifyDoksHelmRelease({ kubeContext, expected, readHelm }) {
+export async function verifyDoksHelmRelease({ kubeContext, expected, readHelm, readSecret }) {
+  const transition = expected?.transition;
+  const restore = transition?.kind === "restore";
   if (
     !isText(kubeContext) ||
     !isRecord(expected) ||
@@ -57,7 +135,16 @@ export async function verifyDoksHelmRelease({ kubeContext, expected, readHelm })
     !isText(expected.appVersion) ||
     !isRecord(expected.values) ||
     (expected.revision !== undefined && !isRevision(expected.revision)) ||
-    typeof readHelm !== "function"
+    (restore
+      ? !isRevision(transition.baselineRevision) || transition.baselineRevision >= expected.revision
+      : !sha256.test(expected.chartDigest ?? "")) ||
+    (transition !== undefined &&
+      (!["apply", "restore"].includes(transition?.kind) ||
+        !isRevision(expected.revision) ||
+        !sha256.test(transition.payloadDigest ?? "") ||
+        !sha256.test(transition.manifestDigest ?? ""))) ||
+    typeof readHelm !== "function" ||
+    typeof readSecret !== "function"
   ) {
     return unknown("invalid-expectation");
   }
@@ -110,6 +197,38 @@ export async function verifyDoksHelmRelease({ kubeContext, expected, readHelm })
   if (latest.status !== "deployed" || latest.chart !== `${chart}-${version}` || latest.app_version !== appVersion) {
     return drift("history-mismatch");
   }
+  if (transition) {
+    if (!isText(latest.description)) return unknown("history-unavailable");
+    const rollbackTo = /^Rollback to ([1-9][0-9]*)$/u.exec(latest.description);
+    if (restore ? Number(rollbackTo?.[1]) !== transition.baselineRevision : rollbackTo !== null) {
+      return drift("rollback-target-mismatch");
+    }
+  }
+
+  const current = await readStorage(readSecret, expected, revision, "deployed");
+  if (!current) return unknown("stored-release-unavailable");
+  const chartMetadata = current.stored.chart.metadata;
+  if (chartMetadata?.name !== chart || chartMetadata.version !== version || chartMetadata.appVersion !== appVersion) {
+    return drift("stored-chart-mismatch");
+  }
+  if (transition && !stagingPayloadMatches(current.wire, revision, transition)) {
+    return drift("stored-payload-mismatch");
+  }
+  if (restore) {
+    const predecessor = await readStorage(readSecret, expected, transition.baselineRevision, "superseded");
+    if (!predecessor) return unknown("stored-predecessor-unavailable");
+    if (!stagingPayloadMatches(predecessor.wire, transition.baselineRevision, transition)) {
+      return drift("predecessor-payload-mismatch");
+    }
+    if (!isDeepStrictEqual(predecessor.stored.config, values)) return drift("predecessor-values-mismatch");
+  } else {
+    try {
+      if (helmChartDigest(current.stored.chart) !== expected.chartDigest) return drift("stored-chart-mismatch");
+    } catch {
+      return drift("stored-chart-mismatch");
+    }
+  }
+  if (!isDeepStrictEqual(current.stored.config, values)) return drift("stored-values-mismatch");
 
   return { status: "verified", revision, deployedAt: metadata.deployedAt };
 }

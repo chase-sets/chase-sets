@@ -36,7 +36,17 @@ const keda = {
 };
 
 function readyCondition(conditions, type) {
-  const matches = Array.isArray(conditions) ? conditions.filter((condition) => condition?.type === type) : [];
+  if (
+    !Array.isArray(conditions) ||
+    !conditions.every(
+      (condition) =>
+        typeof condition?.type === "string" &&
+        condition.type.length > 0 &&
+        ["True", "False", "Unknown"].includes(condition.status),
+    )
+  )
+    return false;
+  const matches = conditions.filter((condition) => condition.type === type);
   return matches.length === 1 && matches[0].status === "True";
 }
 
@@ -92,12 +102,16 @@ export function helmOwns(resource, release, namespace) {
   );
 }
 
-function hasHelmOwnership(resource) {
+function hasUnexpectedDirectOwner(resource) {
   // A directly applied, Helm-rendered manifest may retain the managed-by label.
   const annotations = resource.metadata?.annotations ?? {};
+  const owners = resource.metadata?.ownerReferences;
   return (
     Object.hasOwn(annotations, "meta.helm.sh/release-name") ||
-    Object.hasOwn(annotations, "meta.helm.sh/release-namespace")
+    Object.hasOwn(annotations, "meta.helm.sh/release-namespace") ||
+    (owners !== undefined &&
+      (!Array.isArray(owners) ||
+        owners.some((owner) => !owner || typeof owner !== "object" || ![undefined, false].includes(owner.controller))))
   );
 }
 
@@ -220,7 +234,7 @@ export async function verifyDoksDirectAddons({ environment, argoRolloutsEnabled,
             ? deploymentReadback(resource, expected)
             : crdReadback(resource, expected);
       if (mismatch) return { status: "drift", reason: mismatch, resource: identity };
-      if (hasHelmOwnership(resource))
+      if (hasUnexpectedDirectOwner(resource))
         return { status: "drift", reason: "direct-ownership-mismatch", resource: identity };
     } catch {
       return { status: "unknown", reason: "resource-unavailable", resource: identity };

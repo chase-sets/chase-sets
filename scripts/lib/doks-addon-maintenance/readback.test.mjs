@@ -1,25 +1,61 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { test } from "vitest";
 import { parse } from "yaml";
 import { pinned } from "../../doks-cluster-addons.mjs";
+import { stagingIngressHelmReceipt } from "../../staging-ingress-helm-payload.mjs";
 import { stagingIngressTransitionFixture } from "../../staging-ingress-rollback-evidence.test-support.mjs";
 import { syntheticObject, syntheticProductionArgoDeployment } from "./direct-health.test-support.mjs";
+import { helmChartDigest } from "./chart-content.mjs";
 import * as readback from "./readback.mjs";
 
 const markerKey = "chasesets.com/ingress-apply-id";
 const time = "2026-12-05T10:00:00Z";
 const archivePin = "0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef";
 
-function fixture({ environment = "staging", restore = false, baselineMarker = null, argoRolloutsEnabled = true } = {}) {
+function storedSecret({ name, namespace, revision }, chart, config, manifest = "", status = "deployed") {
+  const encoded = gzipSync(
+    JSON.stringify({
+      name,
+      namespace,
+      version: revision,
+      info: { status },
+      chart,
+      config,
+      manifest,
+    }),
+  ).toString("base64");
+  return {
+    apiVersion: "v1",
+    kind: "Secret",
+    type: "helm.sh/release.v1",
+    metadata: {
+      name: `sh.helm.release.v1.${name}.v${revision}`,
+      namespace,
+      labels: { name, owner: "helm", status, version: String(revision) },
+    },
+    data: { release: Buffer.from(encoded).toString("base64") },
+  };
+}
+
+function fixture({
+  environment = "staging",
+  restore = false,
+  reconciled = false,
+  baselineMarker = null,
+  argoRolloutsEnabled = true,
+  productionUID = "11111111-2222-4333-8444-555555555555",
+} = {}) {
   const { binding, artifacts, current: applied, restored } = stagingIngressTransitionFixture();
   const stage = environment === "staging";
   const kubeContext = stage ? binding.context : "fixture-production";
-  const clusterUID = stage ? binding.clusterUID : "11111111-2222-4333-8444-555555555555";
+  const clusterUID = stage ? binding.clusterUID : productionUID;
+  const kubeconfig = path.resolve(`synthetic-${clusterUID}.kubeconfig`);
   const inputs = [];
   const calls = [];
   const readbackMarker = stage ? (restore ? baselineMarker : artifacts.transition.applyId) : null;
-  const liveIngress = restore ? restored : applied;
   const review = {
     version: "4.11.3",
     appVersion: "1.11.3",
@@ -30,7 +66,29 @@ function fixture({ environment = "staging", restore = false, baselineMarker = nu
   };
   if (restore) {
     artifacts.beforePod.applyId = baselineMarker;
-    liveIngress.controller.applyId = baselineMarker;
+    restored.controller.applyId = baselineMarker;
+  }
+  for (const capture of [applied.controller, artifacts.afterPod])
+    capture.declaredImage = pinned.ingressNginx.controllerImage;
+
+  function ingressDeployment(capture) {
+    const object = syntheticProductionArgoDeployment();
+    object.metadata.name = "ingress-nginx-controller";
+    object.metadata.namespace = "ingress-nginx";
+    object.metadata.uid = capture?.deploymentUID ?? object.metadata.uid;
+    object.spec.replicas = 1;
+    for (const field of ["replicas", "updatedReplicas", "readyReplicas", "availableReplicas"]) object.status[field] = 1;
+    object.metadata.annotations = {
+      "meta.helm.sh/release-name": "ingress-nginx",
+      "meta.helm.sh/release-namespace": "ingress-nginx",
+      ...(capture && { "deployment.kubernetes.io/revision": String(capture.revision) }),
+      ...(capture?.applyId && { [markerKey]: capture.applyId }),
+    };
+    object.spec.template.metadata = {};
+    object.spec.template.spec.containers = [
+      { name: "controller", image: capture?.declaredImage ?? pinned.ingressNginx.controllerImage },
+    ];
+    return object;
   }
 
   const loadValues = (pin) => parse(readFileSync(pin.valuesFile, "utf8"));
@@ -38,7 +96,7 @@ function fixture({ environment = "staging", restore = false, baselineMarker = nu
   ingress.defaultBackend = { enabled: true };
   ingress.controller.service.annotations["service.beta.kubernetes.io/do-loadbalancer-name"] =
     `chase-sets-${environment}-doks-ingress`;
-  if (stage && !restore) ingress.controller.annotations = { [markerKey]: readbackMarker };
+  if (stage) ingress.controller.annotations = { [markerKey]: artifacts.transition.applyId };
   const slots = [
     ["ingress-nginx", "ingress-nginx", "4.15.1", "1.15.1", ingress],
     ["cert-manager", "cert-manager", "v1.16.2", "v1.16.2", loadValues(pinned.certManager)],
@@ -77,15 +135,71 @@ function fixture({ environment = "staging", restore = false, baselineMarker = nu
     ]),
   );
   for (const row of releases.values()) {
-    const { chart, version, revision, appVersion } = row.metadata;
+    const { chart, version, revision, appVersion, name } = row.metadata;
     row.history = {
       chart: `${chart}-${version}`,
       revision,
       app_version: appVersion,
       status: "deployed",
       updated: time,
+      description: restore && name === "ingress-nginx" ? "Rollback to 14" : "Upgrade complete",
     };
+    row.chart = {
+      metadata: { name: chart, version, appVersion },
+      templates: [{ name: "templates/synthetic.yaml", data: "YQ==" }],
+    };
+    row.storedValues = structuredClone(row.values);
   }
+  const ingressRow = releases.get("ingress-nginx");
+  const baselineMeta = { ...ingressRow.metadata, revision: 14, version: review.version, appVersion: review.appVersion };
+  const baselineChart = {
+    ...ingressRow.chart,
+    metadata: { name: "ingress-nginx", version: review.version, appVersion: review.appVersion },
+  };
+  const baselineManifest = JSON.stringify(ingressDeployment(artifacts.beforePod));
+  const appliedManifest = JSON.stringify(ingressDeployment(applied.controller));
+  const baseline = storedSecret(baselineMeta, baselineChart, review.values, baselineManifest, "superseded");
+  const appliedChart = {
+    ...ingressRow.chart,
+    metadata: { name: "ingress-nginx", version: "4.15.1", appVersion: "1.15.1" },
+  };
+  const appliedSecret = storedSecret({ ...ingressRow.metadata, revision: 15 }, appliedChart, ingress, appliedManifest);
+  if (stage) {
+    const old = stagingIngressHelmReceipt(JSON.stringify(baseline), 14);
+    const next = stagingIngressHelmReceipt(JSON.stringify(appliedSecret), 15);
+    Object.assign(artifacts.baseline, { digest: old.digest, payloadDigest: old.payloadDigest });
+    Object.assign(artifacts.success.attemptedTemplate, { digest: next.digest, payloadDigest: next.payloadDigest });
+    Object.assign(applied, {
+      baselineManifestDigest: old.digest,
+      baselinePayloadDigest: old.payloadDigest,
+      currentManifestDigest: next.digest,
+      currentPayloadDigest: next.payloadDigest,
+    });
+    Object.assign(restored, { currentManifestDigest: old.digest, currentPayloadDigest: old.payloadDigest });
+    artifacts.beforePod.manifestComparableDigest = restored.controller.manifestComparableDigest = old.digest;
+    artifacts.afterPod.manifestComparableDigest = applied.controller.manifestComparableDigest = next.digest;
+    if (reconciled) {
+      artifacts.afterPod = null;
+      Object.assign(artifacts.success, { result: "unverified", reason: "rollout-evidence-unverified" });
+      applied.currentManifestRolloutPolicy = structuredClone(applied.controller.rolloutPolicy);
+      const [pod] = applied.controller.pods;
+      pod.image = `sha256:${"9".repeat(64)}`;
+      const [repository, digest] = pinned.ingressNginx.controllerImage.split("@");
+      pod.imageID = `${repository.replace(/:[^:]+$/u, "")}@${digest}`;
+      artifacts.controllerDiagnostics = [
+        {
+          pod: pod.pod,
+          image: pod.image,
+          imageID: pod.imageID,
+          podReady: true,
+          controllerReady: true,
+          declaredImage: applied.controller.declaredImage,
+        },
+      ];
+    }
+  }
+  const reviewedChartDigests = new Map([...releases].map(([name, entry]) => [name, helmChartDigest(entry.chart)]));
+  ingressRow.manifest = stage ? (restore ? baselineManifest : appliedManifest) : "";
   const renderSlots = slots.filter(([name]) => !(restore && name === "ingress-nginx"));
   const opts = {
     environment,
@@ -93,7 +207,12 @@ function fixture({ environment = "staging", restore = false, baselineMarker = nu
     clusterUID,
     argoRolloutsEnabled,
     ...(stage && {
-      stagingIngress: { binding, artifacts, applied, ...(restore && { restored, reviewedBaseline: review }) },
+      stagingIngress: {
+        binding,
+        artifacts,
+        applied,
+        ...(restore && { restored, reviewedBaseline: review, reconciled }),
+      },
     }),
     async renderHelm(args) {
       assert.equal(args[0], "template");
@@ -144,26 +263,16 @@ function fixture({ environment = "staging", restore = false, baselineMarker = nu
           status: { phase: "Active" },
         });
       }
+      if (kind === "secret") {
+        if (name === baseline.metadata.name) return JSON.stringify(baseline);
+        for (const row of releases.values()) {
+          const secret = storedSecret(row.metadata, row.chart, row.storedValues, row.manifest);
+          if (secret.metadata.name === name) return JSON.stringify(secret);
+        }
+        assert.fail("No synthetic Secret at requested revision");
+      }
       if (name === "ingress-nginx-controller") {
-        const object = syntheticProductionArgoDeployment();
-        object.metadata.name = name;
-        object.metadata.namespace = "ingress-nginx";
-        if (stage) object.metadata.uid = liveIngress.controller.deploymentUID;
-        object.spec.replicas = 1;
-        for (const field of ["replicas", "updatedReplicas", "readyReplicas", "availableReplicas"])
-          object.status[field] = 1;
-        object.metadata.annotations = {
-          "meta.helm.sh/release-name": "ingress-nginx",
-          "meta.helm.sh/release-namespace": "ingress-nginx",
-          ...(readbackMarker !== null && { [markerKey]: readbackMarker }),
-        };
-        object.spec.template.spec.containers = [
-          {
-            name: "controller",
-            image: restore ? liveIngress.controller.declaredImage : pinned.ingressNginx.controllerImage,
-          },
-        ];
-        return JSON.stringify(object);
+        return JSON.stringify(ingressDeployment(stage ? (restore ? restored : applied).controller : undefined));
       }
       const object =
         !stage && name === "argo-rollouts" ? syntheticProductionArgoDeployment() : syntheticObject(kind, name);
@@ -171,14 +280,33 @@ function fixture({ environment = "staging", restore = false, baselineMarker = nu
       return JSON.stringify(object);
     },
   };
-  return { opts, releases, inputs, calls, marker: readbackMarker };
+  const connection = {
+    kubeContext,
+    clusterUID,
+    kubeconfig,
+    renderHelm: opts.renderHelm,
+    async readLocalChart({ release, archiveSha256 }) {
+      if (release === "cert-manager") assert.equal(archiveSha256, archivePin);
+      return reviewedChartDigests.get(release);
+    },
+    run(tool, args, limits) {
+      assert.equal(args.at(-1), `--kubeconfig=${kubeconfig}`);
+      return (tool === "helm" ? opts.readHelm : opts.readKubectl)(args.slice(0, -1), limits);
+    },
+  };
+  const read = readback.createDoksAddonMaintenanceReadback(connection);
+  const verify = (override) => {
+    const { readHelm: _helm, readKubectl: _kube, renderHelm: _render, ...request } = opts;
+    return read({ ...request, ...override });
+  };
+  return { opts, releases, inputs, calls, marker: readbackMarker, verify, connection, baseline };
 }
 
 test("both protected readbacks use the environment's Helm and controller ownership", async () => {
   for (const environment of ["staging", "production"]) {
     for (const argoRolloutsEnabled of [true, false]) {
       const f = fixture({ environment, argoRolloutsEnabled });
-      const result = await readback.verifyDoksAddonMaintenanceReadback(f.opts);
+      const result = await f.verify();
       assert.equal(result.status, "verified", JSON.stringify(result));
       assert.equal(result.clusterUID, f.opts.clusterUID);
       assert.equal(result.releases.length, environment === "staging" ? 3 : 4);
@@ -209,10 +337,14 @@ test("both protected readbacks use the environment's Helm and controller ownersh
   }
 });
 
-test("staging restore binds its new Helm revision to independently reviewed predecessor values and marker", async () => {
-  for (const baselineMarker of [null, "staging-ingress-198-1"]) {
-    const f = fixture({ restore: true, baselineMarker });
-    const result = await readback.verifyDoksAddonMaintenanceReadback(f.opts);
+test("staging restore and reconciled restore bind independently reviewed predecessor values and marker", async () => {
+  for (const [baselineMarker, reconciled] of [
+    [null, false],
+    ["staging-ingress-198-1", false],
+    [null, true],
+  ]) {
+    const f = fixture({ restore: true, baselineMarker, reconciled });
+    const result = await f.verify();
     assert.equal(result.status, "verified", JSON.stringify(result));
     assert.equal(result.stagingIngress.baselineRevision, 14);
     assert.equal(result.stagingIngress.revision, 16);
@@ -288,7 +420,7 @@ test("refuses superseded, substituted and unreviewed staging inputs", async () =
   ]) {
     const f = fixture({ restore });
     change(f);
-    const result = await readback.verifyDoksAddonMaintenanceReadback(f.opts);
+    const result = await f.verify();
     assert.equal(result.reason, expected, label);
   }
 });
@@ -303,7 +435,7 @@ test("same-revision Helm metadata and history fields are independent in both env
     ]) {
       const f = fixture({ environment });
       Object.assign(f.releases.get("cert-manager")[kind], { description: "unchanged", ...change });
-      assert.deepEqual(await readback.verifyDoksAddonMaintenanceReadback(f.opts), {
+      assert.deepEqual(await f.verify(), {
         status: reason === "revision-changed" ? "unknown" : "drift",
         check: "cert-manager",
         reason,
@@ -378,9 +510,149 @@ test("readback refuses ownership drift, incomplete controller health and a chang
       if (args[2] === resource && (resource !== "kube-system" || f.calls.length > 1)) change(obj);
       return JSON.stringify(obj);
     };
-    const result = await readback.verifyDoksAddonMaintenanceReadback(f.opts);
+    const result = await f.verify();
     assert.equal(result.status, status, JSON.stringify(result));
     assert.equal(result.reason, reason);
     assert.doesNotMatch(JSON.stringify(result), /private provider detail/u);
   }
+});
+
+test("F1 refuses a Helm port from a different target with the same context name", async () => {
+  const a = fixture({ environment: "production" });
+  const b = fixture({ environment: "production", productionUID: "22222222-2222-4333-8444-555555555555" });
+  assert.equal(a.opts.kubeContext, b.opts.kubeContext);
+  const foreign = b.releases.get("ingress-nginx");
+  foreign.metadata.revision = foreign.history.revision = 99;
+  const rejected = { status: "unknown", check: "target", reason: "invalid-maintenance-target" };
+  assert.deepEqual(await a.verify({ readHelm: b.opts.readHelm }), rejected);
+  assert.deepEqual(await a.verify({ kubeconfig: b.connection.kubeconfig }), rejected);
+  assert.deepEqual(await a.verify({ clusterUID: b.opts.clusterUID }), rejected);
+  assert.deepEqual(a.calls, []);
+  assert.deepEqual(b.calls, []);
+  // Construction captures the transport and target, not mutable request ports.
+  a.connection.kubeconfig = b.connection.kubeconfig;
+  a.connection.run = b.connection.run;
+  for (const [fixture, revision] of [
+    [a, 15],
+    [b, 99],
+  ]) {
+    const result = await fixture.verify();
+    assert.equal(result.status, "verified", JSON.stringify(result));
+    assert.equal(result.clusterUID, fixture.opts.clusterUID);
+    assert.equal(result.releases[0].revision, revision);
+  }
+  const wrongCluster = fixture({ environment: "production" });
+  wrongCluster.opts.readKubectl = b.opts.readKubectl;
+  assert.deepEqual(await wrongCluster.verify(), {
+    status: "unknown",
+    check: "target",
+    reason: "cluster-identity-mismatch",
+  });
+  assert.equal(wrongCluster.calls.length, 0, "no Helm reads after the opening UID check failed");
+});
+
+test("F3 refuses a different ingress rollout with the old marker and image", async () => {
+  for (const [change, reason] of [
+    [
+      (object) => {
+        object.metadata.annotations["deployment.kubernetes.io/revision"] = "99";
+      },
+      "deployment-rollout-mismatch",
+    ],
+    [
+      (object) => {
+        object.spec.template.spec.containers[0].args = ["--synthetic-substitution"];
+      },
+      "deployment-template-mismatch",
+    ],
+  ]) {
+    const f = fixture();
+    const read = f.opts.readKubectl;
+    f.opts.readKubectl = async (args) => {
+      const object = JSON.parse(await read(args));
+      if (args[2] === "ingress-nginx-controller") change(object);
+      return JSON.stringify(object);
+    };
+    assert.deepEqual(await f.verify(), { status: "drift", check: "ingress-nginx-controller", reason });
+  }
+});
+
+test("F3 refuses a different rollback target and substituted predecessor values", async () => {
+  for (const [change, reason] of [
+    [
+      (f) => {
+        f.releases.get("ingress-nginx").history.description = "Rollback to 13";
+      },
+      "rollback-target-mismatch",
+    ],
+    [
+      (f) => {
+        f.opts.stagingIngress.reviewedBaseline.values.historical = "synthetic substitute";
+        f.releases.get("ingress-nginx").values.historical = "synthetic substitute";
+      },
+      "predecessor-values-mismatch",
+    ],
+    [
+      (f) => {
+        f.releases.get("ingress-nginx").storedValues.historical = "synthetic substitute";
+      },
+      "stored-payload-mismatch",
+    ],
+    [
+      (f) => {
+        const row = f.releases.get("ingress-nginx");
+        const manifest = JSON.parse(row.manifest);
+        manifest.spec.template.spec.containers[0].args = ["--synthetic-predecessor-drift"];
+        const substitute = storedSecret(
+          { ...row.metadata, revision: 14 },
+          row.chart,
+          f.opts.stagingIngress.reviewedBaseline.values,
+          JSON.stringify(manifest),
+          "superseded",
+        );
+        f.baseline.data = substitute.data;
+      },
+      "predecessor-payload-mismatch",
+    ],
+  ]) {
+    const f = fixture({ restore: true });
+    change(f);
+    assert.deepEqual(await f.verify(), { status: "drift", check: "ingress-nginx", reason });
+  }
+});
+
+test("F4 refuses a foreign controlling owner on a direct Deployment", async () => {
+  const f = fixture();
+  const read = f.opts.readKubectl;
+  f.opts.readKubectl = async (args) => {
+    const object = JSON.parse(await read(args));
+    if (args[2] === "keda-operator") {
+      object.metadata.ownerReferences = [
+        {
+          apiVersion: "apps/v1",
+          kind: "Deployment",
+          name: "synthetic-foreign",
+          uid: "synthetic-uid",
+          controller: true,
+        },
+      ];
+    }
+    return JSON.stringify(object);
+  };
+  assert.equal((await f.verify()).reason, "direct-ownership-mismatch");
+});
+
+test("F5 returns a bounded refusal for a null health condition after Available=True", async () => {
+  const f = fixture();
+  const read = f.opts.readKubectl;
+  f.opts.readKubectl = async (args) => {
+    const object = JSON.parse(await read(args));
+    if (args[2] === "cert-manager-webhook") object.status.conditions.push({ type: "Ready", status: "True" }, null);
+    return JSON.stringify(object);
+  };
+  assert.deepEqual(await f.verify(), {
+    status: "drift",
+    check: "cert-manager-webhook",
+    reason: "deployment-not-ready",
+  });
 });
