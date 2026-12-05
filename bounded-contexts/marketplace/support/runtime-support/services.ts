@@ -85,60 +85,23 @@ export type MarketplaceServices = Readonly<{
   channelInboundClamp: ReturnType<typeof createMarketplaceChannelInboundClampRuntime>;
 }>;
 
-function isObject(value: unknown): value is object {
-  return value !== null && typeof value === "object";
-}
-
 export function readMarketplaceInventoryDraftListingConsumer(
   services: unknown,
 ): MarketplaceServices["inventoryDraftListingConsumer"] | undefined {
-  if (!isObject(services) || !("inventoryDraftListingConsumer" in services)) return undefined;
-  const consumer = services.inventoryDraftListingConsumer;
-  return isInventoryDraftListingConsumer(consumer) ? consumer : undefined;
-}
-
-function isInventoryDraftListingConsumer(
-  value: unknown,
-): value is MarketplaceServices["inventoryDraftListingConsumer"] {
-  return (
-    isObject(value) &&
-    "accept" in value &&
-    typeof value.accept === "function" &&
-    "readReceipt" in value &&
-    typeof value.readReceipt === "function"
-  );
+  return (services as Pick<MarketplaceServices, "inventoryDraftListingConsumer"> | undefined)
+    ?.inventoryDraftListingConsumer;
 }
 
 type OfferAcceptanceTerms = Pick<MarketplaceServices["offers"], "previewOfferAcceptanceTerms">;
 
 export function readMarketplaceOfferAcceptanceTerms(services: unknown): OfferAcceptanceTerms | undefined {
-  if (!isObject(services) || !("offers" in services)) return undefined;
-  const offers = services.offers;
-  return hasOfferAcceptanceTerms(offers) ? offers : undefined;
-}
-
-function hasOfferAcceptanceTerms(value: unknown): value is OfferAcceptanceTerms {
-  return (
-    isObject(value) && "previewOfferAcceptanceTerms" in value && typeof value.previewOfferAcceptanceTerms === "function"
-  );
+  return (services as MarketplaceServices | undefined)?.offers;
 }
 
 type ChannelInboundClampSource = Pick<MarketplaceServices, "channelInboundClamp">;
 
 export function readMarketplaceChannelInboundClampSource(services: unknown): ChannelInboundClampSource | undefined {
-  return hasChannelInboundClamp(services) ? services : undefined;
-}
-
-function hasChannelInboundClamp(services: unknown): services is ChannelInboundClampSource {
-  if (!isObject(services) || !("channelInboundClamp" in services)) return false;
-  const clamp = services.channelInboundClamp;
-  return (
-    isObject(clamp) &&
-    "engage" in clamp &&
-    typeof clamp.engage === "function" &&
-    "recover" in clamp &&
-    typeof clamp.recover === "function"
-  );
+  return services as ChannelInboundClampSource | undefined;
 }
 
 const listingPredicateEvents = new Set([
