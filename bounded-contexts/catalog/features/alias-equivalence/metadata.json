@@ -1,0 +1,44 @@
+{
+  "slice": "alias-equivalence",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en/evidence-labels.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own Catalog Alias persistence: typed alias candidates from Source Observations and accepted aliases for Catalog Items and Reference Records, with review-state lifecycle and revocation.",
+    "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+  },
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-alias-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["catalog_item_aliases", "catalog_reference_record_aliases"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    }
+  ],
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.alias-review-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/alias-equivalence/api/route.ts:POST /commands",
+        "api-client:bounded-contexts/catalog/features/alias-equivalence/ui/client.ts:POST H70c7da49db00#1"
+      ],
+      "visibleDestination": {
+        "routeId": "integrations",
+        "description": "The alias-review workspace accept/reject/revoke actions stay on the daily integrations surface and return the committed #1905 Catalog Alias aggregate snapshot (review status and version per alias hash); the next loader re-reads the alias-review read model so the operator never sees a stale candidate row after a review write."
+      },
+      "proof": {
+        "authoritativeResponse": "The alias-review POST /commands route dispatches the #1905 AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands keyed by alias hash with the operator as actor, and responds from the command handler's evolved aggregate state (reviewStatus + version per applied alias hash). It reads every named candidate before any write and refuses the whole request if one is missing; an accept with eligibleOnly then applies only the candidates the review read model marks auto-accept eligible and lists the rest under skipped as not-eligible. The client dispatchCatalogAliasReviewCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the alias-review read model.",
+        "tests": [
+          "bounded-contexts/catalog/features/alias-equivalence/api/route.test.ts",
+          "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx"
+        ]
+      }
+    }
+  ]
+}

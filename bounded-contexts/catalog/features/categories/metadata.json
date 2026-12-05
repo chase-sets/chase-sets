@@ -1,0 +1,75 @@
+{
+  "slice": "categories",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/categories/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/categories/ui/localization/locales/en/routes.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own categories feature behavior, read models, and UI contracts for the catalog context.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "mcpTools": [
+    { "name": "catalog.archive-category", "ownerSlice": "categories" },
+    { "name": "catalog.confirm-bulk-category-lifecycle", "ownerSlice": "categories" },
+    { "name": "catalog.create-category", "ownerSlice": "categories" },
+    { "name": "catalog.deprecate-category", "ownerSlice": "categories" },
+    { "name": "catalog.get-category", "ownerSlice": "categories" },
+    { "name": "catalog.list-categories", "ownerSlice": "categories" },
+    { "name": "catalog.preview-bulk-category-lifecycle", "ownerSlice": "categories" },
+    { "name": "catalog.publish-category", "ownerSlice": "categories" },
+    { "name": "catalog.revise-category", "ownerSlice": "categories" }
+  ],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "categories",
+        "routePath": "categories",
+        "fileExport": "./routes/admin/categories",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "tools": [
+          "catalog.list-categories",
+          "catalog.create-category",
+          "catalog.preview-bulk-category-lifecycle",
+          "catalog.confirm-bulk-category-lifecycle",
+          "catalog.get-authoring-job"
+        ]
+      }
+    },
+    {
+      "route": {
+        "routeId": "categories-detail",
+        "routePath": "categories/:id",
+        "fileExport": "./routes/admin/categories-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "tools": [
+          "catalog.get-category",
+          "catalog.publish-category",
+          "catalog.deprecate-category",
+          "catalog.archive-category",
+          "catalog.revise-category"
+        ]
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "categories",
+    "label": "Categories",
+    "icon": "filter",
+    "href": "/categories",
+    "order": 50,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

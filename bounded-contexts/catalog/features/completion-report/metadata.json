@@ -1,0 +1,8 @@
+{
+  "slice": "completion-report",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own the versioned Production Catalog Completion Report contract, the read-model reconciliation query, and the deterministic completeness verifier that gates launch on a frozen Scope Sync Batch manifest.",
+    "expectedConsumers": ["scope-sync-batches", "source-observations", "Retained ops completion verifier"]
+  }
+}

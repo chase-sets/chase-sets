@@ -1220,7 +1220,6 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.publicListing.report.repeat": "You have already reported this listing. We will review it.",
   "discovery.routes.publicListing.report.submit": "Report listing",
   "discovery.routes.publicListing.report.title": "Report Listing",
-  "discovery.features.browse.api.route.set.not.found": "Set not found.",
   "discovery.routes.set.browse": "Browse",
   "discovery.routes.set.browse.all.cards.in.this.set": "Browse all {count} cards in this set",
   "discovery.routes.set.browse.card.list.description": "Browse the {name} card list — {count} cards cataloged.",

@@ -35,6 +35,8 @@ import { createScopeSyncBatchMcpHandlers } from "./features/scope-sync-batches/a
 import { createSourceObservationsMcpHandlers } from "./features/source-observations/api/mcp";
 import { createBlueprintMcpHandlers } from "./features/blueprints/api/mcp";
 import { createCategoryMcpHandlers } from "./features/categories/api/mcp";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { catalogRealtimeManifest, catalogRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 
 const catalogContextManifest = contextManifest as BcContextManifest;
 
@@ -123,5 +125,10 @@ const contextModule = {
 
 export const module = {
   ...contextModule,
+  realtime: {
+    store: catalogRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: catalogRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
   workerJobFactories: { createCatalogProviderScopeRefreshRunners, createCatalogBulkJobRunners },
 };

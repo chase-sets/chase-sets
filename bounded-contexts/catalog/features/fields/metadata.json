@@ -1,0 +1,63 @@
+{
+  "slice": "fields",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/list-filters.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own fields feature behavior, read models, and UI contracts for the catalog context.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-field-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["catalog_fields"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    }
+  ],
+  "mcpTools": [{ "name": "catalog.list-fields", "ownerSlice": "fields" }],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "fields",
+        "routePath": "fields",
+        "fileExport": "./routes/admin/fields",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "fields-detail",
+        "routePath": "fields/:id",
+        "fileExport": "./routes/admin/fields-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "fields",
+    "label": "Fields",
+    "icon": "edit",
+    "href": "/fields",
+    "order": 20,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

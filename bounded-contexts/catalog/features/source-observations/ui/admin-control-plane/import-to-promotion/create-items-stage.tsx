@@ -12,7 +12,7 @@ import {
   WorkbenchStack,
   WorkbenchText,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { catalogItemsBySourceProviderHref } from "../../../../catalog-items/ui/catalog-item-provenance-links";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import type { SourceObservationPromotionReceipt, SourceObservationPromotionScope } from "../../contracts";

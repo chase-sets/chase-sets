@@ -5,9 +5,9 @@ Chase Sets launches with English only, but user-facing copy must go through the 
 ## Runtime
 
 - Catalog-independent, browser-safe mechanics are exported by `@chase-sets/localization/core`. Its translators require explicit catalogs, snapshot the supplied data and are immutable. Missing or empty locale catalogs produce missing-key behavior. Copy-dependent core helpers require a `Translate` argument; they never import a catalog or the legacy root facade.
-- Existing English copy remains under `contracts/localization/locales/en/<context>.ts` (for example `en/checkout.ts`, `en/payments.ts`), including Catalog's nested leaves. The committed `contracts/localization/locales/en.ts` is a generated literal-data compatibility snapshot, not an editable second source. Nested namespace merges such as `en/catalog.ts` remain generated. Neither snapshot nor merges are authored discovery inputs. Cross-module duplicate keys fail generation with both paths and owners named, including an old authored source retained beside its moved replacement.
+- Not-yet-migrated English copy remains under `contracts/localization/locales/en/<context>.ts` (for example `en/checkout.ts`, `en/payments.ts`). Catalog's English leaves live with their owners under `bounded-contexts/catalog`. The committed `contracts/localization/locales/en.ts` is a generated literal-data compatibility snapshot, not an editable second source. Neither the snapshot nor generated namespace merges are authored discovery inputs. Cross-module duplicate keys fail generation with both paths and owners named, including an old authored source retained beside its moved replacement.
 - A bounded context can label its owned merge member with the optional `localeCatalogs` array in `context.json`; declarations never determine membership. The `admin-web`, `experience`, `localization`, `reputation`, and `support` namespaces have no single matching bounded-context owner, so collision diagnostics fall back to their tracked module paths.
-- Existing callers can continue importing `t` from `@chase-sets/localization`; root translator options, helper defaults, `translationCatalogs`, locale subpaths and literal `EnglishTranslationKey` remain compatible:
+- Existing callers can continue importing `t` from `@chase-sets/localization`; root translator options, helper defaults, `translationCatalogs` and literal `EnglishTranslationKey` remain compatible:
 
 ```ts
 import { t } from "@chase-sets/localization";
@@ -25,7 +25,7 @@ The translator supports named interpolation with `{name}` tokens. Keep interpola
 New owner-local catalogs use `localization/locales/en.ts` or `localization/locales/en/<slice>.ts` under their owning workspace or feature. Tracked files following this convention are discovered across `bounded-contexts`, `contracts`, `infrastructure`, `packages` and `deployables`; untracked files cannot become sources. The generator's synthetic fixtures exercise these example paths, not production catalog migrations:
 
 ```text
-bounded-contexts/catalog/features/items/localization/locales/en/cards.ts
+bounded-contexts/catalog/features/items/ui/localization/locales/en/cards.ts
 infrastructure/platform-runtime/localization/locales/en.ts
 deployables/marketplace/localization/locales/en.ts
 ```
@@ -44,7 +44,7 @@ t("catalog.items.title");
 
 Keep catalogs and scoped translators internal unless a named real caller needs an owner `./localization` export. Compose immutable catalogs locally with ordinary imports and object composition; there is no runtime registry, provider, host plugin or ambient catalog state. Use the guard-recognized identifier `t` at call sites.
 
-This foundation does not migrate production catalogs or callers. Generic technical keys move in the technical-owner slice; experience/support move to platform-operations and reputation to marketplace in their existing successor slices, without renaming keys.
+Catalog's ordered data-only aggregate is used by the Corten exporter and the Catalog key-set test, not by the global facade. Owner-local callers use their feature translator; remaining compatibility callers still read the flat snapshot.
 
 Use `formatLanguageCodeLabel` for visible catalog language-code badges or display fields. Keep the underlying API, event, query, and persisted values as language codes such as `en` or `ja`; only convert them to localized labels at presentation boundaries.
 
@@ -60,7 +60,7 @@ Callers that need telemetry can create a translator with `createTranslator({ onM
 
 ## Adding Copy
 
-1. Add the English value to its existing authored catalog, or an owner-local source following the convention above. Track new modules and optionally label context ownership with `localeCatalogs`. The legacy `./locales/en/*` export remains available. Never edit generated `en.ts` or `en/catalog.ts`; run `pnpm run sync:workspace-metadata` after adding, removing, or renaming a tracked source. `--check` reports missing/stale output and deleted membership without writing. Repeated generation is byte-identical.
+1. Add the English value to its existing authored catalog, or an owner-local source following the convention above. Track new modules and optionally label context ownership with `localeCatalogs`. The legacy `./locales/en/*` export remains available for surviving modules. Never edit the generated flat snapshot or namespace merges; run `pnpm run sync:workspace-metadata` after adding, removing, or renaming a tracked source. `--check` reports missing/stale output and deleted membership without writing. Repeated generation is byte-identical.
 2. Use a namespaced key that follows ownership:
    - `checkout.features.cart.ui.cartPage.check.out`
    - `catalog.support.shellSupport.ui.lifecycleControls.cancel`

@@ -1,5 +1,5 @@
 import { Badge, EvidencePanel, KeyValueList, WorkbenchGrid } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { stateLabel } from "../import-to-promotion/workbench-formatting";
 import { joinOrFallback, keyValue, lifecycleTone, type ProfileOverview } from "./profile-formatting";
 

@@ -13,12 +13,14 @@ import {
   type RevokeAgentGrantPaymentInstruments,
 } from "@chase-sets/auth/server";
 import {
+  applyCheckoutClosedMcpPolicy,
   createCheckoutUcpHandlers,
   createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
   createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
   type CheckoutOfferAcceptanceTermsSource,
+  type CheckoutServices,
 } from "@chase-sets/checkout/server";
 import {
   createSavedListAnalyticsRecorder,
@@ -36,21 +38,19 @@ import {
   createStandardScheduleResolver,
 } from "@chase-sets/commercial-terms/server";
 import {
+  createDiscoveryPublicListingLookup,
   createDiscoveryUcpHandlers,
-  discoveryRealtimeManifest,
-  discoveryRealtimeTopicPolicyManifest,
   createDiscoveryPolicyConsoleSource,
+  type DiscoveryServices,
 } from "@chase-sets/discovery/server";
 import {
   catalogApiPermissionMiddleware,
-  catalogRealtimeManifest,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
   type CatalogServices,
   type CatalogOperatorAuthority,
-  catalogRealtimeTopicPolicyManifest,
 } from "@chase-sets/catalog/server";
-import { pricingRealtimeManifest, createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
@@ -77,6 +77,7 @@ import {
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
+  type OrderingServices,
 } from "@chase-sets/ordering/server";
 import {
   createShipByAttentionSourceFromReadModel,
@@ -88,16 +89,11 @@ import {
 } from "@chase-sets/fulfillment/server";
 import {
   createPaymentsPolicyConsoleSource,
-  createPaymentsUcpHandoff,
+  createPaymentsUcpPublicHandoff,
   type PaymentsServices,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
-import {
-  getLockedFeeListingCohortSummary,
-  createMarketplacePolicyConsoleSource,
-  marketplaceRealtimeManifest,
-  marketplaceRealtimeTopicPolicyManifest,
-} from "@chase-sets/marketplace/server";
+import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
 import {
   createOfferEconomicsCrossContext,
   createPlatformOperationsPublicPolicySources,
@@ -107,8 +103,6 @@ import {
   deriveWakeAttentionItems,
   normalizeProjectionOperationsSnapshot,
   normalizeWakeStatusSnapshot,
-  platformOperationsRealtimeManifest,
-  platformOperationsRealtimeTopicPolicyManifest,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
   readPolicyConsoleWritePort,
@@ -196,7 +190,6 @@ import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/m
 import {
   createRealtimeStatusSnapshot,
   createRealtimeRoutes,
-  composeRealtimeTopicPolicyManifest,
   type RealtimeCursorSigningKeySet,
   type RealtimeObserver,
   type RealtimeResourceLimits,
@@ -213,6 +206,7 @@ import {
 import type { PlatformApiRuntimeProfile } from "@chase-sets/platform-runtime/runtime-profiles";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { apiContextRegistry } from "./context-registry";
+import { bindRealtimeRouteStores, composePlatformApiRealtimeTopicPolicies } from "./realtime-composition";
 import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
@@ -626,56 +620,32 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const runtimeProfile = options.runtimeProfile ?? "public";
   const marketplacePlatformRoutesEnabled = runtimeProfile !== "landing";
   const apiMounts = resolveApiHostMounts(runtime);
-  const realtimeStores = runtime.mountedContexts
-    .filter(
-      (entry) =>
-        entry.contextName === "catalog" ||
-        entry.contextName === "discovery" ||
-        entry.contextName === "marketplace" ||
-        entry.contextName === "platform-operations" ||
-        entry.contextName === "pricing",
-    )
-    .map((entry) => ({
-      ...(entry.contextName === "catalog"
-        ? catalogRealtimeManifest
-        : entry.contextName === "discovery"
-          ? discoveryRealtimeManifest
-          : entry.contextName === "marketplace"
-            ? marketplaceRealtimeManifest
-            : entry.contextName === "platform-operations"
-              ? platformOperationsRealtimeManifest
-              : pricingRealtimeManifest),
-      contextName: entry.contextName,
-      db: entry.pool,
-    }));
-  const realtimeTopicPolicyManifest = composeRealtimeTopicPolicyManifest([
-    catalogRealtimeTopicPolicyManifest,
-    discoveryRealtimeTopicPolicyManifest,
-    marketplaceRealtimeTopicPolicyManifest,
-    platformOperationsRealtimeTopicPolicyManifest,
-  ]);
+  const realtimeStores = bindRealtimeRouteStores(runtime.mountedContexts);
+  const realtimeTopicPolicyManifest = composePlatformApiRealtimeTopicPolicies();
   const identityServices = {
     auth: runtime.services.auth as ReturnType<typeof authModule.createServices>,
     identity: runtime.services.identity as ReturnType<typeof identityModule.createServices>,
   } satisfies PlatformIdentityServices;
-  const discoveryServices = runtime.services.discovery as
-    | { items?: Parameters<typeof createDiscoveryUcpHandlers>[0] }
-    | undefined;
+  const {
+    discovery: discoveryServices,
+    checkout: checkoutServices,
+    ordering: orderingServices,
+    payments: paymentsServices,
+  }: Readonly<{
+    discovery?: Pick<DiscoveryServices, "items">;
+    checkout?: Pick<CheckoutServices, "sessions">;
+    ordering?: Pick<OrderingServices, "orders">;
+    payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
+  }> = runtime.services;
   const discoveryUcpHandlers = discoveryServices?.items
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
-  const checkoutServices = runtime.services.checkout as Parameters<typeof createCheckoutUcpHandlers>[0] | undefined;
-  const orderingServices = runtime.services.ordering as Parameters<typeof createOrderingUcpHandlers>[0] | undefined;
-  const paymentsServices = runtime.services.payments as PaymentsServices | undefined;
-  const paymentHandoff = isPaymentProcessorPublicConfig(paymentsServices?.publicConfig)
-    ? createPaymentsUcpHandoff(paymentsServices.publicConfig)
-    : undefined;
+  const paymentHandoff = createPaymentsUcpPublicHandoff(paymentsServices?.publicConfig);
   const checkoutUcpHandlers = checkoutServices?.sessions
     ? createCheckoutUcpHandlers(checkoutServices, {
         checkoutClosed: options.checkoutClosed,
         paymentHandoff,
-        getPublicListingById: (id) =>
-          discoveryServices?.items?.market?.getPublicListingById(id) ?? Promise.resolve(null),
+        getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
         getOrderFacts: createCheckoutUcpOrderFactsReader(
           orderingServices?.orders ? orderingServices.orders.getPurchase.bind(orderingServices.orders) : undefined,
         ),
@@ -683,15 +653,10 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     : undefined;
   const orderingUcpHandlers = orderingServices?.orders ? createOrderingUcpHandlers(orderingServices) : undefined;
   const moduleMcpHandlers = buildMcpHandlersFromModules(runtime.mountedModules);
-  const toolHandlers = {
-    ...moduleMcpHandlers.toolHandlers,
-    ...options.mcp?.toolHandlers,
-  };
-  if (options.checkoutClosed && toolHandlers["checkout.select-saved-address"]) {
-    toolHandlers["checkout.select-saved-address"] = async () => {
-      throw new Error("checkout_closed");
-    };
-  }
+  const toolHandlers = applyCheckoutClosedMcpPolicy(
+    { ...moduleMcpHandlers.toolHandlers, ...options.mcp?.toolHandlers },
+    options.checkoutClosed,
+  );
   const mcpOptions = {
     ...options.mcp,
     widgetResources: options.widgetResources,
@@ -973,15 +938,6 @@ function resolveAuthIdentityAnonymousRoutes(runtime: ApiHostRuntime): readonly A
       const module = entry.module as Readonly<{ anonymousRoutes?: readonly AnonymousRouteDeclaration[] }>;
       return module.anonymousRoutes ?? [];
     });
-}
-
-function isPaymentProcessorPublicConfig(value: unknown): value is Parameters<typeof createPaymentsUcpHandoff>[0] {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { processorName?: unknown }).processorName === "string" &&
-    (value as { confirmationExperience?: unknown }).confirmationExperience === "processor-managed-form"
-  );
 }
 
 export { createOfferLifecycleAdmission } from "./offer-lifecycle-admission";

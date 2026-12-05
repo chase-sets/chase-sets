@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import type { CatalogAdminRollbackRetirementImpactSummaryReadModel } from "../api/admin-control-plane-read-model-contracts";
 import type { CatalogIntegrationUnitKey } from "../api/integration-unit";
 import {

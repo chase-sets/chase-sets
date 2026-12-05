@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Box, Button, OperationalStatusBanner } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 
 const SECTION_FORM_SELECTOR = '[data-catalog-primary-workbench-command="provider-profile.edit-section"]';
 

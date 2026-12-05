@@ -15,6 +15,7 @@ export type {
 } from "./features/google-shopping-operations/api/sync-job";
 export type { GoogleShoppingSyncMode } from "./features/google-shopping-operations/api/sync-job";
 export { createDiscoveryUcpHandlers } from "./support/ucp-support/catalog";
+export { createDiscoveryPublicListingLookup } from "./support/market-support/runtime";
 export {
   discoveryRealtimeManifest,
   discoveryRealtimeRegistration,

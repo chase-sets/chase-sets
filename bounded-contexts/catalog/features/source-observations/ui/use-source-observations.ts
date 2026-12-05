@@ -1,11 +1,8 @@
 import type { CommandResponse, ListResponse } from "@chase-sets/http/responses";
-import type {
-  CatalogBulkActionProgress,
-  CatalogIntegrationJob,
-  CatalogBulkReviewJob,
-} from "../../../support/shell-support/api/client";
 import { api } from "../../../support/shell-support/api/client";
+import type { CatalogBulkActionProgress } from "../../../support/shell-support/api/authoring-client-transport";
 import { useFetch } from "../../../support/shell-support/ui/use-fetch";
+import type { CatalogBulkReviewJob, CatalogIntegrationJob } from "./client-contracts";
 import type {
   BulkSourceObservationPromotionResult,
   BulkSourceObservationReapplyResult,

@@ -2280,7 +2280,7 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide reusable route-support assets shared by identity-owned features and composition seams.",
-      "expectedConsumers": ["accounts", "api-keys", "invitations", "memberships", "users"]
+      "expectedConsumers": ["access-hub", "accounts", "api-keys", "invitations", "memberships", "users"]
     },
     "runtime-support": {
       "classification": "support",

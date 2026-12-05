@@ -1,4 +1,5 @@
-import { t } from "@chase-sets/localization";
+import { t as tScopeRegistry } from "../../../scope-registry/ui/localization/translator";
+import { t } from "../../ui/localization/translator";
 import type { ProviderScopeDiscoveryServices } from "../../../provider-scope-discovery/api/runtime";
 import { Hono, type Context } from "hono";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
@@ -157,7 +158,7 @@ function scopeRecordNotFoundResponse(c: Context<CatalogAuthoringEnv>) {
     {
       error: {
         code: "not_found",
-        message: t("catalog.features.scopeRegistry.api.route.scope.record.not.found"),
+        message: tScopeRegistry("catalog.features.scopeRegistry.api.route.scope.record.not.found"),
       },
     },
     404,

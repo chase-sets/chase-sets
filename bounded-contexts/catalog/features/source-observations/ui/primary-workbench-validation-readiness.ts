@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { catalogProviderRequiredFixtureFlows } from "../api/provider-integration-mapping-contract";
 import type { CatalogProviderProfileEditableSectionKey } from "../api/provider-profile-section-registry";
 import type {

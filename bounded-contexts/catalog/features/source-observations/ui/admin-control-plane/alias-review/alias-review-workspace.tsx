@@ -24,7 +24,7 @@ import {
   WorkflowModule,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { CatalogEntityEvidenceLink } from "../evidence/catalog-entity-evidence-link";
 import type {
   CatalogAliasReviewActionKey,

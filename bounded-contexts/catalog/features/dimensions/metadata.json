@@ -1,0 +1,53 @@
+{
+  "slice": "dimensions",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/dimensions/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/dimensions/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/dimensions/ui/localization/locales/en/list-filters.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own dimensions feature behavior, read models, and UI contracts for the catalog context.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "dimensions",
+        "routePath": "dimensions",
+        "fileExport": "./routes/admin/dimensions",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "dimensions-detail",
+        "routePath": "dimensions/:id",
+        "fileExport": "./routes/admin/dimensions-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "dimensions",
+    "label": "Dimensions",
+    "icon": "spark",
+    "href": "/dimensions",
+    "order": 10,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

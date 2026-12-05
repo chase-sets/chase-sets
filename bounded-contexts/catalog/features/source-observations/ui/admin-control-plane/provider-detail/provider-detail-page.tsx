@@ -22,7 +22,9 @@ import {
   WorkflowModule,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import { operatorSessionProviderKey } from "../../../../operator-session/ui/admin-panel/operator-session-admin-types";
 import { OperatorSessionPanel } from "../../../../operator-session/ui/admin-panel/operator-session-panel";
 import {
@@ -269,7 +271,9 @@ function ProviderParticipatingUnits({
         </WorkbenchStack>
       )}
       {selectedUnitKey && !units.some((unit) => unit.unitKey === selectedUnitKey) ? (
-        <WorkbenchText tone="secondary">{t("catalog.features.attentionQueue.resolution.unavailable")}</WorkbenchText>
+        <WorkbenchText tone="secondary">
+          {tAttentionQueue("catalog.features.attentionQueue.resolution.unavailable")}
+        </WorkbenchText>
       ) : null}
       <HealthSourceProvenance health={readModel.healthTriage} queryKeys={["integration-health-summary"]} />
     </WorkflowModule>
@@ -454,7 +458,9 @@ function ProviderRecentJobs({
         emptyDescription={t("catalog.features.sourceObservations.ui.providerDetail.jobs.emptyDescription")}
       />
       {selectedJobId && !jobs.some((job) => job.jobId === selectedJobId) ? (
-        <WorkbenchText tone="secondary">{t("catalog.features.attentionQueue.resolution.unavailable")}</WorkbenchText>
+        <WorkbenchText tone="secondary">
+          {tAttentionQueue("catalog.features.attentionQueue.resolution.unavailable")}
+        </WorkbenchText>
       ) : null}
     </WorkflowModule>
   );

@@ -1,5 +1,5 @@
 import { Button, WorkbenchActionRow, WorkbenchForm } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import { useCatalogIntegrationCommandHref } from "../import-to-promotion/command-action-context";
 import { CommandHiddenInputs } from "../import-to-promotion/command-controls";

@@ -264,6 +264,7 @@ const pilot = path.resolve(here, "..");
 const repo = path.resolve(pilot, "../..");
 const check = process.argv.includes("--check");
 const apps = ["admin", "marketplace", "public"];
+const catalogLocaleFile = "bounded-contexts/catalog/support/shell-support/localization/catalog.ts";
 const policiesCatalogFile = "bounded-contexts/public-presence/features/policies/ui/localization/locales/en.ts";
 
 const snake = (text) => text.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
@@ -961,7 +962,7 @@ const outputs = [
   [
     "admin/locales/catalog.en.json",
     json(
-      await catalog("catalog.ts", "catalogEnglishTranslations", [
+      await catalogFrom(catalogLocaleFile, "catalogEnglishTranslations", [
         ["catalog.features.dimensions.ui.dimensionListPage.", "dimension_list"],
         ["catalog.features.dimensions.ui.dimensionDetailPage.", "dimension"],
         ["catalog.features.fields.ui.fieldListPage.", "field_list"],

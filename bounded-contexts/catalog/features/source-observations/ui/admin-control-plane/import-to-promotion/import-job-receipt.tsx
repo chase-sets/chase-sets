@@ -1,5 +1,5 @@
 import { KeyValueList, WorkbenchStack, WorkbenchText } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { SourceObservationImportJobReceipt } from "../../contracts";
 
 // Visible scalar DOM contract: the versioned root and field/kind attributes

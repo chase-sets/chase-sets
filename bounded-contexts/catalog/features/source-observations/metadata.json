@@ -1,0 +1,431 @@
+{
+  "slice": "source-observations",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/alias-review.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/api-detail-mapping.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/control-plane.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/count-spend.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/scope-alias-review.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/scope-detail.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/scope-landing.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-health-copy.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-operations.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-profile-validation.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-provider-detail.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own provider source observations, review workflow, and promotion of candidate provider facts into canonical Catalog Items.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "scheduledJobs": [
+    {
+      "id": "catalog.source-observation-bulk-jobs",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": "sourceObservationBulkJobLaneCount"
+      },
+      "runnerExport": "createCatalogBulkJobRunners",
+      "group": "jobs",
+      "order": 10,
+      "runtimeProfiles": ["landing", "proof", "public"],
+      "lockScope": "job:job:catalog.source-observation-bulk-jobs.lane-{lane}"
+    },
+    {
+      "id": "catalog.source-observation-integration-jobs",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": "sourceObservationIntegrationJobLaneCount"
+      },
+      "runnerExport": "createCatalogBulkJobRunners",
+      "group": "jobs",
+      "order": 10,
+      "runtimeProfiles": ["landing", "proof", "public"],
+      "lockScope": "job:job:catalog.source-observation-integration-jobs.lane-{lane}"
+    }
+  ],
+  "hostPorts": [
+    {
+      "portName": "catalogAssetStorage",
+      "providedBy": "platform-api",
+      "purpose": "Stores Catalog-owned provider asset bytes and returns public URLs for Source Observation promotion."
+    },
+    {
+      "portName": "sourceObservationTelemetry",
+      "providedBy": "platform-api, platform-worker",
+      "purpose": "Emits bounded Catalog Integration Control Plane telemetry for provider option queries, integration jobs, and bulk review work units."
+    }
+  ],
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-source-observation-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": [
+        "catalog_source_observations",
+        "catalog_source_observation_integration_scope_summaries",
+        "catalog_merge_candidates",
+        "catalog_merge_candidate_observations"
+      ],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
+    }
+  ],
+  "mcpTools": [{ "name": "catalog.list-source-observations", "ownerSlice": "source-observations" }],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "integrations",
+        "routePath": "integrations",
+        "fileExport": "./routes/admin/integrations",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "provider-detail",
+        "routePath": "providers/:providerKey",
+        "fileExport": "./routes/admin/catalog-provider-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9822"
+      }
+    },
+    {
+      "route": {
+        "routeId": "integrations-governance",
+        "routePath": "integrations/governance",
+        "fileExport": "./routes/admin/integrations-governance",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "integrations-settings",
+        "routePath": "integrations/settings",
+        "fileExport": "./routes/admin/integrations-settings",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "integrations-health",
+        "routePath": "integrations/health",
+        "fileExport": "./routes/admin/integrations-health",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "integrations-observation-evidence",
+        "routePath": "integrations/observation-evidence/:id",
+        "fileExport": "./routes/admin/integrations-observation-evidence",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "source-observations-detail",
+        "routePath": "source-observations/:id",
+        "fileExport": "./routes/admin/source-observations-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    }
+  ],
+  "scopeLandingRoute": {
+    "route": {
+      "routeId": "scope-landing",
+      "routePath": "scopes",
+      "fileExport": "./routes/admin/scope-landing",
+      "routeType": "route",
+      "sourceContext": "catalog",
+      "section": "catalog"
+    },
+    "agentCoverage": {
+      "pending": "#9685"
+    }
+  },
+  "scopeDetailRoute": {
+    "route": {
+      "routeId": "scope-detail",
+      "routePath": "scopes/:id",
+      "fileExport": "./routes/admin/scope-detail",
+      "routeType": "route",
+      "sourceContext": "catalog",
+      "section": "catalog"
+    },
+    "agentCoverage": {
+      "pending": "#9822"
+    }
+  },
+  "scopeLandingNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "scopes",
+    "label": "Scopes",
+    "icon": "grid",
+    "href": "/scopes",
+    "order": 67,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  },
+  "integrationsNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "integrations",
+    "label": "Integrations",
+    "icon": "rocket",
+    "order": 70,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog",
+    "children": [
+      {
+        "key": "integrations-import",
+        "label": "Import",
+        "icon": "refreshCcw",
+        "href": "/integrations",
+        "order": 10,
+        "visibility": "signed-in",
+        "requiredPermissions": ["catalog.view"]
+      },
+      {
+        "key": "integrations-settings",
+        "label": "Settings",
+        "icon": "shield",
+        "href": "/integrations/settings",
+        "order": 30,
+        "visibility": "signed-in",
+        "requiredPermissions": ["catalog.view"]
+      },
+      {
+        "key": "integrations-health",
+        "label": "Integration health",
+        "icon": "checkCircle",
+        "href": "/integrations/health",
+        "order": 40,
+        "visibility": "signed-in",
+        "requiredPermissions": ["catalog.view"]
+      }
+    ]
+  },
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.source-observation-api-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-defer/jobs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-promote",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-promote/jobs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-reject",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-reject/jobs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /merge-candidate-bulk-jobs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /reapply",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/preview",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/runs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/state",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/preview",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/:jobId/cancel",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/:jobId/resume",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/:jobId/retry",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts:POST /merge-candidates/generate",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts:POST /admin/merge-candidates/:candidateId/defer",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts:POST /admin/merge-candidates/:candidateId/ignore",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts:POST /admin/merge-candidates/:candidateId/promote",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts:POST /admin/merge-candidates/:candidateId/split",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts:POST /admin/merge-candidates/:candidateId/update",
+        "api-client:bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts:POST H465c0434cbf3#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts:POST H849c09ce057b#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts:POST H865d458e6139#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts:POST H8869db554960#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts:POST Hbfe1b7ff4330#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts:POST He6cacbccf5d1#1",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/promotion-review-routes.ts:POST /bulk-promote/preview",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/promotion-review-routes.ts:POST /reapply/impact",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/promotion-review-routes.ts:POST /reapply/preview",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:PATCH /provider-profiles/:providerKey/:profileVersion/sections/:section",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/activate",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/clone",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/deprecate",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/dry-run",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/retire",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/rollback",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/source-observation-review-routes.ts:POST /:id/promote",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/source-observation-review-routes.ts:POST /:id/reject"
+      ],
+      "visibleDestination": {
+        "routeId": "integrations",
+        "description": "Source Observation workbench mutations return scoped job, review, Catalog sync scope preview/run/state, candidate generation, merge-candidate command payload preview, import preview, impact, and provider-profile snapshots to the same operator workflow; durable job event streams correct later progress without requiring an immediate projection-backed refresh."
+      },
+      "proof": {
+        "authoritativeResponse": "Bulk review, integration job, promotion review, provider profile, candidate generation, merge-candidate review command payload preview, and observation review routes return the durable job/profile/review/preview/candidate snapshot produced by the command service in the same request. Catalog sync scope preview returns the computed provider participation preview snapshot without enqueuing a provider job. Catalog sync scope run enqueue returns the durable parent run snapshot with selected provider-unit snapshots and child fan-out links. Catalog sync scope state returns the durable per-scope-per-provider-unit sync state snapshot read directly from catalog_scope_sync_state, the same table the fan-out and worker completion/failure hooks upsert into, so the response is never behind the write it reflects. Candidate generation returns the generated merge-candidate snapshot correlated to the requested sync run or scope. Merge-candidate review command previews return the exact promote/split/update route and body payload from the candidate review row, and the submitted command routes return the command-owned candidate snapshot. Route tests cover Catalog sync scope preview/run/state, job enqueue/lifecycle snapshots, provider profile lifecycle responses, review command snapshots, candidate generation service wiring, merge-candidate command payload previews, and preview/impact responses.",
+        "tests": [
+          "bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.test.ts",
+          "bounded-contexts/catalog/features/source-observations/api/runtime-service-facets.test.ts",
+          "bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.test.ts",
+          "bounded-contexts/catalog/features/source-observations/api/route-modules/route-integration-jobs.test.ts",
+          "bounded-contexts/catalog/features/source-observations/api/route-modules/route-provider-profile-admin.test.ts",
+          "bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts",
+          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "catalog.source-observation-control-plane-telemetry",
+      "owner": "catalog",
+      "risk": "informational",
+      "strategy": "non-user-visible",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/control-plane-telemetry-routes.ts:POST /control-plane-events"
+      ],
+      "exception": {
+        "owner": "catalog",
+        "reviewBy": "2026-09-30",
+        "issue": "#1816",
+        "reason": "Source Observation control-plane telemetry records redaction-safe operator evidence and returns only an acknowledgement; no user-visible workbench read depends on the POST result. bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts proves supported telemetry is recorded and unsupported/private telemetry labels are rejected before recording."
+      }
+    },
+    {
+      "id": "catalog.shell-source-observation-workbench-correction",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "realtime-correction",
+      "surfaces": [
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:PATCH H18b1dec8f36c#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H0be18cbb16a4#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H17cd86e76cd7#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H2ccae70b986c#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H4713b23308ae#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H49906495e168#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H8d43e99581ed#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H5f1753bd561a#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H6646e478f939#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H6c60f0691cb7#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST Hdf30fbd63c8d#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H785a9293c67b#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H876c5e305fd2#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST Hefce8946403d#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H8ca59b7e95dc#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H8fb4eb8e717e#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST He563b1cdce47#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H4b4ff50a2014#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST Hd82bcf180987#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST He3dad3268adf#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST Hfc8f3ecbaae5#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST Hfd5a82933793#1"
+      ],
+      "visibleDestination": {
+        "routeId": "integrations",
+        "description": "The Catalog shell client feeds Source Observation workbench actions from scoped API snapshots and uses durable job event streams to correct projection-backed job progress after writes."
+      },
+      "proof": {
+        "fallback": "The client parses initial command-owned job/profile/review/preview snapshots, reconnects durable job streams with last-event-id, retries transient 429/503 stream overloads, and treats sync.required.snapshot as the authoritative durable job snapshot when a stream cannot replay all events. Non-stream workbench commands return the same scoped API snapshot directly.",
+        "tests": [
+          "bounded-contexts/catalog/support/shell-support/api/client.test.ts",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
+          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "catalog.integrations-route-action-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/integrations-action.ts"
+      ],
+      "visibleDestination": {
+        "routeId": "integrations",
+        "description": "The admin integrations route action returns same-page command results for daily workbench actions and redirects queued Promote and Catalog sync jobs back to its own fixed path with the command-owned feedback context instead of depending on an immediate stale projection read."
+      },
+      "proof": {
+        "authoritativeResponse": "integrationsAction dispatches CatalogIntegrationsCommandResult snapshots from command handlers; promotion execution re-previews live context to suppress stale preview submissions, durable job commands return job ids/status, and actions clear stale preview/job context when a new command snapshot supersedes it.",
+        "tests": [
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
+          "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
+        ]
+      }
+    }
+  ],
+  "scopeDetailMutationConsistency": {
+    "id": "catalog.scope-detail-language-edition-command-snapshots",
+    "owner": "catalog",
+    "risk": "important",
+    "strategy": "snapshot-return",
+    "surfaces": [
+      "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.ts"
+    ],
+    "visibleDestination": {
+      "routeId": "scope-detail",
+      "description": "The Scope Detail language-editions section's accept/reject/defer/revoke actions stay on the scope-detail page and return the committed Catalog Alias aggregate command result (status, intent, outcome); the next loader re-reads the alias-review read model scoped to this scope's reference record, so the operator never sees a stale candidate after a review write."
+    },
+    "proof": {
+      "authoritativeResponse": "The scope-detail route action dispatches the AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands through the same alias-equivalence command endpoint the generic alias-review table uses, and returns the command outcome directly; defer is acknowledged without an aggregate write. The route stays on the scope-detail page after every command, so a full navigation re-runs the loader against the same scope.",
+      "tests": [
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.test.ts",
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-loader.test.ts"
+      ]
+    }
+  },
+  "scopeLandingMutationConsistency": {
+    "id": "catalog.scope-landing-review-command-snapshots",
+    "owner": "catalog",
+    "risk": "important",
+    "strategy": "snapshot-return",
+    "surfaces": ["route-action:bounded-contexts/catalog/features/source-observations/ui/routes/scope-landing.tsx"],
+    "visibleDestination": {
+      "routeId": "scope-landing",
+      "description": "Scope-home attention and general alias actions return the shared command result directly and the next loader re-reads the queue and alias read models, while scope pagination remains intact when either supplementary read is unavailable."
+    },
+    "proof": {
+      "authoritativeResponse": "The scope-home action delegates to the existing permission-guarded Catalog dispatcher; dismiss/defer/restore and alias accept/reject/revoke return committed command outcomes, and the route revalidates against the same Catalog read endpoints after submission.",
+      "tests": [
+        "bounded-contexts/catalog/tests/admin-scope-landing-route-action.test.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-landing/scope-landing-page.test.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.test.ts",
+        "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts",
+        "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx",
+        "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx"
+      ]
+    }
+  }
+}

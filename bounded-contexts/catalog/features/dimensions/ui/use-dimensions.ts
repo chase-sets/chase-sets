@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useDimensionList(query: string, initialData?: ListResponse<Dimension> | null) {
@@ -53,13 +54,13 @@ export function archiveDimension(id: string) {
   return api.archiveDimension<CommandResponse>(id);
 }
 
-export function previewBulkDimensionLifecycle(action: string, selection: unknown) {
+export function previewBulkDimensionLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkDimensionLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkDimensionLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkDimensionLifecycle<BulkLifecycleResult>(action, selection, options);

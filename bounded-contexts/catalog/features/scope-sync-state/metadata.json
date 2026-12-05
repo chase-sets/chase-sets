@@ -1,0 +1,8 @@
+{
+  "slice": "scope-sync-state",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own durable per-(Catalog sync scope, provider unit) sync state that survives across sync runs, so a scope page can show who settled/failed/never-synced and a failed provider can be retried without re-running the whole scope.",
+    "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+  }
+}

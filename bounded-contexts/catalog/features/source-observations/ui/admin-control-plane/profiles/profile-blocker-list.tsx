@@ -1,5 +1,5 @@
 import { Badge, StatusReasonList } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchBlockerCategory } from "../../../api/primary-workbench-admin-contracts";
 import { getCatalogPrimaryWorkbenchBlockerCopy } from "../../primary-workbench-copy";
 

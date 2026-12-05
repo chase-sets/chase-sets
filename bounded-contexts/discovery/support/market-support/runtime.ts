@@ -25,6 +25,12 @@ export type DiscoveryMarketServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+export function createDiscoveryPublicListingLookup(
+  readMarket: () => Pick<DiscoveryMarketServices, "getPublicListingById"> | undefined,
+): DiscoveryMarketServices["getPublicListingById"] {
+  return (listingId) => readMarket()?.getPublicListingById(listingId) ?? Promise.resolve(null);
+}
+
 export function createDiscoveryMarketRuntime(deps: DiscoveryRuntimeDeps): DiscoveryMarketServices {
   return {
     getPublicListingBySlug: (slug) => getDiscoveryPublicListingBySlug(deps.db, slug),

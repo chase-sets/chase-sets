@@ -1,0 +1,134 @@
+{
+  "slice": "product-contents",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own Catalog Product Contents configuration, resolved product-to-product containment facts, and forward/reverse read models.",
+    "expectedConsumers": ["Internal catalog module composition", "Discovery product contents projections"]
+  },
+  "readFreshnessRoutes": [
+    {
+      "routePath": "/product-contents/containers/:id",
+      "methods": ["GET", "HEAD"],
+      "dependencies": [
+        {
+          "readModelTable": "catalog_resolved_product_contents"
+        }
+      ]
+    },
+    {
+      "routePath": "/product-contents/contained/:id",
+      "methods": ["GET", "HEAD"],
+      "dependencies": [
+        {
+          "readModelTable": "catalog_resolved_product_contents"
+        }
+      ]
+    }
+  ],
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-product-contents-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["catalog_resolved_product_contents"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
+    }
+  ],
+  "mcpTools": [
+    { "name": "catalog.list-product-containers-for-contained", "ownerSlice": "product-contents" },
+    { "name": "catalog.list-product-content-inclusion-policies", "ownerSlice": "product-contents" },
+    { "name": "catalog.list-product-content-types", "ownerSlice": "product-contents" },
+    { "name": "catalog.list-product-contents-for-container", "ownerSlice": "product-contents" },
+    { "name": "catalog.replace-product-contents", "ownerSlice": "product-contents" }
+  ],
+  "readAfterWriteRouteInventory": [
+    {
+      "id": "catalog.product-contents-container-self-refresh",
+      "owner": "catalog",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "catalog-items-detail",
+        "actions": ["Replace or remove Product Contents"],
+        "command": "Product Contents commands returning catalog.product-contents-api-command-snapshots"
+      },
+      "destination": {
+        "routeId": "catalog-items-detail",
+        "apiContextName": "catalog",
+        "apiRoutePath": "/product-contents/containers/:id",
+        "readModelTables": ["catalog_resolved_product_contents"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "The Catalog Item detail page shows the command-returned Product Contents snapshot and refreshes the forward list through the browser client, which carries no receipt. A receipted API read returns the bounded 503 projection_freshness_timeout until the Product Contents projection reaches the receipt, and the caller retries while its receipt is valid."
+        }
+      },
+      "proof": {
+        "tests": [
+          "bounded-contexts/catalog/tests/catalog-item-read-freshness.test.ts",
+          "bounded-contexts/catalog/tests/catalog-item-read-freshness.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "catalog.product-contents-contained-self-refresh",
+      "owner": "catalog",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "catalog-items-detail",
+        "actions": ["Replace or remove Product Contents"],
+        "command": "Product Contents commands returning catalog.product-contents-api-command-snapshots"
+      },
+      "destination": {
+        "routeId": "catalog-items-detail",
+        "apiContextName": "catalog",
+        "apiRoutePath": "/product-contents/contained/:id",
+        "readModelTables": ["catalog_resolved_product_contents"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "The Catalog Item detail page refreshes the reverse Product Contents list through the browser client, which carries no receipt. A receipted API read returns the bounded 503 projection_freshness_timeout until the Product Contents projection reaches the receipt, and the caller retries while its receipt is valid."
+        }
+      },
+      "proof": {
+        "tests": [
+          "bounded-contexts/catalog/tests/catalog-item-read-freshness.test.ts",
+          "bounded-contexts/catalog/tests/catalog-item-read-freshness.db.test.ts"
+        ]
+      }
+    }
+  ],
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.product-contents-api-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:DELETE /containers/:id",
+        "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:PUT /containers/:id",
+        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:DELETE He2d347a8a2ea#1",
+        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:PUT H9456904a8afa#1"
+      ],
+      "visibleDestination": {
+        "routeId": "catalog-items-detail",
+        "description": "Product Contents authoring stays on the Catalog Item detail surface, reads a complete-stream authoring snapshot with its terminal version, and returns the guarded resolved fact snapshot without waiting on the forward/reverse read-model projection."
+      },
+      "proof": {
+        "authoritativeResponse": "The Product Contents authoring snapshot binds matching lines to the terminal stream version; replace and remove require that expectedVersion and return the resolved fact plus committed version in the same request. The Catalog Item detail UI refreshes Product Contents rows after the guarded command response, while the projection catches up for forward and reverse lookup rows.",
+        "tests": [
+          "bounded-contexts/catalog/features/product-contents/api/route.test.ts",
+          "bounded-contexts/catalog/features/product-contents/api/runtime.test.ts",
+          "bounded-contexts/catalog/features/catalog-items/ui/catalog-item-detail-page.test.tsx"
+        ]
+      }
+    }
+  ]
+}

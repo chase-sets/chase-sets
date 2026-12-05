@@ -641,6 +641,39 @@ describe("owner-local localization bridge", () => {
       expect.stringContaining('missing English translation for "moved.key"'),
     ]);
   });
+
+  it("checks literal keys through named feature translator aliases without exempting raw copy", async () => {
+    const fixture = await createMetadataFixture();
+    const locale = "bounded-contexts/catalog/features/attention-queue/localization/locales/en.ts";
+    const caller = "bounded-contexts/catalog/features/source-observations/ui/card.tsx";
+    writeFixtureSource(fixture, locale, 'export const copy = { "queue.present": "Present" } as const;');
+    writeFixtureSource(
+      fixture,
+      caller,
+      [
+        'import { t as queueCopy } from "../../attention-queue/localization/translator";',
+        'import { t as unrelated } from "./helpers";',
+        'import { format as featureFormatter } from "../localization/translator";',
+        'import type { t as typeOnly } from "../localization/translator";',
+        'queueCopy("queue.present");',
+        'queueCopy("queue.missing");',
+        'unrelated("helper.literal");',
+        'featureFormatter("formatter.literal");',
+        'typeOnly("type.literal");',
+        'export const view = <button title="Hardcoded title">Hardcoded copy</button>;',
+      ].join("\n"),
+    );
+    const { violations } = checkLocalization({
+      rootDir: fixture.rootDir,
+      localeFiles: [locale],
+      trackedFiles: [caller],
+    });
+    expect(violations).toEqual([
+      expect.stringContaining('missing English translation for "queue.missing"'),
+      expect.stringContaining("hardcoded title attribute"),
+      expect.stringContaining("hardcoded JSX text"),
+    ]);
+  });
 });
 
 describe("localization catalog collision detection", () => {

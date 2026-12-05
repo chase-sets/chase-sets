@@ -1,5 +1,5 @@
 import type { ListResponse } from "@chase-sets/http/responses";
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import type {
   CatalogPrimaryWorkbenchActionReadModel,
   CatalogPrimaryWorkbenchPromotionCommandPreview,

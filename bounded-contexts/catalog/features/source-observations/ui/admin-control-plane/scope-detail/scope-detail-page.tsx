@@ -1,7 +1,7 @@
 import { Badge, Page, PageHeader, PageSection, WorkbenchLinkList } from "@chase-sets/design-system";
 import { CatalogControlPlaneEvidenceDrawer } from "../evidence/catalog-control-plane-evidence-drawer";
 import { CatalogEntityEvidenceLink } from "../evidence/catalog-entity-evidence-link";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type {
   CatalogScopeJourneyOverviewReadModel,
   CatalogScopeLanguageEditionReviewReadModel,

@@ -1,5 +1,7 @@
 import { KeyValueList } from "@chase-sets/design-system";
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t as tScopeSyncBatches } from "../../../../scope-sync-batches/ui/localization/translator";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 
 export function ProviderUsageBudget({
@@ -61,7 +63,7 @@ export function ProviderUsageBudget({
                     `${spend.kind}: ${spend.credits} / ${spend.outcome} / ${spend.observedAt ?? unreported} / ${spend.expiresAt ?? unreported}`,
                 )
                 .join("; ")
-            : t("catalog.features.scopeSyncBatches.count.unobserved"),
+            : tScopeSyncBatches("catalog.features.scopeSyncBatches.count.unobserved"),
         },
       ]}
     />

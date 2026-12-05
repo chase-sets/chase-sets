@@ -1,5 +1,5 @@
 import type { JsonValue } from "@chase-sets/primitives/json";
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
 import {
   decideCatalogAliasAcceptance,
   type CatalogAliasSourceCategoryKey,

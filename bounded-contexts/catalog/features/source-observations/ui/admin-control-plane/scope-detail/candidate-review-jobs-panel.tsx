@@ -10,7 +10,7 @@ import {
   type BadgeTone,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogMergeCandidateBulkJob, CatalogMergeCandidateBulkJobPage } from "../../../api/runtime";
 
 // The scope's Catalog Merge Candidate review jobs: active jobs with their

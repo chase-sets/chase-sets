@@ -1,5 +1,5 @@
 import { LinkText } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { catalogEntityEvidenceHref, type CatalogEvidenceReference } from "../../primary-workbench-evidence-reference";
 
 export function CatalogEntityEvidenceLink({
