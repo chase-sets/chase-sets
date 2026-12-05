@@ -29,6 +29,8 @@ import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/sche
 import { discoveryUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { createDiscoveryItemMcpHandlers } from "./support/item-support/mcp";
 import { createGoogleShoppingMcpHandlers } from "./features/google-shopping-operations/api/mcp";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { discoveryRealtimeManifest, discoveryRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 
 const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactionalPool, DiscoveryHostPorts>({
   manifest: contextManifest,
@@ -120,4 +122,12 @@ const contextModule = {
   buildProjectionGroups: buildDiscoveryProjectionGroups,
 };
 
-export const module = { ...contextModule, workerJobFactories: { createDiscoverySearchEmbeddingEnrichmentRunners } };
+export const module = {
+  ...contextModule,
+  realtime: {
+    store: discoveryRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: discoveryRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
+  workerJobFactories: { createDiscoverySearchEmbeddingEnrichmentRunners },
+};

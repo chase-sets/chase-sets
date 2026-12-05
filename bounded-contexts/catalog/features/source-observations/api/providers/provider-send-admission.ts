@@ -74,6 +74,13 @@ export class ProviderSendStoppedError extends Error {
   }
 }
 
+export class ProviderSendRequiredError extends ProviderSendStoppedError {
+  constructor() {
+    super("authority-unavailable");
+    this.name = "ProviderSendRequiredError";
+  }
+}
+
 export type ProviderSendDebit =
   | Readonly<{ state: "unarmed" }>
   | Readonly<{ state: "admitted"; windowId: string; sequence: number }>
@@ -169,12 +176,30 @@ type ProviderSendContext = Readonly<{
   request?: Omit<ProviderSendRequest, "binding">;
 }>;
 const providerSendContext = new AsyncLocalStorage<ProviderSendContext>();
+const providerSendProbe = new AsyncLocalStorage<{ attempted: boolean }>();
+
+export async function runCatalogWithoutProviderSends<T>(work: () => Promise<T>): Promise<T> {
+  const probe = providerSendProbe.getStore() ?? { attempted: false };
+  return providerSendProbe.run(probe, async () => {
+    let result: T;
+    try {
+      result = await work();
+    } catch (error) {
+      if (!probe.attempted) throw error;
+      throw new ProviderSendRequiredError();
+    }
+    // A provider adapter may catch its transport error. Never return a usable plan in that case.
+    if (probe.attempted) throw new ProviderSendRequiredError();
+    return result;
+  });
+}
 
 export async function runCatalogProviderWork<T>(
   admission: ProviderSendAdmission,
   work: () => Promise<T>,
   binding?: ProviderSendBinding | null,
 ): Promise<T> {
+  if (providerSendProbe.getStore()) return work();
   const existing = providerSendContext.getStore();
   if (existing && binding === undefined) return work();
   const captured = binding === undefined ? await admission.bind() : binding;
@@ -201,6 +226,14 @@ export function runProviderSendRequest<T>(request: Omit<ProviderSendRequest, "bi
   return context ? providerSendContext.run({ ...context, request }, work) : work();
 }
 
+export function requireCatalogProviderActivityOutsideDiagnostic(): void {
+  const probe = providerSendProbe.getStore();
+  if (probe) {
+    probe.attempted = true;
+    throw new ProviderSendRequiredError();
+  }
+}
+
 export function sendCatalogProviderRequest(
   provider: ProviderSendProvider,
   transport: typeof fetch,
@@ -209,6 +242,7 @@ export function sendCatalogProviderRequest(
   category?: ProviderSendCategory,
   fallbackCategory?: ProviderSendCategory,
 ): Promise<Response> {
+  requireCatalogProviderActivityOutsideDiagnostic();
   // A bound count capture debits every possible send, fixture transports included.
   transport =
     countCaptureTransport(

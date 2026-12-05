@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
@@ -23,6 +23,7 @@ const env = {
   PROVIDER_SECRET: "PRIVATE_PROVIDER",
 };
 const stage = (name) => `provider-boundary-setup-stage:${name}\n`;
+const setupRefused = (reason) => `provider-boundary-setup-refused:${reason}\n`;
 const authority = {
   headSha: identity.headSha,
   owningJob: {
@@ -151,14 +152,97 @@ describe("Static Checks provider installer", () => {
       [4567, "KILL"],
     ]);
   });
-  it("Static Checks setup omits optional browser dependencies before the explicit native block", () => {
-    const setup = readFileSync("scripts/provider-object-disposition/browser-boundary/ci-setup.sh", "utf8");
-    expect(setup).toContain("pnpm exec playwright install chromium");
-    expect(setup).not.toContain("pnpm exec playwright install --with-deps chromium");
-    expect(setup.indexOf("pnpm exec playwright install chromium")).toBeLessThan(setup.indexOf("sudo apt-get update"));
-    expect(setup.slice(setup.indexOf("sudo apt-get update"), setup.indexOf("else"))).toBe(
-      "sudo apt-get update\n  sudo apt-get install --yes gcc libc6-dev libssl-dev pax-utils apparmor\n",
+  it.each([
+    ["success", []],
+    ["update-refused", []],
+    ["install-refused", []],
+    ["update-recovers", []],
+    ["reinstall", ["reinstall"]],
+  ])("SYNTHETIC native acquisition: %s", async (scenario, args) => {
+    const setup = readFileSync("scripts/provider-object-disposition/browser-boundary/ci-setup.sh", "utf8").replaceAll(
+      "\r\n",
+      "\n",
     );
+    const boundary = "mark resolve-browser\n";
+    const end = setup.indexOf(boundary);
+    expect(end).toBeGreaterThan(0);
+    // Run the shipped prefix only. Fake sudo never dispatches a command; fd 3
+    // records its argv independently of the installer-facing tool streams.
+    const input = `
+GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 ImageVersion=SYNTHETIC
+exec 3>&1
+uname() { :; }
+pnpm() { printf 'pnpm:%s\\n' "$*" >&3; printf 'SYNTHETIC unterminated progress' >&2; }
+sudo() {
+  printf 'sudo:%s\\n' "$*" >&3
+  printf 'SYNTHETIC download failed https://synthetic.invalid\\n'
+  printf 'SYNTHETIC private stderr\\n' >&2
+  case "$*" in
+    *" update")
+      case "${scenario}" in
+        update-refused) return 100 ;;
+        update-recovers)
+          printf 'fake-fetch:update:transient\\n' >&3
+          case " $* " in *" Acquire::Retries=1 "*) ;; *) return 100 ;; esac
+          printf 'fake-fetch:update:recovered\\n' >&3 ;;
+      esac ;;
+    *" install --yes "*) if test "${scenario}" = install-refused; then return 100; fi ;;
+    *) return 99 ;;
+  esac
+}
+${setup.slice(0, end + boundary.length)}`;
+    const shell = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
+    const actual = spawnSync(shell, ["--noprofile", "--norc", "-s", "--", ...args], {
+      encoding: "utf8",
+      input,
+      env: { SystemRoot: process.env.SystemRoot },
+    });
+    expect(actual.error).toBeUndefined();
+    const bounds = "-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1";
+    const expected = [stage("runner-identity"), "Runner image: ubuntu24 / SYNTHETIC\n"];
+    if (scenario !== "reinstall") {
+      expected.push(
+        stage("install-chromium"),
+        "pnpm:exec playwright install chromium\n",
+        stage("install-native-dependencies"),
+        `sudo:-n apt-get ${bounds} -o APT::Update::Error-Mode=any update\n`,
+      );
+      if (scenario === "update-recovers") expected.push("fake-fetch:update:transient\nfake-fetch:update:recovered\n");
+      if (scenario !== "update-refused")
+        expected.push(`sudo:-n apt-get ${bounds} install --yes gcc libc6-dev libssl-dev pax-utils apparmor\n`);
+    }
+    const refusal = { "update-refused": "native-index-update", "install-refused": "native-package-install" }[scenario];
+    if (!refusal) expected.push(stage("resolve-browser"));
+    expect({ status: actual.status, stdout: actual.stdout, stderr: actual.stderr }).toEqual({
+      status: refusal ? 1 : 0,
+      stdout: expected.join(""),
+      stderr:
+        scenario === "reinstall" ? "" : `SYNTHETIC unterminated progress${refusal ? `\n${setupRefused(refusal)}` : ""}`,
+    });
+    if (!refusal) return;
+
+    // IPC can begin cleanup before either output stream arrives. Only the
+    // framed stderr refusal is accepted during cleanup; cache stays unknown.
+    const f = fixture();
+    f.child.emit("spawn");
+    f.child.emit("message", { installerStatus: actual.status });
+    f.child.stdout.write(actual.stdout);
+    f.child.stderr.write(actual.stderr);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(f.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const outcome = await f.result;
+    expect(outcome).toMatchObject({
+      status: 1,
+      record: { phase: "native-dependencies", terminalOutcome: "refused", retryCount: 0, cache: "not-applicable" },
+    });
+    expect(f.lines).toHaveLength(2);
+    expect(f.lines[0]).toBe(`provider-browser-install-native-refusal:${refusal.slice("native-".length)}`);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([outcome.record]);
+    expect(f.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
   });
 
   it("caller fence preserves manual diagnostics and the 120-second reinstall", () => {
@@ -337,6 +421,48 @@ describe("Static Checks provider installer", () => {
     expect(f.spawnImpl.mock.calls[0][2].env).not.toHaveProperty("PROVIDER_SECRET");
   });
 
+  it.each([
+    ["native-index-update", "index-update", false],
+    ["native-package-install", "package-install", true],
+  ])("reports %s even if the failure IPC arrives first (%s, %s)", async (marker, reason, ipcFirst) => {
+    const f = fixture();
+    f.child.stdout.write(stage("install-chromium"));
+    if (ipcFirst) f.child.emit("message", { installerStatus: 1 });
+    else f.child.stdout.write(stage("install-native-dependencies"));
+    f.child.stderr.write("provider-boundary-setup-refused:");
+    f.child.stderr.write(`${marker}\n`);
+    if (!ipcFirst) f.child.emit("message", { installerStatus: 1 });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(f.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const actual = await f.result;
+    expect(actual).toMatchObject({
+      status: 1,
+      record: { phase: "native-dependencies", terminalOutcome: "refused", retryCount: 0, cache: "miss" },
+    });
+    expect(f.lines).toHaveLength(2);
+    expect(f.lines[0]).toBe(`provider-browser-install-native-refusal:${reason}`);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([actual.record]);
+    expect(f.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
+  });
+
+  it.each([
+    ["native-package-install https://synthetic.invalid", true],
+    ["native-package-install", false],
+  ])("does not report unallowlisted or composed-installer native diagnostics", async (reason, requireComplete) => {
+    const f = fixture({ requireComplete });
+    f.child.stdout.write(stage("install-native-dependencies"));
+    f.child.stderr.write(setupRefused(reason));
+    await vi.advanceTimersByTimeAsync(5_000);
+    const actual = await f.result;
+    expect(actual).toMatchObject({ status: 1, record: { phase: "native-dependencies", terminalOutcome: "refused" } });
+    expect(f.lines).toHaveLength(1);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([actual.record]);
+  });
+
   it("successful installation emits a live consumable cache miss record and permits controls", async () => {
     const f = fixture();
     for (const name of [
@@ -359,6 +485,7 @@ describe("Static Checks provider installer", () => {
       cache: "miss",
       retryCount: 0,
     });
+    expect(f.lines).toHaveLength(1);
     expect(consumeTimingRecords(f.lines, authority)).toEqual([actual.record]);
     expect(f.signalGroupImpl).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);

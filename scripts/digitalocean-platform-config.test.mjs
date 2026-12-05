@@ -20,6 +20,7 @@ import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import {
   assertNoDestructiveChanges,
   destructiveChangeApprovalFromText,
@@ -1673,6 +1674,495 @@ const environmentDnsVariables = readFileSync(
 );
 const environmentDnsProjects = readFileSync(resolve("infrastructure/digitalocean/environment-dns/projects.tf"), "utf8");
 const platformProductionWorkflow = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
+
+describe("Platform Deploy staging recovery", () => {
+  const workflow = parse(platformProductionWorkflow);
+  const jobs = workflow.jobs;
+  const inputs = Object.fromEntries(
+    Object.entries(workflow.on.workflow_dispatch.inputs).map(([name, input]) => [name, input.default]),
+  );
+  const digests = ["b", "c", "d", "e"].map((hex) => `sha256:${hex.repeat(64)}`);
+  const recovery = {
+    ...inputs,
+    staging_recovery_only: true,
+    dispatch_source: "recovery",
+    force_deploy: true,
+    release_ref: "a".repeat(40),
+    reason: "synthetic staging recovery",
+    staging_recovery_image_digests: digests.join(","),
+  };
+  const jobResult = (result, outputs = {}) => ({ result, outputs });
+  const needs = {
+    "resolve-release": jobResult("success", { deployment_required: "true" }),
+    "deployment-contract-preflight": jobResult("success"),
+    "build-image": jobResult("success"),
+    "build-corten-pilot-images": jobResult("success"),
+    "deploy-staging": jobResult("success", { deployed: "true", applied: "true" }),
+    "deploy-production": jobResult("skipped"),
+    "record-staging-release-health": jobResult("skipped"),
+    "reconcile-managed-postgres-ca-staging": jobResult("success"),
+  };
+  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}) =>
+    Function(
+      "inputs",
+      "github",
+      "needs",
+      "vars",
+      "steps",
+      "fromJSON",
+      "contains",
+      "always",
+      "cancelled",
+      "env",
+      `"use strict"; return (${expression
+        .trim()
+        .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+        .replaceAll(/needs\.([\w-]+)/g, "needs['$1']")});`,
+    )(
+      selectedInputs,
+      { event_name: "workflow_dispatch" },
+      results,
+      { PLATFORM_EPHEMERAL_VERIFICATION_ENABLED: "true" },
+      steps,
+      JSON.parse,
+      (values, value) => values.includes(value),
+      () => true,
+      () => false,
+      env,
+    );
+  const admitted = (name, selectedInputs, results = needs) => {
+    const job = jobs[name];
+    const dependencies = [job.needs ?? []].flat();
+    return (
+      (/\b(?:always|cancelled)\(\)/.test(job.if) || dependencies.every((id) => results[id].result === "success")) &&
+      evalExpression(job.if, selectedInputs, results)
+    );
+  };
+  const matrixEnvironments = (selectedInputs) =>
+    evalExpression(jobs["deployment-contract-preflight"].strategy.matrix.environment, selectedInputs);
+  const stagingOutputs = (selected, rawOutputs) =>
+    Object.fromEntries(
+      Object.entries(jobs["deploy-staging"].outputs)
+        .filter(([key]) => ["applied", "deployed"].includes(key))
+        .map(([key, expression]) => [
+          key,
+          evalExpression(expression, selected, needs, { staging_applied: { outputs: rawOutputs } }),
+        ]),
+    );
+  const resolve = jobs["resolve-release"];
+  const validation = resolve.steps.find((step) => step.name === "Validate staging-only recovery request");
+
+  function runRecoveryStep(job, name, shell, extraEnv = {}) {
+    const step = jobs[job].steps.find((candidate) => candidate.name === name);
+    const root = mkdtempSync(join(tmpdir(), "staging-recovery-"));
+    try {
+      const result = spawnSync(
+        operatorBash,
+        [
+          "-c",
+          `${shell}\n${step.run.replaceAll("${{ needs.resolve-release.outputs.release_commit }}", recovery.release_ref)}`,
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GITHUB_WORKSPACE: ".",
+            GITHUB_OUTPUT: "output",
+            STAGING_RECOVERY_ONLY: "true",
+            ...extraEnv,
+          },
+        },
+      );
+      expect(result.error).toBeUndefined();
+      return {
+        status: result.status,
+        output: existsSync(join(root, "output")) ? readFileSync(join(root, "output"), "utf8") : "",
+        calls: existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8") : "",
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("defaults off and emits workflow-bound identity before any runner or artifact", () => {
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.on.workflow_dispatch.inputs.staging_recovery_only).toMatchObject({
+      type: "boolean",
+      default: false,
+    });
+    const metadata = {
+      id: 100,
+      name: workflow.name,
+      path: ".github/workflows/platform-production.yml",
+      event: "workflow_dispatch",
+      head_branch: "main",
+      run_attempt: 1,
+    };
+    const selectedRun = { ...metadata, display_title: evalExpression(workflow["run-name"], recovery) };
+    expect(platformDeployRunScope(selectedRun, [])).toBe("staging-only");
+    expect(
+      platformDeployRunScope({ ...metadata, display_title: evalExpression(workflow["run-name"], inputs) }, []),
+    ).toBe("full");
+    const stage = jobs["deploy-staging"];
+    expect(
+      stagingRecoveryEvidence(selectedRun, [
+        {
+          name: resolve.name,
+          conclusion: "success",
+          run_id: 100,
+          run_attempt: 1,
+          steps: [{ name: validation.name, conclusion: "success" }],
+        },
+        {
+          name: stage.name,
+          conclusion: "success",
+          run_id: 100,
+          run_attempt: 1,
+          steps: [{ name: stage.steps.find((step) => step.id === "staging_applied").name, conclusion: "success" }],
+        },
+      ])?.job.name,
+    ).toBe("Deploy Staging");
+  });
+
+  it.each([
+    { label: "audited exact recovery", exit: 0 },
+    { label: "missing reason", reason: "", exit: 1, error: "reason is required" },
+    { label: "automatic provenance on recovery", dispatchRunId: "123", exit: 1, error: "only valid for automatic" },
+    {
+      label: "SHA resolves to another commit",
+      commit: "b".repeat(40),
+      exit: 1,
+      error: "must resolve to the requested commit SHA",
+    },
+  ])("applies the real release dispatch audit: $label", ({ reason, dispatchRunId, commit, exit, error }) => {
+    const step = resolve.steps.find((step) => step.id === "dispatch_contract");
+    const selected = { ...recovery, reason: reason ?? recovery.reason, dispatch_run_id: dispatchRunId ?? "" };
+    const result = spawnSync(operatorBash, ["-c", step.run], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: "/dev/null",
+        ...Object.fromEntries(
+          Object.entries(step.env)
+            .filter(([name]) => name !== "GH_TOKEN" && name !== "RELEASE_COMMIT")
+            .map(([name, expression]) => [name, String(evalExpression(expression, selected))]),
+        ),
+        RELEASE_COMMIT: commit ?? recovery.release_ref,
+      },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(exit);
+    if (error) expect(result.stderr).toContain(error);
+  });
+
+  it.each([
+    { label: "valid", pass: true },
+    { label: "non-main branch", ref: "refs/heads/other" },
+    { label: "main tag", ref: "refs/tags/main" },
+    { label: "non-dispatch event", event: "push" },
+    ...["automatic", "manual", "emergency"].map((dispatch_source) => ({
+      label: dispatch_source,
+      override: { dispatch_source },
+    })),
+    { label: "no force", override: { force_deploy: false } },
+    { label: "branch instead of SHA", override: { release_ref: "main" } },
+    { label: "invalid SHA", override: { release_ref: "z".repeat(40) } },
+    { label: "argument cannot execute as shell", override: { release_ref: "$(exit 42)" } },
+    { label: "no image receipts", override: { staging_recovery_image_digests: "" } },
+    { label: "incomplete image receipts", override: { staging_recovery_image_digests: digests.slice(1).join(",") } },
+    { label: "malformed image receipt", override: { staging_recovery_image_digests: `${digests.join(",")}\nextra=x` } },
+    { label: "receipt without staging-only mode", override: { staging_recovery_only: false } },
+    ...Object.entries({
+      force_restore_point: true,
+      recovery_reason: "restore",
+      emergency_release: true,
+      emergency_reference: "incident",
+      reconcile_marker_only: true,
+      marker_source_run_id: "123",
+      marker_source_attempt: "1",
+      decommission_plan_only: true,
+      catalog_provider_send_window_enabled: true,
+      agent_grant_revocation_activation: "staging",
+    }).map(([name, value]) => ({ label: name, override: { [name]: value } })),
+    { label: "production grant", override: { agent_grant_revocation_activation: "production" } },
+  ])("validates recovery input before any protected admission: $label", ({ override, ref, event, pass = false }) => {
+    const selected = { ...recovery, ...override };
+    expect(evalExpression(validation.if, selected)).toBe(true);
+    const result = spawnSync(operatorBash, ["-c", validation.run], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: event ?? "workflow_dispatch",
+        GITHUB_REF: ref ?? "refs/heads/main",
+        GITHUB_OUTPUT: "/dev/null",
+        ...Object.fromEntries(
+          Object.entries(validation.env).map(([name, expr]) => [name, String(evalExpression(expr, selected))]),
+        ),
+      },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(pass ? 0 : 1);
+    expect(admitted("reconcile-production-marker", selected)).toBe(false);
+    expect(admitted("decommission-live-plan", selected)).toBe(false);
+    if (!pass) {
+      const failed = { ...needs, "resolve-release": jobResult("failure"), "build-image": jobResult("skipped") };
+      for (const job of [
+        "deployment-contract-preflight",
+        "build-image",
+        "build-corten-pilot-images",
+        "deploy-staging",
+        "reconcile-managed-postgres-ca-staging",
+        "record-staging-release-health",
+      ]) {
+        expect(admitted(job, selected, failed), job).toBe(false);
+      }
+    }
+  });
+
+  it("requires existing registry tags and exact receipt matches without giving recovery a writer path", () => {
+    const stubs = [
+      'doctl() { printf "doctl %s\\n" "$*" >> calls; case "$1 $2" in "registry get") printf "%s" "$REGISTRY";; "registry login") [[ "$*" == *"--read-only=true" ]];; *) return 90;; esac; }',
+      'docker() { printf "docker %s %s %s\\n" "$1" "$2" "$3" >> calls; [[ "$1 $2 $3" == "buildx imagetools inspect" ]] || return 90; [[ "$PRESENT" == yes ]] || return 1; printf "%s" "$ACTUAL_DIGEST"; }',
+      'node() { printf "unexpected writer gate\\n" >> calls; return 90; }',
+    ].join("\n");
+    const env = {
+      REGISTRY: "chase-sets",
+      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: "chase-sets",
+      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
+      RELEASE_IMAGE: "synthetic-platform",
+      RELEASE_COMMIT: recovery.release_ref,
+      PILOT: "admin",
+      IMAGE: "synthetic-admin",
+      IMAGE_EXISTS: "true",
+      PRESENT: "yes",
+      ACTUAL_DIGEST: digests[0],
+      EXPECTED_RECOVERY_DIGEST: digests[0],
+    };
+    for (const [job, name, output] of [
+      ["build-image", "Build release image", "built=false"],
+      ["build-corten-pilot-images", "Admit the Corten pilot image write", "exists=true"],
+    ]) {
+      const matched = runRecoveryStep(job, name, stubs, env);
+      expect(matched.status).toBe(0);
+      expect(matched.output).toContain(output);
+      expect(matched.calls).toContain("--read-only=true");
+      for (const override of [{ REGISTRY: "" }, { REGISTRY: "other" }, { PRESENT: "no" }]) {
+        const refused = runRecoveryStep(job, name, stubs, { ...env, ...override });
+        expect(refused.status).toBe(1);
+        expect(refused.calls).not.toMatch(/create|buildx build|docker push|writer gate/);
+      }
+    }
+    for (const [job, name] of [
+      ["build-image", "Pin release image identity"],
+      ["build-corten-pilot-images", "Build and push Corten pilot image"],
+    ]) {
+      expect(runRecoveryStep(job, name, stubs, env).status).toBe(0);
+      const refused = runRecoveryStep(job, name, stubs, { ...env, EXPECTED_RECOVERY_DIGEST: digests[1] });
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+      expect(refused.calls).toBe("docker buildx imagetools inspect\n");
+    }
+    const push = runRecoveryStep("build-corten-pilot-images", "Build and push Corten pilot image", stubs, {
+      ...env,
+      IMAGE_EXISTS: "false",
+    });
+    expect(push.status).toBe(1);
+    expect(push.calls).toBe("");
+  });
+
+  it("checks actual platform and pilot references before allowing any staging mutation", () => {
+    const prefix = "registry.digitalocean.com/chase-sets/chase-sets-corten";
+    const env = {
+      RELEASE_COMMIT: recovery.release_ref,
+      AUTOMATIC_RELEASE: "false",
+      RELEASE_IMAGE_DIGEST: digests[0],
+      RECOVERY_PLATFORM_DIGEST: digests[0],
+      RECOVERY_ADMIN_DIGEST: digests[1],
+      RECOVERY_MARKETPLACE_DIGEST: digests[2],
+      RECOVERY_PUBLIC_DIGEST: digests[3],
+      CORTEN_ADMIN_IMAGE: `${prefix}-admin:${recovery.release_ref}@${digests[1]}`,
+      CORTEN_MARKETPLACE_IMAGE: `${prefix}-marketplace:${recovery.release_ref}@${digests[2]}`,
+      CORTEN_PUBLIC_IMAGE: `${prefix}-public:${recovery.release_ref}@${digests[3]}`,
+    };
+    const run = (selected) =>
+      runRecoveryStep("deploy-staging", "Activate immutable release before staging mutation", "", selected);
+    expect(run(env).output).toContain(`active_image_digest=${digests[0]}`);
+    for (const override of [
+      { RELEASE_IMAGE_DIGEST: digests[1] },
+      { CORTEN_ADMIN_IMAGE: "" },
+      { CORTEN_MARKETPLACE_IMAGE: env.CORTEN_PUBLIC_IMAGE },
+      { CORTEN_PUBLIC_IMAGE: env.CORTEN_PUBLIC_IMAGE.replace(recovery.release_ref, "f".repeat(40)) },
+    ]) {
+      const refused = run({ ...env, ...override });
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+    }
+  });
+
+  it("runs only no-op plans in staging recovery and keeps normal infrastructure steps", () => {
+    const terraform = 'terraform() { printf "%s\\n" "$*" >> calls; return "$PLAN_EXIT"; }';
+    for (const name of ["Terraform apply staging environment DNS", "Terraform plan"]) {
+      for (const [code, expected] of [
+        ["0", 0],
+        ["1", 1],
+        ["2", 1],
+      ]) {
+        const result = runRecoveryStep("deploy-staging", name, terraform, { PLAN_EXIT: code });
+        expect(result.status).toBe(expected);
+        expect(result.calls).toBe("plan -input=false -lock=false -detailed-exitcode\n");
+      }
+    }
+    const steps = jobs["deploy-staging"].steps;
+    for (const name of [
+      "Terraform apply",
+      "Apply staging ingress-nginx forwarded-header policy",
+      "Converge staging preview DNS-01 token and renewal",
+      "Install Argo Rollouts controller and CRDs for staging",
+      "Deploy staging Kubernetes release",
+      "Smoke check",
+    ]) {
+      const step = steps.find((candidate) => candidate.name === name);
+      const env = { SHOULD_DEPLOY: "true", ARGO_ROLLOUTS_ENABLED: "true" };
+      expect(evalExpression(step.if, inputs, needs, {}, env)).toBe(true);
+      expect(evalExpression(step.if, recovery, needs, {}, env)).toBe(
+        name === "Deploy staging Kubernetes release" || name === "Smoke check",
+      );
+    }
+  });
+
+  it("refuses recovery digests outside staging mode without notifying production", () => {
+    const failedResolve = {
+      ...Object.fromEntries(Object.keys(needs).map((job) => [job, jobResult("skipped")])),
+      "resolve-release": jobResult("failure"),
+    };
+    expect(admitted("notify-production-deploy-incident", inputs, failedResolve)).toBe(true);
+    for (const [input, job] of [
+      ["reconcile_marker_only", "reconcile-production-marker"],
+      ["decommission_plan_only", "decommission-live-plan"],
+    ]) {
+      const mistaken = { ...inputs, [input]: true, staging_recovery_image_digests: digests.join(",") };
+      expect(admitted("resolve-release", mistaken)).toBe(true);
+      expect(evalExpression(validation.if, mistaken)).toBe(true);
+      expect(admitted(job, mistaken)).toBe(false);
+      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve), input).toBe(false);
+    }
+  });
+
+  it("deploys and diagnoses staging but never admits production, on success or failure", () => {
+    expect(matrixEnvironments(recovery)).toEqual(["staging"]);
+    for (const job of [
+      "resolve-release",
+      "deployment-contract-preflight",
+      "build-image",
+      "build-corten-pilot-images",
+      "deploy-staging",
+    ]) {
+      expect(admitted(job, recovery), job).toBe(true);
+    }
+    const ready = {
+      ...needs,
+      "deploy-staging": jobResult("success", stagingOutputs(recovery, { deployed: "true", applied: "true" })),
+    };
+    expect(ready["deploy-staging"].outputs).toEqual({ deployed: "false", applied: "true" });
+    const failed = {
+      ...ready,
+      "deploy-staging": jobResult("failure", stagingOutputs(recovery, {})),
+      "deploy-production": jobResult("failure", { rollback_result: "failure" }),
+    };
+    expect(admitted("record-staging-release-health", recovery, ready)).toBe(false);
+    expect(admitted("record-staging-release-health", recovery, failed)).toBe(true);
+    for (const state of [
+      ready,
+      failed,
+      { ...ready, "deploy-production": jobResult("success") },
+      { ...ready, "resolve-release": jobResult("success", { deployment_required: "false" }) },
+    ]) {
+      for (const job of [
+        "deploy-production",
+        "reconcile-managed-postgres-ca-production",
+        "dispatch-ephemeral-verification",
+        "notify-production-deploy-incident",
+        "notify-production-rollback-incident",
+        "close-resolved-deploy-incidents",
+      ]) {
+        expect(admitted(job, recovery, state), job).toBe(false);
+      }
+    }
+    expect(resolve.steps.find((step) => step.id === "dispatch_contract").run).toContain(
+      "node ./scripts/release-dispatch-contract.mjs",
+    );
+    expect(resolve.steps.find((step) => step.name === "Validate release checks").run).toContain(
+      'required_check="PR Required"',
+    );
+    expect(resolve.steps.find((step) => step.name === "Known Failure Guard").run).toContain(
+      '--circuit-reason "$DELIVERY_CIRCUIT_REASON"',
+    );
+    expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, recovery)).toBe(false);
+    expect(
+      Object.entries(jobs)
+        .filter(([, job]) => job.steps?.some((step) => step.with?.name === "promoted-release"))
+        .map(([name]) => name),
+    ).toEqual(["deploy-production"]);
+  });
+
+  it("keeps blocking staging smoke without dispatching advisory evidence in recovery mode", () => {
+    const steps = jobs["deploy-staging"].steps;
+    const dispatch = steps.find((step) => step.name === "Dispatch advisory staging evidence");
+    const smoke = steps.find((step) => step.name === "Smoke check");
+    const enabled = (step, selected, shouldDeploy) =>
+      evalExpression(step.if, selected, needs, {}, { SHOULD_DEPLOY: shouldDeploy });
+
+    expect(smoke["continue-on-error"] ?? false).toBe(false);
+    expect(enabled(smoke, recovery, "true")).toBe(true);
+    expect(enabled(dispatch, recovery, "true")).toBe(false);
+    for (const selected of [
+      { ...inputs, dispatch_source: "automatic" },
+      { ...inputs, dispatch_source: "manual" },
+      { ...inputs, staging_recovery_only: undefined },
+    ]) {
+      expect(enabled(dispatch, selected, "true")).toBe(true);
+      expect(enabled(smoke, selected, "true")).toBe(true);
+      expect(enabled(dispatch, selected, "false")).toBe(false);
+      expect(enabled(smoke, selected, "false")).toBe(false);
+    }
+  });
+
+  it("preserves the default-off deploy, emergency, marker, decommission and CA branches", () => {
+    expect(matrixEnvironments(inputs)).toEqual(["staging", "production"]);
+    const omitted = { ...inputs, staging_recovery_only: undefined };
+    expect(matrixEnvironments(omitted)).toEqual(["staging", "production"]);
+    expect(admitted("deploy-production", omitted)).toBe(true);
+    for (const dispatch_source of ["automatic", "manual", "recovery", "emergency"]) {
+      const selected = { ...inputs, dispatch_source, emergency_release: dispatch_source === "emergency" };
+      expect(admitted("resolve-release", selected)).toBe(true);
+      expect(evalExpression(validation.if, selected)).toBe(false);
+      expect(admitted("deploy-staging", selected)).toBe(true);
+      expect(stagingOutputs(selected, { applied: "true", deployed: "true" })).toEqual({
+        applied: "true",
+        deployed: "true",
+      });
+      expect(admitted("deploy-production", selected)).toBe(true);
+      expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, selected)).toBe(true);
+    }
+    for (const [input, job] of [
+      ["reconcile_marker_only", "reconcile-production-marker"],
+      ["decommission_plan_only", "decommission-live-plan"],
+    ]) {
+      const selected = { ...inputs, [input]: true };
+      expect(admitted(job, selected)).toBe(true);
+      expect(admitted("resolve-release", selected)).toBe(false);
+    }
+    const noDeploy = { ...needs, "resolve-release": jobResult("success", { deployment_required: "false" }) };
+    expect(admitted("reconcile-managed-postgres-ca-staging", inputs, noDeploy)).toBe(true);
+    expect(admitted("reconcile-managed-postgres-ca-production", inputs, noDeploy)).toBe(true);
+    expect(admitted("reconcile-managed-postgres-ca-staging", recovery, noDeploy)).toBe(false);
+    const promoted = { ...needs, "deploy-production": jobResult("success") };
+    expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
+    expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+  });
+});
+
 const productionMarkerRecoveryAction = readFileSync(
   resolve(".github/actions/production-marker-recovery-context/action.yml"),
   "utf8",
@@ -1940,11 +2430,7 @@ function executeDoksPreflight({
   const preflightStep = workflowStep(platformDoksFoundationWorkflow, "Preflight DOKS version change");
   const runStart = preflightStep.indexOf("run: |\n");
   expect(runStart).not.toBe(-1);
-  const run = preflightStep
-    .slice(runStart + "run: |\n".length)
-    .replaceAll("${{ inputs.version_change }}", versionChange)
-    .replaceAll("${{ inputs.kubernetes_version }}", requestedVersion)
-    .replaceAll("${{ inputs.environment }}", "staging");
+  const run = preflightStep.slice(runStart + "run: |\n".length);
   const providerJson = (providerResponseText ?? JSON.stringify(providerResponse)).replaceAll("'", "'\\''");
   const doctlResponse = providerReadFails ? "return 1" : `printf '%s' '${providerJson}'`;
   const upgradesJson = JSON.stringify(upgradesResponse).replaceAll("'", "'\\''");
@@ -1986,7 +2472,13 @@ function executeDoksPreflight({
   try {
     const result = spawnSync(operatorBash, ["-c", `${stubs}\n${run}`], {
       cwd: root,
-      env: { ...process.env, DOKS_TEST_JQ_PATH: jqPath },
+      env: {
+        ...process.env,
+        DOKS_TEST_JQ_PATH: jqPath,
+        VERSION_CHANGE: versionChange,
+        TF_VAR_kubernetes_version: requestedVersion,
+        TF_VAR_environment: "staging",
+      },
       encoding: "utf8",
     });
     if (result.error) throw result.error;
@@ -2190,7 +2682,10 @@ function dayAfterManagedPostgresCaJobsAreEligible(source, scope) {
   const productionCondition = workflowJobCondition(source, "reconcile-managed-postgres-ca-production");
   return (
     scope.deployRequired === false &&
-    stagingCondition === "needs.resolve-release.outputs.deployment_required != 'true'" &&
+    evaluateWorkflowBooleanExpression(stagingCondition, {
+      "inputs.staging_recovery_only": false,
+      "needs.resolve-release.outputs.deployment_required": "false",
+    }) &&
     productionCondition.includes("needs.resolve-release.outputs.deployment_required != 'true'") &&
     productionCondition.includes("needs['reconcile-managed-postgres-ca-staging'].result == 'success'")
   );
@@ -4598,7 +5093,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformDoksFoundationWorkflow).toContain("- upgrade");
     expect(preflightStep).toContain("doctl kubernetes cluster get");
     expect(preflightStep).toContain("pre-apply-cluster.json");
-    expect(preflightStep).toContain('[ "$version_change" = "none" ]');
+    expect(preflightStep).toContain('[ "$VERSION_CHANGE" = "none" ]');
     expect(preflightStep).toContain("get-upgrades");
     expect(preflightStep).toContain('state: "read-error"');
     expect(preflightStep).toMatch(
@@ -4685,8 +5180,8 @@ describe("DigitalOcean platform configuration", () => {
     expect(readError.status).not.toBe(0);
 
     const preflightStep = workflowStep(platformDoksFoundationWorkflow, "Preflight DOKS version change");
-    expect(preflightStep).toContain('if [ "$live_version" != "${{ inputs.kubernetes_version }}" ]; then');
-    expect(preflightStep).toContain('if ! jq -e --arg target "${{ inputs.kubernetes_version }}"');
+    expect(preflightStep).toContain('if [ "$live_version" != "$TF_VAR_kubernetes_version" ]; then');
+    expect(preflightStep).toContain('if ! jq -e --arg target "$TF_VAR_kubernetes_version"');
     expect(preflightStep).toContain("DOKS cluster read failed");
     expect(preflightStep).toContain('state: "absent"');
     expect(preflightStep).toContain('state: "read-error"');
@@ -4712,8 +5207,8 @@ describe("DigitalOcean platform configuration", () => {
   it("provides a confirmed CI path for live DOKS foundation proof", () => {
     expect(platformDoksFoundationWorkflow).toContain("name: Platform DOKS Foundation Apply");
     expect(platformDoksFoundationWorkflow).toContain('Type "apply doks foundation"');
-    expect(platformDoksFoundationWorkflow).toContain('if [ "${{ inputs.confirm }}" != "apply doks foundation" ]');
-    expect(platformDoksFoundationWorkflow).toContain("-backend-config=key=doks/${{ inputs.environment }}.tfstate");
+    expect(platformDoksFoundationWorkflow).toContain('if [ "$CONFIRM" != "apply doks foundation" ]');
+    expect(platformDoksFoundationWorkflow).toContain('"-backend-config=key=doks/${TF_VAR_environment}.tfstate"');
     expect(platformDoksFoundationWorkflow).toContain("TF_VAR_kubernetes_version: ${{ inputs.kubernetes_version }}");
     expect(platformDoksFoundationWorkflow).toContain("terraform output -raw kubeconfig");
     expect(platformDoksFoundationWorkflow).toContain("kubectl wait --for=condition=Ready nodes --all");
@@ -4862,7 +5357,7 @@ describe("DigitalOcean platform configuration", () => {
     // The token is passed only as an env secret; the script pipes it to
     // kubectl stdin through applyDoksDnsTokenSecret, never through argv.
     const convergeStep = workflowStep(stagingJob, "Converge staging preview DNS-01 token and renewal");
-    expect(convergeStep).toContain("if: env.SHOULD_DEPLOY != 'false'");
+    expect(convergeStep).toContain("if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'");
     expect(convergeStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
     expect(convergeStep).toContain("run: node ./scripts/preview-wildcard-certificate.mjs converge");
     expect(convergeStep).not.toMatch(/converge.*DIGITALOCEAN_ACCESS_TOKEN/);

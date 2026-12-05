@@ -85,6 +85,8 @@ import { marketplaceManagedOfferSchemaMigrations } from "./features/offers/read-
 import { inventoryDraftReceiptMigrations } from "./features/listings/read-model/inventory-draft-receipt-schema";
 import { buildManagedOfferMarketPriceReactions } from "./features/offers/integrations/managed-work";
 import { emitBuyerAccountOfferMatchPatches } from "./features/offers/read-model/projection";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { marketplaceRealtimeManifest, marketplaceRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 
 const marketplaceContextManifest = contextManifest as BcContextManifest;
 
@@ -259,6 +261,11 @@ const contextModule = {
 
 export const module = {
   ...contextModule,
+  realtime: {
+    store: marketplaceRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: marketplaceRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
   workerJobFactories: {
     createMarketplaceReviewOpportunityPublicationRunners,
     createMarketplaceManagedOfferWorkRunners,

@@ -21,6 +21,7 @@ export {
   ORDER_CLEANUP_AUTHORITY_MAX_SOURCE_ORDER_IDS,
   ORDER_CLEANUP_AUTHORITY_SCHEMA_VERSION,
   assertOrderingInventoryCleanupAuthorityCapability,
+  createOrderingInventoryCleanupAuthorityCapability,
   governedOrderReleaseReason,
 } from "./features/orders/api/cleanup-authority";
 export type {

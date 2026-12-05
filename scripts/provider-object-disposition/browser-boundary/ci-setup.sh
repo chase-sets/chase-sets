@@ -4,7 +4,7 @@ stage=setup-start
 mark() { stage="$1"; printf 'provider-boundary-setup-stage:%s\n' "$stage"; }
 refuse() { stage="$1"; exit 1; }
 require() { local code="$1"; shift; "$@" || refuse "$code"; }
-trap 'status=$?; if test "$status" != 0; then printf "provider-boundary-setup-refused:%s\n" "$stage" >&2; fi' EXIT
+trap 'status=$?; if test "$status" != 0; then printf "\nprovider-boundary-setup-refused:%s\n" "$stage" >&2; fi' EXIT
 mark runner-identity
 require hosted-runner test "$GITHUB_ACTIONS:$RUNNER_ENVIRONMENT:$ImageOS" = true:github-hosted:ubuntu24
 printf 'Runner image: %s / %s\n' "$ImageOS" "$ImageVersion"
@@ -13,8 +13,10 @@ if test "$#" = 0; then
   mark install-chromium
   pnpm exec playwright install chromium
   mark install-native-dependencies
-  sudo apt-get update
-  sudo apt-get install --yes gcc libc6-dev libssl-dev pax-utils apparmor
+  # Bound acquisition on the existing signed sources; never rerun dpkg or the installer.
+  apt_bounds=(-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1)
+  sudo -n apt-get "${apt_bounds[@]}" -o APT::Update::Error-Mode=any update >/dev/null 2>&1 || refuse native-index-update
+  sudo -n apt-get "${apt_bounds[@]}" install --yes gcc libc6-dev libssl-dev pax-utils apparmor >/dev/null 2>&1 || refuse native-package-install
 else
   require reinstall-arguments test "$#:$1" = 1:reinstall
 fi

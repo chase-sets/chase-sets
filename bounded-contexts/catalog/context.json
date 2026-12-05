@@ -1959,6 +1959,24 @@
       }
     },
     {
+      "id": "catalog.scope-sync-batch-no-provider-send-diagnostic",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /diagnostics/no-provider-send"
+      ],
+      "visibleDestination": {
+        "description": "The caller receives a one-scope planning diagnostic or a provider-send-required refusal directly, not a batch or confirmation token."
+      },
+      "proof": {
+        "authoritativeResponse": "The guarded planner supplies the status, counts, and blocker codes for the requested scope. A required provider send stops the diagnostic; neither outcome can confirm a batch.",
+        "tests": [
+          "bounded-contexts/catalog/features/scope-sync-batches/api/no-provider-send.test.ts"
+        ]
+      }
+    },
+    {
       "id": "catalog.provider-scope-discovery-refresh-schedule-commands",
       "owner": "catalog",
       "risk": "important",

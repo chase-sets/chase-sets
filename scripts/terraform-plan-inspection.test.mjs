@@ -8,6 +8,7 @@ import {
   approvedDestructiveChangeAddressesFromText,
   assertNoDestructiveChanges,
   assertPostgresMajorUnchanged,
+  assertStagingPreviewPoolOnly,
   destructiveChangeApprovalFromText,
   destructiveChangesApprovalFingerprint,
   destructiveResourceChanges,
@@ -48,6 +49,113 @@ function postgresChange(change = {}) {
 function savedPlan(...resourceChanges) {
   return { format_version: "1.2", complete: true, errored: false, ...planFor(resourceChanges) };
 }
+
+describe("DOKS staging preview-pool-only apply", () => {
+  const pool = (actions) => ({
+    ...resourceChange("digitalocean_kubernetes_node_pool.preview[0]", actions),
+    mode: "managed",
+  });
+  const replacement = pool(["delete", "create"]);
+  const stagingPlan = (...changes) => ({
+    ...savedPlan(...changes),
+    applyable: true,
+    variables: { environment: { value: "staging" } },
+  });
+
+  it("allows both replacement orderings alongside no-op resources and data reads", () => {
+    for (const actions of [
+      ["delete", "create"],
+      ["create", "delete"],
+    ]) {
+      const read = { ...resourceChange("data.digitalocean_kubernetes_versions.available", ["read"]), mode: "data" };
+      const unchanged = resourceChange("digitalocean_kubernetes_cluster.platform", ["no-op"]);
+      expect(() => assertStagingPreviewPoolOnly(stagingPlan(pool(actions), unchanged, read))).not.toThrow();
+    }
+  });
+
+  it.each(["update", "create", "delete", "forget"])(
+    "refuses an unrelated %s even with an authorized replacement",
+    (action) => {
+      const plan = stagingPlan(replacement, resourceChange("digitalocean_kubernetes_cluster.platform", [action]));
+      expect(() => assertStagingPreviewPoolOnly(plan)).toThrow("also change another resource");
+    },
+  );
+
+  it("refuses no replacement, a pool-only update, duplicate pool entries, and an incomplete plan", () => {
+    for (const plan of [
+      stagingPlan(),
+      stagingPlan(pool(["update"])),
+      stagingPlan(replacement, replacement),
+      { ...stagingPlan(replacement), complete: false },
+      { ...stagingPlan(replacement), variables: { environment: { value: "production" } } },
+      { ...stagingPlan(replacement), action_invocations: [{}] },
+    ]) {
+      expect(() => assertStagingPreviewPoolOnly(plan)).toThrow();
+    }
+  });
+
+  it("refuses Terraform moves, deposed entries, imports, and missing actions", () => {
+    const unchanged = resourceChange("digitalocean_kubernetes_cluster.platform", ["no-op"]);
+    for (const change of [
+      { ...unchanged, previous_address: "digitalocean_kubernetes_cluster.old" },
+      { ...unchanged, deposed: "a700b123" },
+      { ...unchanged, change: { ...unchanged.change, importing: { id: "existing-resource" } } },
+      { ...unchanged, change: {} },
+    ]) {
+      expect(() => assertStagingPreviewPoolOnly(stagingPlan(replacement, change))).toThrow("resource entry");
+    }
+  });
+
+  it("permits the preview-pool output update and status drift for the same pool only", () => {
+    const plan = stagingPlan(replacement);
+    const outputs = { preview_node_pool: { actions: ["update"] }, cluster_endpoint: { actions: ["no-op"] } };
+    const drift = pool(["update"]);
+    expect(() =>
+      assertStagingPreviewPoolOnly({ ...plan, output_changes: outputs, resource_drift: [drift] }),
+    ).not.toThrow();
+    expect(() =>
+      assertStagingPreviewPoolOnly({ ...plan, output_changes: { ...outputs, unrelated: { actions: ["update"] } } }),
+    ).toThrow("unrelated output");
+    expect(() =>
+      assertStagingPreviewPoolOnly({
+        ...plan,
+        resource_drift: [resourceChange("digitalocean_kubernetes_cluster.platform", ["update"])],
+      }),
+    ).toThrow("unrelated resource drift");
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, resource_drift: [pool(["delete"])] })).toThrow(
+      "resource drift",
+    );
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, output_changes: { unrelated: {} } })).toThrow("output");
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, output_changes: [] })).toThrow("unreadable output changes");
+    expect(() => assertStagingPreviewPoolOnly({ ...plan, resource_drift: {} })).toThrow("unreadable resource drift");
+  });
+
+  it("requires the pool-only check on the saved plan before apply and leaves the normal mode as default", () => {
+    const workflow = parse(readFileSync(resolve(".github/workflows/platform-doks-foundation.yml"), "utf8"));
+    const input = workflow.on.workflow_dispatch.inputs.preview_pool_only;
+    const steps = workflow.jobs.apply.steps;
+    const confirm = steps.find((step) => step.name === "Confirm DOKS foundation apply");
+    const inspect = steps.find((step) => step.name === "Inspect Terraform plan DOKS");
+    const apply = steps.find((step) => step.name === "Terraform apply DOKS");
+    expect(input).toMatchObject({ type: "boolean", required: false, default: false });
+    expect(confirm.run).toContain('"$CONFIRM" != "apply doks foundation"');
+    expect(confirm.env).toEqual({
+      CONFIRM: "${{ inputs.confirm }}",
+      PREVIEW_POOL_ONLY: "${{ inputs.preview_pool_only == true && 'true' || 'false' }}",
+    });
+    expect(steps.filter((step) => step.run).every((step) => !step.run.includes("${{ inputs."))).toBe(true);
+    expect(confirm.run).toContain('"$GITHUB_REF" != refs/heads/main');
+    expect(confirm.run).toContain('"$TF_VAR_environment" != staging');
+    expect(confirm.run).toContain('"$VERSION_CHANGE" != none');
+    expect(confirm.env.PREVIEW_POOL_ONLY).toContain("inputs.preview_pool_only == true");
+    expect(inspect.env.PREVIEW_POOL_ONLY).toBe(confirm.env.PREVIEW_POOL_ONLY);
+    expect(inspect.run).toContain('terraform show -json tfplan > "$plan_json"');
+    expect(inspect.run).toContain('assert-staging-preview-pool-only "$plan_json"');
+    expect(inspect["continue-on-error"]).toBeUndefined();
+    expect(apply.run).toBe("terraform apply -auto-approve tfplan");
+    expect(steps.indexOf(inspect)).toBeLessThan(steps.indexOf(apply));
+  });
+});
 
 describe("Platform Deploy PostgreSQL major unchanged guard", () => {
   it.each([
@@ -251,8 +359,12 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
     expect(lines.indexOf(guard)).toBeGreaterThan(lines.indexOf(show));
     expect(plan["continue-on-error"]).toBeUndefined();
     expect(applyIndex).toBeGreaterThan(planIndex);
-    expect(apply.if).toBe(plan.if);
-    expect(apply.if).toBe("env.SHOULD_DEPLOY != 'false'");
+    const deployCondition = "env.SHOULD_DEPLOY != 'false'";
+    expect(plan.if).toBe(deployCondition);
+    // Staging recovery still runs the no-op plan branch, but never applies a saved plan.
+    expect(apply.if).toBe(
+      environment === "staging" ? `inputs.staging_recovery_only != true && ${deployCondition}` : deployCondition,
+    );
     expect(apply["working-directory"]).toBe(plan["working-directory"]);
     expect(/^terraform apply -auto-approve tfplan(?: |$)/m.test(apply.run)).toBe(true);
   });

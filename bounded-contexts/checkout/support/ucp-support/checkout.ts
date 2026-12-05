@@ -75,6 +75,47 @@ type CheckoutUcpOptions = Readonly<{
   now?: () => Date;
 }>;
 
+type CheckoutUcpPurchaseLookup = (
+  orderId: string,
+  accountId: string,
+) => Promise<Readonly<{
+  order_id: string;
+  status: string;
+  ready_for_fulfillment_at: string | null;
+  display_reference: string;
+  item_subtotal_amount: string;
+  shipping_charge_amount: string;
+  sales_tax_amount: string;
+  total_amount: string;
+  lines: readonly Readonly<{ listing_id: string; unit_price_amount: string }>[];
+}> | null>;
+
+export function createCheckoutUcpOrderFactsReader(
+  getPurchase: CheckoutUcpPurchaseLookup | undefined,
+): CheckoutUcpOptions["getOrderFacts"] {
+  if (!getPurchase) return async () => [];
+
+  return async (orderIds, accountId) => {
+    const facts = await Promise.all(orderIds.map((orderId) => getPurchase(orderId, accountId)));
+    return facts
+      .filter((fact) => fact !== null)
+      .map((fact) => ({
+        id: fact.order_id,
+        status: fact.status,
+        readyForFulfillmentAt: fact.ready_for_fulfillment_at,
+        label: `${fact.display_reference}`,
+        permalinkUrl: `/account/purchases/${fact.order_id}`,
+        totals: {
+          itemSubtotal: fact.item_subtotal_amount,
+          shipping: fact.shipping_charge_amount,
+          tax: fact.sales_tax_amount,
+          total: fact.total_amount,
+        },
+        lines: fact.lines.map((line) => ({ listingId: line.listing_id, unitPrice: line.unit_price_amount })),
+      }));
+  };
+}
+
 const handoffTtlMs = 6 * 60 * 60 * 1000;
 
 export function createCheckoutUcpHandlers(

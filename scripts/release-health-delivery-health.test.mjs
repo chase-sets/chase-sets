@@ -2571,6 +2571,203 @@ describe("GitHub collection conventions", () => {
 });
 
 describe("delivery-health/v1", () => {
+  it.each([
+    {
+      label: "staging-only success without a promotion artifact",
+      conclusion: "success",
+      applied: "success",
+      successes: 1,
+      failures: 0,
+    },
+    { label: "staging-only failure", conclusion: "failure", applied: "skipped", successes: 0, failures: 1 },
+    {
+      label: "current staging failure with a stale resolver",
+      conclusion: "failure",
+      runAttempt: 2,
+      resolveAttempt: 1,
+      successes: 0,
+      failures: 1,
+    },
+    {
+      label: "current staging failure with no resolver",
+      conclusion: "failure",
+      runAttempt: 2,
+      noResolver: true,
+      successes: 0,
+      failures: 1,
+    },
+    {
+      label: "stale staging failure with proof from the current resolver",
+      conclusion: "failure",
+      runAttempt: 2,
+      stageAttempt: 1,
+      successes: 0,
+      failures: 0,
+    },
+    {
+      label: "current staging success with a stale resolver",
+      conclusion: "success",
+      runAttempt: 2,
+      resolveAttempt: 1,
+      successes: 0,
+      failures: 0,
+    },
+    {
+      label: "current staging success with no resolver",
+      conclusion: "success",
+      runAttempt: 2,
+      noResolver: true,
+      successes: 0,
+      failures: 0,
+    },
+    {
+      label: "staging-only cancellation",
+      conclusion: "cancelled",
+      applied: "skipped",
+      successes: 0,
+      failures: 0,
+      stageCancelled: 1,
+    },
+    { label: "skipped staging apply", conclusion: "success", applied: "skipped", successes: 0, failures: 0 },
+    {
+      label: "failed resolution before staging",
+      conclusion: "failure",
+      resolve: "failure",
+      stage: "skipped",
+      successes: 0,
+      failures: 0,
+    },
+    { label: "cancelled before any jobs", conclusion: "cancelled", noJobs: true, successes: 0, failures: 0 },
+    { label: "missing identity", conclusion: "success", title: "", successes: 0, failures: 0, unresolved: true },
+    {
+      label: "arbitrary title substring",
+      conclusion: "success",
+      title: "Untrusted: Platform Deploy (staging recovery only)",
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+    {
+      label: "conflicting full title and validation",
+      conclusion: "success",
+      title: "Platform Deploy",
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+    {
+      label: "conflicting production job",
+      conclusion: "success",
+      production: "success",
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+    {
+      label: "conflicting production artifact",
+      conclusion: "success",
+      artifacts: [releaseRecord("success")],
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+    { label: "staging receipt from another run", conclusion: "success", stageRunId: 101, successes: 0, failures: 0 },
+    {
+      label: "staging receipt from another attempt",
+      conclusion: "success",
+      stageAttempt: 2,
+      successes: 0,
+      failures: 0,
+    },
+    { label: "ordinary main success", conclusion: "success", full: true, actual: 1, successes: 1, failures: 0 },
+    {
+      label: "ordinary success on another branch",
+      conclusion: "success",
+      full: true,
+      branch: "synthetic-untrusted",
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+    {
+      label: "ordinary success with missing branch",
+      conclusion: "success",
+      full: true,
+      branch: null,
+      successes: 0,
+      failures: 0,
+      unresolved: true,
+    },
+  ])("scopes release metrics for $label", ({ label, conclusion, ...control }) => {
+    const checkedAt = "2026-07-18T12:00:00.000Z";
+    const runAttempt = control.runAttempt ?? 1;
+    const actual = control.actual ?? 0;
+    const result = buildDeliveryHealth({
+      checkedAt,
+      publicationMode: "hourly",
+      repository: "synthetic/release",
+      policy,
+      source: {
+        deployRuns: [
+          {
+            id: 100,
+            name: "Platform Deploy",
+            path: ".github/workflows/platform-production.yml",
+            display_title:
+              control.title ?? (control.full ? "Platform Deploy" : "Platform Deploy (staging recovery only)"),
+            event: "workflow_dispatch",
+            head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
+            run_attempt: runAttempt,
+            created_at: checkedAt,
+            conclusion,
+            jobs: control.noJobs
+              ? []
+              : [
+                  {
+                    name: "Resolve Release",
+                    conclusion: control.resolve ?? "success",
+                    run_attempt: control.resolveAttempt ?? runAttempt,
+                    steps: [
+                      {
+                        name: "Validate staging-only recovery request",
+                        conclusion: control.full ? "skipped" : (control.resolve ?? "success"),
+                      },
+                    ],
+                  },
+                  {
+                    name: "Deploy Staging",
+                    conclusion: control.stage ?? conclusion,
+                    run_id: control.stageRunId ?? 100,
+                    run_attempt: control.stageAttempt ?? runAttempt,
+                    steps: [{ name: "Mark staging applied", conclusion: control.applied ?? "success" }],
+                  },
+                  {
+                    name: "Deploy Production",
+                    conclusion: control.production ?? (control.full ? "success" : "skipped"),
+                  },
+                ]
+                  .filter((job) => !control.noResolver || job.name !== "Resolve Release")
+                  .map((job) => ({ run_id: 100, run_attempt: runAttempt, ...job })),
+            releaseArtifacts: control.artifacts ?? (control.full ? [releaseRecord("success")] : []),
+          },
+        ],
+      },
+    });
+    const releases = result.record.windows.rolling24h.releases;
+    expect(releases.actual, label).toMatchObject({ runCount: actual, numerator: actual, denominator: actual });
+    expect(releases.staging).toMatchObject({
+      numerator: control.successes,
+      denominator: control.successes + control.failures,
+      applied: control.successes,
+      eligible: control.successes + control.failures + (control.stageCancelled ?? 0),
+    });
+    expect(releases.production).toMatchObject({ numerator: actual, denominator: actual });
+    expect(result.record.completeness.reasons.includes("unresolved-release-scope:100")).toBe(
+      Boolean(control.unresolved),
+    );
+    expect(result.record.completeness.reasons).not.toContain("missing-release-health:100");
+  });
+
   it("separates workflow events and release stages with explicit denominators", () => {
     const source = representativeSource();
     const result = buildDeliveryHealth({
@@ -2653,7 +2850,7 @@ describe("delivery-health/v1", () => {
   it("does not count read-only cutover plans as actual releases", () => {
     const source = representativeSource();
     source.deployRuns.push(
-      run(590, "workflow_dispatch", "success", {
+      deployRun(590, "success", {
         jobs: [
           { name: "Production Cutover Live Plans", conclusion: "success" },
           { name: "Resolve Release", conclusion: "skipped" },
@@ -2677,7 +2874,7 @@ describe("delivery-health/v1", () => {
   it("reports resolve-only no-deployment decisions without adding them to the release denominator", () => {
     const source = representativeSource();
     source.deployRuns.push(
-      run(591, "workflow_dispatch", "success", {
+      deployRun(591, "success", {
         jobs: [
           { name: "Resolve Release", conclusion: "success" },
           { name: "Deploy Staging", conclusion: "skipped" },
@@ -2714,7 +2911,7 @@ describe("delivery-health/v1", () => {
     source.deployRuns = [
       ...Array.from({ length: 25 }, (_, index) => run(800 + index, "push", "success", { updated_at: iso(index) })),
       ...Array.from({ length: 25 }, (_, index) =>
-        run(900 + index, "workflow_dispatch", "success", {
+        deployRun(900 + index, "success", {
           updated_at: iso(index),
           jobs: [stageJob("Deploy Staging", "success", index), stageJob("Deploy Production", "success", index)],
           releaseArtifacts: [releaseRecord("success", { index })],
@@ -3161,12 +3358,12 @@ function representativeSource() {
   );
   const dispatchRuns = Array.from({ length: 3 }, (_, index) => run(300 + index, "push", "success"));
   const successfulReleases = Array.from({ length: 9 }, (_, index) =>
-    run(400 + index, "workflow_dispatch", "success", {
+    deployRun(400 + index, "success", {
       jobs: [stageJob("Deploy Staging", "success", index), stageJob("Deploy Production", "success", index)],
       releaseArtifacts: [releaseRecord("success", { index })],
     }),
   );
-  const failedRelease = run(410, "workflow_dispatch", "failure", {
+  const failedRelease = deployRun(410, "failure", {
     jobs: [stageJob("Deploy Staging", "failure", 10), stageJob("Deploy Production", "skipped", 10)],
     releaseArtifacts: [
       releaseRecord("failure", {
@@ -3177,7 +3374,7 @@ function representativeSource() {
       }),
     ],
   });
-  const coalescedRelease = run(411, "workflow_dispatch", "cancelled", {
+  const coalescedRelease = deployRun(411, "cancelled", {
     jobs: [stageJob("Resolve Release", "success", 11)],
     releaseArtifacts: [
       {
@@ -3257,6 +3454,16 @@ function representativeSource() {
     ],
     artifactFailures: [],
   };
+}
+
+function deployRun(id, conclusion, overrides) {
+  return run(id, "workflow_dispatch", conclusion, {
+    path: ".github/workflows/platform-production.yml",
+    name: "Platform Deploy",
+    display_title: "Platform Deploy",
+    head_branch: "main",
+    ...overrides,
+  });
 }
 
 function run(id, event, conclusion, overrides = {}) {

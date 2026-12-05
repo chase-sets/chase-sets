@@ -15,14 +15,14 @@ const doksOperationsRunbook = readFileSync(resolve("docs/runbooks/doks-platform-
 describe("DOKS preview node pool", () => {
   it("defaults only preview nodes to the approved 16 GB size and keeps the three-node ceiling", () => {
     expect(doksVariables).toMatch(
-      /variable "preview_node_pool_size" \{\s+type\s*= string\s+default\s*= "s-4vcpu-16gb-320gb-intel"/,
+      /variable "preview_node_pool_size" \{\s+type\s*= string\s+default\s*= "s-8vcpu-16gb"/,
     );
     expect(doksVariables).toMatch(
       /variable "runtime_xl_node_pool_size" \{\s+type\s*= string\s+default\s*= "s-4vcpu-8gb"/,
     );
     expect(doksVariables).toMatch(/variable "preview_node_pool_max_nodes" \{\s+type\s*= number\s+default\s*= 3/);
     expect(doksMain).toContain("size       = var.preview_node_pool_size");
-    expect(doksOperationsRunbook).toContain("`s-4vcpu-16gb-320gb-intel`");
+    expect(doksOperationsRunbook).toContain("`s-8vcpu-16gb`");
   });
 
   it("provisions a dedicated scale-to-zero preview pool on the staging cluster only", () => {
@@ -63,8 +63,6 @@ describe("DOKS preview node pool", () => {
   it("documents measured reservations, the fresh-install bound, residual risks, fixture and rollback", () => {
     const section = doksOperationsRunbook.split("## Preview Node Pool\n")[1].split("### Idle Draft Retirement")[0];
     for (const request of [
-      "public-web 1216Mi",
-      "marketplace 1280Mi",
       "admin-web 960Mi",
       "platform-api 1408Mi",
       "platform-worker 960Mi",
@@ -82,7 +80,8 @@ describe("DOKS preview node pool", () => {
       "one stack per node",
       "three-stack ceiling",
       "hook-phase requests total 1408Mi",
-      "steady-state requests total 6336Mi",
+      "steady-state requests total 3840Mi",
+      "recognizes old public-web and marketplace pods",
       "`N.live`",
       "`N.maxNodes`",
       "no preview deploy retry or surge",

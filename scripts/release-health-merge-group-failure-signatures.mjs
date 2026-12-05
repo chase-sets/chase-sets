@@ -6,6 +6,12 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
+import { isValidTimingRecord, TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
+import {
+  currentPlatformDeployJobs,
+  platformDeployRunScope,
+  stagingRecoveryEvidence,
+} from "./release-dispatch-contract.mjs";
 
 export const DELIVERY_FAILURE_SIGNATURE_VERSION = "delivery-failure-signature/v1";
 export const MERGE_GROUP_FAILURE_SIGNATURES_VERSION = DELIVERY_FAILURE_SIGNATURE_VERSION;
@@ -25,6 +31,8 @@ export const DELIVERY_LANES = Object.freeze([
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
+const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
+const BROWSER_INSTALL_STEP = "Install provider browser boundary";
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
   const repeatedLanes = readRepeatedOptions(argv, "--lane");
@@ -102,7 +110,12 @@ export function buildDeliveryFailureSignature(input) {
   };
   return {
     schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
-    signature: digest(JSON.stringify(identity), 24),
+    signature: digest(
+      JSON.stringify(
+        input.browserEvidence?.length ? { ...identity, browserEvidence: input.browserEvidence } : identity,
+      ),
+      24,
+    ),
     ...identity,
     errorShape: errorShape || "unknown failure",
     rootCauseSignature: input.rootCauseSignature || null,
@@ -111,9 +124,12 @@ export function buildDeliveryFailureSignature(input) {
 }
 
 export function extractFailureSignatures(log, context = {}) {
-  const failedStepOutput = failedStepOutputFromLog(log, context);
-  const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
+  const output = failedStepOutputFromLog(log, context);
   const step = context.stepName || "unknown-step";
+  const browser =
+    output !== null && step === BROWSER_INSTALL_STEP ? collectBrowserEvidence(output, context.jobId) : null;
+  const failedStepOutput = browser?.output ?? output;
+  const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
   let rootCause = null;
   if (test === null) {
@@ -147,6 +163,7 @@ export function extractFailureSignatures(log, context = {}) {
     providerReason: rootCause?.providerReason,
     errorText: test?.assertionShape || semanticError,
     blocking: rootCause?.blocking ?? true,
+    browserEvidence: browser?.records,
   });
   return [
     {
@@ -259,10 +276,12 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
 }
 
 export function advanceCircuitRecovery(record, success, checkedAt) {
+  if (success.stagingRecoveryOnly && record.lane !== "staging") return null;
   const successfulRunKey = `${success.runId}:${success.runAttempt}`;
   if ((record.successfulRunKeys ?? []).includes(successfulRunKey)) return null;
   const retryPass =
     success.runAttempt > 1 &&
+    (success.workflow !== "Platform Deploy" || success.lanes.includes(record.lane)) &&
     (record.observations ?? []).some(
       (entry) => String(entry.runId) === String(success.runId) && entry.runAttempt < success.runAttempt,
     );
@@ -537,15 +556,18 @@ async function analyzeRun(options, run) {
   const workflow = run.name || options.sourceWorkflow;
   if (!isEligibleRun(workflow, run.event)) return null;
   const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
+  const deployScope = workflow === "Platform Deploy" ? platformDeployRunScope(run, jobs) : "full";
+  const recovery = deployScope === "staging-only" ? stagingRecoveryEvidence(run, jobs) : null;
+  const scopedJobs = deployScope === "full" ? jobs : recovery ? [recovery.job] : [];
   const jobLogs = new Map();
   const readJobLog = async (job) => {
     if (!jobLogs.has(job.id)) jobLogs.set(job.id, await fetchJobLog(options, job.id));
     return jobLogs.get(job.id);
   };
   const baseSha = workflow === "Platform PR" ? await mergeGroupBaseSha(options, run.head_sha) : run.head_sha;
-  let candidateSha = run.head_sha ?? null;
-  if (workflow === "Platform Deploy") {
-    const resolveJob = jobs.find((job) => job.name === "Resolve Release");
+  let candidateSha = deployScope === "staging-only" ? null : (run.head_sha ?? null);
+  if (workflow === "Platform Deploy" && scopedJobs.length > 0) {
+    const resolveJob = deployScope === "full" ? jobs.find((job) => job.name === "Resolve Release") : recovery?.resolver;
     if (resolveJob) candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? candidateSha;
   } else if (workflow === "Platform Ephemeral Verification") {
     const verificationJob = jobs.find((job) => /Verify Release in Ephemeral Namespace/i.test(job.name ?? ""));
@@ -554,7 +576,7 @@ async function analyzeRun(options, run) {
   const observedAt = run.updated_at ?? run.run_started_at ?? run.created_at ?? options.checkedAt;
   const runUrl = run.html_url ?? `https://github.com/${options.repository}/actions/runs/${run.id}`;
   const failures = [];
-  for (const job of jobs.filter((candidate) => candidate?.conclusion === "failure")) {
+  for (const job of scopedJobs.filter((candidate) => candidate?.conclusion === "failure")) {
     const lane = laneForJob(workflow, job.name);
     const failedSteps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
     const failedStep = failedSteps.length === 1 ? failedSteps[0] : null;
@@ -581,7 +603,8 @@ async function analyzeRun(options, run) {
       },
     });
   }
-  const jobsByLane = Map.groupBy(jobs, (job) => laneForJob(workflow, job.name));
+  const successJobs = workflow === "Platform Deploy" ? currentPlatformDeployJobs(run, scopedJobs) : scopedJobs;
+  const jobsByLane = Map.groupBy(successJobs, (job) => laneForJob(workflow, job.name));
   const successfulLanes = new Set(
     [...jobsByLane.entries()]
       .filter(
@@ -591,7 +614,7 @@ async function analyzeRun(options, run) {
       )
       .map(([lane]) => lane),
   );
-  const hasSuccess = run.conclusion === "success" || successfulLanes.size > 0;
+  const hasSuccess = (workflow !== "Platform Deploy" && run.conclusion === "success") || successfulLanes.size > 0;
   return {
     runId: run.id,
     workflow,
@@ -604,6 +627,7 @@ async function analyzeRun(options, run) {
             workflow,
             candidateSha,
             lanes: [...successfulLanes],
+            ...(recovery ? { stagingRecoveryOnly: true } : {}),
           },
         ]
       : [],
@@ -990,6 +1014,103 @@ function normalizeAssertion(value) {
   );
 }
 
+function browserRecordKind(line) {
+  const token = line.trimStart().split(/\s/, 1)[0];
+  if (token === TIMING_RECORD_PREFIX.trimEnd()) return "timing";
+  if (token === BROWSER_AUTHORITY_PREFIX.trimEnd()) return "authority";
+  return null;
+}
+
+function collectBrowserEvidence(output, jobId) {
+  const records = [];
+  const lines = output.split("\n").map((line) => {
+    const kind = browserRecordKind(line);
+    if (!kind) return line;
+    const timing = kind === "timing";
+    const prefix = timing ? TIMING_RECORD_PREFIX : BROWSER_AUTHORITY_PREFIX;
+    const record = parseBrowserRecord(line, prefix, timing ? 2048 : 512);
+    const facts = timing ? browserTimingFacts(record, jobId) : browserAuthorityFacts(record);
+    if (!facts) {
+      records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(line.trim()), 64) });
+      return `${prefix}<invalid record>`;
+    }
+    records.push({ kind, facts });
+    return `${prefix}${JSON.stringify(facts)}`;
+  });
+  return { records, output: lines.join("\n") };
+}
+
+function parseBrowserRecord(line, prefix, maxLength) {
+  if (!line.startsWith(prefix) || line.length > maxLength) return null;
+  const payload = line.slice(prefix.length);
+  try {
+    const record = JSON.parse(payload);
+    // Both producers emit compact JSON.stringify output. Round-tripping rejects duplicate members.
+    return JSON.stringify(record) === payload ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+function browserTimingFacts(record, jobId) {
+  if (
+    !Number.isSafeInteger(jobId) ||
+    jobId <= 0 ||
+    !isValidTimingRecord(record) ||
+    record.jobId !== String(jobId) ||
+    Object.keys(record).join(" ") !==
+      "runId runAttempt jobId headSha step startedAt endedAt elapsedMs phase source cache retryCount terminalOutcome"
+  )
+    return null;
+  const { phase, source, cache, retryCount, terminalOutcome } = record;
+  return { phase, source, cache, retryCount, terminalOutcome };
+}
+
+function browserAuthorityFacts(observation) {
+  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return null;
+  const { reason, observation: count, elapsedMs, jobCount, ...facts } = observation;
+  if (
+    !["authority-resolved", "pending-visibility"].includes(reason) ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    count > 37 ||
+    !Number.isSafeInteger(jobCount) ||
+    jobCount < 0 ||
+    jobCount > 100 ||
+    !Number.isSafeInteger(elapsedMs) ||
+    elapsedMs < 0
+  ) {
+    return null;
+  }
+
+  const base = { reason, observation: count, elapsedMs, jobCount, candidateCount: facts.candidateCount };
+  let canonical;
+  if (facts.candidateCount === 0 && reason === "pending-visibility") {
+    canonical = base;
+  } else if (facts.candidateCount === 1 && jobCount > 0) {
+    const { status, runnerMatch, runnerPending } = facts;
+    const runnerKnown = runnerMatch === true && runnerPending === false;
+    const runnerUnassigned = runnerMatch === false && runnerPending === true;
+    const resolved = status === "in_progress" && runnerKnown;
+    const pending =
+      (status === "queued" && runnerKnown) || ((status === "queued" || status === "in_progress") && runnerUnassigned);
+    if (reason === "authority-resolved" ? !resolved : !pending) return null;
+    canonical = {
+      ...base,
+      status,
+      runMatch: true,
+      attemptMatch: true,
+      headMatch: true,
+      runnerMatch,
+      runnerPending,
+      validJobId: true,
+    };
+  }
+  if (!canonical || JSON.stringify(observation) !== JSON.stringify(canonical)) return null;
+  const { elapsedMs: _elapsedMs, ...nonTimeFacts } = canonical;
+  return nonTimeFacts;
+}
+
 function semanticFailureLine(log) {
   const line = String(log ?? "")
     .split(/\r?\n/)
@@ -1017,11 +1138,12 @@ function semanticFailureLine(log) {
 function failedStepOutputFromLog(log, context) {
   const window = failedStepWindow(context);
   if (!window) return null;
+  const preserveBrowserRecords = context.stepName === BROWSER_INSTALL_STEP;
   const candidates = [];
   let lastTimestamp = null;
   let candidate = null;
   for (const rawLine of String(log ?? "").split(/\r?\n/)) {
-    const parsed = logLine(rawLine, lastTimestamp);
+    const parsed = logLine(rawLine, lastTimestamp, preserveBrowserRecords);
     lastTimestamp = parsed.timestamp ?? lastTimestamp;
     if (!lastTimestamp || lastTimestamp < window.start || lastTimestamp >= window.end) continue;
     if (/^##\[group\]Run(?:\s|$)/i.test(parsed.message)) {
@@ -1054,13 +1176,15 @@ function failedStepWindow(context) {
   return { start, end: completed + 1000 };
 }
 
-function logLine(line, inheritedTimestamp = null) {
-  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)\s+(.*)$/);
+function logLine(line, inheritedTimestamp = null, preserveBrowserRecords = false) {
+  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)(\s+)(.*)$/);
   if (!match) return { timestamp: inheritedTimestamp, message: String(line) };
-  const timestamp = Date.parse(match[1]);
+  const [, iso, separator, message] = match;
+  const timestamp = Date.parse(iso);
   return {
     timestamp: Number.isFinite(timestamp) ? timestamp : inheritedTimestamp,
-    message: match[2],
+    // GitHub's single space separates the timestamp; further whitespace belongs to the wire record.
+    message: preserveBrowserRecords && browserRecordKind(message) ? separator.replace(/^ /, "") + message : message,
   };
 }
 

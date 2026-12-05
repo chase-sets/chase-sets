@@ -310,14 +310,6 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
-  "bounded-contexts/pricing/support/request-support/inventory-sku-gateway.ts": {
-    "families": ["item-read"],
-    "authority": "trusted account-scoped reader",
-    "attempt": "no mutation",
-    "read": "existing Inventory reader",
-    "consumer": "pricing",
-    "status": "retained-reader"
-  },
   "contracts/catalog-seed/representative-commerce-state.ts": {
     "families": ["listing-stock-ensure"],
     "authority": "trusted seed context",

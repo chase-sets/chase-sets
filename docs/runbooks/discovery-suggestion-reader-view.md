@@ -68,52 +68,34 @@ effective privileges, not only explicit grants. Do not use the platform API's
 database URL. Neither view nor any ACL is installed by starting the service.
 
 Give the service a ClusterIP and no ingress. Set `useImageDefaultCommand: true`
-with its own image so Kubernetes can start it without a shell. Hosted PR proof
-uses a local image ID and does not publish an image. A separate host-approved
-publisher must build `Dockerfile.corten-discovery-api` from the reviewed
-revision and pass the same registry write admission used by the Corten pilot
-images before pushing to `chase-sets-corten-discovery-api`. Image publication
-needs no database credentials and must not apply the staging release. Before
-applying, record the reviewed source revision, the approved publish run and
-the registry digest it resolved. Render using that digest and verify the
-running pod's image ID matches the artifact the registry served for its
-platform; for an image index, record the platform manifest digest as well.
-A PR-local image ID or mutable tag is not a release receipt.
+with its own image so Kubernetes can start it without a shell. The publisher
+is separate from the release matrix and deploy gates. It has no managed
+database or deployment authority.
 
-The `build-corten-pilot-images` job in
-`.github/workflows/platform-production.yml` only publishes admin, marketplace,
-and public. Its registry admission is the pattern, not a Discovery publisher.
-Keep this candidate out of the existing release matrix and deploy gates.
-For a separate host-approved publication:
-
-1. Check out the approved merge commit and tie its tree to the hosted image
-   and disposable TLS/HTTP proof, for example by matching the successful
-   merge group's tree. Record the source SHA and proof run. Use
-   `<registry>/chase-sets-corten-discovery-api:<source-sha>` as the publication
-   tag, not as the staging image reference.
-2. Use the existing `platform-registry-mutation` exclusion for the registry
-   write. The host must choose a window with no active or pending registry
-   mutation; joining the group with a pending release can displace it.
-   Inside the exclusion, set `registry_name` to the registry name in the
-   host-approved publication target above. If the target does not match, stop.
-
-   ```sh
-   : "${registry_name:?Set the host-approved registry name}"
-   node scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry="$registry_name" || exit 1
-   ```
-
-   The command is a point-in-time check, not a lock. Platform
-   Registry Cleanup selects tags only in `chase-sets-platform`, but starts
-   garbage collection on the registry, so a separate repository is not
-   independent of that operation. Do not overwrite an existing tag. Reuse
-   its digest only when the prior publish receipt ties it to the same source,
-   Dockerfile, and target platform; otherwise stop for operator review.
-3. Resolve the registry manifest to `sha256:...` and keep the reference,
-   publisher receipt, and tested source SHA together. A publish rebuild is a
-   different artifact from the CI-local image unless the artifact digests
-   establish otherwise. After the isolated staging apply, match the running
-   pod's platform manifest to the publication record and run the loopback
-   checks below against that pod before considering a traffic change.
+1. After separate publication approval, the host checks staging environment
+   protection and chooses a window with no active or pending registry
+   mutation, including outside Actions. Joining the shared
+   `platform-registry-mutation` group can displace a pending run. Dispatch
+   [the Discovery image publisher](../../.github/workflows/discovery-suggestion-image-publish.yml)
+   from protected `main` with `publish fixed Discovery rehearsal image`.
+   It builds only source `4ee2acf7435017f25ecff3120e7588efe1226b80`
+   ([prior hosted image proof](https://github.com/chase-sets/chase-sets/actions/runs/46354737072/job/141636642346))
+   for `linux/amd64`.
+2. The proof job tests the built image ID against disposable Postgres without a
+   registry credential. The staging publish job receives that same image archive,
+   verifies its hash and config ID, checks registry writability, and refuses any
+   existing tag or incomplete registry read. The writable check is not a lock
+   against external writers. Do not rerun blindly after a publication or readback
+   failure: the push may have succeeded. Reuse requires a separate review of a
+   successful prior receipt for the same source and platform and exact current
+   digest. Do not overwrite the tag.
+3. Before any separately approved apply, retain the successful publish run and
+   its `discovery-publication-*` receipt. Use its digest-qualified `image` and
+   record the verified `source`, `platform`, and `configId`.
+   The receipt checks the registry bytes against the resolved digest and binds
+   that single platform manifest to the tested image config. A local image ID
+   or mutable tag is not a release receipt. After an isolated apply, match the
+   running pod's platform manifest to the receipt before running loopback checks.
 
 The staging values renderer is not connected to a deployment workflow. Render
 and inspect the manifests offline before asking the host to apply them:

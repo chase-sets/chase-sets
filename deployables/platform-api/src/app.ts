@@ -2,8 +2,6 @@ import { Hono } from "hono";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import { createCheckoutClosedMiddleware } from "./middleware/checkout-closed";
 import { module as authModule } from "@chase-sets/auth";
-import type { ShipmentGroupAdmissionAuthority } from "@chase-sets/order-groups";
-import type { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import {
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
@@ -16,6 +14,7 @@ import {
 } from "@chase-sets/auth/server";
 import {
   createCheckoutUcpHandlers,
+  createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
   createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
@@ -36,22 +35,15 @@ import {
   createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
 } from "@chase-sets/commercial-terms/server";
-import {
-  createDiscoveryUcpHandlers,
-  discoveryRealtimeManifest,
-  discoveryRealtimeTopicPolicyManifest,
-  createDiscoveryPolicyConsoleSource,
-} from "@chase-sets/discovery/server";
+import { createDiscoveryUcpHandlers, createDiscoveryPolicyConsoleSource } from "@chase-sets/discovery/server";
 import {
   catalogApiPermissionMiddleware,
-  catalogRealtimeManifest,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
   type CatalogServices,
   type CatalogOperatorAuthority,
-  catalogRealtimeTopicPolicyManifest,
 } from "@chase-sets/catalog/server";
-import { pricingRealtimeManifest, createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
@@ -73,16 +65,17 @@ import {
   createInventoryCurrentItemAuthority,
 } from "@chase-sets/inventory/server";
 import {
+  createOrderingInventoryCleanupAuthorityCapability,
   createOrderingUcpHandlers,
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
-  type OrderingInventoryCleanupAuthorityCapability,
 } from "@chase-sets/ordering/server";
 import {
   createShipByAttentionSourceFromReadModel,
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,
+  createFulfillmentShipmentGroupAdmissionAuthority,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
 } from "@chase-sets/fulfillment/server";
@@ -92,12 +85,7 @@ import {
   type PaymentsServices,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
-import {
-  getLockedFeeListingCohortSummary,
-  createMarketplacePolicyConsoleSource,
-  marketplaceRealtimeManifest,
-  marketplaceRealtimeTopicPolicyManifest,
-} from "@chase-sets/marketplace/server";
+import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
 import {
   createOfferEconomicsCrossContext,
   createPlatformOperationsPublicPolicySources,
@@ -107,8 +95,6 @@ import {
   deriveWakeAttentionItems,
   normalizeProjectionOperationsSnapshot,
   normalizeWakeStatusSnapshot,
-  platformOperationsRealtimeManifest,
-  platformOperationsRealtimeTopicPolicyManifest,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
   readPolicyConsoleWritePort,
@@ -196,7 +182,6 @@ import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/m
 import {
   createRealtimeStatusSnapshot,
   createRealtimeRoutes,
-  composeRealtimeTopicPolicyManifest,
   type RealtimeCursorSigningKeySet,
   type RealtimeObserver,
   type RealtimeResourceLimits,
@@ -213,6 +198,7 @@ import {
 import type { PlatformApiRuntimeProfile } from "@chase-sets/platform-runtime/runtime-profiles";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { apiContextRegistry } from "./context-registry";
+import { bindRealtimeRouteStores, composePlatformApiRealtimeTopicPolicies } from "./realtime-composition";
 import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
@@ -332,15 +318,10 @@ export function createPlatformApiHost(
     ...(channelsPool ? [createChannelActionAttentionSourceFromReadModel(channelsPool)] : []),
     ...(pricingPool
       ? [
-          // The halt item reads the same Repricing Halt aggregate as the Desk
-          // halt switch. Desk requests arrive only after the host is created.
-          createRepricingAttentionSourceFromReadModel(pricingPool, {
-            getHalt: (accountId) => {
-              const pricing = runtime?.services.pricing as PricingServices | undefined;
-              if (!pricing) throw new Error("Pricing services are not composed on this host.");
-              return pricing.repricingPolicies.getHalt(accountId);
-            },
-          }),
+          createRepricingAttentionSourceFromReadModel(
+            pricingPool,
+            () => (runtime?.services.pricing as PricingServices | undefined)?.repricingPolicies,
+          ),
         ]
       : []),
   ];
@@ -462,34 +443,17 @@ export function createPlatformApiHost(
     },
     checkout: { db: checkoutPool, lookupByReference: lookupCheckoutSupportReference },
   });
-  /**
-   * Ordering's required cleanup-authority capability.
-   *
-   * Inventory's own implementation is bound to Ordering's own port type with
-   * no cast and no placeholder, so a drift in either payload becomes a
-   * typecheck error. Both variants are explicit: profiles that mount
-   * Inventory get `available`; the source-only `landing` profile, where
-   * Ordering's services are still constructed but Inventory has no pool,
-   * states `not-mounted` rather than fabricating a stub.
-   */
-  const inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability = inventoryPool
-    ? { kind: "available", port: createInventoryHoldCleanupAuthorityForPool(inventoryPool) }
-    : { kind: "not-mounted" };
+  const inventoryCleanupAuthority = createOrderingInventoryCleanupAuthorityCapability(
+    inventoryPool ? createInventoryHoldCleanupAuthorityForPool(inventoryPool) : undefined,
+  );
   const channelSaleRecorder = inventoryPool
     ? createChannelsApiExternalChannelSaleRecorder((context) =>
         createInventoryExternalChannelSaleRecorderForPool(inventoryPool, context, marketplacePool),
       )
     : undefined;
-  const admissionAuthority = (): ShipmentGroupAdmissionAuthority => {
-    const services = runtime?.services.fulfillment as ReturnType<typeof fulfillmentModule.createServices> | undefined;
-    if (!services) throw new Error("Shipment Group admission authority is unavailable.");
-    return services.shipments.shipmentGroupAdmissionAuthority;
-  };
-  const shipmentGroupAdmissionAuthority: ShipmentGroupAdmissionAuthority = {
-    reserve: (input, context) => admissionAuthority().reserve(input, context),
-    commit: (input, context) => admissionAuthority().commit(input, context),
-    abort: (input, context) => admissionAuthority().abort(input, context),
-  };
+  const shipmentGroupAdmissionAuthority = createFulfillmentShipmentGroupAdmissionAuthority(
+    () => runtime?.services.fulfillment,
+  );
   const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator =
     createInventorySavedListImportBatchCreator(() => runtime?.services.inventory);
   const pricingHostPorts = createPricingHostPorts({
@@ -648,34 +612,8 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const runtimeProfile = options.runtimeProfile ?? "public";
   const marketplacePlatformRoutesEnabled = runtimeProfile !== "landing";
   const apiMounts = resolveApiHostMounts(runtime);
-  const realtimeStores = runtime.mountedContexts
-    .filter(
-      (entry) =>
-        entry.contextName === "catalog" ||
-        entry.contextName === "discovery" ||
-        entry.contextName === "marketplace" ||
-        entry.contextName === "platform-operations" ||
-        entry.contextName === "pricing",
-    )
-    .map((entry) => ({
-      ...(entry.contextName === "catalog"
-        ? catalogRealtimeManifest
-        : entry.contextName === "discovery"
-          ? discoveryRealtimeManifest
-          : entry.contextName === "marketplace"
-            ? marketplaceRealtimeManifest
-            : entry.contextName === "platform-operations"
-              ? platformOperationsRealtimeManifest
-              : pricingRealtimeManifest),
-      contextName: entry.contextName,
-      db: entry.pool,
-    }));
-  const realtimeTopicPolicyManifest = composeRealtimeTopicPolicyManifest([
-    catalogRealtimeTopicPolicyManifest,
-    discoveryRealtimeTopicPolicyManifest,
-    marketplaceRealtimeTopicPolicyManifest,
-    platformOperationsRealtimeTopicPolicyManifest,
-  ]);
+  const realtimeStores = bindRealtimeRouteStores(runtime.mountedContexts);
+  const realtimeTopicPolicyManifest = composePlatformApiRealtimeTopicPolicies();
   const identityServices = {
     auth: runtime.services.auth as ReturnType<typeof authModule.createServices>,
     identity: runtime.services.identity as ReturnType<typeof identityModule.createServices>,
@@ -698,32 +636,9 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
         paymentHandoff,
         getPublicListingById: (id) =>
           discoveryServices?.items?.market?.getPublicListingById(id) ?? Promise.resolve(null),
-        getOrderFacts: orderingServices?.orders
-          ? async (orderIds, accountId) => {
-              const facts = await Promise.all(
-                orderIds.map((orderId) => orderingServices.orders!.getPurchase(orderId, accountId)),
-              );
-              return facts
-                .filter((fact): fact is NonNullable<typeof fact> => fact !== null)
-                .map((fact) => ({
-                  id: fact.order_id,
-                  status: fact.status,
-                  readyForFulfillmentAt: fact.ready_for_fulfillment_at,
-                  label: `${fact.display_reference}`,
-                  permalinkUrl: `/account/purchases/${fact.order_id}`,
-                  totals: {
-                    itemSubtotal: fact.item_subtotal_amount,
-                    shipping: fact.shipping_charge_amount,
-                    tax: fact.sales_tax_amount,
-                    total: fact.total_amount,
-                  },
-                  lines: fact.lines.map((line) => ({
-                    listingId: line.listing_id,
-                    unitPrice: line.unit_price_amount,
-                  })),
-                }));
-            }
-          : async () => [],
+        getOrderFacts: createCheckoutUcpOrderFactsReader(
+          orderingServices?.orders ? orderingServices.orders.getPurchase.bind(orderingServices.orders) : undefined,
+        ),
       })
     : undefined;
   const orderingUcpHandlers = orderingServices?.orders ? createOrderingUcpHandlers(orderingServices) : undefined;

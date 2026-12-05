@@ -11,6 +11,8 @@ const fixture = (name) =>
 // Live shapes captured read-only (see the fixture's `source`): runs 39252891660,
 // 39135494514, 39079933000 and 39199416588, and job 118064914233's deploy log.
 const captured = JSON.parse(fixture("captured-platform-deploy.json"));
+const capturedRerun = JSON.parse(fixture("captured-production-only-rerun.json"));
+const capturedRecovery = JSON.parse(fixture("captured-staging-only-recovery.json"));
 const capturedLog = fixture("deploy-staging-118064914233-log.txt");
 const source = readFileSync(new URL("./staging-deploy-generation.mjs", import.meta.url), "utf8");
 
@@ -169,6 +171,28 @@ function deployLog(at, sha, digest) {
 }
 const syntheticHead = "a".repeat(40);
 const syntheticDigest = `sha256:${"b".repeat(64)}`;
+const rerunNow = "2026-12-02T08:00:00Z";
+const originAttemptPath = `/actions/runs/${capturedRerun.run.id}/attempts/1`;
+const carryAttemptPath = `/actions/runs/${capturedRerun.run.id}/attempts/2`;
+const originLogPath = `/actions/jobs/${capturedRerun.jobs[0].id}/logs`;
+
+function capturedRerunWorld() {
+  const { run, attempts, jobs, sharedGovernedSteps } = structuredClone(capturedRerun);
+  return {
+    runs: [run],
+    attemptDetails: Object.fromEntries(attempts.map((attempt) => [`${run.id}/${attempt.run_attempt}`, attempt])),
+    jobs: Object.fromEntries(
+      jobs.map((job) => [
+        `${run.id}/${job.run_attempt}`,
+        { total_count: 1, jobs: [{ ...job, steps: structuredClone(sharedGovernedSteps) }] },
+      ]),
+    ),
+    // Synthetic log contents, attached only to the captured origin's job ID.
+    logs: {
+      [jobs[0].id]: deployLog("2026-12-01T09:25:00Z", syntheticHead, syntheticDigest),
+    },
+  };
+}
 // A synthetic applied deploy whose log binds the synthetic head and digest.
 function addApplied(world, { runId, jobId, number, createdAt, at, earlierAttempts = [] }) {
   addRun(world, { id: runId, number, createdAt, attempts: [...earlierAttempts, [deployJob({ id: jobId, at })]] });
@@ -215,6 +239,9 @@ function respond(world, url, { runsPage, jobsPage, signedLog } = {}) {
     });
     return reply(jobsPage?.(body, { run: Number(match[1]), attempt: Number(match[2]), page }) ?? body);
   }
+  match = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
+  if (match && world.attemptDetails?.[`${match[1]}/${match[2]}`])
+    return reply(world.attemptDetails[`${match[1]}/${match[2]}`]);
   match = /^\/actions\/jobs\/(\d+)\/logs$/.exec(path);
   if (match)
     return new Response(null, { status: 302, headers: { location: `${signedLogs}${match[1]}?sig=synthetic` } });
@@ -256,6 +283,59 @@ async function verify(world, generation = capturedGeneration, options = {}, hook
 }
 
 describe("selectStagingDeployGeneration", () => {
+  it("binds a captured staging-only recovery from the canonical main workflow", async () => {
+    const { run, job } = structuredClone(capturedRecovery);
+    const world = {
+      runs: [run],
+      jobs: { [`${run.id}/1`]: { total_count: 1, jobs: [job] } },
+      // In recovery the deployed app can predate the workflow head.
+      logs: { [job.id]: deployLog("2026-12-01T06:17:00Z", syntheticHead, syntheticDigest) },
+    };
+    const options = { now: "2026-12-01T08:00:00Z", maxAgeSeconds: 86_400 };
+    const { result, paths } = await select(world, options);
+    expect(result.stop).toBeNull();
+    expect(result.deployment.workflowName).toBe(run.name);
+    expect(result.deployment.imageDigest).toBe(syntheticDigest);
+    expect(result.deployGeneration).toEqual({
+      runId: String(run.id),
+      runAttempt: 1,
+      jobId: String(job.id),
+      jobCompletedAt: job.completed_at,
+      deployedHead: syntheticHead,
+    });
+    expect(paths.filter((path) => path.startsWith("/actions/jobs/"))).toEqual([`/actions/jobs/${job.id}/logs`]);
+    expect((await verify(world, result.deployGeneration, options)).result.verdict).toBe("current");
+    expect(await stopOf(world, { ...options, now: "2026-12-02T06:23:44Z" })).toBe("deploy-too-stale");
+  });
+
+  it("does not admit lookalike recovery metadata or unexecuted staging", async () => {
+    const runId = 9_000_000_694;
+    const jobId = 9_100_000_694;
+    const options = { now: "2026-12-01T08:00:00Z", maxAgeSeconds: 86_400 };
+    const check = async ({ metadata = {}, conclusion = "success", wanted }) => {
+      const { run, job } = structuredClone(capturedRecovery);
+      job.steps[2].conclusion = conclusion;
+      const world = {
+        runs: [{ ...run, id: runId, ...metadata }],
+        jobs: { [`${runId}/1`]: { total_count: 1, jobs: [{ ...job, id: jobId, run_id: runId }] } },
+        logs: { [jobId]: deployLog("2026-12-01T06:17:00Z", syntheticHead, syntheticDigest) },
+      };
+      const { result, paths } = await select(world, options);
+      expect(result.stop).toBe(wanted);
+      expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
+    };
+    for (const metadata of [
+      { path: ".github/workflows/lookalike.yml" },
+      { event: "push" },
+      { event: undefined },
+      { head_branch: "codex/recovery" },
+      { head_branch: undefined },
+    ])
+      await check({ metadata, wanted: "deploy-run-inventory-incomplete" });
+    await check({ metadata: { name: "Platform Deploy (preview only)" }, wanted: "closed-schema-shallow-validation" });
+    await check({ conclusion: "skipped", wanted: "deploy-outcome-indeterminate" });
+  });
+
   // AC-01: authority is the owning job's executed steps, never the run conclusion.
   it("binds the captured failure-concluded run's Deploy Staging", async () => {
     expect(captured.runs.find(({ id }) => id === 39252891660).conclusion).toBe("failure");
@@ -628,6 +708,140 @@ describe("selectStagingDeployGeneration", () => {
       });
       expect(await stopOf(world)).toBe("deploy-in-progress");
     }
+  });
+
+  it("attributes a captured production-only rerun's carried job to the staging execution", async () => {
+    const world = capturedRerunWorld();
+    const { result, paths } = await select(world, { now: rerunNow });
+    expect(result.stop).toBeNull();
+    expect(result.deployGeneration).toEqual({
+      runId: "46614316540",
+      runAttempt: 1,
+      jobId: "142532079571",
+      jobCompletedAt: "2026-12-01T09:33:22Z",
+      deployedHead: syntheticHead,
+    });
+    expect(result.deployment.imageDigest).toBe(syntheticDigest);
+    expect(paths.filter((path) => /^\/actions\/runs\/\d+\/attempts\/\d+$/.test(path))).toEqual([
+      originAttemptPath,
+      carryAttemptPath,
+    ]);
+    expect(paths.filter((path) => /^\/actions\/jobs\//.test(path))).toEqual([originLogPath]);
+    expect((await verify(world, result.deployGeneration, { now: rerunNow })).result.verdict).toBe("current");
+    expect(await stopOf(world, { now: "2026-12-02T09:33:23Z", maxAgeSeconds: 86_400 })).toBe("deploy-too-stale");
+
+    addApplied(world, {
+      runId: 9_000_000_699,
+      jobId: 9_100_000_699,
+      createdAt: "2026-12-01T13:00:00Z",
+      at: "2026-12-01T13:30:00Z",
+    });
+    expect((await verify(world, result.deployGeneration, { now: rerunNow })).result.verdict).toBe(
+      "deploy-generation-advanced",
+    );
+  });
+
+  it("does not use carry attribution to hide a newer indeterminate staging job", async () => {
+    const world = capturedRerunWorld();
+    addRun(world, {
+      id: 9_000_000_698,
+      createdAt: "2026-12-01T13:00:00Z",
+      attempts: [
+        [
+          deployJob({
+            id: 9_100_000_698,
+            at: "2026-12-01T13:30:00Z",
+            conclusion: "failure",
+            outcomes: ["success", "failure", "skipped"],
+          }),
+        ],
+      ],
+    });
+    const { result, paths } = await select(world, { now: rerunNow });
+    expect(result.stop).toBe("deploy-outcome-indeterminate");
+    expect(paths.some((path) => /\/attempts\/\d+$|^\/actions\/jobs\//.test(path))).toBe(false);
+  });
+
+  it("refuses same-run ties with incomplete or divergent execution evidence before reading any deploy log", async () => {
+    const runId = capturedRerun.run.id;
+    const refuse = async (change, stop = "deploy-staging-job-ambiguous") => {
+      const world = capturedRerunWorld();
+      change(world, world.attemptDetails[`${runId}/2`], world.jobs[`${runId}/2`].jobs[0]);
+      const { result, paths } = await select(world, { now: rerunNow });
+      expect(result.stop).toBe(stop);
+      expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
+    };
+    await refuse((world) => delete world.attemptDetails[`${runId}/1`], "github-request-failed");
+    await refuse((_world, attempt) => (attempt.id = 9_000_000_698));
+    await refuse((_world, attempt) => (attempt.run_attempt = 1));
+    await refuse((_world, attempt) => (attempt.previous_attempt_url = null));
+    await refuse((_world, attempt) => (attempt.run_started_at = "2026-12-01T09:33:22Z"));
+    await refuse((_world, attempt) => (attempt.run_started_at = "2026-12-01T09:13:24Z"));
+    await refuse((_world, attempt) => (attempt.head_sha = syntheticHead));
+    await refuse((_world, _attempt, job) => (job.id = capturedRerun.jobs[0].id));
+    await refuse((_world, _attempt, job) => (job.started_at = "2026-12-01T09:21:55Z"));
+    await refuse((_world, _attempt, job) => (job.steps[1].completed_at = "2026-12-01T09:27:59Z"));
+    await refuse((_world, _attempt, job) => (job.steps[1].number = 39));
+  });
+
+  it("places a non-adjacent origin before its immediate successor, not just before the carry", async () => {
+    const runId = 9_000_000_695;
+    const originId = 9_100_000_695;
+    const attemptPath = `/actions/runs/${runId}/attempts/`;
+    const createdAt = "2026-12-01T09:00:00Z";
+    const job = { ...deployJob({ id: originId, at: "2026-12-01T09:33:22Z" }), head_sha: syntheticHead };
+    const world = addRun(emptyWorld(), {
+      id: runId,
+      createdAt,
+      attempts: [[job], [], [{ ...structuredClone(job), id: 9_100_000_696 }]],
+    });
+    world.attemptDetails = Object.fromEntries(
+      [createdAt, "2026-12-01T10:00:00Z", "2026-12-01T12:50:00Z"].map((startedAt, index) => [
+        `${runId}/${index + 1}`,
+        {
+          ...world.runs[0],
+          head_sha: syntheticHead,
+          run_attempt: index + 1,
+          run_started_at: startedAt,
+          previous_attempt_url: index === 0 ? null : api + attemptPath + index,
+        },
+      ]),
+    );
+    world.logs[originId] = deployLog("2026-12-01T09:25:00Z", syntheticHead, syntheticDigest);
+    const intermediate = world.attemptDetails[`${runId}/2`];
+    const refuse = async () => {
+      const { result, paths } = await select(world, { now: rerunNow });
+      expect(result.stop).toBe("deploy-staging-job-ambiguous");
+      expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
+    };
+
+    // Attempt 1's row falls inside attempt 2 despite ending before attempt 3.
+    intermediate.run_started_at = "2026-12-01T09:21:00Z";
+    await refuse();
+    // Date.parse normalizes this to December 1, between the two valid boundaries.
+    intermediate.run_started_at = "2026-11-31T10:00:00Z";
+    await refuse();
+
+    intermediate.run_started_at = "2026-12-01T11:00:00.123+01:00";
+    const proven = await select(world, { now: rerunNow });
+    expect(proven.result.deployGeneration?.jobId).toBe(String(originId));
+    expect(proven.paths.filter((path) => /^\/actions\/runs\/\d+\/attempts\/\d+$/.test(path))).toEqual([
+      attemptPath + 1,
+      attemptPath + 2,
+      attemptPath + 3,
+    ]);
+  });
+
+  it("refuses tied rows with a reversed submillisecond step before reading a deploy log", async () => {
+    const world = capturedRerunWorld();
+    for (const attempt of [1, 2]) {
+      const step = world.jobs[`${capturedRerun.run.id}/${attempt}`].jobs[0].steps[0];
+      step.started_at = "2026-12-01T09:22:41.000900Z";
+      step.completed_at = "2026-12-01T09:22:41.000100Z";
+    }
+    const { result, paths } = await select(world, { now: rerunNow });
+    expect(result.stop).toBe("deploy-staging-job-ambiguous");
+    expect(paths.some((path) => path.startsWith("/actions/jobs/"))).toBe(false);
   });
 
   // AC-04: only a complete, closed inventory selects.
