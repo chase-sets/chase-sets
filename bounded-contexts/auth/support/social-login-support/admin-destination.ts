@@ -31,9 +31,11 @@ const policies = {
 } as const satisfies Record<string, readonly PermissionKey[]>;
 
 export type AdminSocialDestination = Readonly<{ returnTo: string; policy: keyof typeof policies }>;
+export type AdminSocialSurface = "web" | "pilot";
 
-// Match routes, not prefixes. A non-route must never be returned as an admin landing.
-const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"]])[] = [
+// Match known destination shapes. The pilot also checks its actual mount
+// before sending the hint; a surface never changes the permission of a route.
+const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"], AdminSocialSurface?])[] = [
   [/^\/access$/, "access"],
   [/^\/access\/accounts(?:\/[^/]+)?$/, "root"],
   [/^\/access\/(?:users|api-keys|sessions)(?:\/[^/]+)?$/, "security"],
@@ -44,7 +46,9 @@ const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"]])[] =
     "catalog",
   ],
   [/^\/catalog\/(?:providers|source-observations)\/[^/]+$/, "catalog"],
-  [/^\/catalog\/integrations(?:\/(?:governance|settings|health|observation-evidence\/[^/]+))?$/, "catalog"],
+  [/^\/catalog\/integrations(?:\/(?:governance|settings|health))?$/, "catalog"],
+  [/^\/catalog\/integrations\/observation-evidence\/[^/]+$/, "catalog", "web"],
+  [/^\/catalog\/integrations\/(?:evidence\/[^/]+|import-preview)$/, "catalog", "pilot"],
   [/^\/growth$/, "growth"],
   [/^\/growth\/google-shopping$/, "shopping"],
   [/^\/growth\/(?:waitlist|promo-bar|campaign-analytics)$/, "presence"],
@@ -68,13 +72,16 @@ const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"]])[] =
   [/^\/platform\/insights\/(?:ops-dashboard|offer-economics)$/, "insights"],
 ];
 
-export function resolveAdminSocialDestination(hint: string | null): AdminSocialDestination {
+export function resolveAdminSocialDestination(
+  hint: string | null,
+  surface: AdminSocialSurface,
+): AdminSocialDestination {
   const returnTo = getSafeSameSitePath(hint);
   if (returnTo) {
     const url = new URL(returnTo, "https://auth.chasesets.invalid");
     if (!/%2f|%5c/i.test(url.pathname)) {
       const pathname = url.pathname.replace(/\/$/, "");
-      const route = routes.find(([pattern]) => pattern.test(pathname));
+      const route = routes.find(([pattern, , owner]) => (!owner || owner === surface) && pattern.test(pathname));
       if (route) return { returnTo: `${url.pathname}${url.search}${url.hash}`, policy: route[1] };
     }
   }

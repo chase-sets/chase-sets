@@ -23,7 +23,7 @@ Providers are composed into Auth through provider-neutral ports. Deployables sup
 
 ## Admin Google Workspace SSO
 
-The fixed `/api/auth/admin/social/google/start` route selects this journey. The generic provider start never does, and both Google journeys still use `/api/auth/social/google/callback`. The public origin supplies the provider callback URL, not admin authority.
+React admin uses the fixed `/api/auth/admin/social/google/start` route. The Corten admin relay uses `/api/auth/admin/pilot/social/google/start` so Auth can recognize destinations specific to that frontend. The generic provider start never selects this journey. All Google starts still use `/api/auth/social/google/callback`. The public origin supplies the provider callback URL, not admin authority.
 
 Auth binds the recognized landing and its permission policy to the one-time state. An unsafe or unrecognized destination becomes the platform-admin-only root. The callback requires an approved Google Workspace domain and a verified email that resolves to an existing active user with an eligible membership. An already-linked provider subject must belong to that same user. If there are multiple eligible accounts, selection carries that same decision. Auth checks current membership and destination permission again when starting the session and returns the bound landing.
 

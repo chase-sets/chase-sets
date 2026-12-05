@@ -12,6 +12,7 @@ const WORKSPACE = "workspace.synthetic.test";
 const DESTINATION = "/support/platform-feedback?status=open";
 const CALLBACK = "/api/auth/social/google/callback";
 const ADMIN_START = "/api/auth/admin/social/google/start";
+const PILOT_ADMIN_START = "/api/auth/admin/pilot/social/google/start";
 const ADMIN_SESSION = "/api/auth/admin/session";
 const SESSION = "/api/auth/session";
 
@@ -345,6 +346,48 @@ describe("mounted admin social authentication", () => {
     expect(body.session).not.toHaveProperty("adminWorkspaceSso");
     expect((await requestSession(f, ADMIN_SESSION, body.sessionToken)).status).toBe(200);
     expect((await selection(f, "complete", selectionToken, "acc_first")).status).toBe(401);
+  });
+
+  it.each([
+    "/catalog/integrations/evidence/obs_synthetic?unitKey=pokemon",
+    "/catalog/integrations/import-preview?unitKey=pokemon",
+    "/support/customer-feedback/attention?caseId=fbcase_synthetic",
+  ])("binds the pilot destination %s before either kind of session issuance", async (path) => {
+    const direct = fixture([admin("acc_first")]);
+    const directResponse = await social(direct, PILOT_ADMIN_START, path);
+    expect(directResponse.headers.get("Location")).toBe(path);
+    expect(cookieValue(directResponse, "chase_sets_session")).toBeDefined();
+
+    const selected = fixture([admin("acc_first"), admin("acc_second")]);
+    const selectResponse = await social(selected, PILOT_ADMIN_START, path);
+    expect(selectResponse.headers.get("Location")).toBe(`/access/account-select?returnTo=${encodeURIComponent(path)}`);
+    expectNoStart(selected);
+    const token = cookieValue(selectResponse, "chase_sets_account_selection");
+    const completed = await selection(selected, "complete", token, "acc_second");
+    expect(completed.status).toBe(200);
+    expect(await completed.json()).toMatchObject({ returnTo: path, session: { account_id: "acc_second" } });
+  });
+
+  it.each([
+    [PILOT_ADMIN_START, "/catalog/integrations/observation-evidence/obs_synthetic"],
+    [`${ADMIN_START}?surface=pilot`, "/catalog/integrations/evidence/obs_synthetic"],
+    [PILOT_ADMIN_START, "/unknown"],
+    [PILOT_ADMIN_START, "//untrusted.synthetic.test/catalog"],
+  ])("uses the guarded root before issuing for a foreign or unsafe destination (%s, %s)", async (start, path) => {
+    const allowed = fixture([admin("acc_first"), admin("acc_second")]);
+    const response = await social(allowed, start, path);
+    expect(response.headers.get("Location")).toBe("/access/account-select?returnTo=%2F");
+    const token = cookieValue(response, "chase_sets_account_selection");
+    const completed = await selection(allowed, "complete", token, "acc_second");
+    expect(completed.status).toBe(200);
+    expect(await completed.json()).toMatchObject({ returnTo: "/" });
+
+    const denied = fixture([seller("acc_seller")]);
+    expect((await social(denied, start, path)).headers.get("Location")).toBe(
+      "/access/sign-in?socialLoginError=admin_permission_required",
+    );
+    expectNoStart(denied);
+    expect(denied.selections.size).toBe(0);
   });
 
   it.each(["ineligible", "deactivated", "demoted", "suspended user", "missing account"])(

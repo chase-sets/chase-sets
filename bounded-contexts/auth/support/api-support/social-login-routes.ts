@@ -37,7 +37,11 @@ import type { Context } from "hono";
 import type { SocialLoginSubjectResolution } from "@chase-sets/identity/server";
 import { requireRegistrationAdmission } from "./registration-gates";
 import type { SocialLoginErrorCode } from "../route-support/social-login-errors";
-import { readAdminSocialDestination, resolveAdminSocialDestination } from "../social-login-support/admin-destination";
+import {
+  readAdminSocialDestination,
+  resolveAdminSocialDestination,
+  type AdminSocialSurface,
+} from "../social-login-support/admin-destination";
 
 const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = "/sign-in";
 const SOCIAL_LOGIN_REGISTRATION_FALLBACK_PATH = "/register";
@@ -163,25 +167,31 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
     }),
   );
 
-  async function start(c: Context<AuthApiEnv>, providerName: SocialLoginProviderName, journey: SocialLoginJourney) {
+  async function start(
+    c: Context<AuthApiEnv>,
+    providerName: SocialLoginProviderName,
+    journey: Exclude<SocialLoginJourney, "admin"> | Readonly<{ adminSurface: AdminSocialSurface }>,
+  ) {
+    const adminSurface = typeof journey === "object" ? journey.adminSurface : undefined;
+    const selectedJourney = typeof journey === "object" ? "admin" : journey;
     const provider = getSocialLoginProvider(services, providerName);
     if (!provider) {
       return c.json({ error: t("auth.support.apiSupport.socialLoginRoutes.provider.not.configured") }, 404);
     }
 
-    if (journey === "link" && !c.var.actor) {
+    if (selectedJourney === "link" && !c.var.actor) {
       return redirectToFallback("authentication_required");
     }
-    if (journey === "admin" && getAdminWorkspaceDomains(services).size === 0) {
+    if (adminSurface && getAdminWorkspaceDomains(services).size === 0) {
       return c.json({ error: t("auth.support.apiSupport.socialLoginRoutes.admin.workspace.not.configured") }, 404);
     }
     const hint = new URL(c.req.url).searchParams.get("returnTo");
-    const adminDestination = journey === "admin" ? resolveAdminSocialDestination(hint) : undefined;
+    const adminDestination = adminSurface ? resolveAdminSocialDestination(hint, adminSurface) : undefined;
     const state = services.auth.issueOpaqueToken("social");
     await insertSocialLoginState(services.db, {
       stateHash: services.auth.hashSecret(state),
       providerName,
-      journey,
+      journey: selectedJourney,
       returnTo: adminDestination?.returnTo ?? getSafeSameSitePath(hint) ?? SOCIAL_LOGIN_SUCCESS_PATH,
       adminDestination,
       expiresAt: createExpiryTimestamp(authSecurityLifetimesOf(services).socialLoginStateTtlMs),
@@ -191,12 +201,13 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       provider.createAuthorizationUrl({
         state,
         redirectUri: buildSocialRedirectUri(c.req.raw, providerName),
-        hostedDomain: getHostedDomainHint(services, journey),
+        hostedDomain: getHostedDomainHint(services, selectedJourney),
       }),
     );
   }
 
-  app.get("/admin/social/google/start", (c) => start(c, "google", "admin"));
+  app.get("/admin/social/google/start", (c) => start(c, "google", { adminSurface: "web" }));
+  app.get("/admin/pilot/social/google/start", (c) => start(c, "google", { adminSurface: "pilot" }));
   app.get("/social/:provider/start", async (c) => {
     const providerName = c.req.param("provider");
     if (!isSocialLoginProviderName(providerName)) {
