@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
-import { createCheckoutClosedMiddleware } from "./middleware/checkout-closed";
 import { module as authModule } from "@chase-sets/auth";
 import {
   createUcpOAuthMetadataRoutes,
@@ -14,6 +13,7 @@ import {
 } from "@chase-sets/auth/server";
 import {
   applyCheckoutClosedMcpPolicy,
+  createCheckoutClosedMiddleware,
   createCheckoutUcpHandlers,
   createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
@@ -90,6 +90,7 @@ import {
 import {
   createPaymentsPolicyConsoleSource,
   createPaymentsUcpPublicHandoff,
+  preflightPaymentStart,
   type PaymentsServices,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
@@ -148,6 +149,7 @@ import {
 import {
   createHonoObservabilityMiddleware,
   createLogger,
+  getObservabilityRuntime,
   lazyCounter,
   recordProjectionFreshnessAudit,
   recordProjectionInlineApplyOutcome,
@@ -851,7 +853,14 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       .map((mount) => mount.mountPath),
     platformActorMiddleware,
   );
-  attachApiMountMiddleware(app, ["/api/marketplace"], createCheckoutClosedMiddleware(options.checkoutClosed ?? false));
+  attachApiMountMiddleware(
+    app,
+    ["/api/marketplace"],
+    createCheckoutClosedMiddleware(options.checkoutClosed ?? false, {
+      preflightPaymentStart,
+      logInfo: (message, fields) => getObservabilityRuntime().logger.info(message, fields),
+    }),
+  );
   attachApiMountMiddleware(
     app,
     apiMounts.filter((mount) => mount.contextName === "catalog" && mount.requiresAuth).map((mount) => mount.mountPath),

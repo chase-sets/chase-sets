@@ -14,6 +14,7 @@ import type { McpAuditSink, McpToolHandler } from "@chase-sets/platform-runtime/
 import { UCP_MCP_TOOLS, UCP_VERSION } from "@chase-sets/platform-runtime/ucp";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { module as checkoutModule } from "@chase-sets/checkout";
+import * as checkoutServer from "@chase-sets/checkout/server";
 import { module as orderingModule } from "@chase-sets/ordering";
 import { module as identityModule } from "@chase-sets/identity";
 import type { ResolvedActor } from "@chase-sets/auth-context";
@@ -36,7 +37,6 @@ import {
 } from "@chase-sets/platform-runtime/api";
 import { getObservabilityRuntime } from "@chase-sets/observability";
 import { buildPlatformApiApp, type BuildPlatformApiOptions } from "../src/app";
-import { createCheckoutClosedMiddleware } from "../src/middleware/checkout-closed";
 import type { TenantContextEnv } from "../src/middleware/auth-context";
 
 afterEach(() => vi.restoreAllMocks());
@@ -1430,7 +1430,13 @@ describe("checkout-closed-route-matrix: shared Payments admission", () => {
         c.set("context", null);
         await next();
       });
-      app.use("*", createCheckoutClosedMiddleware(closed));
+      app.use(
+        "*",
+        checkoutServer.createCheckoutClosedMiddleware(closed, {
+          preflightPaymentStart: paymentsServer.preflightPaymentStart,
+          logInfo: (message, fields) => getObservabilityRuntime().logger.info(message, fields),
+        }),
+      );
       app.route(paymentMount.mountPath, router);
       return app;
     };
@@ -1512,6 +1518,16 @@ describe("checkout-closed-route-matrix: shared Payments admission", () => {
 });
 
 describe("checkout-closed-route-matrix: composition attachment", () => {
+  it("wires the Checkout middleware factory to Payments preflight in the real platform host", () => {
+    const createMiddleware = vi.spyOn(checkoutServer, "createCheckoutClosedMiddleware");
+    fixture();
+    const ports = expect.objectContaining({ preflightPaymentStart: paymentsServer.preflightPaymentStart });
+    expect(createMiddleware.mock.calls).toEqual([
+      [false, ports],
+      [true, ports],
+    ]);
+  });
+
   it.each(closedRoutes)("retains anonymous authentication bytes for %s", async (route) => {
     const f = fixture();
     const path = route.slice("POST /api/marketplace/account".length).replace(":sessionId", "chk_synthetic");

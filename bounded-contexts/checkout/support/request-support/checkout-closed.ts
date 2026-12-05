@@ -1,7 +1,6 @@
 import type { MiddlewareHandler } from "hono";
-import { getObservabilityRuntime } from "@chase-sets/observability";
-import { preflightPaymentStart } from "@chase-sets/payments/server";
-import type { TenantContextEnv } from "./auth-context";
+import type { preflightPaymentStart } from "@chase-sets/payments/server";
+import type { CheckoutApiEnv } from "../../api";
 
 const accountPrefix = "/api/marketplace/account";
 const closedPosts = new Set([
@@ -12,7 +11,13 @@ const closedPosts = new Set([
   `${accountPrefix}/checkout/recover`,
 ]);
 
-export function createCheckoutClosedMiddleware(checkoutClosed: boolean): MiddlewareHandler<TenantContextEnv> {
+export function createCheckoutClosedMiddleware(
+  checkoutClosed: boolean,
+  ports: Readonly<{
+    preflightPaymentStart: typeof preflightPaymentStart;
+    logInfo: (message: string, fields: Readonly<Record<string, unknown>>) => void;
+  }>,
+): MiddlewareHandler<CheckoutApiEnv> {
   return async (c, next) => {
     const route = c.req.path;
     const closed =
@@ -20,14 +25,14 @@ export function createCheckoutClosedMiddleware(checkoutClosed: boolean): Middlew
       (c.req.method !== "GET" && route.startsWith(`${accountPrefix}/checkout-sessions/`));
     if (!checkoutClosed || !closed) return next();
     if (route === `${accountPrefix}/payments` || route === `${accountPrefix}/checkout/recover`) {
-      const access = preflightPaymentStart(c, c.req.raw);
+      const access = ports.preflightPaymentStart(c, c.req.raw);
       if (access.response) return access.response;
     }
     const actor = c.get("actor");
     // Anonymous requests retain the owning route's authentication response.
     if (!actor) return next();
 
-    getObservabilityRuntime().logger.info("checkout_closed_refusal", {
+    ports.logInfo("checkout_closed_refusal", {
       type: "checkout_closed_refusal",
       route,
       method: c.req.method,
