@@ -336,7 +336,7 @@ describe("verify-ci-local", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0]).toEqual({
       gateId: "static",
-      gateName: "Static Checks",
+      gateName: "Static Source Checks",
       command: "pnpm",
       args: ["run", "verify:static"],
       ordinal: 2,
@@ -400,7 +400,7 @@ describe("verify-ci-local", () => {
     const result = await runFixtureCli({ json: false });
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("CI local verification: FAIL\n");
-    expect(result.stdout).toContain("Static Checks: REQUIRED / REPOSITORY_LOCAL / FAILED\n");
+    expect(result.stdout).toContain("Static Source Checks: REQUIRED / REPOSITORY_LOCAL / FAILED\n");
     expect(result.stdout).not.toContain(diagnosticPrefix);
     expect(diagnostics(result.stderr)[0]).toMatchObject({ gateId: "static", ordinal: 2, exitCode: 7 });
   });
@@ -467,7 +467,7 @@ describe("verify-ci-local", () => {
     expect(captured.diagnostics).toEqual([
       {
         gateId: "static",
-        gateName: "Static Checks",
+        gateName: "Static Source Checks",
         command: "pnpm",
         args: ["run", "verify:metadata"],
         ordinal: 1,
