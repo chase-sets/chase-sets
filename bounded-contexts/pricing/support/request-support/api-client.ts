@@ -1,15 +1,11 @@
 import { hc } from "hono/client";
 import { honoClientResource } from "@chase-sets/http/hono-client";
-import { attachResponseMetadata, readApiErrorMessage, type ListResponse } from "@chase-sets/http/responses";
+import { attachResponseMetadata, readApiErrorMessage } from "@chase-sets/http/responses";
 import { createForwardedAuthFetch, resolveRequestApiBaseUrl } from "@chase-sets/platform-runtime/http";
 import type { buildPricingApi } from "../../api";
-import type { AccountRecommendationListItem } from "../../features/recommendations/read-model/queries";
-import type { PricingRecommendationJobStatus } from "../../features/recommendations/api/runtime";
+import { createRecommendationsClient } from "../../features/recommendations/api/client";
 import type { BulkRepriceJobStatus } from "../../features/bulk-reprice-ingestion/api/runtime";
-import type {
-  PublicMarketPageData,
-  PublicMarketPageSitemapEntry,
-} from "../../features/public-market-pages/read-model/queries";
+import { createPublicMarketPagesClient } from "../../features/public-market-pages/api/client";
 import { createMarketRollupsClient } from "../../features/market-rollups/api/client";
 import type { RepricingPolicyState } from "../../features/repricing-policies/domain/domain";
 import type { RepricingHaltState } from "../../features/repricing-policies/domain/halt";
@@ -34,8 +30,7 @@ import type {
   listRepricingCategories,
 } from "../../features/repricing-policies/read-model/controls";
 import type { RepricingActivityFilter, listRepricingActivity } from "../../features/repricing-engine/api/activity";
-import type { ApplyGoalRequest, ApplyGoalResult, PricingHealthData } from "../../features/pricing-health/api/services";
-import type { GoalParameterRequest } from "../../features/pricing-health/api/goal-comparison";
+import { createPricingHealthClient } from "../../features/pricing-health/api/client";
 
 export type RepricingPolicyListItem = RepricingPolicyState &
   Readonly<{ changesUsedToday: number; configuration?: RepricingConfigurationStatus<RepricingPolicyState> }>;
@@ -153,151 +148,16 @@ export function createPricingApiClient({
   });
 
   return {
-    async getPricingHealth(
-      policyId?: string,
-      goals?: readonly GoalParameterRequest[],
-    ): Promise<PricingHealthData & { canCompute: boolean }> {
-      return parseJsonResponse(
-        await client.account["pricing-health"].$get({
-          query: {
-            ...(policyId === undefined ? {} : { policyId }),
-            ...(goals === undefined ? {} : { goals: JSON.stringify(goals) }),
-          },
-          header: headers,
-        }),
-      );
-    },
-    async computePricingHealth(policyId: string): Promise<{ dryRunId: string }> {
-      return parseJsonResponse(
-        await client.account["pricing-health"][":policyId"].compute.$post({
-          param: { policyId },
-          header: headers,
-        }),
-      );
-    },
-    async comparePricingHealth(
-      policyId: string,
-      goals?: readonly GoalParameterRequest[],
-    ): Promise<{ runs: readonly { goalId: string; goalVersion: number; dryRunId: string }[] }> {
-      const response =
-        goals === undefined
-          ? await client.account["pricing-health"][":policyId"].compare.$post({
-              param: { policyId },
-              header: headers,
-            })
-          : await client.account["pricing-health"][":policyId"].compare.$post({
-              param: { policyId },
-              json: { goals },
-              header: headers,
-            });
-      return parseJsonResponse(response);
-    },
-    async applyPricingHealthGoal(policyId: string, body: ApplyGoalRequest): Promise<ApplyGoalResult> {
-      const response = await client.account["pricing-health"][":policyId"]["apply-goal"].$post({
-        param: { policyId },
-        json: body,
-        header: headers,
-      });
-      const original = response.clone();
-      const receipt = await parseConfigurationResponse(response, parseRepricingPolicyState);
-      if (receipt.status !== "applied") return receipt;
-      const result: Extract<ApplyGoalResult, { status: "applied" }> = await original.json();
-      if (
-        !Number.isSafeInteger(result.previousRevision) ||
-        result.previousRevision < 0 ||
-        !Number.isSafeInteger(result.revision) ||
-        result.revision !== result.previousRevision + 1 ||
-        result.policyId !== receipt.state.policyId ||
-        typeof result.bodyHash !== "string" ||
-        typeof result.dryRunId !== "string" ||
-        typeof result.goalId !== "string" ||
-        !Number.isSafeInteger(result.goalVersion) ||
-        result.goalVersion < 1 ||
-        !result.parameters ||
-        typeof result.parameters !== "object" ||
-        Array.isArray(result.parameters) ||
-        !Object.values(result.parameters).every(Number.isFinite) ||
-        !result.movement ||
-        !result.alerts ||
-        ![
-          result.movement.raised,
-          result.movement.lowered,
-          result.movement.held,
-          result.alerts.floorBinding,
-          result.alerts.evidenceFloorBinding,
-        ].every((value) => Number.isSafeInteger(value) && value >= 0)
-      )
-        throw new PricingApiError(502, { error: { code: "invalid_configuration_receipt" } });
-      return attachResponseMetadata({ ...result, ...receipt }, original);
-    },
-    async listAccountRecommendations(query = ""): Promise<ListResponse<AccountRecommendationListItem>> {
-      return parseJsonResponse(
-        await client.account.recommendations.$get({
-          query: Object.fromEntries(new URLSearchParams(query)),
-          header: headers,
-        }),
-      );
-    },
-    async getAccountRecommendation(id: string): Promise<AccountRecommendationListItem> {
-      return parseJsonResponse(
-        await client.account.recommendations[":id"].$get({
-          param: { id },
-          header: headers,
-        }),
-      );
-    },
-    async getRecommendationJob(jobId: string): Promise<PricingRecommendationJobStatus> {
-      return parseJsonResponse(
-        await client.account["recommendation-jobs"][":jobId"].$get({
-          param: { jobId },
-          header: headers,
-        }),
-      );
-    },
-    async refreshRecommendations(): Promise<PricingRecommendationJobStatus> {
-      return parseJsonResponse(
-        await client.account.recommendations.refresh.$post({
-          json: {},
-          header: headers,
-        }),
-      );
-    },
-    async applyRecommendations(recommendationIds: readonly string[]): Promise<PricingRecommendationJobStatus> {
-      return parseJsonResponse(
-        await client.account.recommendations.apply.$post({
-          json: { recommendationIds },
-          header: headers,
-        }),
-      );
-    },
-    async dismissRecommendations(recommendationIds: readonly string[]): Promise<PricingRecommendationJobStatus> {
-      return parseJsonResponse(
-        await client.account.recommendations.dismiss.$post({
-          json: { recommendationIds },
-          header: headers,
-        }),
-      );
-    },
+    ...createPricingHealthClient(
+      client.account["pricing-health"],
+      headers,
+      parseJsonResponse,
+      parseConfigurationResponse,
+      PricingApiError,
+    ),
+    ...createRecommendationsClient(client.account, headers, parseJsonResponse),
     ...createMarketRollupsClient(client["market-rollups"], headers, parseJsonResponse),
-    /** Public, unauthenticated -- returns null on 404 rather than throwing. */
-    async getPublicMarketPage(slug: string): Promise<PublicMarketPageData | null> {
-      const response = await client.public["market-pages"][":slug"].$get({
-        param: { slug },
-        header: headers,
-      });
-      if (response.status === 404) {
-        return null;
-      }
-      return parseJsonResponse(response);
-    },
-    async listPublicMarketPageSlugs(limit?: number): Promise<{ items: readonly PublicMarketPageSitemapEntry[] }> {
-      return parseJsonResponse(
-        await client.public["market-pages"].$get({
-          query: limit ? { limit: String(limit) } : {},
-          header: headers,
-        }),
-      );
-    },
+    ...createPublicMarketPagesClient(client.public["market-pages"], headers, parseJsonResponse),
     /** With an attempt key, an identical resend returns the first job and changed rows are refused (409). */
     async createBulkRepriceJob(
       body: Readonly<{ csvText?: string; sourceFilename?: string | null }>,
