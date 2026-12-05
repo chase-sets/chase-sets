@@ -35,22 +35,15 @@ import {
   createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
 } from "@chase-sets/commercial-terms/server";
-import {
-  createDiscoveryUcpHandlers,
-  discoveryRealtimeManifest,
-  discoveryRealtimeTopicPolicyManifest,
-  createDiscoveryPolicyConsoleSource,
-} from "@chase-sets/discovery/server";
+import { createDiscoveryUcpHandlers, createDiscoveryPolicyConsoleSource } from "@chase-sets/discovery/server";
 import {
   catalogApiPermissionMiddleware,
-  catalogRealtimeManifest,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
   type CatalogServices,
   type CatalogOperatorAuthority,
-  catalogRealtimeTopicPolicyManifest,
 } from "@chase-sets/catalog/server";
-import { pricingRealtimeManifest, createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
@@ -92,12 +85,7 @@ import {
   type PaymentsServices,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
-import {
-  getLockedFeeListingCohortSummary,
-  createMarketplacePolicyConsoleSource,
-  marketplaceRealtimeManifest,
-  marketplaceRealtimeTopicPolicyManifest,
-} from "@chase-sets/marketplace/server";
+import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
 import {
   createOfferEconomicsCrossContext,
   createPlatformOperationsPublicPolicySources,
@@ -107,8 +95,6 @@ import {
   deriveWakeAttentionItems,
   normalizeProjectionOperationsSnapshot,
   normalizeWakeStatusSnapshot,
-  platformOperationsRealtimeManifest,
-  platformOperationsRealtimeTopicPolicyManifest,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
   readPolicyConsoleWritePort,
@@ -196,7 +182,6 @@ import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/m
 import {
   createRealtimeStatusSnapshot,
   createRealtimeRoutes,
-  composeRealtimeTopicPolicyManifest,
   type RealtimeCursorSigningKeySet,
   type RealtimeObserver,
   type RealtimeResourceLimits,
@@ -213,6 +198,7 @@ import {
 import type { PlatformApiRuntimeProfile } from "@chase-sets/platform-runtime/runtime-profiles";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { apiContextRegistry } from "./context-registry";
+import { bindRealtimeRouteStores, composePlatformApiRealtimeTopicPolicies } from "./realtime-composition";
 import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
@@ -626,34 +612,8 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const runtimeProfile = options.runtimeProfile ?? "public";
   const marketplacePlatformRoutesEnabled = runtimeProfile !== "landing";
   const apiMounts = resolveApiHostMounts(runtime);
-  const realtimeStores = runtime.mountedContexts
-    .filter(
-      (entry) =>
-        entry.contextName === "catalog" ||
-        entry.contextName === "discovery" ||
-        entry.contextName === "marketplace" ||
-        entry.contextName === "platform-operations" ||
-        entry.contextName === "pricing",
-    )
-    .map((entry) => ({
-      ...(entry.contextName === "catalog"
-        ? catalogRealtimeManifest
-        : entry.contextName === "discovery"
-          ? discoveryRealtimeManifest
-          : entry.contextName === "marketplace"
-            ? marketplaceRealtimeManifest
-            : entry.contextName === "platform-operations"
-              ? platformOperationsRealtimeManifest
-              : pricingRealtimeManifest),
-      contextName: entry.contextName,
-      db: entry.pool,
-    }));
-  const realtimeTopicPolicyManifest = composeRealtimeTopicPolicyManifest([
-    catalogRealtimeTopicPolicyManifest,
-    discoveryRealtimeTopicPolicyManifest,
-    marketplaceRealtimeTopicPolicyManifest,
-    platformOperationsRealtimeTopicPolicyManifest,
-  ]);
+  const realtimeStores = bindRealtimeRouteStores(runtime.mountedContexts);
+  const realtimeTopicPolicyManifest = composePlatformApiRealtimeTopicPolicies();
   const identityServices = {
     auth: runtime.services.auth as ReturnType<typeof authModule.createServices>,
     identity: runtime.services.identity as ReturnType<typeof identityModule.createServices>,
