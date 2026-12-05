@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPaymentsUcpHandoff } from "../support/ucp-support/payment-handlers";
+import { createPaymentsUcpHandoff, createPaymentsUcpPublicHandoff } from "../support/ucp-support/payment-handlers";
 
 describe("Payments UCP handoff", () => {
   const publicConfig = {
@@ -10,6 +10,11 @@ describe("Payments UCP handoff", () => {
     sensitivePaymentDetailsHandledByProcessor: true,
   } as const;
   const handoff = createPaymentsUcpHandoff(publicConfig);
+
+  it("hands off public payment metadata without delegating completion decisions", () => {
+    expect(createPaymentsUcpPublicHandoff(publicConfig)).toEqual({ payment: handoff.payment });
+    expect(createPaymentsUcpPublicHandoff()).toBeUndefined();
+  });
 
   it("declares only trusted and stored-payment-method completion", () => {
     const withSharedPaymentToken = createPaymentsUcpHandoff({

@@ -22,6 +22,22 @@ export type UcpPaymentHandlerHandoff = Readonly<{
   evaluateCompleteRequest: (body: Readonly<Record<string, unknown>>) => UcpPaymentCompletionDecision | null;
 }>;
 
+export function createPaymentsUcpPublicHandoff(
+  publicConfig?: PaymentProcessorPublicConfig,
+): Pick<UcpPaymentHandlerHandoff, "payment"> | undefined {
+  if (
+    typeof publicConfig !== "object" ||
+    publicConfig === null ||
+    typeof publicConfig.processorName !== "string" ||
+    publicConfig.confirmationExperience !== "processor-managed-form"
+  ) {
+    return undefined;
+  }
+
+  const { payment } = createPaymentsUcpHandoff(publicConfig);
+  return { payment };
+}
+
 export function createPaymentsUcpHandoff(publicConfig: PaymentProcessorPublicConfig): UcpPaymentHandlerHandoff {
   const agenticHandlers = publicConfig.agenticPaymentHandlers ?? [];
   return {
