@@ -188,6 +188,17 @@ it("keeps denied dispatches out of the registry group and schedules only proved,
   }
 });
 
+it("builds and checks every host probe before building the candidate image", () => {
+  const { run } = workflow().jobs.prove.steps.find((step) => step.id === "fixture");
+  const preflight = run.split("docker buildx build")[0];
+  expect(preflight).toMatch(
+    /cargo build --manifest-path deployables\/corten-pilot\/Cargo\.toml \\\n\s*--locked --target-dir "\$target" -p corten-discovery-api --example corten_suggestion_parity/,
+  );
+  for (const probe of ["suggestion_parity", "native_suggestion_parity", "corten_suggestion_parity"]) {
+    expect(preflight).toContain(`-x "$target/debug/examples/${probe}"`);
+  }
+});
+
 it("wires one proved image to one single-platform write without exposing registry credentials to proof", () => {
   const { prove, publish } = workflow().jobs;
   const proof = prove.steps.find((step) => step.id === "fixture");
