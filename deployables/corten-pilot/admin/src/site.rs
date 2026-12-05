@@ -49,7 +49,15 @@ pub mod files {
     #[route("/favicon.ico", get = crate::site::favicon)]
     pub struct FaviconIco;
 
-    /// Google Workspace's start and Google's return, relayed to Auth (`platform::auth::social`).
+    /// Fixed admin start, also used directly by ingress. Only the return hint is part of this route.
+    #[derive(Clone, Debug, Default)]
+    #[route("/api/auth/admin/social/google/start", get = crate::sign_in::workspace_start, no_store)]
+    pub struct WorkspaceStart {
+        #[route(query)]
+        pub back: crate::sign_in::Back,
+    }
+
+    /// The shared social relay, including Google's return (`platform::auth::social`).
     /// The ingress sends `/api` to the API before the pilot sees it; locally nothing else serves it.
     /// Auth decides who may sign in to admin.
     #[route("/api/auth/social/{provider}/{step}", get = crate::sign_in::social, no_store)]
