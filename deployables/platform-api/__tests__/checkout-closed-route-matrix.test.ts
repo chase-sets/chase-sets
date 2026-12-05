@@ -731,7 +731,42 @@ describe("checkout-closed-native-mcp", () => {
       { sessionId: "chk_synthetic", shippingAddressId: "adr_synthetic" },
       "absent",
     );
-    expect(await result.text()).not.toContain("checkout_closed");
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      result: {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: expect.stringContaining(
+              "No runtime handler is registered for MCP tool 'checkout.select-saved-address'.",
+            ),
+          },
+        ],
+      },
+    });
+    expect(f.outside).not.toHaveBeenCalled();
+  });
+
+  it("uses the caller's native handler ahead of the mounted Checkout handler when open", async () => {
+    const f = fixture();
+    const override = vi.fn<McpToolHandler>(() => ({ selectedBy: "caller" }));
+    const app = buildPlatformApiApp(f.runtime, {
+      ...f.options,
+      mcp: {
+        toolHandlers: { "checkout.select-saved-address": override },
+        allowInMemoryIdempotencyStoreForTests: true,
+      },
+    });
+    const result = await nativeTool(
+      app,
+      "checkout.select-saved-address",
+      { sessionId: "chk_synthetic", shippingAddressId: "adr_synthetic" },
+      "open-override",
+    );
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ result: { structuredContent: { selectedBy: "caller" } } });
+    expect(override).toHaveBeenCalledTimes(1);
     expect(f.outside).not.toHaveBeenCalled();
   });
 });

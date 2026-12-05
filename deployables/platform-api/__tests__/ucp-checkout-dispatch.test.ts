@@ -2,8 +2,10 @@ import { createHash, createSign, generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { createCheckoutUcpHandlers } from "@chase-sets/checkout/server";
+import type { DiscoveryServices } from "@chase-sets/discovery/server";
 import { buildAccountCapabilityRegistry } from "@chase-sets/platform-runtime/api";
 import {
+  createUcpEnvelope,
   UCP_VERSION,
   UCP_MCP_TOOLS,
   type UcpEnvelope,
@@ -18,7 +20,7 @@ import {
   MCP_NAME_HEADER,
 } from "@chase-sets/platform-runtime/mcp-protocol";
 import { expectUcpCapture } from "@chase-sets/platform-runtime/ucp-schema-test-support";
-import { buildPlatformApiApp } from "../src/app";
+import { buildPlatformApiApp, type BuildPlatformApiOptions } from "../src/app";
 
 const id = "chk_0123456789abcdefghijklmnop";
 const profileUrl = "https://agent.example/.well-known/ucp";
@@ -95,6 +97,10 @@ function fixture(
     paymentStatus?: string | null;
     previewUnavailable?: boolean;
     contextUnavailable?: boolean;
+    listingMarket?: Pick<DiscoveryServices["items"]["market"], "getPublicListingById"> | null;
+    unavailableUcpCapabilities?: boolean;
+    paymentPublicConfig?: unknown;
+    ucpOverrides?: Pick<NonNullable<BuildPlatformApiOptions["ucp"]>, "restHandlers" | "mcpToolHandlers" | "preflight">;
   }> = {},
 ) {
   if (options.previewUnavailable) {
@@ -211,19 +217,22 @@ function fixture(
       },
       discovery: {
         items: {
-          market: {
-            getPublicListingById: async () => ({
-              listing_id: "lst_1",
-              account_id: "acc_seller",
-              catalog_catalog_item_id: "cat_1",
-              product_id: "cat_1::",
-              item_title: "Synthetic card",
-              item_subtitle: null,
-              product_summary: null,
-              selected_options: [],
-              visible_quantity: 1,
-            }),
-          },
+          market:
+            options.listingMarket === null
+              ? undefined
+              : (options.listingMarket ?? {
+                  getPublicListingById: async () => ({
+                    listing_id: "lst_1",
+                    account_id: "acc_seller",
+                    catalog_catalog_item_id: "cat_1",
+                    product_id: "cat_1::",
+                    item_title: "Synthetic card",
+                    item_subtitle: null,
+                    product_summary: null,
+                    selected_options: [],
+                    visible_quantity: 1,
+                  }),
+                }),
           search: {
             searchItems: options.searchItems ?? vi.fn(async () => ({ items: [], total: 0, nextCursor: null })),
             suggestItems: vi.fn(async () => []),
@@ -256,6 +265,8 @@ function fixture(
       ordering: options.getPurchase
         ? { orders: { getPurchase: options.getPurchase, getSale: vi.fn(async () => null) } }
         : undefined,
+      ...(options.paymentPublicConfig === undefined ? {} : { payments: { publicConfig: options.paymentPublicConfig } }),
+      ...(options.unavailableUcpCapabilities ? { checkout: {}, discovery: {}, ordering: {} } : {}),
     },
   };
   const app = buildPlatformApiApp(runtime, {
@@ -278,6 +289,7 @@ function fixture(
           },
         },
       }),
+      ...options.ucpOverrides,
     },
   });
   const call = async (
@@ -457,6 +469,86 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+describe("mounted UCP product capabilities", () => {
+  it.each(["rest", "legacy", "modern"] as const)(
+    "keeps unavailable owner operations unwired on %s",
+    async (transport) => {
+      const f = fixture({ unavailableUcpCapabilities: true });
+      for (const operation of ["get_checkout", "search_catalog", "get_order"]) {
+        expect(await f.call(transport, operation)).toMatchObject({
+          ucp: { status: "error" },
+          messages: [{ code: "operation_not_wired" }],
+        });
+      }
+      expect(f.getSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an unavailable listing with or without Discovery's market capability", async () => {
+    const read = vi.fn();
+    const market = {
+      async getPublicListingById(listingId: string) {
+        read(this, listingId);
+        return null;
+      },
+    };
+    for (const listingMarket of [null, market]) {
+      const f = fixture({ listingMarket });
+      expect(await f.call("rest", "create_checkout", { signature: "valid" })).toMatchObject({
+        messages: [{ code: "item_unavailable" }],
+      });
+      expect(f.createBuyNow).not.toHaveBeenCalled();
+    }
+    expect(read).toHaveBeenCalledExactlyOnceWith(market, "lst_1");
+  });
+
+  it.each(["rest", "legacy", "modern"] as const)(
+    "uses the caller's %s handler and preflight last",
+    async (transport) => {
+      const envelope = createUcpEnvelope("success", { handledBy: transport });
+      const preflight = vi.fn(async () => null);
+      const handler = vi.fn(async () => {
+        expect(preflight).toHaveBeenCalledTimes(1);
+        return envelope;
+      });
+      const f = fixture({
+        session: { handoff_expires_at: "2026-10-15T23:59:00.000Z" },
+        ucpOverrides: {
+          restHandlers: transport === "rest" ? { complete_checkout: handler } : {},
+          mcpToolHandlers: transport !== "rest" ? { complete_checkout: handler } : {},
+          preflight: { complete_checkout: preflight },
+        },
+      });
+      expect(await f.call(transport, "complete_checkout", { signature: "valid" })).toEqual(envelope);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(f.getSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["processor-managed-form", "unsupported"])(
+    "keeps the Payments handoff internal with %s public configuration",
+    async (confirmationExperience) => {
+      const readAgenticHandlers = vi.fn(() => []);
+      const f = fixture({
+        paymentPublicConfig: {
+          processorName: "synthetic-processor",
+          publishableKey: null,
+          confirmationExperience,
+          dynamicPaymentMethods: true,
+          sensitivePaymentDetailsHandledByProcessor: true,
+          get agenticPaymentHandlers() {
+            return readAgenticHandlers();
+          },
+        },
+      });
+      expect(await f.call("rest", "get_checkout")).toMatchObject({
+        ucp: { status: "success", payment_handlers: {} },
+      });
+      expect(readAgenticHandlers).toHaveBeenCalledTimes(confirmationExperience === "processor-managed-form" ? 1 : 0);
+    },
+  );
 });
 
 describe.each<Transport>(["rest", "legacy", "modern"])("composed checkout dispatch %s AC3/AC4/AC6", (transport) => {
