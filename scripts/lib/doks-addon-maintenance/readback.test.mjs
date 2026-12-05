@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { test } from "vitest";
 import { parse } from "yaml";
 import { pinned } from "../../doks-cluster-addons.mjs";
+import { captureStagingIngressMaintenanceCommand } from "../../doks-capture-staging-maintenance-receipt.mjs";
 import { stagingIngressHelmReceipt } from "../../staging-ingress-helm-payload.mjs";
+import { exactReducers } from "../../staging-ingress-rollback-capture.mjs";
+import {
+  stagingIngressEvidenceFiles,
+  stagingIngressEvidenceMaxBytes,
+} from "../../staging-ingress-rollback-evidence.mjs";
 import { stagingIngressTransitionFixture } from "../../staging-ingress-rollback-evidence.test-support.mjs";
 import { syntheticObject, syntheticProductionArgoDeployment } from "./direct-health.test-support.mjs";
 import { helmChartDigest } from "./chart-content.mjs";
@@ -15,6 +24,11 @@ import { createDoksStagingIngressReceipt } from "./staging-ingress-receipt.mjs";
 const markerKey = "chasesets.com/ingress-apply-id";
 const time = "2026-12-05T10:00:00Z";
 const archivePin = "0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef";
+const ingressSelector = {
+  "app.kubernetes.io/name": "ingress-nginx",
+  "app.kubernetes.io/instance": "ingress-nginx",
+  "app.kubernetes.io/component": "controller",
+};
 
 function storedSecret({ name, namespace, revision }, chart, config, manifest = "", status = "deployed") {
   const encoded = gzipSync(
@@ -48,12 +62,13 @@ function fixture({
   baselineMarker = null,
   argoRolloutsEnabled = true,
   productionUID = "11111111-2222-4333-8444-555555555555",
+  kubeconfig: snapshot,
 } = {}) {
   const { binding, artifacts, current: applied, restored } = stagingIngressTransitionFixture();
   const stage = environment === "staging";
   const kubeContext = stage ? binding.context : "fixture-production";
   const clusterUID = stage ? binding.clusterUID : productionUID;
-  const kubeconfig = path.resolve(`synthetic-${clusterUID}.kubeconfig`);
+  const kubeconfig = snapshot ?? path.resolve(`synthetic-${clusterUID}.kubeconfig`);
   const inputs = [];
   const calls = [];
   const readbackMarker = stage ? (restore ? baselineMarker : artifacts.transition.applyId) : null;
@@ -85,7 +100,8 @@ function fixture({
       ...(capture && { "deployment.kubernetes.io/revision": String(capture.revision) }),
       ...(capture?.applyId && { [markerKey]: capture.applyId }),
     };
-    object.spec.template.metadata = {};
+    object.spec.selector = { matchLabels: ingressSelector };
+    object.spec.template.metadata = { labels: ingressSelector };
     object.spec.template.spec.containers = [
       { name: "controller", image: capture?.declaredImage ?? pinned.ingressNginx.controllerImage },
     ];
@@ -306,6 +322,281 @@ function fixture({
     request(createDoksStagingIngressReceipt(connection, reviewedSourceSha), override);
   return { opts, releases, inputs, calls, marker: readbackMarker, verify, capture, connection, baseline };
 }
+
+async function workflowFixture(onTestFinished) {
+  const dir = mkdtempSync(path.join(tmpdir(), "doks-staging-candidate-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const kubeconfig = path.join(dir, "snapshot.kubeconfig");
+  const f = fixture({ kubeconfig });
+  const { binding, artifacts, applied } = f.opts.stagingIngress;
+  writeFileSync(kubeconfig, "synthetic connection snapshot");
+  const env = {
+    PATH: process.env.PATH,
+    GH_TOKEN: "synthetic-not-for-child-processes",
+    HELM_DRIVER: "synthetic-ambient-override",
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "chase-sets/chase-sets",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: artifacts.evidence.workflowRef,
+    GITHUB_SHA: binding.commit,
+    GITHUB_WORKFLOW_SHA: binding.commit,
+    RELEASE_REF: binding.commit,
+    GITHUB_RUN_ID: binding.runId,
+    GITHUB_RUN_ATTEMPT: binding.runAttempt,
+    INGRESS_APPLY_ID: artifacts.transition.applyId,
+    INGRESS_NGINX_ONLY: "true",
+    PREFLIGHT_ONLY: "false",
+    INGRESS_RESTORE_MODE: "false",
+    KUBE_CONTEXT: binding.context,
+    KUBECONFIG: kubeconfig,
+    KUBE_SYSTEM_UID: binding.clusterUID,
+    DOKS_CLUSTER_IDENTITY: binding.clusterUID,
+    DOKS_ARGO_ROLLOUTS_ENABLED: "true",
+    DOKS_CERT_MANAGER_ARCHIVE: path.join(dir, "cert-manager-v1.16.2.tgz"),
+    EVIDENCE_DIR: dir,
+  };
+  const { commit: _commit, context: _context, clusterUID: _clusterUID, ...evidence } = artifacts.evidence;
+  artifacts.evidence = {
+    ...evidence,
+    jobStartedAt: time,
+    plannerStartedAt: time,
+    endedAt: time,
+    plannerStep: { ...evidence.plannerStep, name: "Apply staging cluster add-ons" },
+  };
+  const capture = applied.controller;
+  const kubeArgs = (kind, name) => [
+    "get",
+    kind,
+    name,
+    `--context=${binding.context}`,
+    "--request-timeout=15s",
+    "--output=json",
+  ];
+  const deployment = JSON.parse(await f.opts.readKubectl(kubeArgs("deployment.apps", "ingress-nginx-controller")));
+  const namespace = "ingress-nginx";
+  const labels = { ...ingressSelector, "pod-template-hash": capture.templateHash };
+  const ownership = (kind, name, uid) => [{ apiVersion: "apps/v1", kind, name, uid, controller: true }];
+  const replicaSets = {
+    items: [
+      {
+        apiVersion: "apps/v1",
+        kind: "ReplicaSet",
+        metadata: {
+          name: "controller-replicaset",
+          namespace,
+          uid: capture.replicaSetUID,
+          generation: deployment.metadata.generation,
+          annotations: { "deployment.kubernetes.io/revision": String(capture.revision) },
+          ownerReferences: ownership("Deployment", deployment.metadata.name, deployment.metadata.uid),
+        },
+        spec: {
+          replicas: 1,
+          selector: { matchLabels: labels },
+          template: { ...deployment.spec.template, metadata: { labels } },
+        },
+        status: deployment.status,
+      },
+    ],
+  };
+  const pods = {
+    items: capture.pods.map((pod) => ({
+      apiVersion: "v1",
+      kind: "Pod",
+      metadata: {
+        name: pod.pod,
+        uid: pod.uid,
+        namespace,
+        labels,
+        ownerReferences: ownership("ReplicaSet", "controller-replicaset", capture.replicaSetUID),
+      },
+      spec: deployment.spec.template.spec,
+      status: {
+        phase: "Running",
+        conditions: [{ type: "Ready", status: "True" }],
+        containerStatuses: [
+          {
+            name: "controller",
+            image: capture.declaredImage,
+            imageID: `containerd://sha256:${"a".repeat(64)}`,
+            ready: true,
+          },
+        ],
+      },
+    })),
+  };
+  const service = {
+    apiVersion: "v1",
+    kind: "Service",
+    metadata: {
+      name: "ingress-nginx-controller",
+      namespace,
+      uid: applied.service.uid,
+      annotations: {
+        "meta.helm.sh/release-name": namespace,
+        "meta.helm.sh/release-namespace": namespace,
+        "service.beta.kubernetes.io/do-loadbalancer-name": "chase-sets-staging-doks-ingress",
+        "service.beta.kubernetes.io/do-loadbalancer-type": "REGIONAL_NETWORK",
+        "service.beta.kubernetes.io/do-loadbalancer-size-unit": "1",
+      },
+    },
+    spec: {
+      type: "LoadBalancer",
+      externalTrafficPolicy: "Local",
+      selector: ingressSelector,
+      clusterIP: applied.service.clusterIP,
+      ports: applied.service.routing.ports,
+    },
+    status: { loadBalancer: { ingress: [{ ip: applied.service.loadBalancerIPv4 }] } },
+  };
+  const json = JSON.stringify;
+  const reduce = exactReducers(fileURLToPath(new URL("../../../", import.meta.url)), (tool, args, input) =>
+    execFileSync(tool, args, { input, encoding: "utf8", timeout: 15_000 }),
+  );
+  artifacts.afterPod = reduce("controller", [json(deployment), json(replicaSets), json(pods)]);
+  artifacts.beforeService = artifacts.afterService = reduce("service", json(service));
+  const history = artifacts.afterHistory.map((row) => ({ ...row, description: "Upgrade complete" }));
+  const { metadata, chart, storedValues, manifest } = f.releases.get(namespace);
+  const byKind = {
+    namespace: json({
+      apiVersion: "v1",
+      kind: "Namespace",
+      metadata: { name: "kube-system", uid: binding.clusterUID },
+      status: { phase: "Active" },
+    }),
+    deployment: json(deployment),
+    replicasets: json(replicaSets),
+    pods: json(pods),
+  };
+  const clusterReads = [];
+  const renderCalls = [];
+  const write = (key, value) => writeFileSync(path.join(dir, stagingIngressEvidenceFiles[key]), json(value));
+  for (const [key, value] of Object.entries(artifacts)) write(key, value);
+  const result = ({ runtime = {}, head = binding.commit, currentService = service, currentUID } = {}) =>
+    captureStagingIngressMaintenanceCommand({
+      env: { ...env, ...runtime },
+      executeSync(tool, args, options) {
+        assert.equal(options.env.GH_TOKEN, undefined);
+        assert.equal(options.env.HELM_DRIVER, undefined);
+        assert.equal(options.env.KUBECONFIG, undefined);
+        if (tool === "git") {
+          assert.deepEqual(args, ["rev-parse", "HEAD"]);
+          return head;
+        }
+        if (tool === "jq" || tool === process.execPath) {
+          assert.ok(options.input);
+          return execFileSync(tool, args, {
+            ...options,
+            env: {
+              ...options.env,
+              ...(process.env.NODE_OPTIONS && { NODE_OPTIONS: process.env.NODE_OPTIONS }),
+            },
+          });
+        }
+        clusterReads.push([tool, ...args]);
+        assert.equal(args.at(-1), `--kubeconfig=${kubeconfig}`);
+        assert.ok(args.includes(binding.context));
+        if (tool === "helm") {
+          if (args[0] === "version") return "v4.2.3";
+          if (args[0] === "list") return json([{ ...history.at(-1), name: namespace, namespace }]);
+          assert.equal(args[0], "history");
+          return json(history);
+        }
+        assert.equal(tool, "kubectl");
+        assert.equal(args[4], "get");
+        if (args[5] === "namespace" && currentUID) {
+          const object = JSON.parse(byKind.namespace);
+          object.metadata.uid = currentUID;
+          return json(object);
+        }
+        if (args[5] === "service") return json(currentService);
+        if (args[5] === "secret") {
+          if (args[6] === f.baseline.metadata.name) return json(f.baseline);
+          assert.equal(args[6], "sh.helm.release.v1.ingress-nginx.v15");
+          return json(storedSecret(metadata, chart, storedValues, manifest));
+        }
+        return byKind[args[5]];
+      },
+      async execute(tool, args, options) {
+        assert.equal(options.env.GH_TOKEN, undefined);
+        assert.equal(options.env.HELM_DRIVER, undefined);
+        assert.equal(options.env.KUBECONFIG, undefined);
+        if (tool === "helm" && args[0] === "template") {
+          assert.ok(!args.some((arg) => arg.startsWith("--kube")));
+          renderCalls.push(args);
+          return { stdout: await f.connection.renderHelm(args, options) };
+        }
+        clusterReads.push([tool, ...args]);
+        assert.equal(args.at(-1), `--kubeconfig=${kubeconfig}`);
+        const stdout = await f.connection.run(tool, args, options);
+        return { stdout };
+      },
+      readLocalChart: f.connection.readLocalChart,
+    });
+  return { env, artifacts, service, result, clusterReads, renderCalls, write };
+}
+
+test("the staging workflow entry emits a candidate after reduced capture and fixed readback", async ({
+  onTestFinished,
+}) => {
+  const f = await workflowFixture(onTestFinished);
+  const value = await f.result();
+  assert.equal(value.status, "candidate");
+  assert.deepEqual(value.receipt.source, { commit: f.env.GITHUB_SHA, runId: "200", attempt: "1" });
+  assert.equal(value.receipt.ingress.applyId, f.env.INGRESS_APPLY_ID);
+  assert.equal(value.receipt.clusterUID, f.env.DOKS_CLUSTER_IDENTITY);
+  assert.equal(value.receipt.helmDeployments.length, 3);
+  assert.equal(f.renderCalls.length, 3);
+  assert.equal(f.clusterReads.filter(([, ...args]) => args.includes("kube-system")).length, 4);
+  assert.ok(Buffer.byteLength(JSON.stringify(value.receipt)) <= 2048);
+});
+
+test("the workflow entry refuses wrong source, attempt, target and non-forward or unbounded companions before a cluster read", async ({
+  onTestFinished,
+}) => {
+  const f = await workflowFixture(onTestFinished);
+  for (const change of [
+    { head: "b".repeat(40) },
+    { runtime: { GITHUB_WORKFLOW_REF: "synthetic-other-workflow" } },
+    { runtime: { GITHUB_RUN_ATTEMPT: "2" } },
+    { runtime: { GITHUB_RUN_ATTEMPT: "2", INGRESS_APPLY_ID: "staging-ingress-200-2" } },
+    { runtime: { RELEASE_REF: "b".repeat(40) } },
+    { runtime: { DOKS_CLUSTER_IDENTITY: "11111111-2222-4333-8444-555555555555" } },
+    { runtime: { KUBE_CONTEXT: "do-nyc3-chase-sets-staging-other" } },
+    { runtime: { INGRESS_RESTORE_MODE: "true" } },
+    { runtime: { PREFLIGHT_ONLY: "true" } },
+  ]) {
+    assert.equal((await f.result(change)).status, "unknown", JSON.stringify(change));
+  }
+  for (const [key, value] of [
+    ["evidence", { ...f.artifacts.evidence, checkedOutSha: "b".repeat(40) }],
+    ["evidence", { ...f.artifacts.evidence, plannerStep: { ...f.artifacts.evidence.plannerStep, outcome: "failure" } }],
+    ["transition", { ...f.artifacts.transition, result: "verified-template-rollback" }],
+    ["success", { ...f.artifacts.success, result: "unverified" }],
+    ["beforeService", { ...f.artifacts.beforeService, uid: "different-service" }],
+    ["beforeService", "x".repeat(stagingIngressEvidenceMaxBytes)],
+  ]) {
+    f.write(key, value);
+    assert.equal((await f.result()).reason, "receipt-capture-evidence-unverified", key);
+    f.write(key, f.artifacts[key]);
+  }
+  assert.deepEqual(f.clusterReads, []);
+  assert.deepEqual(f.renderCalls, []);
+});
+
+test("the workflow entry does not accept a captured cluster or service that drifted from the workflow", async ({
+  onTestFinished,
+}) => {
+  const f = await workflowFixture(onTestFinished);
+  for (const change of [
+    { currentUID: "11111111-2222-4333-8444-555555555555" },
+    { currentService: { ...f.service, metadata: { ...f.service.metadata, uid: "different-service" } } },
+  ]) {
+    assert.equal((await f.result(change)).status, "unknown");
+  }
+  assert.ok(f.clusterReads.length > 0);
+  assert.deepEqual(f.renderCalls, []);
+});
 
 test("staging ingress receipt round trips an actual verified fixture as candidate evidence only", async () => {
   const f = fixture();

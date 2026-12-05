@@ -1,7 +1,20 @@
 import { isDeepStrictEqual as equal } from "node:util";
 
-const repository = "chase-sets/chase-sets";
-const workflowRef = `${repository}/.github/workflows/platform-staging-cluster-addons.yml@refs/heads/main`;
+export const stagingIngressRepository = "chase-sets/chase-sets";
+export const stagingIngressWorkflowRef = `${stagingIngressRepository}/.github/workflows/platform-staging-cluster-addons.yml@refs/heads/main`;
+export const stagingIngressEvidenceMaxBytes = 128 * 1024;
+export const stagingIngressEvidenceFiles = Object.freeze({
+  evidence: "staging-cluster-addons-evidence.json",
+  baseline: "ingress-nginx-template-before.json",
+  beforeHistory: "ingress-nginx-history-before.json",
+  afterHistory: "ingress-nginx-history-after.json",
+  transition: "ingress-nginx-release-transition.json",
+  success: "ingress-nginx-success-readback.json",
+  beforePod: "ingress-nginx-controller-images-before.json",
+  afterPod: "ingress-nginx-controller-images.json",
+  beforeService: "ingress-nginx-load-balancer-before.json",
+  afterService: "ingress-nginx-load-balancer-after.json",
+});
 const release = "ingress-nginx";
 
 function assert(condition, reason) {
@@ -102,7 +115,7 @@ function service(sample) {
   );
 }
 
-function validateBinding({ runId, runAttempt, commit, context, clusterUID }) {
+export function validateStagingIngressBinding({ runId, runAttempt, commit, context, clusterUID }) {
   assert(
     number(runId) &&
       number(runAttempt) &&
@@ -142,9 +155,9 @@ function confirmRecoveredImage(afterPod, diagnostics) {
   );
 }
 
-function verifiedTarget(binding, artifacts, current, recoveringReadback) {
-  validateBinding(binding);
-  const { runId, runAttempt, commit, context, clusterUID } = binding;
+function verifiedTransition(binding, artifacts, afterPod, recoveringReadback) {
+  validateStagingIngressBinding(binding);
+  const { runId, runAttempt, commit, context } = binding;
   const applyId = `staging-ingress-${runId}-${runAttempt}`;
   const {
     evidence,
@@ -157,13 +170,12 @@ function verifiedTarget(binding, artifacts, current, recoveringReadback) {
     beforeService,
     afterService,
   } = artifacts;
-  const afterPod = recoveringReadback ? current?.controller : artifacts.afterPod;
   assert(
     evidence?.schemaVersion === "staging-cluster-addons-evidence/v1" &&
       evidence.mode === "apply" &&
       evidence.preflightOnly === false &&
-      evidence.repository === repository &&
-      evidence.workflowRef === workflowRef &&
+      evidence.repository === stagingIngressRepository &&
+      evidence.workflowRef === stagingIngressWorkflowRef &&
       evidence.job === "apply-staging-cluster-addons" &&
       evidence.runId === runId &&
       evidence.runAttempt === runAttempt &&
@@ -216,24 +228,6 @@ function verifiedTarget(binding, artifacts, current, recoveringReadback) {
       equal(beforeService, afterService),
     "upgrade-readback-mismatch",
   );
-  assert(
-    current?.context === context &&
-      current.clusterUID === clusterUID &&
-      equal(current.history, afterHistory) &&
-      equal(current.controller, afterPod) &&
-      equal(current.service, afterService) &&
-      current.baselineManifestDigest === baseline.digest &&
-      current.baselinePayloadDigest === baseline.payloadDigest &&
-      current.currentManifestDigest === afterPod.manifestComparableDigest &&
-      current.currentPayloadDigest === success.attemptedTemplate.payloadDigest,
-    "fresh-staging-capture-mismatch",
-  );
-  if (recoveringReadback) {
-    assert(
-      equal(current.currentManifestRolloutPolicy, afterPod.rolloutPolicy),
-      "fresh-staging-rollout-policy-mismatch",
-    );
-  }
   return {
     schemaVersion: "staging-ingress-rollback-target/v1",
     result: "target-matched-not-executed",
@@ -247,6 +241,45 @@ function verifiedTarget(binding, artifacts, current, recoveringReadback) {
     expectedRestoredDigest: baseline.digest,
     expectedRestoredPayloadDigest: baseline.payloadDigest,
   };
+}
+
+// Check only the workflow companions; this does not establish current cluster state.
+export function verifyStagingIngressForwardEvidence(binding, artifacts) {
+  assert(
+    artifacts.evidence?.ingressNginxOnly === true && artifacts.evidence.kubeSystemUID === binding.clusterUID,
+    "staging-ingress-evidence-target-mismatch",
+  );
+  const { currentRevision, targetRevision: baselineRevision } = verifiedTransition(
+    binding,
+    artifacts,
+    artifacts.afterPod,
+    false,
+  );
+  return { currentRevision, baselineRevision };
+}
+
+function verifiedTarget(binding, artifacts, current, recoveringReadback) {
+  const afterPod = recoveringReadback ? current?.controller : artifacts.afterPod;
+  const target = verifiedTransition(binding, artifacts, afterPod, recoveringReadback);
+  assert(
+    current?.context === binding.context &&
+      current.clusterUID === binding.clusterUID &&
+      equal(current.history, artifacts.afterHistory) &&
+      equal(current.controller, afterPod) &&
+      equal(current.service, artifacts.afterService) &&
+      current.baselineManifestDigest === target.expectedRestoredDigest &&
+      current.baselinePayloadDigest === target.expectedRestoredPayloadDigest &&
+      current.currentManifestDigest === afterPod.manifestComparableDigest &&
+      current.currentPayloadDigest === artifacts.success.attemptedTemplate.payloadDigest,
+    "fresh-staging-capture-mismatch",
+  );
+  if (recoveringReadback) {
+    assert(
+      equal(current.currentManifestRolloutPolicy, afterPod.rolloutPolicy),
+      "fresh-staging-rollout-policy-mismatch",
+    );
+  }
+  return target;
 }
 
 export function rollbackTarget(binding, artifacts, current) {
@@ -318,7 +351,7 @@ export function verifyReconciledRestoration(binding, artifacts, current, restore
 }
 
 export function rollbackRevisionPair(binding, artifacts) {
-  validateBinding(binding);
+  validateStagingIngressBinding(binding);
   const targetRevision = artifacts?.beforeHistory?.at(-1)?.revision;
   const currentRevision = artifacts?.afterHistory?.at(-1)?.revision;
   assert(
