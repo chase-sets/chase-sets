@@ -12,7 +12,7 @@ const context = {
   },
 };
 
-function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[]) {
+function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[], roleKey = "platform-admin") {
   const app = new Hono<PlatformOperationsApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", {
@@ -21,7 +21,7 @@ function createApp(policies: Partial<PolicyRuntime>, permissions: readonly strin
       userId: "usr_admin",
       accountId: "acc_admin",
       membershipId: "mem_test",
-      roleKey: "platform-admin",
+      roleKey,
       permissions,
     });
     c.set("context", context);
@@ -34,7 +34,23 @@ function createApp(policies: Partial<PolicyRuntime>, permissions: readonly strin
 const sampleValue = { incidentMultiplier: 1, surfaces: {} };
 
 describe("platform-operations rate-limit policy routes", () => {
-  it("returns the resolved current policy for security.manage actors", async () => {
+  it.each([
+    ["GET", "/"],
+    ["GET", "/pol_1"],
+    ["POST", "/"],
+    ["PUT", "/pol_1"],
+  ])("denies an account owner on %s %s before touching policy data", async (method, path) => {
+    const resolvePolicy = vi.fn();
+    const getPolicyDocument = vi.fn();
+    const createPolicyDocument = vi.fn();
+    const revisePolicyDocument = vi.fn();
+    const services = { resolvePolicy, getPolicyDocument, createPolicyDocument, revisePolicyDocument };
+    const app = createApp(services, ["security.manage"], "owner");
+    expect((await app.request(path, { method })).status).toBe(403);
+    for (const operation of Object.values(services)) expect(operation).not.toHaveBeenCalled();
+  });
+
+  it("returns the resolved current policy for security.platform.manage actors", async () => {
     const resolvePolicy = vi.fn(async () => ({
       policyKey: "platform-operations.rate-limits",
       value: sampleValue,
@@ -44,7 +60,9 @@ describe("platform-operations rate-limit policy routes", () => {
       effectiveUntil: null,
       resolvedAt: "2026-07-11T00:00:00.000Z",
     }));
-    const app = createApp({ resolvePolicy: resolvePolicy as PolicyRuntime["resolvePolicy"] }, ["security.manage"]);
+    const app = createApp({ resolvePolicy: resolvePolicy as PolicyRuntime["resolvePolicy"] }, [
+      "security.platform.manage",
+    ]);
 
     const response = await app.request("/");
 
@@ -56,7 +74,7 @@ describe("platform-operations rate-limit policy routes", () => {
     });
   });
 
-  it("requires security.manage to read the current policy", async () => {
+  it("requires security.platform.manage to read the current policy", async () => {
     const resolvePolicy = vi.fn();
     const app = createApp({ resolvePolicy }, []);
 
@@ -77,7 +95,7 @@ describe("platform-operations rate-limit policy routes", () => {
 
   it("creates a rate-limit policy document with an incident multiplier and per-surface overrides", async () => {
     const createPolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 1 }));
-    const app = createApp({ createPolicyDocument }, ["security.manage"]);
+    const app = createApp({ createPolicyDocument }, ["security.platform.manage"]);
 
     const response = await app.request("/", {
       method: "POST",
@@ -106,7 +124,7 @@ describe("platform-operations rate-limit policy routes", () => {
     );
   });
 
-  it("requires security.manage to revise the policy", async () => {
+  it("requires security.platform.manage to revise the policy", async () => {
     const revisePolicyDocument = vi.fn();
     const app = createApp({ revisePolicyDocument }, []);
 
@@ -122,7 +140,7 @@ describe("platform-operations rate-limit policy routes", () => {
 
   it("revises the rate-limit policy through the admin API", async () => {
     const revisePolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 2 }));
-    const app = createApp({ revisePolicyDocument }, ["security.manage"]);
+    const app = createApp({ revisePolicyDocument }, ["security.platform.manage"]);
 
     const response = await app.request("/pol_1", {
       method: "PUT",
@@ -150,7 +168,7 @@ describe("platform-operations rate-limit policy routes", () => {
     const createPolicyDocument = vi.fn(async () => {
       throw new Error("Rate-limit incident multiplier must be between 0.1 and 10.");
     });
-    const app = createApp({ createPolicyDocument }, ["security.manage"]);
+    const app = createApp({ createPolicyDocument }, ["security.platform.manage"]);
 
     const response = await app.request("/", {
       method: "POST",
@@ -164,24 +182,30 @@ describe("platform-operations rate-limit policy routes", () => {
     });
   });
 
-  it("returns 404 for a document id that does not belong to this policy", async () => {
-    const getPolicyDocument = vi.fn(async () => ({
-      document_id: "pol_other",
-      policy_key: "some-other.policy",
-      context_name: "platform-operations",
-      schema_summary: "test",
-      status: "active",
-      value: {},
-      effective_from: "2026-01-01T00:00:00.000Z",
-      effective_until: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      updated_at: "2026-01-01T00:00:00.000Z",
-      history: [],
-    }));
-    const app = createApp({ getPolicyDocument }, ["security.manage"]);
+  it.each([
+    ["platform-operations.rate-limits", 200],
+    ["some-other.policy", 404],
+  ])(
+    "serves a policy document to platform admins only when it belongs to this policy (%s)",
+    async (policyKey, status) => {
+      const getPolicyDocument = vi.fn(async () => ({
+        document_id: "pol_other",
+        policy_key: policyKey,
+        context_name: "platform-operations",
+        schema_summary: "test",
+        status: "active",
+        value: {},
+        effective_from: "2026-01-01T00:00:00.000Z",
+        effective_until: null,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        history: [],
+      }));
+      const app = createApp({ getPolicyDocument }, ["security.platform.manage"]);
 
-    const response = await app.request("/pol_other");
+      const response = await app.request("/pol_other");
 
-    expect(response.status).toBe(404);
-  });
+      expect(response.status).toBe(status);
+    },
+  );
 });

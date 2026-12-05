@@ -73,19 +73,24 @@ const agreementSelect = `
     ON account.account_id = agreement.value->>'accountId'
 `;
 
-export async function listAgreements(db: PgQueryable, params: Readonly<{ limit?: number; offset?: number }> = {}) {
+export async function listAgreements(
+  db: PgQueryable,
+  params: Readonly<{ accountId?: string; limit?: number; offset?: number }> = {},
+) {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
   const offset = Math.max(0, params.offset ?? 0);
+  const scope = params.accountId === undefined ? [] : [params.accountId];
+  const where = `WHERE agreement.policy_key LIKE 'commercial-terms.agreement.%'${
+    scope.length ? " AND agreement.value->>'accountId' = $1" : ""
+  }`;
   const [countResult, itemsResult] = await Promise.all([
-    db.query<{ count: string }>(
-      `SELECT COUNT(*) AS count FROM platform_policy_documents WHERE policy_key LIKE 'commercial-terms.agreement.%'`,
-    ),
+    db.query<{ count: string }>(`SELECT COUNT(*) AS count FROM platform_policy_documents AS agreement ${where}`, scope),
     db.query<CommercialAgreementRow>(
       `${agreementSelect}
-       WHERE agreement.policy_key LIKE 'commercial-terms.agreement.%'
+       ${where}
        ORDER BY agreement.updated_at DESC, agreement.document_id DESC
-       LIMIT $1 OFFSET $2`,
-      [limit, offset],
+       LIMIT $${scope.length + 1} OFFSET $${scope.length + 2}`,
+      [...scope, limit, offset],
     ),
   ]);
 

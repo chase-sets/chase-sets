@@ -886,7 +886,7 @@ describe("social login routes", () => {
     expect(response.headers.getSetCookie().join(";")).not.toContain("chase_sets_session=");
   });
 
-  it("filters admin account selection to memberships that can access the admin surface", async () => {
+  it.each(["/", "/access/accounts"])("chooses the platform admin for the admin root or fallback (%s)", async (path) => {
     const services = createServices({
       existingUser: { user_id: "usr_existing", status: "active" },
       profile: {
@@ -914,12 +914,13 @@ describe("social login routes", () => {
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/access/accounts");
+    await app.request(`/social/google/start?journey=admin&returnTo=${encodeURIComponent(path)}`);
     const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
     expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe("/access/account-select?returnTo=%2Faccess%2Faccounts");
-    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+    expect(response.headers.get("Location")).toBe(path);
+    expect(response.headers.getSetCookie().join(";")).toContain("chase_sets_session=session_token");
+    expect(services.sessions.commandHandler).toHaveBeenCalledOnce();
   });
 
   it("filters admin SSO memberships by the requested Support route permission", async () => {
@@ -1146,34 +1147,37 @@ describe("social login routes", () => {
     },
   );
 
-  it("rejects admin SSO when memberships do not match the requested route permission", async () => {
-    const services = createServices({
-      existingUser: { user_id: "usr_existing", status: "active" },
-      profile: {
-        email: "operator@chasesets.com",
-        emailVerified: true,
-        hostedDomain: "chasesets.com",
-      },
-      memberships: [
-        {
-          membershipId: "mbr_accounts",
-          accountId: "acc_accounts",
-          roleKey: "viewer",
-          status: "active",
-          rolePermissions: ["accounts.view"],
+  it.each(["/", "/access/accounts", "/support/platform-feedback"])(
+    "rejects admin SSO based only on accounts.view for %s",
+    async (path) => {
+      const services = createServices({
+        existingUser: { user_id: "usr_existing", status: "active" },
+        profile: {
+          email: "operator@chasesets.com",
+          emailVerified: true,
+          hostedDomain: "chasesets.com",
         },
-      ],
-    });
-    mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
-    const app = buildApp(services);
+        memberships: [
+          {
+            membershipId: "mbr_accounts",
+            accountId: "acc_accounts",
+            roleKey: "viewer",
+            status: "active",
+            rolePermissions: ["accounts.view"],
+          },
+        ],
+      });
+      mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+      const app = buildApp(services);
 
-    await app.request("/social/google/start?journey=admin&returnTo=/support/platform-feedback");
-    const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
+      await app.request(`/social/google/start?journey=admin&returnTo=${encodeURIComponent(path)}`);
+      const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toContain("/access/sign-in?socialLoginError=");
-    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toContain("/access/sign-in?socialLoginError=");
+      expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects a second callback that replays an already-consumed social login state", async () => {
     const services = createServices({

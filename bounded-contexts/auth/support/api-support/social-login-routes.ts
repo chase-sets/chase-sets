@@ -60,21 +60,6 @@ const ACCESS_ADMIN_ROUTE_REQUIRED_PERMISSIONS = [
 ] as const satisfies readonly { path: string; permissions: readonly string[] }[];
 
 const ACCESS_ADMIN_SECTION_ROOT_REQUIRED_PERMISSIONS = [
-  {
-    path: "/",
-    permissions: [
-      "accounts.view",
-      "memberships.view",
-      "security.manage",
-      "catalog.view",
-      "commercial-terms.view",
-      "postage-policies.view",
-      "google-shopping.view",
-      "public-presence.view",
-      "support.manage",
-      "platform-feedback.view",
-    ],
-  },
   { path: "/access", permissions: ["accounts.view", "memberships.view", "security.manage"] },
   { path: "/growth", permissions: ["google-shopping.view", "public-presence.view"] },
   { path: "/commerce", permissions: ["commercial-terms.view", "postage-policies.view"] },
@@ -223,10 +208,11 @@ function hasRequiredAdminPermission(
   membership: Readonly<{
     roleKey: string;
   }>,
-  journey: AdminSocialLoginJourney,
   returnTo: string,
 ) {
-  const requiredPermissions = getRequiredAdminPermissions(journey, returnTo);
+  const requiredPermissions = getRequiredAdminPermissions(returnTo);
+  if (!requiredPermissions) return membership.roleKey === "platform-admin";
+
   const rolePermissions = resolveRolePermissions(membership.roleKey);
   return requiredPermissions.some((permission) => rolePermissions.includes(permission));
 }
@@ -239,7 +225,7 @@ function isSameRouteFamily(pathname: string, routePath: string) {
   return pathname === routePath || pathname.startsWith(`${routePath}/`);
 }
 
-function getRequiredAdminPermissions(journey: AdminSocialLoginJourney, returnTo: string): readonly PermissionKey[] {
+function getRequiredAdminPermissions(returnTo: string): readonly PermissionKey[] | undefined {
   const pathname = getReturnToPathname(returnTo);
   const sectionRootPermissions = ACCESS_ADMIN_SECTION_ROOT_REQUIRED_PERMISSIONS.find(
     (entry) => pathname === entry.path,
@@ -248,11 +234,7 @@ function getRequiredAdminPermissions(journey: AdminSocialLoginJourney, returnTo:
     return sectionRootPermissions;
   }
 
-  return (
-    ACCESS_ADMIN_ROUTE_REQUIRED_PERMISSIONS.find((entry) => isSameRouteFamily(pathname, entry.path))?.permissions ?? [
-      "accounts.view",
-    ]
-  );
+  return ACCESS_ADMIN_ROUTE_REQUIRED_PERMISSIONS.find((entry) => isSameRouteFamily(pathname, entry.path))?.permissions;
 }
 
 export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthServices) {
@@ -463,7 +445,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
 
     const membershipsOverride = isAdminSocialLoginJourney(journey)
       ? (await services.identity.listActiveMembershipsForUser(user.user_id)).filter((membership) =>
-          hasRequiredAdminPermission(membership, journey, stateRecord.return_to),
+          hasRequiredAdminPermission(membership, stateRecord.return_to),
         )
       : undefined;
     if (isAdminSocialLoginJourney(journey) && membershipsOverride?.length === 0) {

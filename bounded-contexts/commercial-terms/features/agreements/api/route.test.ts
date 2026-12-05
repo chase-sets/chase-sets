@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { CommercialTermsApiEnv } from "../../../api";
+import { listAgreements } from "../read-model/queries";
 import { createAgreementRoutes } from "./route";
 import type { AgreementServices } from "./runtime";
 
@@ -32,6 +34,34 @@ function createApp(services: Partial<AgreementServices>, permissions: readonly s
 }
 
 describe("commercial terms agreement routes", () => {
+  it("lists and counts only the authenticated platform admin's account agreements", async () => {
+    const own = { agreement_id: "cag_synthetic_own", account_id: "acc_admin" };
+    const other = { agreement_id: "cag_synthetic_other", account_id: "acc_admin_other" };
+    const query = vi.fn(async (sql: string, values: readonly unknown[]) => {
+      const scoped = sql.includes("agreement.value->>'accountId' = $1");
+      const rows = [own, other].filter((row) => !scoped || row.account_id === values[0]);
+      return { rows: sql.includes("COUNT(*)") ? [{ count: String(rows.length) }] : rows };
+    });
+    const app = createApp(
+      { listAgreements: (params) => listAgreements({ query } as never, params) },
+      ROLE_PERMISSIONS["platform-admin"],
+    );
+    const response = await app.request("/?accountId=acc_admin_other&limit=10&offset=0");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ items: [own], total: 1, count: 1 });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenNthCalledWith(1, expect.stringContaining("COUNT(*)"), ["acc_admin"]);
+    expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining("LIMIT $2 OFFSET $3"), ["acc_admin", 10, 0]);
+  });
+
+  it("does not restore the platform commercial terms read grant to the seller role", async () => {
+    const listAgreements = vi.fn();
+    const response = await createApp({ listAgreements }, ROLE_PERMISSIONS.owner, "owner").request("/");
+    expect(response.status).toBe(403);
+    expect(listAgreements).not.toHaveBeenCalled();
+  });
+
   const agreementBody = {
     label: "Preferred",
     marketplaceSalesFeePercentageBps: 550,

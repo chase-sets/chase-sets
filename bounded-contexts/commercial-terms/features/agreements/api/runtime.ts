@@ -70,7 +70,7 @@ export type AgreementServices = Readonly<{
     params: ReviseAgreementParams,
     context: EventStoreContext,
   ) => Promise<{ agreementId: string; version: number }>;
-  listAgreements: (params: Readonly<{ limit?: number; offset?: number }>) => ReturnType<typeof listAgreements>;
+  listAgreements: (params: Parameters<typeof listAgreements>[1]) => ReturnType<typeof listAgreements>;
   getAgreement: (agreementId: string) => ReturnType<typeof getAgreement>;
   listAccountOptions: () => ReturnType<typeof listCommercialTermsAccountOptions>;
 }>;
