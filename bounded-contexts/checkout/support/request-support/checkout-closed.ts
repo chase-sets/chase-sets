@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from "hono";
+import { t } from "@chase-sets/localization";
 import type { preflightPaymentStart } from "@chase-sets/payments/server";
 import type { CheckoutApiEnv } from "../../api";
 
@@ -38,6 +39,11 @@ export function createCheckoutClosedMiddleware(
       method: c.req.method,
       actorKind: actor.roleKey,
     });
-    return c.json({ error: { code: "checkout_closed", message: "Checkout is closed until public launch." } }, 503);
+    return c.json(
+      {
+        error: { code: "checkout_closed", message: t("checkout.support.request.checkout.closed.until.public.launch") },
+      },
+      503,
+    );
   };
 }

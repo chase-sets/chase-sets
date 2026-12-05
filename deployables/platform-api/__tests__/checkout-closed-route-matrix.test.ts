@@ -1558,7 +1558,9 @@ describe("checkout-closed-route-matrix: composition attachment", () => {
     const path = route.slice("POST /api/marketplace/account".length).replace(":sessionId", "chk_synthetic");
     const response = await post(f.closed, path, `matrix-${path}`);
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: "checkout_closed" } });
+    expect(await response.json()).toEqual({
+      error: { code: "checkout_closed", message: "Checkout is closed until public launch." },
+    });
     expect(log.mock.calls.filter(([message]) => message === "checkout_closed_refusal")).toEqual([
       [
         "checkout_closed_refusal",
