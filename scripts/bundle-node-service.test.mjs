@@ -12,7 +12,7 @@ const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const roots = [];
 const assetSource = "bounded-contexts/platform-operations/features/support-requests/api/evidence-canonicalization.ts";
 const baselineScriptDigests = {
-  "platform-api": "c53b7507b58ce2eeb5d9bbc45fc1820f5b78a6aeb49232ccd19e284a67fca8b8",
+  "platform-api": "6e93ec71d8f83259a548dcef25d8f2797b5cf70dab6230e34d5cc6eeb4fca148",
   "platform-worker": "522296d47d1f48a1d9655e5c25666723e3f794ba2366ce1b0b386a676da778f2",
 };
 

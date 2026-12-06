@@ -24,7 +24,7 @@ import { parseCLI } from "vitest/node";
  */
 export const bootstrapDbEnrollmentManifest = Object.freeze({
   "bootstrap-production-reconciliation.db.test.ts": {
-    executionUnit: "test:db:1",
+    executionUnit: "test:db:2",
     databaseSuffix: "platform_api_bootstrap_production_reconciliation",
     bootBearingCases: "all",
     cases: [
@@ -132,7 +132,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "authoritative-seed-resume-core.db.test.ts": {
-    executionUnit: "test:db:1",
+    executionUnit: "test:db:3",
     databaseSuffix: "platform_api_authoritative_seed_resume_core",
     bootBearingCases: [
       "retained-state phase one: completes the first scenario-seed boot and proves all three same-boot repeats append nothing",
@@ -163,7 +163,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "authoritative-seed-resume-reconciliation.db.test.ts": {
-    executionUnit: "test:db:1",
+    executionUnit: "test:db:2",
     databaseSuffix: "platform_api_authoritative_seed_resume_reconciliation",
     bootBearingCases: [
       "reconciles every inspecting scenario-seed context to its frozen identity corpus and active state",
@@ -194,7 +194,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "connector-mount-gate-isolation.db.test.ts": {
-    executionUnit: "test:db:2",
+    executionUnit: "test:db:1",
     databaseSuffix: "connector_composed_7993",
     bootBearingCases: "all",
     cases: [
@@ -251,7 +251,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "bootstrap-lock-contention.db.test.ts": {
-    executionUnit: "test:db:2",
+    executionUnit: "test:db:3",
     databaseSuffix: "platform_api_bootstrap_lock_contention",
     bootBearingCases: "all",
     cases: [
@@ -288,7 +288,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "seed-command-full-pools.db.test.ts": {
-    executionUnit: "test:db:2",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_seed_command_full_pools",
     bootBearingCases: "all",
     cases: [
@@ -305,7 +305,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "bootstrap-scenario.db.test.ts": {
-    executionUnit: "test:db:2",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_bootstrap_scenario",
     bootBearingCases: "all",
     cases: [
@@ -332,7 +332,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "catalog-seed-aggregate-state.db.test.ts": {
-    executionUnit: "test:db:2",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_catalog_seed_aggregate_state",
     bootBearingCases: "all",
     cases: [
@@ -448,7 +448,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "catalog-seed-interruption-resume.db.test.ts": {
-    executionUnit: "test:db:3",
+    executionUnit: "test:db:2",
     databaseSuffix: "platform_api_catalog_seed_interruption_resume",
     bootBearingCases: "all",
     cases: [
