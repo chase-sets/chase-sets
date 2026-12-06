@@ -37,8 +37,10 @@ function parseDispatch(event) {
     event?.repository?.full_name !== "chase-sets/chase-sets" ||
     !["main", "refs/heads/main"].includes(event.ref) ||
     !inputs ||
-    Object.keys(inputs).sort().join(",") !==
-      "confirm,mode,reviewed_plan,staging_doks_id,staging_postgres_id,writer_attempt,writer_head,writer_run" ||
+    Object.keys(inputs)
+      .filter((key) => key !== "reviewed_plan")
+      .sort()
+      .join(",") !== "confirm,mode,staging_doks_id,staging_postgres_id,writer_attempt,writer_head,writer_run" ||
     Object.values(inputs).some((value) => typeof value !== "string") ||
     !uuid.test(inputs.staging_doks_id) ||
     !uuid.test(inputs.staging_postgres_id) ||
@@ -49,18 +51,17 @@ function parseDispatch(event) {
   )
     return null;
   const applying = inputs.mode === "apply";
+  // The optional workflow input can be omitted from the native event when empty.
+  const plan = inputs.reviewed_plan ?? "";
   if (
     applying
-      ? inputs.confirm !== "apply staging Discovery TEMP preservation in reserved window" ||
-        !digest.test(inputs.reviewed_plan)
-      : inputs.mode !== "dry-run" ||
-        inputs.confirm !== "dry-run staging Discovery TEMP preservation" ||
-        inputs.reviewed_plan !== ""
+      ? inputs.confirm !== "apply staging Discovery TEMP preservation in reserved window" || !digest.test(plan)
+      : inputs.mode !== "dry-run" || inputs.confirm !== "dry-run staging Discovery TEMP preservation" || plan !== ""
   )
     return null;
   return {
     mode: inputs.mode,
-    reviewedPlan: applying ? inputs.reviewed_plan : undefined,
+    reviewedPlan: applying ? plan : undefined,
     clusterId: inputs.staging_postgres_id,
     doksId: inputs.staging_doks_id,
     head: inputs.writer_head,
@@ -172,14 +173,15 @@ export async function runProtectedDiscoveryTempPreservation(
 ) {
   const refuse = (reason) => ({ outcome: "refused", reason });
   if (!protectedDiscoveryTempDispatch(argv, env, workflow) || env.GITHUB_RUN_ATTEMPT !== "1")
-    return refuse("dispatch-refused");
+    return refuse("dispatch-context-refused");
 
-  let reason = "dispatch-refused";
+  let reason = "dispatch-input-refused";
   let directory;
   let receipt;
   try {
     const input = parseDispatch(JSON.parse(await read(env.GITHUB_EVENT_PATH, "utf8")));
-    if (!input || !env.GITHUB_TOKEN) return refuse(reason);
+    if (!input) return refuse(reason);
+    if (!env.GITHUB_TOKEN) return refuse("github-token-unavailable");
     const { clusterId, doksId, head, runId, runAttempt } = input;
     reason = "source-refused";
     await requireDiscoveryTempSource(command, env);

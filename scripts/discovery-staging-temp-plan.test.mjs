@@ -407,21 +407,42 @@ test("protected dry-run and apply bind actual owner, staging state and ready wor
 });
 
 test("wrong workflow, replay, production, and unapproved plan shape refuse before credential use", async () => {
-  for (const entry of [
-    { env: { GITHUB_RUN_ATTEMPT: "2" } },
-    { env: { GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main` } },
-    { env: { DEPLOYMENT_ENVIRONMENT: "production" } },
-    {
-      mutateEvent: (event) => {
-        event.inputs.confirm = "apply anyway";
-      },
-    },
-    { reviewedPlan: "not-a-plan" },
+  for (const [entry, reason] of [
+    [{ env: { GITHUB_RUN_ATTEMPT: "2" } }, "dispatch-context-refused"],
+    [{ env: { GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main` } }, "dispatch-context-refused"],
+    [{ env: { DEPLOYMENT_ENVIRONMENT: "production" } }, "dispatch-context-refused"],
+    [{ mutateEvent: (event) => (event.inputs.confirm = "apply anyway") }, "dispatch-input-refused"],
+    [{ reviewedPlan: "not-a-plan" }, "dispatch-input-refused"],
+    [{ env: { GITHUB_TOKEN: "" } }, "github-token-unavailable"],
   ]) {
     const candidate = fixture({ mode: "apply", reviewedPlan: "d".repeat(64), ...entry });
-    assert.equal((await candidate.run()).reason, "dispatch-refused");
+    assert.equal((await candidate.run()).reason, reason);
     assert.deepEqual(candidate.sql, []);
     assert.ok(!candidate.calls.includes("terraform init"));
+  }
+});
+
+test("only dry-run accepts an omitted optional plan fingerprint, with the same read-only receipt", async () => {
+  const withEmpty = fixture({ mode: "dry-run" });
+  const omitPlan = (event) => delete event.inputs.reviewed_plan;
+  const omitted = fixture({ mode: "dry-run", mutateEvent: omitPlan });
+  const receipt = await withEmpty.run();
+  assert.equal(receipt.outcome, "dry-run");
+  assert.deepEqual(await omitted.run(), receipt);
+  assert.deepEqual(omitted.sql, withEmpty.sql);
+  assert.ok(omitted.sql.every((query) => !/^(COMMIT|REVOKE|GRANT)\b/u.test(query)));
+
+  for (const options of [
+    { mode: "apply", mutateEvent: omitPlan },
+    { mode: "apply" },
+    { mode: "dry-run", reviewedPlan: "d".repeat(64) },
+    { mode: "dry-run", mutateEvent: (event) => (event.inputs.reviewed_plan = null) },
+    { mode: "dry-run", mutateEvent: (event) => (event.inputs.unexpected = "") },
+  ]) {
+    const candidate = fixture(options);
+    assert.equal((await candidate.run()).reason, "dispatch-input-refused");
+    assert.deepEqual(candidate.calls, ["native-event"]);
+    assert.deepEqual(candidate.sql, []);
   }
 });
 
