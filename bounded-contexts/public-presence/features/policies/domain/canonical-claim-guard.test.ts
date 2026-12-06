@@ -1146,7 +1146,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // route and jargon surfaces. The C1-C7 normalization is unchanged.
   // Repinned when public-web's browser specs moved into the Corten pilot's e2e root: its E2E root leaves the
   // browser-profile surface. The C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "98f1fc61e062e0c49b90c7b2b82345bf9b1cfe759db2f21ebfa3cd91975a6031",
+  // Repinned for the hosted static split: the parser still returns the original flat check chain.
+  [citationFencePaths.staticSurfaces]: "afa2bf029c21923bc7f291855f99e9329ccca3d404725ce104ac60e99ef8b4b2",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
