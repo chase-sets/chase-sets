@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -37,8 +46,10 @@ const STEP = Object.freeze({
   apply: "Apply staging cluster add-ons",
   after: "Capture Helm releases after apply",
   evidence: "Write staging cluster add-on evidence",
+  candidate: "Collect staging ingress maintenance candidate",
   scan: "Scan evidence for the DigitalOcean token",
   upload: "Upload staging cluster add-on evidence",
+  candidateUpload: "Upload scanned staging ingress maintenance candidate",
   restoreDeps: "Prepare staging ingress restore dependencies",
   restore: "Restore verified staging ingress predecessor",
   restoreUpload: "Upload staging ingress restore readback",
@@ -366,6 +377,7 @@ function assertDispatchBoundary(raw) {
   expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
   const inputs = workflow.on.workflow_dispatch.inputs;
   expect(Object.keys(inputs).sort()).toEqual([
+    "capture_maintenance_candidate",
     "confirm",
     "expected_ingress_release",
     "ingress_nginx_only",
@@ -376,6 +388,7 @@ function assertDispatchBoundary(raw) {
     "restore_source_commit",
     "restore_source_run",
   ]);
+  expect(inputs.capture_maintenance_candidate).toMatchObject({ required: false, type: "boolean", default: false });
   expect(inputs.confirm).toMatchObject({ required: true, type: "string" });
   expect(inputs.release_ref).toMatchObject({ required: true, type: "string" });
   expect(inputs.preflight_only).toMatchObject({ type: "boolean", default: false });
@@ -548,7 +561,10 @@ function assertScopedApply(raw) {
   expect(apply.run).toContain("*) echo 'Unknown staging add-on mode.' >&2; exit 1 ;;");
 
   for (const step of allSteps(workflow)) {
-    expect(step["continue-on-error"], `${step.name ?? step.uses} masks a failure`).toBeUndefined();
+    const optionalCandidate = [STEP.candidate, STEP.candidateUpload].includes(step.name);
+    expect(step["continue-on-error"], `${step.name ?? step.uses} changed failure handling`).toBe(
+      optionalCandidate ? true : undefined,
+    );
     if (step.run === undefined) continue;
     if (step.run.includes("\n")) expect(step.run, `${step.name} is not fail-closed`).toMatch(/^set -euo pipefail$/m);
     if (step.name === STEP.apply) continue;
@@ -577,9 +593,17 @@ function assertBoundedEvidence(raw) {
   const workflow = parseYaml(raw);
   const apply = workflow.jobs[APPLY_JOB];
   expect(apply.env.EVIDENCE_DIR).toBe("${{ github.workspace }}/artifacts/staging-cluster-addons");
-  const order = [STEP.before, STEP.probe, STEP.apply, STEP.after, STEP.evidence, STEP.scan, STEP.upload].map((name) =>
-    stepIndex(workflow, name),
-  );
+  const order = [
+    STEP.before,
+    STEP.probe,
+    STEP.apply,
+    STEP.after,
+    STEP.evidence,
+    STEP.candidate,
+    STEP.scan,
+    STEP.upload,
+    STEP.candidateUpload,
+  ].map((name) => stepIndex(workflow, name));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(applySteps(workflow)[0].run).toContain(
     'echo "JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"',
@@ -598,6 +622,7 @@ function assertBoundedEvidence(raw) {
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
   expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
   const after = stepNamed(workflow, STEP.after);
+  expect(after.id).toBe("after-apply");
   expect(after.if).toBe(
     "always() && inputs.ingress_restore == false && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')",
   );
@@ -645,19 +670,41 @@ function assertBoundedEvidence(raw) {
   expect(evidence.run).toContain('> "$EVIDENCE_DIR/staging-cluster-addons-evidence.json"');
   expect(evidence.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
 
+  const candidate = stepNamed(workflow, STEP.candidate);
+  expect(candidate.id).toBe("maintenance-candidate");
+  expect(candidate.if).toBe(
+    "inputs.capture_maintenance_candidate == true && github.ref == 'refs/heads/main' && " +
+      "inputs.release_ref == github.sha && inputs.ingress_nginx_only == true && " +
+      "inputs.preflight_only == false && inputs.ingress_restore == false && " +
+      "steps.apply.outcome == 'success' && steps.after-apply.outcome == 'success' && steps.evidence.outcome == 'success'",
+  );
+  expect(candidate["continue-on-error"]).toBe(true);
+  expect(candidate["timeout-minutes"]).toBe(5);
+  expect(candidate.env).toEqual({
+    DOKS_CLUSTER_IDENTITY: "${{ vars.STAGING_DOKS_KUBE_SYSTEM_UID }}",
+    DOKS_ARGO_ROLLOUTS_ENABLED: "${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED }}",
+  });
+  expect(candidate.run).toContain("https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz");
+  expect(candidate.run).toContain("0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef");
+  expect(apply.env.CANDIDATE_FILE).toBe("${{ github.workspace }}/artifacts/staging-ingress-maintenance-candidate.json");
+
   const scan = stepNamed(workflow, STEP.scan);
   expect(scan.id).toBe("scan");
   expect(scan.if).toBe("always() && steps.evidence.outcome == 'success'");
-  expect(scan.env).toEqual({ [TOKEN]: `\${{ secrets.${TOKEN} }}` });
-  expect(scan.run).toContain(`grep -rFoh -f <(printf '%s\\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "$EVIDENCE_DIR"`);
+  expect(scan.env).toEqual({
+    [TOKEN]: `\${{ secrets.${TOKEN} }}`,
+    CANDIDATE_OUTCOME: "${{ steps.maintenance-candidate.outcome }}",
+  });
+  expect(scan.run).toContain('scan_paths=("$EVIDENCE_DIR")');
+  expect(scan.run).toContain(`grep -rFoh -f <(printf '%s\\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "\${scan_paths[@]}"`);
   expect(scan.run).toContain("| wc -l");
   expect(scan.run).toContain('if [ "$token_count" -ne 0 ]; then');
   expect(scan.run).toContain("certificate-authority-data");
   expect(scan.run).not.toMatch(/grep[^\n]*-e\s+"?\$\{?DIGITALOCEAN_ACCESS_TOKEN/);
 
   const uploads = allSteps(workflow).filter((step) => String(step.uses ?? "").startsWith("actions/upload-artifact@"));
-  expect(uploads).toHaveLength(2);
-  const [upload, restoreUpload] = uploads;
+  expect(uploads).toHaveLength(3);
+  const [upload, candidateUpload, restoreUpload] = uploads;
   expect(upload.name).toBe(STEP.upload);
   expect(upload.if).toBe("always() && steps.scan.outcome == 'success'");
   expect(upload.with).toMatchObject({
@@ -666,6 +713,16 @@ function assertBoundedEvidence(raw) {
     "if-no-files-found": "error",
   });
   expect(upload.with["retention-days"]).toBeGreaterThan(0);
+  expect(candidateUpload.name).toBe(STEP.candidateUpload);
+  expect(candidateUpload.if).toBe(
+    "steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success'",
+  );
+  expect(candidateUpload["continue-on-error"]).toBe(true);
+  expect(candidateUpload.with).toMatchObject({
+    name: "staging-ingress-maintenance-candidate-${{ github.run_id }}-${{ github.run_attempt }}",
+    path: "${{ env.CANDIDATE_FILE }}",
+    "if-no-files-found": "error",
+  });
   expect(restoreUpload.name).toBe(STEP.restoreUpload);
   expect(restoreUpload.if).toBe("steps.ingress-restore.outcome == 'success'");
   expect(restoreUpload.with).toMatchObject({
@@ -723,6 +780,70 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
     rmSync(path.join(dir, "helm-releases-after.json"), { force: true });
     rmdirSync(dir);
   }
+}
+
+function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "staging-ingress-candidate-test-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const common = {
+    RUNNER_TEMP: dir,
+    EVIDENCE_DIR: path.join(dir, "evidence"),
+    CANDIDATE_FILE: path.join(dir, "candidate.json"),
+  };
+  const root = path.join(common.EVIDENCE_DIR, "staging-cluster-addons-evidence.json");
+  const calls = path.join(dir, "calls");
+  const baseline = '{"synthetic":"existing evidence"}\n';
+  const uid = "11111111-2222-4333-8444-555555555555";
+  mkdirSync(common.EVIDENCE_DIR);
+  if (rootEvidence) writeFileSync(root, baseline);
+  const run = (name, variables, prelude = "") => {
+    const result = spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
+      input: `${prelude}\n${stepNamed(parseYaml(source), name).run}`,
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        ...Object.fromEntries(Object.entries(common).map(([key, value]) => [key, value.replaceAll("\\", "/")])),
+        ...variables,
+      },
+      timeout: 15_000,
+      encoding: "utf8",
+    });
+    if (result.error) throw result.error;
+    return result;
+  };
+  const collect = (overrides = {}) =>
+    run(
+      STEP.candidate,
+      {
+        DOKS_CLUSTER_IDENTITY: uid,
+        KUBE_SYSTEM_UID: uid,
+        DOKS_ARGO_ROLLOUTS_ENABLED: "false",
+        PIN_CASE: "accepted",
+        COLLECT_EXIT: "0",
+        ...overrides,
+      },
+      `
+        curl() {
+          printf 'fetch\\n' >> "$RUNNER_TEMP/calls"
+          while [ "$#" -gt 0 ] && [ "$1" != '--output' ]; do shift; done
+          test "$#" -eq 3 && test "$3" = 'https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz' || return 1
+          if [ "$PIN_CASE" != 'missing' ]; then printf 'synthetic archive bytes' > "$2"; fi
+        }
+        if [ "$PIN_CASE" = 'accepted' ]; then
+          sha256sum() { IFS= read -r _; }
+        fi
+        node() {
+          printf 'collect\\n' >> "$RUNNER_TEMP/calls"
+          test "$1" = './scripts/doks-capture-staging-maintenance-receipt.mjs' &&
+            test -s "$DOKS_CERT_MANAGER_ARCHIVE" || return 1
+          printf '%s\\n' '{"status":"candidate","receipt":{"schema":"doks-staging-ingress-receipt-candidate/v1"}}'
+          return "$COLLECT_EXIT"
+        }
+      `,
+    );
+  const scan = (outcome) =>
+    run(STEP.scan, { CANDIDATE_OUTCOME: outcome, DIGITALOCEAN_ACCESS_TOKEN: "synthetic-scan-pattern" });
+  return { baseline, root, calls, candidate: common.CANDIDATE_FILE, collect, scan };
 }
 
 describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
@@ -1561,6 +1682,60 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
 
   it.each(Object.entries(assertions))("holds the %s contract", (_label, assertion) => {
     assertion(source);
+  });
+
+  it.for([
+    ["missing UID pin", { DOKS_CLUSTER_IDENTITY: "" }],
+    ["wrong target UID", { KUBE_SYSTEM_UID: "11111111-2222-4333-8444-555555555556" }],
+    ["missing rollout setting", { DOKS_ARGO_ROLLOUTS_ENABLED: "" }],
+  ])("SYNTHETIC candidate refuses %s before requesting the archive", ([_label, overrides], { onTestFinished }) => {
+    const f = candidateFixture(onTestFinished);
+    expect(f.collect(overrides).status).toBe(1);
+    expect(() => readFileSync(f.calls)).toThrow(/ENOENT/);
+    expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
+    expect(f.scan("failure").status).toBe(0);
+    expect(readFileSync(f.root, "utf8")).toBe(f.baseline);
+  });
+
+  it("SYNTHETIC candidate refuses missing root evidence before requesting the archive", ({ onTestFinished }) => {
+    const f = candidateFixture(onTestFinished, { rootEvidence: false });
+    expect(f.collect().status).toBe(1);
+    expect(() => readFileSync(f.calls)).toThrow(/ENOENT/);
+    expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
+  });
+
+  it.for(["wrong", "missing"])("SYNTHETIC %s archive cannot reach the collector", (pinCase, { onTestFinished }) => {
+    const f = candidateFixture(onTestFinished);
+    const result = f.collect({ PIN_CASE: pinCase });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("pinned cert-manager archive unavailable or mismatched");
+    expect(readFileSync(f.calls, "utf8")).toBe("fetch\n");
+    expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
+    expect(f.scan("failure").status).toBe(0);
+    expect(readFileSync(f.root, "utf8")).toBe(f.baseline);
+  });
+
+  it("SYNTHETIC failed collector output is discarded before unaffected evidence is scanned", ({ onTestFinished }) => {
+    const f = candidateFixture(onTestFinished);
+    expect(f.collect({ COLLECT_EXIT: "1" }).status).toBe(1);
+    expect(readFileSync(f.calls, "utf8")).toBe("fetch\ncollect\n");
+    expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
+    expect(f.scan("failure").status).toBe(0);
+    expect(readFileSync(f.root, "utf8")).toBe(f.baseline);
+  });
+
+  it("SYNTHETIC candidate is staged separately and scanned before upload", ({ onTestFinished }) => {
+    const f = candidateFixture(onTestFinished);
+    expect(f.collect().status).toBe(0);
+    expect(JSON.parse(readFileSync(f.candidate, "utf8")).status).toBe("candidate");
+    expect(f.scan("success").status).toBe(0);
+    for (const material of ["synthetic-scan-pattern", "client-key-data"]) {
+      writeFileSync(f.candidate, material);
+      const scan = f.scan("success");
+      expect(scan.status).toBe(1);
+      expect(scan.stderr).not.toContain(material);
+    }
+    expect(readFileSync(f.root, "utf8")).toBe(f.baseline);
   });
 
   it.each([STEP.before, STEP.after])("collects every status with either Helm CLI in %s", (name) => {
