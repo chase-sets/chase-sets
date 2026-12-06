@@ -30,7 +30,7 @@ function refused(reason) {
   return { outcome: "refused", reason, clusterLoginIsOwner: null, snapshot: null, impact: null, preservation: null };
 }
 
-function protectedDispatch(argv, env) {
+export function protectedDiscoveryTempDispatch(argv, env, workflowPath = workflow) {
   return (
     argv.length === 0 &&
     env.GITHUB_ACTIONS === "true" &&
@@ -38,7 +38,7 @@ function protectedDispatch(argv, env) {
     env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
     env.GITHUB_REF === main &&
     env.GITHUB_REF_PROTECTED === "true" &&
-    env.GITHUB_WORKFLOW_REF === `${repository}/${workflow}@${main}` &&
+    env.GITHUB_WORKFLOW_REF === `${repository}/${workflowPath}@${main}` &&
     /^[0-9a-f]{40}$/.test(env.GITHUB_SHA ?? "") &&
     env.GITHUB_WORKFLOW_SHA === env.GITHUB_SHA &&
     env.DEPLOYMENT_ENVIRONMENT === "staging" &&
@@ -84,7 +84,7 @@ function exactInstance(state, type, name, matches, index, single = false) {
     : null;
 }
 
-function selectTarget(state, clusterId) {
+export function selectDiscoveryTempStateTarget(state, clusterId) {
   if (
     state?.version !== 4 ||
     !Array.isArray(state.resources) ||
@@ -136,7 +136,7 @@ const backend = [
   "-backend-config=use_lockfile=true",
 ];
 
-async function pullState(command, env, directory) {
+export async function pullDiscoveryTempState(command, env, directory, { initialize = true } = {}) {
   const options = {
     cwd: platform,
     timeout: 90_000,
@@ -153,8 +153,41 @@ async function pullState(command, env, directory) {
       TF_DATA_DIR: directory,
     },
   };
-  await command("terraform", ["init", "-input=false", "-lock=false", "-lockfile=readonly", ...backend], options);
+  if (initialize)
+    await command("terraform", ["init", "-input=false", "-lock=false", "-lockfile=readonly", ...backend], options);
   return JSON.parse((await command("terraform", ["state", "pull"], options)).stdout);
+}
+
+export async function prepareDiscoveryTempConnection({ clusterId, authority, env, directory, fetchCa, writeCa }) {
+  const certificate = await fetchCa(
+    { clusterId, digitalOceanToken: env.DIGITALOCEAN_ACCESS_TOKEN },
+    { fetch: (url, options) => fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(10_000) }) },
+  );
+  const caPath = managedPostgresRunnerCaPath(directory);
+  await writeCa(caPath, certificate);
+  const clientEnv = { GITHUB_ACTIONS: "true", DEPLOYMENT_ENVIRONMENT: "staging", RUNNER_TEMP: directory };
+  const connectionString = managedPostgresConnectionUrl(
+    format({
+      protocol: "postgresql:",
+      slashes: true,
+      hostname: authority.host,
+      port: authority.port,
+      auth: `${authority.user}:${authority.password}`,
+      pathname: `/${database}`,
+    }),
+    caPath,
+  );
+  const transport = admitPostgresClientConnection(connectionString, clientEnv).transport;
+  return { transport, clientEnv, connectionString, caDigest: createHash("sha256").update(certificate).digest("hex") };
+}
+
+export async function requireDiscoveryTempSource(command, env) {
+  const git = { cwd: root, timeout: 10_000, env: { PATH: env.PATH, HOME: env.HOME } };
+  if (
+    (await command("git", ["rev-parse", "HEAD"], git)).stdout.trim() !== env.GITHUB_SHA ||
+    (await command("git", ["status", "--porcelain", "--untracked-files=no"], git)).stdout !== ""
+  )
+    throw new Error("source-refused");
 }
 
 export async function runDiscoveryStagingTempPlan(
@@ -170,7 +203,7 @@ export async function runDiscoveryStagingTempPlan(
     create = createPgClient,
   } = {},
 ) {
-  if (!protectedDispatch(argv, env)) return refused("dispatch-refused");
+  if (!protectedDiscoveryTempDispatch(argv, env)) return refused("dispatch-refused");
   let receipt;
   let reason = "dispatch-refused";
   let directory;
@@ -178,43 +211,25 @@ export async function runDiscoveryStagingTempPlan(
     const clusterId = approvedId(JSON.parse(await read(env.GITHUB_EVENT_PATH, "utf8")));
     if (!clusterId) return refused(reason);
     reason = "source-refused";
-    const git = { cwd: root, timeout: 10_000, env: { PATH: env.PATH, HOME: env.HOME } };
-    if (
-      (await command("git", ["rev-parse", "HEAD"], git)).stdout.trim() !== env.GITHUB_SHA ||
-      (await command("git", ["status", "--porcelain", "--untracked-files=no"], git)).stdout !== ""
-    )
-      return refused(reason);
+    await requireDiscoveryTempSource(command, env);
 
     reason = "state-unavailable";
     if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.DIGITALOCEAN_ACCESS_TOKEN) return refused(reason);
     directory = await makeDirectory(join(env.RUNNER_TEMP, "discovery-staging-temp-plan-"));
-    const state = await pullState(command, env, directory);
+    const state = await pullDiscoveryTempState(command, env, directory);
     reason = "state-target-refused";
-    const authority = selectTarget(state, clusterId);
+    const authority = selectDiscoveryTempStateTarget(state, clusterId);
     if (!authority) throw new Error();
 
     reason = "trust-refused";
-    const certificate = await fetchCa(
-      { clusterId, digitalOceanToken: env.DIGITALOCEAN_ACCESS_TOKEN },
-      {
-        fetch: (url, options) => fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(10_000) }),
-      },
-    );
-    const caPath = managedPostgresRunnerCaPath(directory);
-    await writeCa(caPath, certificate);
-    const clientEnv = { GITHUB_ACTIONS: "true", DEPLOYMENT_ENVIRONMENT: "staging", RUNNER_TEMP: directory };
-    const connectionString = managedPostgresConnectionUrl(
-      format({
-        protocol: "postgresql:",
-        slashes: true,
-        hostname: authority.host,
-        port: authority.port,
-        auth: `${authority.user}:${authority.password}`,
-        pathname: `/${database}`,
-      }),
-      caPath,
-    );
-    const transport = admitPostgresClientConnection(connectionString, clientEnv).transport;
+    const { transport, clientEnv, connectionString, caDigest } = await prepareDiscoveryTempConnection({
+      clusterId,
+      authority,
+      env,
+      directory,
+      fetchCa,
+      writeCa,
+    });
     const dispatchRevision = createHash("sha256")
       .update(
         JSON.stringify([
@@ -227,7 +242,7 @@ export async function runDiscoveryStagingTempPlan(
           authority.host,
           authority.port,
           database,
-          createHash("sha256").update(certificate).digest("hex"),
+          caDigest,
         ]),
       )
       .digest("hex");

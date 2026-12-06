@@ -11,6 +11,7 @@ import {
 const exec = promisify(execFile);
 const kinds = { Deployment: "deployments", Rollout: "rollouts", ReplicaSet: "replicaSets", Pod: "pods" };
 const rolloutResource = "rollouts.argoproj.io";
+export const discoveryWriterRuntimeSecret = "chase-sets-platform-runtime";
 
 export function readDiscoveryStagingOwnerInputs(mode, env) {
   if (
@@ -38,7 +39,7 @@ export function readDiscoveryStagingOwnerInputs(mode, env) {
   };
 }
 
-export async function readBoundDiscoveryWriterWorkloads(expectedId, env = process.env, run = exec) {
+function boundStagingKubectl(expectedId, env, run) {
   if (
     env.BOUND_DISCOVERY_STAGING_DOKS_ID !== expectedId ||
     !env.RUNNER_TEMP ||
@@ -47,12 +48,30 @@ export async function readBoundDiscoveryWriterWorkloads(expectedId, env = proces
   ) {
     throw new Error("discovery-staging-kubernetes-cluster-mismatch");
   }
-  const kubectl = (args) =>
+  return (args) =>
     run(
       "kubectl",
       ["--kubeconfig", env.KUBECONFIG, "--namespace", "chase-sets-platform", "--request-timeout=15s", ...args],
       { timeout: 20_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, encoding: "utf8" },
     );
+}
+
+export async function readBoundDiscoveryWriterCaRevision(expectedId, env = process.env, run = exec) {
+  const kubectl = boundStagingKubectl(expectedId, env, run);
+  // Project only object identity and revision; Secret data never enters Node or a receipt.
+  const result = await kubectl([
+    "get",
+    "secret",
+    discoveryWriterRuntimeSecret,
+    '--output=jsonpath={.metadata.uid}{" "}{.metadata.resourceVersion}',
+  ]);
+  const revision = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}) ([0-9]{1,32})$/.exec(result.stdout.trim());
+  if (result.stderr?.trim() || !revision) throw new Error("discovery-staging-writer-ca-revision-unavailable");
+  return revision.slice(1);
+}
+
+export async function readBoundDiscoveryWriterWorkloads(expectedId, env = process.env, run = exec) {
+  const kubectl = boundStagingKubectl(expectedId, env, run);
   // Argo's CRD does not exist on staging clusters where it has never been enabled.
   // A failed discovery request is not evidence of absence.
   const discovery = await kubectl([

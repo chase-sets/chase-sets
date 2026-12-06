@@ -18,9 +18,11 @@ CREATE ROLE discovery_fixture_owner NOLOGIN;
 CREATE ROLE discovery_fixture_app LOGIN;
 CREATE ROLE discovery_fixture_listener LOGIN NOINHERIT;
 CREATE ROLE discovery_fixture_observer LOGIN NOINHERIT;
+CREATE ROLE discovery_fixture_listener_member LOGIN;
 CREATE ROLE discovery_fixture_offline LOGIN;
 CREATE ROLE discovery_fixture_switch NOLOGIN;
 GRANT discovery_fixture_listener TO discovery_fixture_observer WITH INHERIT FALSE, SET FALSE;
+GRANT discovery_fixture_listener TO discovery_fixture_listener_member WITH INHERIT TRUE, SET TRUE, ADMIN TRUE;
 GRANT discovery_fixture_switch TO discovery_fixture_offline WITH INHERIT FALSE, SET TRUE;
 ALTER DATABASE discovery_temp_policy_fixture OWNER TO discovery_fixture_owner;
 
@@ -118,6 +120,14 @@ BEGIN
       WHERE roleid = 'discovery_fixture_listener'::regrole
         AND member = 'discovery_fixture_observer'::regrole
         AND NOT inherit_option AND NOT set_option AND NOT admin_option
+    )
+    OR NOT pg_has_role('discovery_fixture_listener_member', 'discovery_fixture_listener', 'USAGE')
+    OR NOT pg_has_role('discovery_fixture_listener_member', 'discovery_fixture_listener', 'SET')
+    OR NOT EXISTS (
+      SELECT FROM pg_auth_members
+      WHERE roleid = 'discovery_fixture_listener'::regrole
+        AND member = 'discovery_fixture_listener_member'::regrole
+        AND inherit_option AND set_option AND admin_option
     )
     OR EXISTS (
       SELECT FROM pg_auth_members
