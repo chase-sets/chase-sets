@@ -1,0 +1,19 @@
+{
+  "slice": "public-market-pages",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own the public, unauthenticated, SEO-indexable market price-history page per catalog item: the public-safe read composition over the catalog item identity and the market-rollups query API, its API routes, and its UI.",
+    "expectedConsumers": ["Internal pricing module composition", "public-web"]
+  },
+  "deployableContribution": {
+    "deployable": "public-web",
+    "routes": [
+      {
+        "routeId": "market-price-history",
+        "routePath": "market/:slug",
+        "routeType": "route",
+        "sourceContext": "pricing"
+      }
+    ]
+  }
+}

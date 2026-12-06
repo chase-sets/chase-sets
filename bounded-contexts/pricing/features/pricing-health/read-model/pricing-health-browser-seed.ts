@@ -2,13 +2,13 @@ import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool }
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import { applyMoneyRatio } from "@chase-sets/primitives/money";
-import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../features/market-estimates/domain/demand-curve-policy";
-import { FORECAST_LEDGER_LAUNCH_POLICY_VALUE } from "../../features/forecast-ledger/domain/policy";
-import { gradingRulesVersion } from "../../features/forecast-ledger/domain/grade-ledger";
+import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
+import { FORECAST_LEDGER_LAUNCH_POLICY_VALUE } from "../../forecast-ledger/domain/policy";
+import { gradingRulesVersion } from "../../forecast-ledger/domain/grade-ledger";
 import {
   buildRepricingPolicyProjectionHandlers,
   repricingPolicyStreamId,
-} from "../../features/repricing-policies/read-model/projection";
+} from "../../repricing-policies/read-model/projection";
 
 /** Establish only synthetic policy discovery inputs from their actual retained events, never a health summary. */
 export async function projectSyntheticPricingHealthPolicy(

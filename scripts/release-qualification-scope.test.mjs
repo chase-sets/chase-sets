@@ -1018,7 +1018,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect(inventory.registryStatus).toBe("valid");
     expect(inventory.misses).toEqual([]);
     expect(discovered).toContain("bounded-contexts/identity/support/seed-support/account-management-browser.ts");
-    expect(discovered).toContain("bounded-contexts/pricing/support/runtime-support/pricing-health-browser-seed.ts");
+    expect(discovered).toContain(
+      "bounded-contexts/pricing/features/pricing-health/read-model/pricing-health-browser-seed.ts",
+    );
     expect(discovered).toContain(
       "bounded-contexts/catalog/features/source-observations/api/seeding/representative-catalog-asset-preparation.ts",
     );

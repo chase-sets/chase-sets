@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPricingCatalogItemSlug, createSlugBase } from "../support/runtime-support/slugs";
+import { createPricingCatalogItemSlug, createSlugBase } from "../integrations/source/slugs";
 
 // These fixtures intentionally mirror discovery/tests/slugs.test.ts byte-for-byte:
 // Pricing's public market page slug must match discovery's marketplace
