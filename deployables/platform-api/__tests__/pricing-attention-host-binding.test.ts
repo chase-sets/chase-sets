@@ -27,7 +27,7 @@ const sourceId = "pricing-repricing";
 const context = { accountId: "acct-synthetic-seller", now: "2026-12-06T12:00:00.000Z" };
 
 function compose(runtimeProfile: "public" | "landing") {
-  const pricingQuery: PgQueryable["query"] = async (sql) => ({
+  const pricingQuery: PgQueryable["query"] = async (sql: string) => ({
     rows: sql.includes("SELECT count(*)::integer AS count") ? [{ count: 0 } as never] : [],
   });
   const unexpectedDbCall = async (): Promise<never> => {
