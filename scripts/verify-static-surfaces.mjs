@@ -150,15 +150,9 @@ export const VERIFY_STATIC_SCOPED_EXCLUSIONS = Object.freeze({
 });
 
 export function parseVerifyStaticChain(packageJson) {
-  return staticCommands(packageJson, "verify:static").flatMap((link) =>
-    link.command === "pnpm run verify:static:checks" ? staticCommands(packageJson, link.name) : [link],
-  );
-}
-
-function staticCommands(packageJson, name) {
-  const chain = packageJson?.scripts?.[name];
+  const chain = packageJson?.scripts?.["verify:static"];
   if (typeof chain !== "string" || chain.trim() === "") {
-    throw new Error(`package.json scripts.${name} must be a non-empty command chain`);
+    throw new Error("package.json scripts.verify:static must be a non-empty command chain");
   }
   return chain.split(/\s*&&\s*/).map((command) => {
     const match = /^pnpm run ([^\s]+)(?:\s+(.*))?$/.exec(command.trim());

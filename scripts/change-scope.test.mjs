@@ -594,7 +594,7 @@ describe("canonical proof sets:", () => {
     expect(source["continue-on-error"]).toBeUndefined();
     expect(source.steps.slice(-2)).toEqual(
       [
-        ["Run static checks", "checks", "verify:static:checks"],
+        ["Run static checks", "checks", "check:static -- --checks-only"],
         ["Run static script tests", "tests", "test:scripts"],
       ].map(([name, phase, script]) => ({
         name,

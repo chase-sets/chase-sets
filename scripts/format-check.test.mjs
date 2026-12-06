@@ -623,6 +623,6 @@ describe("format-check execution controls", () => {
     const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 
     expect(packageJson.scripts["format:check"]).toBe("node ./scripts/format-check.mjs");
-    expect(packageJson.scripts["verify:static:checks"]).toMatch(/^pnpm run format:check -- --changed && /);
+    expect(packageJson.scripts["verify:static"]).toMatch(/^pnpm run format:check -- --changed && /);
   });
 });
