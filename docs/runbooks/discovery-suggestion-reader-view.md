@@ -111,6 +111,17 @@ stands. Unconfirmed session cleanup makes the entire result `unknown`, as in
 the standard preflight. Use this evidence to scope separately reviewed
 investigation, not to authorize a change.
 
+When the reader is absent with a clean target ACL, or PUBLIC TEMP is a
+target blocker, the same read-only preflight also reports
+`sibling_database_acl` in the job summary. It counts connectable sibling
+databases with PUBLIC CONNECT, and how many of those also grant PUBLIC
+TEMP or CREATE. The receipt omits database names. PUBLIC grants can apply to
+a role despite its narrow grants on Discovery. A positive count is catalog
+evidence, not proof that a managed connection would be admitted; `unknown`
+is not zero. Reconcile sibling access before creating the login. This
+diagnostic neither changes the target verdict nor authorizes changing any
+sibling grants.
+
 `clean_absent_reader` means the measured ACLs do not block handing off to a
 separately authorized staging role administrator. `compliant_existing_reader`
 means the catalog predicate passed, not that the login's provenance or
