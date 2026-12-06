@@ -245,6 +245,10 @@ function classify(rows) {
   };
 }
 
+export async function readDiscoveryStagingReaderAcl(client) {
+  return classify((await client.query(baselineSql, [reader])).rows);
+}
+
 const sharedImpactFields = [
   "application_owner_temp",
   "public_temp_grantor",
@@ -404,7 +408,7 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
     const { rows } = await client.query(sessionSql);
     receipt =
       Array.isArray(rows) && rows.length === 1 && rows[0]?.ok === true && Object.keys(rows[0]).length === 1
-        ? classify((await client.query(baselineSql, [reader])).rows)
+        ? await readDiscoveryStagingReaderAcl(client)
         : unknown("owner_session_refused");
     if (receipt.reasons.includes("public_database_temporary"))
       receipt.public_temp_impact = await readPublicTempImpact(client);
