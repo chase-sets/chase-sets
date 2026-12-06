@@ -37,10 +37,31 @@ function fixture(options = {}) {
       if (verb === "ROLLBACK" && options.loseRollback) throw new Error("private rollback detail");
       if (verb === "COMMIT" && options.loseCommit) throw new Error("private commit detail");
       if (verb === "BEGIN" && options.unknownBegin) return { command: "SELECT" };
+      if (verb === "WITH") {
+        assert.match(sql, /a\.grantee = 0/u);
+        assert.match(sql, /d\.datallowconn AND d\.datname <> current_database\(\)/u);
+        if (options.siblingUnknown) throw new Error("private catalog detail");
+        return {
+          rows: [
+            {
+              siblingDatabases: 2,
+              publicConnect: options.siblingPublicConnect ? 1 : 0,
+              publicConnectAndTemporary: 0,
+              publicConnectAndCreate: 0,
+            },
+          ],
+        };
+      }
       if (verb === "SELECT") {
         if (sql.includes("pg_try_advisory_xact_lock")) {
           assert.deepEqual(params, ["discovery-suggestion-reader-view-lifecycle"]);
           return { rows: [{ ok: !options.busy }] };
+        }
+        if (sql.includes("pg_catalog.has_database_privilege")) {
+          assert.match(sql, /d\.datallowconn AND d\.datname <> current_database\(\)/u);
+          assert.match(sql, /has_database_privilege\(\$1::name, d\.oid, 'CONNECT'\)/u);
+          assert.deepEqual(params, [discoveryStagingReaderRole]);
+          return { rows: [{ ok: !options.readerSiblingConnect }] };
         }
         assert.match(sql, /pg_stat_ssl/u);
         assert.match(sql, /d\.datdba/u);
@@ -93,7 +114,8 @@ function fixture(options = {}) {
             trace.push("read-reader-session");
             assert.match(sql, /pg_stat_ssl/u);
             assert.match(sql, /session_user = 'cs_staging_discovery_suggestion_reader'/u);
-            return { rows: [{ ok: !options.readerDenied }] };
+            assert.match(sql, /has_database_privilege\(session_user, d\.oid, 'CONNECT'\)/u);
+            return { rows: [{ ok: !options.readerDenied && !options.freshSiblingConnect }] };
           },
           async end() {
             trace.push("close-reader");
@@ -118,11 +140,13 @@ test("a named role is created in the locked owner transaction before a separatel
     "SELECT",
     "revalidate-scope",
     "read-acl",
+    "WITH",
     "create-reader",
     "GRANT",
     "GRANT",
     "revalidate-scope",
     "read-acl",
+    "SELECT",
     "COMMIT",
     "close-owner",
     "open-reader",
@@ -153,6 +177,8 @@ test("busy scope, insufficient owner, PUBLIC TEMP and an existing login never at
       "acl-refused",
     ],
     [{ before: installed }, "reader-already-exists"],
+    [{ siblingPublicConnect: true }, "sibling-acl-refused"],
+    [{ siblingUnknown: true }, "sibling-acl-refused"],
   ]) {
     const { run, trace } = fixture(options);
     assert.deepEqual(await run(), no(reason));
@@ -169,6 +195,7 @@ test("post-create scope drift, a changed shared ACL or a credential error rolls 
       "reader-acl-refused",
     ],
     [{ loseCreation: true }, "role-create-refused"],
+    [{ readerSiblingConnect: true }, "reader-sibling-connect-refused"],
   ]) {
     const { run, trace } = fixture(options);
     assert.deepEqual(await run(), no(reason));
@@ -187,7 +214,11 @@ test("an unacknowledged COMMIT or ROLLBACK never reports success or opens the re
 });
 
 test("an acknowledged commit is not replayable when fresh identity, credential revision or close is unverified", async () => {
-  for (const options of [{ readerDenied: true }, { readerTarget: { credentialRevision: "another" } }]) {
+  for (const options of [
+    { readerDenied: true },
+    { freshSiblingConnect: true },
+    { readerTarget: { credentialRevision: "another" } },
+  ]) {
     const { run, trace } = fixture(options);
     assert.deepEqual(await run(), { outcome: "committed-unverified", reason: "reader-login-unconfirmed" });
     assert.equal(trace.filter((entry) => entry === "COMMIT").length, 1);

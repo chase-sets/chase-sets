@@ -1,3 +1,5 @@
+import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
+
 const database = "chase_sets_staging_discovery";
 const stateKey = "landing/staging.tfstate";
 const lifecycleLock = "discovery-suggestion-reader-view-lifecycle";
@@ -6,6 +8,13 @@ const clusterId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const credentialName = /^discovery-suggestion-reader-[a-f0-9]{16}$/u;
 
 export const discoveryStagingReaderRole = "cs_staging_discovery_suggestion_reader";
+
+const noSiblingConnect = (principal) => `NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_database d
+    WHERE d.datallowconn AND d.datname <> current_database()
+      AND pg_catalog.has_database_privilege(${principal}, d.oid, 'CONNECT')
+  )`;
+const readerSiblingIsolation = `SELECT ${noSiblingConnect("$1::name")} AS ok`;
 
 const adminSession = `SELECT (
   current_database() = '${database}' AND NOT pg_is_in_recovery()
@@ -25,6 +34,7 @@ const readerSession = `SELECT (
   AND has_schema_privilege(session_user, 'public', 'USAGE')
   AND NOT has_schema_privilege(session_user, 'public', 'CREATE')
   AND NOT has_table_privilege(session_user, 'public.discovery_search_items', 'SELECT')
+  AND ${noSiblingConnect("session_user")}
 ) AS ok`;
 
 const lockSql = "SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok";
@@ -111,6 +121,9 @@ export async function provisionDiscoveryStagingReader(
     if (before?.baseline?.reader_present === true) reason = "reader-already-exists";
     if (before?.outcome !== "clean_absent_reader" || before.baseline?.reader_present !== false) throw new Error();
 
+    reason = "sibling-acl-refused";
+    if ((await readDiscoveryStagingReaderSiblingAcl(client)).outcome !== "no-public-connect") throw new Error();
+
     reason = "role-create-refused";
     await createReaderRole(client, discoveryStagingReaderRole, scope.credentialRevision);
     await client.query(`GRANT CONNECT ON DATABASE ${database} TO ${discoveryStagingReaderRole}`);
@@ -126,6 +139,8 @@ export async function provisionDiscoveryStagingReader(
       !sameSharedAcl(before, after)
     )
       throw new Error();
+    reason = "reader-sibling-connect-refused";
+    if (!affirmative(await client.query(readerSiblingIsolation, [discoveryStagingReaderRole]))) throw new Error();
 
     reason = "commit-unconfirmed";
     advancingCommit = true;
