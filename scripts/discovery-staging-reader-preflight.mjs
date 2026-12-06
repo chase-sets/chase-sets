@@ -245,17 +245,22 @@ function classify(rows) {
   };
 }
 
-const impactFields = [
+const sharedImpactFields = [
   "application_owner_temp",
   "public_temp_grantor",
-  "wake_listener_present",
-  "wake_listener_login",
-  "wake_listener_connect",
-  "wake_listener_temp",
   "session_visibility_limited",
   "other_session_roles",
   "other_temp_relation_owners",
 ];
+const impactRowFields = [
+  ...sharedImpactFields,
+  "wake_listener_present",
+  "wake_listener_login",
+  "wake_listener_connect",
+  "wake_listener_temp",
+];
+const measuredImpactFields = ["status", ...sharedImpactFields, "wake_listener"];
+const wakeListenerFields = ["present", "login", "connect_after_public_temp_removal", "temp"];
 const tempOutcomes = ["retained", "public_only", "unknown"];
 const countFields = ["observed", "public_only", "unknown"];
 
@@ -264,62 +269,78 @@ function hasExactFields(value, fields) {
     value &&
     typeof value === "object" &&
     !Array.isArray(value) &&
-    Object.keys(value).length === fields.length &&
+    Reflect.ownKeys(value).length === fields.length &&
     fields.every((field) => Object.hasOwn(value, field))
   );
 }
 
 function sanitizeImpactCounts(counts) {
+  if (!hasExactFields(counts, countFields)) return null;
+  const { observed, public_only, unknown } = counts;
   if (
-    !hasExactFields(counts, countFields) ||
-    !countFields.every((field) => Number.isSafeInteger(counts[field]) && counts[field] >= 0) ||
-    counts.public_only + counts.unknown > counts.observed
+    ![observed, public_only, unknown].every((count) => Number.isSafeInteger(count) && count >= 0) ||
+    public_only + unknown > observed
   )
     return null;
-  return { observed: counts.observed, public_only: counts.public_only, unknown: counts.unknown };
+  return { observed, public_only, unknown };
 }
 
 function unavailableImpact(reason) {
   return { status: "unavailable", reason };
 }
 
-function sanitizePublicTempImpact(rows) {
-  const unrecognized = unavailableImpact("catalog_result_unrecognized");
-  if (!Array.isArray(rows) || rows.length !== 1 || !hasExactFields(rows[0], impactFields)) return unrecognized;
-  const row = rows[0];
-  const sessions = sanitizeImpactCounts(row.other_session_roles);
-  const tempOwners = sanitizeImpactCounts(row.other_temp_relation_owners);
+function sanitizeMeasuredPublicTempImpact(impact) {
+  if (!hasExactFields(impact, measuredImpactFields) || impact.status !== "measured") return null;
+  const { application_owner_temp, public_temp_grantor, wake_listener, session_visibility_limited } = impact;
+  if (!hasExactFields(wake_listener, wakeListenerFields)) return null;
+  const { present, login, connect_after_public_temp_removal, temp } = wake_listener;
+  const sessions = sanitizeImpactCounts(impact.other_session_roles);
+  const tempOwners = sanitizeImpactCounts(impact.other_temp_relation_owners);
   if (
     !sessions ||
     !tempOwners ||
-    !tempOutcomes.includes(row.application_owner_temp) ||
-    !["database_owner", "mixed", "other"].includes(row.public_temp_grantor) ||
-    typeof row.session_visibility_limited !== "boolean" ||
-    !(row.wake_listener_present === true
-      ? typeof row.wake_listener_login === "boolean" &&
-        typeof row.wake_listener_connect === "boolean" &&
-        tempOutcomes.includes(row.wake_listener_temp)
-      : row.wake_listener_present === false &&
-        row.wake_listener_login === null &&
-        row.wake_listener_connect === null &&
-        row.wake_listener_temp === null)
+    !tempOutcomes.includes(application_owner_temp) ||
+    !["database_owner", "mixed", "other"].includes(public_temp_grantor) ||
+    typeof session_visibility_limited !== "boolean" ||
+    !(present === true
+      ? typeof login === "boolean" &&
+        typeof connect_after_public_temp_removal === "boolean" &&
+        tempOutcomes.includes(temp)
+      : present === false && login === null && connect_after_public_temp_removal === null && temp === null)
   )
-    return unrecognized;
+    return null;
 
   return {
     status: "measured",
-    application_owner_temp: row.application_owner_temp,
-    public_temp_grantor: row.public_temp_grantor,
-    wake_listener: {
-      present: row.wake_listener_present,
-      login: row.wake_listener_login,
-      connect_after_public_temp_removal: row.wake_listener_connect,
-      temp: row.wake_listener_temp,
-    },
-    session_visibility_limited: row.session_visibility_limited,
+    application_owner_temp,
+    public_temp_grantor,
+    wake_listener: { present, login, connect_after_public_temp_removal, temp },
+    session_visibility_limited,
     other_session_roles: sessions,
     other_temp_relation_owners: tempOwners,
   };
+}
+
+function sanitizePublicTempImpact(rows) {
+  const unrecognized = unavailableImpact("catalog_result_unrecognized");
+  if (!Array.isArray(rows) || rows.length !== 1 || !hasExactFields(rows[0], impactRowFields)) return unrecognized;
+  const row = rows[0];
+  return (
+    sanitizeMeasuredPublicTempImpact({
+      status: "measured",
+      application_owner_temp: row.application_owner_temp,
+      public_temp_grantor: row.public_temp_grantor,
+      wake_listener: {
+        present: row.wake_listener_present,
+        login: row.wake_listener_login,
+        connect_after_public_temp_removal: row.wake_listener_connect,
+        temp: row.wake_listener_temp,
+      },
+      session_visibility_limited: row.session_visibility_limited,
+      other_session_roles: row.other_session_roles,
+      other_temp_relation_owners: row.other_temp_relation_owners,
+    }) ?? unrecognized
+  );
 }
 
 async function readPublicTempImpact(client) {
@@ -406,10 +427,14 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
 
 export function formatDiscoveryStagingReaderPreflightFailure(receipt) {
   if (receipt.outcome !== "blocked" && receipt.outcome !== "unknown") return null;
-  const databaseAcl = receipt.reasons.includes("public_database_temporary")
-    ? `; database_acl_implicit=${receipt.baseline.database_acl_implicit}`
-    : "";
-  return `Discovery staging reader ACL preflight: ${receipt.outcome}; reasons=${receipt.reasons.join(",")}${databaseAcl}`;
+  const publicTempBlocked = receipt.reasons.includes("public_database_temporary");
+  const databaseAcl = publicTempBlocked ? `; database_acl_implicit=${receipt.baseline.database_acl_implicit}` : "";
+  const impact =
+    publicTempBlocked && receipt.outcome === "blocked"
+      ? sanitizeMeasuredPublicTempImpact(receipt.public_temp_impact)
+      : null;
+  const impactSuffix = impact ? `; public_temp_impact=${JSON.stringify(impact)}` : "";
+  return `Discovery staging reader ACL preflight: ${receipt.outcome}; reasons=${receipt.reasons.join(",")}${databaseAcl}${impactSuffix}`;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

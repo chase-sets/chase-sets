@@ -245,11 +245,54 @@ it.each([true, false])(
         other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
       },
     });
-    expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
+    const failure = formatDiscoveryStagingReaderPreflightFailure(receipt);
+    const parts = failure.split("; public_temp_impact=");
+    expect(parts).toHaveLength(2);
+    const [message, impactJson] = parts;
+    expect(message).toBe(
       `Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=${implicit}`,
     );
+    expect(failure).not.toMatch(/[\r\n]/u);
+    expect(JSON.parse(impactJson)).toEqual(receipt.public_temp_impact);
   },
 );
+
+it("omits injected or malformed inventory at the failure reporter", async () => {
+  const receipt = await fixture([publicTemp]).run();
+  const impact = receipt.public_temp_impact;
+  const injected = `SELECT synthetic_query; ${connectionString}\n::error::synthetic_provider_error`;
+  for (const malformed of [
+    undefined,
+    null,
+    [impact],
+    { status: "measured" },
+    { ...impact, status: injected },
+    { ...impact, provider_error: injected },
+    { ...impact, wake_listener_present: true },
+    { ...impact, application_owner_temp: injected },
+    { ...impact, public_temp_grantor: injected },
+    { ...impact, session_visibility_limited: "false" },
+    { ...impact, wake_listener: { ...impact.wake_listener, role: injected } },
+    { ...impact, wake_listener: { ...impact.wake_listener, temp: injected } },
+    { ...impact, other_session_roles: { ...impact.other_session_roles, observed: injected } },
+    { ...impact, other_session_roles: { observed: 1, public_only: 1, unknown: 1 } },
+    { ...impact, other_temp_relation_owners: { ...impact.other_temp_relation_owners, host: injected } },
+    Object.defineProperty({ ...impact }, "toJSON", { value: vi.fn(() => injected) }),
+    { status: "unavailable", reason: injected },
+  ]) {
+    expect(formatDiscoveryStagingReaderPreflightFailure({ ...receipt, public_temp_impact: malformed })).toBe(
+      "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false",
+    );
+  }
+});
+
+it("does not log inventory for another blocker even if supplied", async () => {
+  const { public_temp_impact } = await fixture([publicTemp]).run();
+  const receipt = await fixture([{ ...clean, public_schema_create: true }]).run();
+  expect(formatDiscoveryStagingReaderPreflightFailure({ ...receipt, public_temp_impact })).toBe(
+    "Discovery staging reader ACL preflight: blocked; reasons=public_schema_create",
+  );
+});
 
 it("runs one bounded supplemental SELECT after verification and baseline, before rollback", async () => {
   const { run, client } = fixture([publicTemp]);
@@ -379,17 +422,25 @@ it("retains the blocker on supplemental query failure but not on unconfirmed cle
     return query(sql);
   });
   const blocked = { outcome: "blocked", reasons: ["public_database_temporary"], baseline: publicTemp };
-  expect(await run()).toEqual({
+  const receipt = await run();
+  expect(receipt).toEqual({
     ...blocked,
     public_temp_impact: { status: "unavailable", reason: "catalog_query_refused" },
   });
+  expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
+    "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false",
+  );
   expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
   client.query.mockImplementation(query);
   client.end.mockRejectedValue(new Error(syntheticSecret));
-  expect(await run()).toEqual({
+  const cleanupUnconfirmed = await run();
+  expect(cleanupUnconfirmed).toEqual({
     outcome: "unknown",
     reasons: ["session_cleanup_unconfirmed"],
   });
+  expect(formatDiscoveryStagingReaderPreflightFailure(cleanupUnconfirmed)).toBe(
+    "Discovery staging reader ACL preflight: unknown; reasons=session_cleanup_unconfirmed",
+  );
 });
 
 it.each([
