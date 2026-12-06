@@ -364,19 +364,23 @@ function preservationRoles(state) {
   return { grants: state.roles.filter(({ retained_temp }) => !retained_temp), publicTemp, wake, listenerMembership };
 }
 
+function explicitTempSummary(grants, wake) {
+  const login = grants.filter((role) => role.login).length;
+  return {
+    login,
+    noLogin: grants.length - login,
+    listener: grants.includes(wake),
+    databaseOwnerAlias: grants.some(({ name }) => name === "pg_database_owner"),
+  };
+}
+
 function plannedPreservation(state, snapshot) {
   const { grants, wake, listenerMembership } = preservationRoles(state);
-  const login = grants.filter((role) => role.login).length;
   return {
     digest: createHash("sha256")
       .update(JSON.stringify(["discovery-staging-temp-preservation/v1", snapshot, grants.map((role) => role.oid)]))
       .digest("hex"),
-    explicitTemp: {
-      login,
-      noLogin: grants.length - login,
-      listener: grants.includes(wake),
-      databaseOwnerAlias: grants.some(({ name }) => name === "pg_database_owner"),
-    },
+    explicitTemp: explicitTempSummary(grants, wake),
     listenerMembership,
   };
 }
@@ -388,7 +392,7 @@ function orderedAcl(edges) {
 }
 
 function preservationTransition(state, target) {
-  const { grants, publicTemp } = preservationRoles(state);
+  const { grants, publicTemp, wake, listenerMembership } = preservationRoles(state);
   const after = {
     ...state,
     acl: orderedAcl([
@@ -400,6 +404,7 @@ function preservationTransition(state, target) {
   return {
     after,
     grants,
+    summary: { explicitTemp: explicitTempSummary(grants, wake), listenerMembership },
     plan: createHash("sha256")
       .update(
         JSON.stringify([
@@ -471,7 +476,7 @@ async function catalogPlan(approvedClusterId, dependencies, preserve) {
 
 async function executePolicy(
   { mode, approvedClusterId, reviewedPlan },
-  { openStagingOwner },
+  { openStagingOwner, revalidateScope },
   evidence,
   preserve = false,
 ) {
@@ -480,7 +485,9 @@ async function executePolicy(
     typeof approvedClusterId !== "string" ||
     !clusterId.test(approvedClusterId) ||
     (applying
-      ? typeof reviewedPlan !== "string" || !digest.test(reviewedPlan)
+      ? typeof reviewedPlan !== "string" ||
+        !digest.test(reviewedPlan) ||
+        (preserve && typeof revalidateScope !== "function")
       : mode !== "dry-run" || reviewedPlan !== undefined)
   ) {
     throw refuse("input-refused");
@@ -545,6 +552,14 @@ async function executePolicy(
       }
       const revoked = await client.query(revokeSql).catch(() => undefined);
       if (revoked?.command !== "REVOKE") throw refuse("revoke-unconfirmed");
+      if (preserve) {
+        // Recheck outside-Postgres evidence while DDL can still be rolled back.
+        // The final catalog read follows the remote checks, immediately before COMMIT.
+        const currentScope = await Promise.resolve()
+          .then(() => revalidateScope())
+          .catch(() => null);
+        if (currentScope !== revision) throw refuse("scope-changed");
+      }
       const readback = await readState(client, target, false).catch(() => {
         throw refuse("readback-unavailable");
       });
@@ -561,7 +576,12 @@ async function executePolicy(
       }
     }
     transaction = false;
-    result = { outcome: applying ? "applied" : "dry-run", plan, expectedState };
+    result = {
+      outcome: applying ? "applied" : "dry-run",
+      plan,
+      expectedState,
+      ...transition?.summary,
+    };
   } catch (error) {
     // Never expose credentials, catalog contents or arbitrary driver messages.
     failure = committing

@@ -4,17 +4,22 @@ import { join, resolve } from "node:path";
 import { test } from "vitest";
 import { parse } from "yaml";
 import { runDiscoveryStagingTempPlan } from "./discovery-staging-temp-plan.mjs";
+import { runProtectedDiscoveryTempPreservation } from "./discovery-staging-temp-preserve.mjs";
 
 const source = "a".repeat(40);
 const cluster = "11111111-2222-4333-8444-555555555555";
 const repository = "chase-sets/chase-sets";
 const workflow = ".github/workflows/platform-discovery-staging-temp-plan.yml";
+const preserveWorkflow = ".github/workflows/platform-discovery-staging-temp-preserve.yml";
 const database = "chase_sets_staging_discovery";
 const owner = "synthetic_cluster_login";
 const password = "synthetic :/?#@%";
 const host = "synthetic-primary.db.ondigitalocean.com";
 const runnerTemp = resolve("synthetic-runner-temp");
 const directory = join(runnerTemp, "discovery-staging-temp-plan-synthetic");
+const doks = "22222222-3333-4444-8555-666666666666";
+const imageDigest = `sha256:${"b".repeat(64)}`;
+const image = `registry.digitalocean.com/chase-sets/chase-sets-platform@${imageDigest}`;
 const session = {
   direct_session: true,
   owner_session: true,
@@ -57,7 +62,61 @@ function role(oid, name, flags = {}) {
   };
 }
 
+function workload() {
+  const snapshot = {
+    clusterId: doks,
+    deployments: { items: [] },
+    rollouts: { items: [] },
+    replicaSets: { items: [] },
+    pods: { items: [] },
+  };
+  for (const component of ["platform-worker", "platform-api"]) {
+    const metadata = {
+      namespace: "chase-sets-platform",
+      labels: {
+        "app.kubernetes.io/instance": "chase-sets-platform",
+        "app.kubernetes.io/component": component,
+      },
+    };
+    const name = `chase-sets-platform-chase-sets-platform-${component}`;
+    const containers = [{ name: component, image }];
+    const template = { spec: { containers } };
+    const owner = (kind, uid) => ({ controller: true, kind, uid });
+    snapshot.deployments.items.push({
+      metadata: { ...metadata, uid: name, name, generation: 2 },
+      spec: { replicas: 1, template },
+      status: { observedGeneration: 2, replicas: 1, updatedReplicas: 1, readyReplicas: 1, availableReplicas: 1 },
+    });
+    snapshot.replicaSets.items.push({
+      metadata: { ...metadata, uid: `${name}-rs`, ownerReferences: [owner("Deployment", name)] },
+      spec: { template },
+    });
+    snapshot.pods.items.push({
+      metadata: { ...metadata, uid: `${name}-pod`, ownerReferences: [owner("ReplicaSet", `${name}-rs`)] },
+      spec: { containers },
+      status: {
+        phase: "Running",
+        conditions: [{ type: "Ready", status: "True" }],
+        containerStatuses: [
+          {
+            name: component,
+            image,
+            imageID: image,
+            containerID: "containerd://synthetic",
+            restartCount: 0,
+            ready: true,
+            state: { running: {} },
+          },
+        ],
+      },
+    });
+  }
+  return snapshot;
+}
+
 function fixture(options = {}) {
+  const mode = options.mode;
+  const directoryForRun = mode ? join(runnerTemp, "discovery-staging-temp-preserve-synthetic") : directory;
   const env = {
     GITHUB_ACTIONS: "true",
     GITHUB_REPOSITORY: repository,
@@ -122,11 +181,49 @@ function fixture(options = {}) {
     memberships: [],
     settings: [],
   };
+  if (mode) {
+    env.GITHUB_WORKFLOW_REF = `${repository}/${preserveWorkflow}@refs/heads/main`;
+    env.GITHUB_TOKEN = "synthetic-github-token";
+    env.GITHUB_RUN_ATTEMPT = "1";
+    Object.assign(env, options.env);
+    event.inputs = {
+      confirm:
+        mode === "apply"
+          ? "apply staging Discovery TEMP preservation in reserved window"
+          : "dry-run staging Discovery TEMP preservation",
+      mode,
+      reviewed_plan: options.reviewedPlan ?? "",
+      staging_doks_id: doks,
+      staging_postgres_id: cluster,
+      writer_head: source,
+      writer_run: "1234",
+      writer_attempt: "1",
+    };
+  }
   options.mutateEvent?.(event);
   options.mutateState?.(tfState);
   const calls = [];
   const sql = [];
+  let snapshots = 0;
+  let granted = false;
+  let revoked = false;
   const effects = {
+    async selectWriter({ head, runId, runAttempt, token, now }) {
+      assert.equal(head, source);
+      assert.equal(runId, "1234");
+      assert.equal(runAttempt, 1);
+      assert.equal(token, env.GITHUB_TOKEN);
+      assert.ok(!Number.isNaN(Date.parse(now)));
+      calls.push("writer");
+      return { head, runId, runAttempt, imageDigest };
+    },
+    async readWorkloads(id) {
+      assert.equal(id, doks);
+      calls.push("workloads");
+      const observation = workload();
+      options.mutateWorkload?.(observation, ++snapshots);
+      return observation;
+    },
     async read(path) {
       calls.push("native-event");
       assert.equal(path, env.GITHUB_EVENT_PATH);
@@ -139,7 +236,7 @@ function fixture(options = {}) {
       assert.equal(command, "terraform");
       assert.match(config.cwd.replaceAll("\\", "/"), /\/infrastructure\/digitalocean\/platform$/);
       assert.equal(config.env.TF_WORKSPACE, "default");
-      assert.equal(config.env.TF_DATA_DIR, directory);
+      assert.equal(config.env.TF_DATA_DIR, directoryForRun);
       assert.equal(config.env.TF_CLI_ARGS, undefined);
       assert.equal(config.env.DIGITALOCEAN_ACCESS_TOKEN, undefined);
       if (args[0] === "init") {
@@ -152,15 +249,16 @@ function fixture(options = {}) {
       }
       assert.deepEqual(args, ["state", "pull"]);
       if (options.failure === "terraform") throw new Error("synthetic-state-secret raw state");
+      if (revoked && options.stateDrift) tfState.serial++;
       return { stdout: JSON.stringify(tfState) };
     },
     async makeDirectory(prefix) {
-      assert.equal(prefix, join(runnerTemp, "discovery-staging-temp-plan-"));
-      return directory;
+      assert.equal(prefix, join(runnerTemp, `discovery-staging-temp-${mode ? "preserve" : "plan"}-`));
+      return directoryForRun;
     },
     async remove(path) {
       calls.push("cleanup");
-      assert.equal(path, directory);
+      assert.equal(path, directoryForRun);
       if (options.failure === "cleanup") throw new Error("synthetic-state-secret");
     },
     async fetchCa(input) {
@@ -170,7 +268,7 @@ function fixture(options = {}) {
       return options.ca ?? "synthetic pinned CA";
     },
     async writeCa(path, ca) {
-      assert.equal(path, join(directory, "digitalocean-managed-postgres-ca.pem"));
+      assert.equal(path, join(directoryForRun, "digitalocean-managed-postgres-ca.pem"));
       assert.equal(ca, options.ca ?? "synthetic pinned CA");
     },
     create(url, pgOptions, pgEnv) {
@@ -184,10 +282,10 @@ function fixture(options = {}) {
       assert.deepEqual(Object.fromEntries(target.searchParams), {
         sslmode: "verify-full",
         uselibpqcompat: "true",
-        sslrootcert: join(directory, "digitalocean-managed-postgres-ca.pem"),
+        sslrootcert: join(directoryForRun, "digitalocean-managed-postgres-ca.pem"),
       });
-      assert.equal(pgEnv.RUNNER_TEMP, directory);
-      assert.match(pgOptions.options, /default_transaction_read_only=on/);
+      assert.equal(pgEnv.RUNNER_TEMP, directoryForRun);
+      assert.ok(pgOptions.options.includes(`default_transaction_read_only=${mode === "apply" ? "off" : "on"}`));
       return {
         on(name) {
           assert.equal(name, "error");
@@ -204,20 +302,104 @@ function fixture(options = {}) {
           if (query.includes("pg_try_advisory_xact_lock")) return { rows: [{ locked: true }] };
           if (query.startsWith("WITH RECURSIVE")) {
             if (options.failure === "catalog") throw new Error("synthetic raw catalog in driver message");
+            const state = structuredClone({ ...catalog, owner_name: options.databaseOwner ?? owner });
+            if (revoked) {
+              assert.equal(granted, true);
+              state.acl.splice(1, 1);
+              state.acl.push([10, 30, "TEMPORARY", false]);
+              state.roles[2].retained_temp = true;
+            }
             const row = {
               ...session,
+              read_only: mode !== "apply",
               ...options.session,
-              state: { ...catalog, owner_name: options.databaseOwner ?? owner },
+              state,
             };
             return { rows: options.noTarget ? [] : [row] };
           }
+          if (query.startsWith("GRANT ")) granted = true;
+          if (query.startsWith("REVOKE ")) revoked = true;
+          if (query === "COMMIT" && options.failure === "commit") throw new Error("synthetic owner credential");
           return { command: query.split(" ")[0] };
         },
       };
     },
   };
-  return { calls, sql, run: () => runDiscoveryStagingTempPlan(options.argv ?? [], env, effects) };
+  const runner = mode ? runProtectedDiscoveryTempPreservation : runDiscoveryStagingTempPlan;
+  return { calls, sql, run: () => runner(options.argv ?? [], env, effects) };
 }
+
+test("protected dry-run and apply bind actual owner, staging state and ready workload with a fresh precommit recheck", async () => {
+  const dry = fixture({ mode: "dry-run" });
+  const plan = await dry.run();
+  assert.equal(plan.outcome, "dry-run");
+  assert.match(plan.plan, /^[a-f0-9]{64}$/);
+  assert.match(plan.expectedState, /^[a-f0-9]{64}$/);
+  assert.deepEqual(plan.explicitTemp, { login: 1, noLogin: 0, listener: true, databaseOwnerAlias: false });
+  assert.equal(plan.listenerMembership.asMember.edges, 0);
+  assert.equal(plan.listenerMembership.asGrantedRole.edges, 0);
+  assert.equal(dry.sql.at(-1), "ROLLBACK");
+  assert.equal(dry.calls.filter((call) => call === "workloads").length, 1);
+  assert.ok(dry.calls.indexOf("workloads") < dry.calls.indexOf("terraform state"));
+  const apply = fixture({ mode: "apply", reviewedPlan: plan.plan });
+  assert.deepEqual(await apply.run(), { ...plan, outcome: "applied" });
+  assert.equal(apply.calls.filter((call) => call === "terraform state").length, 2);
+  assert.equal(apply.calls.filter((call) => call === "workloads").length, 2);
+  assert.equal(apply.sql.at(-1), "COMMIT");
+  assert.deepEqual(apply.calls.slice(-2), ["close", "cleanup"]);
+});
+
+test("wrong workflow, replay, production, and unapproved plan shape refuse before credential use", async () => {
+  for (const entry of [
+    { env: { GITHUB_RUN_ATTEMPT: "2" } },
+    { env: { GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main` } },
+    { env: { DEPLOYMENT_ENVIRONMENT: "production" } },
+    {
+      mutateEvent: (event) => {
+        event.inputs.confirm = "apply anyway";
+      },
+    },
+    { reviewedPlan: "not-a-plan" },
+  ]) {
+    const candidate = fixture({ mode: "apply", reviewedPlan: "d".repeat(64), ...entry });
+    assert.equal((await candidate.run()).reason, "dispatch-refused");
+    assert.deepEqual(candidate.sql, []);
+    assert.ok(!candidate.calls.includes("terraform init"));
+  }
+});
+
+test("apply refuses preexisting workload drift before DDL and rolls back on precommit state or pod drift", async () => {
+  const { plan } = await fixture({ mode: "dry-run" }).run();
+  const replacePod = (snapshot) => {
+    snapshot.pods.items[0].metadata.uid += "-replaced";
+  };
+  for (const [options, reason] of [
+    [{ mutateWorkload: replacePod }, "plan-changed"],
+    [
+      {
+        mutateWorkload: (snapshot, n) => {
+          if (n === 2) replacePod(snapshot);
+        },
+      },
+      "scope-changed",
+    ],
+    [{ stateDrift: true }, "scope-changed"],
+  ]) {
+    const candidate = fixture({ mode: "apply", reviewedPlan: plan, ...options });
+    assert.equal((await candidate.run()).reason, reason);
+    assert.equal(
+      candidate.sql.some((sql) => sql.startsWith("GRANT ")),
+      reason === "scope-changed",
+    );
+    assert.equal(candidate.sql.at(-1), "ROLLBACK");
+  }
+  const candidate = fixture({ mode: "apply", reviewedPlan: plan, failure: "commit" });
+  const receipt = await candidate.run();
+  assert.equal(receipt.reason, "commit-unconfirmed");
+  assert.equal(receipt.plan, undefined);
+  assert.equal(candidate.sql.at(-1), "COMMIT");
+  assert.ok(!candidate.sql.includes("ROLLBACK"));
+});
 
 test("workflow has only the protected main dispatch and one secret-bearing fixed read step", async () => {
   const { on, jobs, permissions } = parse(await readFile(workflow, "utf8"));
@@ -263,6 +445,47 @@ test("workflow has only the protected main dispatch and one secret-bearing fixed
         file === workflow && jobId === "plan-public-temp" && stepAnchor === `name:${read.name}#4`,
     ),
   );
+});
+
+test("preservation has only a first-attempt manual staging job, with the declared secret ingress and deploy exclusion", async () => {
+  const { on, jobs, permissions } = parse(await readFile(preserveWorkflow, "utf8"));
+  assert.deepEqual(Object.keys(on), ["workflow_dispatch"]);
+  assert.deepEqual(on.workflow_dispatch.inputs.mode.options, ["dry-run", "apply"]);
+  assert.equal(on.workflow_dispatch.inputs.reviewed_plan.default, "");
+  assert.deepEqual(permissions, {});
+  assert.deepEqual(Object.keys(jobs), ["preserve-temp"]);
+  const job = jobs["preserve-temp"];
+  assert.equal(job.environment, "staging");
+  assert.match(job.if, /github.ref_protected && github.run_attempt == '1'/);
+  assert.match(job.if, /inputs.reviewed_plan != ''/);
+  assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
+  assert.deepEqual(job.concurrency, { group: "platform-deploy-staging", "cancel-in-progress": false });
+  assert.equal(job.steps[0].with.ref, "${{ github.sha }}");
+  assert.equal(job.steps[0].with["persist-credentials"], false);
+  assert.ok(job.steps.slice(0, 4).every((step) => !step.env && !step.run));
+  const [exec] = job.steps.slice(4);
+  assert.equal(job.steps.length, 5);
+  assert.match(exec.run, /-backend-config=key=doks\/staging\.tfstate/);
+  assert.match(exec.run, /"\$cluster_id" != "\$DISCOVERY_STAGING_DOKS_ID"/);
+  assert.match(
+    exec.run,
+    /node --import tsx scripts\/discovery-staging-temp-preserve\.mjs \| tee -a "\$GITHUB_STEP_SUMMARY"/,
+  );
+  const { grants } = JSON.parse(
+    await readFile(".github/authority/platform-discovery-staging-temp-preserve/preserve-temp.json", "utf8"),
+  );
+  const manifest = JSON.parse(await readFile("scripts/managed-postgres-authority-manifest.json", "utf8"));
+  assert.deepEqual(
+    manifest.grants.filter(({ file }) => file === preserveWorkflow),
+    grants,
+  );
+  assert.deepEqual(
+    Object.values(exec.env)
+      .flatMap((value) => /^\$\{\{ secrets\.(\w+) \}\}$/.exec(value)?.[1] ?? [])
+      .sort(),
+    grants.map(({ secretName }) => secretName),
+  );
+  assert.ok(grants.every(({ jobId, stepAnchor }) => jobId === "preserve-temp" && stepAnchor === `name:${exec.name}#5`));
 });
 
 test("native source and inputs refuse arbitrary workflows, branches, modes, worktrees, and UUIDs before state access", async () => {

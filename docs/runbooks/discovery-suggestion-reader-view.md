@@ -192,20 +192,38 @@ candidate explicit TEMP grant counts for existing login and NOLOGIN roles,
 including those not currently connected or reachable. The candidate digest
 binds that replacement set to the private snapshot; it is not a grant list
 and cannot authorize either transaction. No role names, OIDs, SQL commands,
-catalog rows or credentials are emitted. There is no live apply runner.
+catalog rows or credentials are emitted.
 
-The unwired preservation core takes a separate workload-bound `dry-run` receipt.
+The **Preserve staging Discovery TEMP grants** workflow is the only dispatch
+for the replacement. Use protected `main` and attempt 1, with the current
+applied writer SHA/run/attempt and the independently approved staging DOKS and
+primary Postgres UUIDs. It shares staging's deployment exclusion, but the host
+must also reserve the projection and database administration window and verify
+that no other staging client configuration is changing.
+
+Dispatch `dry-run` with `dry-run staging Discovery TEMP preservation` and no
+reviewed fingerprint. Inspect its successful receipt and compare it to the
+catalog impact evidence. Only with that receipt and the reserved staging
+window, dispatch `apply` with
+`apply staging Discovery TEMP preservation in reserved window` and the exact
+`plan` as `reviewed_plan`. Both modes verify the current writer and ready
+API/worker workloads before opening the direct owner connection. Apply also
+rechecks the private staging state target and ready workload configuration
+inside the rollback boundary, before the last catalog read and COMMIT.
+
 The grant set is recomputed from the actual owner session before any write. A
 different role graph, ACL or workload scope refuses without changing the database.
 The transaction grants only non-grantable TEMP to existing roles that would lose
 it, revokes only PUBLIC TEMP, then compares the full catalog and effective
 privileges before committing. It neither provisions a reader nor grants TEMP to
 roles created later. A failed grant, revoke or readback rolls back. An uncertain
-commit must be reconciled read-only before any subsequent action.
+commit or missing success receipt must be reconciled read-only before any
+subsequent action. Do not rerun an apply. The valid receipt retains only the
+outcome, source SHA, plan and expected-state fingerprints, and anonymous grant
+and listener-edge counts.
 
-Before any apply, the Platform host must separately authorize and review an
-apply runner and its actual-owner connection adapter. The existing core's
-mutation path is not exposed by the planner. An apply adapter's
+The workload-bound runner does not expose the revoke-only path below. That
+path still has no staging dispatcher. An apply adapter's
 `openStagingOwner({ mode, approvedClusterId })` must return the dedicated,
 already connected `client` and its verified `target` together:
 

@@ -113,6 +113,7 @@ function fixture({
   rollbackError,
   closeError,
   busy,
+  revalidate = () => "a".repeat(64),
 } = {}) {
   const calls = [];
   let mutated = false;
@@ -153,6 +154,10 @@ function fixture({
     },
   };
   const dependencies = {
+    async revalidateScope() {
+      calls.push("REVALIDATE");
+      return revalidate();
+    },
     async openStagingOwner(input) {
       assert.equal(input.approvedClusterId, clusterId);
       mode = input.mode;
@@ -202,7 +207,34 @@ test("the workload-bound preservation plan installs exactly the replacement ACL 
   const apply = fixture();
   assert.deepEqual(await apply.runPreservation("apply", dryRun.plan), { ...dryRun, outcome: "applied" });
   assert.deepEqual(writes(apply), [grant, revoke, "COMMIT"]);
+  assert.ok(apply.calls.indexOf(revoke) < apply.calls.indexOf("REVALIDATE"));
+  const checked = apply.calls.indexOf("REVALIDATE");
+  assert.equal(apply.calls[checked + 1], "SELECT pg_stat_clear_snapshot()");
+  assert.match(apply.calls[checked + 2], /^WITH RECURSIVE/);
   assert.deepEqual(apply.calls.slice(-2), ["COMMIT", "END"]);
+});
+
+test("preservation rolls back grants and revoke if staging scope cannot be reproduced before commit", async () => {
+  const { plan } = await fixture().runPreservation();
+  for (const revalidate of [
+    () => "c".repeat(64),
+    () => {
+      throw new Error("unexpected private infrastructure detail");
+    },
+  ]) {
+    const db = fixture({ revalidate });
+    await assertRefusal(db.runPreservation("apply", plan), "scope-changed");
+    assert.deepEqual(writes(db), [grant, revoke]);
+    assert.deepEqual(db.calls.slice(-3), ["REVALIDATE", "ROLLBACK", "END"]);
+  }
+
+  await assertRefusal(
+    runDiscoveryStagingTempPreservation(
+      { mode: "apply", approvedClusterId: clusterId, reviewedPlan: plan },
+      { openStagingOwner: () => assert.fail("must not connect") },
+    ),
+    "input-refused",
+  );
 });
 
 test("a catalog receipt, changed scope, or changed catalog cannot authorize preservation writes", async () => {
