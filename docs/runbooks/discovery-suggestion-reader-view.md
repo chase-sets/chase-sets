@@ -132,10 +132,11 @@ observed. None of that identifies disconnected clients, establishes PUBLIC
 CONNECT, proves the application login owns the database, or authorizes apply.
 
 After independent source review, publication and separate host authorization,
-the **Plan staging Discovery PUBLIC TEMP policy** dispatch can collect the first
-owner-backed catalog plan. Use protected `main`, the confirmation
-`plan staging Discovery PUBLIC TEMP` and an independently approved staging
-primary UUID. There is no apply input or alternate branch. The fixed step
+the **Plan staging Discovery PUBLIC TEMP policy** dispatch can collect a
+preservation candidate. Use protected `main`, the confirmation
+`plan staging Discovery TEMP preservation` and an independently approved staging
+primary UUID. The old revoke-only confirmation is refused. There is no apply
+input or alternate branch. The fixed step
 checks the native dispatch and exact checkout, reads only
 `landing/staging.tfstate`, and requires one current
 `digitalocean_database_cluster.postgres[0]` and
@@ -183,6 +184,16 @@ existing effective access without changing memberships or granting TEMP to
 the reader, and specify how later roles get TEMP if they need it. If those
 properties cannot be proved for the actual staging catalog and clients, leave
 PUBLIC unchanged.
+
+The new receipt reports anonymous listener membership counts separately for
+roles granted to the listener and memberships granting the listener role to
+others. Each direction has counts for INHERIT, SET and ADMIN. It also reports
+candidate explicit TEMP grant counts for existing login and NOLOGIN roles,
+including those not currently connected or reachable. The candidate digest
+binds that replacement set to the private snapshot; it is not a grant list
+and cannot authorize the revoke-only core. No role names, OIDs, SQL commands,
+catalog rows or credentials are emitted. A live apply path for this replacement
+does not exist yet.
 
 Before any apply, the Platform host must separately authorize and review an
 apply runner and its actual-owner connection adapter. The existing core's

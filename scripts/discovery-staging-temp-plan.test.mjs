@@ -80,7 +80,7 @@ function fixture(options = {}) {
   const event = {
     repository: { full_name: repository },
     ref: "main",
-    inputs: { confirm: "plan staging Discovery PUBLIC TEMP", staging_postgres_id: cluster },
+    inputs: { confirm: "plan staging Discovery TEMP preservation", staging_postgres_id: cluster },
   };
   const tfState = {
     version: 4,
@@ -227,6 +227,7 @@ test("workflow has only the protected main dispatch and one secret-bearing fixed
   assert.deepEqual(Object.keys(jobs), ["plan-public-temp"]);
   const job = jobs["plan-public-temp"];
   assert.match(job.if, /github\.ref == 'refs\/heads\/main' && github\.ref_protected/);
+  assert.match(job.if, /inputs\.confirm == 'plan staging Discovery TEMP preservation'/);
   assert.equal(job.environment, "staging");
   assert.ok(job["timeout-minutes"] <= 10);
   assert.deepEqual(job.concurrency, { group: "staging-discovery-public-temp-plan", "cancel-in-progress": false });
@@ -281,7 +282,7 @@ test("native source and inputs refuse arbitrary workflows, branches, modes, work
     [{ argv: ["apply"] }, "dispatch-refused"],
     [{ mutateEvent: (e) => (e.inputs.apply = true) }, "dispatch-refused"],
     [{ mutateEvent: (e) => (e.ref = "refs/tags/main") }, "dispatch-refused"],
-    [{ mutateEvent: (e) => (e.inputs.confirm = "PLAN staging Discovery PUBLIC TEMP") }, "dispatch-refused"],
+    [{ mutateEvent: (e) => (e.inputs.confirm = "plan staging Discovery PUBLIC TEMP") }, "dispatch-refused"],
     [{ mutateEvent: (e) => (e.inputs.staging_postgres_id = "synthetic-wrong") }, "dispatch-refused"],
     [{ head: "b".repeat(40) }, "source-refused"],
     [{ dirty: " M scripts/discovery-staging-temp-plan.mjs\n" }, "source-refused"],
@@ -332,6 +333,13 @@ test("the planner couples the exact checkout, read-only SQL snapshot, state revi
   assert.match(receipt.snapshot, /^[0-9a-f]{64}$/);
   assert.equal(receipt.impact.publicConnect, true);
   assert.equal(receipt.impact.publicOnlyEligible.intendedListener, 1);
+  assert.match(receipt.preservation.digest, /^[0-9a-f]{64}$/);
+  assert.deepEqual(receipt.preservation.explicitTemp, {
+    login: 1,
+    noLogin: 0,
+    listener: true,
+    databaseOwnerAlias: false,
+  });
   assert.equal(receipt.plan, undefined);
   assert.deepEqual(f.calls.slice(-4), ["create-client", "connect", "close", "cleanup"]);
   assert.equal(f.sql[0], "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY");
@@ -383,6 +391,7 @@ test("Terraform, CA, driver, catalog and cleanup errors produce only one sanitiz
       clusterLoginIsOwner: null,
       snapshot: null,
       impact: null,
+      preservation: null,
       sourceRevision: source,
     });
     assert.equal(f.calls.at(-1), "cleanup");

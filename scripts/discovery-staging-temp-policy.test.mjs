@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { planDiscoveryStagingTempPolicy, runDiscoveryStagingTempPolicy } from "./discovery-staging-temp-policy.mjs";
+import {
+  planDiscoveryStagingTempPolicy,
+  planDiscoveryStagingTempPreservation,
+  runDiscoveryStagingTempPolicy,
+} from "./discovery-staging-temp-policy.mjs";
 
 const clusterId = "11111111-2222-4333-8444-555555555555";
 const database = "chase_sets_staging_discovery";
@@ -152,11 +156,109 @@ function fixture({
   return {
     calls,
     plan: () => planDiscoveryStagingTempPolicy(clusterId, dependencies),
+    preserve: () => planDiscoveryStagingTempPreservation(clusterId, dependencies),
     run(mode = "dry-run", reviewedPlan) {
       return runDiscoveryStagingTempPolicy({ mode, approvedClusterId: clusterId, reviewedPlan }, dependencies);
     },
   };
 }
+
+test("preservation includes disconnected roles and reports listener edges in both directions without identities", async () => {
+  const changeBefore = (state) => {
+    state.roles.push(role(60, "private_public_only_login", { retained_temp: false }));
+    state.acl.pop(); // The fixture database owner alias has no independent TEMP grant.
+    state.roles.at(-2).retained_temp = false;
+    for (const current of state.roles.filter(({ oid }) => [30, 40, 50].includes(oid))) current.has_memberships = true;
+    state.memberships = [
+      {
+        oid: "1",
+        grantor: "10",
+        member: "30",
+        roleid: "50",
+        inherit_option: false,
+        set_option: true,
+        admin_option: false,
+      },
+      {
+        oid: "2",
+        grantor: "10",
+        member: "40",
+        roleid: "30",
+        inherit_option: true,
+        set_option: false,
+        admin_option: true,
+      },
+    ];
+  };
+  const db = fixture({ changeBefore });
+  const receipt = await db.preserve();
+  assert.equal(receipt.outcome, "planned");
+  assert.match(receipt.preservation.digest, /^[0-9a-f]{64}$/);
+  assert.deepEqual(receipt.preservation.explicitTemp, {
+    login: 2,
+    noLogin: 2,
+    listener: true,
+    databaseOwnerAlias: true,
+  });
+  assert.deepEqual(receipt.preservation.listenerMembership, {
+    asMember: { edges: 1, inherit: 0, set: 1, admin: 0 },
+    asGrantedRole: { edges: 1, inherit: 1, set: 0, admin: 1 },
+  });
+  assert.equal(receipt.plan, undefined);
+  assert.doesNotMatch(
+    JSON.stringify(receipt),
+    /private_public_only_login|synthetic_database_owner|cs_staging_discovery/,
+  );
+  assert.ok(db.calls.includes("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"));
+  assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+  assert.ok(!db.calls.some((sql) => /^(?:COMMIT|GRANT|REVOKE|ALTER|CREATE)/.test(sql)));
+  const changed = await fixture({
+    changeBefore(state) {
+      changeBefore(state);
+      state.memberships[0].set_option = false;
+    },
+  }).preserve();
+  assert.notEqual(changed.preservation.digest, receipt.preservation.digest);
+  const legacy = fixture();
+  await assertRefusal(legacy.run("apply", receipt.preservation.digest), "plan-changed");
+  assert.ok(!legacy.calls.includes(revoke));
+});
+
+test("preservation refuses an ambiguous role graph or already-existing reader and withholds unsafe receipts", async () => {
+  const edge = {
+    oid: "1",
+    grantor: "10",
+    member: "30",
+    roleid: "50",
+    inherit_option: false,
+    set_option: true,
+    admin_option: false,
+  };
+  for (const [changeBefore, reason] of [
+    [(state) => state.memberships.push({ ...edge, roleid: "73" }), "membership-visibility-refused"],
+    [(state) => state.memberships.push({ ...edge, roleid: "050" }), "membership-visibility-refused"],
+    [(state) => state.memberships.push({ ...edge, set_option: null }), "membership-visibility-refused"],
+    [(state) => state.memberships.push(edge), "membership-visibility-refused"],
+    [(state) => state.roles.push(role(70, "cs_staging_discovery_suggestion_reader")), "reader-already-exists"],
+    [(state) => state.roles.push(role(70, "cs_staging_discovery")), "catalog-unrecognized"],
+    [(state) => (state.explicit_acl = false), "public-acl-refused"],
+  ]) {
+    const db = fixture({ changeBefore });
+    const receipt = await db.preserve();
+    assert.equal(receipt.reason, reason);
+    assert.equal(receipt.preservation, null);
+    assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+  }
+  for (const [fault, reason] of [
+    [{ rollbackError: true }, "rollback-unconfirmed"],
+    [{ closeError: true }, "connection-close-unconfirmed"],
+  ]) {
+    const receipt = await fixture(fault).preserve();
+    assert.equal(receipt.reason, reason);
+    assert.equal(receipt.snapshot, null);
+    assert.equal(receipt.preservation, null);
+  }
+});
 
 function assertRefusal(promise, reason) {
   return assert.rejects(promise, { message: `discovery-staging-temp-${reason}` });
