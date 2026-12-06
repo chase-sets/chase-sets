@@ -359,6 +359,48 @@
       "purpose": "digitalocean-ops"
     },
     {
+      "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
+      "jobId": "install-views",
+      "stepAnchor": "name:Configure checked staging Kubernetes context#5",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "digitalocean-ops"
+    },
+    {
+      "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
+      "jobId": "install-views",
+      "stepAnchor": "name:Configure checked staging Kubernetes context#5",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
+      "jobId": "install-views",
+      "stepAnchor": "name:Configure checked staging Kubernetes context#5",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
+      "jobId": "install-views",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
+      "jobId": "install-views",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
+      "jobId": "install-views",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
       "file": ".github/workflows/marketplace-easypost-refund-event-replay.yml",
       "jobId": "easypost-refund-event-replay",
       "stepAnchor": "job",

@@ -281,6 +281,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "corten-pilot.yml": "ci",
     "ci-image-mirrors.yml": "release",
     "discovery-suggestion-image-publish.yml": "release",
+    "discovery-suggestion-staging-owner.yml": "release",
     "issue-form-labels.yml": "ci",
     "issue-readiness.yml": "ci",
     "marketplace-easypost-refund-event-replay.yml": "release",
