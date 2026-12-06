@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { acquireHeavySlot } from "./lib/heavy-slot.mjs";
 import { buildPackageManagerInvocation } from "./lib/process.mjs";
 import { readJson, repoRoot } from "./lib/repo.mjs";
-import { parseVerifyStaticChain } from "./verify-static-surfaces.mjs";
+import { parseVerifyStaticChain } from "./lib/verify-static-chain.mjs";
 
 function runPnpm(args) {
   const invocation = buildPackageManagerInvocation(args);

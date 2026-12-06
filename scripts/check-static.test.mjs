@@ -1,6 +1,10 @@
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runStaticChecks } from "./check-static.mjs";
+import { buildMinimalProcessEnvironment } from "./lib/process.mjs";
 import { readJson, repoRoot } from "./lib/repo.mjs";
 
 describe("static check entrypoint", () => {
@@ -33,6 +37,52 @@ describe("static check entrypoint", () => {
     );
     expect(loadPackage).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("refuses direct invocations before evaluating dependencies in an uninstalled checkout", () => {
+    const fixture = mkdtempSync(path.join(tmpdir(), "check-static-admission-"));
+    const checkout = path.join(fixture, "checkout");
+    const controller = path.join(fixture, ".orchestrator");
+    try {
+      mkdirSync(path.join(checkout, "scripts", "lib"), { recursive: true });
+      mkdirSync(controller);
+      for (const relativePath of [
+        "scripts/check-static.mjs",
+        "scripts/verify-static-surfaces.mjs",
+        "scripts/lib/heavy-slot.mjs",
+        "scripts/lib/process.mjs",
+        "scripts/lib/repo.mjs",
+        "scripts/lib/verify-static-chain.mjs",
+      ]) {
+        copyFileSync(path.join(repoRoot, relativePath), path.join(checkout, relativePath));
+      }
+      const marker = "SYNTHETIC_STATIC_BODY_STARTED";
+      const pnpm = path.join(fixture, "pnpm-fixture.cjs");
+      writeFileSync(pnpm, `console.log("${marker}");\n`);
+      writeFileSync(
+        path.join(checkout, "package.json"),
+        JSON.stringify({ scripts: { "verify:static": "pnpm run synthetic:body && pnpm run test:scripts" } }),
+      );
+      writeFileSync(path.join(controller, "invoke-heavy-verifier.ps1"), "# Inert fixture.\n");
+      writeFileSync(
+        path.join(controller, "heavy-slot.cjs"),
+        'module.exports = (kind) => { console.error("synthetic refusal: " + kind); process.exit(73); };\n',
+      );
+      for (const args of [[], ["--", "--checks-only"]]) {
+        const run = spawnSync(process.execPath, [path.join(checkout, "scripts", "check-static.mjs"), ...args], {
+          cwd: checkout,
+          env: buildMinimalProcessEnvironment(process.env, { npm_execpath: pnpm }),
+          encoding: "utf8",
+          windowsHide: true,
+        });
+        expect(run.error).toBeUndefined();
+        expect(run.status, run.stderr).toBe(73);
+        expect(run.stderr.trim()).toBe("synthetic refusal: repository-gate");
+        expect(run.stdout).not.toContain(marker);
+      }
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   it("preserves a failed check status and does not run later checks", () => {

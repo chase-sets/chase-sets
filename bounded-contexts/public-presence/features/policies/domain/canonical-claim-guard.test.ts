@@ -1146,7 +1146,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // route and jargon surfaces. The C1-C7 normalization is unchanged.
   // Repinned when public-web's browser specs moved into the Corten pilot's e2e root: its E2E root leaves the
   // browser-profile surface. The C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "98f1fc61e062e0c49b90c7b2b82345bf9b1cfe759db2f21ebfa3cd91975a6031",
+  // The static command parser moved without changes so admission does not load TypeScript.
+  [citationFencePaths.staticSurfaces]: "d3d674b5bbe6a0881ea5e9bd9a86b89b57ab01e84f24afd177e8696b6c82ee15",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
