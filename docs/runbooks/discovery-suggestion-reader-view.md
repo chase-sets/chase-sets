@@ -165,6 +165,25 @@ unavailable, not zero. `planned` describes catalog evidence only. Neither it
 nor a refusal is an apply receipt, proof of deployed listener scope, or
 permission to change grants or provision the reader.
 
+The [first owner-backed staging plan](https://github.com/chase-sets/chase-sets/actions/runs/47647504764/job/146075718430)
+refused. The application had independent TEMP; 32 other logins and 11
+reachable NOLOGIN roles did not. The listener had a membership edge, but the
+receipt did not say which direction it went or whether it allowed inheritance
+or SET ROLE. Do not treat a listener fix alone as sufficient, or retry the
+revoke-only plan on that receipt.
+
+The disposable [PostgreSQL 18 fixture](../../scripts/fixtures/discovery-temp-preservation.pg18.sql)
+demonstrates a different approach: replace PUBLIC TEMP with explicit,
+non-grantable TEMP for existing principals that would otherwise lose it, then
+introduce the restricted reader. It checks the whole existing role matrix for
+unchanged effective TEMP, CONNECT, and CREATE, detects an omitted grant, and
+checks exact rollback. The fixture grants no authority to run that plan on
+staging. A staging candidate must account for the actual role graph, preserve
+existing effective access without changing memberships or granting TEMP to
+the reader, and specify how later roles get TEMP if they need it. If those
+properties cannot be proved for the actual staging catalog and clients, leave
+PUBLIC unchanged.
+
 Before any apply, the Platform host must separately authorize and review an
 apply runner and its actual-owner connection adapter. The existing core's
 mutation path is not exposed by the planner. An apply adapter's
