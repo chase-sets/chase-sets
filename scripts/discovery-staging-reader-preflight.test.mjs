@@ -1,0 +1,310 @@
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { parse } from "yaml";
+
+import { runDiscoveryStagingReaderPreflight } from "./discovery-staging-reader-preflight.mjs";
+import { managedPostgresConnectionUrl, managedPostgresRunnerCaPath } from "./terraform-state-database-urls.mjs";
+
+const clusterId = "22222222-2222-4222-8222-222222222222";
+const runnerTemp = join(tmpdir(), "discovery-reader-preflight-synthetic");
+const env = {
+  GITHUB_ACTIONS: "true",
+  GITHUB_REPOSITORY: "chase-sets/chase-sets",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_REF_PROTECTED: "true",
+  GITHUB_WORKFLOW_REF:
+    "chase-sets/chase-sets/.github/workflows/platform-discovery-reader-preflight.yml@refs/heads/main",
+  GITHUB_EVENT_NAME: "workflow_dispatch",
+  DEPLOYMENT_ENVIRONMENT: "staging",
+  DISCOVERY_READER_PREFLIGHT_CONFIRM: "read staging Discovery reader ACLs",
+  DISCOVERY_READER_PREFLIGHT_CLUSTER_ID: clusterId,
+  RUNNER_TEMP: runnerTemp,
+};
+const syntheticSecret = "synthetic-credential-do-not-return";
+const connectionString = managedPostgresConnectionUrl(
+  `postgresql://cs_staging_discovery:${syntheticSecret}@db.example.invalid:25060/chase_sets_staging_discovery`,
+  managedPostgresRunnerCaPath(runnerTemp),
+);
+
+const clean = {
+  source_relations_present: true,
+  serving_view_exists: false,
+  database_acl_implicit: false,
+  public_database_create: false,
+  public_database_temporary: false,
+  public_schema_create: false,
+  public_relation_read: false,
+  public_relation_dml: false,
+  public_sequence: false,
+  public_definer_execute: false,
+  public_large_object: false,
+  public_default_relation: false,
+  public_default_sequence: false,
+  public_default_schema_create: false,
+  reader_present: false,
+  reader_login: false,
+  reader_inherit: false,
+  reader_privileged: false,
+  reader_membership: false,
+  reader_connect: false,
+  reader_database_create: false,
+  reader_database_temporary: false,
+  reader_schema_usage: false,
+  reader_owns_objects: false,
+  reader_schema_create: false,
+  reader_relation_read: false,
+  reader_relation_dml: false,
+  reader_sequence: false,
+  reader_definer_execute: false,
+  reader_large_object: false,
+  reader_default_acl: false,
+  object_acl_unknown: false,
+};
+const compliant = {
+  ...clean,
+  reader_present: true,
+  reader_login: true,
+  reader_connect: true,
+  reader_schema_usage: true,
+};
+
+function fixture(rows = [clean], session = [{ ok: true }]) {
+  const client = Object.assign(new EventEmitter(), {
+    connect: vi.fn(async () => {}),
+    end: vi.fn(async () => {}),
+    query: vi.fn(async (sql) => ({ rows: sql.startsWith("SELECT") ? session : rows })),
+  });
+  const read = vi.fn(async () => JSON.stringify({ clusterId, connectionString }));
+  const create = vi.fn(() => client);
+  return {
+    client,
+    read,
+    create,
+    run: (args = [], runner = env) => runDiscoveryStagingReaderPreflight(args, runner, { read, create }),
+  };
+}
+
+it("reads only a fixed catalog snapshot in a bounded read-only transaction, then rolls back and disconnects", async () => {
+  const { run, read, create, client } = fixture();
+  expect(await run()).toEqual({ outcome: "clean_absent_reader", reasons: [], baseline: clean });
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    join(runnerTemp, "discovery-staging-reader-preflight-authority.json"),
+    "utf8",
+  );
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    connectionString,
+    {
+      application_name: "discovery-staging-suggestion-reader-preflight",
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 15_000,
+    },
+    env,
+  );
+  const queries = client.query.mock.calls;
+  expect(queries).toEqual([
+    ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"],
+    ["SET LOCAL statement_timeout = '10s'"],
+    ["SET LOCAL lock_timeout = '2s'"],
+    ["SET LOCAL search_path = pg_catalog, pg_temp"],
+    [expect.stringMatching(/^SELECT \(/u)],
+    [expect.stringMatching(/^WITH namespaces AS/u), ["cs_staging_discovery_suggestion_reader"]],
+    ["ROLLBACK"],
+  ]);
+  for (const clause of [
+    "current_database() = 'chase_sets_staging_discovery'",
+    "session_user = 'cs_staging_discovery'",
+    "current_user = session_user",
+    "NOT pg_is_in_recovery()",
+    "current_setting('transaction_read_only') = 'on'",
+  ])
+    expect(queries[4][0]).toContain(clause);
+  const sql = queries[5][0];
+  expect(sql.replace(/'[^']*'/gu, "''")).not.toMatch(
+    /;|\b(?:CREATE|ALTER|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|COPY|DO)\b/u,
+  );
+  expect(sql.match(/\$\d+/gu)).toEqual(["$1"]);
+  for (const clause of [
+    "FROM pg_roles WHERE rolname = $1",
+    "m.member = r.oid OR m.roleid = r.oid",
+    "r.rolinherit",
+    "r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls",
+    "aclexplode(coalesce(d.datacl, acldefault('d', d.datdba)))",
+    "a.grantee = 0 AND a.privilege_type = 'TEMPORARY'",
+    "a.grantee = 0 AND a.privilege_type = 'CREATE'",
+    "nspname !~ '^pg_' AND nspname <> 'information_schema'",
+    "aclexplode(col.attacl)",
+    "has_any_column_privilege(r.oid, c.oid, 'INSERT,UPDATE,REFERENCES')",
+    "has_any_column_privilege(r.oid, c.oid, 'SELECT')",
+    "has_sequence_privilege(r.oid, c.oid, 'USAGE,SELECT,UPDATE')",
+    "has_database_privilege(r.oid, d.oid, 'CONNECT')",
+    "has_schema_privilege(r.oid, target.oid, 'USAGE')",
+    "d.defaclnamespace = 0 OR d.defaclnamespace IN",
+    "d.defaclobjtype IN ('r', 'S')",
+    "a.grantee = 0",
+    "coalesce(p.proacl, acldefault('f', p.proowner))",
+    "WHERE allowed IS NULL",
+  ])
+    expect(sql).toContain(clause);
+  expect(client.end).toHaveBeenCalledTimes(1);
+});
+
+it("separates catalog-compliant existing readers from absence without asserting credential provenance", async () => {
+  expect(await fixture([compliant]).run()).toMatchObject({ outcome: "compliant_existing_reader", reasons: [] });
+});
+
+it.each([true, false])(
+  "identifies PUBLIC TEMPORARY with either implicit (%j) or explicit database ACL",
+  async (implicit) => {
+    const baseline = { ...clean, database_acl_implicit: implicit, public_database_temporary: true };
+    expect(await fixture([baseline]).run()).toEqual({
+      outcome: "blocked",
+      reasons: ["public_database_temporary"],
+      baseline,
+    });
+  },
+);
+
+it.each([
+  [clean, "public_database_create"],
+  [clean, "public_schema_create"],
+  [clean, "public_relation_read"],
+  [clean, "public_relation_dml"],
+  [clean, "public_sequence"],
+  [clean, "public_default_relation"],
+  [clean, "public_default_sequence"],
+  [clean, "public_default_schema_create"],
+  [clean, "public_definer_execute"],
+  [clean, "public_large_object"],
+  [clean, "serving_view_exists"],
+  [compliant, "reader_inherit"],
+  [compliant, "reader_privileged"],
+  [compliant, "reader_membership"],
+  [compliant, "reader_database_temporary"],
+  [compliant, "reader_schema_create"],
+  [compliant, "reader_owns_objects"],
+  [compliant, "reader_relation_read"],
+  [compliant, "reader_relation_dml"],
+  [compliant, "reader_sequence"],
+  [compliant, "reader_default_acl"],
+])("returns the exact blocker for unsafe catalogs (%#)", async (baseline, field) => {
+  expect(await fixture([{ ...baseline, [field]: true }]).run()).toMatchObject({ outcome: "blocked", reasons: [field] });
+});
+
+it("blocks missing sources and required permissions for an existing reader", async () => {
+  const baseline = {
+    ...compliant,
+    source_relations_present: false,
+    reader_connect: false,
+    reader_schema_usage: false,
+    reader_login: false,
+  };
+  expect(await fixture([baseline]).run()).toMatchObject({
+    outcome: "blocked",
+    reasons: [
+      "source_relations_missing",
+      "reader_login_missing",
+      "reader_connect_missing",
+      "reader_schema_usage_missing",
+    ],
+  });
+});
+
+it.each(
+  [
+    [],
+    [clean, clean],
+    [{ ...clean, reader_connect: null }],
+    [{ ...clean, object_acl_unknown: true }],
+    [{ ...clean, database_acl_implicit: true }],
+    [{ ...clean, reader_login: true }],
+    [{ ...clean, raw: syntheticSecret }],
+  ].map((rows) => [rows]),
+)("fails closed on missing, ambiguous, malformed or unknown results (%#)", async (rows) => {
+  expect(await fixture(rows).run()).toEqual({ outcome: "unknown", reasons: ["catalog_acl_unknown"] });
+});
+
+it.each([[], [{ ok: false }], [{ ok: true }, { ok: true }]].map((rows) => [rows]))(
+  "does not inspect ACLs when the exact session could not be proven (%#)",
+  async (session) => {
+    const { run, client } = fixture([clean], session);
+    expect(await run()).toEqual({ outcome: "unknown", reasons: ["owner_session_refused"] });
+    expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
+    expect(client.query.mock.calls.some(([sql]) => sql.startsWith("WITH"))).toBe(false);
+  },
+);
+
+it.each([
+  { GITHUB_REF: "refs/heads/staging" },
+  { GITHUB_REF_PROTECTED: "false" },
+  { DEPLOYMENT_ENVIRONMENT: "production" },
+  {
+    GITHUB_WORKFLOW_REF:
+      "chase-sets/chase-sets/.github/workflows/discovery-suggestion-staging-owner.yml@refs/heads/main",
+  },
+  { DISCOVERY_READER_PREFLIGHT_CLUSTER_ID: "malformed" },
+  { DISCOVERY_READER_PREFLIGHT_CONFIRM: "install" },
+])("rejects mismatched dispatch before file or network access (%j)", async (override) => {
+  const { run, read, create } = fixture();
+  expect(await run([], { ...env, ...override })).toEqual({ outcome: "unknown", reasons: ["dispatch_refused"] });
+  expect(await run(["SELECT 1"])).toEqual({ outcome: "unknown", reasons: ["dispatch_refused"] });
+  expect(read).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it.each([
+  { clusterId: "33333333-3333-4333-8333-333333333333" },
+  { connectionString: connectionString.replace("cs_staging_discovery:", "doadmin:") },
+  { connectionString: connectionString.replace("/chase_sets_staging_discovery?", "/defaultdb?") },
+  { connectionString: connectionString.replace("verify-full", "verify-ca") },
+  { connectionString: connectionString.replace("digitalocean-managed-postgres-ca.pem", "other.pem") },
+  { connectionString: `${connectionString}&host=wrong.example.invalid` },
+  { connectionString: `${connectionString}&sslmode=disable` },
+])("refuses authority or TLS substitutions before opening a client (%#)", async (override) => {
+  const { run, read, create } = fixture();
+  read.mockResolvedValue(JSON.stringify({ clusterId, connectionString, ...override }));
+  expect(await run()).toEqual({ outcome: "unknown", reasons: ["target_authority_mismatch"] });
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("never returns raw query or cleanup errors", async () => {
+  const { run, client } = fixture();
+  const driverError = new Error(syntheticSecret);
+  client.query.mockImplementation(async (sql) => {
+    if (sql.startsWith("SELECT")) throw driverError;
+    return { rows: [] };
+  });
+  expect(await run()).toEqual({ outcome: "unknown", reasons: ["catalog_query_refused"] });
+  expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
+  expect(client.end).toHaveBeenCalledTimes(1);
+  client.end.mockRejectedValue(driverError);
+  expect(await run()).toEqual({ outcome: "unknown", reasons: ["session_cleanup_unconfirmed"] });
+});
+
+it("keeps authority in the staging export step, with only the fixed probe and sanitized summary after it", () => {
+  const workflow = parse(
+    readFileSync(new URL("../.github/workflows/platform-discovery-reader-preflight.yml", import.meta.url), "utf8"),
+  );
+  const { "read-acls": job } = workflow.jobs;
+  expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+  expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual(["confirm", "staging_postgres_id"]);
+  expect(job.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
+  expect(job.environment).toBe("staging");
+  expect(job.permissions).toEqual({ contents: "read" });
+  expect(job.steps.filter((step) => JSON.stringify(step).includes("secrets."))).toEqual([job.steps[4]]);
+  expect(job.steps[4]).toMatchObject({
+    uses: "./.github/actions/export-managed-postgres-authority",
+    with: {
+      mode: "staging-discovery-reader-preflight-file",
+      environment: "staging",
+      contexts: "discovery",
+      "connection-mode": "direct",
+    },
+  });
+  expect(job.steps[5].run).toContain('node --import tsx scripts/discovery-staging-reader-preflight.mjs >"$receipt"');
+  expect(job.steps[5].run).toContain('cat "$receipt" >>"$GITHUB_STEP_SUMMARY"');
+  expect(job.steps[6]).toMatchObject({ if: "always()" });
+  expect(JSON.stringify(job)).not.toMatch(/GITHUB_ENV|kubectl|doadmin|upload-artifact|install-views/u);
+});

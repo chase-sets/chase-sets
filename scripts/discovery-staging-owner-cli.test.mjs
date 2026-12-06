@@ -70,48 +70,52 @@ it("joins the shared staging exclusion only after admission and reads readiness 
   ]);
 });
 
-it("pulls state privately and removes it even when the canonical exporter refuses", () => {
-  const step = exporter.runs.steps.find(({ if: condition }) => condition?.includes("staging-discovery-owner-file"));
-  expect(step.run).not.toMatch(/GITHUB_ENV|GITHUB_OUTPUT/);
-  const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
-  const directory = mkdtempSync(join(tmpdir(), "discovery-owner-mode-test-"));
-  try {
-    for (const code of [0, 47]) {
-      const result = spawnSync(
-        bash,
-        [
-          "-c",
-          `
+it.each(["staging-discovery-owner-file", "staging-discovery-reader-preflight-file"])(
+  "pulls state privately for %s and removes it even when the canonical exporter refuses",
+  (mode) => {
+    const step = exporter.runs.steps.find(({ if: condition }) => condition?.includes("staging-discovery-owner-file"));
+    expect(step.run).not.toMatch(/GITHUB_ENV|GITHUB_OUTPUT/);
+    const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
+    const directory = mkdtempSync(join(tmpdir(), "discovery-owner-mode-test-"));
+    try {
+      for (const code of [0, 47]) {
+        const result = spawnSync(
+          bash,
+          [
+            "-c",
+            `
         umask 022
         terraform() { printf '{}'; }
         node() {
-          test "$2" = --mode && test "$3" = staging-discovery-owner-file && test "$4" = --state &&
+          test "$2" = --mode && test "$3" = "$AUTHORITY_MODE" && test "$4" = --state &&
             test "$(stat -c %a "$5")" = 600 && test "$9" = "$AUTHORITY_APPROVED_CLUSTER_ID" &&
             test "$(cat "$5")" = '{}' || return 22
           return "$TEST_EXIT"
         }
         ${step.run}
       `,
-        ],
-        {
-          env: {
-            ...process.env,
-            RUNNER_TEMP: directory.replaceAll("\\", "/"),
-            AUTHORITY_APPROVED_CLUSTER_ID: postgres,
-            TEST_EXIT: String(code),
+          ],
+          {
+            env: {
+              ...process.env,
+              RUNNER_TEMP: directory.replaceAll("\\", "/"),
+              AUTHORITY_APPROVED_CLUSTER_ID: postgres,
+              AUTHORITY_MODE: mode,
+              TEST_EXIT: String(code),
+            },
+            encoding: "utf8",
           },
-          encoding: "utf8",
-        },
-      );
-      if (result.error) throw result.error;
-      expect(result.status, result.stderr).toBe(code);
-      expect(result.stdout).toBe("");
-      expect(readdirSync(directory)).toEqual([]);
+        );
+        if (result.error) throw result.error;
+        expect(result.status, result.stderr).toBe(code);
+        expect(result.stdout).toBe("");
+        expect(readdirSync(directory)).toEqual([]);
+      }
+    } finally {
+      rmdirSync(directory);
     }
-  } finally {
-    rmdirSync(directory);
-  }
-});
+  },
+);
 
 it("runs the actual Bash admission against a trusted dispatch and refuses unprotected/wrong inputs", () => {
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
