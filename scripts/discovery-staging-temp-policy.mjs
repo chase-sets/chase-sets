@@ -226,6 +226,7 @@ function expectedAfter(state) {
   if (
     wake?.login !== true ||
     wake.connect !== true ||
+    wake.create_db_objects !== false ||
     wake.retained_temp !== false ||
     wake.owns_objects !== false ||
     wake.temp_owner !== false ||

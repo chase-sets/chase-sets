@@ -273,6 +273,24 @@ test("listener membership refuses with measured TEMP impact and explicit absence
   assert.equal(receipt.impact.publicOnlyEligible.intendedListener, 1);
 });
 
+test("effective database CREATE for the listener refuses planning and apply before any mutation", async () => {
+  const options = {
+    changeBefore(state) {
+      state.acl.push([10, 30, "CREATE", false]);
+      state.roles[2].create_db_objects = true;
+    },
+  };
+  const planner = fixture(options);
+  assert.equal((await planner.plan()).reason, "listener-privileges-refused");
+  const apply = fixture(options);
+  await assertRefusal(apply.run("apply", "a".repeat(64)), "listener-privileges-refused");
+  for (const db of [planner, apply]) {
+    assert.ok(!db.calls.includes(revoke));
+    assert.ok(!db.calls.includes("COMMIT"));
+    assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+  }
+});
+
 test("null catalog visibility is a refusal, never measured zero impact", async () => {
   for (const options of [
     { changeRow: (row) => (row.visibility_limited = null) },

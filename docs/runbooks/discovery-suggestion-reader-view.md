@@ -157,7 +157,8 @@ disconnected CONNECT-capable logins, reachable NOLOGIN roles, and temp or object
 owners. `publicConnect` reports the PUBLIC ACL independently of the listener's
 effective CONNECT. A PUBLIC-only `pg_database_owner` is reported separately as
 `implicit-only` when it has no evidence of independent use; a TEMP owner, active
-identity, explicit membership, or unproved alias is not put in that bucket.
+login, explicit membership, or unproved alias is not put in that bucket.
+Activity identifies the login, not an effective role selected with SET ROLE.
 Any actual owner loss and other login losses are counted separately. The alias
 still blocks the exact mutation gate. Null impact or counts mean the effect is
 unavailable, not zero. `planned` describes catalog evidence only. Neither it

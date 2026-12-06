@@ -39,6 +39,7 @@ function role(oid, name, flags = {}) {
     name,
     login: true,
     connect: true,
+    create_db_objects: false,
     temp: true,
     retained_temp: true,
     eligible: true,
@@ -175,7 +176,7 @@ function fixture(options = {}) {
     create(url, pgOptions, pgEnv) {
       calls.push("create-client");
       const target = new URL(url);
-      assert.equal(target.hostname, host);
+      assert.equal(target.hostname, tfState.resources[0].instances[0].attributes.host);
       assert.equal(target.port, "25060");
       assert.equal(target.pathname, `/${database}`);
       assert.equal(target.username, owner);
@@ -303,12 +304,23 @@ test("the native dispatch only reads one exact, current Terraform resource pair"
     (s) => (s.resources[1].instances[0].deposed = "synthetic"),
     (s) => s.resources[1].instances.push({ ...s.resources[1].instances[0], index_key: "other" }),
     (s) => (s.resources[0].instances[0].attributes.host = "synthetic.db.ondigitalocean.com.example"),
+    (s) => (s.resources[0].instances[0].attributes.host = "synthetic.-l.db.ondigitalocean.com"),
+    (s) => (s.resources[0].instances[0].attributes.host = `${"a".repeat(64)}.db.ondigitalocean.com`),
     (s) => (s.resources[1].module = "module.wrong"),
   ]) {
     const f = fixture({ mutateState });
     assert.equal((await f.run()).reason, "state-target-refused");
     assert.deepEqual(f.calls.slice(-3), ["terraform init", "terraform state", "cleanup"]);
   }
+});
+
+test("the planner accepts a managed direct endpoint with an intermediate DNS label", async () => {
+  const f = fixture({
+    mutateState: (state) =>
+      (state.resources[0].instances[0].attributes.host = "synthetic-primary.l.db.ondigitalocean.com"),
+  });
+  assert.equal((await f.run()).outcome, "planned");
+  assert.ok(f.calls.includes("create-client"));
 });
 
 test("the planner couples the exact checkout, read-only SQL snapshot, state revision and pinned trust", async () => {

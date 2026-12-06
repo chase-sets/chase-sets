@@ -109,7 +109,8 @@ function selectTarget(state, clusterId) {
     db?.name !== database ||
     db.cluster_id !== clusterId ||
     typeof cluster.host !== "string" ||
-    !/^[a-z0-9]+(?:-[a-z0-9]+)*\.db\.ondigitalocean\.com$/.test(cluster.host) ||
+    cluster.host.length > 253 ||
+    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+db\.ondigitalocean\.com$/.test(cluster.host) ||
     !Number.isSafeInteger(cluster.port) ||
     cluster.port < 1 ||
     cluster.port > 65535 ||
