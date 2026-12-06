@@ -198,7 +198,7 @@ function measuredImpact(state) {
   };
 }
 
-function expectedAfter(state) {
+function explicitPublicTemp(state) {
   const publicAcl = state.acl.filter(([, grantee]) => grantee === 0);
   const publicTemp = publicAcl.filter(([, , privilege]) => privilege === "TEMPORARY");
   if (
@@ -211,7 +211,11 @@ function expectedAfter(state) {
   ) {
     throw refuse("public-acl-refused");
   }
+  return publicTemp[0];
+}
 
+function expectedAfter(state) {
+  const publicTemp = explicitPublicTemp(state);
   if (state.roles.some(({ name }) => name === reader)) throw refuse("reader-already-exists");
   const app = state.roles.find(({ name }) => name === application);
   const wake = state.roles.find(({ name }) => name === listener);
@@ -249,8 +253,123 @@ function expectedAfter(state) {
 
   return {
     ...state,
-    acl: state.acl.filter((edge) => edge !== publicTemp[0]),
+    acl: state.acl.filter((edge) => edge !== publicTemp),
     roles: state.roles.map((role) => ({ ...role, temp: role.retained_temp })),
+  };
+}
+
+function plannedPreservation(state, snapshot) {
+  const isOid = (value) => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+  if (!isOid(state.database_oid) || !isOid(state.owner_oid)) throw refuse("catalog-unrecognized");
+  const roles = new Map();
+  const names = new Set();
+  for (const role of state.roles) {
+    if (
+      !isOid(role.oid) ||
+      roles.has(role.oid) ||
+      typeof role.name !== "string" ||
+      !role.name ||
+      names.has(role.name) ||
+      role.temp !== true
+    ) {
+      throw refuse("catalog-unrecognized");
+    }
+    roles.set(role.oid, role);
+    names.add(role.name);
+  }
+  if (!roles.has(state.owner_oid) || roles.get(state.owner_oid).name !== state.owner_name)
+    throw refuse("catalog-unrecognized");
+  const aclKeys = new Set();
+  let publicConnect = false;
+  for (const edge of state.acl) {
+    if (!Array.isArray(edge) || edge.length !== 4) throw refuse("catalog-unrecognized");
+    const [grantor, grantee, privilege, grantable] = edge;
+    if (
+      !roles.has(grantor) ||
+      (grantee !== 0 && !roles.has(grantee)) ||
+      !["CONNECT", "CREATE", "TEMPORARY"].includes(privilege) ||
+      typeof grantable !== "boolean"
+    ) {
+      throw refuse("catalog-unrecognized");
+    }
+    const key = `${grantor}:${grantee}:${privilege}`;
+    if (aclKeys.has(key)) throw refuse("catalog-unrecognized");
+    aclKeys.add(key);
+    if (grantee === 0 && privilege === "CONNECT") publicConnect = true;
+  }
+  explicitPublicTemp(state);
+  if (state.public_connect !== publicConnect) throw refuse("catalog-unrecognized");
+  if (names.has(reader)) throw refuse("reader-already-exists");
+  const app = state.roles.find(({ name }) => name === application);
+  const wake = state.roles.find(({ name }) => name === listener);
+  if (!app?.login || !app.connect || !app.retained_temp) throw refuse("application-privileges-refused");
+  if (!wake?.login || !wake.connect) throw refuse("listener-privileges-refused");
+
+  const counts = () => ({ edges: 0, inherit: 0, set: 0, admin: 0 });
+  const listenerMembership = { asMember: counts(), asGrantedRole: counts() };
+  const memberOids = new Set();
+  const roleOids = new Set();
+  const edgeOids = new Set();
+  const membershipKeys = new Set();
+  // to_jsonb(pg_auth_members) emits PostgreSQL oid columns as strings.
+  const oid = (value) => {
+    if (typeof value !== "string" || !/^[1-9][0-9]{0,9}$/.test(value) || !isOid(Number(value)))
+      throw refuse("membership-visibility-refused");
+    return Number(value);
+  };
+  for (const edge of state.memberships) {
+    const edgeId = oid(edge?.oid);
+    const member = oid(edge.member);
+    const grantedRole = oid(edge.roleid);
+    const grantor = oid(edge.grantor);
+    const key = `${grantedRole}:${member}:${grantor}`;
+    if (
+      edgeOids.has(edgeId) ||
+      membershipKeys.has(key) ||
+      !roles.has(member) ||
+      !roles.has(grantedRole) ||
+      !roles.has(grantor) ||
+      member === grantedRole ||
+      [edge.inherit_option, edge.set_option, edge.admin_option].some((flag) => typeof flag !== "boolean")
+    ) {
+      throw refuse("membership-visibility-refused");
+    }
+    edgeOids.add(edgeId);
+    membershipKeys.add(key);
+    memberOids.add(member);
+    roleOids.add(grantedRole);
+    const direction =
+      member === wake.oid
+        ? listenerMembership.asMember
+        : grantedRole === wake.oid
+          ? listenerMembership.asGrantedRole
+          : null;
+    if (direction) {
+      direction.edges++;
+      direction.inherit += Number(edge.inherit_option);
+      direction.set += Number(edge.set_option);
+      direction.admin += Number(edge.admin_option);
+    }
+  }
+  if (state.roles.some((role) => role.has_memberships !== (memberOids.has(role.oid) || roleOids.has(role.oid)))) {
+    throw refuse("membership-visibility-refused");
+  }
+
+  // Include inactive and presently unreachable roles. This is not a grant
+  // authority: the snapshot describes who already has TEMP through PUBLIC.
+  const grants = state.roles.filter(({ retained_temp }) => !retained_temp);
+  const login = grants.filter((role) => role.login).length;
+  return {
+    digest: createHash("sha256")
+      .update(JSON.stringify(["discovery-staging-temp-preservation/v1", snapshot, grants.map((role) => role.oid)]))
+      .digest("hex"),
+    explicitTemp: {
+      login,
+      noLogin: grants.length - login,
+      listener: grants.includes(wake),
+      databaseOwnerAlias: grants.some(({ name }) => name === "pg_database_owner"),
+    },
+    listenerMembership,
   };
 }
 
@@ -275,24 +394,41 @@ export function runDiscoveryStagingTempPolicy(input, dependencies) {
 }
 
 // The protected catalog planner cannot supply the deployed workload proof required by apply.
-export async function planDiscoveryStagingTempPolicy(approvedClusterId, dependencies) {
-  const evidence = { clusterLoginIsOwner: null, snapshot: null, impact: null };
+export function planDiscoveryStagingTempPolicy(approvedClusterId, dependencies) {
+  return catalogPlan(approvedClusterId, dependencies, false);
+}
+
+export function planDiscoveryStagingTempPreservation(approvedClusterId, dependencies) {
+  return catalogPlan(approvedClusterId, dependencies, true);
+}
+
+async function catalogPlan(approvedClusterId, dependencies, preserve) {
+  const empty = {
+    clusterLoginIsOwner: null,
+    snapshot: null,
+    impact: null,
+    ...(preserve ? { preservation: null } : {}),
+  };
+  const evidence = { ...empty };
   try {
-    await executePolicy({ mode: "dry-run", approvedClusterId }, dependencies, evidence);
+    await executePolicy({ mode: "dry-run", approvedClusterId }, dependencies, evidence, preserve);
     return { outcome: "planned", ...evidence };
   } catch (error) {
     const reason = error instanceof PolicyRefusal ? error.reason : "operation-failed";
     return {
       outcome: "refused",
       reason,
-      ...(["rollback-unconfirmed", "connection-close-unconfirmed"].includes(reason)
-        ? { clusterLoginIsOwner: null, snapshot: null, impact: null }
-        : evidence),
+      ...(["rollback-unconfirmed", "connection-close-unconfirmed"].includes(reason) ? empty : evidence),
     };
   }
 }
 
-async function executePolicy({ mode, approvedClusterId, reviewedPlan }, { openStagingOwner }, evidence) {
+async function executePolicy(
+  { mode, approvedClusterId, reviewedPlan },
+  { openStagingOwner },
+  evidence,
+  preserve = false,
+) {
   const applying = mode === "apply";
   if (
     typeof approvedClusterId !== "string" ||
@@ -346,8 +482,9 @@ async function executePolicy({ mode, approvedClusterId, reviewedPlan }, { openSt
       evidence.snapshot = createHash("sha256")
         .update(JSON.stringify(["discovery-staging-temp-catalog/v1", revision, before]))
         .digest("hex");
+      if (preserve) evidence.preservation = plannedPreservation(before, evidence.snapshot);
     }
-    const after = expectedAfter(before);
+    const after = preserve ? undefined : expectedAfter(before);
     const plan = evidence ? undefined : fingerprint(target, before);
     const expectedState = evidence ? undefined : fingerprint(target, after);
     if (applying) {

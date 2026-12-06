@@ -6,7 +6,7 @@ import { fileURLToPath, format } from "node:url";
 import { promisify } from "node:util";
 
 import { admitPostgresClientConnection, createPgClient } from "../infrastructure/event-core-postgres/pool.ts";
-import { planDiscoveryStagingTempPolicy } from "./discovery-staging-temp-policy.mjs";
+import { planDiscoveryStagingTempPreservation } from "./discovery-staging-temp-policy.mjs";
 import {
   fetchDigitalOceanManagedPostgresCa,
   managedPostgresConnectionUrl,
@@ -17,7 +17,7 @@ import {
 const repository = "chase-sets/chase-sets";
 const workflow = ".github/workflows/platform-discovery-staging-temp-plan.yml";
 const main = "refs/heads/main";
-const confirmation = "plan staging Discovery PUBLIC TEMP";
+const confirmation = "plan staging Discovery TEMP preservation";
 const database = "chase_sets_staging_discovery";
 const stateKey = "landing/staging.tfstate";
 const provider = 'provider["registry.terraform.io/digitalocean/digitalocean"]';
@@ -27,7 +27,7 @@ const platform = join(root, "infrastructure/digitalocean/platform");
 const run = promisify(execFile);
 
 function refused(reason) {
-  return { outcome: "refused", reason, clusterLoginIsOwner: null, snapshot: null, impact: null };
+  return { outcome: "refused", reason, clusterLoginIsOwner: null, snapshot: null, impact: null, preservation: null };
 }
 
 function protectedDispatch(argv, env) {
@@ -257,7 +257,7 @@ export async function runDiscoveryStagingTempPlan(
       }
       throw new Error();
     }
-    receipt = await planDiscoveryStagingTempPolicy(clusterId, {
+    receipt = await planDiscoveryStagingTempPreservation(clusterId, {
       openStagingOwner: async () => ({
         client,
         target: {

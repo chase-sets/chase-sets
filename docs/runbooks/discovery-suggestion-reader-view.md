@@ -132,10 +132,11 @@ observed. None of that identifies disconnected clients, establishes PUBLIC
 CONNECT, proves the application login owns the database, or authorizes apply.
 
 After independent source review, publication and separate host authorization,
-the **Plan staging Discovery PUBLIC TEMP policy** dispatch can collect the first
-owner-backed catalog plan. Use protected `main`, the confirmation
-`plan staging Discovery PUBLIC TEMP` and an independently approved staging
-primary UUID. There is no apply input or alternate branch. The fixed step
+the **Plan staging Discovery PUBLIC TEMP policy** dispatch can collect a
+preservation candidate. Use protected `main`, the confirmation
+`plan staging Discovery TEMP preservation` and an independently approved staging
+primary UUID. The old revoke-only confirmation is refused. There is no apply
+input or alternate branch. The fixed step
 checks the native dispatch and exact checkout, reads only
 `landing/staging.tfstate`, and requires one current
 `digitalocean_database_cluster.postgres[0]` and
@@ -164,6 +165,35 @@ still blocks the exact mutation gate. Null impact or counts mean the effect is
 unavailable, not zero. `planned` describes catalog evidence only. Neither it
 nor a refusal is an apply receipt, proof of deployed listener scope, or
 permission to change grants or provision the reader.
+
+The [first owner-backed staging plan](https://github.com/chase-sets/chase-sets/actions/runs/47647504764/job/146075718430)
+refused. The application had independent TEMP; 32 other logins and 11
+reachable NOLOGIN roles did not. The listener had a membership edge, but the
+receipt did not say which direction it went or whether it allowed inheritance
+or SET ROLE. Do not treat a listener fix alone as sufficient, or retry the
+revoke-only plan on that receipt.
+
+The disposable [PostgreSQL 18 fixture](../../scripts/fixtures/discovery-temp-preservation.pg18.sql)
+demonstrates a different approach: replace PUBLIC TEMP with explicit,
+non-grantable TEMP for existing principals that would otherwise lose it, then
+introduce the restricted reader. It checks the whole existing role matrix for
+unchanged effective TEMP, CONNECT, and CREATE, detects an omitted grant, and
+checks exact rollback. The fixture grants no authority to run that plan on
+staging. A staging candidate must account for the actual role graph, preserve
+existing effective access without changing memberships or granting TEMP to
+the reader, and specify how later roles get TEMP if they need it. If those
+properties cannot be proved for the actual staging catalog and clients, leave
+PUBLIC unchanged.
+
+The new receipt reports anonymous listener membership counts separately for
+roles granted to the listener and memberships granting the listener role to
+others. Each direction has counts for INHERIT, SET and ADMIN. It also reports
+candidate explicit TEMP grant counts for existing login and NOLOGIN roles,
+including those not currently connected or reachable. The candidate digest
+binds that replacement set to the private snapshot; it is not a grant list
+and cannot authorize the revoke-only core. No role names, OIDs, SQL commands,
+catalog rows or credentials are emitted. A live apply path for this replacement
+does not exist yet.
 
 Before any apply, the Platform host must separately authorize and review an
 apply runner and its actual-owner connection adapter. The existing core's

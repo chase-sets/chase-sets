@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type "plan staging Discovery PUBLIC TEMP".
+        description: Type "plan staging Discovery TEMP preservation".
         required: true
         type: string
       staging_postgres_id:
@@ -19,7 +19,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'chase-sets/chase-sets' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      inputs.confirm == 'plan staging Discovery PUBLIC TEMP'
+      inputs.confirm == 'plan staging Discovery TEMP preservation'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     environment: staging
