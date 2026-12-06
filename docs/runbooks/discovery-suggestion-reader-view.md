@@ -120,6 +120,99 @@ reader can make a fresh verify-full login with the required effective privileges
 before handing off to the installer. The preflight is a snapshot, not
 provisioning approval, a deployed-writer receipt, or a view grant.
 
+### Remove explicit PUBLIC TEMP in staging only
+
+This is a separate database policy operation, not reader provisioning or
+installation. The
+[protected staging preflight observation](https://github.com/chase-sets/chase-sets/actions/runs/47636402068/job/146040483911)
+found explicit database-owner PUBLIC TEMP as the only measured blocker. The
+application retained TEMP independently; the dedicated listener retained
+CONNECT but had TEMP only via PUBLIC. No other session or temp owner was
+observed. None of that identifies disconnected clients or authorizes apply.
+
+`scripts/discovery-staging-temp-policy.mjs` is a source-only adapter contract and
+transaction, not a runnable workflow. The released preflight and installer
+export the context application login for their own fixed operations; neither
+supplies verified actual database-owner authority for this policy. The
+Terraform grant provisioners use the cluster service connection for their
+graph-owned grants. They are not a policy runner, and their grant to the
+Discovery application login does not transfer database ownership. Do not
+borrow either exported file, change the application role, repurpose the
+Terraform grant command, or use a generic environment URL or cluster admin
+exporter.
+
+Before any live use, the Platform host must separately authorize and review a
+dedicated protected-main staging runner and an actual-owner connection adapter.
+The adapter's `openStagingOwner({ mode, approvedClusterId })` must return the
+dedicated, already connected `client` and its verified `target` together:
+
+- Match the independently approved UUID to the unique primary in one private
+  `landing/staging.tfstate` snapshot. Bind that primary's direct endpoint and the
+  exact `chase_sets_staging_discovery` database resource to that same UUID. Use
+  the CA for that primary and full certificate and hostname verification. No
+  other cluster, database, pooled connection, role switch or fallback.
+- Supply only the actual owner login from separately approved custody. The
+  core will check the original and effective SQL identities against
+  `pg_database.datdba`, the adapter's expected owner name, the fixed database,
+  a primary and a TLS session. SQL cannot authenticate a DigitalOcean cluster
+  UUID or client-side hostname verification; the adapter has to bind those
+  facts before returning the client.
+- Return `environment: "staging"`, `stateKey: "landing/staging.tfstate"`,
+  `clusterId`, `database`, `connectionMode: "direct"`,
+  `transport: "verified-managed"`, `ownerRole` and a SHA-256 `scopeRevision` of the
+  verified deployed workload and configuration evidence. Revalidate that
+  evidence for both modes. In particular, account for every holder and use of
+  the listener identity: the repository's relay uses LISTEN/UNLISTEN only, but
+  a different consumer or startup behavior is not covered by that source.
+  Stop if the host cannot prove the current deployment and client scope.
+- Exclude concurrent database, role, deployment and client configuration
+  changes, including other workflows, provisioning, pool/client configuration,
+  out-of-band admin operations and role impersonation, through readback and
+  commit. The transaction's advisory lock serializes cooperating policy runs
+  only. Catalog queries do not exclude arbitrary admin writes, prove HBA rules,
+  or inventory superuser impersonation outside the approved workflows.
+
+Run `dry-run` first. It opens a read-only transaction and fingerprints the
+exact database ACL, role inventory and membership graph, relevant role settings,
+and bound workload evidence. It includes all CONNECT-capable logins regardless
+of sessions, observed sessions and temp owners, roles reachable by SET
+membership, the implicit `pg_database_owner` role and database/object owners.
+Any other eligible role losing TEMP blocks the operation, including
+`pg_database_owner` if it has TEMP only through PUBLIC. An unrelated login with
+CONNECT through PUBLIC is not presumed unused because it is disconnected.
+Unreachable NOLOGIN roles that own no objects are not consumers. Unknown
+visibility, other PUBLIC grants outside the expected owner CONNECT/TEMP shape,
+a pre-existing restricted reader, unexpected listener privileges or membership,
+and missing independent application TEMP all stop the operation. Do not add grants to make
+the check pass. The dry-run must be reviewed alongside the fresh protected
+preflight and workload evidence. Unexpected impact is a separate host decision,
+not an override.
+
+Only a separately approved apply in the same verified scope may pass the
+reviewed `plan` fingerprint as `reviewedPlan`. Apply reads the whole state again
+before executing the fixed
+`REVOKE TEMPORARY ON DATABASE "chase_sets_staging_discovery" FROM PUBLIC RESTRICT`.
+It commits only when readback matches the whole predicted state, including the
+application's existing TEMP, the listener's CONNECT and loss of TEMP, and the
+effective privileges and complete stored database ACL outside that one edge.
+There is no CASCADE or compensating grant. Keep the sanitized `plan` and
+`expectedState` receipts with the reviewed evidence. Re-run the released
+read-only ACL preflight before handing off to reader provisioning.
+
+If completion is uncertain (including COMMIT, cleanup or missing receipt), do
+not replay apply or assume rollback. Obtain a separately authorized,
+fresh read-only catalog and privilege readback on the same bound target:
+compare the full snapshot against the exact reviewed pre-state and predicted
+post-state (the receipt fingerprints the cluster UUID, scope revision and
+catalog projection). An unknown or different state stops. A separately
+approved rollback is limited to the same actual owner restoring
+`GRANT TEMPORARY ON DATABASE "chase_sets_staging_discovery" TO PUBLIC` without a
+grant option, only if the exact committed post-state is still present and the
+host has proved no restricted reader has been provisioned since apply. Keep
+reader provisioning and other changes excluded through rollback. In a
+transaction read back the exact original state before committing; stop on any
+drift or uncertainty. The policy module supplies no rollback command.
+
 ### Install both staging views
 
 The manual `Install Discovery suggestion reader views in staging` workflow is
