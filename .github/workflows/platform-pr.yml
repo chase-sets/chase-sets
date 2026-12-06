@@ -154,13 +154,21 @@ jobs:
           node ./scripts/ci-gate-plan.mjs github-output
 
   static-source:
-    name: Static Source Checks
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 20
     needs: change-scope
     if: needs['change-scope'].outputs.static_required == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: checks
+            name: Static Source Checks
+          - phase: tests
+            name: Static Script Tests
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -172,16 +180,26 @@ jobs:
           install: true
 
       - name: Check Corten pilot export
+        if: matrix.phase == 'checks'
         run: node --import tsx deployables/corten-pilot/scripts/export.mjs --check
 
       - name: Check generated metadata
+        if: matrix.phase == 'checks'
         run: pnpm run verify:metadata
 
       - name: Run static checks
+        if: matrix.phase == 'checks'
         env:
           CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
           FORMAT_CHECK_SCOPE: full
-        run: pnpm run verify:static
+        run: pnpm run verify:static:checks
+
+      - name: Run static script tests
+        if: matrix.phase == 'tests'
+        env:
+          CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
+          FORMAT_CHECK_SCOPE: full
+        run: pnpm run test:scripts
 
   static:
     name: Static Checks

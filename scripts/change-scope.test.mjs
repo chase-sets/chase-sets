@@ -558,6 +558,7 @@ describe("canonical proof sets:", () => {
     expect(installIndex).toBeGreaterThanOrEqual(0);
     expect(source.steps[installIndex + 1]).toEqual({
       name: "Check Corten pilot export",
+      if: "matrix.phase == 'checks'",
       run: "node --import tsx deployables/corten-pilot/scripts/export.mjs --check",
     });
 
@@ -575,6 +576,35 @@ describe("canonical proof sets:", () => {
     );
     expect(requiredJobs).toContain(
       'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
+    );
+  });
+
+  it("requires both static source phases with no optional matrix cells", () => {
+    const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
+    const source = workflow.jobs["static-source"];
+    expect(source.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        include: [
+          { phase: "checks", name: "Static Source Checks" },
+          { phase: "tests", name: "Static Script Tests" },
+        ],
+      },
+    });
+    expect(source["continue-on-error"]).toBeUndefined();
+    expect(source.steps.slice(-2)).toEqual(
+      [
+        ["Run static checks", "checks", "verify:static:checks"],
+        ["Run static script tests", "tests", "test:scripts"],
+      ].map(([name, phase, script]) => ({
+        name,
+        if: `matrix.phase == '${phase}'`,
+        env: {
+          CHANGED_FILES_JSON: "${{ needs.change-scope.outputs.changed_files_json }}",
+          FORMAT_CHECK_SCOPE: "full",
+        },
+        run: `pnpm run ${script}`,
+      })),
     );
   });
 
