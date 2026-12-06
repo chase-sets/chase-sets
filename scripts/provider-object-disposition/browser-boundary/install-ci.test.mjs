@@ -379,7 +379,8 @@ it("required Static keeps the complete source gate and native matrix under the a
     expect(job).not.toContain("continue-on-error");
   }
   expect(source).toContain("FORMAT_CHECK_SCOPE: full");
-  expect(source).toContain("run: pnpm run verify:static");
+  expect(source).toContain("run: pnpm run check:static -- --checks-only\n");
+  expect(source).toContain("run: pnpm run test:scripts\n");
   expect(native).toContain("needs: change-scope\n");
   expect(native).toContain("if: ${{ !cancelled() && needs['change-scope'].result == 'success'");
   expect(native).toContain("node scripts/provider-object-disposition/browser-boundary/hosted-controls.mjs");

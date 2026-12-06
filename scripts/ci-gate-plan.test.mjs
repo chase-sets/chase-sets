@@ -1665,7 +1665,9 @@ describe("shared CI gate plan", () => {
       executability: "REPOSITORY_LOCAL",
     });
     expect(ciGatePlanOutputMap(plan).static_required).toBe("true");
-    expect(workflowJob(headWorkflow, "static-source").text).toContain("name: Static Source Checks");
+    expect(workflowJob(headWorkflow, "static-source").text).toContain(
+      "- phase: checks\n            name: Static Source Checks",
+    );
     expect(workflowJob(headWorkflow, "static").text).toContain("name: Static Checks");
   });
 
@@ -1676,7 +1678,7 @@ describe("shared CI gate plan", () => {
     const rootPackage = JSON.parse(readFileSync("package.json", "utf8"));
     const structureEntrypoint = readFileSync("scripts/check-structure.mjs", "utf8");
     const structureRun = readFileSync("scripts/check-structure/run.mjs", "utf8");
-    expect(staticSource).toContain("run: pnpm run verify:static");
+    expect(staticSource).toContain("run: pnpm run check:static -- --checks-only\n");
     expect(staticSource).toContain("Run static checks");
     for (const consumer of [preview, compose]) {
       expect(consumer).toContain("      - static-source\n      - static\n");
