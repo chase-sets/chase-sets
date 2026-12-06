@@ -561,21 +561,19 @@ describe("canonical proof sets:", () => {
       run: "node --import tsx deployables/corten-pilot/scripts/export.mjs --check",
     });
 
-    const aggregate = workflow.jobs.static;
-    expect(aggregate.needs).toContain("static-source");
-    // !cancelled(), not always(): it still reports a failed source, but a superseded run stops here.
-    expect(aggregate.if).toMatch(/^\$\{\{ !cancelled\(\) && /);
-    expect(aggregate.if).not.toContain("always()");
-    expect(aggregate.steps).toContainEqual({
-      name: "Require full source checks",
-      if: "always()",
-      env: { SOURCE_RESULT: "${{ needs.static-source.result }}" },
-      run: 'test "$SOURCE_RESULT" = success',
-    });
+    const boundary = workflow.jobs.static;
+    expect(boundary.needs).toBe("change-scope");
+    expect(boundary.if).toMatch(/^\$\{\{ !cancelled\(\) && /);
+    expect(boundary.if).not.toContain("always()");
     const required = workflow.jobs["pr-required"];
+    expect(required.needs).toContain("static-source");
     expect(required.needs).toContain("static");
     expect(required.if).toBe("always()");
-    expect(required.steps.find((step) => step.name === "Verify required jobs")?.run).toContain(
+    const requiredJobs = required.steps.find((step) => step.name === "Verify required jobs")?.run;
+    expect(requiredJobs).toContain(
+      'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
+    );
+    expect(requiredJobs).toContain(
       'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
     );
   });
