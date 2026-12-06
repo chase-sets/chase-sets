@@ -315,10 +315,11 @@ drift or uncertainty. The policy module supplies no rollback command.
 
 Use `Provision the staging Discovery suggestion reader` only after the protected
 read-only preflight reports `clean_absent_reader` and zero sibling databases
-with PUBLIC CONNECT. Reserve the single staging attempt and an immutable
-`discovery-suggestion-reader-<16 lowercase hex digits>` Secret name. From
+with PUBLIC CONNECT. Reserve the single staging attempt. The workflow fixes the
+immutable Secret name to `discovery-suggestion-reader-0000000000000001`; a
+dispatcher cannot select another reservation. From
 protected `main`, supply the exact applied writer head, run and attempt, the
-approved staging DOKS and Postgres UUIDs, the reserved Secret name, and
+approved staging DOKS and Postgres UUIDs, and
 `provision staging Discovery suggestion reader once`. Keep the quiet staging
 window through completion.
 
@@ -327,18 +328,24 @@ owner's verify-full connection and the target and sibling ACLs. It writes one
 create-only staging Secret, checks the returned bytes without logging them,
 then creates the dedicated PostgreSQL role with only target database CONNECT
 and public schema USAGE. The SQL transaction checks effective reader and
-unchanged shared privileges before commit. A fresh read-only verify-full
-reader connection repeats the isolation checks. The job neither installs views
+unchanged shared privileges before commit, including the view installer's
+reader boundary. A fresh read-only verify-full reader connection checks the
+named role's identity, selected target privileges and absence of sibling
+CONNECT; it does not repeat the full catalog scan. The job neither installs views
 nor attaches the Secret to any workload.
 
-Only `provisioned` with `secretDisposition: confirmed` is a handoff to the
-separately governed view installer. Retain the workflow run and the receipt's
+Require the exact provisioning job to complete successfully and report
+`provisioned` with `secretDisposition: confirmed` before handing off to the
+separately governed view installer. Kubeconfig cleanup must finish before
+success is reported. Retain the workflow run and the receipt's
 Secret name, UID and resource version, never the credential. If Secret creation
 was attempted but the result is not `provisioned`, do not run again or use a new
 Secret name to retry. Reconcile the reserved Secret's metadata and the exact
 role/ACL state read-only; a SQL rollback does not remove a Secret. A sibling
-PUBLIC CONNECT refusal has no provisioning side effects and is not permission
-to change sibling ACLs.
+PUBLIC CONNECT refusal (`sibling-public-connect`) has no provisioning side
+effects and is not permission to change sibling ACLs. Treat `sibling-acl-unknown`
+as missing evidence, not a measured grant. A target PUBLIC CREATE or TEMP grant
+reports `target-public-create` or `target-public-temp`, respectively.
 
 ### Install both staging views
 

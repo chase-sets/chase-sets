@@ -7,10 +7,6 @@ on:
         description: Type "provision staging Discovery suggestion reader once".
         type: string
         required: true
-      credential_revision:
-        description: Reserved immutable Secret name (discovery-suggestion-reader- plus 16 lowercase hex digits).
-        type: string
-        required: true
       writer_head:
         description: Current applied staging writer SHA.
         type: string
@@ -106,9 +102,24 @@ jobs:
           fi
           export KUBECONFIG="$RUNNER_TEMP/discovery-owner-staging.kubeconfig"
           export BOUND_DISCOVERY_STAGING_DOKS_ID="$cluster_id"
-          trap 'rm -f -- "$KUBECONFIG"' EXIT
+          trap 'rm -f -- "$KUBECONFIG" 2>/dev/null || true' EXIT
           if ! doctl kubernetes cluster kubeconfig show "$cluster_id" --expiry-seconds 900 >"$KUBECONFIG" 2>/dev/null; then
             echo 'Staging kubeconfig unavailable.' >&2
             exit 1
           fi
-          node --import tsx scripts/discovery-staging-reader-provision-cli.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          status=0
+          receipt="$(node --import tsx scripts/discovery-staging-reader-provision-cli.mjs)" || status=$?
+          if ! rm -f -- "$KUBECONFIG" 2>/dev/null; then
+            printf '%s\n' "$receipt" | node -e '
+              let outcome = "uncertain";
+              try {
+                const observed = JSON.parse(require("node:fs").readFileSync(0, "utf8")).outcome;
+                if (observed === "provisioned" || observed === "committed-unverified") outcome = "committed-unverified";
+              } catch {}
+              console.log(JSON.stringify({ outcome, reason: "kubeconfig-cleanup-unconfirmed" }));
+            ' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          trap - EXIT
+          printf '%s\n' "$receipt" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

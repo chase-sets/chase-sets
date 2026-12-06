@@ -14,7 +14,8 @@ const workflow = ".github/workflows/platform-discovery-staging-reader-provision.
 const confirmation = "provision staging Discovery suggestion reader once";
 const applicationName = "discovery-staging-reader-provision";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const credentialName = /^discovery-suggestion-reader-[a-f0-9]{16}$/;
+// The immutable create-only Secret is the reservation, even if SQL later rolls back.
+const credentialRevision = "discovery-suggestion-reader-0000000000000001";
 const refusal = (reason) => ({ outcome: "refused", reason });
 
 function parseDispatch(event) {
@@ -24,10 +25,9 @@ function parseDispatch(event) {
     !["main", "refs/heads/main"].includes(event.ref) ||
     !inputs ||
     Object.keys(inputs).sort().join(",") !==
-      "confirm,credential_revision,staging_doks_id,staging_postgres_id,writer_attempt,writer_head,writer_run" ||
+      "confirm,staging_doks_id,staging_postgres_id,writer_attempt,writer_head,writer_run" ||
     Object.values(inputs).some((value) => typeof value !== "string") ||
     inputs.confirm !== confirmation ||
-    !credentialName.test(inputs.credential_revision) ||
     !uuid.test(inputs.staging_doks_id) ||
     !uuid.test(inputs.staging_postgres_id) ||
     !/^[0-9a-f]{40}$/.test(inputs.writer_head) ||
@@ -39,7 +39,7 @@ function parseDispatch(event) {
   }
   return {
     mode: "apply",
-    credentialRevision: inputs.credential_revision,
+    credentialRevision,
     clusterId: inputs.staging_postgres_id,
     doksId: inputs.staging_doks_id,
     head: inputs.writer_head,

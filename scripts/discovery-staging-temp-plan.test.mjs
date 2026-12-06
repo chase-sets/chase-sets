@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "vitest";
 import { parse } from "yaml";
@@ -14,7 +17,7 @@ const repository = "chase-sets/chase-sets";
 const workflow = ".github/workflows/platform-discovery-staging-temp-plan.yml";
 const preserveWorkflow = ".github/workflows/platform-discovery-staging-temp-preserve.yml";
 const provisionWorkflow = ".github/workflows/platform-discovery-staging-reader-provision.yml";
-const credentialRevision = "discovery-suggestion-reader-0123456789abcdef";
+const credentialRevision = "discovery-suggestion-reader-0000000000000001";
 const database = "chase_sets_staging_discovery";
 const owner = "synthetic_cluster_login";
 const password = "synthetic :/?#@%";
@@ -227,7 +230,6 @@ function fixture(options = {}) {
       delete event.inputs.mode;
       delete event.inputs.reviewed_plan;
       event.inputs.confirm = "provision staging Discovery suggestion reader once";
-      event.inputs.credential_revision = credentialRevision;
     }
   }
   options.mutateEvent?.(event);
@@ -265,6 +267,8 @@ function fixture(options = {}) {
       assert.equal(readerSecretUrl.pathname, `/${database}`);
       assert.equal(readerSecretUrl.searchParams.get("sslmode"), "verify-full");
       if (options.failure === "secret") return { status: 1, stderr: readerSecretUrl.href };
+      if (options.reservations?.has(secret.metadata.name)) return { status: 1, stderr: "AlreadyExists" };
+      options.reservations?.add(secret.metadata.name);
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -457,6 +461,13 @@ function fixture(options = {}) {
             }
             if (query.startsWith("SELECT")) {
               if (query.includes("session_user::text")) assert.deepEqual(values, [owner]);
+              if (query.includes("has_any_column_privilege")) {
+                assert.deepEqual(values, [
+                  discoveryStagingReaderRole,
+                  ["discovery_suggestion_items", "discovery_suggestion_vocabulary_candidates"],
+                ]);
+                return { rows: [{ ok: !options.installerDenied }] };
+              }
               return { rows: [{ ok: !query.startsWith("SELECT NOT EXISTS") || !options.lateSibling }] };
             }
             if (query.startsWith("CREATE ROLE ")) {
@@ -517,12 +528,109 @@ test("protected reader provisioning writes one staging Secret before the SQL rol
   assert.ok(!JSON.stringify(receipt).includes(f.secret()));
 });
 
+test("an acknowledged Secret reserves the operation even if the SQL role rolls back", async () => {
+  const reservations = new Set();
+  const first = fixture({ provisioning: true, lateSibling: true, reservations });
+  assert.equal((await first.run()).outcome, "credential-reconciliation-required");
+  assert.equal(first.sql.at(-1), "ROLLBACK");
+  assert.deepEqual([...reservations], [credentialRevision]);
+
+  const later = fixture({ provisioning: true, reservations });
+  const receipt = await later.run();
+  assert.equal(receipt.outcome, "credential-reconciliation-required");
+  assert.equal(receipt.secretDisposition, "unconfirmed");
+  assert.equal(later.sql.at(-1), "ROLLBACK");
+  assert.ok(!later.sql.some((query) => query.startsWith("CREATE ROLE ")));
+
+  const retargeted = fixture({
+    provisioning: true,
+    reservations,
+    mutateEvent: (event) => {
+      event.inputs.credential_revision = "discovery-suggestion-reader-0000000000000002";
+    },
+  });
+  assert.deepEqual(await retargeted.run(), { outcome: "refused", reason: "dispatch-input-refused" });
+  assert.deepEqual(retargeted.calls, ["native-event"]);
+  assert.deepEqual([...reservations], [credentialRevision]);
+});
+
+test.each([
+  ["provisioned", 0, false, "provisioned", 0],
+  ["refused", 1, false, "refused", 1],
+  ["provisioned", 0, true, "committed-unverified", 1],
+  ["committed-unverified", 1, true, "committed-unverified", 1],
+  ["uncertain", 1, true, "uncertain", 1],
+])(
+  "the actual workflow reports %s only after kubeconfig cleanup (%s/%s)",
+  async (outcome, status, fail, expected, code) => {
+    const { jobs } = parse(await readFile(provisionWorkflow, "utf8"));
+    const step = jobs["provision-reader"].steps[4].run;
+    const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
+    const dir = mkdtempSync(join(tmpdir(), "discovery-reader-provision-"));
+    const report = join(dir, "summary");
+    const kubeconfig = join(dir, "discovery-owner-staging.kubeconfig");
+    try {
+      const result = spawnSync(
+        bash,
+        [
+          "-c",
+          `
+        terraform() { if [[ "$2" == output ]]; then printf '%s' "$DISCOVERY_STAGING_DOKS_ID"; fi; }
+        doctl() { printf 'synthetic disposable kubeconfig'; }
+        node() {
+          if [[ "$1" == --import ]]; then
+            test -s "$KUBECONFIG" || return 52
+            printf '%s\\n' "$RECEIPT"
+            return "$PROVISION_STATUS"
+          fi
+          command node "$@"
+        }
+        rm() {
+          if [[ ! -e "$RUNNER_TEMP/cleanup-attempt" ]]; then
+            test ! -s "$GITHUB_STEP_SUMMARY" || return 53
+            : > "$RUNNER_TEMP/cleanup-attempt"
+          fi
+          if [[ "$FAIL_CLEANUP" == true ]]; then return 54; fi
+          command rm "$@"
+        }
+        ${step}
+      `,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: {
+            ...process.env,
+            DISCOVERY_STAGING_DOKS_ID: doks,
+            RUNNER_TEMP: dir.replaceAll("\\", "/"),
+            GITHUB_STEP_SUMMARY: report.replaceAll("\\", "/"),
+            RECEIPT: JSON.stringify({ outcome, reason: null }),
+            PROVISION_STATUS: String(status),
+            FAIL_CLEANUP: String(fail),
+          },
+        },
+      );
+      if (result.error) throw result.error;
+      assert.equal(result.status, code, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.ok(existsSync(join(dir, "cleanup-attempt")));
+      assert.equal(existsSync(kubeconfig), fail);
+      assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), {
+        outcome: expected,
+        reason: fail ? "kubeconfig-cleanup-unconfirmed" : null,
+      });
+    } finally {
+      for (const path of [report, kubeconfig, join(dir, "cleanup-attempt")]) rmSync(path, { force: true });
+      rmdirSync(dir);
+    }
+  },
+);
+
 test("reader provision workflow exposes one protected first-attempt staging job with the registered secret ingress", async () => {
   const { on, jobs, permissions } = parse(await readFile(provisionWorkflow, "utf8"));
   assert.deepEqual(Object.keys(on), ["workflow_dispatch"]);
   assert.deepEqual(Object.keys(on.workflow_dispatch.inputs).sort(), [
     "confirm",
-    "credential_revision",
     "staging_doks_id",
     "staging_postgres_id",
     "writer_attempt",
@@ -545,10 +653,6 @@ test("reader provision workflow exposes one protected first-attempt staging job 
   assert.match(step.run, /set -euo pipefail\numask 077/);
   assert.match(step.run, /-backend-config=key=doks\/staging\.tfstate/);
   assert.match(step.run, /"\$cluster_id" != "\$DISCOVERY_STAGING_DOKS_ID"/);
-  assert.match(
-    step.run,
-    /node --import tsx scripts\/discovery-staging-reader-provision-cli\.mjs \| tee -a "\$GITHUB_STEP_SUMMARY"\n$/,
-  );
   const { grants } = JSON.parse(
     await readFile(".github/authority/platform-discovery-staging-reader-provision/provision-reader.json", "utf8"),
   );
@@ -572,7 +676,7 @@ test("reader provision workflow exposes one protected first-attempt staging job 
 });
 
 test.each([
-  [{ publicSibling: true }, "refused", "sibling-acl-refused", "not-attempted", "ROLLBACK"],
+  [{ publicSibling: true }, "refused", "sibling-public-connect", "not-attempted", "ROLLBACK"],
   [{ failure: "secret" }, "credential-reconciliation-required", "role-create-refused", "unconfirmed", "ROLLBACK"],
   [
     { lateSibling: true },
@@ -581,6 +685,7 @@ test.each([
     "confirmed",
     "ROLLBACK",
   ],
+  [{ installerDenied: true }, "credential-reconciliation-required", "reader-boundary-refused", "confirmed", "ROLLBACK"],
   [{ failure: "commit" }, "uncertain", "commit-unconfirmed", "confirmed", "COMMIT"],
   [{ failure: "reader" }, "committed-unverified", "reader-login-unconfirmed", "confirmed", "COMMIT"],
   [{ failure: "cleanup" }, "committed-unverified", "cleanup-unconfirmed", "confirmed", "COMMIT"],

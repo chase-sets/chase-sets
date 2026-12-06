@@ -63,6 +63,14 @@ function fixture(options = {}) {
           assert.deepEqual(params, [discoveryStagingReaderRole]);
           return { rows: [{ ok: !options.readerSiblingConnect }] };
         }
+        if (sql.includes("has_any_column_privilege")) {
+          assert.deepEqual(params, [
+            discoveryStagingReaderRole,
+            ["discovery_suggestion_items", "discovery_suggestion_vocabulary_candidates"],
+          ]);
+          trace.push("installer-boundary");
+          return { rows: [{ ok: !options.installerDenied }] };
+        }
         assert.match(sql, /pg_stat_ssl/u);
         assert.match(sql, /d\.datdba/u);
         assert.match(sql, /rolcreaterole/u);
@@ -147,6 +155,8 @@ test("a named role is created in the locked owner transaction before a separatel
     "revalidate-scope",
     "read-acl",
     "SELECT",
+    "SELECT",
+    "installer-boundary",
     "COMMIT",
     "close-owner",
     "open-reader",
@@ -174,11 +184,13 @@ test("busy scope, insufficient owner, PUBLIC TEMP and an existing login never at
     [{ driftAt: 1 }, "scope-changed"],
     [
       { before: { outcome: "blocked", baseline: { public_database_temporary: true, reader_present: false } } },
-      "acl-refused",
+      "target-public-temp",
     ],
+    [{ before: { outcome: "blocked", baseline: { public_database_create: true } } }, "target-public-create"],
+    [{ before: { outcome: "unknown", reasons: ["raw catalog detail"] } }, "acl-refused"],
     [{ before: installed }, "reader-already-exists"],
-    [{ siblingPublicConnect: true }, "sibling-acl-refused"],
-    [{ siblingUnknown: true }, "sibling-acl-refused"],
+    [{ siblingPublicConnect: true }, "sibling-public-connect"],
+    [{ siblingUnknown: true }, "sibling-acl-unknown"],
   ]) {
     const { run, trace } = fixture(options);
     assert.deepEqual(await run(), no(reason));
@@ -196,10 +208,11 @@ test("post-create scope drift, a changed shared ACL or a credential error rolls 
     ],
     [{ loseCreation: true }, "role-create-refused"],
     [{ readerSiblingConnect: true }, "reader-sibling-connect-refused"],
+    [{ installerDenied: true }, "reader-boundary-refused"],
   ]) {
     const { run, trace } = fixture(options);
     assert.deepEqual(await run(), no(reason));
-    assert.ok(trace.includes("create-reader") && !trace.includes("COMMIT"));
+    assert.ok(trace.includes("create-reader") && !trace.includes("COMMIT") && !trace.includes("open-reader"));
     assert.deepEqual(trace.slice(-2), ["ROLLBACK", "close-owner"]);
   }
 });

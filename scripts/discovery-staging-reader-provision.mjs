@@ -1,3 +1,4 @@
+import { requireRestrictedDiscoverySuggestionReader } from "../bounded-contexts/discovery/features/search/read-model/suggestion-reader-owner-install.ts";
 import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
 
 const database = "chase_sets_staging_discovery";
@@ -68,6 +69,14 @@ function receipt(outcome, reason) {
   return { outcome, reason };
 }
 
+function targetAclRefusal(observation) {
+  if (observation?.baseline?.reader_present === true) return "reader-already-exists";
+  if (observation?.outcome !== "blocked") return "acl-refused";
+  if (observation.baseline?.public_database_create === true) return "target-public-create";
+  if (observation.baseline?.public_database_temporary === true) return "target-public-temp";
+  return "acl-refused";
+}
+
 /**
  * No credential source or dispatcher. createReaderRole must issue only the named CREATE ROLE on the
  * supplied, already-locked owner session, not create a provider user in a separate transaction.
@@ -118,11 +127,15 @@ export async function provisionDiscoveryStagingReader(
 
     reason = "acl-refused";
     const before = await readAcl(client);
-    if (before?.baseline?.reader_present === true) reason = "reader-already-exists";
-    if (before?.outcome !== "clean_absent_reader" || before.baseline?.reader_present !== false) throw new Error();
+    if (before?.outcome !== "clean_absent_reader" || before.baseline?.reader_present !== false) {
+      reason = targetAclRefusal(before);
+      throw new Error();
+    }
 
-    reason = "sibling-acl-refused";
-    if ((await readDiscoveryStagingReaderSiblingAcl(client)).outcome !== "no-public-connect") throw new Error();
+    reason = "sibling-acl-unknown";
+    const sibling = await readDiscoveryStagingReaderSiblingAcl(client);
+    if (sibling.outcome === "public-connect-present") reason = "sibling-public-connect";
+    if (sibling.outcome !== "no-public-connect") throw new Error();
 
     reason = "role-create-refused";
     await createReaderRole(client, discoveryStagingReaderRole, scope.credentialRevision);
@@ -141,6 +154,8 @@ export async function provisionDiscoveryStagingReader(
       throw new Error();
     reason = "reader-sibling-connect-refused";
     if (!affirmative(await client.query(readerSiblingIsolation, [discoveryStagingReaderRole]))) throw new Error();
+    reason = "reader-boundary-refused";
+    await requireRestrictedDiscoverySuggestionReader(client);
 
     reason = "commit-unconfirmed";
     advancingCommit = true;

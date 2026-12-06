@@ -67,6 +67,10 @@ async function requireOk(db: PgQueryable, sql: string, label: string, values?: r
   if (rows.length !== 1 || rows[0]?.ok !== true) throw new Error(label);
 }
 
+export async function requireRestrictedDiscoverySuggestionReader(db: PgQueryable): Promise<void> {
+  await requireOk(db, readerBoundarySql, "reader-boundary-refused", [reader, servingViews]);
+}
+
 /**
  * One fresh install on an exclusively held, directly connected staging Discovery owner session.
  * The operator must bind that session to the approved cluster and writer revision before calling.
@@ -87,7 +91,7 @@ export async function installStagingDiscoverySuggestionViews(db: PgQueryable): P
     failure = "existing-view-or-missing-source";
     await requireOk(db, emptyTargetSql, failure);
     failure = "reader-boundary-refused";
-    await requireOk(db, readerBoundarySql, failure, [reader, servingViews]);
+    await requireRestrictedDiscoverySuggestionReader(db);
     failure = "view-install-refused";
     await db.query(discoverySuggestionReaderViewSql);
     await db.query(discoverySuggestionVocabularyReaderViewSql);
@@ -96,7 +100,7 @@ export async function installStagingDiscoverySuggestionViews(db: PgQueryable): P
     );
     failure = "installed-acl-refused";
     await requireOk(db, installedViewsSql, failure, [reader, servingViews]);
-    await requireOk(db, readerBoundarySql, failure, [reader, servingViews]);
+    await requireRestrictedDiscoverySuggestionReader(db);
   } catch {
     try {
       await db.query("ROLLBACK");
