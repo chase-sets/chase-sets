@@ -88,6 +88,13 @@ const impactRow = {
   other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
 };
 const missingImpact = { status: "unavailable", reason: "catalog_result_unrecognized" };
+const siblingCounts = {
+  siblingDatabases: 2,
+  publicConnect: 2,
+  publicConnectAndTemporary: 1,
+  publicConnectAndCreate: 0,
+};
+const siblingEvidence = { outcome: "public-connect-present", counts: siblingCounts };
 
 it.each([true, false])("writes the real CLI receipt and only logs measured impact (measured=%s)", (measured) => {
   const cli = new URL("./discovery-staging-reader-preflight.mjs", import.meta.url);
@@ -102,6 +109,7 @@ it.each([true, false])("writes the real CLI receipt and only logs measured impac
           if (sql.startsWith("SELECT (")) return { rows: [{ ok: true }] };
           if (sql.startsWith("WITH namespaces AS")) return { rows: [${JSON.stringify(publicTemp)}] };
           if (sql.startsWith("WITH target_database AS")) return { rows: ${JSON.stringify(measured ? [impactRow] : [])} };
+          if (sql.startsWith("WITH sibling AS")) return { rows: [${JSON.stringify(siblingCounts)}] };
           if (sql.startsWith("BEGIN ") || sql.startsWith("SET LOCAL ") || sql === "ROLLBACK") return {};
           throw new Error("Unexpected synthetic query");
         },
@@ -147,6 +155,7 @@ it.each([true, false])("writes the real CLI receipt and only logs measured impac
       reasons: ["public_database_temporary"],
       baseline: publicTemp,
       public_temp_impact: impact,
+      sibling_database_acl: siblingEvidence,
     });
     const prefix =
       "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false";
@@ -157,12 +166,18 @@ it.each([true, false])("writes the real CLI receipt and only logs measured impac
   }
 });
 
-function fixture(rows = [clean], session = [{ ok: true }], impact = [impactRow]) {
+function fixture(rows = [clean], session = [{ ok: true }], impact = [impactRow], sibling = [siblingCounts]) {
   const client = Object.assign(new EventEmitter(), {
     connect: vi.fn(async () => {}),
     end: vi.fn(async () => {}),
     query: vi.fn(async (sql) => ({
-      rows: sql.startsWith("SELECT") ? session : sql.startsWith("WITH target_database AS") ? impact : rows,
+      rows: sql.startsWith("SELECT")
+        ? session
+        : sql.startsWith("WITH target_database AS")
+          ? impact
+          : sql.startsWith("WITH sibling AS")
+            ? sibling
+            : rows,
     })),
   });
   const read = vi.fn(async () => JSON.stringify({ clusterId, connectionString }));
@@ -177,7 +192,12 @@ function fixture(rows = [clean], session = [{ ok: true }], impact = [impactRow])
 
 it("reads only a fixed catalog snapshot in a bounded read-only transaction, then rolls back and disconnects", async () => {
   const { run, read, create, client } = fixture();
-  expect(await run()).toEqual({ outcome: "clean_absent_reader", reasons: [], baseline: clean });
+  expect(await run()).toEqual({
+    outcome: "clean_absent_reader",
+    reasons: [],
+    baseline: clean,
+    sibling_database_acl: siblingEvidence,
+  });
   expect(read).toHaveBeenCalledExactlyOnceWith(
     join(runnerTemp, "discovery-staging-reader-preflight-authority.json"),
     "utf8",
@@ -199,6 +219,7 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
     ["SET LOCAL search_path = pg_catalog, pg_temp"],
     [expect.stringMatching(/^SELECT \(/u)],
     [expect.stringMatching(/^WITH namespaces AS/u), ["cs_staging_discovery_suggestion_reader"]],
+    [expect.stringMatching(/^WITH sibling AS/u)],
     ["ROLLBACK"],
   ]);
   for (const clause of [
@@ -305,6 +326,7 @@ it.each([true, false])(
       outcome: "blocked",
       reasons: ["public_database_temporary"],
       baseline,
+      sibling_database_acl: siblingEvidence,
       public_temp_impact: {
         status: "measured",
         application_owner_temp: "retained",
@@ -364,7 +386,7 @@ it("does not log inventory for another blocker even if supplied", async () => {
   );
 });
 
-it("runs one bounded supplemental SELECT after verification and baseline, before rollback", async () => {
+it("runs both bounded supplemental SELECTs after verification and baseline, before rollback", async () => {
   const { run, client } = fixture([publicTemp]);
   await run();
   const queries = client.query.mock.calls;
@@ -376,6 +398,7 @@ it("runs one bounded supplemental SELECT after verification and baseline, before
     "SELECT (",
     "WITH namespaces AS (",
     "WITH target_database AS (",
+    "WITH sibling AS (",
     "ROLLBACK",
   ]);
   expect(queries[6]).toHaveLength(1);
@@ -478,6 +501,7 @@ it.each(
     reasons: ["public_database_temporary", "public_schema_create"],
     baseline,
     public_temp_impact: missingImpact,
+    sibling_database_acl: siblingEvidence,
   });
   expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
     "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary,public_schema_create; database_acl_implicit=false",
@@ -496,6 +520,7 @@ it("retains the blocker on supplemental query failure but not on unconfirmed cle
   expect(receipt).toEqual({
     ...blocked,
     public_temp_impact: { status: "unavailable", reason: "catalog_query_refused" },
+    sibling_database_acl: siblingEvidence,
   });
   expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
     "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false",
@@ -511,6 +536,27 @@ it("retains the blocker on supplemental query failure but not on unconfirmed cle
   expect(formatDiscoveryStagingReaderPreflightFailure(cleanupUnconfirmed)).toBe(
     "Discovery staging reader ACL preflight: unknown; reasons=session_cleanup_unconfirmed",
   );
+});
+
+it("keeps a failed sibling read unknown without suppressing the target evidence or leaking details", async () => {
+  const { run, client } = fixture([publicTemp]);
+  const query = client.query.getMockImplementation();
+  client.query.mockImplementation(async (sql) => {
+    if (sql.startsWith("WITH sibling AS")) throw new Error(syntheticSecret);
+    return query(sql);
+  });
+  const receipt = await run();
+  expect(receipt).toMatchObject({
+    outcome: "blocked",
+    reasons: ["public_database_temporary"],
+    public_temp_impact: { status: "measured" },
+    sibling_database_acl: { outcome: "unknown" },
+  });
+  expect(JSON.stringify(receipt)).not.toContain(syntheticSecret);
+  expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
+  const other = fixture([{ ...clean, public_schema_create: true }]);
+  expect(await other.run()).not.toHaveProperty("sibling_database_acl");
+  expect(other.client.query.mock.calls.some(([sql]) => sql.startsWith("WITH sibling AS"))).toBe(false);
 });
 
 it.each([

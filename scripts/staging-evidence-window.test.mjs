@@ -1820,6 +1820,7 @@ describe("workflows", () => {
       }
     }
     expect(declarations).toEqual([
+      "platform-discovery-staging-reader-provision.yml#provision-reader",
       "platform-discovery-staging-temp-preserve.yml#preserve-temp",
       "platform-preview-wildcard-tls.yml#workflow",
       "platform-production.yml#reconcile-managed-postgres-ca-staging",
@@ -1833,7 +1834,7 @@ describe("workflows", () => {
       "platform-staging-reset.yml#reset-staging",
       "platform-staging-rollback-drill.yml#workflow",
     ]);
-    expect(new Set(declarations.map((entry) => entry.split("#")[0])).size).toBe(11);
+    expect(new Set(declarations.map((entry) => entry.split("#")[0])).size).toBe(12);
   });
 
   it("adds no admission or queue state the observer cannot produce", () => {
