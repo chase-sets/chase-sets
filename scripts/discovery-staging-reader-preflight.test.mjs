@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
-import { runDiscoveryStagingReaderPreflight } from "./discovery-staging-reader-preflight.mjs";
+import {
+  formatDiscoveryStagingReaderPreflightFailure,
+  runDiscoveryStagingReaderPreflight,
+} from "./discovery-staging-reader-preflight.mjs";
 import { managedPostgresConnectionUrl, managedPostgresRunnerCaPath } from "./terraform-state-database-urls.mjs";
 
 const clusterId = "22222222-2222-4222-8222-222222222222";
@@ -151,7 +154,10 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
 });
 
 it("separates catalog-compliant existing readers from absence without asserting credential provenance", async () => {
-  expect(await fixture([compliant]).run()).toMatchObject({ outcome: "compliant_existing_reader", reasons: [] });
+  const receipt = await fixture([compliant]).run();
+  expect(receipt).toMatchObject({ outcome: "compliant_existing_reader", reasons: [] });
+  expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBeNull();
+  expect(formatDiscoveryStagingReaderPreflightFailure(await fixture().run())).toBeNull();
 });
 
 // These tests pin the SQL predicates and classify synthetic query results; they do not execute SQL.
@@ -209,11 +215,15 @@ it.each([true, false])(
   "identifies PUBLIC TEMPORARY with either implicit (%j) or explicit database ACL",
   async (implicit) => {
     const baseline = { ...clean, database_acl_implicit: implicit, public_database_temporary: true };
-    expect(await fixture([baseline]).run()).toEqual({
+    const receipt = await fixture([baseline]).run();
+    expect(receipt).toEqual({
       outcome: "blocked",
       reasons: ["public_database_temporary"],
       baseline,
     });
+    expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
+      `Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=${implicit}`,
+    );
   },
 );
 
@@ -324,7 +334,11 @@ it("never returns raw query or cleanup errors", async () => {
     if (sql.startsWith("SELECT")) throw driverError;
     return { rows: [] };
   });
-  expect(await run()).toEqual({ outcome: "unknown", reasons: ["catalog_query_refused"] });
+  const receipt = await run();
+  expect(receipt).toEqual({ outcome: "unknown", reasons: ["catalog_query_refused"] });
+  expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
+    "Discovery staging reader ACL preflight: unknown; reasons=catalog_query_refused",
+  );
   expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
   expect(client.end).toHaveBeenCalledTimes(1);
   client.end.mockRejectedValue(driverError);

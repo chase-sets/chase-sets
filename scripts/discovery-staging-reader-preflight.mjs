@@ -252,8 +252,20 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
   return connectionFailed ? unknown("session_cleanup_unconfirmed") : receipt;
 }
 
+export function formatDiscoveryStagingReaderPreflightFailure(receipt) {
+  if (receipt.outcome !== "blocked" && receipt.outcome !== "unknown") return null;
+  const databaseAcl = receipt.reasons.includes("public_database_temporary")
+    ? `; database_acl_implicit=${receipt.baseline.database_acl_implicit}`
+    : "";
+  return `Discovery staging reader ACL preflight: ${receipt.outcome}; reasons=${receipt.reasons.join(",")}${databaseAcl}`;
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const receipt = await runDiscoveryStagingReaderPreflight(process.argv.slice(2), process.env);
   process.stdout.write(`${JSON.stringify(receipt)}\n`);
-  if (receipt.outcome === "blocked" || receipt.outcome === "unknown") process.exitCode = 1;
+  const failure = formatDiscoveryStagingReaderPreflightFailure(receipt);
+  if (failure !== null) {
+    process.stderr.write(`${failure}\n`);
+    process.exitCode = 1;
+  }
 }
