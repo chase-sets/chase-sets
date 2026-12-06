@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import { scramSha256Verifier } from "../infrastructure/platform-runtime/evidence-window-journal-principal.ts";
 import { discoveryStagingReaderRole } from "./discovery-staging-reader-provision.mjs";
 import { managedPostgresCaItemPath, managedPostgresCaMountPath } from "./render-platform-helm-values.mjs";
-import { managedPostgresConnectionUrl } from "./terraform-state-database-urls.mjs";
+import { managedPostgresDirectConnectionUrl } from "./terraform-state-database-urls.mjs";
 
 const database = "chase_sets_staging_discovery";
 const namespace = "chase-sets-platform";
@@ -70,7 +70,7 @@ export function createDiscoveryStagingReaderCredentialPorts(
       started = true;
       try {
         const password = randomBytes(32).toString("base64url");
-        const base = `postgresql://${discoveryStagingReaderRole}:${password}@${host}:${port}/${database}`;
+        const connection = { host, port, username: discoveryStagingReaderRole, password, database };
         const podCaPath = posix.join(managedPostgresCaMountPath, managedPostgresCaItemPath);
         const published = await createImmutableSecret({
           apiVersion: "v1",
@@ -78,7 +78,7 @@ export function createDiscoveryStagingReaderCredentialPorts(
           metadata: { namespace, name: credentialRevision },
           type: "Opaque",
           immutable: true,
-          stringData: { [secretKey]: managedPostgresConnectionUrl(base, podCaPath) },
+          stringData: { [secretKey]: managedPostgresDirectConnectionUrl(connection, podCaPath) },
         });
         if (
           published?.namespace !== namespace ||
@@ -100,7 +100,7 @@ export function createDiscoveryStagingReaderCredentialPorts(
           `CREATE ROLE ${discoveryStagingReaderRole} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${scramSha256Verifier(password)}'`,
         );
         if (result?.command !== "CREATE") throw new Error();
-        readerUrl = managedPostgresConnectionUrl(base, runnerCaPath);
+        readerUrl = managedPostgresDirectConnectionUrl(connection, runnerCaPath);
       } catch {
         // An immutable Secret may exist even when its creation or the role transaction is unconfirmed.
         throw new Error("discovery-reader-credential-create-unconfirmed");
