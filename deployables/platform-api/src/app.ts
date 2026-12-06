@@ -100,6 +100,7 @@ import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource 
 import {
   createOfferEconomicsCrossContext,
   createPlatformOperationsPublicPolicySources,
+  createProviderConnectionsCrossContext,
   createRateLimitPolicyResolver,
   createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
@@ -218,7 +219,6 @@ import {
   createChannelsApiExternalChannelSaleRecorder,
   readChannelConnectionAuthority,
 } from "@chase-sets/channels/server";
-import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
@@ -470,10 +470,6 @@ export function createPlatformApiHost(
     },
   });
 
-  const providerConnectionsCrossContext: ProviderConnectionsCrossContextPort = {
-    catalog: createCatalogProviderConnectionsReadSource(() => readCatalogProviderReadiness(runtime?.services.catalog)),
-    ...(channelsPool ? { channels: createChannelConnectionsOperatorReadSourceFromReadModel(channelsPool) } : {}),
-  };
   runtime = createApiHost(apiContextRegistry, "platform-api", {
     ...options,
     runtimeProfile,
@@ -551,7 +547,13 @@ export function createPlatformApiHost(
       ...(policyConsoleCrossContext ? { policyConsoleCrossContext } : {}),
       ...(supportReferenceLookupCrossContext ? { supportReferenceLookupCrossContext } : {}),
       ...(opsMarketAnalyticsCrossContext ? { opsMarketAnalyticsCrossContext } : {}),
-      providerConnectionsCrossContext,
+      providerConnectionsCrossContext: createProviderConnectionsCrossContext({
+        catalog: createCatalogProviderConnectionsReadSource(() =>
+          readCatalogProviderReadiness(runtime?.services.catalog),
+        ),
+        channelsPool,
+        createChannelsReadSource: createChannelConnectionsOperatorReadSourceFromReadModel,
+      }),
       ...(offerEconomicsCrossContext ? { offerEconomicsCrossContext } : {}),
       ...(payoutReviewHoldCrossContext ? { payoutReviewHoldCrossContext } : {}),
       sellerAttentionSources,

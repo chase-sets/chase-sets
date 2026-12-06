@@ -102,6 +102,7 @@ export type {
   OfferEconomicsStandardScheduleTerms,
 } from "./features/offer-economics/api/offer-economics-contracts";
 export type { OfferEconomicsSnapshot } from "./features/offer-economics/read-model/offer-economics-policy";
+export { createProviderConnectionsCrossContext } from "./features/provider-connections/api/cross-context";
 export type { ProviderConnectionsCrossContextPort } from "./features/provider-connections/api/contracts";
 export type { PayoutReviewHoldCrossContextPort } from "./features/risk-alerts/api/cross-context";
 
