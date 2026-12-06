@@ -4644,6 +4644,49 @@ describe("DigitalOcean platform configuration", () => {
     );
   });
 
+  it("requires both parallel static proofs before merge or preview when static checks are in scope", () => {
+    const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
+    const sourceCall = workflowRequiredCall(requiredJob, "Static Source Checks");
+    const installedCall = workflowRequiredCall(requiredJob, "Static Checks");
+    const previewPrerequisites = ["preview-deploy-smoke", "compose-preview-smoke"].map((jobId) => {
+      const condition = workflowJobCondition(platformPrWorkflow, jobId);
+      const match = condition.match(/\(needs\['change-scope'\]\.outputs\.static_required [^()]+\([^()]+\)\)/);
+      expect(match).not.toBeNull();
+      return match[0];
+    });
+
+    const statuses = ["success", "failure", "cancelled", "skipped", ""];
+    for (const source of statuses) {
+      for (const installed of statuses) {
+        const values = {
+          "needs['change-scope'].outputs.static_required": "true",
+          "needs['static-source'].result": source,
+          "needs.static.result": installed,
+        };
+        const passed = source === "success" && installed === "success";
+        expect(
+          evaluateRequiredWorkflowCall(sourceCall, { templateValues: values }) &&
+            evaluateRequiredWorkflowCall(installedCall, { templateValues: values }),
+        ).toBe(passed);
+        for (const prerequisite of previewPrerequisites) {
+          expect(evaluateWorkflowBooleanExpression(prerequisite, values)).toBe(passed);
+        }
+      }
+    }
+
+    const outOfScope = {
+      "needs['change-scope'].outputs.static_required": "false",
+      "needs['static-source'].result": "skipped",
+      "needs.static.result": "skipped",
+    };
+    for (const call of [sourceCall, installedCall]) {
+      expect(evaluateRequiredWorkflowCall(call, { templateValues: outOfScope })).toBe(true);
+    }
+    for (const prerequisite of previewPrerequisites) {
+      expect(evaluateWorkflowBooleanExpression(prerequisite, outOfScope)).toBe(true);
+    }
+  });
+
   it("requires both isolated DB cells, including empty-group success, before aggregation or preview", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     expect(job.name).toBe("DB Profile Tests (${{ matrix.db-workspace-group }})");
