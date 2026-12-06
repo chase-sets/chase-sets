@@ -191,9 +191,17 @@ others. Each direction has counts for INHERIT, SET and ADMIN. It also reports
 candidate explicit TEMP grant counts for existing login and NOLOGIN roles,
 including those not currently connected or reachable. The candidate digest
 binds that replacement set to the private snapshot; it is not a grant list
-and cannot authorize the revoke-only core. No role names, OIDs, SQL commands,
-catalog rows or credentials are emitted. A live apply path for this replacement
-does not exist yet.
+and cannot authorize either transaction. No role names, OIDs, SQL commands,
+catalog rows or credentials are emitted. There is no live apply runner.
+
+The unwired preservation core takes a separate workload-bound `dry-run` receipt.
+The grant set is recomputed from the actual owner session before any write. A
+different role graph, ACL or workload scope refuses without changing the database.
+The transaction grants only non-grantable TEMP to existing roles that would lose
+it, revokes only PUBLIC TEMP, then compares the full catalog and effective
+privileges before committing. It neither provisions a reader nor grants TEMP to
+roles created later. A failed grant, revoke or readback rolls back. An uncertain
+commit must be reconciled read-only before any subsequent action.
 
 Before any apply, the Platform host must separately authorize and review an
 apply runner and its actual-owner connection adapter. The existing core's

@@ -4,6 +4,7 @@ import {
   planDiscoveryStagingTempPolicy,
   planDiscoveryStagingTempPreservation,
   runDiscoveryStagingTempPolicy,
+  runDiscoveryStagingTempPreservation,
 } from "./discovery-staging-temp-policy.mjs";
 
 const clusterId = "11111111-2222-4333-8444-555555555555";
@@ -84,12 +85,28 @@ const after = {
   ],
 };
 
+const grant =
+  'GRANT TEMPORARY ON DATABASE "chase_sets_staging_discovery" TO "cs_staging_discovery_wake_listener", "synthetic_unreachable_nologin"';
+const preservedAfter = {
+  ...before,
+  acl: [
+    before.acl[0],
+    ...before.acl.slice(2, 5),
+    [10, 30, "TEMPORARY", false],
+    before.acl[5],
+    [10, 50, "TEMPORARY", false],
+    before.acl[6],
+  ],
+  roles: before.roles.map((role) => ({ ...role, retained_temp: true })),
+};
+
 function fixture({
   changeTarget,
   changeBefore,
   changeAfter,
   changeRow,
   wrongDatabase,
+  grantError,
   revokeError,
   readbackError,
   commitError,
@@ -99,6 +116,7 @@ function fixture({
 } = {}) {
   const calls = [];
   let mutated = false;
+  let preserving = false;
   let mode;
   const client = {
     async query(sql) {
@@ -107,7 +125,7 @@ function fixture({
       if (sql.startsWith("WITH RECURSIVE")) {
         if (wrongDatabase) return { rows: [] };
         if (mutated && readbackError) throw new Error("synthetic private readback error");
-        const state = structuredClone(mutated ? after : before);
+        const state = structuredClone(mutated ? (preserving ? preservedAfter : after) : before);
         (mutated ? changeAfter : changeBefore)?.(state);
         const row = {
           owner_session: true,
@@ -120,6 +138,7 @@ function fixture({
         changeRow?.(row, mutated);
         return { rows: [row] };
       }
+      if (sql.startsWith("GRANT ") && grantError) throw new Error("synthetic private grant error");
       if (sql === revoke) {
         if (revokeError) throw new Error("synthetic private revoke error");
         mutated = true;
@@ -157,11 +176,94 @@ function fixture({
     calls,
     plan: () => planDiscoveryStagingTempPolicy(clusterId, dependencies),
     preserve: () => planDiscoveryStagingTempPreservation(clusterId, dependencies),
+    runPreservation(mode = "dry-run", reviewedPlan) {
+      preserving = true;
+      return runDiscoveryStagingTempPreservation({ mode, approvedClusterId: clusterId, reviewedPlan }, dependencies);
+    },
     run(mode = "dry-run", reviewedPlan) {
       return runDiscoveryStagingTempPolicy({ mode, approvedClusterId: clusterId, reviewedPlan }, dependencies);
     },
   };
 }
+
+function writes(db) {
+  return db.calls.filter((sql) => /^(?:GRANT|REVOKE|COMMIT)\b/.test(sql));
+}
+
+test("the workload-bound preservation plan installs exactly the replacement ACL before revoking PUBLIC", async () => {
+  const db = fixture();
+  const dryRun = await db.runPreservation();
+  assert.equal(dryRun.outcome, "dry-run");
+  assert.match(dryRun.plan, /^[0-9a-f]{64}$/);
+  assert.match(dryRun.expectedState, /^[0-9a-f]{64}$/);
+  assert.deepEqual(writes(db), []);
+  assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+
+  const apply = fixture();
+  assert.deepEqual(await apply.runPreservation("apply", dryRun.plan), { ...dryRun, outcome: "applied" });
+  assert.deepEqual(writes(apply), [grant, revoke, "COMMIT"]);
+  assert.deepEqual(apply.calls.slice(-2), ["COMMIT", "END"]);
+});
+
+test("a catalog receipt, changed scope, or changed catalog cannot authorize preservation writes", async () => {
+  const dryRun = await fixture().runPreservation();
+  const catalogPlan = await fixture().preserve();
+  const legacyPlan = await fixture().run();
+  for (const [db, plan] of [
+    [fixture(), catalogPlan.preservation.digest],
+    [fixture(), legacyPlan.plan],
+    [fixture({ changeTarget: (target) => (target.scopeRevision = "e".repeat(64)) }), dryRun.plan],
+    [fixture({ changeBefore: (state) => (state.connection_limit = 7) }), dryRun.plan],
+  ]) {
+    await assertRefusal(db.runPreservation("apply", plan), "plan-changed");
+    assert.deepEqual(writes(db), []);
+    assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+  }
+});
+
+test("unknown commit completion does not return a receipt or try rolling back the preservation", async () => {
+  const { plan } = await fixture().runPreservation();
+  const db = fixture({ commitError: true });
+  await assertRefusal(db.runPreservation("apply", plan), "commit-unconfirmed");
+  assert.deepEqual(writes(db), [grant, revoke, "COMMIT"]);
+  assert.equal(db.calls.includes("ROLLBACK"), false);
+  assert.equal(db.calls.at(-1), "END");
+});
+
+test("unconfirmed preservation grants do not reach revoke and a mismatched readback never commits", async () => {
+  const { plan } = await fixture().runPreservation();
+  const grantFailure = fixture({ grantError: true });
+  await assertRefusal(grantFailure.runPreservation("apply", plan), "grant-unconfirmed");
+  assert.deepEqual(writes(grantFailure), [grant]);
+  assert.deepEqual(grantFailure.calls.slice(-2), ["ROLLBACK", "END"]);
+
+  for (const changeAfter of [
+    (state) => state.acl.splice(-2, 1),
+    (state) => (state.roles[4].temp = false),
+    (state) => (state.roles[4].connect = false),
+    (state) => (state.roles[4].create_db_objects = true),
+    (state) => state.memberships.push({ oid: "1" }),
+  ]) {
+    const db = fixture({ changeAfter });
+    await assertRefusal(db.runPreservation("apply", plan), "readback-mismatch");
+    assert.deepEqual(writes(db), [grant, revoke]);
+    assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+  }
+});
+
+test("an unexpected grantee spelling is quoted as one identifier and no raw role appears in the receipt", async () => {
+  const newName = 'synthetic "group"; with space';
+  const changeName = (state) => (state.roles[4].name = newName);
+  const dryRun = await fixture({ changeBefore: changeName }).runPreservation();
+  const db = fixture({ changeBefore: changeName, changeAfter: changeName });
+  const applied = await db.runPreservation("apply", dryRun.plan);
+  assert.deepEqual(writes(db), [
+    grant.replace('"synthetic_unreachable_nologin"', '"synthetic ""group""; with space"'),
+    revoke,
+    "COMMIT",
+  ]);
+  assert.ok(!JSON.stringify(applied).includes(newName));
+});
 
 test("preservation includes disconnected roles and reports listener edges in both directions without identities", async () => {
   const changeBefore = (state) => {
@@ -236,6 +338,8 @@ test("preservation refuses an ambiguous role graph or already-existing reader an
     admin_option: false,
   };
   for (const [changeBefore, reason] of [
+    [(state) => (state.roles[2].connect = "yes"), "role-visibility-refused"],
+    [(state) => (state.roles[4].name = "public"), "catalog-unrecognized"],
     [(state) => state.acl.push([10, "0", "CREATE", false]), "catalog-unrecognized"],
     [(state) => state.acl.push([10, 0, "CREATE", false]), "public-acl-refused"],
     [(state) => state.roles.push(role(4294967296, "synthetic_impossible_oid")), "catalog-unrecognized"],
