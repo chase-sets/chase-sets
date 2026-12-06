@@ -72,8 +72,11 @@ revoke from the reader does not override PUBLIC. Stop on that or any other
 forbidden grant; do not edit shared ACLs to clear the preflight.
 
 Only this blocker adds `public_temp_impact`, measured in the same verified
-read-only transaction. Read it as the impact of removing only this database's
-PUBLIC TEMP grant, with all other ACLs unchanged:
+read-only transaction. The failed step log also includes the measured inventory
+as JSON after `; public_temp_impact=`. If the inventory is unavailable or invalid,
+the suffix is omitted; the blocker still stands. The job summary remains the
+baseline receipt. Read the inventory as the impact of removing only this
+database's PUBLIC TEMP grant, with all other ACLs unchanged:
 
 - `application_owner_temp` and `wake_listener.temp` report `retained` for
   independent effective TEMP (direct or inherited grant, or superuser bypass),
