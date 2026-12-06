@@ -219,8 +219,9 @@ test("preservation includes disconnected roles and reports listener edges in bot
     },
   }).preserve();
   assert.notEqual(changed.preservation.digest, receipt.preservation.digest);
+  const legacyStateCandidate = await fixture().preserve();
   const legacy = fixture();
-  await assertRefusal(legacy.run("apply", receipt.preservation.digest), "plan-changed");
+  await assertRefusal(legacy.run("apply", legacyStateCandidate.preservation.digest), "plan-changed");
   assert.ok(!legacy.calls.includes(revoke));
 });
 
@@ -235,6 +236,10 @@ test("preservation refuses an ambiguous role graph or already-existing reader an
     admin_option: false,
   };
   for (const [changeBefore, reason] of [
+    [(state) => state.acl.push([10, "0", "CREATE", false]), "catalog-unrecognized"],
+    [(state) => state.acl.push([10, 0, "CREATE", false]), "public-acl-refused"],
+    [(state) => state.roles.push(role(4294967296, "synthetic_impossible_oid")), "catalog-unrecognized"],
+    [(state) => (state.public_connect = false), "catalog-unrecognized"],
     [(state) => state.memberships.push({ ...edge, roleid: "73" }), "membership-visibility-refused"],
     [(state) => state.memberships.push({ ...edge, roleid: "050" }), "membership-visibility-refused"],
     [(state) => state.memberships.push({ ...edge, set_option: null }), "membership-visibility-refused"],
@@ -258,6 +263,30 @@ test("preservation refuses an ambiguous role graph or already-existing reader an
     assert.equal(receipt.snapshot, null);
     assert.equal(receipt.preservation, null);
   }
+});
+
+test("preservation rejects duplicate membership grants, not distinct grantors", async () => {
+  const changeBefore = (state, secondGrantor) => {
+    for (const current of state.roles.filter(({ oid }) => [30, 50].includes(oid))) current.has_memberships = true;
+    const first = {
+      oid: "1",
+      grantor: "10",
+      member: "30",
+      roleid: "50",
+      inherit_option: false,
+      set_option: true,
+      admin_option: false,
+    };
+    state.memberships = [first, { ...first, oid: "2", grantor: secondGrantor }];
+  };
+  const duplicate = fixture({ changeBefore: (state) => changeBefore(state, "10") });
+  const refused = await duplicate.preserve();
+  assert.equal(refused.reason, "membership-visibility-refused");
+  assert.equal(refused.preservation, null);
+  assert.deepEqual(duplicate.calls.slice(-2), ["ROLLBACK", "END"]);
+  const distinct = await fixture({ changeBefore: (state) => changeBefore(state, "20") }).preserve();
+  assert.equal(distinct.outcome, "planned");
+  assert.deepEqual(distinct.preservation.listenerMembership.asMember, { edges: 2, inherit: 0, set: 2, admin: 0 });
 });
 
 function assertRefusal(promise, reason) {

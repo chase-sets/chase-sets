@@ -259,13 +259,13 @@ function expectedAfter(state) {
 }
 
 function plannedPreservation(state, snapshot) {
-  explicitPublicTemp(state);
+  const isOid = (value) => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+  if (!isOid(state.database_oid) || !isOid(state.owner_oid)) throw refuse("catalog-unrecognized");
   const roles = new Map();
   const names = new Set();
   for (const role of state.roles) {
     if (
-      !Number.isSafeInteger(role.oid) ||
-      role.oid < 1 ||
+      !isOid(role.oid) ||
       roles.has(role.oid) ||
       typeof role.name !== "string" ||
       !role.name ||
@@ -279,6 +279,26 @@ function plannedPreservation(state, snapshot) {
   }
   if (!roles.has(state.owner_oid) || roles.get(state.owner_oid).name !== state.owner_name)
     throw refuse("catalog-unrecognized");
+  const aclKeys = new Set();
+  let publicConnect = false;
+  for (const edge of state.acl) {
+    if (!Array.isArray(edge) || edge.length !== 4) throw refuse("catalog-unrecognized");
+    const [grantor, grantee, privilege, grantable] = edge;
+    if (
+      !roles.has(grantor) ||
+      (grantee !== 0 && !roles.has(grantee)) ||
+      !["CONNECT", "CREATE", "TEMPORARY"].includes(privilege) ||
+      typeof grantable !== "boolean"
+    ) {
+      throw refuse("catalog-unrecognized");
+    }
+    const key = `${grantor}:${grantee}:${privilege}`;
+    if (aclKeys.has(key)) throw refuse("catalog-unrecognized");
+    aclKeys.add(key);
+    if (grantee === 0 && privilege === "CONNECT") publicConnect = true;
+  }
+  explicitPublicTemp(state);
+  if (state.public_connect !== publicConnect) throw refuse("catalog-unrecognized");
   if (names.has(reader)) throw refuse("reader-already-exists");
   const app = state.roles.find(({ name }) => name === application);
   const wake = state.roles.find(({ name }) => name === listener);
@@ -290,9 +310,10 @@ function plannedPreservation(state, snapshot) {
   const memberOids = new Set();
   const roleOids = new Set();
   const edgeOids = new Set();
+  const membershipKeys = new Set();
   // to_jsonb(pg_auth_members) emits PostgreSQL oid columns as strings.
   const oid = (value) => {
-    if (typeof value !== "string" || !/^[1-9][0-9]{0,9}$/.test(value) || Number(value) > 0xffffffff)
+    if (typeof value !== "string" || !/^[1-9][0-9]{0,9}$/.test(value) || !isOid(Number(value)))
       throw refuse("membership-visibility-refused");
     return Number(value);
   };
@@ -301,8 +322,10 @@ function plannedPreservation(state, snapshot) {
     const member = oid(edge.member);
     const grantedRole = oid(edge.roleid);
     const grantor = oid(edge.grantor);
+    const key = `${grantedRole}:${member}:${grantor}`;
     if (
       edgeOids.has(edgeId) ||
+      membershipKeys.has(key) ||
       !roles.has(member) ||
       !roles.has(grantedRole) ||
       !roles.has(grantor) ||
@@ -312,6 +335,7 @@ function plannedPreservation(state, snapshot) {
       throw refuse("membership-visibility-refused");
     }
     edgeOids.add(edgeId);
+    membershipKeys.add(key);
     memberOids.add(member);
     roleOids.add(grantedRole);
     const direction =
