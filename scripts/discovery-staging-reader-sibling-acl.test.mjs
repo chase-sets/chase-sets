@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
+import {
+  readDiscoveryStagingReaderSiblingAcl,
+  readDiscoveryStagingSiblingConnectImpact,
+} from "./discovery-staging-reader-sibling-acl.mjs";
 
 const noPublic = { siblingDatabases: 2, publicConnect: 0, publicConnectAndTemporary: 0, publicConnectAndCreate: 0 };
 
@@ -47,5 +50,71 @@ test("wrong database, row shape, counts and read errors reveal no database ident
       },
     }),
     { outcome: "unknown" },
+  );
+});
+
+const impact = {
+  exposedDatabases: 4,
+  directlyOwnedBySession: 1,
+  databasesWithPublicOnlyLogin: 3,
+  publicOnlyLoginPairs: 7,
+  observedConnectedPublicOnlyPairs: 2,
+};
+
+test("sizes preservation with inherited CONNECT excluded, without returning catalog identities", async () => {
+  let reads = 0;
+  const receipt = await readDiscoveryStagingSiblingConnectImpact(
+    {
+      query(sql, ...binds) {
+        reads++;
+        assert.deepEqual(binds, []);
+        assert.match(sql, /a\.grantee = 0 AND a\.privilege_type = 'CONNECT'/u);
+        assert.match(sql, /a\.grantee <> 0 AND a\.privilege_type = 'CONNECT'/u);
+        assert.match(sql, /r\.rolcanlogin AND NOT r\.rolsuper/u);
+        assert.match(sql, /pg_catalog\.pg_has_role\(r\.oid, g\.grantee, 'USAGE'\)/u);
+        assert.match(sql, /a\.datid = p\.database_oid AND a\.usesysid = p\.role_oid/u);
+        assert.match(sql, /datdba = session_user::regrole/u);
+        assert.match(sql, /NOT EXISTS \(SELECT 1 FROM connect_grant WHERE grantee = 'pg_database_owner'::regrole\)/u);
+        assert.doesNotMatch(sql.replace(/'[^']*'/gu, ""), /;|\b(?:GRANT|REVOKE|ALTER|INSERT|UPDATE|DELETE)\b/u);
+        return { rows: [impact] };
+      },
+    },
+    4,
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual(receipt, impact);
+});
+
+test("unknown or contradictory CONNECT impact never becomes a preservation plan", async () => {
+  for (const rows of [
+    [],
+    [impact, impact],
+    [{ ...impact, exposedDatabases: 3 }],
+    [{ ...impact, directlyOwnedBySession: 5 }],
+    [{ ...impact, databasesWithPublicOnlyLogin: 0 }],
+    [{ ...impact, publicOnlyLoginPairs: 2 }],
+    [{ ...impact, observedConnectedPublicOnlyPairs: 8 }],
+    [{ ...impact, observedConnectedPublicOnlyPairs: "2" }],
+    [{ ...impact, rawRole: "synthetic-role" }],
+  ]) {
+    assert.equal(await readDiscoveryStagingSiblingConnectImpact({ query: () => ({ rows }) }, 4), null);
+  }
+  const empty = {
+    ...impact,
+    databasesWithPublicOnlyLogin: 0,
+    publicOnlyLoginPairs: 0,
+    observedConnectedPublicOnlyPairs: 0,
+  };
+  assert.deepEqual(await readDiscoveryStagingSiblingConnectImpact({ query: () => ({ rows: [empty] }) }, 4), empty);
+  assert.equal(
+    await readDiscoveryStagingSiblingConnectImpact(
+      {
+        query: () => {
+          throw new Error("synthetic-role");
+        },
+      },
+      4,
+    ),
+    null,
   );
 });
