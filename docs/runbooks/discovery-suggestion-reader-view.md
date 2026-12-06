@@ -89,22 +89,24 @@ PUBLIC TEMP grant, with all other ACLs unchanged:
   (`database_owner`), only grants from others (`other`), or both (`mixed`).
   For an implicit ACL this is PostgreSQL's default attribution, not a recorded
   grant action. The attribution is not grant or revoke authority.
-- Each `other_client_logins` and `other_temp_relation_owners` count is distinct
+- Each `other_session_roles` and `other_temp_relation_owners` count is distinct
   within its own set and excludes the two individually reported roles. These
   sets can overlap. Of `observed`, `public_only` would lose effective TEMP and
-  `unknown` could not be classified. Client logins come from visible same-database
-  client backends, not roles that could connect. `client_visibility_limited`
-  means at least one same-database activity row could not be classified or
-  attributed. Temp relation ownership is current catalog evidence, not proof
+  `unknown` could not be classified. Session roles come from visible
+  same-database activity, not roles that could connect. The owner connection
+  cannot reliably distinguish other backend types. `session_visibility_limited`
+  means at least one other activity row had no visible role. Temp relation
+  ownership is current catalog evidence, not proof
   of a live session or how the owner obtained the relation.
 
 Zero observed dependence does not establish that no workload needs TEMP:
 the snapshot misses disconnected clients, may see pool identities rather than
 their callers, and does not observe effective roles after switching or future
 use. If the inventory is `unavailable`, its fixed reason distinguishes a
-refused query, an unrecognized catalog result, or unconfirmed session cleanup.
-The measured blocker still stands. Use this evidence to scope separately
-reviewed investigation, not to authorize a change.
+refused query from an unrecognized catalog result; the measured blocker still
+stands. Unconfirmed session cleanup makes the entire result `unknown`, as in
+the standard preflight. Use this evidence to scope separately reviewed
+investigation, not to authorize a change.
 
 `clean_absent_reader` means the measured ACLs do not block handing off to a
 separately authorized staging role administrator. `compliant_existing_reader`

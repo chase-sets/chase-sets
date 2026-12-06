@@ -81,8 +81,8 @@ const impactRow = {
   wake_listener_login: true,
   wake_listener_connect: true,
   wake_listener_temp: "public_only",
-  client_visibility_limited: true,
-  other_client_logins: { observed: 3, public_only: 1, unknown: 1 },
+  session_visibility_limited: true,
+  other_session_roles: { observed: 3, public_only: 1, unknown: 1 },
   other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
 };
 const missingImpact = { status: "unavailable", reason: "catalog_result_unrecognized" };
@@ -240,8 +240,8 @@ it.each([true, false])(
         application_owner_temp: "retained",
         public_temp_grantor: "database_owner",
         wake_listener: { present: true, login: true, connect_after_public_temp_removal: true, temp: "public_only" },
-        client_visibility_limited: true,
-        other_client_logins: { observed: 3, public_only: 1, unknown: 1 },
+        session_visibility_limited: true,
+        other_session_roles: { observed: 3, public_only: 1, unknown: 1 },
         other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
       },
     });
@@ -281,9 +281,9 @@ it("runs one bounded supplemental SELECT after verification and baseline, before
     "WHERE rolname IN (session_user, 'cs_staging_discovery_wake_listener')",
     "pg_stat_activity a JOIN target_database d ON a.datid = d.oid",
     "a.pid <> pg_backend_pid()",
-    "SELECT DISTINCT 'client' AS source, usesysid AS oid",
-    "backend_type = 'client backend' AND usesysid IS NOT NULL",
-    "backend_type IS NULL OR (backend_type = 'client backend' AND usesysid IS NULL)",
+    "SELECT DISTINCT 'session' AS source, usesysid AS oid",
+    "WHERE usesysid IS NOT NULL",
+    "EXISTS (SELECT 1 FROM activity WHERE usesysid IS NULL)",
     "SELECT DISTINCT 'temp_owner', c.relowner",
     "c.relpersistence = 't' AND n.nspname ~ '^pg_temp_[0-9]+$'",
     "has_database_privilege(r.oid, d.oid, 'TEMPORARY') IS NOT TRUE",
@@ -295,7 +295,7 @@ it("runs one bounded supplemental SELECT after verification and baseline, before
     "has_database_privilege(w.oid, d.oid, 'CONNECT')",
   ])
     expect(sql).toContain(clause);
-  expect(sql).not.toMatch(/\b(?:a\.query|a\.application_name|a\.client_addr|a\.usename)\b/u);
+  expect(sql).not.toMatch(/\b(?:backend_type|a\.query|a\.application_name|a\.client_addr|a\.usename)\b/u);
   expect(client.end).toHaveBeenCalledTimes(1);
 });
 
@@ -313,7 +313,7 @@ it("distinguishes an absent declared listener from denied privileges and zero fr
         wake_listener_login: null,
         wake_listener_connect: null,
         wake_listener_temp: null,
-        other_client_logins: zero,
+        other_session_roles: zero,
         other_temp_relation_owners: { observed: 1, public_only: 0, unknown: 1 },
       },
     ],
@@ -323,8 +323,8 @@ it("distinguishes an absent declared listener from denied privileges and zero fr
     application_owner_temp: "unknown",
     public_temp_grantor: "mixed",
     wake_listener: { present: false, login: null, connect_after_public_temp_removal: null, temp: null },
-    client_visibility_limited: true,
-    other_client_logins: zero,
+    session_visibility_limited: true,
+    other_session_roles: zero,
     other_temp_relation_owners: { observed: 1, public_only: 0, unknown: 1 },
   });
 });
@@ -352,9 +352,9 @@ it.each(
     [{ ...impactRow, public_temp_grantor: syntheticSecret }],
     [{ ...impactRow, wake_listener_present: false }],
     [{ ...impactRow, wake_listener_connect: "false" }],
-    [{ ...impactRow, other_client_logins: { ...impactRow.other_client_logins, session: syntheticSecret } }],
-    [{ ...impactRow, other_client_logins: { observed: 1, public_only: 1, unknown: 1 } }],
-    [{ ...impactRow, other_client_logins: { observed: "0", public_only: 0, unknown: 0 } }],
+    [{ ...impactRow, other_session_roles: { ...impactRow.other_session_roles, session: syntheticSecret } }],
+    [{ ...impactRow, other_session_roles: { observed: 1, public_only: 1, unknown: 1 } }],
+    [{ ...impactRow, other_session_roles: { observed: "0", public_only: 0, unknown: 0 } }],
     [{ ...impactRow, other_temp_relation_owners: { observed: 2, public_only: -1, unknown: 0 } }],
   ].map((rows) => [rows]),
 )("keeps the blocker and rejects an unrecognized supplemental result (%#)", async (rows) => {
@@ -371,7 +371,7 @@ it.each(
   );
 });
 
-it("retains the measured blocker if the supplemental query fails or cleanup is unconfirmed", async () => {
+it("retains the blocker on supplemental query failure but not on unconfirmed cleanup", async () => {
   const { run, client } = fixture([publicTemp]);
   const query = client.query.getMockImplementation();
   client.query.mockImplementation(async (sql) => {
@@ -387,8 +387,8 @@ it("retains the measured blocker if the supplemental query fails or cleanup is u
   client.query.mockImplementation(query);
   client.end.mockRejectedValue(new Error(syntheticSecret));
   expect(await run()).toEqual({
-    ...blocked,
-    public_temp_impact: { status: "unavailable", reason: "session_cleanup_unconfirmed" },
+    outcome: "unknown",
+    reasons: ["session_cleanup_unconfirmed"],
   });
 });
 

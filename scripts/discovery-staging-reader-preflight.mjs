@@ -128,11 +128,11 @@ const publicTempImpactSql = `WITH target_database AS (
   SELECT oid, rolname, rolcanlogin FROM pg_roles
   WHERE rolname IN (session_user, 'cs_staging_discovery_wake_listener')
 ), activity AS MATERIALIZED (
-  SELECT a.usesysid, a.backend_type FROM pg_stat_activity a JOIN target_database d ON a.datid = d.oid
+  SELECT a.usesysid FROM pg_stat_activity a JOIN target_database d ON a.datid = d.oid
   WHERE a.pid <> pg_backend_pid()
 ), observations AS MATERIALIZED (
-  SELECT DISTINCT 'client' AS source, usesysid AS oid FROM activity
-  WHERE backend_type = 'client backend' AND usesysid IS NOT NULL
+  SELECT DISTINCT 'session' AS source, usesysid AS oid FROM activity
+  WHERE usesysid IS NOT NULL
   UNION ALL
   SELECT DISTINCT 'temp_owner', c.relowner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relpersistence = 't' AND n.nspname ~ '^pg_temp_[0-9]+$'
@@ -165,10 +165,9 @@ SELECT owner_acl.temp_access AS application_owner_temp,
   w.rolcanlogin AS wake_listener_login,
   CASE WHEN w.oid IS NOT NULL THEN has_database_privilege(w.oid, d.oid, 'CONNECT') END AS wake_listener_connect,
   wake_acl.temp_access AS wake_listener_temp,
-  EXISTS (SELECT 1 FROM activity
-    WHERE backend_type IS NULL OR (backend_type = 'client backend' AND usesysid IS NULL)) AS client_visibility_limited,
-  coalesce((SELECT counts FROM other_observations WHERE source = 'client'),
-    '{"observed":0,"public_only":0,"unknown":0}'::json) AS other_client_logins,
+  EXISTS (SELECT 1 FROM activity WHERE usesysid IS NULL) AS session_visibility_limited,
+  coalesce((SELECT counts FROM other_observations WHERE source = 'session'),
+    '{"observed":0,"public_only":0,"unknown":0}'::json) AS other_session_roles,
   coalesce((SELECT counts FROM other_observations WHERE source = 'temp_owner'),
     '{"observed":0,"public_only":0,"unknown":0}'::json) AS other_temp_relation_owners
 FROM target_database d CROSS JOIN public_grant g
@@ -253,8 +252,8 @@ const impactFields = [
   "wake_listener_login",
   "wake_listener_connect",
   "wake_listener_temp",
-  "client_visibility_limited",
-  "other_client_logins",
+  "session_visibility_limited",
+  "other_session_roles",
   "other_temp_relation_owners",
 ];
 const tempOutcomes = ["retained", "public_only", "unknown"];
@@ -288,14 +287,14 @@ function sanitizePublicTempImpact(rows) {
   const unrecognized = unavailableImpact("catalog_result_unrecognized");
   if (!Array.isArray(rows) || rows.length !== 1 || !hasExactFields(rows[0], impactFields)) return unrecognized;
   const row = rows[0];
-  const clients = sanitizeImpactCounts(row.other_client_logins);
+  const sessions = sanitizeImpactCounts(row.other_session_roles);
   const tempOwners = sanitizeImpactCounts(row.other_temp_relation_owners);
   if (
-    !clients ||
+    !sessions ||
     !tempOwners ||
     !tempOutcomes.includes(row.application_owner_temp) ||
     !["database_owner", "mixed", "other"].includes(row.public_temp_grantor) ||
-    typeof row.client_visibility_limited !== "boolean" ||
+    typeof row.session_visibility_limited !== "boolean" ||
     !(row.wake_listener_present === true
       ? typeof row.wake_listener_login === "boolean" &&
         typeof row.wake_listener_connect === "boolean" &&
@@ -317,8 +316,8 @@ function sanitizePublicTempImpact(rows) {
       connect_after_public_temp_removal: row.wake_listener_connect,
       temp: row.wake_listener_temp,
     },
-    client_visibility_limited: row.client_visibility_limited,
-    other_client_logins: clients,
+    session_visibility_limited: row.session_visibility_limited,
+    other_session_roles: sessions,
     other_temp_relation_owners: tempOwners,
   };
 }
@@ -402,12 +401,7 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
       connectionFailed = true;
     }
   }
-  if (!connectionFailed) return receipt;
-  if (receipt.public_temp_impact) {
-    receipt.public_temp_impact = unavailableImpact("session_cleanup_unconfirmed");
-    return receipt;
-  }
-  return unknown("session_cleanup_unconfirmed");
+  return connectionFailed ? unknown("session_cleanup_unconfirmed") : receipt;
 }
 
 export function formatDiscoveryStagingReaderPreflightFailure(receipt) {
