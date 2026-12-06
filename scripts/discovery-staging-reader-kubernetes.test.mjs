@@ -37,7 +37,7 @@ const response = {
   kind: "Secret",
   type: "Opaque",
   immutable: true,
-  metadata: { namespace, name, uid: "fixture-uid", resourceVersion: "1" },
+  metadata: { namespace, name, uid: id, resourceVersion: "1" },
   data: { [key]: Buffer.from(fixtureValue).toString("base64") },
 };
 
@@ -73,7 +73,7 @@ test("sends one namespaced create via stdin and returns only matching Secret met
       name,
       immutable: true,
       matchesRequest: true,
-      uid: "fixture-uid",
+      uid: id,
       resourceVersion: "1",
     },
   );
@@ -112,6 +112,11 @@ test.each([
   { status: 0, stdout: JSON.stringify({ ...response, data: { [key]: "not-the-written-bytes" } }) },
   { status: 0, stdout: JSON.stringify({ ...response, data: { ...response.data, unexpected: "AA==" } }) },
   { status: 0, stdout: JSON.stringify({ ...response, metadata: { ...response.metadata, resourceVersion: "" } }) },
+  { status: 0, stdout: JSON.stringify({ ...response, metadata: { ...response.metadata, uid: fixtureValue } }) },
+  {
+    status: 0,
+    stdout: JSON.stringify({ ...response, metadata: { ...response.metadata, resourceVersion: fixtureValue } }),
+  },
 ])("refuses an uncertain, mismatched or failed create without exposing output", (result) => {
   let calls = 0;
   const write = createBoundDiscoveryReaderSecretPort(id, name, env, () => {

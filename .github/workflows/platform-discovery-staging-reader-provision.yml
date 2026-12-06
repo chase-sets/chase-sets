@@ -1,0 +1,114 @@
+name: Provision the staging Discovery suggestion reader
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "provision staging Discovery suggestion reader once".
+        type: string
+        required: true
+      credential_revision:
+        description: Reserved immutable Secret name (discovery-suggestion-reader- plus 16 lowercase hex digits).
+        type: string
+        required: true
+      writer_head:
+        description: Current applied staging writer SHA.
+        type: string
+        required: true
+      writer_run:
+        description: Platform Deploy run ID for that staging writer.
+        type: string
+        required: true
+      writer_attempt:
+        description: Platform Deploy attempt that successfully applied the writer.
+        type: string
+        required: true
+      staging_doks_id:
+        description: Approved staging DOKS UUID.
+        type: string
+        required: true
+      staging_postgres_id:
+        description: Approved staging Postgres primary UUID.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  provision-reader:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'chase-sets/chase-sets' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
+      inputs.confirm == 'provision staging Discovery suggestion reader once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    concurrency:
+      group: platform-deploy-staging
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        with:
+          no_auth: "true"
+
+      - name: Run the protected staging reader provision
+        env:
+          DEPLOYMENT_ENVIRONMENT: staging
+          DISCOVERY_STAGING_DOKS_ID: ${{ inputs.staging_doks_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_IN_AUTOMATION: "true"
+          TF_INPUT: "false"
+          TF_WORKSPACE: default
+        run: |
+          set -euo pipefail
+          umask 077
+          uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          [[ "$DISCOVERY_STAGING_DOKS_ID" =~ $uuid ]]
+          doks='infrastructure/digitalocean/doks'
+          if ! terraform -chdir="$doks" init -input=false -lock=false -lockfile=readonly \
+            -backend-config=bucket=chase-sets-terraform-state \
+            -backend-config=key=doks/staging.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+            -backend-config=skip_credentials_validation=true \
+            -backend-config=skip_metadata_api_check=true \
+            -backend-config=skip_region_validation=true \
+            -backend-config=skip_requesting_account_id=true \
+            -backend-config=use_path_style=true \
+            -backend-config=use_lockfile=true >/dev/null 2>&1; then
+            echo 'Staging DOKS state initialization failed.' >&2
+            exit 1
+          fi
+          if ! cluster_id="$(terraform -chdir="$doks" output -raw cluster_id 2>/dev/null)" ||
+             [[ "$cluster_id" != "$DISCOVERY_STAGING_DOKS_ID" ]]; then
+            echo 'Staging DOKS cluster did not match approval.' >&2
+            exit 1
+          fi
+          export KUBECONFIG="$RUNNER_TEMP/discovery-owner-staging.kubeconfig"
+          export BOUND_DISCOVERY_STAGING_DOKS_ID="$cluster_id"
+          trap 'rm -f -- "$KUBECONFIG"' EXIT
+          if ! doctl kubernetes cluster kubeconfig show "$cluster_id" --expiry-seconds 900 >"$KUBECONFIG" 2>/dev/null; then
+            echo 'Staging kubeconfig unavailable.' >&2
+            exit 1
+          fi
+          node --import tsx scripts/discovery-staging-reader-provision-cli.mjs | tee -a "$GITHUB_STEP_SUMMARY"

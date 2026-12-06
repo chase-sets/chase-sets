@@ -21,7 +21,11 @@ import {
 } from "./discovery-staging-temp-plan.mjs";
 import { runDiscoveryStagingTempPreservation } from "./discovery-staging-temp-policy.mjs";
 import { proveDiscoveryStagingWriter } from "./discovery-staging-writer-authority.mjs";
-import { fetchDigitalOceanManagedPostgresCa, writeManagedPostgresCa } from "./terraform-state-database-urls.mjs";
+import {
+  fetchDigitalOceanManagedPostgresCa,
+  managedPostgresRunnerCaPath,
+  writeManagedPostgresCa,
+} from "./terraform-state-database-urls.mjs";
 
 const workflow = ".github/workflows/platform-discovery-staging-temp-preserve.yml";
 const database = "chase_sets_staging_discovery";
@@ -156,12 +160,13 @@ async function readDoksStateBinding(command, env, expectedId) {
   return ["doks/staging.tfstate", state.lineage, state.serial, expectedId];
 }
 
-export async function runProtectedDiscoveryTempPreservation(
-  argv,
+// The two protected entrypoints each bind their native dispatch before calling this transport.
+export async function runBoundDiscoveryStagingOwner(
+  input,
   env,
+  { purpose, applicationName, execute, failClosed = (_, reason) => ({ outcome: "refused", reason }) },
   {
     command = run,
-    read = readFile,
     makeDirectory = mkdtemp,
     remove = rm,
     selectWriter = proveDiscoveryStagingWriter,
@@ -172,14 +177,10 @@ export async function runProtectedDiscoveryTempPreservation(
   } = {},
 ) {
   const refuse = (reason) => ({ outcome: "refused", reason });
-  if (!protectedDiscoveryTempDispatch(argv, env, workflow) || env.GITHUB_RUN_ATTEMPT !== "1")
-    return refuse("dispatch-context-refused");
-
   let reason = "dispatch-input-refused";
   let directory;
   let receipt;
   try {
-    const input = parseDispatch(JSON.parse(await read(env.GITHUB_EVENT_PATH, "utf8")));
     if (!input) return refuse(reason);
     if (!env.GITHUB_TOKEN) return refuse("github-token-unavailable");
     const { clusterId, doksId, head, runId, runAttempt } = input;
@@ -208,7 +209,7 @@ export async function runProtectedDiscoveryTempPreservation(
     const workloads = await observeWorkloads();
 
     reason = "state-unavailable";
-    directory = await makeDirectory(join(env.RUNNER_TEMP, "discovery-staging-temp-preserve-"));
+    directory = await makeDirectory(join(env.RUNNER_TEMP, `${applicationName}-`));
     const state = await pullDiscoveryTempState(command, env, directory);
     reason = "state-target-refused";
     const authority = selectDiscoveryTempStateTarget(state, clusterId);
@@ -228,7 +229,7 @@ export async function runProtectedDiscoveryTempPreservation(
         .update(
           JSON.stringify(
             canonical([
-              "discovery-staging-temp-workload/v1",
+              purpose,
               env.GITHUB_SHA,
               stateKey,
               state.lineage,
@@ -252,7 +253,7 @@ export async function runProtectedDiscoveryTempPreservation(
     const client = create(
       connectionString,
       {
-        application_name: "discovery-staging-temp-preserve",
+        application_name: applicationName,
         connectionTimeoutMillis: 10_000,
         query_timeout: 18_000,
         options: `-c default_transaction_read_only=${input.mode === "apply" ? "off" : "on"} -c search_path=pg_catalog,pg_temp`,
@@ -273,41 +274,40 @@ export async function runProtectedDiscoveryTempPreservation(
       throw new Error();
     }
     try {
-      receipt = await runDiscoveryStagingTempPreservation(
-        { mode: input.mode, approvedClusterId: clusterId, reviewedPlan: input.reviewedPlan },
-        {
-          async openStagingOwner() {
-            return {
-              client,
-              target: {
-                environment: "staging",
-                stateKey,
-                clusterId,
-                database,
-                connectionMode: "direct",
-                transport,
-                ownerRole: authority.user,
-                scopeRevision,
-              },
-            };
-          },
-          async revalidateScope() {
-            const current = await pullDiscoveryTempState(command, env, directory, { initialize: false });
-            if (
-              current.serial !== state.serial ||
-              current.lineage !== state.lineage ||
-              !isDeepStrictEqual(selectDiscoveryTempStateTarget(current, clusterId), authority)
-            )
-              return null;
-            if (!isDeepStrictEqual(await readDoksStateBinding(command, env, doksId), doksBinding)) return null;
-            return scope(await observeWorkloads());
-          },
+      receipt = await execute({
+        client,
+        target: {
+          environment: "staging",
+          stateKey,
+          clusterId,
+          database,
+          connectionMode: "direct",
+          transport,
+          ownerRole: authority.user,
+          scopeRevision,
         },
-      );
-      if (connectionFailed) receipt = refuse("connection-close-unconfirmed");
+        endpoint: { host: authority.host, port: authority.port },
+        caPath: managedPostgresRunnerCaPath(directory),
+        clientEnv,
+        async revalidateScope() {
+          const current = await pullDiscoveryTempState(command, env, directory, { initialize: false });
+          if (
+            current.serial !== state.serial ||
+            current.lineage !== state.lineage ||
+            !isDeepStrictEqual(selectDiscoveryTempStateTarget(current, clusterId), authority)
+          )
+            return null;
+          if (!isDeepStrictEqual(await readDoksStateBinding(command, env, doksId), doksBinding)) return null;
+          return scope(await observeWorkloads());
+        },
+      });
+      if (connectionFailed) receipt = failClosed(receipt, "connection-close-unconfirmed");
     } catch (error) {
       // The policy only exposes typed support-safe reasons, never SQL input or driver details.
-      receipt = refuse(/^[a-z][a-z-]{1,63}$/.test(error?.reason ?? "") ? error.reason : "operation-failed");
+      receipt = failClosed(
+        receipt,
+        /^[a-z][a-z-]{1,63}$/.test(error?.reason ?? "") ? error.reason : "operation-failed",
+      );
     }
   } catch {
     receipt = refuse(reason);
@@ -316,11 +316,36 @@ export async function runProtectedDiscoveryTempPreservation(
       try {
         await remove(directory, { recursive: true, force: true });
       } catch {
-        receipt = refuse("cleanup-unconfirmed");
+        receipt = failClosed(receipt, "cleanup-unconfirmed");
       }
     }
   }
   return { ...receipt, sourceRevision: env.GITHUB_SHA };
+}
+
+export async function runProtectedDiscoveryTempPreservation(argv, env, dependencies = {}) {
+  if (!protectedDiscoveryTempDispatch(argv, env, workflow) || env.GITHUB_RUN_ATTEMPT !== "1")
+    return { outcome: "refused", reason: "dispatch-context-refused" };
+  let input;
+  try {
+    input = parseDispatch(JSON.parse(await (dependencies.read ?? readFile)(env.GITHUB_EVENT_PATH, "utf8")));
+  } catch {
+    return { outcome: "refused", reason: "dispatch-input-refused", sourceRevision: env.GITHUB_SHA };
+  }
+  return runBoundDiscoveryStagingOwner(
+    input,
+    env,
+    {
+      purpose: "discovery-staging-temp-workload/v1",
+      applicationName: "discovery-staging-temp-preserve",
+      execute: ({ client, target, revalidateScope }) =>
+        runDiscoveryStagingTempPreservation(
+          { mode: input.mode, approvedClusterId: input.clusterId, reviewedPlan: input.reviewedPlan },
+          { openStagingOwner: async () => ({ client, target }), revalidateScope },
+        ),
+    },
+    dependencies,
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

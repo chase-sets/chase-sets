@@ -638,6 +638,12 @@ const discoveryStagingTempPreserveDelta = [
   secretName,
   purpose,
 }));
+const discoveryStagingReaderProvisionDelta = discoveryStagingTempPreserveDelta.map((grant) => ({
+  ...grant,
+  file: ".github/workflows/platform-discovery-staging-reader-provision.yml",
+  jobId: "provision-reader",
+  stepAnchor: "name:Run the protected staging reader provision#5",
+}));
 // #10224 reviewed delta: the staging evidence window job's and its cleanup observer's grants. Both share the
 // staging boundary and Kubernetes-context grants; only the window's three read-only Stripe steps take the key.
 const stagingEvidenceWindowDelta = [
@@ -1214,6 +1220,7 @@ describe("managed Postgres authority source generator", () => {
         ...discoveryReaderPreflightDelta,
         ...discoveryStagingTempPlanDelta,
         ...discoveryStagingTempPreserveDelta,
+        ...discoveryStagingReaderProvisionDelta,
         ...stagingEvidenceWindowDelta,
         ...collectionsCutoverAuthorityCaptureDelta,
         ...qualificationCleanupDelta,

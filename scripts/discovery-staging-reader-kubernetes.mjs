@@ -92,9 +92,9 @@ export function createBoundDiscoveryReaderSecretPort(expectedId, name, env, run 
         metadata?.namespace !== namespace ||
         metadata.name !== name ||
         typeof metadata.uid !== "string" ||
-        !metadata.uid ||
+        !id.test(metadata.uid) ||
         typeof metadata.resourceVersion !== "string" ||
-        !metadata.resourceVersion ||
+        !/^[1-9][0-9]{0,31}$/.test(metadata.resourceVersion) ||
         !created.data ||
         Object.keys(created.data).length !== 1 ||
         created.data[key] !== Buffer.from(value, "utf8").toString("base64")
