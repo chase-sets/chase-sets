@@ -111,6 +111,71 @@ SELECT
 FROM pg_database d CROSS JOIN namespaces target LEFT JOIN reader r ON true
 WHERE d.datname = current_database() AND target.nspname = 'public'`;
 
+// Model the removal of only PUBLIC TEMP, not any other ACL or a role change.
+// Keep role and activity identifiers inside the query.
+const publicTempImpactSql = `WITH target_database AS (
+  SELECT oid, datdba, coalesce(datacl, acldefault('d', datdba)) AS acl
+  FROM pg_database WHERE datname = current_database()
+), temp_acl AS MATERIALIZED (
+  SELECT a.grantee, a.grantor FROM target_database d CROSS JOIN LATERAL aclexplode(d.acl) a
+  WHERE a.privilege_type = 'TEMPORARY'
+), public_grant AS (
+  SELECT CASE WHEN bool_and(a.grantor = d.datdba) THEN 'database_owner'
+    WHEN bool_or(a.grantor = d.datdba) THEN 'mixed' ELSE 'other' END AS grantor
+  FROM temp_acl a CROSS JOIN target_database d WHERE a.grantee = 0
+  HAVING count(*) > 0
+), named_roles AS MATERIALIZED (
+  SELECT oid, rolname, rolcanlogin FROM pg_roles
+  WHERE rolname IN (session_user, 'cs_staging_discovery_wake_listener')
+), activity AS MATERIALIZED (
+  SELECT a.usesysid FROM pg_stat_activity a JOIN target_database d ON a.datid = d.oid
+  WHERE a.pid <> pg_backend_pid()
+), observations AS MATERIALIZED (
+  SELECT DISTINCT 'session' AS source, usesysid AS oid FROM activity
+  WHERE usesysid IS NOT NULL
+  UNION ALL
+  SELECT DISTINCT 'temp_owner', c.relowner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relpersistence = 't' AND n.nspname ~ '^pg_temp_[0-9]+$'
+), subjects AS (
+  SELECT oid FROM named_roles UNION SELECT oid FROM observations
+), privileges AS MATERIALIZED (
+  SELECT s.oid, CASE
+    WHEN r.oid IS NULL OR has_database_privilege(r.oid, d.oid, 'TEMPORARY') IS NOT TRUE THEN 'unknown'
+    WHEN r.rolsuper OR EXISTS (
+      SELECT 1 FROM temp_acl a WHERE CASE WHEN a.grantee <> 0 THEN pg_has_role(r.oid, a.grantee, 'USAGE') ELSE false END
+    ) THEN 'retained'
+    -- USAGE accounts for inherited grants, not a session's effective role after switching.
+    WHEN r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls
+      OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid AND m.set_option) THEN 'unknown'
+    ELSE 'public_only' END AS temp_access
+  FROM subjects s LEFT JOIN pg_roles r ON r.oid = s.oid CROSS JOIN target_database d
+), other_observations AS (
+  SELECT o.source, json_build_object(
+    'observed', count(*),
+    'public_only', count(*) FILTER (WHERE p.temp_access = 'public_only'),
+    'unknown', count(*) FILTER (WHERE p.temp_access = 'unknown')
+  ) AS counts
+  FROM observations o JOIN privileges p USING (oid)
+  WHERE NOT EXISTS (SELECT 1 FROM named_roles n WHERE n.oid = o.oid)
+  GROUP BY o.source
+)
+SELECT owner_acl.temp_access AS application_owner_temp,
+  g.grantor AS public_temp_grantor,
+  w.oid IS NOT NULL AS wake_listener_present,
+  w.rolcanlogin AS wake_listener_login,
+  CASE WHEN w.oid IS NOT NULL THEN has_database_privilege(w.oid, d.oid, 'CONNECT') END AS wake_listener_connect,
+  wake_acl.temp_access AS wake_listener_temp,
+  EXISTS (SELECT 1 FROM activity WHERE usesysid IS NULL) AS session_visibility_limited,
+  coalesce((SELECT counts FROM other_observations WHERE source = 'session'),
+    '{"observed":0,"public_only":0,"unknown":0}'::json) AS other_session_roles,
+  coalesce((SELECT counts FROM other_observations WHERE source = 'temp_owner'),
+    '{"observed":0,"public_only":0,"unknown":0}'::json) AS other_temp_relation_owners
+FROM target_database d CROSS JOIN public_grant g
+JOIN named_roles app ON app.rolname = session_user
+JOIN privileges owner_acl ON owner_acl.oid = app.oid
+LEFT JOIN named_roles w ON w.rolname = 'cs_staging_discovery_wake_listener'
+LEFT JOIN privileges wake_acl ON wake_acl.oid = w.oid`;
+
 const sharedBlockers = [
   "public_database_create",
   "public_database_temporary",
@@ -180,6 +245,91 @@ function classify(rows) {
   };
 }
 
+const impactFields = [
+  "application_owner_temp",
+  "public_temp_grantor",
+  "wake_listener_present",
+  "wake_listener_login",
+  "wake_listener_connect",
+  "wake_listener_temp",
+  "session_visibility_limited",
+  "other_session_roles",
+  "other_temp_relation_owners",
+];
+const tempOutcomes = ["retained", "public_only", "unknown"];
+const countFields = ["observed", "public_only", "unknown"];
+
+function hasExactFields(value, fields) {
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field))
+  );
+}
+
+function sanitizeImpactCounts(counts) {
+  if (
+    !hasExactFields(counts, countFields) ||
+    !countFields.every((field) => Number.isSafeInteger(counts[field]) && counts[field] >= 0) ||
+    counts.public_only + counts.unknown > counts.observed
+  )
+    return null;
+  return { observed: counts.observed, public_only: counts.public_only, unknown: counts.unknown };
+}
+
+function unavailableImpact(reason) {
+  return { status: "unavailable", reason };
+}
+
+function sanitizePublicTempImpact(rows) {
+  const unrecognized = unavailableImpact("catalog_result_unrecognized");
+  if (!Array.isArray(rows) || rows.length !== 1 || !hasExactFields(rows[0], impactFields)) return unrecognized;
+  const row = rows[0];
+  const sessions = sanitizeImpactCounts(row.other_session_roles);
+  const tempOwners = sanitizeImpactCounts(row.other_temp_relation_owners);
+  if (
+    !sessions ||
+    !tempOwners ||
+    !tempOutcomes.includes(row.application_owner_temp) ||
+    !["database_owner", "mixed", "other"].includes(row.public_temp_grantor) ||
+    typeof row.session_visibility_limited !== "boolean" ||
+    !(row.wake_listener_present === true
+      ? typeof row.wake_listener_login === "boolean" &&
+        typeof row.wake_listener_connect === "boolean" &&
+        tempOutcomes.includes(row.wake_listener_temp)
+      : row.wake_listener_present === false &&
+        row.wake_listener_login === null &&
+        row.wake_listener_connect === null &&
+        row.wake_listener_temp === null)
+  )
+    return unrecognized;
+
+  return {
+    status: "measured",
+    application_owner_temp: row.application_owner_temp,
+    public_temp_grantor: row.public_temp_grantor,
+    wake_listener: {
+      present: row.wake_listener_present,
+      login: row.wake_listener_login,
+      connect_after_public_temp_removal: row.wake_listener_connect,
+      temp: row.wake_listener_temp,
+    },
+    session_visibility_limited: row.session_visibility_limited,
+    other_session_roles: sessions,
+    other_temp_relation_owners: tempOwners,
+  };
+}
+
+async function readPublicTempImpact(client) {
+  try {
+    return sanitizePublicTempImpact((await client.query(publicTempImpactSql))?.rows);
+  } catch {
+    return unavailableImpact("catalog_query_refused");
+  }
+}
+
 export async function runDiscoveryStagingReaderPreflight(argv, env, { read = readFile, create = createPgClient } = {}) {
   const expectedId = env.DISCOVERY_READER_PREFLIGHT_CLUSTER_ID;
   if (argv.length || !isDiscoveryStagingReaderPreflightDispatch(env, expectedId)) return unknown("dispatch_refused");
@@ -235,6 +385,8 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
       Array.isArray(rows) && rows.length === 1 && rows[0]?.ok === true && Object.keys(rows[0]).length === 1
         ? classify((await client.query(baselineSql, [reader])).rows)
         : unknown("owner_session_refused");
+    if (receipt.reasons.includes("public_database_temporary"))
+      receipt.public_temp_impact = await readPublicTempImpact(client);
   } catch {
     // Keep the fixed phase reason, never the driver error or raw result.
   } finally {
