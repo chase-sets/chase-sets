@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { scramSha256Verifier } from "../infrastructure/platform-runtime/evidence-window-journal-principal.ts";
+import { createDiscoveryStagingReaderCredentialPorts } from "./discovery-staging-reader-credential.mjs";
+import { discoveryStagingReaderRole } from "./discovery-staging-reader-provision.mjs";
+
+const scope = {
+  approvedClusterId: "00000000-0000-0000-0000-000000000001",
+  scopeRevision: "a".repeat(64),
+  credentialRevision: "discovery-suggestion-reader-0000000000000001",
+};
+const target = {
+  environment: "staging",
+  stateKey: "landing/staging.tfstate",
+  clusterId: scope.approvedClusterId,
+  database: "chase_sets_staging_discovery",
+  connectionMode: "direct",
+  transport: "verified-managed",
+  scopeRevision: scope.scopeRevision,
+  host: "staging-fixture.db.ondigitalocean.com",
+  port: 25060,
+};
+const runnerCaPath = "/runner/verified-ca.crt";
+const podCaPath = "/var/run/secrets/chase-sets/managed-postgres/ca.crt";
+
+function fixture({ changedAck, loseSecret, loseRole, loseReader, roleCommand = "CREATE", ...overrides } = {}) {
+  const trace = [];
+  let secretUrl;
+  const client = {
+    async query(sql) {
+      trace.push("create-role");
+      const match =
+        /^CREATE ROLE (\S+) LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '(SCRAM-SHA-256\$4096:([^$]+)\$[^']+)'$/u.exec(
+          sql,
+        );
+      assert.ok(match);
+      const password = new URL(secretUrl).password;
+      assert.ok(!sql.includes(password));
+      assert.equal(match[1], discoveryStagingReaderRole);
+      assert.ok(match[2] === scramSha256Verifier(password, Buffer.from(match[3], "base64")));
+      if (loseRole) throw new Error(sql);
+      return { command: roleCommand };
+    },
+  };
+  const reader = {};
+  const ports = createDiscoveryStagingReaderCredentialPorts(
+    { scope, target, runnerCaPath, ...overrides },
+    {
+      async createImmutableSecret(manifest) {
+        trace.push("create-secret");
+        assert.deepEqual(Object.keys(manifest.stringData), ["DISCOVERY_SUGGESTION_DATABASE_URL"]);
+        secretUrl = manifest.stringData.DISCOVERY_SUGGESTION_DATABASE_URL;
+        assert.deepEqual(manifest.metadata, { namespace: "chase-sets-platform", name: scope.credentialRevision });
+        assert.equal(manifest.immutable, true);
+        assert.equal(manifest.type, "Opaque");
+        if (loseSecret) throw new Error(secretUrl);
+        return {
+          ...manifest.metadata,
+          immutable: true,
+          matchesRequest: true,
+          uid: "uid",
+          resourceVersion: "1",
+          ...changedAck,
+        };
+      },
+      async connectReader(url) {
+        trace.push("open-reader");
+        const local = new URL(url);
+        assert.ok(local.searchParams.get("sslrootcert") === runnerCaPath);
+        if (loseReader) throw new Error(url);
+        local.searchParams.set("sslrootcert", podCaPath);
+        assert.ok(local.toString() === secretUrl);
+        return reader;
+      },
+    },
+  );
+  return {
+    ports,
+    client,
+    reader,
+    trace,
+    secretUrl: () => new URL(secretUrl),
+    create: () => ports.createReaderRole(client, discoveryStagingReaderRole, scope.credentialRevision),
+    login: () => ports.openReader(scope),
+  };
+}
+
+test("seals the dedicated TLS URL before CREATE ROLE and verifies with the same password", async () => {
+  const f = fixture();
+  assert.equal(f.ports.secretReceipt(), undefined);
+  await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
+  await f.create();
+  assert.deepEqual(f.ports.secretReceipt(), { name: scope.credentialRevision, uid: "uid", resourceVersion: "1" });
+  const url = f.secretUrl();
+  assert.equal(url.protocol, "postgresql:");
+  assert.equal(url.hostname, target.host);
+  assert.equal(url.port, String(target.port));
+  assert.equal(url.pathname, `/${target.database}`);
+  assert.equal(url.username, discoveryStagingReaderRole);
+  assert.ok(/^[A-Za-z0-9_-]{43}$/u.test(url.password));
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    sslmode: "verify-full",
+    sslrootcert: podCaPath,
+    uselibpqcompat: "true",
+  });
+  assert.deepEqual(await f.login(), {
+    client: f.reader,
+    target: {
+      environment: "staging",
+      stateKey: "landing/staging.tfstate",
+      clusterId: scope.approvedClusterId,
+      database: target.database,
+      connectionMode: "direct",
+      transport: "verified-managed",
+      scopeRevision: scope.scopeRevision,
+      credentialRevision: scope.credentialRevision,
+    },
+  });
+  await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
+  await assert.rejects(f.create(), { message: "discovery-reader-credential-create-refused" });
+  assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader"]);
+});
+
+test.each([
+  { environment: "production" },
+  { stateKey: "landing/production.tfstate" },
+  { clusterId: "00000000-0000-0000-0000-000000000002" },
+  { scopeRevision: "b".repeat(64) },
+  { connectionMode: "pooled" },
+  { host: "127.0.0.1" },
+  { host: "host.db.ondigitalocean.com@example.invalid" },
+  { port: 0 },
+])("refuses mismatched staging authority before any I/O: %j", (change) => {
+  assert.throws(() => fixture({ target: { ...target, ...change } }), {
+    message: "discovery-reader-credential-binding-refused",
+  });
+});
+
+test.each([
+  { loseSecret: true },
+  { changedAck: { immutable: false } },
+  { changedAck: { matchesRequest: false } },
+  { changedAck: { name: "another-revision" } },
+  { changedAck: { namespace: "other-namespace" } },
+  { changedAck: { uid: "" } },
+  { changedAck: { resourceVersion: "" } },
+])("never reaches role SQL or retries after an unconfirmed Secret: %j", async (options) => {
+  const f = fixture(options);
+  await assert.rejects(f.create(), { message: "discovery-reader-credential-create-unconfirmed" });
+  assert.equal(f.ports.secretReceipt(), undefined);
+  await assert.rejects(f.create(), { message: "discovery-reader-credential-create-refused" });
+  await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
+  assert.deepEqual(f.trace, ["create-secret"]);
+});
+
+test.each([{ loseRole: true }, { roleCommand: "SELECT" }])(
+  "does not surface role SQL or expose the verifier login on a lost role receipt: %j",
+  async (options) => {
+    const f = fixture(options);
+    await assert.rejects(f.create(), { message: "discovery-reader-credential-create-unconfirmed" });
+    assert.deepEqual(f.ports.secretReceipt(), { name: scope.credentialRevision, uid: "uid", resourceVersion: "1" });
+    await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
+    assert.deepEqual(f.trace, ["create-secret", "create-role"]);
+  },
+);
+
+test("confuses neither role nor credential revision and never emits connector error text", async () => {
+  const f = fixture({ loseReader: true });
+  await assert.rejects(f.ports.createReaderRole(f.client, "other-role", scope.credentialRevision), {
+    message: "discovery-reader-credential-create-refused",
+  });
+  await assert.rejects(f.ports.createReaderRole(f.client, discoveryStagingReaderRole, "other-revision"), {
+    message: "discovery-reader-credential-create-refused",
+  });
+  await f.create();
+  await assert.rejects(f.ports.openReader({ ...scope, credentialRevision: "other-revision" }), {
+    message: "discovery-reader-credential-login-refused",
+  });
+  await assert.rejects(f.login(), { message: "discovery-reader-credential-login-unconfirmed" });
+  await assert.rejects(f.login(), { message: "discovery-reader-credential-login-refused" });
+  assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader"]);
+});
