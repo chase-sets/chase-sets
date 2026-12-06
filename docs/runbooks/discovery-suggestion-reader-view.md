@@ -71,6 +71,41 @@ comes from PostgreSQL's built-in database ACL, not a stored explicit grant. A
 revoke from the reader does not override PUBLIC. Stop on that or any other
 forbidden grant; do not edit shared ACLs to clear the preflight.
 
+Only this blocker adds `public_temp_impact`, measured in the same verified
+read-only transaction. Read it as the impact of removing only this database's
+PUBLIC TEMP grant, with all other ACLs unchanged:
+
+- `application_owner_temp` and `wake_listener.temp` report `retained` for
+  independent effective TEMP (direct or inherited grant, or superuser bypass),
+  `public_only` for effective TEMP that would be lost, and `unknown` where that
+  conclusion is not safe, including unaccounted role switching or privileged
+  paths. Database ownership by itself is not proof of an ordinary TEMP grant.
+- `wake_listener.present` checks the one declared Discovery listener role, not
+  a session. Read its `login` flag separately from
+  `connect_after_public_temp_removal`: the latter is the database CONNECT
+  privilege, not a fresh login or a working listener. An absent role has no
+  privilege result.
+- `public_temp_grantor` distinguishes only grants from the actual database owner
+  (`database_owner`), only grants from others (`other`), or both (`mixed`).
+  For an implicit ACL this is PostgreSQL's default attribution, not a recorded
+  grant action. The attribution is not grant or revoke authority.
+- Each `other_client_logins` and `other_temp_relation_owners` count is distinct
+  within its own set and excludes the two individually reported roles. These
+  sets can overlap. Of `observed`, `public_only` would lose effective TEMP and
+  `unknown` could not be classified. Client logins come from visible same-database
+  client backends, not roles that could connect. `client_visibility_limited`
+  means at least one same-database activity row could not be classified or
+  attributed. Temp relation ownership is current catalog evidence, not proof
+  of a live session or how the owner obtained the relation.
+
+Zero observed dependence does not establish that no workload needs TEMP:
+the snapshot misses disconnected clients, may see pool identities rather than
+their callers, and does not observe effective roles after switching or future
+use. If the inventory is `unavailable`, its fixed reason distinguishes a
+refused query, an unrecognized catalog result, or unconfirmed session cleanup.
+The measured blocker still stands. Use this evidence to scope separately
+reviewed investigation, not to authorize a change.
+
 `clean_absent_reader` means the measured ACLs do not block handing off to a
 separately authorized staging role administrator. `compliant_existing_reader`
 means the catalog predicate passed, not that the login's provenance or

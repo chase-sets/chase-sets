@@ -73,12 +73,27 @@ const compliant = {
   reader_connect: true,
   reader_schema_usage: true,
 };
+const publicTemp = { ...clean, public_database_temporary: true };
+const impactRow = {
+  application_owner_temp: "retained",
+  public_temp_grantor: "database_owner",
+  wake_listener_present: true,
+  wake_listener_login: true,
+  wake_listener_connect: true,
+  wake_listener_temp: "public_only",
+  client_visibility_limited: true,
+  other_client_logins: { observed: 3, public_only: 1, unknown: 1 },
+  other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
+};
+const missingImpact = { status: "unavailable", reason: "catalog_result_unrecognized" };
 
-function fixture(rows = [clean], session = [{ ok: true }]) {
+function fixture(rows = [clean], session = [{ ok: true }], impact = [impactRow]) {
   const client = Object.assign(new EventEmitter(), {
     connect: vi.fn(async () => {}),
     end: vi.fn(async () => {}),
-    query: vi.fn(async (sql) => ({ rows: sql.startsWith("SELECT") ? session : rows })),
+    query: vi.fn(async (sql) => ({
+      rows: sql.startsWith("SELECT") ? session : sql.startsWith("WITH target_database AS") ? impact : rows,
+    })),
   });
   const read = vi.fn(async () => JSON.stringify({ clusterId, connectionString }));
   const create = vi.fn(() => client);
@@ -220,12 +235,162 @@ it.each([true, false])(
       outcome: "blocked",
       reasons: ["public_database_temporary"],
       baseline,
+      public_temp_impact: {
+        status: "measured",
+        application_owner_temp: "retained",
+        public_temp_grantor: "database_owner",
+        wake_listener: { present: true, login: true, connect_after_public_temp_removal: true, temp: "public_only" },
+        client_visibility_limited: true,
+        other_client_logins: { observed: 3, public_only: 1, unknown: 1 },
+        other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
+      },
     });
     expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
       `Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=${implicit}`,
     );
   },
 );
+
+it("runs one bounded supplemental SELECT after verification and baseline, before rollback", async () => {
+  const { run, client } = fixture([publicTemp]);
+  await run();
+  const queries = client.query.mock.calls;
+  expect(queries.map(([sql]) => sql.split("\n")[0])).toEqual([
+    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    "SET LOCAL statement_timeout = '10s'",
+    "SET LOCAL lock_timeout = '2s'",
+    "SET LOCAL search_path = pg_catalog, pg_temp",
+    "SELECT (",
+    "WITH namespaces AS (",
+    "WITH target_database AS (",
+    "ROLLBACK",
+  ]);
+  expect(queries[6]).toHaveLength(1);
+  const [sql] = queries[6];
+  expect(sql.replace(/'[^']*'/gu, "''")).not.toMatch(
+    /;|\b(?:CREATE|ALTER|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|COPY|DO|SET)\b/u,
+  );
+  for (const clause of [
+    "FROM pg_database WHERE datname = current_database()",
+    "coalesce(datacl, acldefault('d', datdba))",
+    "WHERE a.privilege_type = 'TEMPORARY'",
+    "bool_and(a.grantor = d.datdba)",
+    "bool_or(a.grantor = d.datdba)",
+    "WHERE a.grantee = 0",
+    "HAVING count(*) > 0",
+    "WHERE rolname IN (session_user, 'cs_staging_discovery_wake_listener')",
+    "pg_stat_activity a JOIN target_database d ON a.datid = d.oid",
+    "a.pid <> pg_backend_pid()",
+    "SELECT DISTINCT 'client' AS source, usesysid AS oid",
+    "backend_type = 'client backend' AND usesysid IS NOT NULL",
+    "backend_type IS NULL OR (backend_type = 'client backend' AND usesysid IS NULL)",
+    "SELECT DISTINCT 'temp_owner', c.relowner",
+    "c.relpersistence = 't' AND n.nspname ~ '^pg_temp_[0-9]+$'",
+    "has_database_privilege(r.oid, d.oid, 'TEMPORARY') IS NOT TRUE",
+    "WHEN r.rolsuper OR EXISTS",
+    "CASE WHEN a.grantee <> 0 THEN pg_has_role(r.oid, a.grantee, 'USAGE') ELSE false END",
+    "r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls",
+    "WHERE m.member = r.oid AND m.set_option",
+    "WHERE NOT EXISTS (SELECT 1 FROM named_roles n WHERE n.oid = o.oid)",
+    "has_database_privilege(w.oid, d.oid, 'CONNECT')",
+  ])
+    expect(sql).toContain(clause);
+  expect(sql).not.toMatch(/\b(?:a\.query|a\.application_name|a\.client_addr|a\.usename)\b/u);
+  expect(client.end).toHaveBeenCalledTimes(1);
+});
+
+it("distinguishes an absent declared listener from denied privileges and zero from unknown observations", async () => {
+  const zero = { observed: 0, public_only: 0, unknown: 0 };
+  const receipt = await fixture(
+    [publicTemp],
+    [{ ok: true }],
+    [
+      {
+        ...impactRow,
+        application_owner_temp: "unknown",
+        public_temp_grantor: "mixed",
+        wake_listener_present: false,
+        wake_listener_login: null,
+        wake_listener_connect: null,
+        wake_listener_temp: null,
+        other_client_logins: zero,
+        other_temp_relation_owners: { observed: 1, public_only: 0, unknown: 1 },
+      },
+    ],
+  ).run();
+  expect(receipt.public_temp_impact).toEqual({
+    status: "measured",
+    application_owner_temp: "unknown",
+    public_temp_grantor: "mixed",
+    wake_listener: { present: false, login: null, connect_after_public_temp_removal: null, temp: null },
+    client_visibility_limited: true,
+    other_client_logins: zero,
+    other_temp_relation_owners: { observed: 1, public_only: 0, unknown: 1 },
+  });
+});
+
+it("reports an existing non-login listener without turning CONNECT privilege into successful login", async () => {
+  const receipt = await fixture(
+    [publicTemp],
+    [{ ok: true }],
+    [{ ...impactRow, public_temp_grantor: "other", wake_listener_login: false, wake_listener_temp: "unknown" }],
+  ).run();
+  expect(receipt.public_temp_impact).toMatchObject({
+    status: "measured",
+    public_temp_grantor: "other",
+    wake_listener: { present: true, login: false, connect_after_public_temp_removal: true, temp: "unknown" },
+  });
+});
+
+it.each(
+  [
+    null,
+    [],
+    [impactRow, impactRow],
+    [{ ...impactRow, raw: syntheticSecret }],
+    [{ ...impactRow, application_owner_temp: syntheticSecret }],
+    [{ ...impactRow, public_temp_grantor: syntheticSecret }],
+    [{ ...impactRow, wake_listener_present: false }],
+    [{ ...impactRow, wake_listener_connect: "false" }],
+    [{ ...impactRow, other_client_logins: { ...impactRow.other_client_logins, session: syntheticSecret } }],
+    [{ ...impactRow, other_client_logins: { observed: 1, public_only: 1, unknown: 1 } }],
+    [{ ...impactRow, other_client_logins: { observed: "0", public_only: 0, unknown: 0 } }],
+    [{ ...impactRow, other_temp_relation_owners: { observed: 2, public_only: -1, unknown: 0 } }],
+  ].map((rows) => [rows]),
+)("keeps the blocker and rejects an unrecognized supplemental result (%#)", async (rows) => {
+  const baseline = { ...publicTemp, public_schema_create: true };
+  const receipt = await fixture([baseline], [{ ok: true }], rows).run();
+  expect(receipt).toEqual({
+    outcome: "blocked",
+    reasons: ["public_database_temporary", "public_schema_create"],
+    baseline,
+    public_temp_impact: missingImpact,
+  });
+  expect(formatDiscoveryStagingReaderPreflightFailure(receipt)).toBe(
+    "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary,public_schema_create; database_acl_implicit=false",
+  );
+});
+
+it("retains the measured blocker if the supplemental query fails or cleanup is unconfirmed", async () => {
+  const { run, client } = fixture([publicTemp]);
+  const query = client.query.getMockImplementation();
+  client.query.mockImplementation(async (sql) => {
+    if (sql.startsWith("WITH target_database")) throw new Error(syntheticSecret);
+    return query(sql);
+  });
+  const blocked = { outcome: "blocked", reasons: ["public_database_temporary"], baseline: publicTemp };
+  expect(await run()).toEqual({
+    ...blocked,
+    public_temp_impact: { status: "unavailable", reason: "catalog_query_refused" },
+  });
+  expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
+  client.query.mockImplementation(query);
+  client.end.mockRejectedValue(new Error(syntheticSecret));
+  expect(await run()).toEqual({
+    ...blocked,
+    public_temp_impact: { status: "unavailable", reason: "session_cleanup_unconfirmed" },
+  });
+});
 
 it.each([
   [clean, "public_database_create"],
@@ -248,7 +413,8 @@ it.each([
   [compliant, "reader_sequence"],
   [compliant, "reader_default_acl"],
 ])("returns the exact blocker for unsafe catalogs (%#)", async (baseline, field) => {
-  expect(await fixture([{ ...baseline, [field]: true }]).run()).toMatchObject({ outcome: "blocked", reasons: [field] });
+  const row = { ...baseline, [field]: true };
+  expect(await fixture([row]).run()).toEqual({ outcome: "blocked", reasons: [field], baseline: row });
 });
 
 it("blocks missing sources and required permissions for an existing reader", async () => {
@@ -277,6 +443,7 @@ it.each(
     [{ ...clean, reader_connect: null }],
     [{ ...clean, object_acl_unknown: true }],
     [{ ...clean, database_acl_implicit: true }],
+    [{ ...publicTemp, object_acl_unknown: true }],
     [{ ...clean, reader_login: true }],
     [{ ...clean, raw: syntheticSecret }],
   ].map((rows) => [rows]),
@@ -287,7 +454,7 @@ it.each(
 it.each([[], [{ ok: false }], [{ ok: true }, { ok: true }]].map((rows) => [rows]))(
   "does not inspect ACLs when the exact session could not be proven (%#)",
   async (session) => {
-    const { run, client } = fixture([clean], session);
+    const { run, client } = fixture([publicTemp], session);
     expect(await run()).toEqual({ outcome: "unknown", reasons: ["owner_session_refused"] });
     expect(client.query.mock.calls.at(-1)).toEqual(["ROLLBACK"]);
     expect(client.query.mock.calls.some(([sql]) => sql.startsWith("WITH"))).toBe(false);
