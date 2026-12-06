@@ -2,7 +2,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { admitPostgresClientConnection, createPgClient } from "../infrastructure/event-core-postgres/pool.ts";
-import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
+import {
+  readDiscoveryStagingReaderSiblingAcl,
+  readDiscoveryStagingSiblingConnectImpact,
+  sanitizeDiscoveryStagingSiblingConnectImpact,
+} from "./discovery-staging-reader-sibling-acl.mjs";
 import {
   discoveryStagingReaderPreflightAuthorityPath,
   isDiscoveryStagingOwnerTarget,
@@ -416,6 +420,15 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
     if (receipt.outcome === "clean_absent_reader" || receipt.reasons.includes("public_database_temporary")) {
       receipt.sibling_database_acl = await readDiscoveryStagingReaderSiblingAcl(client);
     }
+    if (
+      receipt.outcome === "clean_absent_reader" &&
+      receipt.sibling_database_acl.outcome === "public-connect-present"
+    ) {
+      receipt.sibling_connect_impact = await readDiscoveryStagingSiblingConnectImpact(
+        client,
+        receipt.sibling_database_acl.counts.publicConnect,
+      );
+    }
   } catch {
     // Keep the fixed phase reason, never the driver error or raw result.
   } finally {
@@ -465,11 +478,28 @@ export function formatDiscoveryStagingReaderAclLog(receipt) {
   return `Discovery staging reader ACL receipt: ${JSON.stringify(projection)}`;
 }
 
+export function formatDiscoveryStagingSiblingConnectImpactLog(receipt) {
+  if (
+    receipt?.outcome !== "clean_absent_reader" ||
+    receipt.sibling_database_acl?.outcome !== "public-connect-present" ||
+    !Object.hasOwn(receipt, "sibling_connect_impact")
+  )
+    return null;
+  const counts = sanitizeDiscoveryStagingSiblingConnectImpact(
+    receipt.sibling_connect_impact,
+    receipt.sibling_database_acl.counts?.publicConnect,
+  );
+  const projection = counts ? { outcome: "measured", counts } : { outcome: "unknown" };
+  return `Discovery staging sibling CONNECT impact: ${JSON.stringify(projection)}`;
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const receipt = await runDiscoveryStagingReaderPreflight(process.argv.slice(2), process.env);
   process.stdout.write(`${JSON.stringify(receipt)}\n`);
   const log = formatDiscoveryStagingReaderAclLog(receipt);
   if (log !== null) process.stderr.write(`${log}\n`);
+  const impactLog = formatDiscoveryStagingSiblingConnectImpactLog(receipt);
+  if (impactLog !== null) process.stderr.write(`${impactLog}\n`);
   const failure = formatDiscoveryStagingReaderPreflightFailure(receipt);
   if (failure !== null) {
     process.stderr.write(`${failure}\n`);

@@ -124,6 +124,18 @@ is not zero. Reconcile sibling access before creating the login. This
 diagnostic neither changes the target verdict nor authorizes changing any
 sibling grants.
 
+A clean, absent reader with measured sibling exposure also reports
+`sibling_connect_impact` from the same read-only snapshot. It counts exposed
+databases directly owned by the bound session, exposed databases with a login
+dependent on PUBLIC, distinct database/login pairs dependent on PUBLIC, and
+how many of those pairs have an observed connection. A non-PUBLIC CONNECT
+grant usable by a login, including an inherited grant, is not counted as a
+dependency on PUBLIC. The count excludes superusers and refuses ambiguous
+implicit `pg_database_owner` grants. Observed connections are a subset, not a
+complete list of clients. No database or role names are retained. This is scope
+evidence only: prove authority and preserved access separately before changing
+any shared ACL, and never use this receipt to advance the provisioning gate.
+
 `clean_absent_reader` means the measured ACLs do not block handing off to a
 separately authorized staging role administrator. `compliant_existing_reader`
 means the catalog predicate passed, not that the login's provenance or

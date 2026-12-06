@@ -10,6 +10,7 @@ import { parse } from "yaml";
 import {
   formatDiscoveryStagingReaderAclLog,
   formatDiscoveryStagingReaderPreflightFailure,
+  formatDiscoveryStagingSiblingConnectImpactLog,
   runDiscoveryStagingReaderPreflight,
 } from "./discovery-staging-reader-preflight.mjs";
 import { managedPostgresConnectionUrl, managedPostgresRunnerCaPath } from "./terraform-state-database-urls.mjs";
@@ -96,6 +97,28 @@ const siblingCounts = {
   publicConnectAndCreate: 0,
 };
 const siblingEvidence = { outcome: "public-connect-present", counts: siblingCounts };
+const connectImpact = {
+  exposedDatabases: 2,
+  directlyOwnedBySession: 0,
+  databasesWithPublicOnlyLogin: 2,
+  publicOnlyLoginPairs: 5,
+  observedConnectedPublicOnlyPairs: 3,
+};
+
+it("never logs unrecognized sibling CONNECT details and never changes the provisioning receipt", () => {
+  const receipt = {
+    outcome: "clean_absent_reader",
+    sibling_database_acl: siblingEvidence,
+    sibling_connect_impact: { ...connectImpact, role: syntheticSecret },
+  };
+  expect(formatDiscoveryStagingSiblingConnectImpactLog(receipt)).toBe(
+    'Discovery staging sibling CONNECT impact: {"outcome":"unknown"}',
+  );
+  expect(formatDiscoveryStagingReaderAclLog(receipt)).toBe(
+    'Discovery staging reader ACL receipt: {"outcome":"clean_absent_reader","sibling_database_acl":{"outcome":"public-connect-present","publicConnect":2}}',
+  );
+  expect(formatDiscoveryStagingSiblingConnectImpactLog({ ...receipt, outcome: "blocked" })).toBeNull();
+});
 
 it.each([
   [undefined, null, null],
@@ -162,6 +185,7 @@ it.each([
           if (sql.startsWith("WITH namespaces AS")) return { rows: [${JSON.stringify(baseline)}] };
           if (sql.startsWith("WITH target_database AS")) return { rows: ${JSON.stringify(measured ? [impactRow] : [])} };
           if (sql.startsWith("WITH sibling AS")) return { rows: [${JSON.stringify(siblingCounts)}] };
+          if (sql.startsWith("WITH exposed AS")) return { rows: [${JSON.stringify(connectImpact)}] };
           if (sql.startsWith("BEGIN ") || sql.startsWith("SET LOCAL ") || sql === "ROLLBACK") return {};
           throw new Error("Unexpected synthetic query");
         },
@@ -209,6 +233,7 @@ it.each([
         baseline,
         ...(blocked ? { public_temp_impact: impact } : {}),
         sibling_database_acl: siblingEvidence,
+        ...(!blocked ? { sibling_connect_impact: connectImpact } : {}),
       });
       const log = `Discovery staging reader ACL receipt: ${JSON.stringify({
         outcome,
@@ -216,8 +241,10 @@ it.each([
       })}\n`;
       const failure =
         "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false";
+      const connectLog = `Discovery staging sibling CONNECT impact: ${JSON.stringify({ outcome: "measured", counts: connectImpact })}\n`;
       expect(result.stderr).toBe(
-        log + (blocked ? failure + (measured ? "; public_temp_impact=" + JSON.stringify(impact) : "") + "\n" : ""),
+        log +
+          (blocked ? failure + (measured ? "; public_temp_impact=" + JSON.stringify(impact) : "") + "\n" : connectLog),
       );
     } finally {
       rmSync(authorityPath, { force: true });
@@ -237,7 +264,9 @@ function fixture(rows = [clean], session = [{ ok: true }], impact = [impactRow],
           ? impact
           : sql.startsWith("WITH sibling AS")
             ? sibling
-            : rows,
+            : sql.startsWith("WITH exposed AS")
+              ? [connectImpact]
+              : rows,
     })),
   });
   const read = vi.fn(async () => JSON.stringify({ clusterId, connectionString }));
@@ -257,6 +286,7 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
     reasons: [],
     baseline: clean,
     sibling_database_acl: siblingEvidence,
+    sibling_connect_impact: connectImpact,
   });
   expect(read).toHaveBeenCalledExactlyOnceWith(
     join(runnerTemp, "discovery-staging-reader-preflight-authority.json"),
@@ -280,6 +310,7 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
     [expect.stringMatching(/^SELECT \(/u)],
     [expect.stringMatching(/^WITH namespaces AS/u), ["cs_staging_discovery_suggestion_reader"]],
     [expect.stringMatching(/^WITH sibling AS/u)],
+    [expect.stringMatching(/^WITH exposed AS/u)],
     ["ROLLBACK"],
   ]);
   for (const clause of [
@@ -317,6 +348,19 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
   ])
     expect(sql).toContain(clause);
   expect(client.end).toHaveBeenCalledTimes(1);
+});
+
+it("only reads impact for measured exposure on a clean, absent reader", async () => {
+  for (const [baseline, sibling] of [
+    [clean, [{ ...siblingCounts, publicConnect: 0, publicConnectAndTemporary: 0 }]],
+    [clean, []],
+    [publicTemp, [siblingCounts]],
+    [compliant, [siblingCounts]],
+  ]) {
+    const { run, client } = fixture([baseline], [{ ok: true }], [impactRow], sibling);
+    expect(await run()).not.toHaveProperty("sibling_connect_impact");
+    expect(client.query.mock.calls.some(([sql]) => sql.startsWith("WITH exposed AS"))).toBe(false);
+  }
 });
 
 it("separates catalog-compliant existing readers from absence without asserting credential provenance", async () => {
