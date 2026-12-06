@@ -607,6 +607,15 @@ const discoveryStagingOwnerDelta = [
   secretName,
   purpose,
 }));
+const discoveryReaderPreflightDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/platform-discovery-reader-preflight.yml",
+    jobId: "read-acls",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // #10224 reviewed delta: the staging evidence window job's and its cleanup observer's grants. Both share the
 // staging boundary and Kubernetes-context grants; only the window's three read-only Stripe steps take the key.
 const stagingEvidenceWindowDelta = [
@@ -1180,6 +1189,7 @@ describe("managed Postgres authority source generator", () => {
         ...stagingClusterAddonsDelta,
         ...collectionsAnonymousOwnerRedactionDelta,
         ...discoveryStagingOwnerDelta,
+        ...discoveryReaderPreflightDelta,
         ...stagingEvidenceWindowDelta,
         ...collectionsCutoverAuthorityCaptureDelta,
         ...qualificationCleanupDelta,

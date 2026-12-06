@@ -52,6 +52,32 @@ views or grants exist or that a rebuild has run in staging. Before installing
 either view, the host must recheck the then-active writer revision and any
 separately dispatched rebuild job or operator runner.
 
+### Measure the staging reader ACL baseline
+
+Before any role change, the Platform host dispatches
+`Read staging Discovery suggestion reader ACLs` from protected `main`, using
+`read staging Discovery reader ACLs` and the independently approved staging
+Postgres primary UUID. The run binds that UUID, the direct endpoint and the
+Discovery owner/database to one `landing/staging.tfstate` snapshot. Only the
+existing Discovery owner connects, using verify-full TLS and the managed CA;
+no admin credential, Kubernetes context, or SQL mutation is involved.
+
+Record the exact run and attempt and its sanitized job summary. No summary or
+`unknown` means no usable baseline. `blocked` lists the observed conditions;
+for `public_database_temporary`, `database_acl_implicit: true` means the grant
+comes from PostgreSQL's built-in database ACL, not a stored explicit grant. A
+revoke from the reader does not override PUBLIC. Stop on that or any other
+forbidden grant; do not edit shared ACLs to clear the preflight.
+
+`clean_absent_reader` means the measured ACLs do not block handing off to a
+separately authorized staging role administrator. `compliant_existing_reader`
+means the catalog predicate passed, not that the login's provenance or
+credential custody was verified; do not reset or replace it. The separate
+administrator must revalidate the baseline before acting and prove the exact
+reader can make a fresh verify-full login with the required effective privileges
+before handing off to the installer. The preflight is a snapshot, not
+provisioning approval, a deployed-writer receipt, or a view grant.
+
 ### Install both staging views
 
 The manual `Install Discovery suggestion reader views in staging` workflow is

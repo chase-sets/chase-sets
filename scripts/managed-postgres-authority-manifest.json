@@ -1395,6 +1395,27 @@
       "purpose": "digitalocean-ops"
     },
     {
+      "file": ".github/workflows/platform-discovery-reader-preflight.yml",
+      "jobId": "read-acls",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/platform-discovery-reader-preflight.yml",
+      "jobId": "read-acls",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
+      "file": ".github/workflows/platform-discovery-reader-preflight.yml",
+      "jobId": "read-acls",
+      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "managed-postgres-boundary"
+    },
+    {
       "file": ".github/workflows/platform-doks-foundation.yml",
       "jobId": "apply",
       "stepAnchor": "name:Preflight DOKS version change#8",

@@ -316,6 +316,30 @@ export function discoveryStagingOwnerAuthorityPath(runnerTemp) {
   return join(runnerTemp, "discovery-staging-owner-authority.json");
 }
 
+const discoveryReaderPreflightMode = "staging-discovery-reader-preflight-file";
+
+export function discoveryStagingReaderPreflightAuthorityPath(runnerTemp) {
+  return join(runnerTemp, "discovery-staging-reader-preflight-authority.json");
+}
+
+export function isDiscoveryStagingReaderPreflightDispatch(env, clusterId) {
+  return (
+    env.GITHUB_ACTIONS === "true" &&
+    env.GITHUB_REPOSITORY === "chase-sets/chase-sets" &&
+    env.GITHUB_REF === "refs/heads/main" &&
+    env.GITHUB_REF_PROTECTED === "true" &&
+    env.GITHUB_WORKFLOW_REF ===
+      "chase-sets/chase-sets/.github/workflows/platform-discovery-reader-preflight.yml@refs/heads/main" &&
+    env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+    env.DEPLOYMENT_ENVIRONMENT === "staging" &&
+    env.DISCOVERY_READER_PREFLIGHT_CONFIRM === "read staging Discovery reader ACLs" &&
+    !env.KUBERNETES_SERVICE_HOST &&
+    isAbsolute(env.RUNNER_TEMP ?? "") &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(clusterId ?? "") &&
+    clusterId === env.DISCOVERY_READER_PREFLIGHT_CLUSTER_ID
+  );
+}
+
 export function isDiscoveryStagingOwnerTarget(connectionString) {
   const url = new URL(connectionString);
   return (
@@ -328,15 +352,11 @@ export function isDiscoveryStagingOwnerTarget(connectionString) {
 async function prepareDiscoveryStagingOwnerFile(options, env, dependencies) {
   const { statePath, approvedClusterId, digitalOceanToken } = options;
   const { RUNNER_TEMP: runnerTemp } = env;
+  const readerPreflight = options.mode === discoveryReaderPreflightMode;
   if (
-    env.GITHUB_ACTIONS !== "true" ||
-    env.GITHUB_REPOSITORY !== "chase-sets/chase-sets" ||
-    env.GITHUB_REF !== "refs/heads/main" ||
-    env.GITHUB_WORKFLOW_REF !==
-      "chase-sets/chase-sets/.github/workflows/discovery-suggestion-staging-owner.yml@refs/heads/main" ||
-    env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-    env.DEPLOYMENT_ENVIRONMENT !== "staging" ||
-    env.KUBERNETES_SERVICE_HOST ||
+    (readerPreflight
+      ? !isDiscoveryStagingReaderPreflightDispatch(env, approvedClusterId)
+      : !isDiscoveryStagingInstallerExport(env)) ||
     options.environmentName !== "staging" ||
     !runnerTemp ||
     !isAbsolute(runnerTemp) ||
@@ -351,6 +371,7 @@ async function prepareDiscoveryStagingOwnerFile(options, env, dependencies) {
   const writeCa = dependencies.writeCa ?? writeManagedPostgresCa;
   const caPath = managedPostgresRunnerCaPath(runnerTemp);
   const state = parseTerraformState(await read(statePath, "utf8"));
+  if (readerPreflight) requireUniqueDiscoveryPreflightResources(state);
   const clusterId = managedPostgresClusterIdFromTerraformState(state, "staging");
   if (clusterId !== approvedClusterId) {
     throw trustError(
@@ -370,11 +391,53 @@ async function prepareDiscoveryStagingOwnerFile(options, env, dependencies) {
   }
   const certificate = await fetchDigitalOceanManagedPostgresCa({ clusterId, digitalOceanToken }, dependencies);
   await writeCa(caPath, certificate);
-  await write(discoveryStagingOwnerAuthorityPath(runnerTemp), JSON.stringify({ clusterId, connectionString }), {
+  const authorityPath = readerPreflight
+    ? discoveryStagingReaderPreflightAuthorityPath
+    : discoveryStagingOwnerAuthorityPath;
+  await write(authorityPath(runnerTemp), JSON.stringify({ clusterId, connectionString }), {
     encoding: "utf8",
     flag: "wx",
     mode: 0o600,
   });
+}
+
+function isDiscoveryStagingInstallerExport(env) {
+  return !(
+    env.GITHUB_ACTIONS !== "true" ||
+    env.GITHUB_REPOSITORY !== "chase-sets/chase-sets" ||
+    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_WORKFLOW_REF !==
+      "chase-sets/chase-sets/.github/workflows/discovery-suggestion-staging-owner.yml@refs/heads/main" ||
+    env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+    env.DEPLOYMENT_ENVIRONMENT !== "staging" ||
+    env.KUBERNETES_SERVICE_HOST
+  );
+}
+
+function requireUniqueDiscoveryPreflightResources(state) {
+  const refuse = () =>
+    trustError("discovery-staging-reader-state-ambiguous", "Staging Discovery state target refused.");
+  const instances = (type, name) => {
+    const matches = state.resources?.filter((resource) => resource.type === type && resource.name === name);
+    if (matches?.length !== 1 || matches[0].mode !== "managed" || matches[0].module) throw refuse();
+    return matches[0].instances;
+  };
+  const primary = instances("digitalocean_database_cluster", "postgres");
+  const { host, port } = primary?.[0]?.attributes ?? {};
+  if (
+    primary?.length !== 1 ||
+    primary[0].deposed ||
+    typeof host !== "string" ||
+    !/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/u.test(host) ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  )
+    throw refuse();
+  for (const type of ["digitalocean_database_db", "digitalocean_database_user"]) {
+    const targets = instances(type, "contexts")?.filter((entry) => entry.index_key === "discovery");
+    if (targets?.length !== 1 || targets[0].deposed) throw refuse();
+  }
 }
 
 export function managedPostgresConnectionUrl(connectionString, caPath) {
@@ -692,7 +755,7 @@ export async function main(argv, env = process.env, dependencies = {}) {
       await reconcileManagedPostgresCaSecret(options, dependencies);
     } else if (options.mode === "url-export") {
       await exportTerraformStateDatabaseUrls(options, dependencies);
-    } else if (options.mode === "staging-discovery-owner-file") {
+    } else if (["staging-discovery-owner-file", discoveryReaderPreflightMode].includes(options.mode)) {
       await prepareDiscoveryStagingOwnerFile(options, env, dependencies);
     } else {
       throw trustError("managed-postgres-authority-mode-invalid", "Unsupported managed Postgres authority mode.");
@@ -701,7 +764,10 @@ export async function main(argv, env = process.env, dependencies = {}) {
   } catch (error) {
     const fields = safeFailureFields(error?.classification ?? "managed-postgres-trust-export-failed", error);
     const failure = buildManagedPostgresAuthorityFailure(options, error);
-    if (options?.failureOutputPath && options.mode !== "staging-discovery-owner-file") {
+    if (
+      options?.failureOutputPath &&
+      !["staging-discovery-owner-file", discoveryReaderPreflightMode].includes(options.mode)
+    ) {
       const writeFailure = dependencies.writeFile ?? writeFile;
       await writeFailure(options.failureOutputPath, `${JSON.stringify(failure)}\n`, {
         encoding: "utf8",
