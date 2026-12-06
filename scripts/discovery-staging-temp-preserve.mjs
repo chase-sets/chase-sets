@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, promisify } from "node:util";
 
 import { createPgClient } from "../infrastructure/event-core-postgres/pool.ts";
-import { readBoundDiscoveryWriterWorkloads } from "./discovery-staging-owner-cli.mjs";
+import {
+  discoveryWriterRuntimeSecret,
+  readBoundDiscoveryWriterCaRevision,
+  readBoundDiscoveryWriterWorkloads,
+} from "./discovery-staging-owner-cli.mjs";
 import { assertDiscoveryWriterWorkloads } from "./discovery-staging-owner-operation.mjs";
 import {
   prepareDiscoveryTempConnection,
@@ -22,6 +26,7 @@ import { fetchDigitalOceanManagedPostgresCa, writeManagedPostgresCa } from "./te
 const workflow = ".github/workflows/platform-discovery-staging-temp-preserve.yml";
 const database = "chase_sets_staging_discovery";
 const stateKey = "landing/staging.tfstate";
+const doksRoot = fileURLToPath(new URL("../infrastructure/digitalocean/doks", import.meta.url));
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const digest = /^[0-9a-f]{64}$/;
 const run = promisify(execFile);
@@ -100,6 +105,56 @@ function workloadConfiguration(snapshot) {
   );
 }
 
+function requireWriterCaMounts(pods) {
+  for (const pod of pods) {
+    const component = pod.metadata.labels["app.kubernetes.io/component"];
+    const [volume, ...duplicates] = (pod.spec.volumes ?? []).filter(({ name }) => name === "managed-postgres-ca");
+    const writer = pod.spec.containers.find(({ name }) => name === component);
+    const [mount, ...otherMounts] = (writer?.volumeMounts ?? []).filter(({ name }) => name === "managed-postgres-ca");
+    if (
+      duplicates.length ||
+      volume?.secret?.secretName !== discoveryWriterRuntimeSecret ||
+      volume.secret.optional === true ||
+      !isDeepStrictEqual(volume.secret.items, [{ key: "managed-postgres-ca.crt", path: "ca.crt" }]) ||
+      otherMounts.length ||
+      mount?.mountPath !== "/var/run/secrets/chase-sets/managed-postgres" ||
+      mount.readOnly !== true ||
+      mount.subPath ||
+      mount.subPathExpr
+    )
+      throw new Error();
+  }
+}
+
+async function readDoksStateBinding(command, env, expectedId) {
+  const { stdout } = await command("terraform", ["state", "pull"], {
+    cwd: doksRoot,
+    timeout: 15_000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: {
+      PATH: env.PATH,
+      HOME: env.HOME,
+      AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID,
+      AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY,
+      AWS_EC2_METADATA_DISABLED: "true",
+      TF_IN_AUTOMATION: "true",
+      TF_INPUT: "false",
+      TF_WORKSPACE: "default",
+    },
+  });
+  const state = JSON.parse(stdout);
+  if (
+    state?.version !== 4 ||
+    typeof state.lineage !== "string" ||
+    !uuid.test(state.lineage) ||
+    !Number.isSafeInteger(state.serial) ||
+    state.serial < 0 ||
+    state.outputs?.cluster_id?.value !== expectedId
+  )
+    throw new Error();
+  return ["doks/staging.tfstate", state.lineage, state.serial, expectedId];
+}
+
 export async function runProtectedDiscoveryTempPreservation(
   argv,
   env,
@@ -137,15 +192,20 @@ export async function runProtectedDiscoveryTempPreservation(
       token: env.GITHUB_TOKEN,
       now: new Date().toISOString(),
     });
+    reason = "state-unavailable";
+    if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.DIGITALOCEAN_ACCESS_TOKEN) return refuse(reason);
+    reason = "doks-state-refused";
+    const doksBinding = await readDoksStateBinding(command, env, doksId);
+    reason = "writer-refused";
     const observeWorkloads = async () => {
       const snapshot = await readWorkloads(doksId);
       assertDiscoveryWriterWorkloads(writer, snapshot, doksId);
-      return workloadConfiguration(snapshot);
+      requireWriterCaMounts(snapshot.pods.items);
+      return [workloadConfiguration(snapshot), await readBoundDiscoveryWriterCaRevision(doksId, env, command)];
     };
     const workloads = await observeWorkloads();
 
     reason = "state-unavailable";
-    if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.DIGITALOCEAN_ACCESS_TOKEN) return refuse(reason);
     directory = await makeDirectory(join(env.RUNNER_TEMP, "discovery-staging-temp-preserve-"));
     const state = await pullDiscoveryTempState(command, env, directory);
     reason = "state-target-refused";
@@ -178,7 +238,7 @@ export async function runProtectedDiscoveryTempPreservation(
               database,
               caDigest,
               writer,
-              doksId,
+              doksBinding,
               observed,
             ]),
           ),
@@ -237,6 +297,7 @@ export async function runProtectedDiscoveryTempPreservation(
               !isDeepStrictEqual(selectDiscoveryTempStateTarget(current, clusterId), authority)
             )
               return null;
+            if (!isDeepStrictEqual(await readDoksStateBinding(command, env, doksId), doksBinding)) return null;
             return scope(await observeWorkloads());
           },
         },

@@ -80,7 +80,23 @@ function workload() {
     };
     const name = `chase-sets-platform-chase-sets-platform-${component}`;
     const containers = [{ name: component, image }];
-    const template = { spec: { containers } };
+    const volumes = [
+      {
+        name: "managed-postgres-ca",
+        secret: {
+          secretName: "chase-sets-platform-runtime",
+          items: [{ key: "managed-postgres-ca.crt", path: "ca.crt" }],
+        },
+      },
+    ];
+    const template = { spec: { containers, volumes } };
+    containers[0].volumeMounts = [
+      {
+        name: "managed-postgres-ca",
+        mountPath: "/var/run/secrets/chase-sets/managed-postgres",
+        readOnly: true,
+      },
+    ];
     const owner = (kind, uid) => ({ controller: true, kind, uid });
     snapshot.deployments.items.push({
       metadata: { ...metadata, uid: name, name, generation: 2 },
@@ -93,7 +109,7 @@ function workload() {
     });
     snapshot.pods.items.push({
       metadata: { ...metadata, uid: `${name}-pod`, ownerReferences: [owner("ReplicaSet", `${name}-rs`)] },
-      spec: { containers },
+      spec: { containers, volumes },
       status: {
         phase: "Running",
         conditions: [{ type: "Ready", status: "True" }],
@@ -185,6 +201,8 @@ function fixture(options = {}) {
     env.GITHUB_WORKFLOW_REF = `${repository}/${preserveWorkflow}@refs/heads/main`;
     env.GITHUB_TOKEN = "synthetic-github-token";
     env.GITHUB_RUN_ATTEMPT = "1";
+    env.BOUND_DISCOVERY_STAGING_DOKS_ID = doks;
+    env.KUBECONFIG = join(runnerTemp, "discovery-owner-staging.kubeconfig");
     Object.assign(env, options.env);
     event.inputs = {
       confirm:
@@ -233,7 +251,42 @@ function fixture(options = {}) {
       calls.push(`${command} ${args[0]}`);
       if (command === "git")
         return { stdout: args[0] === "rev-parse" ? (options.head ?? source) : (options.dirty ?? "") };
+      if (command === "kubectl") {
+        calls.push("ca-revision");
+        assert.equal(args[1], env.KUBECONFIG);
+        assert.deepEqual(args.slice(2, 8), [
+          "--namespace",
+          "chase-sets-platform",
+          "--request-timeout=15s",
+          "get",
+          "secret",
+          "chase-sets-platform-runtime",
+        ]);
+        assert.match(args[8], /^--output=jsonpath=\{\.metadata\.uid\}.*\{\.metadata\.resourceVersion\}$/);
+        return {
+          stdout: options.caRevisionRefused
+            ? "invalid"
+            : `${doks} ${revoked && options.caRevisionDrift ? "124" : "123"}`,
+          stderr: "",
+        };
+      }
       assert.equal(command, "terraform");
+      if (config.cwd.replaceAll("\\", "/").endsWith("/infrastructure/digitalocean/doks")) {
+        calls.push("doks-state");
+        assert.deepEqual(args, ["state", "pull"]);
+        assert.equal(config.env.TF_WORKSPACE, "default");
+        assert.equal(config.env.DIGITALOCEAN_ACCESS_TOKEN, undefined);
+        assert.equal(config.env.TF_CLI_ARGS, undefined);
+        const doksState = {
+          version: 4,
+          lineage: "dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          serial: 9,
+          outputs: { cluster_id: { value: doks } },
+        };
+        if (revoked && options.doksDrift === "cluster") doksState.outputs.cluster_id.value = cluster;
+        if (revoked && options.doksDrift === "serial") doksState.serial++;
+        return { stdout: JSON.stringify(doksState) };
+      }
       assert.match(config.cwd.replaceAll("\\", "/"), /\/infrastructure\/digitalocean\/platform$/);
       assert.equal(config.env.TF_WORKSPACE, "default");
       assert.equal(config.env.TF_DATA_DIR, directoryForRun);
@@ -248,6 +301,7 @@ function fixture(options = {}) {
         return { stdout: "" };
       }
       assert.deepEqual(args, ["state", "pull"]);
+      if (mode) calls.push("platform-state");
       if (options.failure === "terraform") throw new Error("synthetic-state-secret raw state");
       if (revoked && options.stateDrift) tfState.serial++;
       return { stdout: JSON.stringify(tfState) };
@@ -340,10 +394,13 @@ test("protected dry-run and apply bind actual owner, staging state and ready wor
   assert.equal(plan.listenerMembership.asGrantedRole.edges, 0);
   assert.equal(dry.sql.at(-1), "ROLLBACK");
   assert.equal(dry.calls.filter((call) => call === "workloads").length, 1);
-  assert.ok(dry.calls.indexOf("workloads") < dry.calls.indexOf("terraform state"));
+  assert.ok(dry.calls.indexOf("doks-state") < dry.calls.indexOf("workloads"));
+  assert.ok(dry.calls.indexOf("workloads") < dry.calls.indexOf("platform-state"));
   const apply = fixture({ mode: "apply", reviewedPlan: plan.plan });
   assert.deepEqual(await apply.run(), { ...plan, outcome: "applied" });
-  assert.equal(apply.calls.filter((call) => call === "terraform state").length, 2);
+  assert.equal(apply.calls.filter((call) => call === "terraform state").length, 4);
+  assert.equal(apply.calls.filter((call) => call === "doks-state").length, 2);
+  assert.equal(apply.calls.filter((call) => call === "ca-revision").length, 2);
   assert.equal(apply.calls.filter((call) => call === "workloads").length, 2);
   assert.equal(apply.sql.at(-1), "COMMIT");
   assert.deepEqual(apply.calls.slice(-2), ["close", "cleanup"]);
@@ -384,6 +441,9 @@ test("apply refuses preexisting workload drift before DDL and rolls back on prec
       "scope-changed",
     ],
     [{ stateDrift: true }, "scope-changed"],
+    [{ doksDrift: "cluster" }, "scope-changed"],
+    [{ doksDrift: "serial" }, "scope-changed"],
+    [{ caRevisionDrift: true }, "scope-changed"],
   ]) {
     const candidate = fixture({ mode: "apply", reviewedPlan: plan, ...options });
     assert.equal((await candidate.run()).reason, reason);
@@ -399,6 +459,21 @@ test("apply refuses preexisting workload drift before DDL and rolls back on prec
   assert.equal(receipt.plan, undefined);
   assert.equal(candidate.sql.at(-1), "COMMIT");
   assert.ok(!candidate.sql.includes("ROLLBACK"));
+});
+
+test("wrong CA Secret reference or missing CA revision refuse before reaching the database owner", async () => {
+  for (const options of [
+    { caRevisionRefused: true },
+    {
+      mutateWorkload: (snapshot) => {
+        snapshot.pods.items[0].spec.volumes[0].secret.secretName = "not-the-runtime-secret";
+      },
+    },
+  ]) {
+    const candidate = fixture({ mode: "dry-run", ...options });
+    assert.equal((await candidate.run()).reason, "writer-refused");
+    assert.ok(!candidate.calls.includes("create-client"));
+  }
 });
 
 test("workflow has only the protected main dispatch and one secret-bearing fixed read step", async () => {

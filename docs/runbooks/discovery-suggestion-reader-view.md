@@ -208,8 +208,10 @@ window, dispatch `apply` with
 `apply staging Discovery TEMP preservation in reserved window` and the exact
 `plan` as `reviewed_plan`. Both modes verify the current writer and ready
 API/worker workloads before opening the direct owner connection. Apply also
-rechecks the private staging state target and ready workload configuration
-inside the rollback boundary, before the last catalog read and COMMIT.
+rechecks both private staging state bindings (DOKS and Postgres), the ready
+workloads, and the UID and revision of their mounted CA Secret inside the
+rollback boundary, before the last catalog read and COMMIT. Secret values are
+not emitted.
 
 The grant set is recomputed from the actual owner session before any write. A
 different role graph, ACL or workload scope refuses without changing the database.
@@ -218,7 +220,10 @@ it, revokes only PUBLIC TEMP, then compares the full catalog and effective
 privileges before committing. It neither provisions a reader nor grants TEMP to
 roles created later. A failed grant, revoke or readback rolls back. An uncertain
 commit or missing success receipt must be reconciled read-only before any
-subsequent action. Do not rerun an apply. The valid receipt retains only the
+subsequent action. Do not rerun an apply or use either planner as post-apply
+proof: both require the original PUBLIC grant and will refuse if it is gone.
+If a separately authorized exact catalog comparison is unavailable, stop
+before reader provisioning. The valid receipt retains only the
 outcome, source SHA, plan and expected-state fingerprints, and anonymous grant
 and listener-edge counts.
 
