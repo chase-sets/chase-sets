@@ -616,6 +616,17 @@ const discoveryReaderPreflightDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCE
     purpose: "managed-postgres-boundary",
   }),
 );
+const discoveryStagingTempPlanDelta = [
+  ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["SPACES_ACCESS_ID", "spaces-evidence"],
+  ["SPACES_SECRET_KEY", "spaces-evidence"],
+].map(([secretName, purpose]) => ({
+  file: ".github/workflows/platform-discovery-staging-temp-plan.yml",
+  jobId: "plan-public-temp",
+  stepAnchor: "name:Read the exact staging Discovery TEMP plan#4",
+  secretName,
+  purpose,
+}));
 // #10224 reviewed delta: the staging evidence window job's and its cleanup observer's grants. Both share the
 // staging boundary and Kubernetes-context grants; only the window's three read-only Stripe steps take the key.
 const stagingEvidenceWindowDelta = [
@@ -1190,6 +1201,7 @@ describe("managed Postgres authority source generator", () => {
         ...collectionsAnonymousOwnerRedactionDelta,
         ...discoveryStagingOwnerDelta,
         ...discoveryReaderPreflightDelta,
+        ...discoveryStagingTempPlanDelta,
         ...stagingEvidenceWindowDelta,
         ...collectionsCutoverAuthorityCaptureDelta,
         ...qualificationCleanupDelta,

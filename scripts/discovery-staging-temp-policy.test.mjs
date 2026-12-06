@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { runDiscoveryStagingTempPolicy } from "./discovery-staging-temp-policy.mjs";
+import { planDiscoveryStagingTempPolicy, runDiscoveryStagingTempPolicy } from "./discovery-staging-temp-policy.mjs";
 
 const clusterId = "11111111-2222-4333-8444-555555555555";
 const database = "chase_sets_staging_discovery";
@@ -17,7 +17,9 @@ function role(oid, name, overrides = {}) {
     retained_temp: true,
     eligible: true,
     owns_objects: false,
+    active_owner_alias: false,
     temp_owner: false,
+    implicit_owner_member: false,
     has_memberships: false,
     superuser: false,
     createrole: false,
@@ -36,6 +38,7 @@ const before = {
   allow_connections: true,
   connection_limit: -1,
   explicit_acl: true,
+  public_connect: true,
   acl: [
     [10, 0, "CONNECT", false],
     [10, 0, "TEMPORARY", false],
@@ -55,7 +58,7 @@ const before = {
       eligible: false,
       retained_temp: false,
     }),
-    role(6171, "pg_database_owner", { login: false, owns_objects: true }),
+    role(6171, "pg_database_owner", { login: false, owns_objects: true, implicit_owner_member: true }),
   ],
   memberships: [],
   settings: [],
@@ -102,7 +105,14 @@ function fixture({
         if (mutated && readbackError) throw new Error("synthetic private readback error");
         const state = structuredClone(mutated ? after : before);
         (mutated ? changeAfter : changeBefore)?.(state);
-        const row = { owner_session: true, read_only: mode === "dry-run", visibility_limited: false, state };
+        const row = {
+          owner_session: true,
+          direct_session: true,
+          session_role: before.owner_name,
+          read_only: mode === "dry-run",
+          visibility_limited: false,
+          state,
+        };
         changeRow?.(row, mutated);
         return { rows: [row] };
       }
@@ -133,6 +143,7 @@ function fixture({
         transport: "verified-managed",
         ownerRole: before.owner_name,
         scopeRevision: "a".repeat(64),
+        dispatchRevision: "b".repeat(64),
       };
       changeTarget?.(target);
       return { client, target };
@@ -140,6 +151,7 @@ function fixture({
   };
   return {
     calls,
+    plan: () => planDiscoveryStagingTempPolicy(clusterId, dependencies),
     run(mode = "dry-run", reviewedPlan) {
       return runDiscoveryStagingTempPolicy({ mode, approvedClusterId: clusterId, reviewedPlan }, dependencies);
     },
@@ -173,7 +185,140 @@ test("dry-run is read-only and inventories disconnected logins, roles, and effec
   assert.match(snapshot, /'oid', r.oid::bigint/);
   assert.match(snapshot, /has_database_privilege\(r.oid, d.oid, 'TEMPORARY'\)/);
   assert.match(snapshot, /session_user = db_owner.name/);
+  assert.match(snapshot, /pg_has_role\(d.datdba, r.oid, 'USAGE'\)/);
+  assert.match(snapshot, /aclexplode\(coalesce\(d.datacl, acldefault\('d', d.datdba\)\)\)/);
   assert.match(snapshot, /datname = current_database\(\) AND datname = 'chase_sets_staging_discovery'/);
+});
+
+test("catalog planning counts disconnected and reachable losses without counting independent owner or application TEMP", async () => {
+  const db = fixture({
+    changeBefore(state) {
+      state.acl.pop();
+      state.roles[5].retained_temp = false;
+      state.roles[4].eligible = true;
+      state.roles.push(role(60, "synthetic_disconnected_public_only", { retained_temp: false }));
+      state.roles.push(role(70, "synthetic_temp_owner", { login: false, temp_owner: true, retained_temp: false }));
+    },
+  });
+  const receipt = await db.plan();
+  assert.deepEqual(receipt, {
+    outcome: "refused",
+    reason: "unknown-consumer",
+    clusterLoginIsOwner: true,
+    snapshot: receipt.snapshot,
+    impact: {
+      publicConnect: true,
+      explicitOwnerPublicTemp: true,
+      applicationRetainsTemp: true,
+      listenerConnect: true,
+      listenerHasMemberships: false,
+      ownerAlias: "implicit-only",
+      publicOnlyEligible: {
+        intendedListener: 1,
+        currentOwner: 0,
+        implicitOwnerAlias: 1,
+        otherLogin: 1,
+        reachableNoLogin: 1,
+        tempOrObjectOwner: 1,
+      },
+    },
+  });
+  assert.match(receipt.snapshot, /^[0-9a-f]{64}$/);
+  assert.deepEqual(db.calls.slice(-2), ["ROLLBACK", "END"]);
+  assert.ok(!db.calls.some((sql) => /^(?:COMMIT|GRANT|REVOKE)/.test(sql)));
+  assert.doesNotMatch(JSON.stringify(receipt), /pg_database_owner|synthetic_|cs_staging/);
+});
+
+test("an owner alias with TEMP ownership reports unproven or independent loss, not just an implicit alias", async () => {
+  const db = fixture({
+    changeBefore(state) {
+      state.acl.pop();
+      Object.assign(state.roles[5], { retained_temp: false, temp_owner: true });
+    },
+  });
+  const receipt = await db.plan();
+  assert.equal(receipt.reason, "unknown-consumer");
+  assert.equal(receipt.impact.ownerAlias, "independent-or-unproven");
+  assert.equal(receipt.impact.publicOnlyEligible.implicitOwnerAlias, 0);
+  assert.equal(receipt.impact.publicOnlyEligible.tempOrObjectOwner, 1);
+});
+
+test("the actual owner losing TEMP is counted independently of the implicit alias", async () => {
+  const db = fixture({
+    changeBefore(state) {
+      state.acl = state.acl.filter(
+        ([, grantee, privilege]) => ![10, 6171].includes(grantee) || privilege !== "TEMPORARY",
+      );
+      state.roles[0].retained_temp = state.roles[5].retained_temp = false;
+    },
+  });
+  const receipt = await db.plan();
+  assert.equal(receipt.reason, "unknown-consumer");
+  assert.equal(receipt.impact.publicOnlyEligible.currentOwner, 1);
+  assert.equal(receipt.impact.publicOnlyEligible.implicitOwnerAlias, 1);
+});
+
+test("listener membership refuses with measured TEMP impact and explicit absence of PUBLIC CONNECT", async () => {
+  const db = fixture({
+    changeBefore(state) {
+      state.acl.shift();
+      state.public_connect = false;
+      state.roles[2].has_memberships = true;
+    },
+  });
+  const receipt = await db.plan();
+  assert.equal(receipt.reason, "listener-privileges-refused");
+  assert.equal(receipt.impact.publicConnect, false);
+  assert.equal(receipt.impact.listenerHasMemberships, true);
+  assert.equal(receipt.impact.publicOnlyEligible.intendedListener, 1);
+});
+
+test("null catalog visibility is a refusal, never measured zero impact", async () => {
+  for (const options of [
+    { changeRow: (row) => (row.visibility_limited = null) },
+    { changeBefore: (state) => (state.roles[3].eligible = null) },
+  ]) {
+    const receipt = await fixture(options).plan();
+    assert.deepEqual(receipt, {
+      outcome: "refused",
+      reason: "role-visibility-refused",
+      clusterLoginIsOwner: true,
+      snapshot: null,
+      impact: null,
+    });
+  }
+});
+
+test("unconfirmed rollback or close withholds the planner's catalog evidence", async () => {
+  for (const [options, reason] of [
+    [{ rollbackError: true }, "rollback-unconfirmed"],
+    [
+      { closeError: true, changeBefore: (state) => (state.roles[2].has_memberships = true) },
+      "connection-close-unconfirmed",
+    ],
+  ]) {
+    assert.deepEqual(await fixture(options).plan(), {
+      outcome: "refused",
+      reason,
+      clusterLoginIsOwner: null,
+      snapshot: null,
+      impact: null,
+    });
+  }
+});
+
+test("a catalog receipt is not the apply fingerprint or workload authority", async () => {
+  const db = fixture();
+  const catalog = await db.plan();
+  assert.equal(catalog.outcome, "planned");
+  const workload = await db.run();
+  assert.notEqual(catalog.snapshot, workload.plan);
+  await assertRefusal(db.run("apply", catalog.snapshot), "plan-changed");
+  await assertRefusal(
+    fixture({ changeTarget: (target) => delete target.scopeRevision }).run("apply", catalog.snapshot),
+    "authority-refused",
+  );
+  assert.ok(!db.calls.includes(revoke));
 });
 
 test("apply commits only the fixed RESTRICT revoke with exact readback and unchanged consumers", async () => {

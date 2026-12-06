@@ -128,23 +128,47 @@ installation. The
 found explicit database-owner PUBLIC TEMP as the only measured blocker. The
 application retained TEMP independently; the dedicated listener retained
 CONNECT but had TEMP only via PUBLIC. No other session or temp owner was
-observed. None of that identifies disconnected clients or authorizes apply.
+observed. None of that identifies disconnected clients, establishes PUBLIC
+CONNECT, proves the application login owns the database, or authorizes apply.
 
-`scripts/discovery-staging-temp-policy.mjs` is a source-only adapter contract and
-transaction, not a runnable workflow. The released preflight and installer
-export the context application login for their own fixed operations; neither
-supplies verified actual database-owner authority for this policy. The
-Terraform grant provisioners use the cluster service connection for their
-graph-owned grants. They are not a policy runner, and their grant to the
-Discovery application login does not transfer database ownership. Do not
-borrow either exported file, change the application role, repurpose the
-Terraform grant command, or use a generic environment URL or cluster admin
-exporter.
+After independent source review, publication and separate host authorization,
+the **Plan staging Discovery PUBLIC TEMP policy** dispatch can collect the first
+owner-backed catalog plan. Use protected `main`, the confirmation
+`plan staging Discovery PUBLIC TEMP` and an independently approved staging
+primary UUID. There is no apply input or alternate branch. The fixed step
+checks the native dispatch and exact checkout, reads only
+`landing/staging.tfstate`, and requires one current
+`digitalocean_database_cluster.postgres[0]` and
+`digitalocean_database_db.contexts["discovery"]` on that UUID. It uses the
+cluster's direct login fields in memory, with verify-full and the official CA
+for that UUID. The Terraform provisioners use the same fields for their own
+grants; that does not prove the login is the actual database owner. The SQL
+snapshot checks that the original and effective sessions are the same on the
+exact database, over TLS on a primary, and compares them to `datdba`. A confirmed
+different login produces a refusal, not a retry as a different identity. The
+older app-credential diagnostic is not a substitute; none of its authority
+files are used by the planner.
 
-Before any live use, the Platform host must separately authorize and review a
-dedicated protected-main staging runner and an actual-owner connection adapter.
-The adapter's `openStagingOwner({ mode, approvedClusterId })` must return the
-dedicated, already connected `client` and its verified `target` together:
+The planner always rolls back its read-only transaction. Retain only the
+sanitized job receipt. Its `snapshot` binds the exact checkout, state revision,
+cluster and CA to the SQL observation, including the preflight ACL facts. Counts
+are for eligible identities that would lose TEMP, not sessions, and include
+disconnected CONNECT-capable logins, reachable NOLOGIN roles, and temp or object
+owners. `publicConnect` reports the PUBLIC ACL independently of the listener's
+effective CONNECT. A PUBLIC-only `pg_database_owner` is reported separately as
+`implicit-only` when it has no evidence of independent use; a TEMP owner, active
+identity, explicit membership, or unproved alias is not put in that bucket.
+Any actual owner loss and other login losses are counted separately. The alias
+still blocks the exact mutation gate. Null impact or counts mean the effect is
+unavailable, not zero. `planned` describes catalog evidence only. Neither it
+nor a refusal is an apply receipt, proof of deployed listener scope, or
+permission to change grants or provision the reader.
+
+Before any apply, the Platform host must separately authorize and review an
+apply runner and its actual-owner connection adapter. The existing core's
+mutation path is not exposed by the planner. An apply adapter's
+`openStagingOwner({ mode, approvedClusterId })` must return the dedicated,
+already connected `client` and its verified `target` together:
 
 - Match the independently approved UUID to the unique primary in one private
   `landing/staging.tfstate` snapshot. Bind that primary's direct endpoint and the
@@ -172,7 +196,8 @@ dedicated, already connected `client` and its verified `target` together:
   only. Catalog queries do not exclude arbitrary admin writes, prove HBA rules,
   or inventory superuser impersonation outside the approved workflows.
 
-Run `dry-run` first. It opens a read-only transaction and fingerprints the
+In that separately authorized scope, run the core's workload-bound `dry-run`
+first. It opens a read-only transaction and fingerprints the
 exact database ACL, role inventory and membership graph, relevant role settings,
 and bound workload evidence. It includes all CONNECT-capable logins regardless
 of sessions, observed sessions and temp owners, roles reachable by SET

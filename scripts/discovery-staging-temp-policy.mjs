@@ -47,14 +47,19 @@ const snapshotSql = `WITH RECURSIVE target AS MATERIALIZED (
   SELECT m.roleid FROM pg_auth_members m JOIN reachable e ON m.member = e.oid WHERE m.set_option
 )
 SELECT current_setting('transaction_read_only') = 'on' AS read_only,
-  (current_user = session_user AND session_user = db_owner.name AND NOT pg_is_in_recovery()
-    AND EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl)) AS owner_session,
-  (EXISTS (SELECT 1 FROM eligible e LEFT JOIN roles r USING (oid) WHERE r.oid IS NULL)) AS visibility_limited,
+  session_user::text AS session_role,
+  (session_user = db_owner.name) AS owner_session,
+  (current_user = session_user AND NOT pg_is_in_recovery()
+    AND EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl)) AS direct_session,
+  EXISTS (SELECT 1 FROM (SELECT oid FROM reachable UNION SELECT oid FROM object_owners) e
+    LEFT JOIN roles r USING (oid) WHERE r.oid IS NULL) AS visibility_limited,
   jsonb_build_object(
     'database_oid', d.oid::bigint, 'owner_oid', d.datdba::bigint, 'owner_name', db_owner.name,
     'server_version', current_setting('server_version_num'),
     'allow_connections', d.datallowconn, 'connection_limit', d.datconnlimit,
     'explicit_acl', d.datacl IS NOT NULL,
+    'public_connect', EXISTS (SELECT 1 FROM aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
+      WHERE a.grantee = 0 AND a.privilege_type = 'CONNECT'),
     'acl', coalesce((SELECT jsonb_agg(jsonb_build_array(
       a.grantor::bigint, a.grantee::bigint, a.privilege_type, a.is_grantable)
       ORDER BY a.grantor, a.grantee, a.privilege_type, a.is_grantable) FROM acl a), '[]'::jsonb),
@@ -64,7 +69,9 @@ SELECT current_setting('transaction_read_only') = 'on' AS read_only,
         OR r.oid = d.datdba OR r.name = 'pg_database_owner'
         OR EXISTS (SELECT 1 FROM object_owners o WHERE o.oid = r.oid),
       'owns_objects', r.oid = d.datdba OR EXISTS (SELECT 1 FROM object_owners o WHERE o.oid = r.oid),
+      'active_owner_alias', r.name = 'pg_database_owner' AND EXISTS (SELECT 1 FROM activity a WHERE a.oid = r.oid),
       'temp_owner', EXISTS (SELECT 1 FROM temp_owners t WHERE t.oid = r.oid),
+      'implicit_owner_member', r.name = 'pg_database_owner' AND pg_has_role(d.datdba, r.oid, 'USAGE'),
       'has_memberships', EXISTS (SELECT 1 FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid))
     ) ORDER BY r.oid) FROM roles r),
     'memberships', coalesce((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.oid) FROM pg_auth_members m), '[]'::jsonb),
@@ -74,20 +81,36 @@ SELECT current_setting('transaction_read_only') = 'on' AS read_only,
   ) AS state
 FROM target d JOIN roles db_owner ON db_owner.oid = d.datdba`;
 
-class PolicyRefusal extends Error {}
-
-function refuse(reason) {
-  return new PolicyRefusal(`discovery-staging-temp-${reason}`);
+class PolicyRefusal extends Error {
+  constructor(reason) {
+    super(`discovery-staging-temp-${reason}`);
+    this.reason = reason;
+  }
 }
 
-async function readState(client, target, readOnly) {
+function refuse(reason) {
+  return new PolicyRefusal(reason);
+}
+
+async function readState(client, target, readOnly, evidence) {
   // Activity and SSL observations can otherwise be cached for the transaction.
   await client.query("SELECT pg_stat_clear_snapshot()");
   const { rows } = await client.query(snapshotSql);
   const row = rows?.length === 1 ? rows[0] : undefined;
-  if (row?.owner_session !== true || row.state?.owner_name !== target.ownerRole || row.read_only !== readOnly) {
+  if (row?.direct_session !== true || row.session_role !== target.ownerRole || row.read_only !== readOnly) {
     throw refuse("owner-session-refused");
   }
+  if (row.owner_session !== true || row.state?.owner_name !== target.ownerRole) {
+    if (
+      evidence &&
+      row.owner_session === false &&
+      typeof row.state?.owner_name === "string" &&
+      row.state.owner_name !== target.ownerRole
+    )
+      evidence.clusterLoginIsOwner = false;
+    throw refuse("owner-session-refused");
+  }
+  if (evidence) evidence.clusterLoginIsOwner = true;
   if (row.visibility_limited !== false) throw refuse("role-visibility-refused");
   const state = row.state;
   if (
@@ -102,6 +125,77 @@ async function readState(client, target, readOnly) {
     throw refuse("catalog-unrecognized");
   }
   return state;
+}
+
+function measuredImpact(state) {
+  const flags = [
+    "temp",
+    "retained_temp",
+    "login",
+    "connect",
+    "eligible",
+    "owns_objects",
+    "active_owner_alias",
+    "temp_owner",
+    "has_memberships",
+    "implicit_owner_member",
+  ];
+  if (
+    typeof state.public_connect !== "boolean" ||
+    state.roles.some((role) => !role || flags.some((flag) => typeof role[flag] !== "boolean"))
+  )
+    throw refuse("role-visibility-refused");
+
+  const app = state.roles.find(({ name }) => name === application);
+  const wake = state.roles.find(({ name }) => name === listener);
+  const counts = {
+    intendedListener: 0,
+    currentOwner: 0,
+    implicitOwnerAlias: 0,
+    otherLogin: 0,
+    reachableNoLogin: 0,
+    tempOrObjectOwner: 0,
+  };
+  let ownerAlias = "no-loss";
+  // With no explicit ACL, retained_temp does not model the default ACL. Do not report zero impact.
+  const measurable =
+    state.explicit_acl === true &&
+    state.acl.some(([, grantee, privilege]) => grantee === 0 && privilege === "TEMPORARY");
+  if (measurable) {
+    if (state.roles.some(({ temp }) => !temp)) throw refuse("catalog-unrecognized");
+    for (const role of state.roles) {
+      if (!role.eligible || role.retained_temp) continue;
+      const alias = role.name === "pg_database_owner";
+      const implicitOnly =
+        alias &&
+        role.implicit_owner_member &&
+        !role.login &&
+        !role.has_memberships &&
+        !role.active_owner_alias &&
+        !role.temp_owner;
+      if (alias) ownerAlias = implicitOnly ? "implicit-only" : "independent-or-unproven";
+      if (role === wake) counts.intendedListener++;
+      else if (role.oid === state.owner_oid) counts.currentOwner++;
+      else if (implicitOnly) counts.implicitOwnerAlias++;
+      else if (role.temp_owner || role.owns_objects) counts.tempOrObjectOwner++;
+      else if (role.login) counts.otherLogin++;
+      else counts.reachableNoLogin++;
+    }
+  }
+  return {
+    publicConnect: state.public_connect,
+    explicitOwnerPublicTemp:
+      state.explicit_acl === true &&
+      state.acl.some(
+        ([grantor, grantee, privilege, grantable]) =>
+          grantor === state.owner_oid && grantee === 0 && privilege === "TEMPORARY" && grantable === false,
+      ),
+    applicationRetainsTemp: measurable ? (app?.retained_temp ?? null) : null,
+    listenerConnect: wake?.connect ?? null,
+    listenerHasMemberships: wake?.has_memberships ?? null,
+    ownerAlias: measurable ? ownerAlias : null,
+    publicOnlyEligible: measurable ? counts : null,
+  };
 }
 
 function expectedAfter(state) {
@@ -175,7 +269,29 @@ async function finish(client, command) {
  * direct verify-full connection and fresh workload scope, and return a dedicated connected client
  * and its bound target together. See the staging Discovery reader runbook for the adapter contract.
  */
-export async function runDiscoveryStagingTempPolicy({ mode, approvedClusterId, reviewedPlan }, { openStagingOwner }) {
+export function runDiscoveryStagingTempPolicy(input, dependencies) {
+  return executePolicy(input, dependencies);
+}
+
+// The protected catalog planner cannot supply the deployed workload proof required by apply.
+export async function planDiscoveryStagingTempPolicy(approvedClusterId, dependencies) {
+  const evidence = { clusterLoginIsOwner: null, snapshot: null, impact: null };
+  try {
+    await executePolicy({ mode: "dry-run", approvedClusterId }, dependencies, evidence);
+    return { outcome: "planned", ...evidence };
+  } catch (error) {
+    const reason = error instanceof PolicyRefusal ? error.reason : "operation-failed";
+    return {
+      outcome: "refused",
+      reason,
+      ...(["rollback-unconfirmed", "connection-close-unconfirmed"].includes(reason)
+        ? { clusterLoginIsOwner: null, snapshot: null, impact: null }
+        : evidence),
+    };
+  }
+}
+
+async function executePolicy({ mode, approvedClusterId, reviewedPlan }, { openStagingOwner }, evidence) {
   const applying = mode === "apply";
   if (
     typeof approvedClusterId !== "string" ||
@@ -196,6 +312,7 @@ export async function runDiscoveryStagingTempPolicy({ mode, approvedClusterId, r
     const opened = await openStagingOwner({ mode, approvedClusterId });
     client = opened?.client;
     const target = opened?.target;
+    const revision = evidence ? target?.dispatchRevision : target?.scopeRevision;
     if (
       !client ||
       target?.environment !== "staging" ||
@@ -206,8 +323,8 @@ export async function runDiscoveryStagingTempPolicy({ mode, approvedClusterId, r
       target.transport !== "verified-managed" ||
       typeof target.ownerRole !== "string" ||
       !target.ownerRole ||
-      typeof target.scopeRevision !== "string" ||
-      !digest.test(target.scopeRevision)
+      typeof revision !== "string" ||
+      !digest.test(revision)
     ) {
       throw refuse("authority-refused");
     }
@@ -222,10 +339,16 @@ export async function runDiscoveryStagingTempPolicy({ mode, approvedClusterId, r
     const lock = await client.query(lockSql);
     if (lock.rows?.length !== 1 || lock.rows[0].locked !== true) throw refuse("busy");
 
-    const before = await readState(client, target, !applying);
+    const before = await readState(client, target, !applying, evidence);
+    if (evidence) {
+      evidence.impact = measuredImpact(before);
+      evidence.snapshot = createHash("sha256")
+        .update(JSON.stringify(["discovery-staging-temp-catalog/v1", revision, before]))
+        .digest("hex");
+    }
     const after = expectedAfter(before);
-    const plan = fingerprint(target, before);
-    const expectedState = fingerprint(target, after);
+    const plan = evidence ? undefined : fingerprint(target, before);
+    const expectedState = evidence ? undefined : fingerprint(target, after);
     if (applying) {
       if (reviewedPlan !== plan) throw refuse("plan-changed");
       const revoked = await client.query(revokeSql).catch(() => undefined);
@@ -265,7 +388,7 @@ export async function runDiscoveryStagingTempPolicy({ mode, approvedClusterId, r
       try {
         await client.end();
       } catch {
-        failure ??= refuse("connection-close-unconfirmed");
+        if (!failure || evidence) failure = refuse("connection-close-unconfirmed");
       }
     }
   }
