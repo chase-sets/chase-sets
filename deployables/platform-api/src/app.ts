@@ -124,7 +124,6 @@ import {
   createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
   readListingPricingAuthority,
-  type PricingServices,
 } from "@chase-sets/pricing/server";
 import {
   createSettlementPolicyConsoleSource,
@@ -321,14 +320,7 @@ export function createPlatformApiHost(
     ...(inventoryPool ? [createImportResolutionAttentionSourceFromReadModel(inventoryPool)] : []),
     ...(settlementPool ? [createBlockedPayoutAttentionSourceFromReadModel(settlementPool)] : []),
     ...(channelsPool ? [createChannelActionAttentionSourceFromReadModel(channelsPool)] : []),
-    ...(pricingPool
-      ? [
-          createRepricingAttentionSourceFromReadModel(
-            pricingPool,
-            () => (runtime?.services.pricing as PricingServices | undefined)?.repricingPolicies,
-          ),
-        ]
-      : []),
+    ...(pricingPool ? [createRepricingAttentionSourceFromReadModel(pricingPool, () => runtime?.services.pricing)] : []),
   ];
   const payoutReviewHoldCrossContext: PayoutReviewHoldCrossContextPort | undefined = settlementPool
     ? createSettlementPayoutReviewHoldPort(

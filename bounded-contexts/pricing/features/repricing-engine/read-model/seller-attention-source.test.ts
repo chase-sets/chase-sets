@@ -114,9 +114,13 @@ describe("createRepricingAttentionSourceFromReadModel", () => {
     const resolvePolicy = vi.fn(async () => ({ value: { floorBindingAlertDays: 9 } }));
     const halt = haltAggregate(false);
 
-    const items = await createRepricingAttentionSourceFromReadModel({ query } as never, () => halt, {
-      resolvePolicy,
-    } as never).load(CONTEXT);
+    const items = await createRepricingAttentionSourceFromReadModel(
+      { query } as never,
+      () => ({ repricingPolicies: halt }),
+      {
+        resolvePolicy,
+      } as never,
+    ).load(CONTEXT);
 
     expect(items.map((item) => item.summary)).toEqual([{ code: "repricing-floor-binding", params: { count: 5 } }]);
     expect(query).toHaveBeenCalledWith(expect.stringContaining("floor_binding_since"), ["acct-1", CONTEXT.now, 9]);
@@ -133,7 +137,7 @@ describe("createRepricingAttentionSourceFromReadModel", () => {
 
     const items = await createRepricingAttentionSourceFromReadModel(
       { query: attentionQuery(0) } as never,
-      () => haltAggregate(true),
+      () => ({ repricingPolicies: haltAggregate(true) }),
       { resolvePolicy } as never,
     ).load(CONTEXT);
 
@@ -145,7 +149,7 @@ describe("createRepricingAttentionSourceFromReadModel", () => {
 
     const items = await createRepricingAttentionSourceFromReadModel(
       { query: attentionQuery(0, true) } as never,
-      () => haltAggregate(false),
+      () => ({ repricingPolicies: haltAggregate(false) }),
       { resolvePolicy } as never,
     ).load(CONTEXT);
 
@@ -153,26 +157,33 @@ describe("createRepricingAttentionSourceFromReadModel", () => {
   });
 
   it("reads the current halt service on each load, with its receiver and the requested account", async () => {
-    let halt: ReturnType<typeof haltAggregate> | undefined;
-    const getHaltReader = vi.fn(() => halt);
+    let owner: { repricingPolicies?: ReturnType<typeof haltAggregate> } | undefined;
+    const getPricingServices = vi.fn(() => owner);
     const resolvePolicy = vi.fn(async () => ({ value: { floorBindingAlertDays: 7 } }));
-    const source = createRepricingAttentionSourceFromReadModel({ query: attentionQuery(0) } as never, getHaltReader, {
-      resolvePolicy,
-    } as never);
-    expect(getHaltReader).not.toHaveBeenCalled();
+    const source = createRepricingAttentionSourceFromReadModel(
+      { query: attentionQuery(0) } as never,
+      getPricingServices,
+      {
+        resolvePolicy,
+      } as never,
+    );
+    expect(getPricingServices).not.toHaveBeenCalled();
 
     await expect(source.load(CONTEXT)).rejects.toThrow(new Error("Pricing services are not composed on this host."));
 
+    owner = {};
+    await expect(source.load(CONTEXT)).rejects.toThrow(new Error("Pricing services are not composed on this host."));
+
     const engaged = haltAggregate(true);
-    halt = engaged;
+    owner = { repricingPolicies: engaged };
     await expect(source.load(CONTEXT)).resolves.toMatchObject([{ summary: { code: "repricing-halt-engaged" } }]);
 
     const released = haltAggregate(false);
-    halt = released;
+    owner = { repricingPolicies: released };
     const otherContext = { ...CONTEXT, accountId: "acct-2" };
     await expect(source.load(otherContext)).resolves.toEqual([]);
 
-    expect(getHaltReader).toHaveBeenCalledTimes(3);
+    expect(getPricingServices).toHaveBeenCalledTimes(4);
     expect(engaged.getHalt).toHaveBeenCalledExactlyOnceWith(CONTEXT.accountId);
     expect(engaged.getHalt.mock.contexts[0]).toBe(engaged);
     expect(released.getHalt).toHaveBeenCalledExactlyOnceWith(otherContext.accountId);
@@ -189,9 +200,13 @@ describe("createRepricingAttentionSourceFromReadModel", () => {
       return { value: { floorBindingAlertDays: 7 } };
     });
     const halt = haltAggregate(false);
-    const result = createRepricingAttentionSourceFromReadModel({ query: attentionQuery(0) } as never, () => halt, {
-      resolvePolicy,
-    } as never).load(CONTEXT);
+    const result = createRepricingAttentionSourceFromReadModel(
+      { query: attentionQuery(0) } as never,
+      () => ({ repricingPolicies: halt }),
+      {
+        resolvePolicy,
+      } as never,
+    ).load(CONTEXT);
 
     expect(resolvePolicy).toHaveBeenCalledOnce();
     expect(halt.getHalt).toHaveBeenCalledWith(CONTEXT.accountId);
@@ -205,9 +220,13 @@ describe("createRepricingAttentionSourceFromReadModel", () => {
     const resolvePolicy = vi.fn(async () => ({ value: { floorBindingAlertDays: 7 } }));
     (reader === "halt" ? halt.getHalt : resolvePolicy).mockRejectedValueOnce(error);
 
-    const source = createRepricingAttentionSourceFromReadModel({ query: attentionQuery(0) } as never, () => halt, {
-      resolvePolicy,
-    } as never);
+    const source = createRepricingAttentionSourceFromReadModel(
+      { query: attentionQuery(0) } as never,
+      () => ({ repricingPolicies: halt }),
+      {
+        resolvePolicy,
+      } as never,
+    );
 
     await expect(source.load(CONTEXT)).rejects.toBe(error);
   });
