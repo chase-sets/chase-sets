@@ -37,6 +37,7 @@ const REFUSE_JOB = "refuse-invalid-dispatch";
 const APPLY_JOB = "apply-staging-cluster-addons";
 const PLANNER = "node ./scripts/doks-cluster-addons.mjs";
 const TOKEN = "DIGITALOCEAN_ACCESS_TOKEN";
+const SYNTHETIC_SCAN_TOKEN = "synthetic-scan-pattern";
 const bashLauncher = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
 const STEP = Object.freeze({
   resolve: "Resolve release commit",
@@ -695,11 +696,8 @@ function assertBoundedEvidence(raw) {
     [TOKEN]: `\${{ secrets.${TOKEN} }}`,
     CANDIDATE_OUTCOME: "${{ steps.maintenance-candidate.outcome }}",
   });
-  expect(scan.run).toContain('scan_paths=("$EVIDENCE_DIR")');
-  expect(scan.run).toContain(`grep -rFoh -f <(printf '%s\\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "\${scan_paths[@]}"`);
-  expect(scan.run).toContain("| wc -l");
-  expect(scan.run).toContain('if [ "$token_count" -ne 0 ]; then');
-  expect(scan.run).toContain("certificate-authority-data");
+  expect(scan.run).toContain(`grep -raqE 'certificate-authority-data|client-key-data|current-context:' -- "$target"`);
+  expect(scan.run).toContain(`grep -raqF -f <(printf '%s\\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "$target"`);
   expect(scan.run).not.toMatch(/grep[^\n]*-e\s+"?\$\{?DIGITALOCEAN_ACCESS_TOKEN/);
 
   const uploads = allSteps(workflow).filter((step) => String(step.uses ?? "").startsWith("actions/upload-artifact@"));
@@ -715,7 +713,8 @@ function assertBoundedEvidence(raw) {
   expect(upload.with["retention-days"]).toBeGreaterThan(0);
   expect(candidateUpload.name).toBe(STEP.candidateUpload);
   expect(candidateUpload.if).toBe(
-    "steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success'",
+    "steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success' && " +
+      "steps.scan.outputs.candidate_scan == 'approved'",
   );
   expect(candidateUpload["continue-on-error"]).toBe(true);
   expect(candidateUpload.with).toMatchObject({
@@ -791,6 +790,7 @@ function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
     CANDIDATE_FILE: path.join(dir, "candidate.json"),
   };
   const root = path.join(common.EVIDENCE_DIR, "staging-cluster-addons-evidence.json");
+  const outputs = path.join(dir, "outputs");
   const calls = path.join(dir, "calls");
   const baseline = '{"synthetic":"existing evidence"}\n';
   const uid = "11111111-2222-4333-8444-555555555555";
@@ -841,8 +841,23 @@ function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
         }
       `,
     );
-  const scan = (outcome) =>
-    run(STEP.scan, { CANDIDATE_OUTCOME: outcome, DIGITALOCEAN_ACCESS_TOKEN: "synthetic-scan-pattern" });
+  const scan = (outcome, prelude) => {
+    writeFileSync(outputs, "");
+    const result = run(
+      STEP.scan,
+      {
+        CANDIDATE_OUTCOME: outcome,
+        DIGITALOCEAN_ACCESS_TOKEN: SYNTHETIC_SCAN_TOKEN,
+        GITHUB_OUTPUT: outputs.replaceAll("\\", "/"),
+      },
+      prelude,
+    );
+    const output = readFileSync(outputs, "utf8").trim();
+    const standard = result.status === 0;
+    // Evaluate the upload gates pinned by assertBoundedEvidence against real scan results.
+    const uploads = { standard, candidate: standard && outcome === "success" && output === "candidate_scan=approved" };
+    return { ...result, output, uploads };
+  };
   return { baseline, root, calls, candidate: common.CANDIDATE_FILE, collect, scan };
 }
 
@@ -1728,14 +1743,72 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     const f = candidateFixture(onTestFinished);
     expect(f.collect().status).toBe(0);
     expect(JSON.parse(readFileSync(f.candidate, "utf8")).status).toBe("candidate");
-    expect(f.scan("success").status).toBe(0);
-    for (const material of ["synthetic-scan-pattern", "client-key-data"]) {
-      writeFileSync(f.candidate, material);
-      const scan = f.scan("success");
-      expect(scan.status).toBe(1);
-      expect(scan.stderr).not.toContain(material);
-    }
+    const scan = f.scan("success");
+    expect(scan.uploads).toEqual({ standard: true, candidate: true });
+    expect(scan.output).toBe("candidate_scan=approved");
     expect(readFileSync(f.root, "utf8")).toBe(f.baseline);
+  });
+
+  it("SYNTHETIC successful collection without a candidate keeps only standard evidence eligible", ({
+    onTestFinished,
+  }) => {
+    const f = candidateFixture(onTestFinished);
+    const scan = f.scan("success");
+    expect(scan.uploads).toEqual({ standard: true, candidate: false });
+    expect(scan.output).toBe("candidate_scan=refused");
+  });
+
+  it.for(["candidate", "standard"])(
+    "SYNTHETIC %s contamination is refused without echoing matches",
+    (target, { onTestFinished }) => {
+      const f = candidateFixture(onTestFinished);
+      expect(f.collect().status).toBe(0);
+      for (const material of [SYNTHETIC_SCAN_TOKEN, "client-key-data"]) {
+        writeFileSync(target === "candidate" ? f.candidate : f.root, material);
+        const scan = f.scan("success");
+        expect(scan.uploads).toEqual({ standard: target === "candidate", candidate: false });
+        expect(scan.output).toBe(target === "candidate" ? "candidate_scan=refused" : "");
+        expect(scan.stdout + scan.stderr + scan.output).not.toContain(material);
+      }
+    },
+  );
+
+  it.for(["failure", "skipped", "unknown"])(
+    "SYNTHETIC %s collection outcome keeps only standard evidence eligible",
+    (outcome, { onTestFinished }) => {
+      const f = candidateFixture(onTestFinished);
+      writeFileSync(f.candidate, SYNTHETIC_SCAN_TOKEN);
+      const scan = f.scan(outcome);
+      expect(scan.uploads).toEqual({ standard: true, candidate: false });
+      expect(scan.output).toBe(outcome === "skipped" ? "candidate_scan=not-attempted" : "candidate_scan=refused");
+      expect(scan.stderr).toBe("");
+    },
+  );
+
+  it.for([
+    ["candidate", "CANDIDATE_FILE", "-raqE", true],
+    ["candidate", "CANDIDATE_FILE", "-raqF", true],
+    ["standard", "EVIDENCE_DIR", "-raqE", false],
+    ["standard", "EVIDENCE_DIR", "-raqF", false],
+  ])("SYNTHETIC %s scan refuses a read error on %s (%s)", ([_target, variable, flag, standard], { onTestFinished }) => {
+    const f = candidateFixture(onTestFinished);
+    expect(f.collect().status).toBe(0);
+    const scan = f.scan(
+      "success",
+      `
+        grep() {
+          if [[ "$1" == '${flag}' && "\${!#}" == "$${variable}" ]]; then
+            printf '%s\\n' "$DIGITALOCEAN_ACCESS_TOKEN" >&2
+            return 2
+          fi
+          command grep "$@"
+        }
+      `,
+    );
+    expect(scan.uploads).toEqual({ standard, candidate: false });
+    expect(scan.output).toBe(standard ? "candidate_scan=refused" : "");
+    expect(scan.stderr).toContain("could not be scanned");
+    expect(scan.stdout + scan.stderr + scan.output).not.toContain(SYNTHETIC_SCAN_TOKEN);
   });
 
   it.each([STEP.before, STEP.after])("collects every status with either Helm CLI in %s", (name) => {
@@ -1919,6 +1992,17 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         "bounded evidence",
         "an ungated upload",
         (raw) => replaceOnce(raw, "if: always() && steps.scan.outcome == 'success'", "if: always()"),
+      ],
+      [
+        "bounded evidence",
+        "an upload that skips ordinary evidence on apply failure",
+        (raw) =>
+          replaceOnce(raw, "if: always() && steps.scan.outcome == 'success'", "if: steps.scan.outcome == 'success'"),
+      ],
+      [
+        "bounded evidence",
+        "a candidate upload without explicit scan approval",
+        (raw) => replaceOnce(raw, " &&\n          steps.scan.outputs.candidate_scan == 'approved'", ""),
       ],
       [
         "bounded evidence",

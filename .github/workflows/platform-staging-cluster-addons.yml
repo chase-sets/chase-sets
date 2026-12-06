@@ -698,9 +698,8 @@ jobs:
           fi
           mv -T -- "$scratch/candidate.json" "$CANDIDATE_FILE"
 
-      # Artifacts are not log-masked: count token occurrences without printing
-      # them (the pattern reaches grep through a file descriptor, not argv) and
-      # refuse the upload when any appear or kubeconfig material is present.
+      # Artifacts are not log-masked. Scan without printing matches or passing
+      # the token in grep argv, and approve the optional candidate separately.
       - name: Scan evidence for the DigitalOcean token
         id: scan
         if: always() && steps.evidence.outcome == 'success'
@@ -709,27 +708,40 @@ jobs:
           CANDIDATE_OUTCOME: ${{ steps.maintenance-candidate.outcome }}
         run: |
           set -euo pipefail
-          scan_paths=("$EVIDENCE_DIR")
-          if [ "$CANDIDATE_OUTCOME" = "success" ]; then
-            test -s "$CANDIDATE_FILE"
-            scan_paths+=("$CANDIDATE_FILE")
-          fi
-          if grep -rqE 'certificate-authority-data|client-key-data|current-context:' -- "${scan_paths[@]}"; then
-            echo "Evidence contains kubeconfig material; refusing to upload." >&2
-            exit 1
-          fi
-          token_count=0
-          if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then
-            token_count="$(
-              { grep -rFoh -f <(printf '%s\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "${scan_paths[@]}" || [ "$?" -eq 1 ]; } \
-                | wc -l
-            )"
-          fi
-          echo "DIGITALOCEAN_ACCESS_TOKEN occurrences in evidence: ${token_count}"
-          if [ "$token_count" -ne 0 ]; then
-            echo "Evidence contains the DigitalOcean token value; refusing to upload." >&2
-            exit 1
-          fi
+          scan_evidence() {
+            local label="$1" target="$2"
+            if grep -raqE 'certificate-authority-data|client-key-data|current-context:' -- "$target" 2>/dev/null; then
+              echo "$label contains kubeconfig material; refusing to upload." >&2
+              return 1
+            elif [ "$?" -ne 1 ]; then
+              echo "$label could not be scanned; refusing to upload." >&2
+              return 1
+            fi
+            if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then
+              if grep -raqF -f <(printf '%s\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "$target" 2>/dev/null; then
+                echo "$label contains the DigitalOcean token value; refusing to upload." >&2
+                return 1
+              elif [ "$?" -ne 1 ]; then
+                echo "$label could not be scanned; refusing to upload." >&2
+                return 1
+              fi
+            fi
+            return 0
+          }
+
+          scan_evidence 'Standard evidence' "$EVIDENCE_DIR"
+          case "${CANDIDATE_OUTCOME:-}" in
+            success)
+              candidate_scan=refused
+              if [ -f "$CANDIDATE_FILE" ] && [ -r "$CANDIDATE_FILE" ] && [ -s "$CANDIDATE_FILE" ] &&
+                scan_evidence 'Maintenance candidate' "$CANDIDATE_FILE"; then
+                candidate_scan=approved
+              fi
+              ;;
+            skipped) candidate_scan=not-attempted ;;
+            *) candidate_scan=refused ;;
+          esac
+          printf 'candidate_scan=%s\n' "$candidate_scan" >> "$GITHUB_OUTPUT"
 
       - name: Upload staging cluster add-on evidence
         if: always() && steps.scan.outcome == 'success'
@@ -741,7 +753,9 @@ jobs:
           retention-days: 30
 
       - name: Upload scanned staging ingress maintenance candidate
-        if: steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success'
+        if: >-
+          steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success' &&
+          steps.scan.outputs.candidate_scan == 'approved'
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
