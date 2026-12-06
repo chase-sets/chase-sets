@@ -1,0 +1,25 @@
+{
+  "grants": [
+    {
+      "file": ".github/workflows/platform-discovery-staging-temp-preserve.yml",
+      "jobId": "preserve-temp",
+      "stepAnchor": "name:Run the protected staging preservation transaction#5",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "digitalocean-ops"
+    },
+    {
+      "file": ".github/workflows/platform-discovery-staging-temp-preserve.yml",
+      "jobId": "preserve-temp",
+      "stepAnchor": "name:Run the protected staging preservation transaction#5",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/platform-discovery-staging-temp-preserve.yml",
+      "jobId": "preserve-temp",
+      "stepAnchor": "name:Run the protected staging preservation transaction#5",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "spaces-evidence"
+    }
+  ]
+}

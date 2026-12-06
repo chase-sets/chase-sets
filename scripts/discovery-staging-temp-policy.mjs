@@ -258,19 +258,23 @@ function expectedAfter(state) {
   };
 }
 
-function plannedPreservation(state, snapshot) {
+function preservationRoles(state) {
   const isOid = (value) => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
   if (!isOid(state.database_oid) || !isOid(state.owner_oid)) throw refuse("catalog-unrecognized");
   const roles = new Map();
   const names = new Set();
   for (const role of state.roles) {
     if (
-      !isOid(role.oid) ||
+      !isOid(role?.oid) ||
       roles.has(role.oid) ||
       typeof role.name !== "string" ||
       !role.name ||
+      role.name.includes("\0") ||
+      role.name === "public" ||
       names.has(role.name) ||
-      role.temp !== true
+      role.temp !== true ||
+      typeof role.login !== "boolean" ||
+      typeof role.retained_temp !== "boolean"
     ) {
       throw refuse("catalog-unrecognized");
     }
@@ -297,13 +301,13 @@ function plannedPreservation(state, snapshot) {
     aclKeys.add(key);
     if (grantee === 0 && privilege === "CONNECT") publicConnect = true;
   }
-  explicitPublicTemp(state);
+  const publicTemp = explicitPublicTemp(state);
   if (state.public_connect !== publicConnect) throw refuse("catalog-unrecognized");
   if (names.has(reader)) throw refuse("reader-already-exists");
   const app = state.roles.find(({ name }) => name === application);
   const wake = state.roles.find(({ name }) => name === listener);
-  if (!app?.login || !app.connect || !app.retained_temp) throw refuse("application-privileges-refused");
-  if (!wake?.login || !wake.connect) throw refuse("listener-privileges-refused");
+  if (app?.login !== true || app.connect !== true || !app.retained_temp) throw refuse("application-privileges-refused");
+  if (wake?.login !== true || wake.connect !== true) throw refuse("listener-privileges-refused");
 
   const counts = () => ({ edges: 0, inherit: 0, set: 0, admin: 0 });
   const listenerMembership = { asMember: counts(), asGrantedRole: counts() };
@@ -357,19 +361,61 @@ function plannedPreservation(state, snapshot) {
 
   // Include inactive and presently unreachable roles. This is not a grant
   // authority: the snapshot describes who already has TEMP through PUBLIC.
-  const grants = state.roles.filter(({ retained_temp }) => !retained_temp);
+  return { grants: state.roles.filter(({ retained_temp }) => !retained_temp), publicTemp, wake, listenerMembership };
+}
+
+function explicitTempSummary(grants, wake) {
   const login = grants.filter((role) => role.login).length;
+  return {
+    login,
+    noLogin: grants.length - login,
+    listener: grants.includes(wake),
+    databaseOwnerAlias: grants.some(({ name }) => name === "pg_database_owner"),
+  };
+}
+
+function plannedPreservation(state, snapshot) {
+  const { grants, wake, listenerMembership } = preservationRoles(state);
   return {
     digest: createHash("sha256")
       .update(JSON.stringify(["discovery-staging-temp-preservation/v1", snapshot, grants.map((role) => role.oid)]))
       .digest("hex"),
-    explicitTemp: {
-      login,
-      noLogin: grants.length - login,
-      listener: grants.includes(wake),
-      databaseOwnerAlias: grants.some(({ name }) => name === "pg_database_owner"),
-    },
+    explicitTemp: explicitTempSummary(grants, wake),
     listenerMembership,
+  };
+}
+
+function orderedAcl(edges) {
+  return edges.toSorted(
+    ([ag, ae, ap, aa], [bg, be, bp, ba]) => ag - bg || ae - be || (ap < bp ? -1 : ap > bp ? 1 : 0) || aa - ba,
+  );
+}
+
+function preservationTransition(state, target) {
+  const { grants, publicTemp, wake, listenerMembership } = preservationRoles(state);
+  const after = {
+    ...state,
+    acl: orderedAcl([
+      ...state.acl.filter((edge) => edge !== publicTemp),
+      ...grants.map(({ oid }) => [state.owner_oid, oid, "TEMPORARY", false]),
+    ]),
+    roles: state.roles.map((role) => ({ ...role, retained_temp: true })),
+  };
+  return {
+    after,
+    grants,
+    summary: { explicitTemp: explicitTempSummary(grants, wake), listenerMembership },
+    plan: createHash("sha256")
+      .update(
+        JSON.stringify([
+          "discovery-staging-temp-preservation-transaction/v1",
+          target.clusterId,
+          target.scopeRevision,
+          state,
+          grants.map(({ oid }) => oid),
+        ]),
+      )
+      .digest("hex"),
   };
 }
 
@@ -391,6 +437,11 @@ async function finish(client, command) {
  */
 export function runDiscoveryStagingTempPolicy(input, dependencies) {
   return executePolicy(input, dependencies);
+}
+
+// This transition still requires a separately verified workload-bound owner adapter.
+export function runDiscoveryStagingTempPreservation(input, dependencies) {
+  return executePolicy(input, dependencies, undefined, true);
 }
 
 // The protected catalog planner cannot supply the deployed workload proof required by apply.
@@ -425,7 +476,7 @@ async function catalogPlan(approvedClusterId, dependencies, preserve) {
 
 async function executePolicy(
   { mode, approvedClusterId, reviewedPlan },
-  { openStagingOwner },
+  { openStagingOwner, revalidateScope },
   evidence,
   preserve = false,
 ) {
@@ -434,7 +485,9 @@ async function executePolicy(
     typeof approvedClusterId !== "string" ||
     !clusterId.test(approvedClusterId) ||
     (applying
-      ? typeof reviewedPlan !== "string" || !digest.test(reviewedPlan)
+      ? typeof reviewedPlan !== "string" ||
+        !digest.test(reviewedPlan) ||
+        (preserve && typeof revalidateScope !== "function")
       : mode !== "dry-run" || reviewedPlan !== undefined)
   ) {
     throw refuse("input-refused");
@@ -484,17 +537,34 @@ async function executePolicy(
         .digest("hex");
       if (preserve) evidence.preservation = plannedPreservation(before, evidence.snapshot);
     }
-    const after = preserve ? undefined : expectedAfter(before);
-    const plan = evidence ? undefined : fingerprint(target, before);
+    const transition = preserve && !evidence ? preservationTransition(before, target) : undefined;
+    const after = preserve ? transition?.after : expectedAfter(before);
+    const plan = evidence ? undefined : (transition?.plan ?? fingerprint(target, before));
     const expectedState = evidence ? undefined : fingerprint(target, after);
     if (applying) {
       if (reviewedPlan !== plan) throw refuse("plan-changed");
+      if (transition?.grants.length) {
+        const grantees = transition.grants.map(({ name }) => `"${name.replaceAll('"', '""')}"`).join(", ");
+        const granted = await client
+          .query(`GRANT TEMPORARY ON DATABASE "${database}" TO ${grantees}`)
+          .catch(() => undefined);
+        if (granted?.command !== "GRANT") throw refuse("grant-unconfirmed");
+      }
       const revoked = await client.query(revokeSql).catch(() => undefined);
       if (revoked?.command !== "REVOKE") throw refuse("revoke-unconfirmed");
+      if (preserve) {
+        // Recheck outside-Postgres evidence while DDL can still be rolled back.
+        // The final catalog read follows the remote checks, immediately before COMMIT.
+        const currentScope = await Promise.resolve()
+          .then(() => revalidateScope())
+          .catch(() => null);
+        if (currentScope !== revision) throw refuse("scope-changed");
+      }
       const readback = await readState(client, target, false).catch(() => {
         throw refuse("readback-unavailable");
       });
-      if (!isDeepStrictEqual(readback, after)) throw refuse("readback-mismatch");
+      const observed = transition ? { ...readback, acl: orderedAcl(readback.acl) } : readback;
+      if (!isDeepStrictEqual(observed, after)) throw refuse("readback-mismatch");
       committing = true;
       await finish(client, "COMMIT");
     } else {
@@ -506,7 +576,12 @@ async function executePolicy(
       }
     }
     transaction = false;
-    result = { outcome: applying ? "applied" : "dry-run", plan, expectedState };
+    result = {
+      outcome: applying ? "applied" : "dry-run",
+      plan,
+      expectedState,
+      ...transition?.summary,
+    };
   } catch (error) {
     // Never expose credentials, catalog contents or arbitrary driver messages.
     failure = committing
