@@ -113,17 +113,44 @@ it("accepts the fully promoted API Rollout, the Deployment worker, and matching 
   expect(deps.readStagingWorkloads).toHaveBeenCalledBefore(deps.exportStagingDiscoveryOwner);
 });
 
+it("accepts opaque CRI status images only with matching named manifest IDs", async () => {
+  const { snapshot, deps } = fixture();
+  for (const pod of snapshot.pods.items) {
+    const container = pod.status.containerStatuses[0];
+    container.image = `sha256:${"c".repeat(64)}`;
+    container.imageID = image;
+  }
+  await expect(runDiscoveryStagingOwnerOperation(input, deps)).resolves.toEqual({ ...writer, installed: true });
+  expect(deps.readStagingWorkloads).toHaveBeenCalledBefore(deps.exportStagingDiscoveryOwner);
+});
+
 it.each([
   ["wrong staging Kubernetes cluster", (s) => (s.clusterId = expectedDatabaseId)],
   ["truncated inventory", (s) => (s.pods.metadata.continue = "next")],
   ["mixed worker pod image", (s) => (s.pods.items[1].spec.containers[0].image = "other")],
   [
     "contradictory worker runtime image",
-    (s) =>
-      (s.pods.items[1].status.containerStatuses[0].image = image.replace(
-        writer.imageDigest,
-        `sha256:${"d".repeat(64)}`,
-      )),
+    (s) => {
+      const container = s.pods.items[1].status.containerStatuses[0];
+      container.image = image.replace(writer.imageDigest, `sha256:${"d".repeat(64)}`);
+      container.imageID = image;
+    },
+  ],
+  [
+    "opaque worker CRI image without a named manifest ID",
+    (s) => {
+      const container = s.pods.items[1].status.containerStatuses[0];
+      container.image = `sha256:${"c".repeat(64)}`;
+      container.imageID = writer.imageDigest;
+    },
+  ],
+  [
+    "opaque worker CRI image with a different named manifest ID",
+    (s) => {
+      const container = s.pods.items[1].status.containerStatuses[0];
+      container.image = `sha256:${"c".repeat(64)}`;
+      container.imageID = image.replace(writer.imageDigest, `sha256:${"d".repeat(64)}`);
+    },
   ],
   [
     "contradictory worker runtime image ID",

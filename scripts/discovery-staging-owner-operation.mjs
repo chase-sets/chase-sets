@@ -40,10 +40,12 @@ function namedContainer(containers, component) {
 }
 
 function matchesRuntimeImage(status, image) {
-  if (status?.image !== image || typeof status.imageID !== "string") return false;
+  if (typeof status?.image !== "string" || typeof status.imageID !== "string") return false;
   const id = status.imageID.replace(/^(?:docker-pullable|docker|containerd|cri-o):\/\//, "");
-  // An opaque config ID is not a manifest digest. A named ID must not contradict the applied ref.
-  return id === image || /^sha256:[0-9a-f]{64}$/.test(id);
+  const opaqueDigest = /^sha256:[0-9a-f]{64}$/;
+  if (status.image === image) return id === image || opaqueDigest.test(id);
+  // CRI may put the config ID in image. Then imageID must prove the full manifest reference.
+  return opaqueDigest.test(status.image) && id === image;
 }
 
 /** Read only the fixed deployment/rollout/replicaset/pod snapshot from the bound staging context. */
