@@ -60,6 +60,7 @@ function stagingExpectation(input, kubeContext, clusterUID) {
         revision: target.currentRevision,
         applyId: target.applyId,
         payloadDigest: applied.currentPayloadDigest,
+        manifestDigest: applied.controller.manifestComparableDigest,
       },
       image: pinned.ingressNginx.controllerImage,
       controller: applied.controller,
@@ -94,6 +95,7 @@ function stagingExpectation(input, kubeContext, clusterUID) {
       baselineRevision: proof.targetRevision,
       applyId: marker,
       payloadDigest: restored.currentPayloadDigest,
+      manifestDigest: restored.controller.manifestComparableDigest,
     },
     baseline: { version, appVersion, values },
     image: restored.controller.declaredImage,
@@ -109,10 +111,7 @@ function requiredReleases(environment, ingress) {
     .filter(([tool, verb]) => tool === "helm" && verb === "upgrade")
     .map((command) => ({ command, ...readDoksHelmUpgrade(command) }));
   if (commands.length !== Object.keys(pinned).length) throw new Error();
-  const transition = ingress && {
-    ...ingress.transition,
-    manifestDigest: ingress.controller.manifestComparableDigest,
-  };
+  const transition = ingress?.transition;
   return pins.map((pin) => {
     const { releaseName: release, namespace } = pin;
     const chart = release;

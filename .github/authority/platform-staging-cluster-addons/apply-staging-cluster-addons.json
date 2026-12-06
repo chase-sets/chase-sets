@@ -38,7 +38,7 @@
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Scan evidence for the DigitalOcean token#13",
+      "stepAnchor": "name:Scan evidence for the DigitalOcean token#14",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     }

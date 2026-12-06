@@ -34,6 +34,11 @@ on:
         description: For ingress-only applies, reviewed preflight revision,chart,app_version (e.g. 3,ingress-nginx-4.11.3,1.11.3).
         required: false
         type: string
+      capture_maintenance_candidate:
+        description: Collect a DOKS maintenance candidate after a verified forward ingress-only apply.
+        required: false
+        default: false
+        type: boolean
       ingress_restore:
         description: Restore only the captured predecessor of a verified or explicitly reconciled ingress-only apply.
         required: false
@@ -146,6 +151,7 @@ jobs:
       INGRESS_APPLY_ID: staging-ingress-${{ github.run_id }}-${{ github.run_attempt }}
       INGRESS_CONTROLLER_LABELS: '{"app.kubernetes.io/name":"ingress-nginx","app.kubernetes.io/instance":"ingress-nginx","app.kubernetes.io/component":"controller"}'
       EVIDENCE_DIR: ${{ github.workspace }}/artifacts/staging-cluster-addons
+      CANDIDATE_FILE: ${{ github.workspace }}/artifacts/staging-ingress-maintenance-candidate.json
     steps:
       - name: Record job start
         run: echo "JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
@@ -387,6 +393,7 @@ jobs:
           node ./scripts/doks-cluster-addons.mjs --environment staging "${component_args[@]}" 2>&1 | tee "$EVIDENCE_DIR/planner-transcript.log"
 
       - name: Capture Helm releases after apply
+        id: after-apply
         if: always() && inputs.ingress_restore == false && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')
         env:
           APPLY_OUTCOME: ${{ steps.apply.outcome }}
@@ -645,32 +652,96 @@ jobs:
             echo "- Planner step outcome: ${APPLY_OUTCOME:-not reached}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Artifacts are not log-masked: count token occurrences without printing
-      # them (the pattern reaches grep through a file descriptor, not argv) and
-      # refuse the upload when any appear or kubeconfig material is present.
+      - name: Collect staging ingress maintenance candidate
+        id: maintenance-candidate
+        if: >-
+          inputs.capture_maintenance_candidate == true && github.ref == 'refs/heads/main' &&
+          inputs.release_ref == github.sha && inputs.ingress_nginx_only == true &&
+          inputs.preflight_only == false && inputs.ingress_restore == false &&
+          steps.apply.outcome == 'success' && steps.after-apply.outcome == 'success' && steps.evidence.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          DOKS_CLUSTER_IDENTITY: ${{ vars.STAGING_DOKS_KUBE_SYSTEM_UID }}
+          DOKS_ARGO_ROLLOUTS_ENABLED: ${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${DOKS_CLUSTER_IDENTITY:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+            [ "$DOKS_CLUSTER_IDENTITY" != "${KUBE_SYSTEM_UID:-}" ]; then
+            echo 'Staging maintenance candidate refused: expected staging cluster UID missing, invalid, or different.' >&2
+            exit 1
+          fi
+          case "${DOKS_ARGO_ROLLOUTS_ENABLED:-}" in
+            true|false) ;;
+            *) echo 'Staging maintenance candidate requires explicit staging rollout configuration.' >&2; exit 1 ;;
+          esac
+          test -s "$EVIDENCE_DIR/staging-cluster-addons-evidence.json"
+
+          scratch="$(mktemp -d "$RUNNER_TEMP/staging-ingress-candidate.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          export DOKS_CERT_MANAGER_ARCHIVE="$scratch/cert-manager-v1.16.2.tgz"
+          # Same public Jetstack origin as the planner, without Helm repo/index or registry access.
+          if ! curl --disable --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --max-filesize 16777216 \
+            --output "$DOKS_CERT_MANAGER_ARCHIVE" \
+            https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz ||
+            ! printf '%s  %s\n' '0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef' "$DOKS_CERT_MANAGER_ARCHIVE" \
+              | sha256sum --check --status; then
+            echo 'Staging maintenance candidate refused: pinned cert-manager archive unavailable or mismatched.' >&2
+            exit 1
+          fi
+          if ! node ./scripts/doks-capture-staging-maintenance-receipt.mjs > "$scratch/candidate.json" 2>/dev/null ||
+            ! jq -es 'length == 1 and .[0].status == "candidate" and
+              .[0].receipt.schema == "doks-staging-ingress-receipt-candidate/v1"' "$scratch/candidate.json" >/dev/null 2>&1; then
+            echo 'Staging maintenance candidate refused: forward evidence or installed add-ons could not be verified.' >&2
+            exit 1
+          fi
+          mv -T -- "$scratch/candidate.json" "$CANDIDATE_FILE"
+
+      # Artifacts are not log-masked. Scan without printing matches or passing
+      # the token in grep argv, and approve the optional candidate separately.
       - name: Scan evidence for the DigitalOcean token
         id: scan
         if: always() && steps.evidence.outcome == 'success'
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          CANDIDATE_OUTCOME: ${{ steps.maintenance-candidate.outcome }}
         run: |
           set -euo pipefail
-          if grep -rqE 'certificate-authority-data|client-key-data|current-context:' -- "$EVIDENCE_DIR"; then
-            echo "Evidence contains kubeconfig material; refusing to upload." >&2
-            exit 1
-          fi
-          token_count=0
-          if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then
-            token_count="$(
-              { grep -rFoh -f <(printf '%s\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "$EVIDENCE_DIR" || [ "$?" -eq 1 ]; } \
-                | wc -l
-            )"
-          fi
-          echo "DIGITALOCEAN_ACCESS_TOKEN occurrences in evidence: ${token_count}"
-          if [ "$token_count" -ne 0 ]; then
-            echo "Evidence contains the DigitalOcean token value; refusing to upload." >&2
-            exit 1
-          fi
+          scan_evidence() {
+            local label="$1" target="$2"
+            if grep -raqE 'certificate-authority-data|client-key-data|current-context:' -- "$target" 2>/dev/null; then
+              echo "$label contains kubeconfig material; refusing to upload." >&2
+              return 1
+            elif [ "$?" -ne 1 ]; then
+              echo "$label could not be scanned; refusing to upload." >&2
+              return 1
+            fi
+            if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then
+              if grep -raqF -f <(printf '%s\n' "$DIGITALOCEAN_ACCESS_TOKEN") -- "$target" 2>/dev/null; then
+                echo "$label contains the DigitalOcean token value; refusing to upload." >&2
+                return 1
+              elif [ "$?" -ne 1 ]; then
+                echo "$label could not be scanned; refusing to upload." >&2
+                return 1
+              fi
+            fi
+            return 0
+          }
+
+          scan_evidence 'Standard evidence' "$EVIDENCE_DIR"
+          case "${CANDIDATE_OUTCOME:-}" in
+            success)
+              candidate_scan=refused
+              if [ -f "$CANDIDATE_FILE" ] && [ -r "$CANDIDATE_FILE" ] && [ -s "$CANDIDATE_FILE" ] &&
+                scan_evidence 'Maintenance candidate' "$CANDIDATE_FILE"; then
+                candidate_scan=approved
+              fi
+              ;;
+            skipped) candidate_scan=not-attempted ;;
+            *) candidate_scan=refused ;;
+          esac
+          printf 'candidate_scan=%s\n' "$candidate_scan" >> "$GITHUB_OUTPUT"
 
       - name: Upload staging cluster add-on evidence
         if: always() && steps.scan.outcome == 'success'
@@ -678,6 +749,18 @@ jobs:
         with:
           name: staging-cluster-addons-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.EVIDENCE_DIR }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload scanned staging ingress maintenance candidate
+        if: >-
+          steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success' &&
+          steps.scan.outputs.candidate_scan == 'approved'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: staging-ingress-maintenance-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CANDIDATE_FILE }}
           if-no-files-found: error
           retention-days: 30
 
