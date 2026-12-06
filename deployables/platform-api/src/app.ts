@@ -99,14 +99,13 @@ import {
 import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
 import {
   createOfferEconomicsCrossContext,
+  createOperationsAttentionRuntimeReads,
   createPlatformOperationsPublicPolicySources,
   createProviderConnectionsCrossContext,
   createRateLimitPolicyResolver,
   createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
   deriveWakeAttentionItems,
-  normalizeProjectionOperationsSnapshot,
-  normalizeWakeStatusSnapshot,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
   readPolicyConsoleWritePort,
@@ -490,22 +489,20 @@ export function createPlatformApiHost(
               : {}),
           }
         : {}),
-      operationsAttentionRuntimeReads: {
-        loadBlockedProjections: async () => {
+      operationsAttentionRuntimeReads: createOperationsAttentionRuntimeReads({
+        loadBlockedProjectionState: async () => {
           if (!runtime) {
             throw new Error("Platform API runtime is not initialized.");
           }
-          return normalizeProjectionOperationsSnapshot(await loadBlockedProjectionState(runtime, options.controlPlane))
-            .blockedProjections;
+          return loadBlockedProjectionState(runtime, options.controlPlane);
         },
         loadWakeStatus: async () => {
           if (!runtime) {
             throw new Error("Platform API runtime is not initialized.");
           }
-          const snapshot = normalizeWakeStatusSnapshot(await loadWakeStatus(options.workSignalStore));
-          return { generatedAt: snapshot.generatedAt, wakeStore: snapshot.wakeStore };
+          return loadWakeStatus(options.workSignalStore);
         },
-      },
+      }),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
       ...(commercialTermsResolver ? { commercialTermsResolver } : {}),
       ...(fulfillmentPool && settlementPool
