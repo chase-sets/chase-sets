@@ -73,14 +73,6 @@ jobs:
           status=0
           node --import tsx scripts/discovery-staging-reader-preflight.mjs >"$receipt" || status=$?
           cat "$receipt" >>"$GITHUB_STEP_SUMMARY"
-          gate_receipt="$(jq -ce '{
-            outcome,
-            sibling_database_acl: {
-              outcome: .sibling_database_acl.outcome,
-              publicConnect: .sibling_database_acl.counts.publicConnect
-            }
-          }' "$receipt")"
-          printf 'Discovery staging reader ACL receipt: %s\n' "$gate_receipt"
           exit "$status"
 
       - name: Remove managed Postgres CA and private authority even if collection failed
