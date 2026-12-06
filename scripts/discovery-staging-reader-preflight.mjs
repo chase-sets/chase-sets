@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { admitPostgresClientConnection, createPgClient } from "../infrastructure/event-core-postgres/pool.ts";
+import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
 import {
   discoveryStagingReaderPreflightAuthorityPath,
   isDiscoveryStagingOwnerTarget,
@@ -408,6 +409,9 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
         : unknown("owner_session_refused");
     if (receipt.reasons.includes("public_database_temporary"))
       receipt.public_temp_impact = await readPublicTempImpact(client);
+    if (receipt.outcome === "clean_absent_reader" || receipt.reasons.includes("public_database_temporary")) {
+      receipt.sibling_database_acl = await readDiscoveryStagingReaderSiblingAcl(client);
+    }
   } catch {
     // Keep the fixed phase reason, never the driver error or raw result.
   } finally {
