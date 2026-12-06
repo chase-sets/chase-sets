@@ -1,3 +1,6 @@
+import marketEstimates from "./features/market-estimates/metadata.json" with { type: "json" };
+import marketRollups from "./features/market-rollups/metadata.json" with { type: "json" };
+import marketTrades from "./features/market-trades/metadata.json" with { type: "json" };
 import publicMarketPages from "./features/public-market-pages/metadata.json" with { type: "json" };
 
 export const contextManifest = {
@@ -129,9 +132,9 @@ export const contextManifest = {
   slices: [
     "recommendations",
     "price-signals",
-    "market-trades",
-    "market-rollups",
-    "market-estimates",
+    marketTrades.slice,
+    marketRollups.slice,
+    marketEstimates.slice,
     "offer-targets",
     "repricing-policies",
     "repricing-engine",
@@ -971,24 +974,9 @@ export const contextManifest = {
       purpose: "Own provider market evidence ingestion and normalized Price Signal records for the pricing context.",
       expectedConsumers: ["Internal pricing module composition"],
     },
-    "market-trades": {
-      classification: "slice",
-      purpose:
-        "Own the pricing trades-tape: the normalized, replay-backfilled trade history projected from Ordering and Fulfillment events, plus its tape-integrity reactions (fraud exclusions from Identity/Payments risk flags, pair-scoped self-dealing exclusions from Settlement linkage facts, verified markers from Authenticity verdicts) and stat-hygiene policy.",
-      expectedConsumers: ["Internal pricing module composition"],
-    },
-    "market-rollups": {
-      classification: "slice",
-      purpose:
-        "Own the daily-product-rollup and market-state-snapshot read models, and the denormalized product market aggregate, computed from the trades-tape and current listing/offer state, plus the query API that serves them.",
-      expectedConsumers: ["Internal pricing module composition"],
-    },
-    "market-estimates": {
-      classification: "slice",
-      purpose:
-        "Own the blended Market-Value Estimate: the event-sourced Market Price aggregate publishing pricing.market-price.estimated per resolved product (platform verified trades weighted highest, unverified next, external comps by the market-estimate policy, all time-decayed), its minimum-input gate, the current-estimate read model, and the estimate recompute pass riding the market-rollups closer job.",
-      expectedConsumers: ["Internal pricing module composition"],
-    },
+    "market-trades": marketTrades.directoryIntent,
+    "market-rollups": marketRollups.directoryIntent,
+    "market-estimates": marketEstimates.directoryIntent,
     "offer-targets": {
       classification: "slice",
       purpose:
