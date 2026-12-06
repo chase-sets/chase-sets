@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFile, open, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, format } from "node:url";
 import { readEnv, readOption } from "./lib/cli-options.mjs";
 import { safeFailureFields } from "./lib/postgres-connection.mjs";
 import { applyManagedPostgresCaSecret } from "./platform-kubernetes-secret.mjs";
@@ -438,6 +438,20 @@ function requireUniqueDiscoveryPreflightResources(state) {
     const targets = instances(type, "contexts")?.filter((entry) => entry.index_key === "discovery");
     if (targets?.length !== 1 || targets[0].deposed) throw refuse();
   }
+}
+
+export function managedPostgresDirectConnectionUrl({ host, port, username, password, database }, caPath) {
+  return managedPostgresConnectionUrl(
+    format({
+      protocol: "postgresql:",
+      slashes: true,
+      hostname: host,
+      port,
+      auth: `${username}:${password}`,
+      pathname: `/${database}`,
+    }),
+    caPath,
+  );
 }
 
 export function managedPostgresConnectionUrl(connectionString, caPath) {

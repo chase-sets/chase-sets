@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { admitPostgresClientConnection, createPgClient } from "../infrastructure/event-core-postgres/pool.ts";
+import { readDiscoveryStagingReaderSiblingAcl } from "./discovery-staging-reader-sibling-acl.mjs";
 import {
   discoveryStagingReaderPreflightAuthorityPath,
   isDiscoveryStagingOwnerTarget,
@@ -245,6 +246,10 @@ function classify(rows) {
   };
 }
 
+export async function readDiscoveryStagingReaderAcl(client) {
+  return classify((await client.query(baselineSql, [reader])).rows);
+}
+
 const sharedImpactFields = [
   "application_owner_temp",
   "public_temp_grantor",
@@ -404,10 +409,13 @@ export async function runDiscoveryStagingReaderPreflight(argv, env, { read = rea
     const { rows } = await client.query(sessionSql);
     receipt =
       Array.isArray(rows) && rows.length === 1 && rows[0]?.ok === true && Object.keys(rows[0]).length === 1
-        ? classify((await client.query(baselineSql, [reader])).rows)
+        ? await readDiscoveryStagingReaderAcl(client)
         : unknown("owner_session_refused");
     if (receipt.reasons.includes("public_database_temporary"))
       receipt.public_temp_impact = await readPublicTempImpact(client);
+    if (receipt.outcome === "clean_absent_reader" || receipt.reasons.includes("public_database_temporary")) {
+      receipt.sibling_database_acl = await readDiscoveryStagingReaderSiblingAcl(client);
+    }
   } catch {
     // Keep the fixed phase reason, never the driver error or raw result.
   } finally {

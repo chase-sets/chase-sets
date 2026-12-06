@@ -2,14 +2,14 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath, format } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { admitPostgresClientConnection, createPgClient } from "../infrastructure/event-core-postgres/pool.ts";
 import { planDiscoveryStagingTempPreservation } from "./discovery-staging-temp-policy.mjs";
 import {
   fetchDigitalOceanManagedPostgresCa,
-  managedPostgresConnectionUrl,
+  managedPostgresDirectConnectionUrl,
   managedPostgresRunnerCaPath,
   writeManagedPostgresCa,
 } from "./terraform-state-database-urls.mjs";
@@ -166,15 +166,14 @@ export async function prepareDiscoveryTempConnection({ clusterId, authority, env
   const caPath = managedPostgresRunnerCaPath(directory);
   await writeCa(caPath, certificate);
   const clientEnv = { GITHUB_ACTIONS: "true", DEPLOYMENT_ENVIRONMENT: "staging", RUNNER_TEMP: directory };
-  const connectionString = managedPostgresConnectionUrl(
-    format({
-      protocol: "postgresql:",
-      slashes: true,
-      hostname: authority.host,
+  const connectionString = managedPostgresDirectConnectionUrl(
+    {
+      host: authority.host,
       port: authority.port,
-      auth: `${authority.user}:${authority.password}`,
-      pathname: `/${database}`,
-    }),
+      username: authority.user,
+      password: authority.password,
+      database,
+    },
     caPath,
   );
   const transport = admitPostgresClientConnection(connectionString, clientEnv).transport;
