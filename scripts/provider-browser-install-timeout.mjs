@@ -55,7 +55,7 @@ export async function resolveInstallerIdentity(
     typeof env.RUNNER_NAME !== "string" ||
     !env.RUNNER_NAME ||
     !(
-      ["Static Checks", "Synthetic browser installer timeout"].includes(jobName) ||
+      ["Static Checks", "Synthetic browser installer timeout", "Seed Platform E2E Chromium Cache"].includes(jobName) ||
       /^E2E Tests \([a-z0-9_,-]+\)$/.test(jobName)
     )
   ) {
