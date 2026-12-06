@@ -128,7 +128,6 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
   expect(sql.match(/\$\d+/gu)).toEqual(["$1"]);
   for (const clause of [
     "FROM pg_roles WHERE rolname = $1",
-    "m.member = r.oid OR m.roleid = r.oid",
     "r.rolinherit",
     "r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls",
     "aclexplode(coalesce(d.datacl, acldefault('d', d.datdba)))",
@@ -153,6 +152,57 @@ it("reads only a fixed catalog snapshot in a bounded read-only transaction, then
 
 it("separates catalog-compliant existing readers from absence without asserting credential provenance", async () => {
   expect(await fixture([compliant]).run()).toMatchObject({ outcome: "compliant_existing_reader", reasons: [] });
+});
+
+// These tests pin the SQL predicates and classify synthetic query results; they do not execute SQL.
+it("checks all outbound grants and exempts only creator-shaped reverse grants in the catalog query", async () => {
+  const { run, client } = fixture();
+  await run();
+  const sql = client.query.mock.calls.find(([query]) => query.startsWith("WITH"))?.[0];
+  expect(sql).toContain(`EXISTS (SELECT 1 FROM pg_auth_members m
+    WHERE m.member = r.oid
+      OR (m.roleid = r.oid AND NOT (m.admin_option AND NOT m.set_option AND NOT m.inherit_option))
+  ) AS reader_membership`);
+});
+
+it.each([
+  ["creator-shaped reverse grant alone", false],
+  ["creator-shaped outbound grant", true],
+  ["ordinary outbound grant", true],
+  ["reverse grant with ADMIN and SET", true],
+  ["reverse grant with ADMIN and INHERIT", true],
+  ["reverse grant without ADMIN, SET or INHERIT", true],
+])("classifies synthetic membership evidence: %s", async (_scenario, blocked) => {
+  const baseline = { ...compliant, reader_membership: blocked };
+  expect(await fixture([baseline]).run()).toEqual({
+    outcome: blocked ? "blocked" : "compliant_existing_reader",
+    reasons: blocked ? ["reader_membership"] : [],
+    baseline,
+  });
+});
+
+it("checks ownership dependencies independently of the definer ACL and retains target database ownership", async () => {
+  const { run, client } = fixture();
+  await run();
+  const sql = client.query.mock.calls.find(([query]) => query.startsWith("WITH"))?.[0];
+  expect(sql).toContain(`(r.oid IS NOT NULL AND (r.oid = d.datdba OR EXISTS (
+    SELECT 1 FROM pg_shdepend s
+    WHERE s.dbid = d.oid AND s.refclassid = 'pg_authid'::regclass AND s.refobjid = r.oid AND s.deptype = 'o'
+  ))) AS reader_owns_objects`);
+  expect(sql).toContain("WHERE d.datname = current_database()");
+});
+
+it.each([
+  ["ordinary invoker routine owned by the reader", true],
+  ["ordinary invoker routine owned by another role", false],
+  ["target database owned by the reader", true],
+])("classifies synthetic ownership evidence with definer execution clear: %s", async (_scenario, blocked) => {
+  const baseline = { ...compliant, reader_definer_execute: false, reader_owns_objects: blocked };
+  expect(await fixture([baseline]).run()).toEqual({
+    outcome: blocked ? "blocked" : "compliant_existing_reader",
+    reasons: blocked ? ["reader_owns_objects"] : [],
+    baseline,
+  });
 });
 
 it.each([true, false])(
@@ -181,10 +231,8 @@ it.each([
   [clean, "serving_view_exists"],
   [compliant, "reader_inherit"],
   [compliant, "reader_privileged"],
-  [compliant, "reader_membership"],
   [compliant, "reader_database_temporary"],
   [compliant, "reader_schema_create"],
-  [compliant, "reader_owns_objects"],
   [compliant, "reader_relation_read"],
   [compliant, "reader_relation_dml"],
   [compliant, "reader_sequence"],

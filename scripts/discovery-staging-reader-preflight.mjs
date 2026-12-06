@@ -21,10 +21,10 @@ const sessionSql = `SELECT (
 // An absent reader would still inherit PUBLIC. NULL datacl is PostgreSQL's
 // implicit database ACL, not an empty grant set (in particular for TEMPORARY).
 const baselineSql = `WITH namespaces AS (
-  SELECT oid, nspname, nspowner, nspacl FROM pg_namespace
+  SELECT oid, nspname, nspacl FROM pg_namespace
   WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
 ), relations AS (
-  SELECT c.oid, c.relkind, c.relowner, c.relacl FROM pg_class c JOIN namespaces n ON n.oid = c.relnamespace
+  SELECT c.oid, c.relkind, c.relacl FROM pg_class c JOIN namespaces n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
 ), reader AS (
   SELECT oid, rolcanlogin, rolinherit, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
@@ -86,13 +86,19 @@ SELECT
   CASE WHEN r.oid IS NULL THEN false ELSE r.rolinherit END AS reader_inherit,
   CASE WHEN r.oid IS NULL THEN false ELSE
     r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls END AS reader_privileged,
-  EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid OR m.roleid = r.oid) AS reader_membership,
+  -- PostgreSQL can create a reverse ADMIN-only grant without granting role access.
+  EXISTS (SELECT 1 FROM pg_auth_members m
+    WHERE m.member = r.oid
+      OR (m.roleid = r.oid AND NOT (m.admin_option AND NOT m.set_option AND NOT m.inherit_option))
+  ) AS reader_membership,
   CASE WHEN r.oid IS NULL THEN false ELSE has_database_privilege(r.oid, d.oid, 'CONNECT') END AS reader_connect,
   CASE WHEN r.oid IS NULL THEN false ELSE has_database_privilege(r.oid, d.oid, 'CREATE') END AS reader_database_create,
   CASE WHEN r.oid IS NULL THEN false ELSE has_database_privilege(r.oid, d.oid, 'TEMPORARY') END AS reader_database_temporary,
   CASE WHEN r.oid IS NULL THEN false ELSE has_schema_privilege(r.oid, target.oid, 'USAGE') END AS reader_schema_usage,
-  (r.oid IS NOT NULL AND (r.oid = d.datdba OR EXISTS (SELECT 1 FROM namespaces WHERE nspowner = r.oid)
-    OR EXISTS (SELECT 1 FROM relations WHERE relowner = r.oid))) AS reader_owns_objects,
+  (r.oid IS NOT NULL AND (r.oid = d.datdba OR EXISTS (
+    SELECT 1 FROM pg_shdepend s
+    WHERE s.dbid = d.oid AND s.refclassid = 'pg_authid'::regclass AND s.refobjid = r.oid AND s.deptype = 'o'
+  ))) AS reader_owns_objects,
   EXISTS (SELECT 1 FROM reader_object_acl WHERE kind = 'schema_create' AND allowed) AS reader_schema_create,
   EXISTS (SELECT 1 FROM reader_object_acl WHERE kind = 'relation_read' AND allowed) AS reader_relation_read,
   EXISTS (SELECT 1 FROM reader_object_acl WHERE kind = 'relation_dml' AND allowed) AS reader_relation_dml,
