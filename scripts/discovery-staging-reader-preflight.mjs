@@ -445,9 +445,31 @@ export function formatDiscoveryStagingReaderPreflightFailure(receipt) {
   return `Discovery staging reader ACL preflight: ${receipt.outcome}; reasons=${receipt.reasons.join(",")}${databaseAcl}${impactSuffix}`;
 }
 
+export function formatDiscoveryStagingReaderAclLog(receipt) {
+  const outcome = receipt?.outcome;
+  if (!["blocked", "unknown", "compliant_existing_reader", "clean_absent_reader"].includes(outcome)) return null;
+
+  const sibling = receipt.sibling_database_acl;
+  const siblingOutcome = sibling === undefined ? null : sibling?.outcome;
+  const publicConnect = sibling?.counts?.publicConnect ?? null;
+  if (sibling !== undefined && !["unknown", "no-public-connect", "public-connect-present"].includes(siblingOutcome))
+    return null;
+  if (siblingOutcome === "no-public-connect") {
+    if (publicConnect !== 0) return null;
+  } else if (siblingOutcome === "public-connect-present") {
+    if (!Number.isSafeInteger(publicConnect) || publicConnect <= 0) return null;
+  } else if (publicConnect !== null) {
+    return null;
+  }
+  const projection = { outcome, sibling_database_acl: { outcome: siblingOutcome, publicConnect } };
+  return `Discovery staging reader ACL receipt: ${JSON.stringify(projection)}`;
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const receipt = await runDiscoveryStagingReaderPreflight(process.argv.slice(2), process.env);
   process.stdout.write(`${JSON.stringify(receipt)}\n`);
+  const log = formatDiscoveryStagingReaderAclLog(receipt);
+  if (log !== null) process.stderr.write(`${log}\n`);
   const failure = formatDiscoveryStagingReaderPreflightFailure(receipt);
   if (failure !== null) {
     process.stderr.write(`${failure}\n`);

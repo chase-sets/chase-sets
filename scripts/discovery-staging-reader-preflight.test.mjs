@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import {
+  formatDiscoveryStagingReaderAclLog,
   formatDiscoveryStagingReaderPreflightFailure,
   runDiscoveryStagingReaderPreflight,
 } from "./discovery-staging-reader-preflight.mjs";
@@ -96,10 +97,61 @@ const siblingCounts = {
 };
 const siblingEvidence = { outcome: "public-connect-present", counts: siblingCounts };
 
-it.each([true, false])("writes the real CLI receipt and only logs measured impact (measured=%s)", (measured) => {
-  const cli = new URL("./discovery-staging-reader-preflight.mjs", import.meta.url);
-  const pool = new URL("../infrastructure/event-core-postgres/pool.ts", import.meta.url);
-  const database = `import { EventEmitter } from "node:events";
+it.each([
+  [undefined, null, null],
+  [{ outcome: "unknown" }, "unknown", null],
+  [{ outcome: "no-public-connect", counts: { publicConnect: 0 } }, "no-public-connect", 0],
+  [siblingEvidence, "public-connect-present", 2],
+])("logs only the typed ACL projection (%j)", (sibling, outcome, publicConnect) => {
+  expect(
+    formatDiscoveryStagingReaderAclLog({
+      outcome: "clean_absent_reader",
+      baseline: { omitted: syntheticSecret },
+      ...(sibling === undefined ? {} : { sibling_database_acl: sibling }),
+    }),
+  ).toBe(
+    `Discovery staging reader ACL receipt: ${JSON.stringify({
+      outcome: "clean_absent_reader",
+      sibling_database_acl: { outcome, publicConnect },
+    })}`,
+  );
+});
+
+it.each(
+  [
+    null,
+    [{ outcome: "clean_absent_reader" }, { outcome: "blocked" }],
+    { outcome: { unrelated: syntheticSecret } },
+    { outcome: "blocked", sibling_database_acl: { outcome: { unrelated: syntheticSecret } } },
+    { outcome: "blocked", sibling_database_acl: { outcome: "unknown", counts: { publicConnect: 0 } } },
+    { outcome: "blocked", sibling_database_acl: { outcome: "no-public-connect" } },
+    { outcome: "blocked", sibling_database_acl: { outcome: "no-public-connect", counts: { publicConnect: "0" } } },
+    { outcome: "blocked", sibling_database_acl: { outcome: "no-public-connect", counts: { publicConnect: 1 } } },
+    { outcome: "blocked", sibling_database_acl: { outcome: "public-connect-present", counts: { publicConnect: 0 } } },
+    { outcome: "blocked", sibling_database_acl: { outcome: "public-connect-present", counts: { publicConnect: 1.5 } } },
+    {
+      outcome: "blocked",
+      sibling_database_acl: {
+        outcome: "public-connect-present",
+        counts: { publicConnect: Number.MAX_SAFE_INTEGER + 1 },
+      },
+    },
+  ].map((receipt) => ({ receipt })),
+)("omits contradictory or malformed ACL projections ($receipt)", ({ receipt }) => {
+  expect(formatDiscoveryStagingReaderAclLog(receipt)).toBeNull();
+});
+
+it.each([
+  { blocked: true, measured: true },
+  { blocked: true, measured: false },
+  { blocked: false, measured: false },
+])(
+  "writes the real CLI receipt without changing its status (blocked=$blocked, measured=$measured)",
+  ({ blocked, measured }) => {
+    const baseline = blocked ? publicTemp : clean;
+    const cli = new URL("./discovery-staging-reader-preflight.mjs", import.meta.url);
+    const pool = new URL("../infrastructure/event-core-postgres/pool.ts", import.meta.url);
+    const database = `import { EventEmitter } from "node:events";
     export { admitPostgresClientConnection } from ${JSON.stringify(pool.href)};
     export function createPgClient() {
       return Object.assign(new EventEmitter(), {
@@ -107,7 +159,7 @@ it.each([true, false])("writes the real CLI receipt and only logs measured impac
         async end() {},
         async query(sql) {
           if (sql.startsWith("SELECT (")) return { rows: [{ ok: true }] };
-          if (sql.startsWith("WITH namespaces AS")) return { rows: [${JSON.stringify(publicTemp)}] };
+          if (sql.startsWith("WITH namespaces AS")) return { rows: [${JSON.stringify(baseline)}] };
           if (sql.startsWith("WITH target_database AS")) return { rows: ${JSON.stringify(measured ? [impactRow] : [])} };
           if (sql.startsWith("WITH sibling AS")) return { rows: [${JSON.stringify(siblingCounts)}] };
           if (sql.startsWith("BEGIN ") || sql.startsWith("SET LOCAL ") || sql === "ROLLBACK") return {};
@@ -115,56 +167,64 @@ it.each([true, false])("writes the real CLI receipt and only logs measured impac
         },
       });
     }`;
-  const preload = `import { registerHooks } from "node:module";
+    const preload = `import { registerHooks } from "node:module";
     registerHooks({ resolve(specifier, context, nextResolve) {
       if (context.parentURL === ${JSON.stringify(cli.href)} && specifier === "../infrastructure/event-core-postgres/pool.ts")
         return { url: ${JSON.stringify("data:text/javascript," + encodeURIComponent(database))}, shortCircuit: true };
       return nextResolve(specifier, context);
     }});`;
-  const temp = mkdtempSync(join(tmpdir(), "discovery-reader-cli-"));
-  const authorityPath = join(temp, "discovery-staging-reader-preflight-authority.json");
-  try {
-    const url = new URL(connectionString);
-    url.searchParams.set("sslrootcert", managedPostgresRunnerCaPath(temp));
-    writeFileSync(authorityPath, JSON.stringify({ clusterId, connectionString: url.href }));
-    const result = spawnSync(
-      process.execPath,
-      ["--import", "tsx", "--import", "data:text/javascript," + encodeURIComponent(preload), fileURLToPath(cli)],
-      {
-        cwd: fileURLToPath(new URL("..", import.meta.url)),
-        env: { ...env, RUNNER_TEMP: temp, TEMP: temp, TMP: temp, TMPDIR: temp, TSX_DISABLE_CACHE: "1" },
-        encoding: "utf8",
-        timeout: 10_000,
-      },
-    );
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(1);
-    const impact = measured
-      ? {
-          status: "measured",
-          application_owner_temp: "retained",
-          public_temp_grantor: "database_owner",
-          wake_listener: { present: true, login: true, connect_after_public_temp_removal: true, temp: "public_only" },
-          session_visibility_limited: true,
-          other_session_roles: { observed: 3, public_only: 1, unknown: 1 },
-          other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
-        }
-      : missingImpact;
-    expect(JSON.parse(result.stdout)).toEqual({
-      outcome: "blocked",
-      reasons: ["public_database_temporary"],
-      baseline: publicTemp,
-      public_temp_impact: impact,
-      sibling_database_acl: siblingEvidence,
-    });
-    const prefix =
-      "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false";
-    expect(result.stderr).toBe(prefix + (measured ? "; public_temp_impact=" + JSON.stringify(impact) : "") + "\n");
-  } finally {
-    rmSync(authorityPath, { force: true });
-    rmdirSync(temp);
-  }
-});
+    const temp = mkdtempSync(join(tmpdir(), "discovery-reader-cli-"));
+    const authorityPath = join(temp, "discovery-staging-reader-preflight-authority.json");
+    try {
+      const url = new URL(connectionString);
+      url.searchParams.set("sslrootcert", managedPostgresRunnerCaPath(temp));
+      writeFileSync(authorityPath, JSON.stringify({ clusterId, connectionString: url.href }));
+      const result = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--import", "data:text/javascript," + encodeURIComponent(preload), fileURLToPath(cli)],
+        {
+          cwd: fileURLToPath(new URL("..", import.meta.url)),
+          env: { ...env, RUNNER_TEMP: temp, TEMP: temp, TMP: temp, TMPDIR: temp, TSX_DISABLE_CACHE: "1" },
+          encoding: "utf8",
+          timeout: 10_000,
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(blocked ? 1 : 0);
+      const impact = measured
+        ? {
+            status: "measured",
+            application_owner_temp: "retained",
+            public_temp_grantor: "database_owner",
+            wake_listener: { present: true, login: true, connect_after_public_temp_removal: true, temp: "public_only" },
+            session_visibility_limited: true,
+            other_session_roles: { observed: 3, public_only: 1, unknown: 1 },
+            other_temp_relation_owners: { observed: 2, public_only: 1, unknown: 0 },
+          }
+        : missingImpact;
+      const outcome = blocked ? "blocked" : "clean_absent_reader";
+      expect(JSON.parse(result.stdout)).toEqual({
+        outcome,
+        reasons: blocked ? ["public_database_temporary"] : [],
+        baseline,
+        ...(blocked ? { public_temp_impact: impact } : {}),
+        sibling_database_acl: siblingEvidence,
+      });
+      const log = `Discovery staging reader ACL receipt: ${JSON.stringify({
+        outcome,
+        sibling_database_acl: { outcome: "public-connect-present", publicConnect: 2 },
+      })}\n`;
+      const failure =
+        "Discovery staging reader ACL preflight: blocked; reasons=public_database_temporary; database_acl_implicit=false";
+      expect(result.stderr).toBe(
+        log + (blocked ? failure + (measured ? "; public_temp_impact=" + JSON.stringify(impact) : "") + "\n" : ""),
+      );
+    } finally {
+      rmSync(authorityPath, { force: true });
+      rmdirSync(temp);
+    }
+  },
+);
 
 function fixture(rows = [clean], session = [{ ok: true }], impact = [impactRow], sibling = [siblingCounts]) {
   const client = Object.assign(new EventEmitter(), {

@@ -65,6 +65,8 @@ no admin credential, Kubernetes context, or SQL mutation is involved.
 Record the exact run and attempt and its sanitized job summary. On refusal the
 failed step log also shows the outcome and fixed reason codes, without query
 or connection details. No summary or `unknown` means no usable baseline.
+The compact `Discovery staging reader ACL receipt` log is diagnostic only:
+it does not replace the exact protected run and its full sanitized summary.
 `blocked` lists the observed conditions;
 for `public_database_temporary`, `database_acl_implicit: true` means the grant
 comes from PostgreSQL's built-in database ACL, not a stored explicit grant. A
