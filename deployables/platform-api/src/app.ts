@@ -7,9 +7,11 @@ import {
   createPostgresAgentWebhookOutbox,
   fenceAgentGrantActor,
   createConnectorOAuthService,
+  createRegistrationAdmissionHostPort,
   readAuthSessionAuthority,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type ReceiptLookupActorOptions,
+  type RegistrationAdmissionHostConfig,
   type RevokeAgentGrantPaymentInstruments,
 } from "@chase-sets/auth/server";
 import {
@@ -272,6 +274,7 @@ export type BuildPlatformApiOptions = Readonly<{
 export function createPlatformApiHost(
   options: Parameters<typeof createApiHost>[2] &
     Readonly<{
+      hostPorts?: Readonly<{ registrationAdmission?: Partial<RegistrationAdmissionHostConfig> }>;
       runtimeProfile?: PlatformApiRuntimeProfile;
       controlPlane?: PlatformControlPlane;
       workSignalStore?: ProjectionWakeStatusWorkSignalStore;
@@ -388,12 +391,10 @@ export function createPlatformApiHost(
   const savedListProductCatalog: CollectionsHostPorts["savedListProductCatalog"] = catalogPool
     ? createCatalogSavedListProductLookup(catalogPool)
     : undefined;
-  const configuredRegistrationAdmission = (options.hostPorts as Record<string, unknown> | undefined)
-    ?.registrationAdmission as Record<string, unknown> | undefined;
-  const registrationAdmission = {
-    ...(configuredRegistrationAdmission ?? {}),
-    ...(publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : {}),
-  };
+  const registrationAdmission = createRegistrationAdmissionHostPort({
+    configured: options.hostPorts?.registrationAdmission,
+    admittedWaitlistLookup: publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : undefined,
+  });
   const policyConsoleCrossContextSources = [
     createPaymentsPolicyConsoleSource(paymentsPool, () => readPolicyConsoleWritePort(runtime?.services.payments)),
     createIdentityPolicyConsoleSource(identityPool, () => readPolicyConsoleWritePort(runtime?.services.identity)),

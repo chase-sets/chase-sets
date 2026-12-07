@@ -127,8 +127,12 @@ describe("Registration admission host capability", () => {
     expect(compose(false).admission.findAdmittedWaitlistSignupByEmail).toBeUndefined();
   });
 
-  it("takes the waitlist lookup from the owning server export, not a host callback", () => {
+  it("takes the admission port and waitlist lookup from their owning server exports", () => {
     const source = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+    expect(source).toMatch(
+      /import \{[^}]*\bcreateRegistrationAdmissionHostPort\b[^}]*\} from "@chase-sets\/auth\/server";/,
+    );
+    expect(source).toContain("const registrationAdmission = createRegistrationAdmissionHostPort(");
     expect(source).toMatch(
       /import \{[^}]*\bcreateAdmittedWaitlistSignupLookup\b[^}]*\} from "@chase-sets\/public-presence\/server";/,
     );

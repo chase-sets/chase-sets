@@ -221,6 +221,18 @@ const noopAgentWebhookOrderResolvers: AgentWebhookOrderResolvers = {
   resolveWebhookTargets: async () => [],
 };
 
+export function createRegistrationAdmissionHostPort({
+  configured,
+  admittedWaitlistLookup,
+}: Readonly<{
+  configured: Partial<RegistrationAdmissionHostConfig> | undefined;
+  admittedWaitlistLookup:
+    | Required<Pick<RegistrationAdmissionHostConfig, "findAdmittedWaitlistSignupByEmail">>
+    | undefined;
+}>): Partial<RegistrationAdmissionHostConfig> {
+  return { ...configured, ...admittedWaitlistLookup };
+}
+
 function resolveRegistrationAdmissionConfig(
   config: RegistrationAdmissionHostConfig | undefined,
 ): RegistrationAdmissionHostConfig {
