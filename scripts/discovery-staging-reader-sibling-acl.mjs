@@ -23,7 +23,9 @@ const fields = ["siblingDatabases", "publicConnect", "publicConnectAndTemporary"
 // pg_has_role resolves the implicit pg_database_owner membership in the current
 // database. Refuse that special grantee instead of interpreting it for a sibling.
 const impactSql = `WITH exposed AS MATERIALIZED (
-  SELECT d.oid, d.datdba, COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba)) AS acl
+  SELECT d.oid, d.datdba, d.datistemplate,
+    d.datname::text !~ '^chase_sets_staging_' AS outside_context_prefix,
+    COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba)) AS acl
   FROM pg_catalog.pg_database d
   WHERE d.datallowconn AND d.datname <> current_database()
     AND EXISTS (
@@ -44,6 +46,14 @@ const impactSql = `WITH exposed AS MATERIALIZED (
 )
 SELECT (SELECT count(*)::int FROM exposed) AS "exposedDatabases",
   (SELECT count(*)::int FROM exposed WHERE datdba = session_user::regrole) AS "directlyOwnedBySession",
+  (SELECT count(*)::int FROM exposed WHERE outside_context_prefix) AS "outsideContextPrefixDatabases",
+  (SELECT count(*)::int FROM exposed d JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = d.datdba
+    WHERE d.outside_context_prefix AND owner_role.rolsuper) AS "outsideContextPrefixSuperuserOwnedDatabases",
+  (SELECT count(*)::int FROM exposed WHERE datistemplate) AS "exposedTemplateDatabases",
+  (SELECT count(*)::int FROM exposed d WHERE EXISTS (
+    SELECT 1 FROM pg_catalog.aclexplode(d.acl) a
+    WHERE a.grantee = 0 AND a.privilege_type = 'CONNECT' AND a.grantor <> d.datdba
+  )) AS "nonOwnerPublicConnectGrantDatabases",
   (SELECT count(DISTINCT database_oid)::int FROM public_only) AS "databasesWithPublicOnlyLogin",
   (SELECT count(*)::int FROM public_only) AS "publicOnlyLoginPairs",
   (SELECT count(*)::int FROM public_only p WHERE EXISTS (
@@ -55,6 +65,10 @@ WHERE current_database() = 'chase_sets_staging_discovery'
 const impactFields = [
   "exposedDatabases",
   "directlyOwnedBySession",
+  "outsideContextPrefixDatabases",
+  "outsideContextPrefixSuperuserOwnedDatabases",
+  "exposedTemplateDatabases",
+  "nonOwnerPublicConnectGrantDatabases",
   "databasesWithPublicOnlyLogin",
   "publicOnlyLoginPairs",
   "observedConnectedPublicOnlyPairs",
@@ -68,6 +82,10 @@ export function sanitizeDiscoveryStagingSiblingConnectImpact(row, publicConnect)
     row.exposedDatabases <= 0 ||
     row.exposedDatabases !== publicConnect ||
     row.directlyOwnedBySession > row.exposedDatabases ||
+    row.outsideContextPrefixDatabases > row.exposedDatabases ||
+    row.outsideContextPrefixSuperuserOwnedDatabases > row.outsideContextPrefixDatabases ||
+    row.exposedTemplateDatabases > row.exposedDatabases ||
+    row.nonOwnerPublicConnectGrantDatabases > row.exposedDatabases ||
     row.databasesWithPublicOnlyLogin > row.exposedDatabases ||
     row.databasesWithPublicOnlyLogin > row.publicOnlyLoginPairs ||
     (row.databasesWithPublicOnlyLogin === 0 && row.publicOnlyLoginPairs !== 0) ||

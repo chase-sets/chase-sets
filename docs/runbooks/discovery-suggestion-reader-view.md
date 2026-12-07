@@ -132,7 +132,12 @@ how many of those pairs have an observed connection. A non-PUBLIC CONNECT
 grant usable by a login, including an inherited grant, is not counted as a
 dependency on PUBLIC. The count excludes superusers and refuses ambiguous
 implicit `pg_database_owner` grants. Observed connections are a subset, not a
-complete list of clients. No database or role names are retained. This is scope
+complete list of clients. Among exposed databases it also counts names
+outside the staging-context prefix, how many of those have a superuser owner,
+connectable templates, and databases with a PUBLIC CONNECT grant from a
+grantor other than the current database owner. The naming prefix does not
+establish management ownership, and the counts do not establish authority
+to act as any owner or grantor. No database or role names are retained. This is scope
 evidence only: prove authority and preserved access separately before changing
 any shared ACL, and never use this receipt to advance the provisioning gate.
 

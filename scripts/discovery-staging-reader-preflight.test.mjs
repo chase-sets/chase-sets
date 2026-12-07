@@ -100,6 +100,10 @@ const siblingEvidence = { outcome: "public-connect-present", counts: siblingCoun
 const connectImpact = {
   exposedDatabases: 2,
   directlyOwnedBySession: 0,
+  outsideContextPrefixDatabases: 2,
+  outsideContextPrefixSuperuserOwnedDatabases: 1,
+  exposedTemplateDatabases: 1,
+  nonOwnerPublicConnectGrantDatabases: 0,
   databasesWithPublicOnlyLogin: 2,
   publicOnlyLoginPairs: 5,
   observedConnectedPublicOnlyPairs: 3,

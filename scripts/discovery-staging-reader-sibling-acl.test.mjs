@@ -56,6 +56,10 @@ test("wrong database, row shape, counts and read errors reveal no database ident
 const impact = {
   exposedDatabases: 4,
   directlyOwnedBySession: 1,
+  outsideContextPrefixDatabases: 2,
+  outsideContextPrefixSuperuserOwnedDatabases: 1,
+  exposedTemplateDatabases: 1,
+  nonOwnerPublicConnectGrantDatabases: 1,
   databasesWithPublicOnlyLogin: 3,
   publicOnlyLoginPairs: 7,
   observedConnectedPublicOnlyPairs: 2,
@@ -74,6 +78,10 @@ test("sizes preservation with inherited CONNECT excluded, without returning cata
         assert.match(sql, /pg_catalog\.pg_has_role\(r\.oid, g\.grantee, 'USAGE'\)/u);
         assert.match(sql, /a\.datid = p\.database_oid AND a\.usesysid = p\.role_oid/u);
         assert.match(sql, /datdba = session_user::regrole/u);
+        assert.match(sql, /d\.datname::text !~ '\^chase_sets_staging_' AS outside_context_prefix/u);
+        assert.match(sql, /owner_role\.oid = d\.datdba\s+WHERE d\.outside_context_prefix AND owner_role\.rolsuper/u);
+        assert.match(sql, /WHERE datistemplate\) AS "exposedTemplateDatabases"/u);
+        assert.match(sql, /a\.grantee = 0 AND a\.privilege_type = 'CONNECT' AND a\.grantor <> d\.datdba/u);
         assert.match(sql, /NOT EXISTS \(SELECT 1 FROM connect_grant WHERE grantee = 'pg_database_owner'::regrole\)/u);
         assert.doesNotMatch(sql.replace(/'[^']*'/gu, ""), /;|\b(?:GRANT|REVOKE|ALTER|INSERT|UPDATE|DELETE)\b/u);
         return { rows: [impact] };
@@ -91,6 +99,10 @@ test("unknown or contradictory CONNECT impact never becomes a preservation plan"
     [impact, impact],
     [{ ...impact, exposedDatabases: 3 }],
     [{ ...impact, directlyOwnedBySession: 5 }],
+    [{ ...impact, outsideContextPrefixDatabases: 5 }],
+    [{ ...impact, outsideContextPrefixSuperuserOwnedDatabases: 3 }],
+    [{ ...impact, exposedTemplateDatabases: 5 }],
+    [{ ...impact, nonOwnerPublicConnectGrantDatabases: 5 }],
     [{ ...impact, databasesWithPublicOnlyLogin: 0 }],
     [{ ...impact, publicOnlyLoginPairs: 2 }],
     [{ ...impact, observedConnectedPublicOnlyPairs: 8 }],
