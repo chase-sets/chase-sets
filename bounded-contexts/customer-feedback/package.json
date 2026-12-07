@@ -37,6 +37,6 @@
     "@chase-sets/primitives": "workspace:*",
     "hono": "^4.13.13",
     "react": "^19.2.5",
-    "react-router": "^7.18.4"
+    "react-router": "^7.18.5"
   }
 }
