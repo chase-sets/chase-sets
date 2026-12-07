@@ -1919,9 +1919,11 @@ describe("discover-idle-drafts (#9964)", () => {
       "`idle_draft_recheck`",
       "`destroy-preview`",
       // D5
-      "`platform-pr-<n>`",
       "`platform-preview-pr-<n>`",
-      "fail once",
+      "Joining the queue does not cancel another waiting job",
+      "closed-PR dispatch verifies closure again inside that lock",
+      "idle-draft re-check still runs before the lock",
+      "Daily cleanup retains a separate batch key and revalidates each target",
       // Hand re-check
       "gh workflow run platform-preview-cleanup.yml --ref main -f pr_number=<n> -f idle_draft_recheck=true",
     ]) {

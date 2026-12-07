@@ -736,6 +736,8 @@ const reviewedStepInsertions = [
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 7 },
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 8 },
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 9 },
+  // #9881: validate manual inputs before any of the existing discovery steps; no grant moves to the new step.
+  { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "discover-preview-cleanup", position: 1 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 28 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 52 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 28 },
