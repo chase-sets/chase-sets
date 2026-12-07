@@ -78,7 +78,6 @@ jobs:
       DOKS_CLUSTER_IDENTITY: ${{ vars.DOKS_EXPECTED_PRODUCTION_CLUSTER_UID }}
       DOKS_ARGO_ROLLOUTS_ENABLED: ${{ vars.PRODUCTION_ARGO_ROLLOUTS_ENABLED }}
       DOKS_ADMITTED_AT: ${{ needs.admit.outputs.admitted_at }}
-      KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -114,6 +113,7 @@ jobs:
       - name: Bind the production DOKS state and current context
         working-directory: infrastructure/digitalocean/doks
         env:
+          KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -147,6 +147,7 @@ jobs:
 
       - name: Execute the one production add-on maintenance attempt
         env:
+          KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
           GH_TOKEN: ${{ github.token }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ !inputs.preflight_only && secrets.DIGITALOCEAN_ACCESS_TOKEN || '' }}
         run: |
@@ -169,4 +170,6 @@ jobs:
 
       - name: Remove temporary production context and capture
         if: always()
+        env:
+          KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
         run: rm -f -- "$KUBECONFIG" "$RUNNER_TEMP/doks-production-addon-capture.json"

@@ -521,6 +521,7 @@ test("the workflow's only protected job uses existing production authority and g
   const bind = steps.find(({ name }) => name === "Bind the production DOKS state and current context");
   const apply = steps.find(({ name }) => name === "Execute the one production add-on maintenance attempt");
   const upload = steps.find(({ name }) => name === "Upload production add-on readback");
+  const cleanup = steps.find(({ name }) => name === "Remove temporary production context and capture");
   const guard = steps.find(
     ({ name }) => name === "Verify the production dispatch before credentials and install locked root tooling",
   );
@@ -530,6 +531,11 @@ test("the workflow's only protected job uses existing production authority and g
   expect(bind.run).toContain(`--expiry-seconds ${productionTiming.credentialMs / 1000}`);
   expect(workflow.jobs.maintain["timeout-minutes"]).toBe(productionTiming.jobMs / 60_000);
   expect(workflow.jobs.maintain.env.DOKS_ADMITTED_AT).toBe("${{ needs.admit.outputs.admitted_at }}");
+  expect(workflow.jobs.maintain.env.KUBECONFIG).toBeUndefined();
+  const kubeconfig = "${{ runner.temp }}/doks-production-maintenance.kubeconfig";
+  expect(steps.filter((step) => step.env?.KUBECONFIG !== undefined)).toEqual([bind, apply, cleanup]);
+  for (const step of [bind, apply, cleanup]) expect(step.env.KUBECONFIG).toBe(kubeconfig);
+  expect(cleanup.if).toBe("always()");
   expect(apply.env.DIGITALOCEAN_ACCESS_TOKEN).toContain("!inputs.preflight_only");
   expect(upload).toMatchObject({ if: "inputs.preflight_only == false", with: { "if-no-files-found": "error" } });
   expect(
