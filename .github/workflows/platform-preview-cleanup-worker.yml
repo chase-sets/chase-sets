@@ -339,11 +339,23 @@ jobs:
           CONTEXT_OUTCOME: ${{ steps.preview-context.outcome }}
         run: |
           set -euo pipefail
+          recheck_closed_pr() {
+            local pr_record
+            if pr_record="$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null)"; then
+              if node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" "$@" \
+                <<< "$pr_record" >/dev/null 2>&1; then
+                return 0
+              fi
+              echo "GitHub PR record rejected by the closure and identity verifier." >&2
+            else
+              echo "GitHub PR lookup failed (exit $?)." >&2
+            fi
+            return 1
+          }
           # This job already holds the per-PR concurrency group. Do not rely
           # on the earlier dispatch or a prior read that can predate a reopen.
           if [ "$EVENT_NAME" = "schedule" ]; then
-            if ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null |
-              node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if ! recheck_closed_pr; then
               echo "Skipping scheduled cleanup for PR $PR_NUMBER: current closure not confirmed."
               exit 0
             fi
@@ -353,8 +365,7 @@ jobs:
               echo "Closed preview cleanup requires a numbered PR and the default branch." >&2
               exit 1
             fi
-            if ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null |
-              node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH" "$EXPECTED_PR_HEAD" >/dev/null 2>&1; then
+            if ! recheck_closed_pr "$DEFAULT_BRANCH" "$EXPECTED_PR_HEAD"; then
               echo "Closed preview cleanup refused: exact closed PR was not confirmed." >&2
               exit 1
             fi

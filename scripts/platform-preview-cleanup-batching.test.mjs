@@ -93,6 +93,8 @@ function fixtureTargets(count) {
 function executeClosedRecheck({
   pr,
   apiFailure = false,
+  apiExit = apiFailure ? 1 : 0,
+  apiOutput = JSON.stringify(pr),
   guarded = true,
   refType = "branch",
   refName = "main",
@@ -126,7 +128,7 @@ function executeClosedRecheck({
       "-c",
       [
         'timeout() { test "$1" = 30s || return 9; shift; "$@"; }',
-        'gh() { printf "%s\\n" "$*" > "$RUNNER_TEMP/calls"; printf "%s\\n" "$FIXTURE_PR"; test "$FIXTURE_API_FAILURE" = false; }',
+        'gh() { printf "%s\\n" "$*" > "$RUNNER_TEMP/calls"; printf "%s\\n" "$FIXTURE_PR"; printf "%s\\n" "fixture raw GitHub diagnostic" >&2; return "$FIXTURE_API_EXIT"; }',
         'kubectl() { test "$*" = "get namespace chase-sets-pr-$PR_NUMBER -o json --request-timeout=15s" && printf "%s\\n" "$FIXTURE_NAMESPACE"; }',
         run,
         ...(runCleanup
@@ -151,8 +153,8 @@ function executeClosedRecheck({
         EVENT_NAME: eventName,
         DEFAULT_BRANCH: "main",
         EXPECTED_PR_HEAD: expectedHead,
-        FIXTURE_API_FAILURE: String(apiFailure),
-        FIXTURE_PR: JSON.stringify(pr),
+        FIXTURE_API_EXIT: String(apiExit),
+        FIXTURE_PR: apiOutput,
         FIXTURE_NAMESPACE: JSON.stringify(idleNamespace ?? null),
         GITHUB_OUTPUT: outputFile,
         GITHUB_REF_NAME: refName,
@@ -209,6 +211,21 @@ describe("closed preview cleanup re-check", () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.target?.trim()).toBe("12259");
+  });
+
+  it.each([
+    ["lookup failure with a valid record", { apiExit: 1 }, "GitHub PR lookup failed (exit 1)"],
+    ["lookup timeout with a valid record", { apiExit: 124 }, "GitHub PR lookup failed (exit 124)"],
+    ["successful lookup of malformed JSON", { apiOutput: "fixture raw payload" }, "GitHub PR record rejected"],
+    ["successful lookup of the wrong head", { expectedHead: "a".repeat(40) }, "GitHub PR record rejected"],
+  ])("reports %s without exposing raw diagnostics or making an authorized target", (_label, options, reason) => {
+    const result = executeClosedRecheck({ pr: closedPullRequest, ...options, runCleanup: true });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(reason);
+    expect(result.stderr).not.toContain("fixture raw");
+    expect(result.target).toBeNull();
+    expect(result.output).toBeNull();
+    expect(result.provider).toBeNull();
   });
 
   it.each([
