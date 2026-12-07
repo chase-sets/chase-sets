@@ -32,6 +32,15 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 it("registers the production lock monitor as advisory, not release selection or deployment", () => {
   expect(releaseQualificationScopeRegistry.workflows["platform-production-lock-monitor.yml"]).toBe("ci");
 });
+it("applies persistent release qualification to changes in reusable preview teardown", () => {
+  const filePath = ".github/workflows/platform-preview-cleanup-worker.yml";
+  const record = runFixture({
+    files: [{ path: filePath, status: "M", content: readFileSync(path.join(repoRoot, filePath), "utf8") }],
+  });
+  expect(record.class).toBe("persistent_required");
+  expect(record.reasonCodes).toContain("deployment_release_workflow");
+  expect(record.failClosed).toBeNull();
+});
 const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
 const git = (args) => execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 

@@ -809,6 +809,28 @@ function movePreviewCleanupWorker(record) {
   };
 }
 
+const previewCleanupWorkerCallDelta = [
+  ["CHASE_SETS_DISCORD_INVITE_URL", "application-runtime"],
+  ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["EASYPOST_API_KEY", "marketplace-ops"],
+  ["PLATFORM_ADMIN_EMAIL", "application-runtime"],
+  ["PLATFORM_ADMIN_PASSWORD", "application-runtime"],
+  ["PLATFORM_INTERNAL_AUTH_SECRET", "application-runtime"],
+  ["SPACES_ACCESS_ID", "terraform-infra"],
+  ["SPACES_SECRET_KEY", "terraform-infra"],
+  ["STRIPE_CONNECT_WEBHOOK_SECRET", "marketplace-ops"],
+  ["STRIPE_PUBLISHABLE_KEY", "marketplace-ops"],
+  ["STRIPE_SECRET_KEY", "marketplace-ops"],
+  ["STRIPE_WEBHOOK_SECRET", "marketplace-ops"],
+  ["VOYAGE_API_KEY", "marketplace-ops"],
+].map(([secretName, purpose]) => ({
+  file: ".github/workflows/platform-preview-cleanup.yml",
+  jobId: "destroy-preview",
+  stepAnchor: "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+  secretName,
+  purpose,
+}));
+
 function applyTerraformProviderCacheStepInsertions(record) {
   return applyStepInsertions(record, reviewedTerraformProviderCacheStepInsertions);
 }
@@ -1243,6 +1265,7 @@ describe("managed Postgres authority source generator", () => {
       ]
         .map(applyQualificationStepInsertions)
         .map(movePreviewCleanupWorker)
+        .concat(previewCleanupWorkerCallDelta)
         .filter(
           (record) =>
             !(

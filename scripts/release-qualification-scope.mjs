@@ -319,6 +319,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-pr.yml": "release",
     "platform-preview-cleanup.yml": "release",
     "platform-preview-cleanup-observer.yml": "ci",
+    "platform-preview-cleanup-worker.yml": "release",
     "platform-preview-pool-census.yml": "ci",
     "platform-preview-wildcard-tls.yml": "release",
     "platform-production-memory-probe.yml": "ci",
