@@ -44,6 +44,8 @@ const reviewedSites = {
   // The worker's three calls are read-only PR lookups before preview destroy.
   ".github/workflows/platform-preview-cleanup-worker.yml": 3,
   ".github/workflows/platform-preview-cleanup.yml": 4,
+  // Both calls read the literal main ref; the production workflow cannot create issues.
+  ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
   ".github/workflows/platform-production.yml": 10,
   ".github/workflows/platform-registry-cleanup.yml": 1,
@@ -103,6 +105,8 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "8dcf8e471dbc235745b75244ef2967e5a78a8c21efe2b42f9b683397d5a08a7c",
   ".github/workflows/platform-preview-cleanup.yml": "fdd72c50a75a07f528b19afeed670f1acd276575c76b6a7a2cb787e9b2c427cf",
+  ".github/workflows/platform-production-cluster-addons.yml":
+    "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
   ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
