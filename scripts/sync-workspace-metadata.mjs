@@ -94,6 +94,20 @@ function buildTsconfigPaths(workspaces, rootDir) {
 
 const localizationRoot = "contracts/localization/locales";
 const englishLocaleRoot = `${localizationRoot}/en`;
+const legacyPricingLocale = `${englishLocaleRoot}/pricing.ts`;
+const pricingHealthLocale = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+const pricingHealthStart = "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY";
+const pricingHealthEnd = "  // END GENERATED PRICING HEALTH COMPATIBILITY";
+
+function splitPricingHealthCompatibility(source) {
+  const sections = source.split(pricingHealthStart);
+  const tail = sections[1]?.split(pricingHealthEnd);
+  if (sections.length === 1 && !source.includes(pricingHealthEnd)) return null;
+  if (sections.length !== 2 || tail?.length !== 2 || sections[0].includes(pricingHealthEnd)) {
+    throw new Error(`Invalid pricing-health compatibility markers in "${legacyPricingLocale}".`);
+  }
+  return { before: sections[0], after: tail[1] };
+}
 
 function gitErrorMessage(error) {
   if (error instanceof Error && error.message) {
@@ -200,6 +214,9 @@ function hasExportModifier(node) {
 }
 
 export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
+  // Only the remaining authored entries in the legacy module participate in key discovery.
+  const compatibility = filePath === legacyPricingLocale ? splitPricingHealthCompatibility(source) : null;
+  if (compatibility) source = compatibility.before + compatibility.after;
   const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const catalogDeclarations = new Map();
   const exportedNames = new Map();
@@ -213,7 +230,10 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
 
         const entries = staticCatalogEntries(declaration.initializer);
         if (entries !== null) {
-          catalogDeclarations.set(declaration.name.text, entries);
+          catalogDeclarations.set(declaration.name.text, {
+            entries,
+            body: unwrapExpression(declaration.initializer).getText(sourceFile).slice(1, -1),
+          });
           if (hasExportModifier(statement)) {
             exportedNames.set(declaration.name.text, declaration.name.text);
           }
@@ -235,9 +255,9 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
 
   const candidates = [...catalogDeclarations.entries()]
     .filter(([localName]) => exportedNames.has(localName))
-    .map(([localName, entries]) => ({
+    .map(([localName, catalog]) => ({
       exportName: exportedNames.get(localName),
-      entries,
+      ...catalog,
     }));
 
   if (candidates.length !== 1) {
@@ -252,6 +272,7 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     exportName: candidates[0].exportName,
     keys: candidates[0].entries.map(([key]) => key),
     entries: candidates[0].entries,
+    body: candidates[0].body,
   };
 }
 
@@ -455,6 +476,22 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
       content: buildLocaleMergeContent(outputPath, members, rootDir),
     };
   });
+
+  const pricingHealth = leafModules.find(({ filePath }) => filePath === pricingHealthLocale);
+  const pricingSource = sources.get(legacyPricingLocale);
+  const compatibility = pricingSource && splitPricingHealthCompatibility(pricingSource);
+  if (pricingHealth || compatibility) {
+    if (!pricingHealth || !compatibility) {
+      throw new Error(
+        `Pricing Health requires both "${pricingHealthLocale}" and the compatibility block in "${legacyPricingLocale}".`,
+      );
+    }
+    // Corten serializes in catalog order. Keep the generated literals at their original position.
+    outputs.push({
+      outputPath: legacyPricingLocale,
+      content: `${compatibility.before}${pricingHealthStart}${pricingHealth.body}${pricingHealthEnd}${compatibility.after}`,
+    });
+  }
 
   return {
     leafModules,

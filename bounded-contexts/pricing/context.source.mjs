@@ -1,6 +1,7 @@
 import marketEstimates from "./features/market-estimates/metadata.json" with { type: "json" };
 import marketRollups from "./features/market-rollups/metadata.json" with { type: "json" };
 import marketTrades from "./features/market-trades/metadata.json" with { type: "json" };
+import pricingHealth from "./features/pricing-health/metadata.json" with { type: "json" };
 import publicMarketPages from "./features/public-market-pages/metadata.json" with { type: "json" };
 
 export const contextManifest = {
@@ -80,7 +81,7 @@ export const contextManifest = {
   ],
   contextName: "pricing",
   packageName: "@chase-sets/pricing",
-  localeCatalogs: ["contracts/localization/locales/en/pricing.ts"],
+  localeCatalogs: ["contracts/localization/locales/en/pricing.ts", ...pricingHealth.localeCatalogs],
   ownedNouns: [
     "market-price",
     "market-price-snapshot",

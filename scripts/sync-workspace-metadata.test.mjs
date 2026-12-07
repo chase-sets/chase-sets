@@ -578,6 +578,41 @@ describe("owner-local localization bridge", () => {
     expect(snapshot).not.toContain("bounded-contexts");
   });
 
+  it("refreshes only the ordered Pricing Health compatibility block and rejects duplicate authorship", async () => {
+    const fixture = await createMetadataFixture();
+    const legacy = "contracts/localization/locales/en/pricing.ts";
+    const owner = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+    const before = [
+      "export const pricingEnglishTranslations = {",
+      '  "pricing.first": "First",',
+      "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY",
+    ].join("\n");
+    const after = [
+      "  // END GENERATED PRICING HEALTH COMPATIBILITY",
+      '  "pricing.last": "Last",',
+      "} as const;",
+      "",
+    ].join("\n");
+    const stale = `${before}\n  "pricing.health": "Old",\n${after}`;
+    const generated = `${before}\n  "pricing.health": "Health {value}",\n${after}`;
+    writeFixtureSource(fixture, legacy, stale);
+    writeFixtureSource(fixture, owner, 'export const health = {\n  "pricing.health": "Health {value}",\n} as const;\n');
+    fixture.trackedLocaleFiles.push(legacy);
+    expect(() => syncWorkspaceMetadata(fixture)).toThrow(/requires both/);
+    fixture.trackedLocaleFiles.push(owner);
+    syncWorkspaceMetadata(fixture);
+    const legacyPath = path.join(fixture.rootDir, legacy);
+    expect(readFileSync(legacyPath, "utf8")).toBe(generated);
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
+
+    writeFixtureSource(fixture, legacy, stale);
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).toThrow(/en\/pricing\.ts is stale/);
+    expect(readFileSync(legacyPath, "utf8")).toBe(stale);
+
+    writeFixtureSource(fixture, legacy, generated.replace('"pricing.last"', '"pricing.health"'));
+    expect(() => syncWorkspaceMetadata(fixture)).toThrow(/Duplicate localization key "pricing\.health"/);
+  });
+
   it("reports added, missing and deleted membership/output without mutation", async () => {
     const fixture = await createMetadataFixture();
     const nested = "contracts/localization/locales/en/nested/leaf.ts";
