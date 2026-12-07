@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { classifyChanges, resolveChangeScope } from "./change-scope.mjs";
+import { classifyChanges, listChangedFiles, resolveChangeScope } from "./change-scope.mjs";
 import { createCiGatePlan } from "./ci-gate-plan.mjs";
 import { platformPrChangeDoesNotAffectDb, platformPrWorkflow } from "./lib/platform-pr-db-scope.mjs";
 
@@ -35,6 +35,28 @@ jobs:
 `;
 
 const previewOnly = workflow.replace("run: deploy-preview", "run: guarded-preview");
+const lintOnly = workflow.replace("run: lint", "run: improved-lint");
+const localDbCallee = ".github/workflows/platform-preview-cleanup-worker.yml";
+const workflowWithDbCallee = workflow.replace(
+  "    runs-on: ubuntu-latest\n    steps:\n      - run: pnpm test:db",
+  `    uses: ./${localDbCallee}`,
+);
+const dbWorkspaces = [
+  {
+    name: "@chase-sets/discovery",
+    root: "bounded-contexts",
+    dirName: "discovery",
+    dir: path.resolve("bounded-contexts/discovery"),
+    packageJson: { scripts: { "test:db": "vitest run" } },
+  },
+  {
+    name: "@chase-sets/app-platform-api",
+    root: "deployables",
+    dirName: "platform-api",
+    dir: path.resolve("deployables/platform-api"),
+    packageJson: { scripts: { "test:db": "vitest run" } },
+  },
+];
 
 describe("Platform PR DB-scope proof", () => {
   it("accepts only isolated changes to existing jobs", () => {
@@ -70,6 +92,7 @@ describe("Platform PR DB-scope proof", () => {
         .replace("steps:\n      - run: guarded-preview", "steps: *lintSteps"),
     ],
     ["malformed YAML", "jobs: ["],
+    ["scalar steps", workflow.replace("steps:\n      - run: lint", "steps: not-a-list")],
     ["unchanged", workflow],
   ])("retains full scope for %s", (_name, candidate) => {
     expect(platformPrChangeDoesNotAffectDb(workflow, candidate)).toBe(false);
@@ -79,24 +102,40 @@ describe("Platform PR DB-scope proof", () => {
     const base = workflow.replace("needs: change-scope", "needs: [change-scope, workflow-lint]");
     expect(platformPrChangeDoesNotAffectDb(base, base.replace("run: lint", "run: improved-lint"))).toBe(false);
   });
+
+  it("requires equivalent non-preview grants when the shared authority manifest changes", () => {
+    const authority = "scripts/managed-postgres-authority-manifest.json";
+    const retained = { file: platformPrWorkflow, jobId: "db-tests" };
+    const preview = { file: localDbCallee, jobId: "cleanup" };
+    const manifest = (...grants) => JSON.stringify({ schemaVersion: 1, grants });
+    const changedFiles = [platformPrWorkflow, authority];
+    const readBlobs = () => [manifest(retained), manifest(retained, preview)];
+    expect(platformPrChangeDoesNotAffectDb(workflow, lintOnly, { changedFiles, readBlobs })).toBe(true);
+    expect(
+      platformPrChangeDoesNotAffectDb(workflow, lintOnly, {
+        changedFiles,
+        readBlobs: () => [manifest(retained), manifest(preview)],
+      }),
+    ).toBe(false);
+    expect(platformPrChangeDoesNotAffectDb(workflow, lintOnly, { changedFiles })).toBe(false);
+  });
 });
 
 function resolve(
   candidate,
   otherFiles = [],
-  { workflowStatus = "M", firstParent = false, enrollPublicPresence = false } = {},
+  {
+    workflowStatus = "M",
+    firstParent = false,
+    enrollPublicPresence = false,
+    baseWorkflow = workflow,
+    workspaceInventory = dbWorkspaces,
+    exactFiles,
+  } = {},
 ) {
   const changedFiles = [platformPrWorkflow, ...otherFiles];
   const comparisonBase = firstParent ? "parent" : "base";
-  const workspaces = [
-    {
-      name: "@chase-sets/discovery",
-      root: "bounded-contexts",
-      dirName: "discovery",
-      dir: path.resolve("bounded-contexts/discovery"),
-      packageJson: { scripts: { "test:db": "vitest run" } },
-    },
-  ];
+  const workspaces = [...workspaceInventory];
   if (enrollPublicPresence) {
     workspaces.push({
       name: "@chase-sets/public-presence",
@@ -109,11 +148,14 @@ function resolve(
   const execFileSync = (_git, args) => {
     if (args[0] === "rev-list") return "head parent topic\n";
     if (args[0] === "merge-base") return "base\n";
+    if (args[0] === "diff" && args.includes("-z") && args.includes(`${comparisonBase}...head`)) {
+      return `${(exactFiles ?? changedFiles).join("\0")}\0`;
+    }
     if (args[0] === "diff" && args.includes("--name-only")) return changedFiles.join("\n");
     if (args[0] === "diff" && args.includes("--name-status") && args.includes(`${comparisonBase}...head`)) {
       return `${workflowStatus}\t${platformPrWorkflow}\n`;
     }
-    if (args[0] === "show" && args[1] === `${comparisonBase}:${platformPrWorkflow}`) return workflow;
+    if (args[0] === "show" && args[1] === `${comparisonBase}:${platformPrWorkflow}`) return baseWorkflow;
     if (args[0] === "show" && args[1] === `head:${platformPrWorkflow}`) return candidate;
     throw new Error("Unexpected Git read");
   };
@@ -124,6 +166,80 @@ function resolve(
 }
 
 describe("DB selection across workflow changes", () => {
+  const withoutApiDb = dbWorkspaces.map((workspace) =>
+    workspace.name === "@chase-sets/app-platform-api" ? { ...workspace, packageJson: { scripts: {} } } : workspace,
+  );
+  const changedLintWithDbCallee = workflowWithDbCallee.replace("run: lint", "run: improved-lint");
+  it.each([
+    ["a shared runtime helper changes", lintOnly, ["scripts/lib/process.mjs"], {}],
+    [
+      "a local DB reusable callee changes",
+      changedLintWithDbCallee,
+      [localDbCallee],
+      { baseWorkflow: workflowWithDbCallee },
+    ],
+    ["a local DB reusable callee is unresolved", changedLintWithDbCallee, [], { baseWorkflow: workflowWithDbCallee }],
+    [
+      "the API manifest loses DB scripts",
+      lintOnly,
+      ["deployables/platform-api/package.json"],
+      { workspaceInventory: withoutApiDb },
+    ],
+    ["the API inventory is missing", lintOnly, [], { workspaceInventory: dbWorkspaces.slice(0, 1) }],
+    [
+      "the exact Git list differs",
+      lintOnly,
+      [],
+      { exactFiles: [platformPrWorkflow, "infrastructure/runtime/main.mjs"] },
+    ],
+  ])("keeps DB selected in both gate modes when %s", (_name, candidate, files, options) => {
+    const { resolved, full } = resolve(candidate, files, options);
+    expect(resolved).toEqual(full);
+    for (const mode of ["pull-request", "merge-group"]) {
+      const db = createCiGatePlan({ mode, provenance: "same-repository", scope: resolved }).gates.find(
+        ({ id }) => id === "db-tests",
+      ).selection;
+      expect(db).toBe("REQUIRED");
+    }
+  });
+
+  it("keeps DB on when Git quotes a native parity path", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "change-scope-git-path-"));
+    const git = (...args) => execGit("git", ["-c", "core.quotePath=true", ...args], { cwd: dir, encoding: "utf8" });
+    const write = (file, content) => {
+      const target = path.join(dir, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, content);
+    };
+    try {
+      git("init", "-q");
+      git("config", "user.name", "Scope fixture");
+      git("config", "user.email", "scope@example.invalid");
+      write(platformPrWorkflow, workflow);
+      git("add", ".");
+      git("commit", "-qm", "Base workflow");
+      const base = git("rev-parse", "HEAD").trim();
+      write(platformPrWorkflow, lintOnly);
+      const native =
+        "bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/synthetic-caf\u00e9.rs";
+      write(native, "// Fixture path only\n");
+      git("add", ".");
+      git("commit", "-qm", "Lint and native path");
+      const head = git("rev-parse", "HEAD").trim();
+      const options = { cwd: dir, workspaces: dbWorkspaces, execFileSync: (_name, args) => git(...args) };
+      const paths = listChangedFiles(base, head, options);
+      expect(paths).toHaveLength(2);
+      expect(paths).not.toContain(native);
+      const { scope } = resolveChangeScope(base, head, options);
+      expect(scope.changedFiles).toEqual(
+        classifyChanges({ changedFiles: paths, workspaces: dbWorkspaces }).changedFiles,
+      );
+      expect(scope.dbTestsRequired).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])("keeps paths, preview and E2E selected (first parent: %s)", (firstParent) => {
     const { resolved, full } = resolve(previewOnly, [], { firstParent });
     expect(full.dbTestsRequired).toBe(true);
@@ -166,3 +282,6 @@ describe("DB selection across workflow changes", () => {
     expect(resolved).toEqual(full);
   });
 });
+import { execFileSync as execGit } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";

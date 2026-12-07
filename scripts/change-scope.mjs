@@ -14,7 +14,12 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
-import { platformPrChangeDoesNotAffectDb, platformPrWorkflow } from "./lib/platform-pr-db-scope.mjs";
+import {
+  hasOnlyIsolatedCompanions,
+  platformPrChangeDoesNotAffectDb,
+  platformPrWorkflow,
+  setupPnpmAction,
+} from "./lib/platform-pr-db-scope.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -773,19 +778,39 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
+function hasUnrelatedPlatformPrChange(comparisonBase, head, changedFiles, options) {
   const exec = options.execFileSync ?? execFileSync;
   const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
   try {
+    const diffRef = `${comparisonBase}...${head}`;
+    // Leave existing selectors on their original input. The exemption requires
+    // proof that Git's line-oriented listing represented every path exactly.
+    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
+    if (!names.endsWith("\0") || names.includes("\uFFFD")) return false;
+    const exactFiles = names.slice(0, -1).split("\0");
+    if (exactFiles.length !== changedFiles.length || exactFiles.some((file, index) => file !== changedFiles[index])) {
+      return false;
+    }
     const status = exec(
       "git",
-      ["diff", "--no-renames", "--name-status", `${comparisonBase}...${head}`, "--", platformPrWorkflow],
+      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
       gitOptions,
     ).trim();
     if (status !== `M\t${platformPrWorkflow}`) return false;
-    const readWorkflow = (ref) =>
-      exec("git", ["show", `${ref}:${platformPrWorkflow}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
-    return platformPrChangeDoesNotAffectDb(readWorkflow(comparisonBase), readWorkflow(head));
+    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
+    const readSetupAction = () => {
+      const before = readBlob(comparisonBase, setupPnpmAction);
+      return before === readBlob(head, setupPnpmAction) ? before : undefined;
+    };
+    return platformPrChangeDoesNotAffectDb(
+      readBlob(comparisonBase, platformPrWorkflow),
+      readBlob(head, platformPrWorkflow),
+      {
+        changedFiles,
+        readSetupAction,
+        readBlobs: (file) => [readBlob(comparisonBase, file), readBlob(head, file)],
+      },
+    );
   } catch {
     return false;
   }
@@ -841,7 +866,16 @@ function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
 }
 
 export function resolveChangeScope(base, head, options = {}) {
-  const workspaces = options.workspaces ?? listWorkspacePackages({ repoRoot: rootDir });
+  let inventoryComplete = true;
+  const workspaces =
+    options.workspaces ??
+    listWorkspacePackages({
+      repoRoot: rootDir,
+      onSkippedWorkspace({ packageJsonPath, reason }) {
+        inventoryComplete = false;
+        console.warn(`[repo] Skipping workspace package at ${path.relative(rootDir, packageJsonPath)}: ${reason}.`);
+      },
+    });
   const baseDir = options.baseDir ?? rootDir;
   let changedFiles;
   let comparisonBase;
@@ -859,17 +893,21 @@ export function resolveChangeScope(base, head, options = {}) {
   }
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  const dbWorkflowInputs = [
-    "scripts/change-scope.mjs",
-    "scripts/ci-gate-plan.mjs",
-    "scripts/lib/platform-pr-db-scope.mjs",
-    "scripts/release-health-merge-group-failure-signatures.mjs",
-  ];
+  const hasDbCapability = (name) =>
+    workspaces.some(
+      (workspace) =>
+        workspace.name === name &&
+        typeof workspace.packageJson.scripts?.["test:db"] === "string" &&
+        workspace.packageJson.scripts["test:db"].trim() !== "",
+    );
   if (
     scope.dbTestsRequired &&
     changedFiles.includes(platformPrWorkflow) &&
-    !changedFiles.some((file) => file.startsWith(".github/actions/") || dbWorkflowInputs.includes(file)) &&
-    hasUnrelatedPlatformPrChange(comparisonBase, head, options)
+    hasOnlyIsolatedCompanions(changedFiles) &&
+    inventoryComplete &&
+    hasDbCapability("@chase-sets/discovery") &&
+    hasDbCapability("@chase-sets/app-platform-api") &&
+    hasUnrelatedPlatformPrChange(comparisonBase, head, changedFiles, options)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.
@@ -955,7 +993,6 @@ function main() {
   const { command, options } = parseArgs(process.argv.slice(2));
   const { scope, fallbackReason } = resolveChangeScope(options.base, options.head, {
     firstParent: options.firstParent,
-    workspaces: listWorkspacePackages({ repoRoot }),
     baseDir: repoRoot,
   });
   if (fallbackReason) {
