@@ -41,6 +41,8 @@ const kedaAccount = "synthetic-keda-service-account";
 const intentAnnotation = "synthetic.example/owned";
 const kedaLabel = { "app.kubernetes.io/part-of": "synthetic-keda" };
 const missingHookDocument = "---\n# Source: synthetic/hooks/missing.yaml\n";
+const syntheticHookDocument = (event = "pre-rollback") =>
+  `---\n# Source: synthetic/hooks/job.yaml\napiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: ${event}\n`;
 const syntheticKedaResources = [
   { apiVersion: "v1", kind: "Namespace", metadata: { name: "keda", labels: kedaLabel } },
   {
@@ -86,7 +88,7 @@ function dispatch() {
   };
 }
 
-function control({ enabled = false } = {}) {
+function control({ enabled = false, rollbackHookEventCount = 1 } = {}) {
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "synthetic-production-addon-")));
   temp.push(directory);
   const kubeconfig = path.join(directory, "doks-production-maintenance.kubeconfig");
@@ -210,9 +212,7 @@ function control({ enabled = false } = {}) {
           return respond(
             faults.rollbackHook === row.release
               ? (faults.rollbackHookOutput ??
-                  Buffer.from(
-                    `---\n# Source: synthetic/hooks/job.yaml\napiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: ${faults.rollbackHookEvent ?? "pre-rollback"}\n${truncate ? missingHookDocument : ""}`,
-                  ))
+                  Buffer.from(syntheticHookDocument(faults.rollbackHookEvent) + (truncate ? missingHookDocument : "")))
               : Buffer.alloc(0),
           );
         }
@@ -258,7 +258,7 @@ function control({ enabled = false } = {}) {
         if (args[0] === "upgrade" && allowWrites) {
           const cmd = plans[writes.filter(([tool]) => tool === "helm").length];
           expect(args.slice(0, -2)).toEqual(cmd.args);
-          const budget = productionHelmBudget(cmd, Number(faults.rollbackHook === cmd.release));
+          const budget = productionHelmBudget(cmd, faults.rollbackHook === cmd.release ? rollbackHookEventCount : 0);
           expect(options.discardOutput).toBe(true);
           expect(options.timeout).toBe(budget.processMs);
           writes.push([tool, ...args]);
@@ -855,20 +855,59 @@ test("in-loop truncated rollback hook evidence blocks the issuer upgrade and fol
 });
 
 test.each([
-  ["malformed YAML", Buffer.from("synthetic-private-hook-output: [")],
-  ["invalid UTF-8", Buffer.from([0xff])],
-  ["whitespace only", Buffer.from(" \n")],
-  ["comment only", Buffer.from("# synthetic private hook output\n")],
-  ["empty document", Buffer.from(missingHookDocument)],
-  ["explicit null document", Buffer.from("---\nnull\n")],
-])("refuses unusable rollback hook content (%s) without exposing it", async (_label, output) => {
+  ["zero bytes", "", 0],
+  ["single document with a directive", `%YAML 1.2\n${syntheticHookDocument("pre-rollback, pre-upgrade")}`, 1],
+  [
+    "multiple documents with consumed directives",
+    `${syntheticHookDocument()}...\n%YAML 1.2\n%TAG !fixture! tag:synthetic.example,2026:\n${syntheticHookDocument("pre-rollback, POST-ROLLBACK")}`,
+    3,
+  ],
+])("accepts complete rollback hook streams (%s)", async (_label, content, events) => {
+  const f = control({ rollbackHookEventCount: events });
+  f.faults.rollbackHook = "ingress-nginx";
+  const output = Buffer.from(content);
+  f.faults.rollbackHookOutput = output;
+  const preflight = await f.run();
+  expect(preflight.status).toBe("preflight");
+  expect(preflight.releases[0]).toMatchObject({ rollbackHookEvents: events, rollbackHooksSHA256: sha256(output) });
+  expect(await f.apply(preflight)).toMatchObject({ status: "candidate" });
+  expect(f.writes).toHaveLength(5);
+  expect(f.forbid).toEqual([]);
+});
+
+test.each([
+  ["trailing directive", `${syntheticHookDocument()}...\n%YAML 1.2\n`],
+  [
+    "multiple trailing directives",
+    `${syntheticHookDocument()}...\n%YAML 1.2\n%TAG !fixture! tag:synthetic.example,2026:`,
+  ],
+  ["directive only", "%YAML 1.2\n"],
+  [
+    "directive separated from its document by an end marker",
+    `${syntheticHookDocument()}...\n%YAML 1.2\n...\n${syntheticHookDocument("pre-upgrade")}`,
+  ],
+  ["stream error", `...\n${syntheticHookDocument()}`],
+  ["directive warning", `%UNSUPPORTED synthetic-private-hook-output\n${syntheticHookDocument()}`],
+  ["malformed YAML after a valid hook", `${syntheticHookDocument()}---\nsynthetic-private-hook-output: [`],
+  ["invalid UTF-8 after a valid hook", Buffer.concat([Buffer.from(syntheticHookDocument()), Buffer.from([0xff])])],
+  ["whitespace only", " \n"],
+  ["comment only", "# synthetic-private-hook-output\n"],
+  ["empty document after a valid hook", syntheticHookDocument() + missingHookDocument],
+  ["explicit null document after a valid hook", `${syntheticHookDocument()}---\nnull\n`],
+])("refuses unusable rollback hook content (%s) without exposing it", async (_label, content) => {
   const f = control();
   f.faults.rollbackHook = "chase-sets-doks-ingress";
+  const valid = await f.run();
+  expect(valid.status).toBe("preflight");
+  f.faults.rollbackHookOutput = Buffer.from(content);
   const preflight = await f.run();
-  f.faults.rollbackHookOutput = output;
-  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-ownership-unverified" });
-  expect(f.writes).toEqual([]);
+  const applied = await f.apply(preflight.status === "preflight" ? preflight : valid);
+  const refusal = { status: "refused", reason: "production-ownership-unverified" };
+  expect.soft({ status: preflight.status, reason: preflight.reason }).toEqual(refusal);
+  expect.soft({ status: applied.status, reason: applied.reason }).toEqual(refusal);
+  expect(f.writes).toHaveLength(0);
   expect(f.forbid).toEqual([]);
+  expect(JSON.stringify([preflight, applied])).not.toMatch(/synthetic-private-hook-output|helm\.sh\/hook|%YAML|%TAG/u);
 });
 
 test("a changed rendered override with unchanged Helm metadata invalidates the reviewed fingerprint", async () => {

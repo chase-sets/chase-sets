@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { parseAllDocuments } from "yaml";
+import { Composer, parseAllDocuments, Parser } from "yaml";
 import { pinned, planClusterAddons, readDoksIngressChartVersion } from "../../doks-cluster-addons.mjs";
 import { planDoksValuesRender, readDoksHelmUpgrade } from "./expected-values.mjs";
 
@@ -67,7 +67,19 @@ export function productionHelmBudget(step, rollbackHookEvents) {
 export function rollbackHookEvidence(output) {
   if (!Buffer.isBuffer(output)) throw new Error();
   const content = new TextDecoder("utf-8", { fatal: true }).decode(output);
-  const documents = parseAllDocuments(content);
+  const composer = new Composer();
+  const documents = [];
+  // The composer can finish a preceding document without diagnosing pending directives at EOF.
+  let pendingDirective = false;
+  for (const token of new Parser().parse(content)) {
+    if (token.type === "directive") pendingDirective = true;
+    if (token.type === "document") pendingDirective = false;
+    if (pendingDirective && token.type === "doc-end") throw new Error();
+    documents.push(...composer.next(token));
+  }
+  documents.push(...composer.end());
+  const { errors, warnings } = composer.streamInfo();
+  if (pendingDirective || errors.length || warnings.length) throw new Error();
   // Helm writes nothing when there are no hooks.
   if (output.length > 0 && documents.length === 0) throw new Error();
   let rollbackHookEvents = 0;
