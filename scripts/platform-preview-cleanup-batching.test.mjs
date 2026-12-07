@@ -1338,6 +1338,38 @@ describe("scheduled preview cleanup batching", () => {
     expect(discover.outputs.result).toBe("${{ steps.targets.outputs.result }}");
   });
 
+  it("passes only the named inputs used by the preview cleanup worker", () => {
+    const caller = workflow().jobs["destroy-preview"];
+    const cleanupWorker = worker();
+    const names = [
+      "CHASE_SETS_DISCORD_INVITE_URL",
+      "DIGITALOCEAN_ACCESS_TOKEN",
+      "EASYPOST_API_KEY",
+      "PLATFORM_ADMIN_EMAIL",
+      "PLATFORM_ADMIN_PASSWORD",
+      "PLATFORM_INTERNAL_AUTH_SECRET",
+      "SPACES_ACCESS_ID",
+      "SPACES_SECRET_KEY",
+      "STRIPE_CONNECT_WEBHOOK_SECRET",
+      "STRIPE_PUBLISHABLE_KEY",
+      "STRIPE_SECRET_KEY",
+      "STRIPE_WEBHOOK_SECRET",
+      "VOYAGE_API_KEY",
+    ];
+    const optional = new Set(["STRIPE_CONNECT_WEBHOOK_SECRET", "VOYAGE_API_KEY"]);
+    const destroy = cleanupWorker.jobs["destroy-preview"];
+    const used = [
+      ...new Set([...JSON.stringify(destroy).matchAll(/\bsecrets\.([A-Z0-9_]+)\b/g)].map((match) => match[1])),
+    ];
+    expect(used.sort()).toEqual(names);
+    expect(caller.secrets).toEqual(Object.fromEntries(names.map((name) => [name, `\${{ secrets.${name} }}`])));
+    expect(cleanupWorker.on.workflow_call.secrets).toEqual(
+      Object.fromEntries(names.map((name) => [name, { required: !optional.has(name) }])),
+    );
+    expect(cleanupWorker.jobs["destroy-preview"].environment).toBe("preview");
+    expect(cleanupWorker.jobs["resolve-targets"].environment).toBeUndefined();
+  });
+
   it("guards Terraform phases, bounds worker fan-out, and carries import identity", () => {
     const caller = workflow().jobs["destroy-preview"];
     const destroy = worker().jobs["destroy-preview"];

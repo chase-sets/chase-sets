@@ -4399,6 +4399,97 @@
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "CHASE_SETS_DISCORD_INVITE_URL",
+      "purpose": "application-runtime"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "digitalocean-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "EASYPOST_API_KEY",
+      "purpose": "marketplace-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "PLATFORM_ADMIN_EMAIL",
+      "purpose": "application-runtime"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "PLATFORM_ADMIN_PASSWORD",
+      "purpose": "application-runtime"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "PLATFORM_INTERNAL_AUTH_SECRET",
+      "purpose": "application-runtime"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "terraform-infra"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "STRIPE_CONNECT_WEBHOOK_SECRET",
+      "purpose": "marketplace-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "STRIPE_PUBLISHABLE_KEY",
+      "purpose": "marketplace-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "STRIPE_SECRET_KEY",
+      "purpose": "marketplace-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "STRIPE_WEBHOOK_SECRET",
+      "purpose": "marketplace-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
+      "jobId": "destroy-preview",
+      "stepAnchor": "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+      "secretName": "VOYAGE_API_KEY",
+      "purpose": "marketplace-ops"
+    },
+    {
+      "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "destroy-stale-gate",
       "stepAnchor": "job",
       "secretName": "EASYPOST_API_KEY",

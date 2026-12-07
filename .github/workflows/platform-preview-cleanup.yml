@@ -425,7 +425,20 @@ jobs:
       idle_draft_recheck: ${{ inputs.idle_draft_recheck || false }}
       closed_pr_recheck: ${{ inputs.closed_pr_recheck || false }}
       expected_pr_head: ${{ inputs.expected_pr_head || '' }}
-    secrets: inherit
+    secrets:
+      CHASE_SETS_DISCORD_INVITE_URL: ${{ secrets.CHASE_SETS_DISCORD_INVITE_URL }}
+      DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+      EASYPOST_API_KEY: ${{ secrets.EASYPOST_API_KEY }}
+      PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
+      PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+      PLATFORM_INTERNAL_AUTH_SECRET: ${{ secrets.PLATFORM_INTERNAL_AUTH_SECRET }}
+      SPACES_ACCESS_ID: ${{ secrets.SPACES_ACCESS_ID }}
+      SPACES_SECRET_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+      STRIPE_CONNECT_WEBHOOK_SECRET: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET }}
+      STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+      VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
 
   destroy-stale-verification:
     name: Destroy Stale Verification Namespace

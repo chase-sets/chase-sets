@@ -15,6 +15,34 @@ on:
       expected_pr_head:
         type: string
         default: ""
+    # The destroy job's protected preview environment takes precedence over passed values.
+    secrets:
+      CHASE_SETS_DISCORD_INVITE_URL:
+        required: true
+      DIGITALOCEAN_ACCESS_TOKEN:
+        required: true
+      EASYPOST_API_KEY:
+        required: true
+      PLATFORM_ADMIN_EMAIL:
+        required: true
+      PLATFORM_ADMIN_PASSWORD:
+        required: true
+      PLATFORM_INTERNAL_AUTH_SECRET:
+        required: true
+      SPACES_ACCESS_ID:
+        required: true
+      SPACES_SECRET_KEY:
+        required: true
+      STRIPE_CONNECT_WEBHOOK_SECRET:
+        required: false
+      STRIPE_PUBLISHABLE_KEY:
+        required: true
+      STRIPE_SECRET_KEY:
+        required: true
+      STRIPE_WEBHOOK_SECRET:
+        required: true
+      VOYAGE_API_KEY:
+        required: false
 
 permissions:
   contents: read
