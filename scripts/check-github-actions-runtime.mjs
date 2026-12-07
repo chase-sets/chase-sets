@@ -12,6 +12,7 @@ const minimumNode24ActionVersions = new Map([
   ["actions/create-github-app-token", "v3.0.0"],
   ["actions/download-artifact", "v7.0.0"],
   ["actions/github-script", "v8.0.0"],
+  ["actions/setup-go", "v7.1.0"],
   ["actions/setup-node", "v6.0.0"],
   ["actions/upload-artifact", "v7.0.0"],
   ["digitalocean/action-doctl", "v2.5.2"],

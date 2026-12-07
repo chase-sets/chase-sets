@@ -1199,7 +1199,6 @@ describe("required-CI image guard", () => {
       "Dockerfile FROM",
       "Dockerfile syntax frontend",
       "buildx builder",
-      "docker action",
       "docker run",
       "job service",
     ]);
@@ -1282,10 +1281,15 @@ describe("required-CI image guard", () => {
       () =>
         plant(
           ".github/workflows/platform-pr.yml",
-          `uses: docker://${pinned.actionlint}`,
-          "uses: docker://rhysd/actionlint:1.7.12",
+          "      - name: Run Actionlint\n",
+          "      - name: Unapproved Docker action\n        uses: docker://rhysd/actionlint:1.7.12\n\n      - name: Run Actionlint\n",
         ),
-      /step 'Run Actionlint' \(docker action\): 'docker:\/\/rhysd\/actionlint:1\.7\.12' is refused/,
+      /step 'Unapproved Docker action' \(docker action\): 'docker:\/\/rhysd\/actionlint:1\.7\.12' is refused/,
+    ],
+    [
+      "a Hub Actionlint image in Workflow Lint",
+      () => plant(".github/workflows/platform-pr.yml", pinned.actionlint, "docker.io/rhysd/actionlint:1.7.12"),
+      /step 'Run Actionlint' \(docker run\): 'docker\.io\/rhysd\/actionlint:1\.7\.12' is refused/,
     ],
     [
       "a Hub docker run in Workflow Lint",
