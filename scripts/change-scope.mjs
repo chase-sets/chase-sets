@@ -773,34 +773,14 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function hasUnrelatedPlatformPrChange(comparisonBase, head, changedFiles, options) {
+function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
   const exec = options.execFileSync ?? execFileSync;
   const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
   try {
     const diffRef = `${comparisonBase}...${head}`;
-    // Leave existing selectors on their original input. The exemption requires
-    // proof that Git's line-oriented listing represented every path exactly.
+    // Verify the single path losslessly without changing the other selectors.
     const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (!names.endsWith("\0") || names.includes("\uFFFD")) return false;
-    const exactFiles = names.slice(0, -1).split("\0");
-    if (exactFiles.length !== changedFiles.length || exactFiles.some((file, index) => file !== changedFiles[index])) {
-      return false;
-    }
-    if (exactFiles.length > 1) {
-      // Only the audited preview-cleanup tree pair is known to be isolated with
-      // these cochanges. Binding both trees also binds the first-party inputs of
-      // unchanged prerequisite jobs, which can resolve paths at runtime.
-      // https://github.com/chase-sets/chase-sets/pull/12312 (Fix preview cleanup after pull requests close)
-      const trees = exec("git", ["rev-parse", `${comparisonBase}^{tree}`, `${head}^{tree}`], gitOptions).trim();
-      const [beforeTree, afterTree, ...unexpected] = trees.split(/\r?\n/);
-      if (
-        beforeTree !== "2d63f2af0b527754781abca84ca2c8c5f698f81a" ||
-        afterTree !== "5d2a1ba5b739f5f8bb10c2aab1ec800e5fc785c1" ||
-        unexpected.length > 0
-      ) {
-        return false;
-      }
-    }
+    if (names !== `${platformPrWorkflow}\0`) return false;
     const status = exec(
       "git",
       ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
@@ -908,11 +888,12 @@ export function resolveChangeScope(base, head, options = {}) {
     );
   if (
     scope.dbTestsRequired &&
-    changedFiles.includes(platformPrWorkflow) &&
+    changedFiles.length === 1 &&
+    changedFiles[0] === platformPrWorkflow &&
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    hasUnrelatedPlatformPrChange(comparisonBase, head, changedFiles, options)
+    hasUnrelatedPlatformPrChange(comparisonBase, head, options)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.

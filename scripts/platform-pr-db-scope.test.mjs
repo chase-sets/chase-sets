@@ -119,7 +119,6 @@ function resolve(
     baseWorkflow = workflow,
     workspaceInventory = dbWorkspaces,
     exactFiles,
-    trees,
   } = {},
 ) {
   const changedFiles = [platformPrWorkflow, ...otherFiles];
@@ -137,10 +136,6 @@ function resolve(
   const execFileSync = (_git, args) => {
     if (args[0] === "rev-list") return "head parent topic\n";
     if (args[0] === "merge-base") return "base\n";
-    if (args[0] === "rev-parse" && args[1] === `${comparisonBase}^{tree}` && args[2] === "head^{tree}") {
-      if (!trees) throw new Error("Missing tree fixture");
-      return `${trees.join("\n")}\n`;
-    }
     if (args[0] === "diff" && args.includes("-z") && args.includes(`${comparisonBase}...head`)) {
       return `${(exactFiles ?? changedFiles).join("\0")}\0`;
     }
@@ -166,23 +161,13 @@ describe("DB selection across workflow changes", () => {
   it.each([
     ["a shared runtime helper changes", lintOnly, ["scripts/lib/process.mjs"], {}],
     [
-      "a known companion is invoked through an unaudited prerequisite",
+      "a changed helper is invoked through a computed prerequisite path",
       workflowWithComputedDbHelper.replace("run: lint", "run: improved-lint"),
       [computedDbHelper],
-      { baseWorkflow: workflowWithComputedDbHelper, trees: ["a".repeat(40), "b".repeat(40)] },
+      { baseWorkflow: workflowWithComputedDbHelper },
     ],
-    [
-      "the audited base is paired with a different head",
-      lintOnly,
-      [computedDbHelper],
-      { trees: ["2d63f2af0b527754781abca84ca2c8c5f698f81a", "b".repeat(40)] },
-    ],
-    [
-      "the shared authority manifest changes on an unaudited tree",
-      lintOnly,
-      ["scripts/managed-postgres-authority-manifest.json"],
-      { trees: ["a".repeat(40), "b".repeat(40)] },
-    ],
+    ["preview steps change alongside separate cleanup code", previewOnly, ["scripts/lib/preview-cleanup-pr.mjs"], {}],
+    ["the shared authority manifest changes", lintOnly, ["scripts/managed-postgres-authority-manifest.json"], {}],
     [
       "a local DB reusable callee changes",
       changedLintWithDbCallee,
