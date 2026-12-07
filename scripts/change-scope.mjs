@@ -14,12 +14,7 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
-import {
-  hasOnlyIsolatedCompanions,
-  platformPrChangeDoesNotAffectDb,
-  platformPrWorkflow,
-  setupPnpmAction,
-} from "./lib/platform-pr-db-scope.mjs";
+import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -791,6 +786,21 @@ function hasUnrelatedPlatformPrChange(comparisonBase, head, changedFiles, option
     if (exactFiles.length !== changedFiles.length || exactFiles.some((file, index) => file !== changedFiles[index])) {
       return false;
     }
+    if (exactFiles.length > 1) {
+      // Only the audited preview-cleanup tree pair is known to be isolated with
+      // these cochanges. Binding both trees also binds the first-party inputs of
+      // unchanged prerequisite jobs, which can resolve paths at runtime.
+      // https://github.com/chase-sets/chase-sets/pull/12312 (Fix preview cleanup after pull requests close)
+      const trees = exec("git", ["rev-parse", `${comparisonBase}^{tree}`, `${head}^{tree}`], gitOptions).trim();
+      const [beforeTree, afterTree, ...unexpected] = trees.split(/\r?\n/);
+      if (
+        beforeTree !== "2d63f2af0b527754781abca84ca2c8c5f698f81a" ||
+        afterTree !== "5d2a1ba5b739f5f8bb10c2aab1ec800e5fc785c1" ||
+        unexpected.length > 0
+      ) {
+        return false;
+      }
+    }
     const status = exec(
       "git",
       ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
@@ -805,11 +815,7 @@ function hasUnrelatedPlatformPrChange(comparisonBase, head, changedFiles, option
     return platformPrChangeDoesNotAffectDb(
       readBlob(comparisonBase, platformPrWorkflow),
       readBlob(head, platformPrWorkflow),
-      {
-        changedFiles,
-        readSetupAction,
-        readBlobs: (file) => [readBlob(comparisonBase, file), readBlob(head, file)],
-      },
+      { readSetupAction },
     );
   } catch {
     return false;
@@ -903,7 +909,6 @@ export function resolveChangeScope(base, head, options = {}) {
   if (
     scope.dbTestsRequired &&
     changedFiles.includes(platformPrWorkflow) &&
-    hasOnlyIsolatedCompanions(changedFiles) &&
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&

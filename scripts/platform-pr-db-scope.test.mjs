@@ -37,6 +37,11 @@ jobs:
 const previewOnly = workflow.replace("run: deploy-preview", "run: guarded-preview");
 const lintOnly = workflow.replace("run: lint", "run: improved-lint");
 const localDbCallee = ".github/workflows/platform-preview-cleanup-worker.yml";
+const computedDbHelper = "scripts/build-ci-actionlint-queue.sh";
+const workflowWithComputedDbHelper = workflow.replace(
+  "run: node scope.mjs",
+  "run: |\n          helper=build-ci-actionlint\n          bash scripts/${helper}-queue.sh",
+);
 const workflowWithDbCallee = workflow.replace(
   "    runs-on: ubuntu-latest\n    steps:\n      - run: pnpm test:db",
   `    uses: ./${localDbCallee}`,
@@ -102,23 +107,6 @@ describe("Platform PR DB-scope proof", () => {
     const base = workflow.replace("needs: change-scope", "needs: [change-scope, workflow-lint]");
     expect(platformPrChangeDoesNotAffectDb(base, base.replace("run: lint", "run: improved-lint"))).toBe(false);
   });
-
-  it("requires equivalent non-preview grants when the shared authority manifest changes", () => {
-    const authority = "scripts/managed-postgres-authority-manifest.json";
-    const retained = { file: platformPrWorkflow, jobId: "db-tests" };
-    const preview = { file: localDbCallee, jobId: "cleanup" };
-    const manifest = (...grants) => JSON.stringify({ schemaVersion: 1, grants });
-    const changedFiles = [platformPrWorkflow, authority];
-    const readBlobs = () => [manifest(retained), manifest(retained, preview)];
-    expect(platformPrChangeDoesNotAffectDb(workflow, lintOnly, { changedFiles, readBlobs })).toBe(true);
-    expect(
-      platformPrChangeDoesNotAffectDb(workflow, lintOnly, {
-        changedFiles,
-        readBlobs: () => [manifest(retained), manifest(preview)],
-      }),
-    ).toBe(false);
-    expect(platformPrChangeDoesNotAffectDb(workflow, lintOnly, { changedFiles })).toBe(false);
-  });
 });
 
 function resolve(
@@ -131,6 +119,7 @@ function resolve(
     baseWorkflow = workflow,
     workspaceInventory = dbWorkspaces,
     exactFiles,
+    trees,
   } = {},
 ) {
   const changedFiles = [platformPrWorkflow, ...otherFiles];
@@ -148,6 +137,10 @@ function resolve(
   const execFileSync = (_git, args) => {
     if (args[0] === "rev-list") return "head parent topic\n";
     if (args[0] === "merge-base") return "base\n";
+    if (args[0] === "rev-parse" && args[1] === `${comparisonBase}^{tree}` && args[2] === "head^{tree}") {
+      if (!trees) throw new Error("Missing tree fixture");
+      return `${trees.join("\n")}\n`;
+    }
     if (args[0] === "diff" && args.includes("-z") && args.includes(`${comparisonBase}...head`)) {
       return `${(exactFiles ?? changedFiles).join("\0")}\0`;
     }
@@ -172,6 +165,24 @@ describe("DB selection across workflow changes", () => {
   const changedLintWithDbCallee = workflowWithDbCallee.replace("run: lint", "run: improved-lint");
   it.each([
     ["a shared runtime helper changes", lintOnly, ["scripts/lib/process.mjs"], {}],
+    [
+      "a known companion is invoked through an unaudited prerequisite",
+      workflowWithComputedDbHelper.replace("run: lint", "run: improved-lint"),
+      [computedDbHelper],
+      { baseWorkflow: workflowWithComputedDbHelper, trees: ["a".repeat(40), "b".repeat(40)] },
+    ],
+    [
+      "the audited base is paired with a different head",
+      lintOnly,
+      [computedDbHelper],
+      { trees: ["2d63f2af0b527754781abca84ca2c8c5f698f81a", "b".repeat(40)] },
+    ],
+    [
+      "the shared authority manifest changes on an unaudited tree",
+      lintOnly,
+      ["scripts/managed-postgres-authority-manifest.json"],
+      { trees: ["a".repeat(40), "b".repeat(40)] },
+    ],
     [
       "a local DB reusable callee changes",
       changedLintWithDbCallee,
