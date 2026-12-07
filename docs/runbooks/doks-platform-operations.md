@@ -44,7 +44,7 @@ The daily sweep also reconciles closed PR previews. Cleanup runs only on a sched
 
 ```bash
 gh workflow run platform-preview-cleanup.yml --ref main -f pr_number=<n> -f closed_pr_recheck=true
-````
+```
 
 The destroy job checks the exact PR and repository through GitHub while holding the per-PR concurrency group. A reopened PR, a failed lookup, or a different base or repository prevents DNS, namespace and Terraform cleanup. Verify the namespace is gone before treating the slot as free. Do not combine this mode with the idle-draft recheck.
 
