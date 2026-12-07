@@ -807,6 +807,66 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     expect(commandOutput).not.toHaveBeenCalled();
   });
 
+  it("refuses a saved destroy plan for a non-preview managed DNS record in admitted preview state", async () => {
+    const options = databaseFixture(41);
+    const record = { id: "synthetic-dns", domain: "outside-preview.invalid", name: "@", type: "A" };
+    const state = JSON.stringify({
+      version: 4,
+      lineage: "synthetic-state",
+      serial: 1,
+      resources: [
+        {
+          mode: "managed",
+          type: "digitalocean_record",
+          name: "doks_apex",
+          instances: [{ index_key: 0, attributes: record }],
+        },
+      ],
+    });
+    const commandOutput = vi.fn(async (_command, args) => {
+      switch (args[1]) {
+        case "state":
+          return state;
+        case "plan":
+          await writeFile(args.at(-1).slice("-out=".length), "synthetic plan bytes");
+          return "";
+        case "show":
+          return JSON.stringify({
+            format_version: "1.2",
+            complete: true,
+            errored: false,
+            resource_changes: [
+              {
+                address: "digitalocean_record.doks_apex[0]",
+                mode: "managed",
+                type: "digitalocean_record",
+                name: "doks_apex",
+                index: 0,
+                provider_name: "registry.terraform.io/digitalocean/digitalocean",
+                change: { actions: ["delete"], before: record, after: null },
+              },
+            ],
+          });
+        case "apply":
+          return "";
+        default:
+          throw new Error("Unexpected synthetic Terraform command");
+      }
+    });
+    const dependencies = {
+      readBackend: async () => syntheticBackend(41),
+      listDatabaseClusters: async () => [],
+      commandOutput,
+    };
+    expect(await importPreviewDatabaseClusterIntoTerraformState(options, dependencies)).toMatchObject({
+      result: "success",
+      action: "skipped",
+    });
+    expect(await applyPreviewDestroyPlan(options, dependencies)).toBe("plan-inspection");
+    expect(commandOutput.mock.calls.map(([, args]) => args[1])).toEqual(["state", "state", "plan", "show"]);
+    expect(await readdir(options.runnerTemp)).toEqual(["proof"]);
+  });
+
   it.each([
     [
       "crossed ID",

@@ -1662,8 +1662,12 @@ function assertPreviewDestroyPlan(plan, binding, prNumber) {
       !resource.type.startsWith("digitalocean_database_") &&
       !databaseAddress.test(resource.address) &&
       !databaseAddress.test(resource.previous_address ?? "")
-    )
+    ) {
+      if (resource.mode === "managed" && action === "delete") {
+        throw new Error("Destroy plan deletes a managed resource without admitted preview ownership.");
+      }
       continue;
+    }
 
     const boundAddress = binding?.index === 0 ? indexedAddress : address;
     const sameAddress = resource.address === boundAddress && resource.previous_address === undefined;
