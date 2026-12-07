@@ -309,11 +309,23 @@ function previewCleanupPolicyViolations(filePath) {
   const lines = readWorkflowLines(filePath);
   const violations = [];
   const workflowText = lines.join("\n");
+  const discoveryJobBlock = findBlock(lines, /^ {2}discover-preview-cleanup:\s*$/, 2);
+  const resolveStepBlock = findBlock(discoveryJobBlock ?? [], /^ {6}- name: Resolve cleanup targets\s*$/, 6);
   const cleanupJobBlock = findBlock(lines, /^\s{2}destroy-preview:\s*$/, 2);
-  const checkoutStepBlock = findBlock(lines, /^\s{6}- uses: actions\/checkout@/, 6);
+  const checkoutStepBlock = findBlock(cleanupJobBlock ?? [], /^\s{6}- uses: actions\/checkout@/, 6);
+  const eventBlock = findBlock(lines, /^on:\s*$/, 0);
+  const eventNames = (eventBlock ?? [])
+    .filter((line) => lineIndent(line) === 2 && !/^\s*(?:#|$)/.test(line))
+    .map((line) => line.match(/^ {2}(schedule|workflow_dispatch):\s*(?:#.*)?$/)?.[1] ?? "unexpected")
+    .sort();
 
-  if (!/pull_request_target:\n\s+types:\n\s+- closed/.test(workflowText)) {
-    violations.push(`${relativePath(filePath)}: pull_request_target preview cleanup must stay closed-only.`);
+  if (eventNames.join(",") !== "schedule,workflow_dispatch") {
+    violations.push(
+      `${relativePath(filePath)}: preview cleanup must be triggered only by schedule and workflow_dispatch.`,
+    );
+  }
+  if (/\bgithub\.event\.pull_request\b/.test(workflowText)) {
+    violations.push(`${relativePath(filePath)}: preview cleanup must not consume pull-request event payloads.`);
   }
 
   const timeoutLine = cleanupJobBlock?.find((line) => /^\s{4}timeout-minutes:\s*\d+\s*$/.test(line));
@@ -324,16 +336,12 @@ function previewCleanupPolicyViolations(filePath) {
     );
   }
 
-  const checkoutStepText = checkoutStepBlock?.join("\n") ?? "";
-  if (!checkoutStepText.includes("never checks") || !checkoutStepText.includes("PR head code")) {
-    violations.push(
-      `${relativePath(filePath)}: checkout step must document why pull_request_target is safe for preview cleanup.`,
-    );
-  }
-
   const checkoutRefLine = checkoutStepBlock?.find((line) => /^\s{10}ref:\s*/.test(line)) ?? "";
-  if (/\bpull_request\.head\.(?:ref|sha)\b/.test(checkoutRefLine)) {
-    violations.push(`${relativePath(filePath)}: checkout ref must not use untrusted pull_request.head code.`);
+  if (checkoutRefLine.trim() !== "ref: ${{ matrix.checkout_ref }}") {
+    violations.push(`${relativePath(filePath)}: preview cleanup checkout must use the trusted discovery matrix ref.`);
+  }
+  if (!resolveStepBlock?.some((line) => /^ {10}CHECKOUT_REF: \$\{\{ github\.sha \}\}\s*$/.test(line))) {
+    violations.push(`${relativePath(filePath)}: preview cleanup discovery must pin the workflow commit.`);
   }
 
   return violations;
