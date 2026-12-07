@@ -5648,11 +5648,18 @@ describe("DigitalOcean platform configuration", () => {
     expect(summaryStep).not.toContain("restorePointHoldNames");
   });
 
-  it("cleans preview environments on PR close and with a daily closed-PR sweep", () => {
-    expect(platformPreviewCleanupWorkflow).toContain("pull_request_target:");
-    expect(platformPreviewCleanupWorkflow).toContain("types:\n      - closed");
-    expect(platformPreviewCleanupWorkflow).toContain('cron: "17 10 * * *"');
-    expect(platformPreviewCleanupWorkflow).toContain("workflow_dispatch:");
+  it("finds closed previews on the existing schedules without a privileged PR event", () => {
+    const previewCleanup = parse(platformPreviewCleanupWorkflow);
+    expect(Object.keys(previewCleanup.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(previewCleanup.on.schedule.map(({ cron }) => cron)).toEqual(["17 10 * * *", "47 */3 * * *"]);
+    const discoverPreviewCleanup = previewCleanup.jobs["discover-preview-cleanup"];
+    expect(discoverPreviewCleanup.if).toContain("github.event.schedule == '17 10 * * *'");
+    const scheduledClosedDispatch = previewCleanup.jobs["retire-idle-draft-previews"].steps.find(
+      (step) => step.name === "Dispatch confirmed closed preview retirements",
+    );
+    expect(scheduledClosedDispatch.if).toContain("github.event.schedule == '47 */3 * * *'");
+    expect(scheduledClosedDispatch.run).toContain('gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$pr_number"');
+    expect(scheduledClosedDispatch.run).toContain('-f closed_pr_recheck=true -f expected_pr_head="$head_sha"');
     expect(platformPreviewCleanupWorkflow).toContain("discover-preview-cleanup:");
     expect(platformPreviewCleanupWorkflow).toContain("node ./scripts/digitalocean-preview-cleanup-sweep.mjs discover");
     expect(platformPreviewCleanupWorkflow).toContain(
@@ -5663,9 +5670,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformPreviewCleanupWorkflow).toContain(
       "matrix: ${{ fromJSON(needs.discover-preview-cleanup.outputs.matrix) }}",
     );
-    const previewCleanup = parse(platformPreviewCleanupWorkflow);
     const destroyPreview = previewCleanup.jobs["destroy-preview"];
     expect(destroyPreview.concurrency.group).toContain("platform-preview-pr-");
+    expect(destroyPreview.steps.find((step) => step.name === "Resolve cleanup target numbers").run).toContain(
+      'gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"',
+    );
     expect(destroyPreview.steps.find((step) => step.name === "Terraform destroy").run).toContain(
       'TF_VAR_preview_identifier="pr-${pr_number}"',
     );

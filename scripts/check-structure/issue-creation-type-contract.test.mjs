@@ -40,7 +40,8 @@ const reviewedSites = {
   ".github/workflows/platform-merge-qualification-observer.yml": 4,
   ".github/workflows/platform-merge-qualification.yml": 3,
   ".github/workflows/platform-pr.yml": 5,
-  ".github/workflows/platform-preview-cleanup.yml": 3,
+  // Includes the two read-only PR lookups before closed-preview dispatch and destroy.
+  ".github/workflows/platform-preview-cleanup.yml": 5,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
   ".github/workflows/platform-production.yml": 10,
   ".github/workflows/platform-registry-cleanup.yml": 1,
@@ -97,7 +98,7 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
   ".github/workflows/platform-pr.yml": "3c0d9f0fe5b15cf8ff0b26d4d4b4828f74c9fe4ef8a64f45c75940da66472b33",
-  ".github/workflows/platform-preview-cleanup.yml": "8799915ac4e6c8f687db7fb98a26d5fe0f4732b4daffeed799232a7510a5875f",
+  ".github/workflows/platform-preview-cleanup.yml": "7fda5aadc861f8394e1501158dab827af00efd29f52276a461a118a7d7e64627",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
   ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
