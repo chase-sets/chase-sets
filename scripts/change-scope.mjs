@@ -14,6 +14,7 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
+import { platformPrChangeDoesNotAffectDb, platformPrWorkflow } from "./lib/platform-pr-db-scope.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -428,6 +429,7 @@ export function classifyChanges({
   changedFiles,
   workspaces = listWorkspacePackages({ repoRoot: rootDir }),
   baseDir = rootDir,
+  unrelatedPlatformPrChange = false,
 }) {
   const normalizedFiles = changedFiles.map(normalizeFilePath).filter(Boolean).sort();
   const directlyRuntimeAffectedWorkspaces = new Set();
@@ -452,7 +454,10 @@ export function classifyChanges({
   let cortenAdminBrowserChanged = false;
   let cortenPublicBrowserChanged = false;
   let cortenPilotCheckChanged = false;
-  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(normalizedFiles);
+  const parityFiles = unrelatedPlatformPrChange
+    ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
+    : normalizedFiles;
+  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -708,6 +713,10 @@ export function classifyChanges({
 }
 
 export function listChangedFiles(base, head, options = {}) {
+  return readChangeSet(base, head, options).changedFiles;
+}
+
+function readChangeSet(base, head, options) {
   const exec = options.execFileSync ?? execFileSync;
   const cwd = options.cwd ?? repoRoot;
   let mergeBase = options.mergeBase;
@@ -757,10 +766,29 @@ export function listChangedFiles(base, head, options = {}) {
   if (typeof output !== "string") {
     throw new ScopeDerivationError("diff-invalid");
   }
-  return output
+  const changedFiles = output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+  return { changedFiles, comparisonBase: mergeBase };
+}
+
+function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
+  const exec = options.execFileSync ?? execFileSync;
+  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  try {
+    const status = exec(
+      "git",
+      ["diff", "--no-renames", "--name-status", `${comparisonBase}...${head}`, "--", platformPrWorkflow],
+      gitOptions,
+    ).trim();
+    if (status !== `M\t${platformPrWorkflow}`) return false;
+    const readWorkflow = (ref) =>
+      exec("git", ["show", `${ref}:${platformPrWorkflow}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
+    return platformPrChangeDoesNotAffectDb(readWorkflow(comparisonBase), readWorkflow(head));
+  } catch {
+    return false;
+  }
 }
 
 class ScopeDerivationError extends Error {
@@ -816,8 +844,9 @@ export function resolveChangeScope(base, head, options = {}) {
   const workspaces = options.workspaces ?? listWorkspacePackages({ repoRoot: rootDir });
   const baseDir = options.baseDir ?? rootDir;
   let changedFiles;
+  let comparisonBase;
   try {
-    changedFiles = listChangedFiles(base, head, options);
+    ({ changedFiles, comparisonBase } = readChangeSet(base, head, options));
     if (changedFiles.length === 0) {
       throw new ScopeDerivationError("diff-empty");
     }
@@ -828,10 +857,27 @@ export function resolveChangeScope(base, head, options = {}) {
       fallbackReason: reason,
     };
   }
-  return {
-    scope: classifyChanges({ changedFiles, workspaces, baseDir }),
-    fallbackReason: null,
-  };
+  const input = { changedFiles, workspaces, baseDir };
+  const scope = classifyChanges(input);
+  const dbWorkflowInputs = [
+    "scripts/change-scope.mjs",
+    "scripts/ci-gate-plan.mjs",
+    "scripts/lib/platform-pr-db-scope.mjs",
+    "scripts/release-health-merge-group-failure-signatures.mjs",
+  ];
+  if (
+    scope.dbTestsRequired &&
+    changedFiles.includes(platformPrWorkflow) &&
+    !changedFiles.some((file) => file.startsWith(".github/actions/") || dbWorkflowInputs.includes(file)) &&
+    hasUnrelatedPlatformPrChange(comparisonBase, head, options)
+  ) {
+    const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
+    // Preserve the entire existing DB profile when any other input selects it.
+    if (!withoutWorkflowDbTrigger.dbTestsRequired) {
+      return { scope: withoutWorkflowDbTrigger, fallbackReason: null };
+    }
+  }
+  return { scope, fallbackReason: null };
 }
 
 function parseArgs(argv) {
