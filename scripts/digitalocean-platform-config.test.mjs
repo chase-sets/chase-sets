@@ -4240,7 +4240,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(databaseNames).toContain("chase_sets_production_platform_ops");
   });
 
-  it("guards scheduled registry cleanup against queued or active platform deploys", () => {
+  it("guards scheduled registry cleanup against queued or active platform release work", () => {
     const deployLaneStep = workflowStep(platformRegistryCleanupWorkflow, "Check deploy lane");
     const cleanupStep = workflowStep(platformRegistryCleanupWorkflow, "Cleanup registry tags");
     const validateStep = workflowStep(platformRegistryCleanupWorkflow, "Validate canonical registry cleanup record");
@@ -4259,7 +4259,10 @@ describe("DigitalOcean platform configuration", () => {
       /"docker",\s*\["buildx",\s*"imagetools",\s*"create",\s*"--tag",\s*image,/,
     );
     expect(platformStagingResetWorkflow).toContain("Staging reset rebuilds and pushes the platform image");
-    expect(deployLaneStep).toContain('const workflows = ["platform-production.yml", "platform-staging-reset.yml"];');
+    expect(deployLaneStep).toContain('{ workflow: "platform-production.yml" }');
+    expect(deployLaneStep).toContain('{ workflow: "platform-staging-reset.yml" }');
+    expect(deployLaneStep).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
+    expect(deployLaneStep).toContain('{ workflow: "platform-pr.yml", event: "merge_group" }');
     expect(deployLaneStep).toContain('const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];');
     expect(deployLaneStep).toContain('reason: "deploy-lane-active"');
     expect(deployLaneStep).toContain('result: "deferred"');

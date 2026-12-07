@@ -527,21 +527,37 @@ function strictDeferredEnvironment(directory, requested, resolved) {
   return { environment, emptyPath };
 }
 
-function writeSpawnPreload(directory) {
+const releaseWorkflowEvents = {
+  "platform-pr.yml": "merge_group",
+  "platform-release-candidate.yml": "push",
+  "platform-production.yml": "",
+  "platform-staging-reset.yml": "",
+};
+
+function releaseWorkflowQuery(workflow, status) {
+  const event = releaseWorkflowEvents[workflow];
+  return `repos/chase-sets/chase-sets/actions/workflows/${workflow}/runs?status=${status}&per_page=100${event ? `&event=${event}` : ""}`;
+}
+
+const defaultReleaseBlocker = { workflow: "platform-production.yml", status: "queued", event: "push" };
+
+function writeSpawnPreload(directory, blocker) {
   const preloadPath = join(directory, "spawn-preload.cjs");
+  const blockingPath = blocker ? releaseWorkflowQuery(blocker.workflow, blocker.status) : null;
   writeFileSync(
     preloadPath,
     `const childProcess = require("node:child_process");
 const fs = require("node:fs");
 fs.writeFileSync(process.env.TEST_PRELOAD_IDENTITY, JSON.stringify({ filename: __filename, resolved: require.resolve(__filename) }));
-let callIndex = 0;
+const allowedPaths = new Set(${JSON.stringify(expectedDeferredChildCalls().map(({ args }) => args[1]))});
+const blocker = ${JSON.stringify(blocker)};
 childProcess.spawnSync = (command, args) => {
-  if (command !== "gh" || args?.length !== 2 || args[0] !== "api" || !/^repos\\/chase-sets\\/chase-sets\\/actions\\/workflows\\/(platform-production\\.yml|platform-staging-reset\\.yml)\\/runs\\?status=(queued|in_progress|waiting|requested|pending)&per_page=100$/.test(args[1])) {
+  if (command !== "gh" || args?.length !== 2 || args[0] !== "api" || !allowedPaths.has(args[1])) {
     throw new Error(\`Unexpected child invocation: \${JSON.stringify({ command, args })}\`);
   }
   fs.appendFileSync(process.env.TEST_CHILD_SENTINEL, JSON.stringify({ command, args }) + "\\n");
-  const workflowRuns = callIndex++ === 0
-    ? [{ id: 612701, status: "queued", event: "push", head_sha: "synthetic-head", html_url: "https://example.invalid/synthetic-blocker" }]
+  const workflowRuns = args[1] === ${JSON.stringify(blockingPath)}
+    ? [{ id: 612701, status: blocker.status, event: blocker.event, head_sha: "synthetic-head", html_url: "https://example.invalid/synthetic-blocker" }]
     : [];
   return { status: 0, stdout: JSON.stringify({ workflow_runs: workflowRuns }), stderr: "" };
 };
@@ -551,12 +567,11 @@ childProcess.spawnSync = (command, args) => {
 }
 
 function expectedDeferredChildCalls() {
-  const workflows = ["platform-production.yml", "platform-staging-reset.yml"];
   const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];
-  return workflows.flatMap((workflow) =>
+  return Object.keys(releaseWorkflowEvents).flatMap((workflow) =>
     statuses.map((status) => ({
       command: "gh",
-      args: ["api", `repos/chase-sets/chase-sets/actions/workflows/${workflow}/runs?status=${status}&per_page=100`],
+      args: ["api", releaseWorkflowQuery(workflow, status)],
     })),
   );
 }
@@ -583,7 +598,10 @@ fs.writeFileSync(process.env.TEST_BARRIER_RESULT, JSON.stringify({ status: resul
   expect(existsSync(environment.TEST_NATIVE_CHILD_SENTINEL)).toBe(false);
 }
 
-function executeDeferredRecord(program, { requested, resolved, preload = true, restoreAmbientPath = false } = {}) {
+function executeDeferredRecord(
+  program,
+  { requested, resolved, preload = true, restoreAmbientPath = false, blocker = defaultReleaseBlocker } = {},
+) {
   const directory = temporaryDirectory("registry-deferred-record");
   const artifactDirectory = join(directory, "artifacts", "release-health");
   mkdirSync(artifactDirectory, { recursive: true });
@@ -592,7 +610,7 @@ function executeDeferredRecord(program, { requested, resolved, preload = true, r
   if (environment.PATH !== emptyPath) throw new Error("Deferred-record execution refused a non-isolated PATH.");
 
   proveNativeChildBarrier(directory, environment);
-  const preloadPath = writeSpawnPreload(directory);
+  const preloadPath = writeSpawnPreload(directory, blocker);
   const args = preload ? ["-r", preloadPath, "-e", program] : ["-e", program];
   const result = spawnSync(process.execPath, args, {
     cwd: directory,
@@ -611,11 +629,11 @@ function executeDeferredRecord(program, { requested, resolved, preload = true, r
     .trim()
     .split(/\r?\n/)
     .map((line) => JSON.parse(line));
-  expect(childCalls).toEqual(expectedDeferredChildCalls());
   expect(existsSync(environment.TEST_NATIVE_CHILD_SENTINEL)).toBe(false);
   return {
     result,
-    record: JSON.parse(readFileSync(recordPath, "utf8")),
+    record: existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : null,
+    publications: parseEnvironmentFile(environment.GITHUB_OUTPUT),
     childCalls,
     preloadPath,
     environment,
@@ -799,6 +817,7 @@ describe("registry cleanup requested and resolved authorities", () => {
     ];
     for (const row of rows) {
       const execution = executeDeferredRecord(program, row);
+      expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
       expect(execution.record).toMatchObject({
         result: "deferred",
         mode: row.mode,
@@ -825,6 +844,28 @@ describe("registry cleanup requested and resolved authorities", () => {
     expect(() => executeDeferredRecord(program, { ...divergence, restoreAmbientPath: true })).toThrow(
       "Deferred-record execution refused a non-isolated PATH.",
     );
+  });
+
+  it("defers before a deploy exists for merge groups and release-candidate dispatch, not ordinary PR runs", () => {
+    const program = extractNodeHeredoc(
+      requireNamedStep(requireJob(registryWorkflow, "cleanup"), "Check deploy lane").run,
+    );
+    for (const blocker of [
+      { workflow: "platform-pr.yml", status: "in_progress", event: "merge_group" },
+      { workflow: "platform-release-candidate.yml", status: "requested", event: "push" },
+    ]) {
+      const execution = executeDeferredRecord(program, { requested: "false", resolved: "false", blocker });
+      expect(execution.publications).toEqual([["deferred", "true"]]);
+      expect(execution.record?.deployLaneBlockers).toEqual([
+        { ...blocker, id: 612701, headSha: "synthetic-head", url: "https://example.invalid/synthetic-blocker" },
+      ]);
+      expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
+    }
+
+    const idle = executeDeferredRecord(program, { requested: "false", resolved: "false", blocker: null });
+    expect(idle.publications).toEqual([["deferred", "false"]]);
+    expect(idle.record).toBeNull();
+    expect(idle.childCalls).toEqual(expectedDeferredChildCalls());
   });
 
   it("feeds split workflow publications through the exported cleanup gate before any provider call", async () => {
