@@ -15,7 +15,7 @@ import {
   productionHelmBudget,
   productionKeda,
   productionTiming,
-  rollbackHookCount,
+  rollbackHookEvidence,
   sha256,
   valuesDigest,
 } from "./lib/doks-addon-maintenance/production-plan.mjs";
@@ -144,8 +144,10 @@ async function readFrontier(readHelm, { release, namespace }) {
 }
 
 async function readRollbackHooks(helm, { release, namespace, revision }) {
-  return rollbackHookCount(
-    await helm(["get", "hooks", release, "--namespace", namespace, "--revision", String(revision)]),
+  return rollbackHookEvidence(
+    await helm(["get", "hooks", release, "--namespace", namespace, "--revision", String(revision)], {
+      encoding: "buffer",
+    }),
   );
 }
 
@@ -340,7 +342,7 @@ export async function runProductionAddonMaintenance({
     const releases = [];
     for (const step of plan) {
       const predecessor = await readFrontier(helm, step);
-      releases.push({ ...predecessor, rollbackHookEvents: await readRollbackHooks(helm, predecessor) });
+      releases.push({ ...predecessor, ...(await readRollbackHooks(helm, predecessor)) });
     }
     const argo = releases.find(({ release }) => release === "argo-rollouts");
     if (
@@ -449,10 +451,14 @@ export async function runProductionAddonMaintenance({
     phase = "production-deadline-insufficient";
     reserve(Math.max(...timing.map(({ processMs }) => processMs)) + tailMs);
     for (const [index, step] of plan.entries()) {
+      phase = "production-rendered-values-changed";
+      const values = decodeDoksValuesRender(await run("helm", step.renderArgs));
+      if (valuesDigest(values) !== planned[index].valuesSHA256) return unavailable(phase);
+
       phase = "production-predecessor-changed";
-      const { rollbackHookEvents, ...reviewed } = releases[index];
+      const { rollbackHookEvents, rollbackHooksSHA256, ...reviewed } = releases[index];
       if (
-        (await readRollbackHooks(helm, reviewed)) !== rollbackHookEvents ||
+        !isDeepStrictEqual(await readRollbackHooks(helm, reviewed), { rollbackHookEvents, rollbackHooksSHA256 }) ||
         !isDeepStrictEqual(await readFrontier(helm, step), reviewed)
       )
         return unavailable(phase);

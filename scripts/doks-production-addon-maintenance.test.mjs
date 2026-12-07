@@ -117,6 +117,11 @@ function control({ enabled = false } = {}) {
   );
   const writes = [];
   const faults = {};
+  const renderedOverrides = new Map();
+  const renderValues = (release) =>
+    faults.renderOverride && release === "ingress-nginx"
+      ? { controller: { replicaCount: 2 } }
+      : (renderedOverrides.get(release) ?? rows.get(release).values);
   const calls = [];
   const forbid = [];
   const rollback = [];
@@ -180,13 +185,7 @@ function control({ enabled = false } = {}) {
             apiVersion: "v1",
             kind: "ConfigMap",
             metadata: { name: "doks-values-probe" },
-            data: {
-              "values.json": JSON.stringify(
-                faults.renderOverride && plans[index].release === "ingress-nginx"
-                  ? { controller: { replicaCount: 2 } }
-                  : rows.get(plans[index].release).values,
-              ),
-            },
+            data: { "values.json": JSON.stringify(renderValues(plans[index].release)) },
           })}\n`,
         );
       }
@@ -203,10 +202,14 @@ function control({ enabled = false } = {}) {
           const row = rows.get(args[2]);
           expect(args[args.indexOf("--namespace") + 1]).toBe(row.namespace);
           expect(args[args.indexOf("--revision") + 1]).toBe("5");
+          expect(options.encoding).toBe("buffer");
           return respond(
             faults.rollbackHook === row.release
-              ? "apiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: pre-rollback\n"
-              : "",
+              ? (faults.rollbackHookOutput ??
+                  Buffer.from(
+                    `apiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: ${faults.rollbackHookEvent ?? "pre-rollback"}\n`,
+                  ))
+              : Buffer.alloc(0),
           );
         }
         if (args[0] === "get" && ["metadata", "values"].includes(args[1])) {
@@ -267,6 +270,11 @@ function control({ enabled = false } = {}) {
           }
           if (faults.helmFailure === cmd.release) return Promise.reject(new Error(dnsToken));
           if (!faults.revisionNotAdvanced) rows.get(cmd.release).revision += 1;
+          rows.get(cmd.release).values = renderValues(cmd.release);
+          if (cmd.release === "ingress-nginx") {
+            if (faults.driftArgoRenderAfterIngress) renderedOverrides.set("argo-rollouts", { fixture: "changed" });
+            if (faults.driftRollbackHookAfterIngress) faults.rollbackHookEvent = "post-rollback";
+          }
           return respond("");
         }
       }
@@ -670,7 +678,19 @@ test.each([false, true])(
     ]);
     expect(f.calls.some(([tool]) => tool === "curl")).toBe(enabled);
     expect(f.calls.some((call) => call.includes(kedaAccount))).toBe(enabled);
-    expect(f.calls.filter(([tool, verb]) => tool === "helm" && verb === "template")).toHaveLength(8);
+    const plans = planProductionMaintenance();
+    expect(f.calls.filter(([tool, verb]) => tool === "helm" && verb === "template")).toHaveLength(12);
+    for (const [index, [tool, verb, release]] of f.calls.entries()) {
+      if (tool !== "helm" || verb !== "upgrade") continue;
+      const step = plans.find((plan) => plan.release === release);
+      expect(f.calls.slice(index - 4, index).map((call) => call.slice(0, 4))).toEqual([
+        ["helm", ...step.renderArgs.slice(0, 3)],
+        ["helm", "get", "hooks", release],
+        ["helm", "get", "metadata", release],
+        ["helm", "history", release, "--max"],
+      ]);
+      expect(f.calls[index - 4]).toEqual(["helm", ...step.renderArgs]);
+    }
     if (enabled)
       expect(f.kedaObjects.get(kedaAccount).metadata.annotations).toEqual({
         [intentAnnotation]: "intended",
@@ -734,6 +754,75 @@ test("an Argo predecessor advanced by the ingress write is not upgraded", async 
     "ingress-nginx",
     "cert-manager",
   ]);
+  expect(f.forbid).toEqual([]);
+});
+
+test("in-loop render drift after ingress blocks the Argo upgrade and following work", async () => {
+  const f = control();
+  const preflight = await f.run();
+  expect(preflight.status).toBe("preflight");
+  f.faults.driftArgoRenderAfterIngress = true;
+  expect.soft(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-rendered-values-changed" });
+  expect(f.writes.map(([tool, verb, kind, name]) => [tool, verb, kind, tool === "kubectl" ? name : undefined])).toEqual(
+    [
+      ["helm", "upgrade", "ingress-nginx", undefined],
+      ["helm", "upgrade", "cert-manager", undefined],
+      ["kubectl", "patch", "secret", "digitalocean-dns-token"],
+    ],
+  );
+  expect(f.forbid).toEqual([]);
+});
+
+test("in-loop same-count issuer rollback hook drift after ingress blocks the issuer upgrade and following work", async () => {
+  const f = control({ enabled: true });
+  f.faults.rollbackHook = "chase-sets-doks-ingress";
+  const preflight = await f.run();
+  expect(preflight.releases.at(-1)).toMatchObject({ revision: 5, rollbackHookEvents: 1 });
+  f.faults.driftRollbackHookAfterIngress = true;
+  expect.soft(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-predecessor-changed" });
+  expect(f.writes.map(([tool, verb, kind, name]) => [tool, verb, kind, tool === "kubectl" ? name : undefined])).toEqual(
+    [
+      ["helm", "upgrade", "ingress-nginx", undefined],
+      ["helm", "upgrade", "cert-manager", undefined],
+      ["kubectl", "patch", "secret", "digitalocean-dns-token"],
+      ["helm", "upgrade", "argo-rollouts", undefined],
+    ],
+  );
+  expect(f.forbid).toEqual([]);
+});
+
+test("same-count rollback hook drift between preflight and apply invalidates the reviewed plan", async () => {
+  const f = control();
+  f.faults.rollbackHook = "chase-sets-doks-ingress";
+  const preflight = await f.run();
+  f.faults.rollbackHookEvent = "post-rollback";
+  const changed = await f.run();
+  expect(changed.status).toBe("preflight");
+  const { rollbackHooksSHA256: before, ...reviewed } = preflight.releases.at(-1);
+  const { rollbackHooksSHA256: after, ...observed } = changed.releases.at(-1);
+  expect(reviewed.rollbackHookEvents).toBe(1);
+  expect(observed).toEqual(reviewed);
+  expect(before).toMatch(/^[0-9a-f]{64}$/u);
+  expect(after).toMatch(/^[0-9a-f]{64}$/u);
+  expect(after).not.toBe(before);
+  expect(changed.timing).toEqual(preflight.timing);
+  expect(changed.planSHA256).not.toBe(preflight.planSHA256);
+  expect(JSON.stringify([preflight, changed])).not.toMatch(/helm\.sh\/hook|pre-rollback|post-rollback/u);
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "reviewed-production-plan-mismatch" });
+  expect(f.writes).toEqual([]);
+  expect(f.forbid).toEqual([]);
+});
+
+test.each([
+  ["malformed YAML", Buffer.from("synthetic-private-hook-output: [")],
+  ["invalid UTF-8", Buffer.from([0xff])],
+])("refuses unusable rollback hook content (%s) without exposing it", async (_label, output) => {
+  const f = control();
+  f.faults.rollbackHook = "chase-sets-doks-ingress";
+  const preflight = await f.run();
+  f.faults.rollbackHookOutput = output;
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-ownership-unverified" });
+  expect(f.writes).toEqual([]);
   expect(f.forbid).toEqual([]);
 });
 

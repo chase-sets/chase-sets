@@ -63,22 +63,24 @@ export function productionHelmBudget(step, rollbackHookEvents) {
   };
 }
 
-// Count only the pre/post-rollback hooks from the exact reviewed Helm revision.
-export function rollbackHookCount(output) {
-  let count = 0;
-  for (const doc of parseAllDocuments(output)) {
+// Bind the exact scoped hook output; only pre/post-rollback events cost rollback time.
+export function rollbackHookEvidence(output) {
+  if (!Buffer.isBuffer(output)) throw new Error();
+  const content = new TextDecoder("utf-8", { fatal: true }).decode(output);
+  let rollbackHookEvents = 0;
+  for (const doc of parseAllDocuments(content)) {
     if (doc.errors.length || doc.warnings.length) throw new Error();
     const hook = doc.toJS({ maxAliasCount: 0 });
     if (hook === null) continue;
     const events = hook?.metadata?.annotations?.["helm.sh/hook"];
     if (typeof events !== "string") throw new Error();
-    count += events
+    rollbackHookEvents += events
       .toLowerCase()
       .split(",")
       .map((event) => event.trim())
       .filter((event) => event === "pre-rollback" || event === "post-rollback").length;
   }
-  return count;
+  return { rollbackHookEvents, rollbackHooksSHA256: sha256(output) };
 }
 
 const kedaKinds = new Map([
@@ -257,12 +259,14 @@ export function planProductionMaintenance(steps = planClusterAddons({ environmen
       )
     )
       unsupported();
-    // Reject unknown flags and nonlocal values.
-    const renderArgs = planDoksValuesRender(command, clusterIssuers.chartPath);
     const chart = pin === certManager ? productionCertManager.path : reference;
     const nativeWait = nativeWaitSeconds[i];
     const args = command.slice(optionStart).filter((arg) => arg !== "--create-namespace" && arg !== "--atomic");
     args[args.indexOf("--timeout") + 1] = `${nativeWait}s`;
+    const upgrade = ["upgrade", release, chart, ...args];
+    // Derive the upgrade's input merge before adding fixed write controls; preserve incumbent validation.
+    const renderArgs = planDoksValuesRender(["helm", ...upgrade], clusterIssuers.chartPath);
+    if (!isDeepStrictEqual(renderArgs, planDoksValuesRender(command, clusterIssuers.chartPath))) unsupported();
     return {
       release,
       namespace,
@@ -270,7 +274,7 @@ export function planProductionMaintenance(steps = planClusterAddons({ environmen
       renderArgs,
       nativeWaitSeconds: nativeWait,
       upgradeHookEvents: upgradeHookEvents[i],
-      args: ["upgrade", release, chart, ...args, "--rollback-on-failure", "--reset-values"],
+      args: [...upgrade, "--rollback-on-failure", "--reset-values"],
     };
   });
 }
