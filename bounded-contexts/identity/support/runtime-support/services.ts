@@ -71,6 +71,20 @@ export type IdentityServices = Readonly<{
   auth: ReturnType<typeof createIdentitySecretAdapters>;
 }>;
 
+type IdentityAccountReader = Pick<IdentityServices["accounts"], "getAccountState">;
+
+export function readIdentityAccounts(services: unknown): IdentityAccountReader | undefined {
+  if (!services || typeof services !== "object" || !("accounts" in services)) return undefined;
+  const accounts = services.accounts;
+  return isIdentityAccountReader(accounts) ? accounts : undefined;
+}
+
+function isIdentityAccountReader(value: unknown): value is IdentityAccountReader {
+  return (
+    !!value && typeof value === "object" && "getAccountState" in value && typeof value.getAccountState === "function"
+  );
+}
+
 type ListingActivationServices = Readonly<{
   mutationPersistence: Parameters<typeof createIdentityListingActivationAuthority>[0];
   ownerEpochs: Parameters<typeof createIdentityListingActivationAuthority>[1];

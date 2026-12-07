@@ -60,6 +60,7 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityPolicyConsoleSource,
+  readIdentityAccounts,
   readIdentityListingActivationAuthority,
   type IdentityServices,
 } from "@chase-sets/identity/server";
@@ -332,8 +333,8 @@ export function createPlatformApiHost(
   const commercialTermsResolver = commercialTermsPool
     ? createCommercialTermsResolver({
         db: commercialTermsPool,
-        accountSource: createIdentityCommercialTermsAccountSource(
-          () => (runtime?.services.identity as IdentityServices | undefined)?.accounts,
+        accountSource: createIdentityCommercialTermsAccountSource(() =>
+          readIdentityAccounts(runtime?.services.identity),
         ),
       })
     : undefined;
