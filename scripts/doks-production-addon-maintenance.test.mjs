@@ -40,6 +40,7 @@ const replacementUID = "f0000000-0000-0000-0000-000000000003";
 const kedaAccount = "synthetic-keda-service-account";
 const intentAnnotation = "synthetic.example/owned";
 const kedaLabel = { "app.kubernetes.io/part-of": "synthetic-keda" };
+const missingHookDocument = "---\n# Source: synthetic/hooks/missing.yaml\n";
 const syntheticKedaResources = [
   { apiVersion: "v1", kind: "Namespace", metadata: { name: "keda", labels: kedaLabel } },
   {
@@ -203,11 +204,14 @@ function control({ enabled = false } = {}) {
           expect(args[args.indexOf("--namespace") + 1]).toBe(row.namespace);
           expect(args[args.indexOf("--revision") + 1]).toBe("5");
           expect(options.encoding).toBe("buffer");
+          const truncate =
+            faults.truncateRollbackHook === "initial" ||
+            (faults.truncateRollbackHook === "after-ingress" && writes.length > 0);
           return respond(
             faults.rollbackHook === row.release
               ? (faults.rollbackHookOutput ??
                   Buffer.from(
-                    `apiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: ${faults.rollbackHookEvent ?? "pre-rollback"}\n`,
+                    `---\n# Source: synthetic/hooks/job.yaml\napiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: ${faults.rollbackHookEvent ?? "pre-rollback"}\n${truncate ? missingHookDocument : ""}`,
                   ))
               : Buffer.alloc(0),
           );
@@ -813,9 +817,50 @@ test("same-count rollback hook drift between preflight and apply invalidates the
   expect(f.forbid).toEqual([]);
 });
 
+test("initial truncated rollback hook evidence refuses before any writes", async () => {
+  const f = control();
+  const noHooks = await f.run();
+  expect(noHooks.status).toBe("preflight");
+  expect(noHooks.releases.at(-1)).toMatchObject({
+    rollbackHookEvents: 0,
+    rollbackHooksSHA256: sha256(Buffer.alloc(0)),
+  });
+  f.faults.rollbackHook = "chase-sets-doks-ingress";
+  f.faults.truncateRollbackHook = "initial";
+  const initial = await f.run();
+  const applied = await f.apply(initial.status === "preflight" ? initial : noHooks);
+  const refusal = { status: "refused", reason: "production-ownership-unverified" };
+  expect.soft({ status: initial.status, reason: initial.reason }).toEqual(refusal);
+  expect.soft({ status: applied.status, reason: applied.reason }).toEqual(refusal);
+  expect.soft(f.writes.filter(([tool]) => tool === "helm").length).toBe(0);
+  expect(f.writes.length).toBe(0);
+  expect(f.forbid).toHaveLength(0);
+});
+
+test("in-loop truncated rollback hook evidence blocks the issuer upgrade and following work", async () => {
+  const f = control({ enabled: true });
+  f.faults.rollbackHook = "chase-sets-doks-ingress";
+  const preflight = await f.run();
+  expect(preflight.status).toBe("preflight");
+  expect(preflight.releases.at(-1).rollbackHookEvents).toBe(1);
+  f.faults.truncateRollbackHook = "after-ingress";
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-predecessor-changed" });
+  expect(f.writes.map(([tool, verb, kind]) => [tool, verb, kind])).toEqual([
+    ["helm", "upgrade", "ingress-nginx"],
+    ["helm", "upgrade", "cert-manager"],
+    ["kubectl", "patch", "secret"],
+    ["helm", "upgrade", "argo-rollouts"],
+  ]);
+  expect(f.forbid).toHaveLength(0);
+});
+
 test.each([
   ["malformed YAML", Buffer.from("synthetic-private-hook-output: [")],
   ["invalid UTF-8", Buffer.from([0xff])],
+  ["whitespace only", Buffer.from(" \n")],
+  ["comment only", Buffer.from("# synthetic private hook output\n")],
+  ["empty document", Buffer.from(missingHookDocument)],
+  ["explicit null document", Buffer.from("---\nnull\n")],
 ])("refuses unusable rollback hook content (%s) without exposing it", async (_label, output) => {
   const f = control();
   f.faults.rollbackHook = "chase-sets-doks-ingress";

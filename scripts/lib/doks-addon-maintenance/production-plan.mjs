@@ -67,11 +67,13 @@ export function productionHelmBudget(step, rollbackHookEvents) {
 export function rollbackHookEvidence(output) {
   if (!Buffer.isBuffer(output)) throw new Error();
   const content = new TextDecoder("utf-8", { fatal: true }).decode(output);
+  const documents = parseAllDocuments(content);
+  // Helm writes nothing when there are no hooks.
+  if (output.length > 0 && documents.length === 0) throw new Error();
   let rollbackHookEvents = 0;
-  for (const doc of parseAllDocuments(content)) {
+  for (const doc of documents) {
     if (doc.errors.length || doc.warnings.length) throw new Error();
     const hook = doc.toJS({ maxAliasCount: 0 });
-    if (hook === null) continue;
     const events = hook?.metadata?.annotations?.["helm.sh/hook"];
     if (typeof events !== "string") throw new Error();
     rollbackHookEvents += events
