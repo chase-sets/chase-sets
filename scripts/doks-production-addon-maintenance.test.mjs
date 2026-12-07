@@ -495,7 +495,7 @@ test("the workflow's only protected job uses existing production authority and g
   ).grants;
   const actual = steps.flatMap((step, index) =>
     Object.values(step.env ?? {}).flatMap((expression) =>
-      [...expression.matchAll(/secrets\.([A-Z_]+)/gu)].map((match) => [`name:${step.name}#${index}`, match[1]]),
+      [...expression.matchAll(/secrets\.([A-Z_]+)/gu)].map((match) => [`name:${step.name}#${index + 1}`, match[1]]),
     ),
   );
   expect(
@@ -506,12 +506,20 @@ test("the workflow's only protected job uses existing production authority and g
       })
       .sort(),
   ).toEqual(actual.sort());
-  expect(steps[6].run).toContain("-backend-config=key=doks/production.tfstate");
-  expect(steps[6].run).toContain(`--expiry-seconds ${productionTiming.credentialMs / 1000}`);
+  const bind = steps.find(({ name }) => name === "Bind the production DOKS state and current context");
+  const apply = steps.find(({ name }) => name === "Execute the one production add-on maintenance attempt");
+  const upload = steps.find(({ name }) => name === "Upload production add-on readback");
+  const guard = steps.find(
+    ({ name }) => name === "Verify the production dispatch before credentials and install locked root tooling",
+  );
+  expect(steps.indexOf(guard)).toBeLessThan(steps.indexOf(bind));
+  expect(guard.run).toContain('[[ "$current_main" != "$RELEASE_REF"');
+  expect(bind.run).toContain("-backend-config=key=doks/production.tfstate");
+  expect(bind.run).toContain(`--expiry-seconds ${productionTiming.credentialMs / 1000}`);
   expect(workflow.jobs.maintain["timeout-minutes"]).toBe(productionTiming.jobMs / 60_000);
   expect(workflow.jobs.maintain.env.DOKS_ADMITTED_AT).toBe("${{ needs.admit.outputs.admitted_at }}");
-  expect(steps[7].env.DIGITALOCEAN_ACCESS_TOKEN).toContain("!inputs.preflight_only");
-  expect(steps[8]).toMatchObject({ if: "inputs.preflight_only == false", with: { "if-no-files-found": "error" } });
+  expect(apply.env.DIGITALOCEAN_ACCESS_TOKEN).toContain("!inputs.preflight_only");
+  expect(upload).toMatchObject({ if: "inputs.preflight_only == false", with: { "if-no-files-found": "error" } });
   expect(
     steps
       .map(({ run }) => run)
