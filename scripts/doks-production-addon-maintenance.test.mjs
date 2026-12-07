@@ -41,8 +41,8 @@ const kedaAccount = "synthetic-keda-service-account";
 const intentAnnotation = "synthetic.example/owned";
 const kedaLabel = { "app.kubernetes.io/part-of": "synthetic-keda" };
 const missingHookDocument = "---\n# Source: synthetic/hooks/missing.yaml\n";
-const syntheticHookDocument = (event = "pre-rollback") =>
-  `---\n# Source: synthetic/hooks/job.yaml\napiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: ${event}\n`;
+const syntheticHookDocument = (event = "pre-rollback", name = "job") =>
+  `---\n# Source: synthetic/hooks/${name}.yaml\napiVersion: batch/v1\nkind: Job\nmetadata:\n  name: ${name}\n  annotations:\n    helm.sh/hook: ${event}\n`;
 const syntheticKedaResources = [
   { apiVersion: "v1", kind: "Namespace", metadata: { name: "keda", labels: kedaLabel } },
   {
@@ -856,11 +856,16 @@ test("in-loop truncated rollback hook evidence blocks the issuer upgrade and fol
 
 test.each([
   ["zero bytes", "", 0],
-  ["single document with a directive", `%YAML 1.2\n${syntheticHookDocument("pre-rollback, pre-upgrade")}`, 1],
   [
-    "multiple documents with consumed directives",
-    `${syntheticHookDocument()}...\n%YAML 1.2\n%TAG !fixture! tag:synthetic.example,2026:\n${syntheticHookDocument("pre-rollback, POST-ROLLBACK")}`,
+    "multiple Helm hook manifests",
+    syntheticHookDocument("pre-rollback, pre-upgrade", "before") +
+      syntheticHookDocument("pre-rollback, POST-ROLLBACK", "after"),
     3,
+  ],
+  [
+    "percent text in a literal annotation",
+    `${syntheticHookDocument()}    synthetic.example/note: |\n      %YAML 1.2\n      %TAG not a directive\n`,
+    1,
   ],
 ])("accepts complete rollback hook streams (%s)", async (_label, content, events) => {
   const f = control({ rollbackHookEventCount: events });
@@ -876,6 +881,17 @@ test.each([
 });
 
 test.each([
+  ["valid YAML directive", `%YAML 1.2\n${syntheticHookDocument("pre-rollback, pre-upgrade")}`],
+  [
+    "valid YAML and TAG directives between documents",
+    `${syntheticHookDocument()}...\n%YAML 1.2\n%TAG !fixture! tag:synthetic.example,2026:\n${syntheticHookDocument("pre-rollback, POST-ROLLBACK")}`,
+  ],
+  ["duplicate YAML directive", `%YAML 1.2\n%YAML 1.2\n${syntheticHookDocument()}`],
+  [
+    "duplicate TAG handle",
+    `%TAG !fixture! tag:synthetic.example,2026:\n%TAG !fixture! tag:synthetic.example,2027:\n${syntheticHookDocument()}`,
+  ],
+  ["malformed TAG handle", `%TAG fixture tag:synthetic.example,2026:\n${syntheticHookDocument()}`],
   ["trailing directive", `${syntheticHookDocument()}...\n%YAML 1.2\n`],
   [
     "multiple trailing directives",
@@ -888,6 +904,7 @@ test.each([
   ],
   ["stream error", `...\n${syntheticHookDocument()}`],
   ["directive warning", `%UNSUPPORTED synthetic-private-hook-output\n${syntheticHookDocument()}`],
+  ["document warning", syntheticHookDocument("!synthetic-private-hook-output pre-rollback")],
   ["malformed YAML after a valid hook", `${syntheticHookDocument()}---\nsynthetic-private-hook-output: [`],
   ["invalid UTF-8 after a valid hook", Buffer.concat([Buffer.from(syntheticHookDocument()), Buffer.from([0xff])])],
   ["whitespace only", " \n"],
