@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,23 +22,42 @@ function workflowRootWith(content, fileName = "test.yml") {
 
 function previewCleanupWorkflow({
   timeoutLine = "    timeout-minutes: 45",
-  checkoutComment = `        # pull_request_target has repo secrets. Closed PR cleanup never checks
-        # out PR head code: merged PRs use the trusted merge commit, unmerged
-        # PRs fall back to the base branch, and manual runs use the selected ref.`,
-  checkoutRef = "${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.event.pull_request.base.ref }}",
+  extraTrigger = "",
+  checkoutRef = "${{ matrix.checkout_ref }}",
+  discoveryRef = "${{ github.sha }}",
 } = {}) {
-  return `
+  const root = workflowRootWith(
+    `
 name: Platform Preview Cleanup
 
 on:
-  pull_request_target:
-    types:
-      - closed
+  schedule:
+    - cron: "17 10 * * *"
   workflow_dispatch:
+${extraTrigger}
 
 permissions:
   contents: read
 
+jobs:
+  discover-preview-cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve cleanup targets
+        env:
+          CHECKOUT_REF: ${discoveryRef}
+        run: echo "resolve checkout"
+  destroy-preview:
+    uses: ./.github/workflows/platform-preview-cleanup-worker.yml
+`,
+    "platform-preview-cleanup.yml",
+  );
+  writeFileSync(
+    path.join(root, "workflows/platform-preview-cleanup-worker.yml"),
+    `
+name: Platform Preview Cleanup Worker
+on:
+  workflow_call:
 jobs:
   destroy-preview:
     name: Destroy Preview
@@ -46,10 +65,11 @@ jobs:
 ${timeoutLine}
     steps:
       - uses: actions/checkout@${checkoutSha} # v6.0.0
-${checkoutComment}
         with:
           ref: ${checkoutRef}
-`;
+`,
+  );
+  return root;
 }
 
 afterEach(() => {
@@ -243,14 +263,25 @@ jobs:
     expect(result.violations).toEqual([expect.stringContaining(expectedViolation)]);
   });
 
-  it("accepts preview cleanup when pull_request_target is closed-only, timed out, and checks out trusted refs", () => {
-    const rootDir = workflowRootWith(previewCleanupWorkflow(), "platform-preview-cleanup.yml");
+  it("accepts scheduled and dispatched preview cleanup with a bounded timeout and a pinned discovery ref", () => {
+    const rootDir = previewCleanupWorkflow();
 
     expect(checkGithubActionsRuntime({ rootDir })).toEqual({ passed: true, violations: [] });
   });
 
+  it("checks the real preview deploy, cleanup caller, and cleanup worker workflow runtime contracts", () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), "preview-actions-runtime-"));
+    tempDirs.push(rootDir);
+    const workflowDir = path.join(rootDir, "workflows");
+    mkdirSync(workflowDir);
+    for (const name of ["platform-pr.yml", "platform-preview-cleanup.yml", "platform-preview-cleanup-worker.yml"]) {
+      copyFileSync(path.join(".github/workflows", name), path.join(workflowDir, name));
+    }
+    expect(checkGithubActionsRuntime({ rootDir })).toEqual({ passed: true, violations: [] });
+  });
+
   it("rejects preview cleanup without an explicit bounded job timeout", () => {
-    const rootDir = workflowRootWith(previewCleanupWorkflow({ timeoutLine: "" }), "platform-preview-cleanup.yml");
+    const rootDir = previewCleanupWorkflow({ timeoutLine: "" });
 
     const result = checkGithubActionsRuntime({ rootDir });
 
@@ -261,27 +292,37 @@ jobs:
   });
 
   it("rejects preview cleanup checkout of untrusted PR head refs", () => {
-    const rootDir = workflowRootWith(
-      previewCleanupWorkflow({ checkoutRef: "${{ github.event.pull_request.head.sha }}" }),
-      "platform-preview-cleanup.yml",
-    );
+    const rootDir = previewCleanupWorkflow({ checkoutRef: "${{ github.event.pull_request.head.sha }}" });
 
     const result = checkGithubActionsRuntime({ rootDir });
 
     expect(result.passed).toBe(false);
     expect(result.violations).toEqual([
-      expect.stringContaining("checkout ref must not use untrusted pull_request.head code"),
+      expect.stringContaining("preview cleanup must not consume pull-request event payloads"),
+      expect.stringContaining("preview cleanup checkout must use the trusted discovery matrix ref"),
     ]);
   });
 
-  it("rejects preview cleanup without the pull_request_target safety rationale", () => {
-    const rootDir = workflowRootWith(previewCleanupWorkflow({ checkoutComment: "" }), "platform-preview-cleanup.yml");
+  it.each(["pull_request", "pull_request_target", "workflow_run"])(
+    "rejects an extra %s trigger in privileged preview cleanup",
+    (event) => {
+      const rootDir = previewCleanupWorkflow({ extraTrigger: `  ${event}:` });
+      const result = checkGithubActionsRuntime({ rootDir });
+      expect(result.passed).toBe(false);
+      expect(result.violations).toEqual([
+        expect.stringContaining("preview cleanup must be triggered only by schedule and workflow_dispatch"),
+      ]);
+    },
+  );
+
+  it("rejects preview cleanup discovery of a mutable checkout ref", () => {
+    const rootDir = previewCleanupWorkflow({ discoveryRef: "${{ github.ref }}" });
 
     const result = checkGithubActionsRuntime({ rootDir });
 
     expect(result.passed).toBe(false);
     expect(result.violations).toEqual([
-      expect.stringContaining("checkout step must document why pull_request_target is safe"),
+      expect.stringContaining("preview cleanup discovery must pin the workflow commit"),
     ]);
   });
 

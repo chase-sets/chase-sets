@@ -736,6 +736,8 @@ const reviewedStepInsertions = [
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 7 },
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 8 },
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 9 },
+  // #9881: validate manual inputs before any of the existing discovery steps; no grant moves to the new step.
+  { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "discover-preview-cleanup", position: 1 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 28 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 52 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 28 },
@@ -793,6 +795,41 @@ const previewStateRetirementDelta = [
 function applyReviewedStepInsertions(record) {
   return applyStepInsertions(record, reviewedStepInsertions);
 }
+
+function movePreviewCleanupWorker(record) {
+  if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
+    return record;
+  }
+  // The batch download and expansion are now a separate, unprivileged job.
+  const positions = { 10: 9, 11: 7, 12: 10, 13: 11, 14: 12, 15: 13, 16: 14, 17: 15 };
+  return {
+    ...record,
+    file: ".github/workflows/platform-preview-cleanup-worker.yml",
+    stepAnchor: record.stepAnchor.replace(/^(name:.+#)(\d+)$/, (_, name, index) => name + (positions[index] ?? index)),
+  };
+}
+
+const previewCleanupWorkerCallDelta = [
+  ["CHASE_SETS_DISCORD_INVITE_URL", "application-runtime"],
+  ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["EASYPOST_API_KEY", "marketplace-ops"],
+  ["PLATFORM_ADMIN_EMAIL", "application-runtime"],
+  ["PLATFORM_ADMIN_PASSWORD", "application-runtime"],
+  ["PLATFORM_INTERNAL_AUTH_SECRET", "application-runtime"],
+  ["SPACES_ACCESS_ID", "terraform-infra"],
+  ["SPACES_SECRET_KEY", "terraform-infra"],
+  ["STRIPE_CONNECT_WEBHOOK_SECRET", "marketplace-ops"],
+  ["STRIPE_PUBLISHABLE_KEY", "marketplace-ops"],
+  ["STRIPE_SECRET_KEY", "marketplace-ops"],
+  ["STRIPE_WEBHOOK_SECRET", "marketplace-ops"],
+  ["VOYAGE_API_KEY", "marketplace-ops"],
+].map(([secretName, purpose]) => ({
+  file: ".github/workflows/platform-preview-cleanup.yml",
+  jobId: "destroy-preview",
+  stepAnchor: "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+  secretName,
+  purpose,
+}));
 
 function applyTerraformProviderCacheStepInsertions(record) {
   return applyStepInsertions(record, reviewedTerraformProviderCacheStepInsertions);
@@ -1227,6 +1264,8 @@ describe("managed Postgres authority source generator", () => {
         ...previewStateRetirementDelta,
       ]
         .map(applyQualificationStepInsertions)
+        .map(movePreviewCleanupWorker)
+        .concat(previewCleanupWorkerCallDelta)
         .filter(
           (record) =>
             !(
