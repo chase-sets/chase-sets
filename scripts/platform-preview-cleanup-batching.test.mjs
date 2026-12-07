@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  DIGITALOCEAN_PREVIEW_CLEANUP_SWEEP_VERSION,
   cleanupBatchesForTargets,
   cleanupMatrixForBatches,
   cleanupMatrixForTargets,
@@ -242,7 +243,123 @@ describe("closed preview cleanup re-check", () => {
   });
 });
 
-function expandBatch(root, batchIndex) {
+describe("reusable cleanup caller admission", () => {
+  // Synthetic runner events use the canonical repository only to exercise its exact allowlist.
+  const canonicalRepository = "chase-sets/chase-sets";
+  const dispatchTarget = {
+    pr_number: 41,
+    expected_database_cluster_name: previewDatabaseClusterNameForPrNumber(41),
+  };
+  const closedDispatch = { pr_number: "41", closed_pr_recheck: "true", expected_pr_head: closedHead };
+  const cases = [
+    { name: "emergency dispatch", dispatch: { pr_number: "41" }, allowed: true },
+    { name: "closed dispatch", dispatch: closedDispatch, closed: "true", head: closedHead, allowed: true },
+    {
+      name: "idle draft dispatch",
+      dispatch: { pr_number: "41", idle_draft_recheck: "true" },
+      idle: "true",
+      allowed: true,
+    },
+    { name: "daily schedule", eventName: "schedule", cron: "17 10 * * *", allowed: true },
+    { name: "wrong ref casing", ref: "refs/heads/Main" },
+    { name: "unprotected ref", protectedRef: "false" },
+    { name: "tag ref", ref: "refs/tags/main", refType: "tag" },
+    { name: "unrelated caller", caller: `${canonicalRepository}/.github/workflows/unrelated.yml` },
+    { name: "different repository with the same caller path", repository: syntheticRepository },
+    { name: "changed PR", target: { ...dispatchTarget, pr_number: 42 } },
+    { name: "changed target commit", target: { ...dispatchTarget, checkout_ref: "b".repeat(40) } },
+    { name: "changed closed flag", dispatch: closedDispatch, head: closedHead },
+    { name: "changed idle flag", dispatch: { pr_number: "41", idle_draft_recheck: "true" } },
+    { name: "changed expected head", dispatch: closedDispatch, closed: "true", head: "a".repeat(40) },
+    { name: "malformed original flag", dispatch: { pr_number: "41", idle_draft_recheck: null } },
+    { name: "wrong cron", eventName: "schedule", cron: "47 */3 * * *" },
+    { name: "scheduled wrong case", eventName: "schedule", cron: "17 10 * * *", ref: "refs/heads/Main" },
+    { name: "scheduled dispatch flags", eventName: "schedule", cron: "17 10 * * *", idle: "true" },
+    { name: "dispatch target on schedule", eventName: "schedule", cron: "17 10 * * *", target: dispatchTarget },
+    { name: "schedule batch on dispatch", target: { batch_index: 0, batch_count: 1 } },
+  ];
+
+  it.each(cases)("gates checkout, artifact and credential witnesses: $name", (fixture) => {
+    const root = mkdtempSync(path.join(tmpdir(), "preview-cleanup-admission-"));
+    roots.push(root);
+    const ref = fixture.ref ?? "refs/heads/main";
+    const eventName = fixture.eventName ?? "workflow_dispatch";
+    const repository = fixture.repository ?? canonicalRepository;
+    const caller = fixture.caller ?? `${repository}/.github/workflows/platform-preview-cleanup.yml`;
+    const eventPath = path.join(root, "event.json");
+    writeFileSync(
+      eventPath,
+      JSON.stringify({
+        ...(eventName === "schedule"
+          ? { schedule: fixture.cron }
+          : {
+              repository: { default_branch: "main" },
+              ref: "refs/heads/main",
+              inputs: fixture.dispatch ?? { pr_number: "41" },
+            }),
+      }),
+    );
+    const env = {
+      GITHUB_REPOSITORY: repository,
+      GITHUB_WORKFLOW_REF: `${caller}@${ref}`,
+      GITHUB_REF: ref,
+      GITHUB_REF_TYPE: fixture.refType ?? "branch",
+      GITHUB_REF_PROTECTED: fixture.protectedRef ?? "true",
+      GITHUB_EVENT_NAME: eventName,
+      GITHUB_EVENT_PATH: eventPath,
+      GITHUB_SHA: closedHead,
+      CLEANUP_TARGET: JSON.stringify({
+        checkout_ref: closedHead,
+        image_sha: closedHead,
+        ...(fixture.target ?? (eventName === "schedule" ? { batch_index: 0, batch_count: 1 } : dispatchTarget)),
+      }),
+      CLOSED_PR_RECHECK: fixture.closed ?? "false",
+      IDLE_DRAFT_RECHECK: fixture.idle ?? "false",
+      EXPECTED_PR_HEAD: fixture.head ?? "",
+    };
+    const jobs = worker().jobs;
+    expect(jobs["destroy-preview"].needs).toBe("resolve-targets");
+    const progress = [];
+    let result;
+    for (const candidate of jobs["resolve-targets"].steps) {
+      if (candidate.name === "Validate cleanup caller event") {
+        expect(candidate.if).toBeUndefined();
+        expect(candidate.env).toEqual({
+          CLEANUP_TARGET: "${{ inputs.target }}",
+          CLOSED_PR_RECHECK: "${{ inputs.closed_pr_recheck && 'true' || 'false' }}",
+          IDLE_DRAFT_RECHECK: "${{ inputs.idle_draft_recheck && 'true' || 'false' }}",
+          EXPECTED_PR_HEAD: "${{ inputs.expected_pr_head }}",
+        });
+        result = runNode(nodeHereDoc(candidate.run), { cwd: root, env });
+        if (result.status !== 0) break;
+      } else if (candidate.uses?.startsWith("actions/checkout@")) {
+        progress.push("checkout");
+      } else if (candidate.uses?.startsWith("actions/download-artifact@") && eventName === "schedule") {
+        progress.push("artifact");
+      }
+    }
+    if (!result || result.status === 0) progress.push("privileged job");
+    expect(progress, result?.stderr).toEqual(
+      fixture.allowed ? ["checkout", ...(eventName === "schedule" ? ["artifact"] : []), "privileged job"] : [],
+    );
+    expect(result?.status).toBe(fixture.allowed ? 0 : 1);
+  });
+});
+
+function syntheticDiscoveryRecord(batches, overrides = {}) {
+  return {
+    schemaVersion: DIGITALOCEAN_PREVIEW_CLEANUP_SWEEP_VERSION,
+    repository: syntheticRepository,
+    checkoutRef: closedHead,
+    imageSha: closedHead,
+    result: "success",
+    batchCount: batches.length,
+    batches,
+    ...overrides,
+  };
+}
+
+function expandBatch(root, batchIndex, batchCount) {
   const script = nodeHereDoc(step("resolve-targets", "Resolve preview worker matrix").run).replace(
     "./scripts/digitalocean-preview-cleanup-sweep.mjs",
     sweepModule,
@@ -250,23 +367,31 @@ function expandBatch(root, batchIndex) {
   return runNode(script, {
     cwd: root,
     env: {
-      CLEANUP_TARGET: JSON.stringify({ batch_index: batchIndex, checkout_ref: closedHead, image_sha: closedHead }),
+      CLEANUP_TARGET: JSON.stringify({
+        batch_index: batchIndex,
+        batch_count: batchCount,
+        checkout_ref: closedHead,
+        image_sha: closedHead,
+      }),
       EVENT_NAME: "schedule",
+      GITHUB_REPOSITORY: syntheticRepository,
       GITHUB_SHA: closedHead,
     },
   });
 }
 
-function expandDailyTargets(numbers) {
+function expandDailyTargets(numbers, overrides = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-daily-recheck-"));
   roots.push(root);
   const artifacts = path.join(root, "artifacts/release-health");
   mkdirSync(artifacts, { recursive: true });
   writeFileSync(
     path.join(artifacts, "platform-preview-cleanup-sweep.json"),
-    JSON.stringify({ batches: [{ index: 0, targets: numbers.map((prNumber) => ({ prNumber })) }] }),
+    JSON.stringify(
+      syntheticDiscoveryRecord([{ index: 0, targets: numbers.map((prNumber) => ({ prNumber })) }], overrides),
+    ),
   );
-  return expandBatch(root, 0);
+  return expandBatch(root, 0, 1);
 }
 
 describe("daily preview cleanup re-check", () => {
@@ -318,6 +443,21 @@ describe("daily preview cleanup re-check", () => {
       expect(result.stderr).toContain("Invalid preview cleanup targets");
     },
   );
+
+  it.each([
+    { repository: "synthetic-other/repo" },
+    { checkoutRef: "b".repeat(40) },
+    { imageSha: "b".repeat(40) },
+    { schemaVersion: "synthetic-invalid" },
+    { result: "failure" },
+    { batchCount: 2 },
+    { batches: [{ index: 1, targets: [{ prNumber: 41 }] }] },
+  ])("refuses a mismatched discovery artifact %j before worker creation", (overrides) => {
+    const result = expandDailyTargets([41], overrides);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Invalid scheduled preview cleanup discovery record");
+  });
 });
 
 function executeClosedSchedule(namespaces, overrides = {}) {
@@ -595,19 +735,41 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     'command="$2"; shift 2; pr=""; cleanup=""',
     'while [ "$#" -gt 0 ]; do case "$1" in --pr-number) pr="$2"; shift 2;; --cleanup-succeeded) cleanup="$2"; shift 2;; *) shift;; esac; done',
     'printf "%s|%s|%s\\n" "$command" "$pr" "$cleanup" >> "$FIXTURE_ROOT/commands.log"',
-    `if [ "$command:$FIXTURE_FAILURE:$pr" = import-database:ownership:2 ]; then
+    `if [ "$pr" = 2 ] && [[ "$FIXTURE_FAILURE" =~ ^(ownership|foreign|foreign-empty|unknown-state|changed-state|empty-state-ok|owned-state-ok)$ ]] &&
+      [[ "$command" =~ ^(import-database|verify-database-state)$ ]]; then
       "${process.execPath.replaceAll("\\", "/")}" -e '
         import { appendFileSync } from "node:fs";
-        import { importPreviewDatabaseClusterIntoTerraformState } from ${JSON.stringify(sweepModule)};
-        const result = await importPreviewDatabaseClusterIntoTerraformState({ prNumber: 2 }, {
-          listDatabaseClusters: async () => [{ id: "synthetic-production-db", name: "synthetic-production", tags: ["production", "pr-2"] }],
+        import { importPreviewDatabaseClusterIntoTerraformState, verifyPreviewDatabaseState } from ${JSON.stringify(sweepModule)};
+        const failure = process.env.FIXTURE_FAILURE;
+        const verifying = process.argv[1] === "verify-database-state";
+        const owned = { id: "synthetic-owned", name: "chase-sets-pr-2-postgres" };
+        const options = {
+          prNumber: 2,
+          terraformDirectory: "infrastructure/digitalocean/platform",
+          terraformAddress: "digitalocean_database_cluster.postgres",
+          stateProofPath: process.env.FIXTURE_ROOT + "/runner/preview-state-proof-2",
+        };
+        const dependencies = {
+          listDatabaseClusters: async () => failure === "ownership"
+            ? [{ id: "synthetic-production-db", name: "synthetic-production", tags: ["production", "pr-2"] }]
+            : (failure === "foreign-empty" || failure === "empty-state-ok") ? [] : [owned],
           commandOutput: async (command, args) => {
             appendFileSync(process.env.FIXTURE_ROOT + "/commands.log", [command, ...args].join(" ") + "\\n");
-            return "";
+            if (args.includes("import")) throw new Error("Fixture observed unexpected import");
+            if (failure === "unknown-state") throw new Error("synthetic-private-provider-body");
+            if (failure === "empty-state-ok") return "";
+            const attributes = failure.startsWith("foreign")
+              ? { id: "synthetic-foreign", name: "chase-sets-staging-postgres" }
+              : verifying && failure === "changed-state" ? { ...owned, id: "synthetic-state-replacement" } : owned;
+            return JSON.stringify({ version: 4, lineage: "synthetic-state", serial: 1, resources: [
+              { mode: "managed", type: "digitalocean_database_cluster", name: "postgres", instances: [{ attributes }] },
+            ] });
           },
-        });
-        process.exitCode = result.result === "failure" ? 1 : 0;
-      '
+        };
+        process.exitCode = verifying
+          ? Number(!await verifyPreviewDatabaseState(options, dependencies))
+          : Number((await importPreviewDatabaseClusterIntoTerraformState(options, dependencies)).result !== "success");
+      ' "$command"
       return $?
     fi`,
     'if [ "$command" = "infrastructure/digitalocean/platform/main.tf" ] && [ "$FIXTURE_FAILURE" = disable ]; then return 1; fi',
@@ -667,14 +829,33 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
 }
 
 describe("scheduled preview cleanup batching", () => {
-  it("records contradictory database ownership as a failure without Terraform import or destroy for that PR", () => {
-    const result = executeCleanup({ failure: "ownership" });
-    expect(result.commands).toContain("import-database|2|");
-    expect(result.commands.join("\n")).not.toContain("synthetic-production-db");
-    expect(result.commands.filter((line) => line.startsWith("destroy|"))).toEqual(["destroy|pr-1", "destroy|pr-3"]);
-    expect(result.commands).toContain("retire-state|2|false");
-    expect(result.statuses).toContain("6|1");
+  it.each(["empty-state-ok", "owned-state-ok"])("destroys with %s on the same backend without import", (fixture) => {
+    const result = executeCleanup({ failure: fixture });
+    const proof = result.commands.indexOf("verify-database-state|2|");
+    expect(proof).toBeGreaterThan(result.commands.indexOf("import-database|2|"));
+    expect(result.commands.slice(proof, proof + 3)).toEqual([
+      "verify-database-state|2|",
+      "terraform -chdir=infrastructure/digitalocean/platform state pull",
+      "destroy|pr-2",
+    ]);
+    expect(result.commands).not.toContainEqual(expect.stringMatching(/^terraform .* import /));
+    expect(result.commands).toContain("retire-state|2|true");
   });
+
+  it.each(["ownership", "foreign", "foreign-empty", "unknown-state", "changed-state"])(
+    "records %s as a failure without Terraform import or destroy for that PR",
+    (failure) => {
+      const result = executeCleanup({ failure });
+      expect(result.commands).toContain("import-database|2|");
+      if (failure === "changed-state") expect(result.commands).toContain("verify-database-state|2|");
+      else expect(result.commands).not.toContain("verify-database-state|2|");
+      expect(result.commands).not.toContainEqual(expect.stringMatching(/^terraform .* import /));
+      expect(result.commands.join("\n")).not.toContain("synthetic-production-db");
+      expect(result.commands.filter((line) => line.startsWith("destroy|"))).toEqual(["destroy|pr-1", "destroy|pr-3"]);
+      expect(result.commands).toContain("retire-state|2|false");
+      expect(result.statuses).toContain("6|1");
+    },
+  );
 
   it.each(["dns", "namespace", "init", "import", "destroy", "retire"])(
     "executes the full scheduled cleanup sequence with a PR 2 %s failure",
@@ -751,7 +932,10 @@ describe("scheduled preview cleanup batching", () => {
     roots.push(recordDir);
     const artifactDir = path.join(recordDir, "artifacts/release-health");
     mkdirSync(artifactDir, { recursive: true });
-    writeFileSync(path.join(artifactDir, "platform-preview-cleanup-sweep.json"), JSON.stringify({ targets, batches }));
+    writeFileSync(
+      path.join(artifactDir, "platform-preview-cleanup-sweep.json"),
+      JSON.stringify(syntheticDiscoveryRecord(batches)),
+    );
 
     const script = nodeHereDoc(step("resolve-targets", "Resolve preview worker matrix").run).replace(
       /^import.*\n/gm,
@@ -760,13 +944,16 @@ describe("scheduled preview cleanup batching", () => {
     const result = runNode(
       `
       import { readFileSync } from "node:fs";
-      import { cleanupMatrixForTargets, PREVIEW_CLEANUP_BATCH_SIZE } from ${JSON.stringify(sweepModule)};
+      import { cleanupMatrixForTargets, DIGITALOCEAN_PREVIEW_CLEANUP_SWEEP_VERSION, PREVIEW_CLEANUP_BATCH_SIZE } from ${JSON.stringify(sweepModule)};
       function expand() { ${script} }
       for (let index = 0; index < 40; index++) {
-        process.env.CLEANUP_TARGET = JSON.stringify({ batch_index: index, checkout_ref: process.env.GITHUB_SHA, image_sha: process.env.GITHUB_SHA });
+        process.env.CLEANUP_TARGET = JSON.stringify({ batch_index: index, batch_count: 40, checkout_ref: process.env.GITHUB_SHA, image_sha: process.env.GITHUB_SHA });
         expand();
       }`,
-      { cwd: recordDir, env: { EVENT_NAME: "schedule", GITHUB_SHA: closedHead } },
+      {
+        cwd: recordDir,
+        env: { EVENT_NAME: "schedule", GITHUB_REPOSITORY: syntheticRepository, GITHUB_SHA: closedHead },
+      },
     );
     expect(result.status, result.stderr).toBe(0);
     const resolved = result.stdout
@@ -776,7 +963,7 @@ describe("scheduled preview cleanup batching", () => {
     expect(resolved).toEqual(targets.map((target) => target.prNumber));
     expect(new Set(resolved).size).toBe(1260);
 
-    const outOfRange = expandBatch(recordDir, 40);
+    const outOfRange = expandBatch(recordDir, 40, 40);
     expect(outOfRange.status).not.toBe(0);
     expect(outOfRange.stderr).toContain("Invalid preview cleanup targets");
   });
@@ -1003,6 +1190,7 @@ describe("scheduled preview cleanup batching", () => {
       "exit 0",
       "EOF",
       `chmod +x "${rootPath}/bin/terraform"`,
+      "node() { return 0; }",
       `(${destroy})`,
     ].join("\n");
     const shellPath = `${rootPath}/workflow.sh`;

@@ -27,6 +27,62 @@ jobs:
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
+      - name: Validate cleanup caller event
+        env:
+          CLEANUP_TARGET: ${{ inputs.target }}
+          CLOSED_PR_RECHECK: ${{ inputs.closed_pr_recheck && 'true' || 'false' }}
+          IDLE_DRAFT_RECHECK: ${{ inputs.idle_draft_recheck && 'true' || 'false' }}
+          EXPECTED_PR_HEAD: ${{ inputs.expected_pr_head }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const { readFileSync } = require("node:fs");
+          const env = process.env;
+          function requireAuthorized(condition) {
+            if (!condition) throw new Error("Unauthorized preview cleanup caller or target.");
+          }
+          try {
+            // Reusable workflows inherit the caller's GitHub context and original event payload.
+            const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+            // Scheduled runs only run on the default branch and need not have dispatch metadata.
+            const repository = "chase-sets/chase-sets";
+            const branch = env.GITHUB_EVENT_NAME === "schedule" ? "main" : event.repository?.default_branch;
+            requireAuthorized(env.GITHUB_REPOSITORY === repository &&
+              typeof branch === "string" && branch.length > 0 &&
+              env.GITHUB_REF_TYPE === "branch" && env.GITHUB_REF === `refs/heads/${branch}` &&
+              env.GITHUB_REF_PROTECTED === "true" &&
+              env.GITHUB_WORKFLOW_REF === `${repository}/.github/workflows/platform-preview-cleanup.yml@${env.GITHUB_REF}`);
+            const target = JSON.parse(env.CLEANUP_TARGET);
+            requireAuthorized(/^[a-f0-9]{40}$/.test(env.GITHUB_SHA) &&
+              target.checkout_ref === env.GITHUB_SHA && target.image_sha === env.GITHUB_SHA);
+            const validNumber = (value) => Number.isSafeInteger(value) && value > 0;
+            if (env.GITHUB_EVENT_NAME === "schedule") {
+              requireAuthorized(event.schedule === "17 10 * * *" &&
+                env.CLOSED_PR_RECHECK === "false" && env.IDLE_DRAFT_RECHECK === "false" && env.EXPECTED_PR_HEAD === "" &&
+                validNumber(target.batch_count) && Number.isSafeInteger(target.batch_index) &&
+                target.batch_index >= 0 && target.batch_index < target.batch_count &&
+                !Object.hasOwn(target, "pr_number") && !Object.hasOwn(target, "expected_database_cluster_name"));
+            } else {
+              requireAuthorized(env.GITHUB_EVENT_NAME === "workflow_dispatch");
+              const { pr_number: pr, closed_pr_recheck: closed = "false",
+                idle_draft_recheck: idle = "false", expected_pr_head: head = "" } = event.inputs;
+              requireAuthorized((typeof pr === "number" || typeof pr === "string") &&
+                /^[1-9][0-9]*$/.test(String(pr)) && validNumber(Number(pr)) &&
+                target.pr_number === Number(pr) &&
+                target.expected_database_cluster_name === `chase-sets-pr-${pr}-postgres` &&
+                !Object.hasOwn(target, "batch_index") && !Object.hasOwn(target, "batch_count") &&
+                ["true", "false"].includes(closed) && ["true", "false"].includes(idle) &&
+                !(closed === "true" && idle === "true") &&
+                typeof head === "string" &&
+                (head === "" || (closed === "true" && /^[a-f0-9]{40}$/.test(head) && !/^0{40}$/.test(head))) &&
+                closed === env.CLOSED_PR_RECHECK && idle === env.IDLE_DRAFT_RECHECK && head === env.EXPECTED_PR_HEAD);
+            }
+          } catch {
+            console.error("Unauthorized preview cleanup caller or target.");
+            process.exitCode = 1;
+          }
+          NODE
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ github.sha }}
@@ -48,7 +104,7 @@ jobs:
           set -euo pipefail
           node --input-type=module - <<'NODE' >> "$GITHUB_OUTPUT"
           import { readFileSync } from "node:fs";
-          import { cleanupMatrixForTargets, PREVIEW_CLEANUP_BATCH_SIZE } from "./scripts/digitalocean-preview-cleanup-sweep.mjs";
+          import { cleanupMatrixForTargets, DIGITALOCEAN_PREVIEW_CLEANUP_SWEEP_VERSION, PREVIEW_CLEANUP_BATCH_SIZE } from "./scripts/digitalocean-preview-cleanup-sweep.mjs";
           const target = JSON.parse(process.env.CLEANUP_TARGET);
           if (target.checkout_ref !== process.env.GITHUB_SHA || target.image_sha !== process.env.GITHUB_SHA) {
             throw new Error("Preview cleanup must use the immutable discovery commit.");
@@ -56,7 +112,15 @@ jobs:
           let numbers;
           if (process.env.EVENT_NAME === "schedule") {
             const record = JSON.parse(readFileSync("artifacts/release-health/platform-preview-cleanup-sweep.json", "utf8"));
-            const batch = record.batches?.find((candidate) => candidate.index === target.batch_index);
+            if (record.schemaVersion !== DIGITALOCEAN_PREVIEW_CLEANUP_SWEEP_VERSION ||
+                record.repository !== process.env.GITHUB_REPOSITORY ||
+                record.checkoutRef !== target.checkout_ref || record.imageSha !== target.image_sha ||
+                !["success", "warning"].includes(record.result) || record.batchCount !== target.batch_count ||
+                !Array.isArray(record.batches) || record.batches.length !== target.batch_count ||
+                !record.batches.every((candidate, index) => candidate?.index === index)) {
+              throw new Error("Invalid scheduled preview cleanup discovery record.");
+            }
+            const batch = record.batches[target.batch_index];
             numbers = batch?.targets?.map((entry) => entry.prNumber);
           } else if (process.env.EVENT_NAME === "workflow_dispatch") {
             numbers = [target.pr_number];
@@ -93,6 +157,7 @@ jobs:
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
+      TF_WORKSPACE: default
       TF_VAR_environment: preview
       TF_VAR_platform_image_repository: chase-sets-platform
       TF_VAR_platform_internal_auth_secret: ${{ secrets.PLATFORM_INTERNAL_AUTH_SECRET }}
@@ -375,7 +440,11 @@ jobs:
               -backend-config=skip_region_validation=true \
               -backend-config=skip_requesting_account_id=true \
               -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true || { failed=1; echo "$pr_number" >> "$failed_targets"; }
+              -backend-config=use_lockfile=true >/dev/null 2>&1 || {
+                echo "Preview Terraform backend initialization failed for PR $pr_number." >&2
+                failed=1
+                echo "$pr_number" >> "$failed_targets"
+              }
           done < "${{ steps.batch-targets.outputs.target_file }}"
           if [ "$failed" -ne 0 ]; then
             echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
@@ -413,6 +482,9 @@ jobs:
           failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
           test -f "$failed_targets" || : > "$failed_targets"
           while IFS= read -r pr_number; do
+            if grep -Fxq "$pr_number" "$failed_targets"; then
+              continue
+            fi
             terraform -chdir=infrastructure/digitalocean/platform init \
               -reconfigure \
               -backend-config=bucket=chase-sets-terraform-state \
@@ -424,10 +496,16 @@ jobs:
               -backend-config=skip_region_validation=true \
               -backend-config=skip_requesting_account_id=true \
               -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true || { failed=1; echo "$pr_number" >> "$failed_targets"; continue; }
+              -backend-config=use_lockfile=true >/dev/null 2>&1 || {
+                echo "Preview Terraform backend initialization failed for PR $pr_number." >&2
+                failed=1
+                echo "$pr_number" >> "$failed_targets"
+                continue
+              }
             if ! TF_VAR_preview_identifier="pr-${pr_number}" node scripts/digitalocean-preview-cleanup-sweep.mjs import-database \
               --pr-number "$pr_number" \
               --cluster-name "chase-sets-pr-${pr_number}-postgres" \
+              --state-proof "$RUNNER_TEMP/preview-state-proof-${pr_number}" \
               --terraform-directory infrastructure/digitalocean/platform; then
               failed=1
               echo "$pr_number" >> "$failed_targets"
@@ -446,7 +524,6 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        working-directory: infrastructure/digitalocean/platform
         if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}
         run: |
           set -uo pipefail
@@ -457,7 +534,7 @@ jobs:
             if grep -Fxq "$pr_number" "$failed_targets"; then
               continue
             fi
-            terraform init \
+            terraform -chdir=infrastructure/digitalocean/platform init \
               -reconfigure \
               -backend-config=bucket=chase-sets-terraform-state \
               "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
@@ -468,10 +545,28 @@ jobs:
               -backend-config=skip_region_validation=true \
               -backend-config=skip_requesting_account_id=true \
               -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true || { failed=1; echo "$pr_number" >> "$failed_targets"; continue; }
+              -backend-config=use_lockfile=true >/dev/null 2>&1 || {
+                echo "Preview Terraform backend initialization failed for PR $pr_number." >&2
+                failed=1
+                echo "$pr_number" >> "$failed_targets"
+                continue
+              }
+            # Verify the same snapshot against the initialized backend without releasing the per-PR lock.
+            if ! node scripts/digitalocean-preview-cleanup-sweep.mjs verify-database-state \
+              --pr-number "$pr_number" \
+              --state-proof "$RUNNER_TEMP/preview-state-proof-${pr_number}" \
+              --terraform-directory infrastructure/digitalocean/platform; then
+              failed=1
+              echo "$pr_number" >> "$failed_targets"
+              continue
+            fi
             TF_VAR_preview_identifier="pr-${pr_number}" \
             TF_VAR_platform_image_tag="pr-${pr_number}-${{ matrix.image_sha }}" \
-              terraform destroy -auto-approve || { failed=1; echo "$pr_number" >> "$failed_targets"; }
+              terraform -chdir=infrastructure/digitalocean/platform destroy -auto-approve >/dev/null 2>&1 || {
+                echo "Preview Terraform destroy failed for PR $pr_number." >&2
+                failed=1
+                echo "$pr_number" >> "$failed_targets"
+              }
           done < "${{ steps.batch-targets.outputs.target_file }}"
           if [ "$failed" -ne 0 ]; then
             exit 1

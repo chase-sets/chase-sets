@@ -25,6 +25,7 @@ import {
   discoverIdleDraftPreviews,
   discoverPreviewCleanupTargets,
   importPreviewDatabaseClusterIntoTerraformState,
+  verifyPreviewDatabaseState,
   previewDatabaseClusterNameForPrNumber,
   previewPrNumberFromDatabaseClusterName,
   previewPrNumberFromDnsRecordFqdn,
@@ -39,6 +40,22 @@ import {
   selectPreviewNamespaceTargets,
   selectPreviewStateTargets,
 } from "./digitalocean-preview-cleanup-sweep.mjs";
+
+function syntheticDatabaseState(attributes, instance = {}) {
+  return JSON.stringify({
+    version: 4,
+    lineage: "synthetic-state",
+    serial: 1,
+    resources: [
+      {
+        mode: "managed",
+        type: "digitalocean_database_cluster",
+        name: "postgres",
+        instances: [{ attributes, ...instance }],
+      },
+    ],
+  });
+}
 
 describe("digitalocean-preview-cleanup-sweep", () => {
   const discoveryOptions = (overrides = {}) => ({
@@ -566,56 +583,161 @@ describe("digitalocean-preview-cleanup-sweep", () => {
   });
 
   it("imports a live preview database cluster into Terraform state before destroy", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "synthetic-preview-import-"));
     const commands = [];
-    const record = await importPreviewDatabaseClusterIntoTerraformState(
-      {
-        prNumber: 40,
-        terraformDirectory: "infrastructure/digitalocean/platform",
-        checkedAt: "2026-07-04T12:00:00.000Z",
+    const cluster = { id: "db-40", name: "chase-sets-pr-40-postgres", tags: ["preview"] };
+    const stateProofPath = join(directory, "proof");
+    const options = {
+      prNumber: 40,
+      terraformDirectory: directory,
+      terraformAddress: "digitalocean_database_cluster.postgres",
+      stateProofPath,
+    };
+    let imported = false;
+    const dependencies = {
+      listDatabaseClusters: async () => [cluster],
+      commandOutput: async (command, args) => {
+        commands.push([command, args]);
+        if (args.includes("import")) {
+          expect(await readFile(join(directory, "preview_cleanup_import_override.tf"), "utf8")).toContain("count = 1");
+          imported = true;
+          return "synthetic-private-import-body";
+        }
+        await expect(readFile(join(directory, "preview_cleanup_import_override.tf"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        return imported ? syntheticDatabaseState(cluster, { index_key: 0 }) : "";
       },
-      {
-        listDatabaseClusters: async () => [{ id: "db-40", name: "chase-sets-pr-40-postgres", tags: ["preview"] }],
-        commandOutput: async (command, args) => {
-          commands.push([command, args]);
-          return args.includes("state") ? "" : "imported";
-        },
-      },
-    );
-
-    expect(record).toMatchObject({
-      result: "success",
-      action: "imported",
-      selectedCluster: { clusterId: "db-40", clusterName: "chase-sets-pr-40-postgres" },
-    });
-    expect(commands).toEqual([
-      ["terraform", ["-chdir=infrastructure/digitalocean/platform", "state", "list"]],
-      [
-        "terraform",
-        ["-chdir=infrastructure/digitalocean/platform", "import", "digitalocean_database_cluster.postgres", "db-40"],
-      ],
-    ]);
+    };
+    try {
+      const record = await importPreviewDatabaseClusterIntoTerraformState(options, dependencies);
+      expect(record).toMatchObject({
+        result: "success",
+        action: "imported",
+        selectedCluster: { clusterId: cluster.id, clusterName: cluster.name },
+      });
+      expect(commands).toEqual([
+        ["terraform", [`-chdir=${directory}`, "state", "pull"]],
+        ["terraform", [`-chdir=${directory}`, "import", "digitalocean_database_cluster.postgres[0]", cluster.id]],
+        ["terraform", [`-chdir=${directory}`, "state", "pull"]],
+      ]);
+      expect(await verifyPreviewDatabaseState(options, dependencies)).toBe(true);
+      expect(await verifyPreviewDatabaseState({ ...options, prNumber: 41 }, dependencies)).toBe(false);
+      expect(
+        await verifyPreviewDatabaseState(options, {
+          commandOutput: async () => syntheticDatabaseState({ ...cluster, id: "synthetic-replacement" }),
+        }),
+      ).toBe(false);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
-  it("skips Terraform import when the preview database cluster is already in state", async () => {
+  it.each([{}, { index_key: 0 }])("keeps the exact owned Terraform binding %j without import", async (instance) => {
     const commands = [];
+    const cluster = { id: "db-41", name: "chase-sets-pr-41-postgres", tags: ["preview"] };
     const record = await importPreviewDatabaseClusterIntoTerraformState(
       {
         prNumber: 41,
-        terraformDirectory: "infrastructure/digitalocean/platform",
         checkedAt: "2026-07-04T12:00:00.000Z",
       },
       {
-        listDatabaseClusters: async () => [{ id: "db-41", name: "chase-sets-pr-41-postgres", tags: ["preview"] }],
+        listDatabaseClusters: async () => [cluster],
         commandOutput: async (command, args) => {
           commands.push([command, args]);
-          return "digitalocean_database_cluster.postgres\n";
+          return syntheticDatabaseState(cluster, instance);
         },
       },
     );
 
     expect(record.result).toBe("success");
     expect(record.action).toBe("already-managed");
-    expect(commands).toEqual([["terraform", ["-chdir=infrastructure/digitalocean/platform", "state", "list"]]]);
+    expect(commands).toEqual([["terraform", ["-chdir=infrastructure/digitalocean/platform", "state", "pull"]]]);
+  });
+
+  it("admits verified no state and no live candidate without import", async () => {
+    const commandOutput = vi.fn(async () => "");
+    const record = await importPreviewDatabaseClusterIntoTerraformState(
+      { prNumber: 41 },
+      {
+        listDatabaseClusters: async () => [],
+        commandOutput,
+      },
+    );
+    expect(record).toMatchObject({ result: "success", action: "skipped" });
+    expect(commandOutput).toHaveBeenCalledExactlyOnceWith(
+      "terraform",
+      ["-chdir=infrastructure/digitalocean/platform", "state", "pull"],
+      { timeout: expect.any(Number) },
+    );
+  });
+
+  it.each([
+    ["foreign binding with a candidate", [{ id: "synthetic-preview", name: "chase-sets-pr-41-postgres" }]],
+    ["foreign binding without a candidate", []],
+    ["unknown state", [{ id: "synthetic-preview", name: "chase-sets-pr-41-postgres" }]],
+  ])("refuses %s without Terraform import", async (scenario, clusters) => {
+    const commands = [];
+    const record = await importPreviewDatabaseClusterIntoTerraformState(
+      { prNumber: 41 },
+      {
+        listDatabaseClusters: async () => clusters,
+        commandOutput: async (_command, args) => {
+          commands.push(args);
+          if (scenario === "unknown state") throw new Error("synthetic-private-provider-body");
+          return syntheticDatabaseState({
+            id: "synthetic-foreign",
+            name: "chase-sets-staging-postgres",
+          });
+        },
+      },
+    );
+    expect(record.result).toBe("failure");
+    expect(commands.some((args) => args.includes("import"))).toBe(false);
+    expect(JSON.stringify(record)).not.toContain("synthetic-private-provider-body");
+    expect(JSON.stringify(record)).not.toContain("synthetic-foreign");
+  });
+
+  it.each([
+    ["empty non-state JSON", "{}"],
+    ["malformed", "synthetic-private-state-body"],
+    ["whitespace", " \n"],
+    ["deposed", syntheticDatabaseState({ id: "db-41", name: "chase-sets-pr-41-postgres" }, { deposed: "old" })],
+    ["a different index", syntheticDatabaseState({ id: "db-41", name: "chase-sets-pr-41-postgres" }, { index_key: 1 })],
+  ])("does not authorize import or destroy proof for %s state", async (_name, output) => {
+    const commandOutput = vi.fn(async () => output);
+    const record = await importPreviewDatabaseClusterIntoTerraformState(
+      { prNumber: 41 },
+      {
+        listDatabaseClusters: async () => [],
+        commandOutput,
+      },
+    );
+    expect(record.result).toBe("failure");
+    expect(commandOutput).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(record)).not.toContain("synthetic-private-state-body");
+  });
+
+  it.each([
+    [
+      { id: "db-41", name: "chase-sets-pr-41-postgres" },
+      { id: "db-legacy", name: "preview-pr-41-postgres" },
+    ],
+    [
+      { id: "db-41", name: "chase-sets-pr-41-postgres" },
+      { id: "db-41", name: "chase-sets-staging-postgres" },
+    ],
+  ])("refuses ambiguous database inventory before mutation", async (...clusters) => {
+    const commandOutput = vi.fn(async () => "");
+    const record = await importPreviewDatabaseClusterIntoTerraformState(
+      { prNumber: 41 },
+      {
+        listDatabaseClusters: async () => clusters,
+        commandOutput,
+      },
+    );
+    expect(record.result).toBe("failure");
+    expect(commandOutput.mock.calls.some(([, args]) => args.includes("import"))).toBe(false);
   });
 
   it.each([
@@ -646,19 +768,25 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     { name: "synthetic-legacy-tagged", tags: ["preview-pr-8172"] },
     { name: "preview-synthetic-legacy", tags: ["pr-8172"] },
   ])("still imports a unique legacy preview: $name", async (cluster) => {
+    const directory = mkdtempSync(join(tmpdir(), "synthetic-preview-legacy-"));
     const commands = [];
-    const record = await importPreviewDatabaseClusterIntoTerraformState(
-      { prNumber: 8172 },
-      {
-        listDatabaseClusters: async () => [{ id: "synthetic-legacy-88", ...cluster }],
-        commandOutput: async (_command, args) => {
-          commands.push(args);
-          return "";
+    const selected = { id: "synthetic-legacy-88", ...cluster };
+    try {
+      const record = await importPreviewDatabaseClusterIntoTerraformState(
+        { prNumber: 8172, terraformDirectory: directory },
+        {
+          listDatabaseClusters: async () => [selected],
+          commandOutput: async (_command, args) => {
+            commands.push(args);
+            return commands.length === 3 ? syntheticDatabaseState(selected, { index_key: 0 }) : "";
+          },
         },
-      },
-    );
-    expect(record.result).toBe("success");
-    expect(commands.at(-1)).toContain("synthetic-legacy-88");
+      );
+      expect(record.result).toBe("success");
+      expect(commands[1]).toContain("synthetic-legacy-88");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   // #4857: ONE shared *.preview.chasesets.com wildcard record covers every
