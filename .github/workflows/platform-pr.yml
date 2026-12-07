@@ -1955,8 +1955,24 @@ jobs:
       CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-pr-${{ github.event.pull_request.number }}
       CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT: 15m
     steps:
-      - name: Configure Git defaults
-        run: git config --global init.defaultBranch main
+      - name: Verify current preview PR and configure Git defaults
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] ||
+             ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$EXPECTED_PR_HEAD" =~ ^[a-f0-9]{40}$ ]] ||
+             [[ "$EXPECTED_PR_HEAD" =~ ^0{40}$ ]] ||
+             ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+               jq -e --argjson number "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" --arg head "$EXPECTED_PR_HEAD" \
+                 '.number == $number and .base.repo.full_name == $repo and .state == "open" and .head.sha == $head' >/dev/null; then
+            echo "Preview deploy refused: the pull request is not confirmed open at the event head." >&2
+            exit 1
+          fi
+          git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 

@@ -796,6 +796,19 @@ function applyReviewedStepInsertions(record) {
   return applyStepInsertions(record, reviewedStepInsertions);
 }
 
+function movePreviewCleanupWorker(record) {
+  if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
+    return record;
+  }
+  // The batch download and expansion are now a separate, unprivileged job.
+  const positions = { 10: 9, 11: 7, 12: 10, 13: 11, 14: 12, 15: 13, 16: 14, 17: 15 };
+  return {
+    ...record,
+    file: ".github/workflows/platform-preview-cleanup-worker.yml",
+    stepAnchor: record.stepAnchor.replace(/^(name:.+#)(\d+)$/, (_, name, index) => name + (positions[index] ?? index)),
+  };
+}
+
 function applyTerraformProviderCacheStepInsertions(record) {
   return applyStepInsertions(record, reviewedTerraformProviderCacheStepInsertions);
 }
@@ -1229,6 +1242,7 @@ describe("managed Postgres authority source generator", () => {
         ...previewStateRetirementDelta,
       ]
         .map(applyQualificationStepInsertions)
+        .map(movePreviewCleanupWorker)
         .filter(
           (record) =>
             !(

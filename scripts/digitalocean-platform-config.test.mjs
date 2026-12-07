@@ -2204,6 +2204,10 @@ const previewPostgresTemplate = readFileSync(
   "utf8",
 );
 const platformPreviewCleanupWorkflow = readFileSync(resolve(".github/workflows/platform-preview-cleanup.yml"), "utf8");
+const platformPreviewCleanupWorker = readFileSync(
+  resolve(".github/workflows/platform-preview-cleanup-worker.yml"),
+  "utf8",
+);
 const platformStagingResetWorkflow = readFileSync(resolve(".github/workflows/platform-staging-reset.yml"), "utf8");
 const platformDigitalOceanDriftDigestWorkflow = readFileSync(
   resolve(".github/workflows/platform-digitalocean-drift-digest.yml"),
@@ -5347,7 +5351,7 @@ describe("DigitalOcean platform configuration", () => {
     // Teardown still cleans up any per-preview DNS record created before this
     // fix (created outside Terraform, so Terraform destroy never removes it);
     // no PR closing today creates a new one for it to find.
-    const destroyStep = workflowStep(platformPreviewCleanupWorkflow, "Delete preview DNS records");
+    const destroyStep = workflowStep(platformPreviewCleanupWorker, "Delete preview DNS records");
     expect(destroyStep).toContain("node scripts/digitalocean-preview-cleanup-sweep.mjs destroy-dns");
     expect(destroyStep).toContain('--pr-number "${{ matrix.pr_number }}"');
 
@@ -5670,7 +5674,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformPreviewCleanupWorkflow).toContain(
       "matrix: ${{ fromJSON(needs.discover-preview-cleanup.outputs.matrix) }}",
     );
-    const destroyPreview = previewCleanup.jobs["destroy-preview"];
+    const destroyPreview = parse(platformPreviewCleanupWorker).jobs["destroy-preview"];
     expect(destroyPreview.concurrency.group).toContain("platform-preview-pr-");
     expect(destroyPreview.steps.find((step) => step.name === "Resolve cleanup target numbers").run).toContain(
       'gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"',
@@ -5689,6 +5693,8 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(platformPreviewCleanupWorkflow).not.toContain("Wait for active App Platform deployment");
     expect(platformPreviewCleanupWorkflow).not.toContain("digitalocean-app-deployment.mjs");
+    expect(platformPreviewCleanupWorker).not.toContain("Wait for active App Platform deployment");
+    expect(platformPreviewCleanupWorker).not.toContain("digitalocean-app-deployment.mjs");
     expect(digitaloceanPlatformRunbook).toContain(
       "Inspect the uploaded cleanup logs before removing a legacy state key by hand.",
     );
@@ -5700,7 +5706,7 @@ describe("DigitalOcean platform configuration", () => {
 
   it("queues individual preview deploy and cleanup mutations under the same non-canceling PR lock", () => {
     const pr = parse(platformPrWorkflow);
-    const cleanup = parse(platformPreviewCleanupWorkflow);
+    const cleanup = parse(platformPreviewCleanupWorker);
     const deployLock = pr.jobs["preview-deploy-smoke"].concurrency;
     const cleanupLock = cleanup.jobs["destroy-preview"].concurrency;
     expect(pr.concurrency).toEqual({
@@ -5710,9 +5716,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(deployLock?.group).toBe(
       "${{ github.event.pull_request.number && format('platform-preview-pr-{0}', github.event.pull_request.number) || format('platform-preview-run-{0}', github.run_id) }}",
     );
-    expect(cleanupLock.group).toBe(
-      "${{ matrix.batch_index != null && format('platform-preview-batch-{0}', matrix.batch_index) || format('platform-preview-pr-{0}', matrix.pr_number) }}",
-    );
+    expect(cleanupLock.group).toBe("${{ format('platform-preview-pr-{0}', matrix.pr_number) }}");
     for (const lock of [deployLock, cleanupLock]) {
       expect(lock.queue).toBe("max");
       expect(lock["cancel-in-progress"]).toBe(false);

@@ -1,0 +1,525 @@
+name: Platform Preview Cleanup Worker
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      idle_draft_recheck:
+        type: boolean
+        default: false
+      closed_pr_recheck:
+        type: boolean
+        default: false
+      expected_pr_head:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-targets:
+    name: Expand Preview Cleanup Batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download scheduled cleanup discovery artifact
+        if: github.event_name == 'schedule'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: platform-preview-cleanup-sweep-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/release-health
+
+      - name: Resolve preview worker matrix
+        id: targets
+        env:
+          CLEANUP_TARGET: ${{ inputs.target }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE' >> "$GITHUB_OUTPUT"
+          import { readFileSync } from "node:fs";
+          import { cleanupMatrixForTargets, PREVIEW_CLEANUP_BATCH_SIZE } from "./scripts/digitalocean-preview-cleanup-sweep.mjs";
+          const target = JSON.parse(process.env.CLEANUP_TARGET);
+          if (target.checkout_ref !== process.env.GITHUB_SHA || target.image_sha !== process.env.GITHUB_SHA) {
+            throw new Error("Preview cleanup must use the immutable discovery commit.");
+          }
+          let numbers;
+          if (process.env.EVENT_NAME === "schedule") {
+            const record = JSON.parse(readFileSync("artifacts/release-health/platform-preview-cleanup-sweep.json", "utf8"));
+            const batch = record.batches?.find((candidate) => candidate.index === target.batch_index);
+            numbers = batch?.targets?.map((entry) => entry.prNumber);
+          } else if (process.env.EVENT_NAME === "workflow_dispatch") {
+            numbers = [target.pr_number];
+          }
+          if (!numbers?.length || numbers.length > PREVIEW_CLEANUP_BATCH_SIZE ||
+              numbers.some((number) => !Number.isSafeInteger(number) || number <= 0) ||
+              new Set(numbers).size !== numbers.length) {
+            throw new Error("Invalid preview cleanup targets.");
+          }
+          const matrix = cleanupMatrixForTargets(numbers.map((prNumber) => ({ prNumber })), {
+            checkoutRef: target.checkout_ref,
+            imageSha: target.image_sha,
+          });
+          console.log(`matrix=${JSON.stringify(matrix)}`);
+          NODE
+
+  destroy-preview:
+    name: Destroy Preview
+    needs: resolve-targets
+    runs-on: ubuntu-latest
+    environment: preview
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.resolve-targets.outputs.matrix) }}
+    concurrency:
+      group: ${{ format('platform-preview-pr-{0}', matrix.pr_number) }}
+      cancel-in-progress: false
+      queue: max
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_VAR_environment: preview
+      TF_VAR_platform_image_repository: chase-sets-platform
+      TF_VAR_platform_internal_auth_secret: ${{ secrets.PLATFORM_INTERNAL_AUTH_SECRET }}
+      TF_VAR_platform_admin_email: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
+      TF_VAR_platform_admin_password: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+      TF_VAR_platform_admin_display_name: ${{ vars.PLATFORM_ADMIN_DISPLAY_NAME || 'Platform Admin' }}
+      TF_VAR_discord_invite_url: ${{ secrets.CHASE_SETS_DISCORD_INVITE_URL }}
+      TF_VAR_stripe_secret_key: ${{ secrets.STRIPE_SECRET_KEY }}
+      TF_VAR_stripe_publishable_key: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+      TF_VAR_stripe_webhook_secret: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+      TF_VAR_stripe_connect_webhook_secret: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}
+      TF_VAR_stripe_connect_accounts_api: ${{ vars.STRIPE_CONNECT_ACCOUNTS_API || 'v2' }}
+      TF_VAR_stripe_api_base_url: ${{ vars.STRIPE_API_BASE_URL || '' }}
+      TF_VAR_easypost_api_key: ${{ secrets.EASYPOST_API_KEY }}
+      TF_VAR_voyage_api_key: ${{ secrets.VOYAGE_API_KEY || '' }}
+      TF_VAR_easypost_api_base_url: ${{ vars.EASYPOST_API_BASE_URL || '' }}
+      TF_VAR_easypost_mode: ${{ vars.EASYPOST_MODE || 'test' }}
+    steps:
+      - name: Configure Git defaults
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        run: git config --global init.defaultBranch main
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        # The matrix pins the same trusted commit as discovery, not a moving
+        # branch or any PR head. Do not use the target PR to change this ref.
+        with:
+          ref: ${{ matrix.checkout_ref }}
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+          NODE_OPTIONS: --no-deprecation
+
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+          NODE_OPTIONS: --no-deprecation
+        with:
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+
+      - name: Install dependencies
+        id: install
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure preview Kubernetes context
+        id: preview-context
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        working-directory: infrastructure/digitalocean/doks
+        run: |
+          set -euo pipefail
+          ../../../scripts/terraform-init-with-retry.sh \
+            -backend-config=bucket=chase-sets-terraform-state \
+            -backend-config=key=doks/staging.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+            -backend-config=skip_credentials_validation=true \
+            -backend-config=skip_metadata_api_check=true \
+            -backend-config=skip_region_validation=true \
+            -backend-config=skip_requesting_account_id=true \
+            -backend-config=use_path_style=true \
+            -backend-config=use_lockfile=true
+
+          kubeconfig="${RUNNER_TEMP}/chase-sets-preview-cleanup.kubeconfig"
+          terraform output -raw kubeconfig > "$kubeconfig" || true
+          chmod 600 "$kubeconfig"
+
+          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
+            echo "Terraform DOKS kubeconfig output did not contain a usable current-context; refreshing from DigitalOcean cluster identity." >&2
+            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
+            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
+            if [ -n "$cluster_id" ]; then
+              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
+            elif [ -n "$cluster_name" ]; then
+              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
+            else
+              echo "DOKS Terraform state does not expose cluster_id or cluster_name; cannot configure preview Kubernetes context for cleanup." >&2
+              exit 1
+            fi
+            chmod 600 "$kubeconfig"
+          fi
+
+          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
+          if [ -z "$current_context" ]; then
+            echo "Preview cleanup Kubernetes kubeconfig is present but has no current context after Terraform and DigitalOcean refresh attempts." >&2
+            KUBECONFIG="$kubeconfig" kubectl config get-contexts || true
+            exit 1
+          fi
+
+          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
+          echo "Configured preview Kubernetes context: ${current_context}"
+
+      - name: Resolve cleanup target numbers
+        id: batch-targets
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          CLOSED_PR_RECHECK: ${{ inputs.closed_pr_recheck && 'true' || 'false' }}
+          IDLE_DRAFT_RECHECK: ${{ inputs.idle_draft_recheck && 'true' || 'false' }}
+          EXPECTED_PR_HEAD: ${{ inputs.expected_pr_head || '' }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr_number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_OUTCOME: ${{ steps.preview-context.outcome }}
+        run: |
+          set -euo pipefail
+          # This job already holds the per-PR concurrency group. Do not rely
+          # on the earlier dispatch or a prior read that can predate a reopen.
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            if ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null |
+              node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Skipping scheduled cleanup for PR $PR_NUMBER: current closure not confirmed."
+              exit 0
+            fi
+          elif [ "$CLOSED_PR_RECHECK" = "true" ]; then
+            if [ "$GITHUB_REF_TYPE" != "branch" ] || [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ] ||
+               ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Closed preview cleanup requires a numbered PR and the default branch." >&2
+              exit 1
+            fi
+            if ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null |
+              node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH" "$EXPECTED_PR_HEAD" >/dev/null 2>&1; then
+              echo "Closed preview cleanup refused: exact closed PR was not confirmed." >&2
+              exit 1
+            fi
+          elif [ "$IDLE_DRAFT_RECHECK" = "true" ]; then
+            if [ "$CONTEXT_OUTCOME" != "success" ] ||
+              ! kubectl get namespace "chase-sets-pr-$PR_NUMBER" -o json --request-timeout=15s > "$RUNNER_TEMP/idle-draft-namespace.json" ||
+              ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+                node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" --idle-draft "$RUNNER_TEMP/idle-draft-namespace.json"; then
+              echo "Skipping idle draft cleanup for PR $PR_NUMBER: current idle draft not confirmed."
+              exit 0
+            fi
+          fi
+          printf '%s\n' "$PR_NUMBER" > "$RUNNER_TEMP/preview-cleanup-targets"
+          echo "target_file=$RUNNER_TEMP/preview-cleanup-targets" >> "$GITHUB_OUTPUT"
+
+      # #4857 replaced per-preview DNS (the `pr-<n>.preview` apex +
+      # `*.pr-<n>.preview` wildcard) with a single shared `*.preview.chasesets.com`
+      # record, so no PR closing today creates new records here to delete. This
+      # step stays a no-op-safe cleanup for any leftover per-preview record
+      # created before that fix (created outside Terraform, so Terraform destroy
+      # never removes it) until the backlog of such PRs is fully drained.
+      - name: Delete preview DNS records
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        if: always() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != ''
+        run: |
+          failed=0
+          incomplete_targets="$RUNNER_TEMP/preview-cleanup-incomplete-targets"
+          test -f "$incomplete_targets" || : > "$incomplete_targets"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            while IFS= read -r pr_number; do
+              node scripts/digitalocean-preview-cleanup-sweep.mjs destroy-dns --pr-number "$pr_number" || { failed=1; echo "$pr_number" >> "$incomplete_targets"; }
+            done < "${{ steps.batch-targets.outputs.target_file }}"
+          else
+            node scripts/digitalocean-preview-cleanup-sweep.mjs destroy-dns \
+              --pr-number "${{ matrix.pr_number }}" || { failed=1; echo "${{ matrix.pr_number }}" >> "$incomplete_targets"; }
+          fi
+          if [ "$failed" -ne 0 ]; then
+            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      # Required step: helm-uninstalls the release (best effort) and then
+      # unconditionally deletes the namespace, which removes every workload,
+      # Secret, and the in-cluster Postgres PVC regardless of Helm tracking.
+      # `teardown` verifies the namespace is actually gone afterward and
+      # throws if it survives, so this step — and therefore the run — FAILS
+      # rather than reporting green when the delete silently no-ops. Do not
+      # add `|| true` or `continue-on-error` here: a leaked namespace must
+      # fail the run (see scripts/platform-preview-cleanup-namespace-guard.test.mjs).
+      - name: Delete preview Kubernetes namespace
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        if: always() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != ''
+        run: |
+          set -uo pipefail
+          failed=0
+          incomplete_targets="$RUNNER_TEMP/preview-cleanup-incomplete-targets"
+          test -f "$incomplete_targets" || : > "$incomplete_targets"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            while IFS= read -r pr_number; do
+              pnpm run platform:kubernetes-deployment -- teardown \
+                --namespace "chase-sets-pr-${pr_number}" \
+                --release "chase-sets-pr-${pr_number}" \
+                --timeout 5m || { failed=1; echo "$pr_number" >> "$incomplete_targets"; }
+            done < "${{ steps.batch-targets.outputs.target_file }}"
+          else
+            pnpm run platform:kubernetes-deployment -- teardown \
+              --namespace "chase-sets-pr-${{ matrix.pr_number }}" \
+              --release "chase-sets-pr-${{ matrix.pr_number }}" \
+              --timeout 5m || { failed=1; echo "${{ matrix.pr_number }}" >> "$incomplete_targets"; }
+          fi
+          if [ "$failed" -ne 0 ]; then
+            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      - name: Terraform init
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}
+        run: |
+          set -uo pipefail
+          failed=0
+          failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
+          : > "$failed_targets"
+          while IFS= read -r pr_number; do
+            terraform -chdir=infrastructure/digitalocean/platform init \
+              -reconfigure \
+              -backend-config=bucket=chase-sets-terraform-state \
+              "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
+              -backend-config=region=us-east-1 \
+              -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+              -backend-config=skip_credentials_validation=true \
+              -backend-config=skip_metadata_api_check=true \
+              -backend-config=skip_region_validation=true \
+              -backend-config=skip_requesting_account_id=true \
+              -backend-config=use_path_style=true \
+              -backend-config=use_lockfile=true || { failed=1; echo "$pr_number" >> "$failed_targets"; }
+          done < "${{ steps.batch-targets.outputs.target_file }}"
+          if [ "$failed" -ne 0 ]; then
+            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      - name: Disable stateful destroy guard for approved preview cleanup
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}
+        run: |
+          node scripts/disable-terraform-prevent-destroy.mjs infrastructure/digitalocean/platform/main.tf || {
+            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
+            while IFS= read -r pr_number; do echo "$pr_number" >> "$RUNNER_TEMP/preview-cleanup-incomplete-targets"; done < "${{ steps.batch-targets.outputs.target_file }}"
+            exit 1
+          }
+
+      - name: Import live preview database cluster into cleanup state
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}
+        run: |
+          set -uo pipefail
+          failed="${PREVIEW_BATCH_FAILED:-0}"
+          failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
+          test -f "$failed_targets" || : > "$failed_targets"
+          while IFS= read -r pr_number; do
+            terraform -chdir=infrastructure/digitalocean/platform init \
+              -reconfigure \
+              -backend-config=bucket=chase-sets-terraform-state \
+              "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
+              -backend-config=region=us-east-1 \
+              -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+              -backend-config=skip_credentials_validation=true \
+              -backend-config=skip_metadata_api_check=true \
+              -backend-config=skip_region_validation=true \
+              -backend-config=skip_requesting_account_id=true \
+              -backend-config=use_path_style=true \
+              -backend-config=use_lockfile=true || { failed=1; echo "$pr_number" >> "$failed_targets"; continue; }
+            if ! TF_VAR_preview_identifier="pr-${pr_number}" node scripts/digitalocean-preview-cleanup-sweep.mjs import-database \
+              --pr-number "$pr_number" \
+              --cluster-name "chase-sets-pr-${pr_number}-postgres" \
+              --terraform-directory infrastructure/digitalocean/platform; then
+              failed=1
+              echo "$pr_number" >> "$failed_targets"
+            fi
+          done < "${{ steps.batch-targets.outputs.target_file }}"
+          if [ "$failed" -ne 0 ]; then
+            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      - name: Terraform destroy
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        working-directory: infrastructure/digitalocean/platform
+        if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}
+        run: |
+          set -uo pipefail
+          failed="${PREVIEW_BATCH_FAILED:-0}"
+          failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
+          test -f "$failed_targets" || : > "$failed_targets"
+          while IFS= read -r pr_number; do
+            if grep -Fxq "$pr_number" "$failed_targets"; then
+              continue
+            fi
+            terraform init \
+              -reconfigure \
+              -backend-config=bucket=chase-sets-terraform-state \
+              "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
+              -backend-config=region=us-east-1 \
+              -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+              -backend-config=skip_credentials_validation=true \
+              -backend-config=skip_metadata_api_check=true \
+              -backend-config=skip_region_validation=true \
+              -backend-config=skip_requesting_account_id=true \
+              -backend-config=use_path_style=true \
+              -backend-config=use_lockfile=true || { failed=1; echo "$pr_number" >> "$failed_targets"; continue; }
+            TF_VAR_preview_identifier="pr-${pr_number}" \
+            TF_VAR_platform_image_tag="pr-${pr_number}-${{ matrix.image_sha }}" \
+              terraform destroy -auto-approve || { failed=1; echo "$pr_number" >> "$failed_targets"; }
+          done < "${{ steps.batch-targets.outputs.target_file }}"
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Retire empty preview Terraform state
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
+          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+        if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' }}
+        run: |
+          set -uo pipefail
+          failed="${PREVIEW_BATCH_FAILED:-0}"
+          context_outcome="${{ steps.preview-context.outcome }}"
+          failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
+          incomplete_targets="$RUNNER_TEMP/preview-cleanup-incomplete-targets"
+          test -f "$failed_targets" || : > "$failed_targets"
+          test -f "$incomplete_targets" || : > "$incomplete_targets"
+          retirement_dir="$RUNNER_TEMP/preview-state-retirement"
+          mkdir -p "$retirement_dir"
+          while IFS= read -r pr_number; do
+            record_path="$retirement_dir/platform-preview-state-retirement-${pr_number}.json"
+            cleanup_succeeded=true
+            if [ "$context_outcome" != "success" ] || grep -Fxq "$pr_number" "$failed_targets" || grep -Fxq "$pr_number" "$incomplete_targets"; then
+              cleanup_succeeded=false
+            fi
+            if ! node scripts/digitalocean-preview-cleanup-sweep.mjs retire-state \
+              --pr-number "$pr_number" \
+              --cleanup-succeeded "$cleanup_succeeded" \
+              --out "$record_path"; then
+              failed=1
+              echo "$pr_number" >> "$failed_targets"
+            fi
+          done < "${{ steps.batch-targets.outputs.target_file }}"
+          if [ "$failed" -ne 0 ]; then
+            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      - name: Upload preview state retirement record
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: platform-preview-state-retirement-${{ github.run_id }}-${{ github.run_attempt }}-${{ format('pr-{0}', matrix.pr_number) }}
+          path: ${{ runner.temp }}/preview-state-retirement
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -26,7 +26,8 @@ function previewCleanupWorkflow({
   checkoutRef = "${{ matrix.checkout_ref }}",
   discoveryRef = "${{ github.sha }}",
 } = {}) {
-  return `
+  const root = workflowRootWith(
+    `
 name: Platform Preview Cleanup
 
 on:
@@ -47,6 +48,18 @@ jobs:
           CHECKOUT_REF: ${discoveryRef}
         run: echo "resolve checkout"
   destroy-preview:
+    uses: ./.github/workflows/platform-preview-cleanup-worker.yml
+`,
+    "platform-preview-cleanup.yml",
+  );
+  writeFileSync(
+    path.join(root, "workflows/platform-preview-cleanup-worker.yml"),
+    `
+name: Platform Preview Cleanup Worker
+on:
+  workflow_call:
+jobs:
+  destroy-preview:
     name: Destroy Preview
     runs-on: ubuntu-latest
 ${timeoutLine}
@@ -54,7 +67,9 @@ ${timeoutLine}
       - uses: actions/checkout@${checkoutSha} # v6.0.0
         with:
           ref: ${checkoutRef}
-`;
+`,
+  );
+  return root;
 }
 
 afterEach(() => {
@@ -249,13 +264,24 @@ jobs:
   });
 
   it("accepts scheduled and dispatched preview cleanup with a bounded timeout and a pinned discovery ref", () => {
-    const rootDir = workflowRootWith(previewCleanupWorkflow(), "platform-preview-cleanup.yml");
+    const rootDir = previewCleanupWorkflow();
 
     expect(checkGithubActionsRuntime({ rootDir })).toEqual({ passed: true, violations: [] });
   });
 
+  it("checks the real preview deploy, cleanup caller, and cleanup worker workflow runtime contracts", () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), "preview-actions-runtime-"));
+    tempDirs.push(rootDir);
+    const workflowDir = path.join(rootDir, "workflows");
+    mkdirSync(workflowDir);
+    for (const name of ["platform-pr.yml", "platform-preview-cleanup.yml", "platform-preview-cleanup-worker.yml"]) {
+      copyFileSync(path.join(".github/workflows", name), path.join(workflowDir, name));
+    }
+    expect(checkGithubActionsRuntime({ rootDir })).toEqual({ passed: true, violations: [] });
+  });
+
   it("rejects preview cleanup without an explicit bounded job timeout", () => {
-    const rootDir = workflowRootWith(previewCleanupWorkflow({ timeoutLine: "" }), "platform-preview-cleanup.yml");
+    const rootDir = previewCleanupWorkflow({ timeoutLine: "" });
 
     const result = checkGithubActionsRuntime({ rootDir });
 
@@ -266,10 +292,7 @@ jobs:
   });
 
   it("rejects preview cleanup checkout of untrusted PR head refs", () => {
-    const rootDir = workflowRootWith(
-      previewCleanupWorkflow({ checkoutRef: "${{ github.event.pull_request.head.sha }}" }),
-      "platform-preview-cleanup.yml",
-    );
+    const rootDir = previewCleanupWorkflow({ checkoutRef: "${{ github.event.pull_request.head.sha }}" });
 
     const result = checkGithubActionsRuntime({ rootDir });
 
@@ -283,10 +306,7 @@ jobs:
   it.each(["pull_request", "pull_request_target", "workflow_run"])(
     "rejects an extra %s trigger in privileged preview cleanup",
     (event) => {
-      const rootDir = workflowRootWith(
-        previewCleanupWorkflow({ extraTrigger: `  ${event}:` }),
-        "platform-preview-cleanup.yml",
-      );
+      const rootDir = previewCleanupWorkflow({ extraTrigger: `  ${event}:` });
       const result = checkGithubActionsRuntime({ rootDir });
       expect(result.passed).toBe(false);
       expect(result.violations).toEqual([
@@ -296,10 +316,7 @@ jobs:
   );
 
   it("rejects preview cleanup discovery of a mutable checkout ref", () => {
-    const rootDir = workflowRootWith(
-      previewCleanupWorkflow({ discoveryRef: "${{ github.ref }}" }),
-      "platform-preview-cleanup.yml",
-    );
+    const rootDir = previewCleanupWorkflow({ discoveryRef: "${{ github.ref }}" });
 
     const result = checkGithubActionsRuntime({ rootDir });
 

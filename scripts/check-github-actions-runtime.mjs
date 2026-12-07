@@ -300,12 +300,10 @@ function jobCompositionViolations(filePath, workflowText) {
 }
 
 function previewCleanupPolicyViolations(filePath) {
-  if (
-    path.basename(path.dirname(filePath)) !== "workflows" ||
-    path.basename(filePath) !== "platform-preview-cleanup.yml"
-  ) {
+  const name = path.basename(filePath);
+  const worker = name === "platform-preview-cleanup-worker.yml";
+  if (path.basename(path.dirname(filePath)) !== "workflows" || (!worker && name !== "platform-preview-cleanup.yml"))
     return [];
-  }
 
   const lines = readWorkflowLines(filePath);
   const violations = [];
@@ -317,16 +315,28 @@ function previewCleanupPolicyViolations(filePath) {
   const eventBlock = findBlock(lines, /^on:\s*$/, 0);
   const eventNames = (eventBlock ?? [])
     .filter((line) => lineIndent(line) === 2 && !/^\s*(?:#|$)/.test(line))
-    .map((line) => line.match(/^ {2}(schedule|workflow_dispatch):\s*(?:#.*)?$/)?.[1] ?? "unexpected")
+    .map((line) => line.match(/^ {2}(schedule|workflow_dispatch|workflow_call):\s*(?:#.*)?$/)?.[1] ?? "unexpected")
     .sort();
 
-  if (eventNames.join(",") !== "schedule,workflow_dispatch") {
+  if (eventNames.join(",") !== (worker ? "workflow_call" : "schedule,workflow_dispatch")) {
     violations.push(
-      `${relativePath(filePath)}: preview cleanup must be triggered only by schedule and workflow_dispatch.`,
+      `${relativePath(filePath)}: preview cleanup must be triggered only by ${worker ? "workflow_call" : "schedule and workflow_dispatch"}.`,
     );
   }
   if (/\bgithub\.event\.pull_request\b/.test(workflowText)) {
     violations.push(`${relativePath(filePath)}: preview cleanup must not consume pull-request event payloads.`);
+  }
+
+  if (!worker) {
+    if (
+      !cleanupJobBlock?.some((line) => line.trim() === "uses: ./.github/workflows/platform-preview-cleanup-worker.yml")
+    ) {
+      violations.push(`${relativePath(filePath)}: preview cleanup must call the shared per-PR worker.`);
+    }
+    if (!resolveStepBlock?.some((line) => /^ {10}CHECKOUT_REF: \$\{\{ github\.sha \}\}\s*$/.test(line))) {
+      violations.push(`${relativePath(filePath)}: preview cleanup discovery must pin the workflow commit.`);
+    }
+    return violations;
   }
 
   const timeoutLine = cleanupJobBlock?.find((line) => /^\s{4}timeout-minutes:\s*\d+\s*$/.test(line));
@@ -341,10 +351,6 @@ function previewCleanupPolicyViolations(filePath) {
   if (checkoutRefLine.trim() !== "ref: ${{ matrix.checkout_ref }}") {
     violations.push(`${relativePath(filePath)}: preview cleanup checkout must use the trusted discovery matrix ref.`);
   }
-  if (!resolveStepBlock?.some((line) => /^ {10}CHECKOUT_REF: \$\{\{ github\.sha \}\}\s*$/.test(line))) {
-    violations.push(`${relativePath(filePath)}: preview cleanup discovery must pin the workflow commit.`);
-  }
-
   return violations;
 }
 

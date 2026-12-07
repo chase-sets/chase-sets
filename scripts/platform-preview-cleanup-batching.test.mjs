@@ -14,10 +14,11 @@ import {
 import { repoRoot } from "./lib/repo.mjs";
 
 const workflowPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml");
-const authorityPath = path.join(repoRoot, ".github/authority/platform-preview-cleanup/destroy-preview.json");
-const closedPrValidator = path.join(repoRoot, "scripts/lib/preview-cleanup-closed-pr.mjs").replaceAll("\\", "/");
-// 62 s historical worst single target (run 39475717987) plus two terraform init -reconfigure steps.
-const measuredWorstSingleTargetSeconds = 66;
+const workerPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup-worker.yml");
+const authorityPath = path.join(repoRoot, ".github/authority/platform-preview-cleanup-worker/destroy-preview.json");
+const prValidator = path.join(repoRoot, "scripts/lib/preview-cleanup-pr.mjs").replaceAll("\\", "/");
+const sweepModule = pathToFileURL(path.join(repoRoot, "scripts/digitalocean-preview-cleanup-sweep.mjs")).href;
+const syntheticRepository = "synthetic-owner/synthetic-repo";
 
 const roots = [];
 afterEach(() => {
@@ -28,14 +29,19 @@ function workflow() {
   return parse(readFileSync(workflowPath, "utf8"));
 }
 
+function worker() {
+  return parse(readFileSync(workerPath, "utf8"));
+}
+
 function step(jobId, name) {
-  const found = workflow().jobs[jobId].steps.find((candidate) => candidate.name === name);
+  const job = worker().jobs[jobId] ?? workflow().jobs[jobId];
+  const found = job.steps.find((candidate) => candidate.name === name);
   expect(found, `${jobId}/${name}`).toBeDefined();
   return found;
 }
 
 function nodeHereDoc(run) {
-  const match = run.match(/node - <<'NODE'(?:\s+>>[^\r\n]+)?\r?\n([\s\S]*?)\r?\nNODE/);
+  const match = run.match(/node (?:--input-type=module )?- <<'NODE'(?:\s+>>[^\r\n]+)?\r?\n([\s\S]*?)\r?\nNODE/);
   expect(match).not.toBeNull();
   return match[1];
 }
@@ -90,17 +96,29 @@ function executeClosedRecheck({
   refType = "branch",
   refName = "main",
   expectedHead = "",
+  number = 12259,
+  eventName = "workflow_dispatch",
+  idleNamespace,
+  runCleanup = false,
 }) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-closed-recheck-")).replaceAll("\\", "/");
   roots.push(root);
-  const repository = "chase-sets/chase-sets";
+  const repository = syntheticRepository;
   const targetFile = `${root}/preview-cleanup-targets`;
   const outputFile = `${root}/github-output`;
   const run = renderWorkflowRun(step("destroy-preview", "Resolve cleanup target numbers").run, {
     "${{ github.event_name }}": "workflow_dispatch",
     "${{ matrix.pr_number }}": "12259",
-    "./scripts/lib/preview-cleanup-closed-pr.mjs": `"${closedPrValidator}"`,
+    "./scripts/lib/preview-cleanup-pr.mjs": `"${prValidator}"`,
   });
+  const cleanup = ["Delete preview DNS records", "Delete preview Kubernetes namespace", "Terraform destroy"].map(
+    (name) =>
+      renderCleanupStep(name, root, targetFile, {
+        "${{ github.event_name }}": eventName,
+        "${{ matrix.pr_number }}": String(number),
+        $RUNNER_TEMP: root,
+      }),
+  );
   const child = spawnSync(
     bashLauncher,
     [
@@ -108,7 +126,18 @@ function executeClosedRecheck({
       [
         'timeout() { test "$1" = 30s || return 9; shift; "$@"; }',
         'gh() { printf "%s\\n" "$*" > "$RUNNER_TEMP/calls"; printf "%s\\n" "$FIXTURE_PR"; test "$FIXTURE_API_FAILURE" = false; }',
+        'kubectl() { test "$*" = "get namespace chase-sets-pr-$PR_NUMBER -o json --request-timeout=15s" && printf "%s\\n" "$FIXTURE_NAMESPACE"; }',
         run,
+        ...(runCleanup
+          ? [
+              'if [ -s "$GITHUB_OUTPUT" ]; then',
+              'node() { printf "%s\\n" "$*" >> provider.log; }',
+              'pnpm() { printf "%s\\n" "$*" >> provider.log; }',
+              'terraform() { printf "%s\\n" "$*" >> provider.log; }',
+              ...cleanup,
+              "fi",
+            ]
+          : []),
       ].join("\n"),
     ],
     {
@@ -116,15 +145,19 @@ function executeClosedRecheck({
       env: {
         ...process.env,
         CLOSED_PR_RECHECK: String(guarded),
+        IDLE_DRAFT_RECHECK: String(idleNamespace !== undefined),
+        CONTEXT_OUTCOME: "success",
+        EVENT_NAME: eventName,
         DEFAULT_BRANCH: "main",
         EXPECTED_PR_HEAD: expectedHead,
         FIXTURE_API_FAILURE: String(apiFailure),
         FIXTURE_PR: JSON.stringify(pr),
+        FIXTURE_NAMESPACE: JSON.stringify(idleNamespace ?? null),
         GITHUB_OUTPUT: outputFile,
         GITHUB_REF_NAME: refName,
         GITHUB_REF_TYPE: refType,
         GITHUB_REPOSITORY: repository,
-        PR_NUMBER: "12259",
+        PR_NUMBER: String(number),
         RUNNER_TEMP: root,
       },
       encoding: "utf8",
@@ -139,7 +172,13 @@ function executeClosedRecheck({
       return null;
     }
   };
-  return { ...child, target: read(targetFile), output: read(outputFile), calls: read(`${root}/calls`) };
+  return {
+    ...child,
+    target: read(targetFile),
+    output: read(outputFile),
+    calls: read(`${root}/calls`),
+    provider: read(`${root}/provider.log`),
+  };
 }
 
 const closedHead = "c".repeat(40);
@@ -150,14 +189,14 @@ const closedPullRequest = {
   merged: false,
   merged_at: null,
   head: { sha: closedHead },
-  base: { ref: "main", repo: { full_name: "chase-sets/chase-sets" } },
+  base: { ref: "main", repo: { full_name: syntheticRepository } },
 };
 
 describe("closed preview cleanup re-check", () => {
   it("emits the exact target only after the native lookup affirms the closed PR", () => {
     const result = executeClosedRecheck({ pr: closedPullRequest });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.calls?.trim()).toBe("api --method GET repos/chase-sets/chase-sets/pulls/12259");
+    expect(result.calls?.trim()).toBe(`api --method GET repos/${syntheticRepository}/pulls/12259`);
     expect(result.target?.trim()).toBe("12259");
     expect(result.output).toContain("target_file=");
   });
@@ -203,112 +242,80 @@ describe("closed preview cleanup re-check", () => {
   });
 });
 
-function executeDailyRecheck(numbers) {
-  const root = mkdtempSync(path.join(tmpdir(), "preview-daily-recheck-")).replaceAll("\\", "/");
+function expandBatch(root, batchIndex) {
+  const script = nodeHereDoc(step("resolve-targets", "Resolve preview worker matrix").run).replace(
+    "./scripts/digitalocean-preview-cleanup-sweep.mjs",
+    sweepModule,
+  );
+  return runNode(script, {
+    cwd: root,
+    env: {
+      CLEANUP_TARGET: JSON.stringify({ batch_index: batchIndex, checkout_ref: closedHead, image_sha: closedHead }),
+      EVENT_NAME: "schedule",
+      GITHUB_SHA: closedHead,
+    },
+  });
+}
+
+function expandDailyTargets(numbers) {
+  const root = mkdtempSync(path.join(tmpdir(), "preview-daily-recheck-"));
   roots.push(root);
-  const targetFile = `${root}/preview-cleanup-targets`;
-  const outputFile = `${root}/github-output`;
-  const artifacts = `${root}/artifacts/release-health`;
+  const artifacts = path.join(root, "artifacts/release-health");
   mkdirSync(artifacts, { recursive: true });
   writeFileSync(
-    `${artifacts}/platform-preview-cleanup-batch.json`,
-    JSON.stringify({ targets: numbers.map((prNumber) => ({ prNumber })) }),
+    path.join(artifacts, "platform-preview-cleanup-sweep.json"),
+    JSON.stringify({ batches: [{ index: 0, targets: numbers.map((prNumber) => ({ prNumber })) }] }),
   );
-
-  const fakeGithubPath = `${root}/fake-github.mjs`;
-  writeFileSync(
-    fakeGithubPath,
-    `
-    import { appendFileSync } from "node:fs";
-    globalThis.fetch = async (url, options) => {
-      const match = /^https:\\/\\/api\\.github\\.com\\/repos\\/chase-sets\\/chase-sets\\/pulls\\/(\\d+)$/.exec(url);
-      if (!match || !options.signal || options.headers.Authorization !== "Bearer fixture") throw new Error("unexpected lookup");
-      const number = Number(match[1]);
-      appendFileSync("lookups.log", number + "\\n");
-      const pr = { ...${JSON.stringify(closedPullRequest)}, number };
-      switch (number) {
-        case 1: return Response.json({ ...pr, state: "open" });
-        case 2: return Response.json(pr);
-        case 3: return Response.json(pr, { status: 503 });
-        case 4: return Response.json({ ...pr, head: null });
-        default: throw new Error("unconfigured fixture");
-      }
-    };`,
-  );
-
-  const targetRun = renderWorkflowRun(step("destroy-preview", "Resolve cleanup target numbers").run, {
-    "${{ github.event_name }}": "schedule",
-    "${{ matrix.pr_number }}": "",
-    "./scripts/lib/preview-cleanup-closed-pr.mjs": `"${closedPrValidator}"`,
-  });
-  const dnsRun = renderCleanupStep("Delete preview DNS records", root, targetFile, { $RUNNER_TEMP: root });
-  const child = spawnSync(
-    bashLauncher,
-    [
-      "-c",
-      [
-        targetRun,
-        'if [ -s "$GITHUB_OUTPUT" ]; then',
-        'node() { printf "%s\\n" "$*" >> provider.log; }',
-        dnsRun,
-        "fi",
-      ].join("\n"),
-    ],
-    {
-      cwd: root,
-      env: {
-        ...process.env,
-        CLOSED_PR_RECHECK: "false",
-        GH_TOKEN: "fixture",
-        GITHUB_OUTPUT: outputFile,
-        GITHUB_REPOSITORY: "chase-sets/chase-sets",
-        NODE_OPTIONS: `--import=${pathToFileURL(fakeGithubPath).href}`,
-        RUNNER_TEMP: root,
-      },
-      encoding: "utf8",
-      timeout: 30_000,
-    },
-  );
-  function read(name) {
-    try {
-      return readFileSync(`${root}/${name}`, "utf8").trim();
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      return null;
-    }
-  }
-  return {
-    ...child,
-    lookups: read("lookups.log"),
-    targets: read("preview-cleanup-targets"),
-    provider: read("provider.log"),
-  };
+  return expandBatch(root, 0);
 }
 
 describe("daily preview cleanup re-check", () => {
-  it("gives the DNS step only confirmed closed targets from the actual batch gate", () => {
-    const result = executeDailyRecheck([1, 2, 3, 4]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.lookups?.split(/\r?\n/).sort()).toEqual(["1", "2", "3", "4"]);
-    expect(result.targets).toBe("2");
-    expect(result.provider).toBe("scripts/digitalocean-preview-cleanup-sweep.mjs destroy-dns --pr-number 2");
-  });
-
-  it("leaves no target or provider invocation when every current check is refused", () => {
-    const result = executeDailyRecheck([1, 3, 4]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("No current closed targets");
-    expect(result.targets).toBe("");
-    expect(result.provider).toBeNull();
+  it("leaves a reopened/redeployed target untouched but cleans a different closed target from the same batch", () => {
+    const expansion = expandDailyTargets([1, 2, 3, 4, 5]);
+    expect(expansion.status, expansion.stderr).toBe(0);
+    const { include } = JSON.parse(expansion.stdout.trim().slice("matrix=".length));
+    const priorToQueue = new Map(
+      include.map(({ pr_number }) => [pr_number, { ...closedPullRequest, number: pr_number }]),
+    );
+    // Batch admission saw all PRs closed; PR 1 reopened and deployed while its worker was waiting.
+    const current = [
+      { ...priorToQueue.get(1), state: "open", closed_at: null, head: { sha: "a".repeat(40) } },
+      priorToQueue.get(2),
+      priorToQueue.get(3),
+      { ...priorToQueue.get(4), head: null },
+      { ...priorToQueue.get(5), base: { ref: "historical-base", repo: closedPullRequest.base.repo } },
+    ];
+    for (const [{ pr_number: number }, pr] of include.map((target, i) => [target, current[i]])) {
+      const result = executeClosedRecheck({
+        number,
+        pr,
+        eventName: "schedule",
+        guarded: false,
+        apiFailure: number === 3,
+        runCleanup: true,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.calls?.trim()).toBe(`api --method GET repos/${syntheticRepository}/pulls/${number}`);
+      if (number === 2 || number === 5) {
+        expect(result.target?.trim()).toBe(String(number));
+        expect(result.provider).toContain(`destroy-dns --pr-number ${number}`);
+        expect(result.provider).toContain(`teardown --namespace chase-sets-pr-${number}`);
+        expect(result.provider).toContain("destroy -auto-approve");
+      } else {
+        expect(result.stdout).toContain("current closure not confirmed");
+        expect(result.target).toBeNull();
+        expect(result.provider).toBeNull();
+      }
+    }
   });
 
   it.each([[1, 1], [0], Array.from({ length: 33 }, (_, index) => index + 1)])(
-    "refuses an invalid, duplicate or over-cap batch %j before lookups or provider effects",
+    "refuses an invalid, duplicate or over-cap batch %j before worker creation",
     (...numbers) => {
-      const result = executeDailyRecheck(numbers);
+      const result = expandDailyTargets(numbers);
       expect(result.status).toBe(1);
-      expect(result.lookups).toBeNull();
-      expect(result.provider).toBeNull();
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Invalid preview cleanup targets");
     },
   );
 });
@@ -332,7 +339,7 @@ function executeClosedSchedule(namespaces, overrides = {}) {
   const run = renderWorkflowRun(
     step("retire-idle-draft-previews", "Dispatch confirmed closed preview retirements").run,
     {
-      "./scripts/lib/preview-cleanup-closed-pr.mjs": `"${closedPrValidator}"`,
+      "./scripts/lib/preview-cleanup-pr.mjs": `"${prValidator}"`,
     },
   );
   const child = spawnSync(
@@ -420,6 +427,37 @@ describe("automatic closed preview cleanup", () => {
 
 describe("manual preview cleanup input validation", () => {
   it.each([
+    ["branch", "refs/heads/synthetic-main", "true", true],
+    ["branch", "refs/heads/SYNTHETIC-MAIN", "true", false],
+    ["tag", "refs/tags/synthetic-main", "true", false],
+    ["branch", "refs/heads/synthetic-main", "false", false],
+  ])("gates every manual mode and the reporter on exact protected ref %s %s (%s)", (type, ref, protection, allowed) => {
+    const jobs = workflow().jobs;
+    const name = "Require the exact protected default ref for manual cleanup";
+    const gate = step("validate-cleanup-ref", name);
+    expect(jobs["validate-cleanup-ref"].steps).toEqual([gate]);
+    expect(jobs["validate-cleanup-ref"].permissions).toEqual({});
+    expect(jobs["discover-preview-cleanup"].needs).toBe("validate-cleanup-ref");
+    expect(jobs["destroy-preview"].needs).toBe("discover-preview-cleanup");
+    expect(jobs.reporter.needs).toContain("validate-cleanup-ref");
+    expect(jobs.reporter.if).toContain("needs.validate-cleanup-ref.result == 'success'");
+    const result = spawnSync(bashLauncher, ["-c", `${gate.run}\nprintf 'checkout-reached\\n'`], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        DEFAULT_BRANCH: "synthetic-main",
+        GITHUB_REF_TYPE: type,
+        GITHUB_REF: ref,
+        GITHUB_REF_PROTECTED: protection,
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(result.status).toBe(allowed ? 0 : 1);
+    expect(result.stdout.trim()).toBe(allowed ? "checkout-reached" : "");
+  });
+
+  it.each([
     ["conflicting modes", "true", "true", "", "12259", false],
     ["head without closed mode", "false", "false", closedHead, "12259", false],
     ["malformed expected head", "false", "true", "stale", "12259", false],
@@ -450,6 +488,88 @@ describe("manual preview cleanup input validation", () => {
   });
 });
 
+describe("idle draft cleanup under the PR lock", () => {
+  it.each([
+    ["fresh redeploy", true, 1, false],
+    ["ready for review", false, 25, false],
+    ["missing namespace", true, null, false],
+    ["still idle", true, 24, true],
+  ])("rechecks current evidence before teardown: %s", (_name, draft, age, allowed) => {
+    const pr = { ...closedPullRequest, state: "open", draft, closed_at: null };
+    const idleNamespace =
+      age === null
+        ? null
+        : {
+            metadata: {
+              name: `chase-sets-pr-${pr.number}`,
+              creationTimestamp: new Date(Date.now() - age * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+            },
+          };
+    const result = executeClosedRecheck({ pr, guarded: false, idleNamespace, runCleanup: true });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls).toContain(`/pulls/${pr.number}`);
+    if (allowed) {
+      expect(result.provider).toContain(`teardown --namespace chase-sets-pr-${pr.number}`);
+      expect(result.provider).toContain("destroy -auto-approve");
+    } else {
+      expect(result.target).toBeNull();
+      expect(result.provider).toBeNull();
+    }
+  });
+});
+
+describe("preview deploy under the PR lock", () => {
+  it.each([
+    ["closed", closedPullRequest, false, false],
+    ["moved head", { ...closedPullRequest, state: "open", head: { sha: "a".repeat(40) } }, false, false],
+    ["unreadable", { ...closedPullRequest, state: "open" }, true, false],
+    ["current and open", { ...closedPullRequest, state: "open" }, false, true],
+    ["not from a PR event", { ...closedPullRequest, state: "open" }, false, false, "merge_group"],
+  ])(
+    "protects preview writes when native PR evidence is %s",
+    (_name, pr, unavailable, allowed, eventName = "pull_request") => {
+      const deploy = parse(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8")).jobs[
+        "preview-deploy-smoke"
+      ];
+      const [guard] = deploy.steps;
+      expect(guard.name).toBe("Verify current preview PR and configure Git defaults");
+      const reset = deploy.steps.find(({ name }) => name === "Reset preview namespace");
+      const result = spawnSync(
+        bashLauncher,
+        [
+          "-c",
+          [
+            'timeout() { test "$1" = 30s || return 9; shift; "$@"; }',
+            'gh() { test "$*" = "api --method GET repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" || return 9; printf "%s\\n" "$FIXTURE_PR"; test "$FIXTURE_UNAVAILABLE" = false; }',
+            'git() { printf "deploy-prerequisites-reached\\n"; }',
+            'kubectl() { printf "%s\\n" "$*"; }',
+            guard.run,
+            reset.run,
+          ].join("\n"),
+        ],
+        {
+          cwd: repoRoot,
+          env: {
+            ...process.env,
+            EVENT_NAME: eventName,
+            PR_NUMBER: String(pr.number),
+            EXPECTED_PR_HEAD: closedHead,
+            GITHUB_REPOSITORY: syntheticRepository,
+            FIXTURE_PR: JSON.stringify(pr),
+            FIXTURE_UNAVAILABLE: String(unavailable),
+            CHASE_SETS_KUBERNETES_NAMESPACE: `chase-sets-pr-${pr.number}`,
+          },
+          encoding: "utf8",
+          timeout: 30_000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(allowed ? 0 : 1);
+      if (allowed) expect(result.stdout).toContain(`create namespace chase-sets-pr-${pr.number}`);
+      else expect(result.stdout).toBe("");
+    },
+  );
+});
+
 function executeCleanup({ eventName = "schedule", failure = "none", contextOutcome = "success" } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "preview-cleanup-execution-"));
   const rootPath = root.replaceAll("\\", "/");
@@ -470,12 +590,26 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     `export RUNNER_TEMP="${rootPath}/runner" GITHUB_ENV="${rootPath}/github-env" PATH="${bashRoot}/bin:/usr/bin:/bin:/mingw64/bin"`,
     `export FIXTURE_FAILURE="${failure}" FIXTURE_ROOT="${rootPath}"`,
     `mkdir -p "${rootPath}/bin" "${rootPath}/runner" "${rootPath}/artifacts/release-health"`,
-    `printf '%s' '{"targets":[{"prNumber":1},{"prNumber":2},{"prNumber":3}]}' > "${rootPath}/artifacts/release-health/platform-preview-cleanup-batch.json"`,
+    `printf '${eventName === "schedule" ? "1\\n2\\n3\\n" : "2\\n"}' > "${targetFile}"`,
     "node() {",
-    'if [ "$1" = "./scripts/lib/preview-cleanup-closed-pr.mjs" ]; then test "$2" = --daily && test "$3" = chase-sets/chase-sets || return 1; printf "1\\n2\\n3\\n"; return 0; fi',
     'command="$2"; shift 2; pr=""; cleanup=""',
     'while [ "$#" -gt 0 ]; do case "$1" in --pr-number) pr="$2"; shift 2;; --cleanup-succeeded) cleanup="$2"; shift 2;; *) shift;; esac; done',
     'printf "%s|%s|%s\\n" "$command" "$pr" "$cleanup" >> "$FIXTURE_ROOT/commands.log"',
+    `if [ "$command:$FIXTURE_FAILURE:$pr" = import-database:ownership:2 ]; then
+      "${process.execPath.replaceAll("\\", "/")}" -e '
+        import { appendFileSync } from "node:fs";
+        import { importPreviewDatabaseClusterIntoTerraformState } from ${JSON.stringify(sweepModule)};
+        const result = await importPreviewDatabaseClusterIntoTerraformState({ prNumber: 2 }, {
+          listDatabaseClusters: async () => [{ id: "synthetic-production-db", name: "synthetic-production", tags: ["production", "pr-2"] }],
+          commandOutput: async (command, args) => {
+            appendFileSync(process.env.FIXTURE_ROOT + "/commands.log", [command, ...args].join(" ") + "\\n");
+            return "";
+          },
+        });
+        process.exitCode = result.result === "failure" ? 1 : 0;
+      '
+      return $?
+    fi`,
     'if [ "$command" = "infrastructure/digitalocean/platform/main.tf" ] && [ "$FIXTURE_FAILURE" = disable ]; then return 1; fi',
     'if [ "$pr" = 2 ]; then case "$command:$FIXTURE_FAILURE" in destroy-dns:dns|import-database:import|retire-state:retire) return 1;; esac; fi',
     'if [ "$command" = retire-state ] && [ "$cleanup" != true ]; then return 1; fi',
@@ -490,10 +624,6 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     'if [ "$FIXTURE_FAILURE" = init ] && [[ "$*" = *"pr-2.tfstate"* ]]; then return 1; fi',
     "return 0",
     "}",
-    renderCleanupStep("Resolve cleanup target numbers", rootPath, targetFile, {
-      "${{ github.event_name }}": eventName,
-      "${{ matrix.pr_number }}": "2",
-    }),
     "set +e",
     "prior_failed=0",
   ];
@@ -537,6 +667,15 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
 }
 
 describe("scheduled preview cleanup batching", () => {
+  it("records contradictory database ownership as a failure without Terraform import or destroy for that PR", () => {
+    const result = executeCleanup({ failure: "ownership" });
+    expect(result.commands).toContain("import-database|2|");
+    expect(result.commands.join("\n")).not.toContain("synthetic-production-db");
+    expect(result.commands.filter((line) => line.startsWith("destroy|"))).toEqual(["destroy|pr-1", "destroy|pr-3"]);
+    expect(result.commands).toContain("retire-state|2|false");
+    expect(result.statuses).toContain("6|1");
+  });
+
   it.each(["dns", "namespace", "init", "import", "destroy", "retire"])(
     "executes the full scheduled cleanup sequence with a PR 2 %s failure",
     (failure) => {
@@ -614,27 +753,32 @@ describe("scheduled preview cleanup batching", () => {
     mkdirSync(artifactDir, { recursive: true });
     writeFileSync(path.join(artifactDir, "platform-preview-cleanup-sweep.json"), JSON.stringify({ targets, batches }));
 
-    const resolveRun = step("destroy-preview", "Resolve scheduled cleanup batch").run;
-    const script = nodeHereDoc(resolveRun);
-    const resolved = [];
-    for (const batchIndex of Array.from({ length: 40 }, (_, index) => index)) {
-      const result = runNode(script, {
-        cwd: recordDir,
-        env: { BATCH_INDEX: String(batchIndex) },
-      });
-      expect(result.status, result.stderr).toBe(0);
-      const batch = JSON.parse(readFileSync(path.join(artifactDir, "platform-preview-cleanup-batch.json"), "utf8"));
-      resolved.push(...batch.targets.map((target) => target.prNumber));
-    }
+    const script = nodeHereDoc(step("resolve-targets", "Resolve preview worker matrix").run).replace(
+      /^import.*\n/gm,
+      "",
+    );
+    const result = runNode(
+      `
+      import { readFileSync } from "node:fs";
+      import { cleanupMatrixForTargets, PREVIEW_CLEANUP_BATCH_SIZE } from ${JSON.stringify(sweepModule)};
+      function expand() { ${script} }
+      for (let index = 0; index < 40; index++) {
+        process.env.CLEANUP_TARGET = JSON.stringify({ batch_index: index, checkout_ref: process.env.GITHUB_SHA, image_sha: process.env.GITHUB_SHA });
+        expand();
+      }`,
+      { cwd: recordDir, env: { EVENT_NAME: "schedule", GITHUB_SHA: closedHead } },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const resolved = result.stdout
+      .trim()
+      .split(/\r?\n/)
+      .flatMap((row) => JSON.parse(row.slice("matrix=".length)).include.map((target) => target.pr_number));
     expect(resolved).toEqual(targets.map((target) => target.prNumber));
     expect(new Set(resolved).size).toBe(1260);
 
-    const outOfRange = runNode(script, {
-      cwd: recordDir,
-      env: { BATCH_INDEX: "40" },
-    });
+    const outOfRange = expandBatch(recordDir, 40);
     expect(outOfRange.status).not.toBe(0);
-    expect(outOfRange.stderr).toContain("no targets for batch 40");
+    expect(outOfRange.stderr).toContain("Invalid preview cleanup targets");
   });
 
   it("executes workflow import and destroy loops with the batched cleanup inputs", () => {
@@ -695,7 +839,7 @@ describe("scheduled preview cleanup batching", () => {
 
   it("uses only the pinned workflow commit for a single preview target", () => {
     expect(workflow().jobs["discover-preview-cleanup"].if).toBe(
-      "(github.event_name == 'schedule' && github.event.schedule == '17 10 * * *') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)",
+      "(github.event_name == 'schedule' && github.event.schedule == '17 10 * * *') || github.event_name == 'workflow_dispatch'",
     );
     const resolve = step("discover-preview-cleanup", "Resolve cleanup targets");
     expect(resolve.env.CHECKOUT_REF).toBe("${{ github.sha }}");
@@ -960,14 +1104,14 @@ describe("scheduled preview cleanup batching", () => {
     expect(discover.outputs.result).toBe("${{ steps.targets.outputs.result }}");
   });
 
-  it("guards Terraform phases, sizes batch timeouts, and carries import identity", () => {
-    const destroy = workflow().jobs["destroy-preview"];
+  it("guards Terraform phases, bounds worker fan-out, and carries import identity", () => {
+    const caller = workflow().jobs["destroy-preview"];
+    const destroy = worker().jobs["destroy-preview"];
     expect(destroy["timeout-minutes"]).toBe(45);
-    expect(destroy.strategy["max-parallel"]).toBe(2);
-    const destroyBlock =
-      readFileSync(workflowPath, "utf8").match(/  destroy-preview:[\s\S]*?\n  destroy-stale-verification:/)?.[0] ?? "";
-    expect(destroyBlock).toMatch(/^    timeout-minutes:\s*\d+\s*$/m);
-    expect(32 * measuredWorstSingleTargetSeconds + 30).toBeLessThanOrEqual(45 * 60);
+    expect(caller.uses).toBe("./.github/workflows/platform-preview-cleanup-worker.yml");
+    expect(caller.strategy).toMatchObject({ "max-parallel": 2, "fail-fast": false });
+    expect(destroy.strategy).toMatchObject({ "max-parallel": 1, "fail-fast": false });
+    expect(destroy.concurrency.group).toBe("${{ format('platform-preview-pr-{0}', matrix.pr_number) }}");
     for (const name of [
       "Terraform init",
       "Disable stateful destroy guard for approved preview cleanup",
@@ -981,23 +1125,23 @@ describe("scheduled preview cleanup batching", () => {
     expect(step("destroy-preview", "Import live preview database cluster into cleanup state").run).toContain(
       'TF_VAR_preview_identifier="pr-${pr_number}" node scripts/digitalocean-preview-cleanup-sweep.mjs import-database',
     );
-    for (const name of [
-      "Delete preview DNS records",
-      "Configure preview Kubernetes context",
-      "Delete preview Kubernetes namespace",
-    ]) {
+    for (const name of ["Delete preview DNS records", "Delete preview Kubernetes namespace"]) {
       expect(step("destroy-preview", name).if).toBe(
         "always() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != ''",
       );
     }
     const steps = destroy.steps.map(({ name }) => name).filter(Boolean);
+    expect(steps.indexOf("Configure preview Kubernetes context")).toBeLessThan(
+      steps.indexOf("Resolve cleanup target numbers"),
+    );
+    expect(steps.indexOf("Resolve cleanup target numbers")).toBeLessThan(steps.indexOf("Delete preview DNS records"));
     expect(steps.indexOf("Terraform init")).toBeLessThan(
       steps.indexOf("Disable stateful destroy guard for approved preview cleanup"),
     );
   });
 
   it("records per-target cleanup failures before the shared retirement guard", () => {
-    const source = readFileSync(workflowPath, "utf8");
+    const source = readFileSync(workerPath, "utf8");
     const retirement = step("destroy-preview", "Retire empty preview Terraform state");
     expect(retirement.if).toBe(
       "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' }}",
@@ -1016,7 +1160,7 @@ describe("scheduled preview cleanup batching", () => {
       manifest.grants
         .filter(
           (grant) =>
-            grant.file === ".github/workflows/platform-preview-cleanup.yml" &&
+            grant.file === ".github/workflows/platform-preview-cleanup-worker.yml" &&
             grant.jobId === "destroy-preview" &&
             grant.stepAnchor.startsWith("name:"),
         )
@@ -1024,16 +1168,16 @@ describe("scheduled preview cleanup batching", () => {
     );
     expect(anchors).toEqual(
       new Set([
-        "name:Delete preview DNS records#10",
+        "name:Delete preview DNS records#9",
         "name:Configure Git defaults#1",
         "name:Install dependencies#6",
-        "name:Configure preview Kubernetes context#11",
-        "name:Delete preview Kubernetes namespace#12",
-        "name:Terraform init#13",
-        "name:Disable stateful destroy guard for approved preview cleanup#14",
-        "name:Import live preview database cluster into cleanup state#15",
-        "name:Terraform destroy#16",
-        "name:Retire empty preview Terraform state#17",
+        "name:Configure preview Kubernetes context#7",
+        "name:Delete preview Kubernetes namespace#10",
+        "name:Terraform init#11",
+        "name:Disable stateful destroy guard for approved preview cleanup#12",
+        "name:Import live preview database cluster into cleanup state#13",
+        "name:Terraform destroy#14",
+        "name:Retire empty preview Terraform state#15",
       ]),
     );
   });

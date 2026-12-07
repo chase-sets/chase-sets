@@ -13,6 +13,7 @@ import { repoRoot } from "./lib/repo.mjs";
 // swallowing a surviving namespace. This file is that pin.
 
 const workflowPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml");
+const workerPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup-worker.yml");
 
 function readWorkflow() {
   return readFileSync(workflowPath, "utf8");
@@ -22,7 +23,7 @@ function extractStep(workflow, stepName) {
   const marker = `      - name: ${stepName}\n`;
   const start = workflow.indexOf(marker);
   if (start === -1) {
-    throw new Error(`Step "${stepName}" was not found in .github/workflows/platform-preview-cleanup.yml.`);
+    throw new Error(`Step "${stepName}" was not found in the preview cleanup workflow.`);
   }
   const afterMarker = start + marker.length;
   const nextStepIndex = workflow.indexOf("\n      - ", afterMarker);
@@ -31,7 +32,7 @@ function extractStep(workflow, stepName) {
 
 describe("platform preview cleanup namespace teardown guard", () => {
   it("keeps a required, unconditionally-failing namespace-deletion step in the per-merge cleanup job", () => {
-    const workflow = readWorkflow();
+    const workflow = readFileSync(workerPath, "utf8");
     const step = extractStep(workflow, "Delete preview Kubernetes namespace");
 
     expect(step).toContain("platform:kubernetes-deployment -- teardown");
@@ -49,7 +50,7 @@ describe("platform preview cleanup namespace teardown guard", () => {
   });
 
   it("configures Kubernetes cluster access before the namespace-deletion step runs", () => {
-    const workflow = readWorkflow();
+    const workflow = readFileSync(workerPath, "utf8");
     const contextStep = extractStep(workflow, "Configure preview Kubernetes context");
 
     expect(contextStep).toContain("doks/staging.tfstate");
@@ -347,8 +348,7 @@ describe("idle draft preview retirement workflow (#9964)", () => {
     ],
     [
       "the reporter stops observing the retirement job",
-      (source) =>
-        source.replace("      - retire-idle-draft-previews\n    if: ${{ always() }}", "    if: ${{ always() }}"),
+      (source) => source.replace("      - retire-idle-draft-previews\n", ""),
       "the failure reporter must observe the retirement job",
     ],
   ])("bypass mutant: rejects a workflow where %s", (_label, mutate, expectedProblem) => {

@@ -295,6 +295,8 @@ export function classifyDatabaseCluster(cluster) {
   return { classification: "unknown", prNumber: null };
 }
 
+const previewDatabasePrTag = /^(?:(preview)-pr|pr|pull-request|github-pr)-(\d+)$/;
+
 export function previewPrNumberFromDatabaseCluster(cluster) {
   const fromName = previewPrNumberFromDatabaseClusterName(databaseClusterName(cluster));
   if (fromName) {
@@ -303,9 +305,9 @@ export function previewPrNumberFromDatabaseCluster(cluster) {
 
   for (const tag of databaseClusterTags(cluster)) {
     const normalized = tag.toLowerCase();
-    const match = normalized.match(/^(?:pr|preview-pr|pull-request|github-pr)-(\d+)$/);
+    const match = previewDatabasePrTag.exec(normalized);
     if (match) {
-      return Number.parseInt(match[1], 10);
+      return Number.parseInt(match[2], 10);
     }
   }
 
@@ -1171,7 +1173,7 @@ export async function discoverPreviewCleanupTargets(options = {}, dependencies =
 // old. Retiring it loses only the browsable URL; the next push rebuilds it.
 // A PR missing from the open listing is `not-open`, which is never selected,
 // so a listing that drops an entry can only under-select.
-function decideIdleDraftNamespace(target, openPullRequest, checkedAtMs) {
+export function decideIdleDraftNamespace(target, openPullRequest, checkedAtMs) {
   const ageMs = checkedAtMs - Date.parse(target.creationTimestamp);
   const ageHours = Math.round((ageMs / HOUR_MS) * 10) / 10;
   if (!openPullRequest) {
@@ -1515,24 +1517,51 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
 
   let matchingClusters;
   try {
-    matchingClusters = selectPreviewDatabaseClusterTargets(await listDatabaseClusters()).filter(
-      (cluster) => cluster.prNumber === prNumber,
-    );
+    matchingClusters = [];
+    for (const cluster of normalizeDatabaseClusters(await listDatabaseClusters())) {
+      const clusterName = databaseClusterName(cluster);
+      const namePr = previewPrNumberFromDatabaseClusterName(clusterName);
+      const tags = databaseClusterTags(cluster).map((tag) => tag.toLowerCase());
+      const prTags = tags.map((tag) => previewDatabasePrTag.exec(tag)).filter(Boolean);
+      const claimedPrs = [...prTags.map((match) => Number(match[2])), ...(namePr === null ? [] : [namePr])];
+      if (!claimedPrs.includes(prNumber)) continue;
+
+      const nameClass = classifyDatabaseCluster({ name: clusterName }).classification;
+      const previewOwned = nameClass === "preview-*" || tags.includes("preview") || prTags.some((match) => match[1]);
+      if (
+        claimedPrs.some((claim) => claim !== prNumber) ||
+        ["production", "staging", "cs-prod-rp-*"].includes(nameClass) ||
+        tags.some((tag) => tag === "production" || tag === "staging") ||
+        !previewOwned
+      ) {
+        record.errors.push(
+          `Preview database cluster ${clusterName} does not prove exclusive ownership by PR #${prNumber}.`,
+        );
+        return record;
+      }
+      matchingClusters.push({
+        prNumber,
+        clusterId: databaseClusterId(cluster),
+        clusterName,
+        classification: "preview-*",
+      });
+    }
   } catch (error) {
     record.errors.push("Preview database cluster listing failed.");
     record.errors.push(describeError(error));
     return record;
   }
 
-  const exactMatch = matchingClusters.find((cluster) => cluster.clusterName === expectedClusterName);
-  if (!exactMatch && matchingClusters.length > 1) {
+  const exactMatches = matchingClusters.filter((cluster) => cluster.clusterName === expectedClusterName);
+  const candidates = exactMatches.length ? exactMatches : matchingClusters;
+  if (candidates.length > 1) {
     record.errors.push(
       `Multiple preview database clusters match PR #${prNumber}; refusing to import one Terraform address ambiguously.`,
     );
     return record;
   }
 
-  const selectedCluster = exactMatch ?? matchingClusters[0];
+  const [selectedCluster] = candidates;
   if (!selectedCluster) {
     record.action = "skipped";
     record.result = "success";

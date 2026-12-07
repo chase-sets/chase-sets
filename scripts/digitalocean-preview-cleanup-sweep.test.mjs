@@ -618,6 +618,49 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     expect(commands).toEqual([["terraform", ["-chdir=infrastructure/digitalocean/platform", "state", "list"]]]);
   });
 
+  it.each([
+    { name: "synthetic-nonpreview", tags: ["production", "pr-8172"] },
+    { name: "chase-sets-staging-postgres", tags: ["pr-8172"] },
+    { name: "chase-sets-pr-8172-postgres", tags: ["staging"] },
+    { name: "preview-pr-8172-postgres", tags: ["pr-8173"] },
+    { name: "synthetic-unknown", tags: ["pr-8172"] },
+  ])("refuses contradictory or unproven ownership before Terraform: $name", async (cluster) => {
+    const commands = [];
+    const record = await importPreviewDatabaseClusterIntoTerraformState(
+      { prNumber: 8172 },
+      {
+        listDatabaseClusters: async () => [{ id: "synthetic-nonpreview-88", ...cluster }],
+        commandOutput: async (...args) => {
+          commands.push(args);
+          return "";
+        },
+      },
+    );
+    expect(record.result).toBe("failure");
+    expect(commands).toEqual([]);
+  });
+
+  it.each([
+    { name: "preview-pr-8172-postgres", tags: [] },
+    { name: "synthetic-legacy", tags: ["preview", "pr-8172", "github-pr-8172"] },
+    { name: "synthetic-legacy-tagged", tags: ["preview-pr-8172"] },
+    { name: "preview-synthetic-legacy", tags: ["pr-8172"] },
+  ])("still imports a unique legacy preview: $name", async (cluster) => {
+    const commands = [];
+    const record = await importPreviewDatabaseClusterIntoTerraformState(
+      { prNumber: 8172 },
+      {
+        listDatabaseClusters: async () => [{ id: "synthetic-legacy-88", ...cluster }],
+        commandOutput: async (_command, args) => {
+          commands.push(args);
+          return "";
+        },
+      },
+    );
+    expect(record.result).toBe("success");
+    expect(commands.at(-1)).toContain("synthetic-legacy-88");
+  });
+
   // #4857: ONE shared *.preview.chasesets.com wildcard record covers every
   // preview forever (single-label hosts: pr-<n>, pr-<n>-marketplace,
   // pr-<n>-admin), replacing the per-preview apex + *.pr-<n>.preview pair.
@@ -1921,9 +1964,9 @@ describe("discover-idle-drafts (#9964)", () => {
       // D5
       "`platform-preview-pr-<n>`",
       "Joining the queue does not cancel another waiting job",
-      "closed-PR dispatch verifies closure again inside that lock",
-      "idle-draft re-check still runs before the lock",
-      "Daily cleanup retains a separate batch key and revalidates each target",
+      "closed cleanup verifies closure, idle cleanup verifies D1",
+      "Each discovery batch expands into separate workers that re-check current closure under the per-PR lock",
+      "deploy verifies the PR is open at the event head before any preview writes",
       // Hand re-check
       "gh workflow run platform-preview-cleanup.yml --ref main -f pr_number=<n> -f idle_draft_recheck=true",
     ]) {
