@@ -22,16 +22,13 @@ on:
 permissions:
   contents: read
 
-# Serialize with Platform Deploy and protected production Helm recovery.
-concurrency:
-  group: platform-registry-mutation
-  cancel-in-progress: false
-
 jobs:
   admit:
     name: Admit production add-on maintenance
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      admitted_at: ${{ steps.dispatch.outputs.admitted_at }}
     env:
       CONFIRM: ${{ inputs.confirm }}
       RELEASE_REF: ${{ inputs.release_ref }}
@@ -39,6 +36,9 @@ jobs:
       EXPECTED_PLAN: ${{ inputs.expected_plan }}
     steps:
       - name: Require a confirmed first attempt on exact main
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           refuse() { echo 'Exact production add-on dispatch required.' >&2; exit 1; }
@@ -50,12 +50,22 @@ jobs:
           [[ "$GITHUB_REPOSITORY" == chase-sets/chase-sets && "$GITHUB_REF" == refs/heads/main &&
             "$GITHUB_WORKFLOW_REF" == chase-sets/chase-sets/.github/workflows/platform-production-cluster-addons.yml@refs/heads/main &&
             "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 &&
+            "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ &&
             "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$RELEASE_REF" == "$GITHUB_SHA" &&
-            "$RELEASE_REF" =~ ^[0-9a-f]{40}$ && "$CONFIRM" == "$expected" ]] || refuse
+            "$RELEASE_REF" =~ ^[0-9a-f]{40}$ && "$RELEASE_REF" != 0000000000000000000000000000000000000000 &&
+            "$CONFIRM" == "$expected" ]] || refuse
+          current_main="$(gh api repos/chase-sets/chase-sets/git/ref/heads/main --jq '.object.sha' 2>/dev/null)" || refuse
+          [[ "$current_main" == "$RELEASE_REF" ]] || refuse
+          printf 'admitted_at=%s\n' "$(date -u +%s)" >> "$GITHUB_OUTPUT"
 
   maintain:
     name: Maintain production add-ons
     needs: admit
+    # Only admitted applies use the incumbent writer group. A preflight never enters it.
+    concurrency:
+      group: ${{ inputs.preflight_only && format('production-addon-preflight-{0}', github.run_id) || 'platform-registry-mutation' }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 55
     environment: production
@@ -67,6 +77,7 @@ jobs:
       PRODUCTION_RELEASE_LOCKED: ${{ vars.PRODUCTION_RELEASE_LOCKED || 'false' }}
       DOKS_CLUSTER_IDENTITY: ${{ vars.DOKS_EXPECTED_PRODUCTION_CLUSTER_UID }}
       DOKS_ARGO_ROLLOUTS_ENABLED: ${{ vars.PRODUCTION_ARGO_ROLLOUTS_ENABLED }}
+      DOKS_ADMITTED_AT: ${{ needs.admit.outputs.admitted_at }}
       KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
     steps:
       - name: Refuse superseded or unconfigured production dispatch before credentials
@@ -127,11 +138,13 @@ jobs:
             -backend-config=use_lockfile=true >/dev/null 2>&1 || refuse
           cluster_id="$(terraform output -raw cluster_id 2>/dev/null)" || refuse
           [[ "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || refuse
+          requested_at="$(date -u +%s)"
           doctl kubernetes cluster kubeconfig show "$cluster_id" --expiry-seconds 3600 > "$KUBECONFIG" 2>/dev/null || refuse
           chmod 400 "$KUBECONFIG"
           context="$(kubectl --kubeconfig="$KUBECONFIG" config current-context 2>/dev/null)" || refuse
           [[ "$context" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$ ]] || refuse
           printf 'DOKS_KUBE_CONTEXT=%s\n' "$context" >> "$GITHUB_ENV"
+          printf 'DOKS_KUBE_REQUESTED_AT=%s\n' "$requested_at" >> "$GITHUB_ENV"
 
       - name: Execute the one production add-on maintenance attempt
         env:

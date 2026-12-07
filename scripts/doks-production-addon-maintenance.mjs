@@ -1,17 +1,23 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process";
-import { lstat, mkdtemp, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { buildDoksDnsTokenSecretManifest, pinned } from "./doks-cluster-addons.mjs";
 import { helmOwns, verifyDoksDirectAddons } from "./lib/doks-addon-maintenance/direct-health.mjs";
 import { decodeDoksValuesRender } from "./lib/doks-addon-maintenance/expected-values.mjs";
 import {
   planProductionMaintenance,
+  kedaIntentPatch,
+  planDirectKedaObjects,
   productionCertManager,
+  productionHelmBudget,
   productionKeda,
+  productionTiming,
+  rollbackHookCount,
   sha256,
+  valuesDigest,
 } from "./lib/doks-addon-maintenance/production-plan.mjs";
 import { createDoksAddonMaintenanceReadback } from "./lib/doks-addon-maintenance/readback.mjs";
 
@@ -24,14 +30,42 @@ const uid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const revision = (value) => Number.isSafeInteger(value) && value > 0;
 const localEnv = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR)$/iu;
 const unavailable = (reason) => ({ status: "refused", reason });
+const resourceVersion = /^[A-Za-z0-9._:-]{1,128}$/u;
 const dnsSecretFields =
   '{.apiVersion}{"|"}{.kind}{"|"}{.type}{"|"}{.metadata.name}{"|"}{.metadata.namespace}{"|"}{.metadata.uid}{"|"}{.metadata.resourceVersion}{"|"}{.metadata.labels.app\\.kubernetes\\.io/managed-by}{"|"}{.metadata.labels.app\\.kubernetes\\.io/component}{"|"}{.metadata.deletionTimestamp}';
 
-function executeCommand(tool, args, { input, ...options }) {
+function executeCommand(tool, args, { input, discardOutput, ...options }) {
+  if (discardOutput) {
+    // Helm output must not overflow an output buffer and interrupt its rollback.
+    const { cwd, env, timeout, windowsHide } = options;
+    return new Promise((resolve, reject) => {
+      const child = spawn(tool, args, { cwd, env, windowsHide, stdio: "ignore" });
+      const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
+      child.once("error", reject);
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve({ stdout: "" });
+        else reject(new Error());
+      });
+    });
+  }
   const result = execFileAsync(tool, args, options);
   result.child.stdin.on("error", () => {}); // The child exit remains authoritative.
   result.child.stdin.end(input);
-  return result;
+  return result.catch(() => {
+    throw new Error();
+  }); // execFile errors can carry captured streams.
+}
+
+function deadline(env, now) {
+  const epoch = (value) => (/^[1-9][0-9]{9}$/u.test(value ?? "") ? Number(value) * 1000 : NaN);
+  const admittedAt = epoch(env.DOKS_ADMITTED_AT);
+  const requestedAt = epoch(env.DOKS_KUBE_REQUESTED_AT);
+  if (!(admittedAt <= requestedAt && requestedAt <= now)) return 0;
+  return (
+    Math.min(admittedAt + productionTiming.jobMs, requestedAt + productionTiming.credentialMs) -
+    productionTiming.deadlineGuardMs
+  );
 }
 
 function admitted(env) {
@@ -102,10 +136,45 @@ async function readFrontier(readHelm, { release, namespace }) {
     release,
     namespace,
     revision: metadata.revision,
+    status: metadata.status,
     version,
     appVersion,
     deployedAt: new Date(time).toISOString(),
   };
+}
+
+async function readRollbackHooks(helm, { release, namespace, revision }) {
+  return rollbackHookCount(
+    await helm(["get", "hooks", release, "--namespace", namespace, "--revision", String(revision)]),
+  );
+}
+
+async function readKedaObject(readKube, { resource, identity, desired }) {
+  const { apiVersion, kind, name, namespace } = identity;
+  const target = [resource, name, ...(namespace ? ["--namespace", namespace] : [])];
+  const object = JSON.parse(await readKube(["get", ...target, "--output=json"]));
+  const metadata = object?.metadata;
+  const annotations = metadata?.annotations ?? {};
+  const labels = metadata?.labels ?? {};
+  const declaredLabels = desired.metadata?.labels ?? {};
+  if (
+    object?.apiVersion !== apiVersion ||
+    object.kind !== kind ||
+    metadata?.name !== name ||
+    (metadata.namespace ?? "") !== namespace ||
+    !uid.test(metadata.uid ?? "") ||
+    !resourceVersion.test(metadata.resourceVersion ?? "") ||
+    metadata.deletionTimestamp != null ||
+    Object.hasOwn(annotations, "meta.helm.sh/release-name") ||
+    Object.hasOwn(annotations, "meta.helm.sh/release-namespace") ||
+    ["app.kubernetes.io/name", "app.kubernetes.io/instance", "app.kubernetes.io/part-of"].some(
+      (key) => labels[key] !== declaredLabels[key],
+    ) ||
+    (metadata.ownerReferences !== undefined &&
+      (!Array.isArray(metadata.ownerReferences) || metadata.ownerReferences.length !== 0))
+  )
+    throw new Error();
+  return { object, target, identity: { ...identity, uid: metadata.uid } };
 }
 
 async function assertHelmOwners(readKube) {
@@ -158,23 +227,39 @@ export async function runProductionAddonMaintenance({
   env = process.env,
   execute = executeCommand,
   keda = productionKeda,
+  clock = { wall: Date.now, monotonic: () => performance.now() },
 } = {}) {
   const target = admitted(env);
   if (!target) return unavailable("production-dispatch-refused");
   const { source, runId, preflight, kubeContext, clusterUID, argoRolloutsEnabled, kubeconfig } = target;
+  const startedAt = clock.wall();
+  const expiresAt = deadline(env, startedAt);
+  const monotonicEnd = clock.monotonic() + (expiresAt - startedAt);
+  let phaseEnd = Infinity;
+  const remaining = () =>
+    Math.floor(Math.min(expiresAt - clock.wall(), Math.min(monotonicEnd, phaseEnd) - clock.monotonic()));
+  const reserve = (ms) => {
+    if (remaining() < ms) throw new Error();
+  };
+  if (remaining() <= 0) return unavailable("production-deadline-insufficient");
   const baseEnv = Object.fromEntries(Object.entries(env).filter(([key]) => localEnv.test(key)));
-  const run = async (tool, args, options = {}) =>
-    (
-      await execute(tool, args, {
-        cwd: root,
-        encoding: "utf8",
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
-        timeout: 20_000,
-        ...options,
-        env: { ...baseEnv, HELM_NO_PLUGINS: "1", HELM_DRIVER: "secret", ...options.env },
-      })
-    ).stdout;
+  const run = async (tool, args, options = {}) => {
+    const timeout = options.timeout ?? 20_000;
+    const available = remaining();
+    if (available < (options.discardOutput ? timeout : 1)) throw new Error();
+    const result = await execute(tool, args, {
+      cwd: root,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 2 * 1024 * 1024,
+      ...options,
+      timeout: Math.min(timeout, available),
+      killSignal: "SIGKILL",
+      env: { ...baseEnv, HELM_NO_PLUGINS: "1", HELM_DRIVER: "secret", ...options.env },
+    });
+    reserve(1);
+    return result.stdout;
+  };
   const readKube = (args) =>
     run("kubectl", [...args, "--request-timeout=15s", `--context=${kubeContext}`, `--kubeconfig=${kubeconfig}`]);
   const writeKube = (args, options) =>
@@ -200,9 +285,29 @@ export async function runProductionAddonMaintenance({
       throw new Error();
     }
   };
+  const readDns = async (includeKey = false) => {
+    const fields = includeKey ? `${dnsSecretFields}{"|"}{.data.access-token}` : dnsSecretFields;
+    const parts = (
+      await readKube([
+        "get",
+        "secret",
+        "digitalocean-dns-token",
+        "--namespace",
+        "cert-manager",
+        `--output=jsonpath=${fields}`,
+      ])
+    ).split("|");
+    if (
+      parts.length !== (includeKey ? 11 : 10) ||
+      parts.slice(0, 5).join("/") !== "v1/Secret/Opaque/digitalocean-dns-token/cert-manager" ||
+      !uid.test(parts[5]) ||
+      !resourceVersion.test(parts[6]) ||
+      parts.slice(7, 10).join("/") !== "doks-cluster-addons/production-dns01/"
+    )
+      throw new Error();
+    return { uid: parts[5], resourceVersion: parts[6], key: includeKey ? parts[10] : undefined };
+  };
   let phase = "production-target-unverified";
-  let work;
-  let manifestPath;
   try {
     const file = await lstat(kubeconfig);
     if (
@@ -219,13 +324,24 @@ export async function runProductionAddonMaintenance({
 
     phase = "production-pinned-inputs-unverified";
     const plan = planProductionMaintenance();
-    if (!/^v4\./u.test((await run("helm", ["version", "--template", "{{.Version}}"])).trim()))
-      return unavailable(phase);
-    for (const { renderArgs } of plan) decodeDoksValuesRender(await run("helm", renderArgs));
+    const helmVersion = (await run("helm", ["version", "--template", "{{.Version}}"])).trim();
+    if (!/^v4\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/u.test(helmVersion)) return unavailable(phase);
+    const renderedValues = new Map();
+    const planned = [];
+    for (const { release, namespace, version, renderArgs } of plan) {
+      const output = await run("helm", renderArgs);
+      const key = JSON.stringify(renderArgs);
+      if (renderedValues.has(key)) throw new Error();
+      renderedValues.set(key, output);
+      planned.push({ release, namespace, version, valuesSHA256: valuesDigest(decodeDoksValuesRender(output)) });
+    }
 
     phase = "production-ownership-unverified";
     const releases = [];
-    for (const step of plan) releases.push(await readFrontier(helm, step));
+    for (const step of plan) {
+      const predecessor = await readFrontier(helm, step);
+      releases.push({ ...predecessor, rollbackHookEvents: await readRollbackHooks(helm, predecessor) });
+    }
     const argo = releases.find(({ release }) => release === "argo-rollouts");
     if (
       argo.version !== plan.find(({ release }) => release === "argo-rollouts").version ||
@@ -233,26 +349,11 @@ export async function runProductionAddonMaintenance({
     )
       return unavailable(phase);
     const identities = await assertHelmOwners(readKube);
-    const dns = (
-      await readKube([
-        "get",
-        "secret",
-        "digitalocean-dns-token",
-        "--namespace",
-        "cert-manager",
-        `--output=jsonpath=${dnsSecretFields}`,
-      ])
-    ).split("|");
-    if (
-      dns.length !== 10 ||
-      dns.slice(0, 5).join("/") !== "v1/Secret/Opaque/digitalocean-dns-token/cert-manager" ||
-      !uid.test(dns[5]) ||
-      !/^[A-Za-z0-9._:-]{1,128}$/u.test(dns[6]) ||
-      dns.slice(7).join("/") !== "doks-cluster-addons/production-dns01/"
-    )
-      return unavailable(phase);
+    const dns = await readDns();
+    const timing = plan.map((step, index) => productionHelmBudget(step, releases[index].rollbackHookEvents));
 
-    let kedaBytes;
+    let kedaTargets = [];
+    const kedaInventory = [];
     if (argoRolloutsEnabled) {
       const inventory = JSON.parse(await helm(["list", "--all-namespaces", "--max", "256", "--output=json"]));
       if (
@@ -276,7 +377,7 @@ export async function runProductionAddonMaintenance({
       });
       if (direct.status !== "verified") return unavailable(phase);
       phase = "production-pinned-inputs-unverified";
-      kedaBytes = await run(
+      const kedaBytes = await run(
         "curl",
         [
           "--fail",
@@ -299,40 +400,67 @@ export async function runProductionAddonMaintenance({
         },
       );
       if (!Buffer.isBuffer(kedaBytes) || sha256(kedaBytes) !== keda.sha256) return unavailable(phase);
+      kedaTargets = planDirectKedaObjects(kedaBytes);
+      phase = "production-ownership-unverified";
+      for (const target of kedaTargets) kedaInventory.push((await readKedaObject(readKube, target)).identity);
+      if (new Set(kedaInventory.map(({ uid }) => uid)).size !== kedaInventory.length) return unavailable(phase);
     }
-    const planned = plan.map(({ release, namespace, version }) => ({ release, namespace, version }));
     const planSHA256 = sha256(
       JSON.stringify({
         source,
         kubeContext,
         clusterUID,
+        helmVersion,
         argoRolloutsEnabled,
         planned,
         releases,
         identities,
-        secret: dns.slice(5, 7),
-        keda: argoRolloutsEnabled ? keda.sha256 : null,
+        secret: { uid: dns.uid, resourceVersion: dns.resourceVersion },
+        timing: { ...productionTiming, helm: timing },
+        keda: argoRolloutsEnabled ? { sha256: keda.sha256, objects: kedaInventory } : null,
       }),
     );
     phase = "production-target-unverified";
     await assertCluster();
     if (!(await checkedMain())) return unavailable(phase);
     if (preflight)
-      return { status: "preflight", source, clusterUID, argoRolloutsEnabled, planSHA256, planned, releases };
+      return {
+        status: "preflight",
+        source,
+        clusterUID,
+        argoRolloutsEnabled,
+        planSHA256,
+        planned,
+        releases,
+        timing,
+        kedaInventory,
+      };
     if (env.EXPECTED_PLAN !== planSHA256) return unavailable("reviewed-production-plan-mismatch");
 
     phase = "production-apply-input-unavailable";
     if (typeof env.DIGITALOCEAN_ACCESS_TOKEN !== "string" || !/^[!-~]{8,512}$/u.test(env.DIGITALOCEAN_ACCESS_TOKEN))
       return unavailable(phase);
     const secret = buildDoksDnsTokenSecretManifest(env.DIGITALOCEAN_ACCESS_TOKEN, "production");
-    if (argoRolloutsEnabled) {
-      work = await mkdtemp(path.join(env.RUNNER_TEMP, "doks-keda-"));
-      manifestPath = path.join(work, "keda.yaml");
-      await writeFile(manifestPath, kedaBytes, { flag: "wx", mode: 0o600 });
-    }
-    phase = "production-apply-failed";
-    for (const step of plan) {
-      await helm(step.args, { timeout: 15 * 60_000 });
+    const verifyDns = async () => {
+      const observed = await readDns(true);
+      if (observed.uid !== dns.uid || observed.key !== secret.data["access-token"]) throw new Error();
+    };
+    const tailMs = productionTiming.readbackMs + (argoRolloutsEnabled ? productionTiming.kedaMs : 0);
+    phase = "production-deadline-insufficient";
+    reserve(Math.max(...timing.map(({ processMs }) => processMs)) + tailMs);
+    for (const [index, step] of plan.entries()) {
+      phase = "production-predecessor-changed";
+      const { rollbackHookEvents, ...reviewed } = releases[index];
+      if (
+        (await readRollbackHooks(helm, reviewed)) !== rollbackHookEvents ||
+        !isDeepStrictEqual(await readFrontier(helm, step), reviewed)
+      )
+        return unavailable(phase);
+      const { processMs } = timing[index];
+      phase = "production-deadline-insufficient";
+      reserve(processMs + tailMs + (step.release === "cert-manager" ? 50_000 : 0));
+      phase = "production-apply-failed";
+      await helm(step.args, { timeout: processMs, discardOutput: true });
       if (step.release === "cert-manager") {
         await writeKube(
           [
@@ -344,19 +472,42 @@ export async function runProductionAddonMaintenance({
             "--type=json",
             "--patch-file=/dev/stdin",
             "--request-timeout=30s",
+            "--output=name",
           ],
           {
+            timeout: 30_000,
             input: JSON.stringify([
-              { op: "test", path: "/metadata/uid", value: dns[5] },
-              { op: "test", path: "/metadata/resourceVersion", value: dns[6] },
+              { op: "test", path: "/metadata/uid", value: dns.uid },
+              { op: "test", path: "/metadata/resourceVersion", value: dns.resourceVersion },
               { op: "replace", path: "/data/access-token", value: secret.data["access-token"] },
             ]),
           },
         );
+        phase = "production-dns-persistence-unverified";
+        await verifyDns();
       }
     }
     if (argoRolloutsEnabled) {
-      await writeKube(["apply", "--server-side", "--request-timeout=60s", "-f", manifestPath], { timeout: 65_000 });
+      phase = "production-deadline-insufficient";
+      reserve(tailMs);
+      phase = "production-keda-apply-failed";
+      phaseEnd = clock.monotonic() + productionTiming.kedaMs;
+      for (const [index, entry] of kedaTargets.entries()) {
+        const { object, target, identity } = await readKedaObject(readKube, entry);
+        if (!isDeepStrictEqual(identity, kedaInventory[index])) return unavailable(phase);
+        const patch = kedaIntentPatch(object, entry.desired);
+        if (patch.length === 0) continue;
+        await writeKube(
+          ["patch", ...target, "--type=json", "--patch-file=/dev/stdin", "--request-timeout=15s", "--output=name"],
+          {
+            input: JSON.stringify([
+              { op: "test", path: "/metadata/uid", value: identity.uid },
+              { op: "test", path: "/metadata/resourceVersion", value: object.metadata.resourceVersion },
+              ...patch,
+            ]),
+          },
+        );
+      }
       await writeKube(
         [
           "wait",
@@ -385,13 +536,19 @@ export async function runProductionAddonMaintenance({
     }
 
     phase = "production-readback-unverified";
+    phaseEnd = clock.monotonic() + productionTiming.readbackMs;
     const capture = createDoksAddonMaintenanceReadback({
       kubeContext,
       clusterUID,
       kubeconfig,
       run,
       certManagerArchive: productionCertManager.path,
-      renderHelm: (args, limits) => run("helm", args, limits),
+      renderHelm: (args, limits) => {
+        if (args[0] !== "template") return run("helm", args, limits);
+        const output = renderedValues.get(JSON.stringify(args));
+        if (output === undefined) throw new Error();
+        return output;
+      },
     });
     const observed = await capture({ environment: "production", kubeContext, clusterUID, argoRolloutsEnabled });
     if (
@@ -412,6 +569,14 @@ export async function runProductionAddonMaintenance({
         throw new Error();
       return { release, namespace, revision: entry.revision, deployedAt: new Date(entry.deployedAt).toISOString() };
     });
+    for (const [index, target] of kedaTargets.entries()) {
+      const { object, identity } = await readKedaObject(readKube, target);
+      if (!isDeepStrictEqual(identity, kedaInventory[index]) || kedaIntentPatch(object, target.desired).length)
+        return unavailable(phase);
+    }
+    phase = "production-dns-persistence-unverified";
+    await verifyDns();
+    reserve(1);
     return {
       status: "candidate",
       receipt: {
@@ -426,9 +591,6 @@ export async function runProductionAddonMaintenance({
     };
   } catch {
     return unavailable(phase);
-  } finally {
-    if (manifestPath) await unlink(manifestPath).catch(() => {});
-    if (work) await rmdir(work).catch(() => {});
   }
 }
 

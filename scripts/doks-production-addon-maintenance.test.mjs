@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, expect, test } from "vitest";
-import { parse } from "yaml";
+import { parse, parseAllDocuments, stringify } from "yaml";
 import { pinned, planClusterAddons } from "./doks-cluster-addons.mjs";
 import { runProductionAddonMaintenance } from "./doks-production-addon-maintenance.mjs";
 import { createDoksLocalChartReader } from "./lib/doks-addon-maintenance/chart-content.mjs";
@@ -14,10 +14,15 @@ import {
 } from "./lib/doks-addon-maintenance/direct-health.test-support.mjs";
 import { decodeDoksValuesRender } from "./lib/doks-addon-maintenance/expected-values.mjs";
 import {
+  kedaIntentPatch,
+  planDirectKedaObjects,
   planProductionMaintenance,
   productionCertManager,
+  productionHelmBudget,
   productionKeda,
+  productionTiming,
   sha256,
+  valuesDigest,
 } from "./lib/doks-addon-maintenance/production-plan.mjs";
 
 const repo = "chase-sets/chase-sets";
@@ -28,8 +33,32 @@ const clusterUID = "f0000000-0000-0000-0000-000000000001";
 const objectUID = "f0000000-0000-0000-0000-000000000002";
 const kubeContext = "synthetic-production";
 const dnsToken = "synthetic-dns-token-never-logged";
+const encodedToken = Buffer.from(dnsToken).toString("base64");
 const time = "2026-01-01T00:00:00Z";
-const kedaBytes = Buffer.from("# Synthetic KEDA bytes; no upstream fetch\n");
+const epoch = Date.parse(time);
+const replacementUID = "f0000000-0000-0000-0000-000000000003";
+const kedaAccount = "synthetic-keda-service-account";
+const intentAnnotation = "synthetic.example/owned";
+const kedaLabel = { "app.kubernetes.io/part-of": "synthetic-keda" };
+const syntheticKedaResources = [
+  { apiVersion: "v1", kind: "Namespace", metadata: { name: "keda", labels: kedaLabel } },
+  {
+    apiVersion: "v1",
+    kind: "ServiceAccount",
+    metadata: {
+      name: kedaAccount,
+      namespace: "keda",
+      labels: kedaLabel,
+      annotations: { [intentAnnotation]: "intended" },
+    },
+  },
+  {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: { name: "keda-operator", namespace: "keda", labels: kedaLabel },
+  },
+];
+const kedaBytes = Buffer.from(syntheticKedaResources.map((object) => `---\n${stringify(object)}`).join(""));
 const keda = { ...productionKeda, sha256: sha256(kedaBytes) };
 const temp = [];
 const appVersions = ["1.15.1", "v1.16.2", "v1.9.0", "0.1.0"];
@@ -68,6 +97,8 @@ function control({ enabled = false } = {}) {
     DOKS_CLUSTER_IDENTITY: clusterUID,
     DOKS_KUBE_CONTEXT: kubeContext,
     DOKS_ARGO_ROLLOUTS_ENABLED: String(enabled),
+    DOKS_ADMITTED_AT: String(epoch / 1000 - 60),
+    DOKS_KUBE_REQUESTED_AT: String(epoch / 1000 - 10),
     GH_TOKEN: "synthetic-gh-token",
     HELM_DRIVER: "synthetic-wrong-driver",
     HELM_KUBEAPISERVER: "synthetic-wrong-server",
@@ -88,6 +119,30 @@ function control({ enabled = false } = {}) {
   const faults = {};
   const calls = [];
   const forbid = [];
+  const rollback = [];
+  let elapsed = 0;
+  let dnsReads = 0;
+  let dnsKey = "c3ludGhldGljLW9sZC10b2tlbg==";
+  const kedaObjects = new Map(
+    syntheticKedaResources.map(({ apiVersion, kind, metadata }, index) => {
+      const live = kind === "Deployment" ? syntheticObject("deployment.apps", metadata.name) : { apiVersion, kind };
+      return [
+        metadata.name,
+        {
+          ...live,
+          metadata: {
+            ...live.metadata,
+            ...structuredClone(metadata),
+            uid: `f0000000-0000-0000-0000-00000000000${4 + index}`,
+            resourceVersion: "200",
+            ...(kind === "ServiceAccount" && {
+              annotations: { [intentAnnotation]: "old", "synthetic.example/foreign": "keep" },
+            }),
+          },
+        },
+      ];
+    }),
+  );
   let allowWrites = false;
   const execute = async (tool, args, options) => {
     const respond = (output) => ({
@@ -102,6 +157,7 @@ function control({ enabled = false } = {}) {
       expect(options.env.DIGITALOCEAN_ACCESS_TOKEN).toBeUndefined();
       expect(options.env.GH_TOKEN).toBe(tool === "gh" ? env.GH_TOKEN : undefined);
       expect(JSON.stringify(args)).not.toContain(dnsToken);
+      expect(JSON.stringify(args)).not.toContain(encodedToken);
       if (tool === "git") {
         if (args[0] === "rev-parse") return respond(faults.checkout ?? source);
         if (args[0] === "status") return respond(faults.dirty ?? "");
@@ -124,7 +180,13 @@ function control({ enabled = false } = {}) {
             apiVersion: "v1",
             kind: "ConfigMap",
             metadata: { name: "doks-values-probe" },
-            data: { "values.json": JSON.stringify(rows.get(plans[index].release).values) },
+            data: {
+              "values.json": JSON.stringify(
+                faults.renderOverride && plans[index].release === "ingress-nginx"
+                  ? { controller: { replicaCount: 2 } }
+                  : rows.get(plans[index].release).values,
+              ),
+            },
           })}\n`,
         );
       }
@@ -137,10 +199,23 @@ function control({ enabled = false } = {}) {
       if (tool === "helm") {
         expect(args).toContain(`--kubeconfig=${kubeconfig}`);
         expect(args).toContain(`--kube-context=${kubeContext}`);
+        if (args[0] === "get" && args[1] === "hooks") {
+          const row = rows.get(args[2]);
+          expect(args[args.indexOf("--namespace") + 1]).toBe(row.namespace);
+          expect(args[args.indexOf("--revision") + 1]).toBe("5");
+          return respond(
+            faults.rollbackHook === row.release
+              ? "apiVersion: batch/v1\nkind: Job\nmetadata:\n  annotations:\n    helm.sh/hook: pre-rollback\n"
+              : "",
+          );
+        }
         if (args[0] === "get" && ["metadata", "values"].includes(args[1])) {
           const { release: name, namespace, version, appVersion, revision, values } = rows.get(args[2]);
           expect(args[args.indexOf("--namespace") + 1]).toBe(namespace);
-          if (args[1] === "values") return respond(faults.valuesDrift ? { unexpected: true } : values);
+          if (args[1] === "values") {
+            if (faults.expireReadback) elapsed += productionTiming.readbackMs;
+            return respond(faults.valuesDrift ? { unexpected: true } : values);
+          }
           return respond({
             name,
             namespace,
@@ -176,7 +251,20 @@ function control({ enabled = false } = {}) {
         if (args[0] === "upgrade" && allowWrites) {
           const cmd = plans[writes.filter(([tool]) => tool === "helm").length];
           expect(args.slice(0, -2)).toEqual(cmd.args);
+          const budget = productionHelmBudget(cmd, Number(faults.rollbackHook === cmd.release));
+          expect(options.discardOutput).toBe(true);
+          expect(options.timeout).toBe(budget.processMs);
           writes.push([tool, ...args]);
+          if (faults.exhaustAfter === cmd.release) elapsed += options.timeout - 1;
+          if (faults.advanceArgo && cmd.release === "ingress-nginx") rows.get("argo-rollouts").revision += 1;
+          if (faults.delayedRollback === cmd.release) {
+            elapsed += budget.upgradeMs + budget.upgradeHooksMs;
+            rollback.push("upgrade-failed");
+            elapsed += budget.rollbackMs;
+            expect(options.timeout).toBeGreaterThan(budget.upgradeMs + budget.upgradeHooksMs + budget.rollbackMs);
+            rollback.push("native-rollback-finished");
+            return Promise.reject(new Error(dnsToken));
+          }
           if (faults.helmFailure === cmd.release) return Promise.reject(new Error(dnsToken));
           if (!faults.revisionNotAdvanced) rows.get(cmd.release).revision += 1;
           return respond("");
@@ -196,10 +284,32 @@ function control({ enabled = false } = {}) {
               status: { phase: "Active" },
             });
           if (kind === "secret" && name === "digitalocean-dns-token") {
-            expect(args.some((arg) => arg.startsWith("--output=jsonpath=") && !arg.includes(".data"))).toBe(true);
+            const output = args.find((arg) => arg.startsWith("--output=jsonpath="));
+            expect(output).toBeDefined();
+            const keyRead = output.endsWith("{.data.access-token}");
+            let returnedUID = objectUID;
+            if (keyRead) {
+              dnsReads += 1;
+              if (faults.dnsRead === "uid" || (faults.dnsRead === "final-uid" && dnsReads === 2))
+                returnedUID = replacementUID;
+            }
+            const returnedKey = faults.dnsRead === "missing" ? "" : faults.dnsRead === "stale" ? "c3RhbGU=" : dnsKey;
             return respond(
-              `v1|Secret|Opaque|digitalocean-dns-token|cert-manager|${objectUID}|${faults.secretVersion ?? "100"}|doks-cluster-addons|production-dns01|`,
+              `v1|Secret|Opaque|digitalocean-dns-token|cert-manager|${returnedUID}|${faults.secretVersion ?? "100"}|doks-cluster-addons|production-dns01|${keyRead ? `|${returnedKey}` : ""}`,
             );
+          }
+          if (kedaObjects.has(name) && (name !== "keda-operator" || kind === "deployment.apps")) {
+            const object = structuredClone(kedaObjects.get(name));
+            if (name === kedaAccount) {
+              if (faults.kedaMissing) return Promise.reject(new Error("synthetic not found"));
+              if (faults.kedaReplaced) object.metadata.uid = replacementUID;
+              if (faults.kedaFinalUID && object.metadata.annotations[intentAnnotation] === "intended")
+                object.metadata.uid = replacementUID;
+              if (faults.kedaForeignOwner) object.metadata.ownerReferences = [{ controller: true }];
+            }
+            if (faults.directOwner && name === "keda-operator")
+              object.metadata.ownerReferences = [{ controller: true }];
+            return respond(object);
           }
           if (kind === "secret" && name.startsWith("sh.helm.release.v1.")) {
             const row = [...rows.values()].find(
@@ -278,7 +388,7 @@ function control({ enabled = false } = {}) {
           object.metadata.uid = objectUID;
           return respond(object);
         }
-        if (allowWrites && args[0] === "patch") {
+        if (allowWrites && args[0] === "patch" && kind === "secret") {
           expect(args.slice(1, 7)).toEqual([
             "secret",
             "digitalocean-dns-token",
@@ -290,14 +400,36 @@ function control({ enabled = false } = {}) {
           expect(JSON.parse(options.input)).toEqual([
             { op: "test", path: "/metadata/uid", value: objectUID },
             { op: "test", path: "/metadata/resourceVersion", value: "100" },
-            { op: "replace", path: "/data/access-token", value: Buffer.from(dnsToken).toString("base64") },
+            { op: "replace", path: "/data/access-token", value: encodedToken },
           ]);
+          dnsKey = encodedToken;
           writes.push([tool, ...args]);
           return respond(dnsToken); // Tool responses never become evidence.
         }
-        if (allowWrites && args[0] === "apply") {
-          expect(args.slice(0, 4)).toEqual(["apply", "--server-side", "--request-timeout=60s", "-f"]);
-          expect(readFileSync(args[4])).toEqual(kedaBytes);
+        if (allowWrites && args[0] === "patch" && name === kedaAccount) {
+          expect(args.slice(1, 9)).toEqual([
+            "serviceaccount",
+            kedaAccount,
+            "--namespace",
+            "keda",
+            "--type=json",
+            "--patch-file=/dev/stdin",
+            "--request-timeout=15s",
+            "--output=name",
+          ]);
+          const object = kedaObjects.get(name);
+          const operations = JSON.parse(options.input);
+          expect(operations).toEqual([
+            { op: "test", path: "/metadata/uid", value: object.metadata.uid },
+            { op: "test", path: "/metadata/resourceVersion", value: object.metadata.resourceVersion },
+            { op: "add", path: "/metadata/annotations/synthetic.example~1owned", value: "intended" },
+          ]);
+          if (faults.kedaPatchRace === "replacement") object.metadata.uid = replacementUID;
+          if (faults.kedaPatchRace === "resourceVersion") object.metadata.resourceVersion = "201";
+          // Model the server evaluating the JSON Patch tests against the persisted object.
+          if ([object.metadata.uid, object.metadata.resourceVersion].some((part, i) => part !== operations[i].value))
+            return Promise.reject(new Error("synthetic conflict"));
+          object.metadata.annotations[intentAnnotation] = operations[2].value;
           writes.push([tool, ...args]);
           return respond("");
         }
@@ -309,12 +441,23 @@ function control({ enabled = false } = {}) {
       throw error;
     }
   };
-  const run = (overrides) => runProductionAddonMaintenance({ env: { ...env, ...overrides }, execute, keda });
+  const run = (overrides) =>
+    runProductionAddonMaintenance({
+      env: { ...env, ...overrides },
+      execute,
+      keda,
+      clock: { wall: () => epoch + elapsed, monotonic: () => elapsed },
+    });
   return {
     calls,
     writes,
     faults,
     forbid,
+    rollback,
+    kedaObjects,
+    advance: (ms) => {
+      elapsed += ms;
+    },
     directory,
     run,
     async apply(preflight, overrides, { recordWrites = true } = {}) {
@@ -336,10 +479,12 @@ test("the workflow's only protected job uses existing production authority and g
   expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
   expect(workflow.on.workflow_dispatch.inputs.preflight_only.default).toBe(true);
   expect(workflow.permissions).toEqual({ contents: "read" });
-  expect(workflow.concurrency).toEqual({ group: "platform-registry-mutation", "cancel-in-progress": false });
-  expect(deploy.concurrency.group).toContain(workflow.concurrency.group);
+  expect(workflow.concurrency).toBeUndefined();
+  expect(deploy.concurrency.group).toContain("platform-registry-mutation");
+  expect(deploy.concurrency.queue).toBeUndefined(); // The incumbent's scheduling policy did not change.
   expect(Object.keys(workflow.jobs)).toEqual(["admit", "maintain"]);
   expect(workflow.jobs.admit.environment).toBeUndefined();
+  expect(workflow.jobs.admit.concurrency).toBeUndefined();
   expect(workflow.jobs.maintain).toMatchObject({ needs: "admit", environment: "production" });
   const steps = workflow.jobs.maintain.steps;
   const grants = parse(
@@ -362,6 +507,9 @@ test("the workflow's only protected job uses existing production authority and g
       .sort(),
   ).toEqual(actual.sort());
   expect(steps[6].run).toContain("-backend-config=key=doks/production.tfstate");
+  expect(steps[6].run).toContain(`--expiry-seconds ${productionTiming.credentialMs / 1000}`);
+  expect(workflow.jobs.maintain["timeout-minutes"]).toBe(productionTiming.jobMs / 60_000);
+  expect(workflow.jobs.maintain.env.DOKS_ADMITTED_AT).toBe("${{ needs.admit.outputs.admitted_at }}");
   expect(steps[7].env.DIGITALOCEAN_ACCESS_TOKEN).toContain("!inputs.preflight_only");
   expect(steps[8]).toMatchObject({ if: "inputs.preflight_only == false", with: { "if-no-files-found": "error" } });
   expect(
@@ -372,18 +520,50 @@ test("the workflow's only protected job uses existing production authority and g
   ).not.toMatch(/docker|registry login|terraform apply|platform-kubernetes-deployment/iu);
 });
 
-test("actual unprivileged admission refuses dispatches other than exact confirmed first attempts on main", () => {
+function admissionFixture() {
   const gitBash = "C:/Program Files/Git/bin/bash.exe";
   const bash = process.platform === "win32" && existsSync(gitBash) ? gitBash : "bash";
-  const run = (overrides) =>
-    spawnSync(bash, ["--noprofile", "--norc", "-c", workflow.jobs.admit.steps[0].run], {
-      env: { ...process.env, ...dispatch(), ...overrides },
-      encoding: "utf8",
-    });
+  const output = path.join(control().directory, "github-output");
+  return (overrides) =>
+    spawnSync(
+      bash,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `
+      gh() {
+        [[ "$1 $2 $3 $4" == "api repos/chase-sets/chase-sets/git/ref/heads/main --jq .object.sha" ]] || return 1
+        printf '%s\n' "$SYNTHETIC_MAIN"
+      }
+      ${workflow.jobs.admit.steps[0].run}
+    `,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          ...dispatch(),
+          SYNTHETIC_MAIN: source,
+          GH_TOKEN: "synthetic-gh-token",
+          GITHUB_OUTPUT: output,
+          ...overrides,
+        },
+        encoding: "utf8",
+      },
+    );
+}
+
+const applyInputs = {
+  PREFLIGHT_ONLY: "false",
+  CONFIRM: "apply production cluster addons",
+  EXPECTED_PLAN: "3".repeat(64),
+};
+
+test("actual unprivileged admission refuses dispatches other than exact confirmed first attempts on current main", () => {
+  const run = admissionFixture();
   expect(run({}).status).toBe(0);
-  expect(
-    run({ PREFLIGHT_ONLY: "false", CONFIRM: "apply production cluster addons", EXPECTED_PLAN: "3".repeat(64) }).status,
-  ).toBe(0);
+  expect(run(applyInputs).status).toBe(0);
   for (const overrides of [
     { CONFIRM: "apply production cluster addons" },
     { RELEASE_REF: "b".repeat(40) },
@@ -391,9 +571,41 @@ test("actual unprivileged admission refuses dispatches other than exact confirme
     { GITHUB_RUN_ATTEMPT: "2" },
     { GITHUB_REF: "refs/heads/feature" },
     { GITHUB_EVENT_NAME: "push" },
+    { SYNTHETIC_MAIN: "b".repeat(40) },
     { PREFLIGHT_ONLY: "false", CONFIRM: "apply production cluster addons" },
   ])
     expect(run(overrides).status, JSON.stringify(overrides)).toBe(1);
+});
+
+test("only an admitted apply can join the writer group without displacing a pending release under its declared policy", () => {
+  const admit = admissionFixture();
+  const writer = "platform-registry-mutation";
+  const { maintain } = workflow.jobs;
+  expect(maintain.needs).toBe("admit");
+  expect(maintain.concurrency).toEqual({
+    group:
+      "${{ inputs.preflight_only && format('production-addon-preflight-{0}', github.run_id) || 'platform-registry-mutation' }}",
+    "cancel-in-progress": false,
+    queue: "max",
+  });
+  // Fixture of the incoming job's documented queue policy, not a hosted
+  // assertion about later entrants using a different queue policy.
+  const state = { active: "synthetic-release-running", pending: ["synthetic-release-pending"] };
+  const dispatchJob = (inputs) => {
+    if (admit(inputs).status !== 0) return null;
+    const group = inputs.PREFLIGHT_ONLY === "false" ? writer : "production-addon-preflight-101";
+    if (group === writer && state.pending.length < 100) state.pending.push("synthetic-maintenance-apply");
+    return group;
+  };
+  const original = structuredClone(state);
+  expect(dispatchJob({ ...applyInputs, CONFIRM: "unconfirmed" })).toBeNull();
+  expect(dispatchJob({})).toBe("production-addon-preflight-101");
+  expect(state).toEqual(original);
+  expect(dispatchJob(applyInputs)).toBe(writer);
+  expect(state).toEqual({
+    active: original.active,
+    pending: ["synthetic-release-pending", "synthetic-maintenance-apply"],
+  });
 });
 
 test.each([false, true])(
@@ -412,6 +624,8 @@ test.each([false, true])(
     expect(f.writes).toEqual([]);
     expect(f.forbid).toEqual([]);
     expect(preflight.receipt).toBeUndefined();
+    expect(preflight.kedaInventory).toHaveLength(enabled ? syntheticKedaResources.length : 0);
+    expect(preflight.planned.every(({ valuesSHA256 }) => /^[0-9a-f]{64}$/u.test(valuesSHA256))).toBe(true);
     const applied = await f.apply(preflight);
     expect(f.forbid).toEqual([]);
     expect(applied).toEqual({
@@ -444,9 +658,16 @@ test.each([false, true])(
       ["kubectl", "patch", "secret", "digitalocean-dns-token"],
       ["helm", "upgrade", "argo-rollouts", undefined],
       ["helm", "upgrade", "chase-sets-doks-ingress", undefined],
-      ...(enabled ? [["kubectl", "apply", "--server-side", undefined]] : []),
+      ...(enabled ? [["kubectl", "patch", "serviceaccount", kedaAccount]] : []),
     ]);
     expect(f.calls.some(([tool]) => tool === "curl")).toBe(enabled);
+    expect(f.calls.some((call) => call.includes(kedaAccount))).toBe(enabled);
+    expect(f.calls.filter(([tool, verb]) => tool === "helm" && verb === "template")).toHaveLength(8);
+    if (enabled)
+      expect(f.kedaObjects.get(kedaAccount).metadata.annotations).toEqual({
+        [intentAnnotation]: "intended",
+        "synthetic.example/foreign": "keep",
+      });
     expect(f.forbid).toEqual([]);
     expect(JSON.stringify({ applied, calls: f.calls })).not.toContain(dnsToken);
     expect(JSON.stringify({ applied, calls: f.calls })).not.toContain(Buffer.from(dnsToken).toString("base64"));
@@ -496,9 +717,151 @@ test("apply refuses an unreviewed plan, changed frontier, missing token, and a l
   expect(f.forbid).toEqual([]);
 });
 
+test("an Argo predecessor advanced by the ingress write is not upgraded", async () => {
+  const f = control();
+  const preflight = await f.run();
+  f.faults.advanceArgo = true;
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-predecessor-changed" });
+  expect(f.writes.filter(([tool]) => tool === "helm").map(([, , release]) => release)).toEqual([
+    "ingress-nginx",
+    "cert-manager",
+  ]);
+  expect(f.forbid).toEqual([]);
+});
+
+test("a changed rendered override with unchanged Helm metadata invalidates the reviewed fingerprint", async () => {
+  const f = control();
+  const preflight = await f.run();
+  f.faults.renderOverride = true;
+  const changed = await f.run();
+  expect(changed.releases).toEqual(preflight.releases);
+  expect(changed.planned[0].valuesSHA256).not.toBe(preflight.planned[0].valuesSHA256);
+  expect(changed.planSHA256).not.toBe(preflight.planSHA256);
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "reviewed-production-plan-mismatch" });
+  expect(f.writes).toEqual([]);
+  expect(f.forbid).toEqual([]);
+  expect(valuesDigest({ list: [1, 2], nested: { b: 1, a: 2 } })).toBe(
+    valuesDigest({ nested: { a: 2, b: 1 }, list: [1, 2] }),
+  );
+  expect(valuesDigest({ list: [1, 2] })).not.toBe(valuesDigest({ list: [2, 1] }));
+});
+
+test.each([
+  ["kedaMissing", "production-ownership-unverified"],
+  ["kedaReplaced", "reviewed-production-plan-mismatch"],
+  ["kedaForeignOwner", "production-ownership-unverified"],
+])("refuses %s on a pinned KEDA service account outside health checks before any mutation", async (fault, reason) => {
+  const f = control({ enabled: true });
+  const preflight = await f.run();
+  expect(preflight.kedaInventory).toContainEqual({
+    apiVersion: "v1",
+    kind: "ServiceAccount",
+    name: kedaAccount,
+    namespace: "keda",
+    uid: f.kedaObjects.get(kedaAccount).metadata.uid,
+  });
+  f.faults[fault] = true;
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason });
+  expect(f.writes).toEqual([]);
+  expect(f.forbid).toEqual([]);
+});
+
+test.each(["replacement", "resourceVersion"])("KEDA CAS does not write over a racing %s", async (fault) => {
+  const f = control({ enabled: true });
+  const preflight = await f.run();
+  f.faults.kedaPatchRace = fault;
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-keda-apply-failed" });
+  expect(f.calls.filter((call) => call[1] === "patch" && call.includes(kedaAccount))).toHaveLength(1);
+  expect(f.writes.filter((call) => call.includes(kedaAccount))).toEqual([]);
+  expect(f.kedaObjects.get(kedaAccount).metadata.annotations[intentAnnotation]).toBe("old");
+  expect(f.forbid).toEqual([]);
+});
+
+test("final readback still checks out-of-health-subset KEDA identity", async () => {
+  const f = control({ enabled: true });
+  const preflight = await f.run();
+  f.faults.kedaFinalUID = true;
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-readback-unverified" });
+  expect(f.writes.some((call) => call[1] === "patch" && call.includes(kedaAccount))).toBe(true);
+  expect(f.forbid).toEqual([]);
+});
+
+test("KEDA declarative patches retain injected webhook trust and accept canonical CPU quantities", () => {
+  const desired = { webhooks: [{ name: "synthetic-hook", failurePolicy: "Ignore" }] };
+  const current = {
+    webhooks: [{ name: "synthetic-hook", failurePolicy: "Fail", clientConfig: { caBundle: "c3ludGhldGlj" } }],
+  };
+  expect(kedaIntentPatch(current, desired)).toEqual([
+    {
+      op: "add",
+      path: "/webhooks",
+      value: [{ name: "synthetic-hook", failurePolicy: "Ignore", clientConfig: { caBundle: "c3ludGhldGlj" } }],
+    },
+  ]);
+  expect(
+    kedaIntentPatch(
+      { containers: [{ name: "synthetic", resources: { limits: { cpu: "1" } } }] },
+      { containers: [{ name: "synthetic", resources: { limits: { cpu: "1000m" } } }] },
+    ),
+  ).toEqual([]);
+});
+
+test("deadline refusal prevents the first write, or a later write if earlier work consumes the reserve", async () => {
+  const f = control();
+  const preflight = await f.run();
+  expect(await f.apply(preflight, { DOKS_KUBE_REQUESTED_AT: "" })).toEqual({
+    status: "refused",
+    reason: "production-deadline-insufficient",
+  });
+  expect(await f.apply(preflight, { DOKS_ADMITTED_AT: String(epoch / 1000 - 25 * 60) })).toEqual({
+    status: "refused",
+    reason: "production-deadline-insufficient",
+  });
+  expect(f.writes).toEqual([]);
+  f.faults.exhaustAfter = "ingress-nginx";
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-deadline-insufficient" });
+  expect(f.writes.map(([, , release]) => release)).toEqual(["ingress-nginx"]);
+  expect(f.forbid).toEqual([]);
+});
+
+test.each([
+  ["cert-manager", false],
+  ["ingress-nginx", true],
+])("keeps the subprocess alive through failed %s and native Helm rollback, then stops", async (release, withHook) => {
+  const f = control();
+  if (withHook) f.faults.rollbackHook = release;
+  const preflight = await f.run();
+  const { upgradeMs, upgradeHooksMs, rollbackMs, processMs } = preflight.timing[withHook ? 0 : 1];
+  expect(rollbackMs).toBe(withHook ? 180_000 : 600_000);
+  expect(upgradeMs + upgradeHooksMs + rollbackMs).toBeGreaterThan(15 * 60_000);
+  expect(processMs).toBeGreaterThan(upgradeMs + upgradeHooksMs + rollbackMs);
+  f.faults.delayedRollback = release;
+  expect(await f.apply(preflight)).toEqual({ status: "refused", reason: "production-apply-failed" });
+  expect(f.rollback).toEqual(["upgrade-failed", "native-rollback-finished"]);
+  expect(f.writes.map(([, , name]) => name)).toEqual(withHook ? [release] : ["ingress-nginx", release]);
+  expect(f.calls.some(([, verb]) => verb === "rollback")).toBe(false);
+  expect(f.forbid).toEqual([]);
+});
+
+test.each(["stale", "missing", "uid", "final-uid"])(
+  "a successful DNS Secret patch with %s persistence evidence does not emit a candidate",
+  async (fault) => {
+    const f = control();
+    const preflight = await f.run();
+    f.faults.dnsRead = fault;
+    const result = await f.apply(preflight);
+    expect(result).toEqual({ status: "refused", reason: "production-dns-persistence-unverified" });
+    expect(f.writes).toHaveLength(fault === "final-uid" ? 5 : 3);
+    expect(f.writes[2].slice(0, 4)).toEqual(["kubectl", "patch", "secret", "digitalocean-dns-token"]);
+    for (const key of [dnsToken, encodedToken]) expect(JSON.stringify({ result, calls: f.calls })).not.toContain(key);
+    expect(f.forbid).toEqual([]);
+  },
+);
+
 test.each([
   [{ helmFailure: "cert-manager" }, "production-apply-failed", 2],
   [{ valuesDrift: true }, "production-readback-unverified", 5],
+  [{ expireReadback: true }, "production-readback-unverified", 5],
   [{ revisionNotAdvanced: true }, "production-readback-unverified", 5],
 ])("only a completed apply with exact readback emits a receipt (%j)", async (fault, reason, count) => {
   const f = control();
@@ -518,11 +881,36 @@ test("production uses the preserved cert-manager bytes and rejects a changed or 
       ({ args }) => path.isAbsolute(args[2]) && !args.includes("--install") && !args.includes("--create-namespace"),
     ),
   ).toBe(true);
+  for (const { args, nativeWaitSeconds } of plan) {
+    expect(args).toContain("--rollback-on-failure");
+    expect(args[args.indexOf("--timeout") + 1]).toBe(`${nativeWaitSeconds}s`);
+  }
   expect(() => planProductionMaintenance(planClusterAddons({ environment: "staging" }))).toThrow(/upgrade plan/u);
   const broken = planClusterAddons({ environment: "production" });
   broken.at(-1).command.push("--set", "previewWildcardCertificate.enabled=true");
   expect(() => planProductionMaintenance(broken)).toThrow(/upgrade plan/u);
 });
+
+const offlineKeda = process.env.DOKS_TEST_OFFLINE_KEDA;
+if (offlineKeda !== undefined) {
+  test("the archived KEDA pin enumerates all 24 declarative objects without provider calls", () => {
+    expect(path.isAbsolute(offlineKeda)).toBe(true);
+    const bytes = readFileSync(offlineKeda);
+    expect(sha256(bytes)).toBe(productionKeda.sha256);
+    const targets = planDirectKedaObjects(bytes);
+    expect(targets).toHaveLength(24);
+    expect(
+      targets.every(({ desired }) => desired.metadata.labels["app.kubernetes.io/part-of"] === "keda-operator"),
+    ).toBe(true);
+    expect(
+      targets.filter(({ identity }) => identity.name === "keda-operator").map(({ identity }) => identity.kind),
+    ).toEqual(["ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding", "Service", "Deployment"]);
+    expect(targets.find(({ identity }) => identity.namespace === "kube-system").identity).toMatchObject({
+      kind: "RoleBinding",
+      name: "keda-auth-reader",
+    });
+  });
+}
 
 const offlineHelm = process.env.DOKS_TEST_OFFLINE_HELM;
 if (offlineHelm !== undefined) {
@@ -550,10 +938,12 @@ if (offlineHelm !== undefined) {
     expect(renderHelm(["version", "--short"])).toMatch(/^v4\./u);
     const readChart = createDoksLocalChartReader({ renderHelm, certManagerArchive: productionCertManager.path });
     const plans = planProductionMaintenance();
-    for (const [{ release, namespace, args, renderArgs }, archiveSha256] of plans.map((step, index) => [
-      step,
-      [pinned.ingressNginx.sha256, productionCertManager.sha256, pinned.argoRollouts.sha256, undefined][index],
-    ])) {
+    for (const [{ release, namespace, args, renderArgs, upgradeHookEvents }, archiveSha256] of plans.map(
+      (step, index) => [
+        step,
+        [pinned.ingressNginx.sha256, productionCertManager.sha256, pinned.argoRollouts.sha256, undefined][index],
+      ],
+    )) {
       expect(
         await readChart(
           { reference: args[2], release, namespace, archiveSha256 },
@@ -563,6 +953,14 @@ if (offlineHelm !== undefined) {
         ),
       ).toMatch(/^[0-9a-f]{64}$/u);
       const values = decodeDoksValuesRender(renderHelm(renderArgs));
+      const rendered = renderHelm(
+        ["template", release, args[2], "--namespace", namespace, "--is-upgrade", ...renderArgs.slice(3, -2)],
+        { maxBuffer: 8 * 1024 * 1024 },
+      );
+      const hooks = parseAllDocuments(rendered)
+        .flatMap((doc) => String(doc.getIn(["metadata", "annotations", "helm.sh/hook"]) ?? "").split(","))
+        .filter((event) => ["pre-upgrade", "post-upgrade"].includes(event.trim()));
+      expect(hooks.length).toBeLessThanOrEqual(upgradeHookEvents);
       if (release === "chase-sets-doks-ingress") {
         expect(values.clusterIssuers.production.dns01).toEqual({ enabled: true, dnsZones: ["chasesets.com"] });
         expect(values.previewWildcardCertificate).toBeUndefined();
