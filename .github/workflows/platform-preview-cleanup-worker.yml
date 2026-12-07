@@ -339,11 +339,17 @@ jobs:
           CONTEXT_OUTCOME: ${{ steps.preview-context.outcome }}
         run: |
           set -euo pipefail
-          recheck_closed_pr() {
+          recheck_closed_pr() (
             local pr_record
-            if pr_record="$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null)"; then
+            if ! pr_record="$(mktemp -- "$RUNNER_TEMP/preview-cleanup-pr.XXXXXXXX" 2>/dev/null)"; then
+              echo "Could not prepare a private file for the GitHub PR lookup." >&2
+              return 1
+            fi
+            trap 'rm -f -- "$pr_record"' EXIT
+            # Command substitution strips raw NUL bytes from malformed JSON.
+            if timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null > "$pr_record"; then
               if node ./scripts/lib/preview-cleanup-pr.mjs "$PR_NUMBER" "$GITHUB_REPOSITORY" "$@" \
-                <<< "$pr_record" >/dev/null 2>&1; then
+                < "$pr_record" >/dev/null 2>&1; then
                 return 0
               fi
               echo "GitHub PR record rejected by the closure and identity verifier." >&2
@@ -351,7 +357,7 @@ jobs:
               echo "GitHub PR lookup failed (exit $?)." >&2
             fi
             return 1
-          }
+          )
           # This job already holds the per-PR concurrency group. Do not rely
           # on the earlier dispatch or a prior read that can predate a reopen.
           if [ "$EVENT_NAME" = "schedule" ]; then

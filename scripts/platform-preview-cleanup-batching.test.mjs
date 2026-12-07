@@ -109,6 +109,7 @@ function executeClosedRecheck({
   const repository = syntheticRepository;
   const targetFile = `${root}/preview-cleanup-targets`;
   const outputFile = `${root}/github-output`;
+  writeFileSync(`${root}/fixture-pr.json`, apiOutput);
   const run = renderWorkflowRun(step("destroy-preview", "Resolve cleanup target numbers").run, {
     "${{ github.event_name }}": "workflow_dispatch",
     "${{ matrix.pr_number }}": "12259",
@@ -127,8 +128,9 @@ function executeClosedRecheck({
     [
       "-c",
       [
+        'export PATH="/usr/bin:$PATH"',
         'timeout() { test "$1" = 30s || return 9; shift; "$@"; }',
-        'gh() { printf "%s\\n" "$*" > "$RUNNER_TEMP/calls"; printf "%s\\n" "$FIXTURE_PR"; printf "%s\\n" "fixture raw GitHub diagnostic" >&2; return "$FIXTURE_API_EXIT"; }',
+        'gh() { printf "%s\\n" "$*" > "$RUNNER_TEMP/calls"; cat "$RUNNER_TEMP/fixture-pr.json" || return 9; printf "%s\\n" "fixture raw GitHub diagnostic" >&2; return "$FIXTURE_API_EXIT"; }',
         'kubectl() { test "$*" = "get namespace chase-sets-pr-$PR_NUMBER -o json --request-timeout=15s" && printf "%s\\n" "$FIXTURE_NAMESPACE"; }',
         run,
         ...(runCleanup
@@ -154,7 +156,6 @@ function executeClosedRecheck({
         DEFAULT_BRANCH: "main",
         EXPECTED_PR_HEAD: expectedHead,
         FIXTURE_API_EXIT: String(apiExit),
-        FIXTURE_PR: apiOutput,
         FIXTURE_NAMESPACE: JSON.stringify(idleNamespace ?? null),
         GITHUB_OUTPUT: outputFile,
         GITHUB_REF_NAME: refName,
@@ -181,6 +182,7 @@ function executeClosedRecheck({
     output: read(outputFile),
     calls: read(`${root}/calls`),
     provider: read(`${root}/provider.log`),
+    retainedLookupFiles: readdirSync(root).filter((name) => name.startsWith("preview-cleanup-pr.")),
   };
 }
 
@@ -202,6 +204,7 @@ describe("closed preview cleanup re-check", () => {
     expect(result.calls?.trim()).toBe(`api --method GET repos/${syntheticRepository}/pulls/12259`);
     expect(result.target?.trim()).toBe("12259");
     expect(result.output).toContain("target_file=");
+    expect(result.retainedLookupFiles).toEqual([]);
   });
 
   it("accepts a merged PR when its observed head and native merge metadata match", () => {
@@ -217,15 +220,28 @@ describe("closed preview cleanup re-check", () => {
     ["lookup failure with a valid record", { apiExit: 1 }, "GitHub PR lookup failed (exit 1)"],
     ["lookup timeout with a valid record", { apiExit: 124 }, "GitHub PR lookup failed (exit 124)"],
     ["successful lookup of malformed JSON", { apiOutput: "fixture raw payload" }, "GitHub PR record rejected"],
+    [
+      "successful lookup of a raw NUL inside the expected head",
+      {
+        apiOutput: JSON.stringify(closedPullRequest).replace(
+          closedHead,
+          `${closedHead.slice(0, 12)}\0${closedHead.slice(12)}`,
+        ),
+        expectedHead: closedHead,
+      },
+      "GitHub PR record rejected",
+    ],
     ["successful lookup of the wrong head", { expectedHead: "a".repeat(40) }, "GitHub PR record rejected"],
   ])("reports %s without exposing raw diagnostics or making an authorized target", (_label, options, reason) => {
     const result = executeClosedRecheck({ pr: closedPullRequest, ...options, runCleanup: true });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(reason);
     expect(result.stderr).not.toContain("fixture raw");
+    expect(result.stdout).not.toContain("fixture raw");
     expect(result.target).toBeNull();
     expect(result.output).toBeNull();
     expect(result.provider).toBeNull();
+    expect(result.retainedLookupFiles).toEqual([]);
   });
 
   it.each([
