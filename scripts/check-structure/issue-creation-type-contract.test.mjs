@@ -41,8 +41,8 @@ const reviewedSites = {
   ".github/workflows/platform-merge-qualification.yml": 3,
   // Includes the added read-only current-head lookup before preview deploy.
   ".github/workflows/platform-pr.yml": 6,
-  // The worker's three calls are read-only PR lookups before preview destroy.
-  ".github/workflows/platform-preview-cleanup-worker.yml": 3,
+  // The worker uses one read-only PR lookup for closed rechecks and one for idle drafts.
+  ".github/workflows/platform-preview-cleanup-worker.yml": 2,
   ".github/workflows/platform-preview-cleanup.yml": 4,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
   ".github/workflows/platform-production.yml": 10,
@@ -101,7 +101,7 @@ const reviewedSiteContexts = {
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
   ".github/workflows/platform-pr.yml": "35d1728c25f11e0e77c8a383b50c424a1b6491218fae6d0f4bc0023e3d0c86de",
   ".github/workflows/platform-preview-cleanup-worker.yml":
-    "8dcf8e471dbc235745b75244ef2967e5a78a8c21efe2b42f9b683397d5a08a7c",
+    "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "fdd72c50a75a07f528b19afeed670f1acd276575c76b6a7a2cb787e9b2c427cf",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
