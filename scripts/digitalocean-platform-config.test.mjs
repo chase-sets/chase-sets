@@ -5698,6 +5698,27 @@ describe("DigitalOcean platform configuration", () => {
     );
   });
 
+  it("queues individual preview deploy and cleanup mutations under the same non-canceling PR lock", () => {
+    const pr = parse(platformPrWorkflow);
+    const cleanup = parse(platformPreviewCleanupWorkflow);
+    const deployLock = pr.jobs["preview-deploy-smoke"].concurrency;
+    const cleanupLock = cleanup.jobs["destroy-preview"].concurrency;
+    expect(pr.concurrency).toEqual({
+      group: "platform-pr-${{ github.event.pull_request.number || github.sha }}",
+      "cancel-in-progress": true,
+    });
+    expect(deployLock?.group).toBe(
+      "${{ github.event.pull_request.number && format('platform-preview-pr-{0}', github.event.pull_request.number) || format('platform-preview-run-{0}', github.run_id) }}",
+    );
+    expect(cleanupLock.group).toBe(
+      "${{ matrix.batch_index != null && format('platform-preview-batch-{0}', matrix.batch_index) || format('platform-preview-pr-{0}', matrix.pr_number) }}",
+    );
+    for (const lock of [deployLock, cleanupLock]) {
+      expect(lock.queue).toBe("max");
+      expect(lock["cancel-in-progress"]).toBe(false);
+    }
+  });
+
   it("uploads Terraform plan text artifacts without retaining raw JSON plans", () => {
     const stagingPlanStep = workflowStep(platformProductionWorkflow, "Terraform plan");
     const productionPlanStep = workflowSteps(platformProductionWorkflow, "Terraform plan").at(-1);

@@ -1873,6 +1873,12 @@ jobs:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # Share only the mutation lock with single-preview cleanup. The workflow
+    # concurrency above still supersedes obsolete PR runs.
+    concurrency:
+      group: ${{ github.event.pull_request.number && format('platform-preview-pr-{0}', github.event.pull_request.number) || format('platform-preview-run-{0}', github.run_id) }}
+      cancel-in-progress: false
+      queue: max
     if: >
       always() &&
       needs['change-scope'].result == 'success' &&
