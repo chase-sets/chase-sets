@@ -551,19 +551,13 @@ jobs:
                 echo "$pr_number" >> "$failed_targets"
                 continue
               }
-            # Verify the same snapshot against the initialized backend without releasing the per-PR lock.
-            if ! node scripts/digitalocean-preview-cleanup-sweep.mjs verify-database-state \
-              --pr-number "$pr_number" \
-              --state-proof "$RUNNER_TEMP/preview-state-proof-${pr_number}" \
-              --terraform-directory infrastructure/digitalocean/platform; then
-              failed=1
-              echo "$pr_number" >> "$failed_targets"
-              continue
-            fi
             TF_VAR_preview_identifier="pr-${pr_number}" \
             TF_VAR_platform_image_tag="pr-${pr_number}-${{ matrix.image_sha }}" \
-              terraform -chdir=infrastructure/digitalocean/platform destroy -auto-approve >/dev/null 2>&1 || {
-                echo "Preview Terraform destroy failed for PR $pr_number." >&2
+              node scripts/digitalocean-preview-cleanup-sweep.mjs apply-destroy-plan \
+                --pr-number "$pr_number" \
+                --state-proof "$RUNNER_TEMP/preview-state-proof-${pr_number}" \
+                --terraform-directory infrastructure/digitalocean/platform || {
+                echo "Preview Terraform saved destroy plan did not complete for PR $pr_number." >&2
                 failed=1
                 echo "$pr_number" >> "$failed_targets"
               }

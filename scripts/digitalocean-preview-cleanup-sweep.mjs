@@ -1,8 +1,9 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import process from "node:process";
-import { readFile, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createReadStream, rmSync } from "node:fs";
+import { chmod, mkdtemp, open, readFile, unlink, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
@@ -1505,9 +1506,7 @@ function validDatabaseIdentity(id, name, tags) {
   );
 }
 
-function previewDatabaseBinding(raw, terraformAddress) {
-  // A successful state pull with no bytes is Terraform's remote-no-state response.
-  if (raw === "") return null;
+function previewDatabaseBinding(raw) {
   const state = JSON.parse(raw);
   if (
     state?.version !== 4 ||
@@ -1535,7 +1534,7 @@ function previewDatabaseBinding(raw, terraformAddress) {
     if (
       binding ||
       resource.module !== undefined ||
-      `${resource.type}.${resource.name}` !== terraformAddress ||
+      `${resource.type}.${resource.name}` !== PREVIEW_DATABASE_TERRAFORM_ADDRESS ||
       resource.instances.length !== 1 ||
       instance?.deposed !== undefined ||
       (instance?.index_key !== undefined && instance.index_key !== 0) ||
@@ -1543,35 +1542,216 @@ function previewDatabaseBinding(raw, terraformAddress) {
     ) {
       throw new Error("Unrecognized or ambiguous Terraform database binding.");
     }
-    binding = attributes;
+    const { id, name, tags } = attributes;
+    binding = { id, name, tags, index: instance.index_key };
   }
   return binding;
 }
 
-async function pullPreviewDatabaseState(prNumber, terraformDirectory, terraformAddress, output) {
-  const raw = await output("terraform", [`-chdir=${terraformDirectory}`, "state", "pull"], {
-    timeout: PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS,
-  });
-  return {
-    binding: previewDatabaseBinding(raw, terraformAddress),
-    proof: createHash("sha256").update(previewStateKeyForPrNumber(prNumber)).update("\0").update(raw).digest("hex"),
+function previewDatabaseTerraform(options, dependencies) {
+  const directory = options.terraformDirectory ?? "infrastructure/digitalocean/platform";
+  const key = previewStateKeyForPrNumber(Number(options.prNumber));
+  const output = dependencies.commandOutput ?? commandOutput;
+  const readBackend = dependencies.readBackend ?? (async (path) => JSON.parse(await readFile(path, "utf8")));
+  const env = { ...process.env, TF_WORKSPACE: "default" };
+  if (
+    (process.env.TF_WORKSPACE && process.env.TF_WORKSPACE !== "default") ||
+    env.TF_DATA_DIR ||
+    Object.keys(env).some((name) => /^(TF_CLI_ARGS|TF_LOG)(_|$)/.test(name) && env[name])
+  ) {
+    throw new Error("Unexpected Terraform environment.");
+  }
+  const terraform = (args, timeout) => output("terraform", [`-chdir=${directory}`, ...args], { env, timeout });
+  const pull = async () => {
+    const { backend } = await readBackend(join(directory, ".terraform", "terraform.tfstate"));
+    const config = backend?.config;
+    if (
+      backend?.type !== "s3" ||
+      config?.bucket !== DEFAULT_STATE_BUCKET ||
+      config?.key !== key ||
+      config?.region !== "us-east-1" ||
+      config?.endpoints?.s3 !== DEFAULT_SPACES_ENDPOINT ||
+      config.use_path_style !== true ||
+      config.use_lockfile !== true
+    ) {
+      throw new Error("Unexpected preview state backend.");
+    }
+
+    const raw = await terraform(["state", "pull"], PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS);
+    if (raw === "") {
+      // A successful, bounded listing distinguishes absence from an empty or unreadable object.
+      const objects = JSON.parse(
+        await output(
+          "aws",
+          [
+            "s3api",
+            "list-objects-v2",
+            "--bucket",
+            DEFAULT_STATE_BUCKET,
+            "--prefix",
+            key,
+            "--endpoint-url",
+            DEFAULT_SPACES_ENDPOINT,
+            "--region",
+            "us-east-1",
+            "--max-keys",
+            "1",
+            "--no-paginate",
+            "--no-cli-pager",
+            "--output",
+            "json",
+          ],
+          { env: { ...env, AWS_MAX_ATTEMPTS: "1" }, timeout: PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS },
+        ),
+      );
+      if (
+        objects?.Name !== DEFAULT_STATE_BUCKET ||
+        objects?.Prefix !== key ||
+        objects.IsTruncated !== false ||
+        objects.KeyCount !== 0 ||
+        objects.NextContinuationToken !== undefined ||
+        !emptyOrOmitted(objects.Contents) ||
+        !emptyOrOmitted(objects.CommonPrefixes)
+      ) {
+        throw new Error("Exact preview state absence was not proved.");
+      }
+    }
+    return {
+      binding: raw === "" ? null : previewDatabaseBinding(raw),
+      proof: createHash("sha256")
+        .update(JSON.stringify([config.bucket, config.endpoints.s3, key, raw]))
+        .digest("hex"),
+    };
   };
+  return { terraform, pull };
 }
 
-export async function verifyPreviewDatabaseState(options, dependencies = {}) {
+function emptyOrOmitted(value) {
+  return value === undefined || (Array.isArray(value) && value.length === 0);
+}
+
+function assertPreviewDestroyPlan(plan, binding, prNumber) {
+  if (
+    !/^1\.\d+$/.test(plan?.format_version ?? "") ||
+    plan.errored !== false ||
+    plan.complete !== true ||
+    !emptyOrOmitted(plan.deferred_changes) ||
+    !emptyOrOmitted(plan.action_invocations) ||
+    (plan.resource_changes !== undefined && !Array.isArray(plan.resource_changes))
+  ) {
+    throw new Error("Unrecognized destroy plan.");
+  }
+  const address = PREVIEW_DATABASE_TERRAFORM_ADDRESS;
+  const indexedAddress = `${address}[0]`;
+  const databaseAddress = /(?:^|\.)digitalocean_database_/;
+  let databaseDeletes = 0;
+  for (const resource of plan.resource_changes ?? []) {
+    const { actions, before, after, importing } = resource?.change ?? {};
+    const action = Array.isArray(actions) && actions.length === 1 ? actions[0] : null;
+    if (
+      !isNonEmptyString(resource?.address) ||
+      !isNonEmptyString(resource?.type) ||
+      !["managed", "data"].includes(resource?.mode) ||
+      importing !== undefined ||
+      resource.deposed !== undefined ||
+      !(action === "no-op" || (resource.mode === "managed" ? action === "delete" : action === "read"))
+    ) {
+      throw new Error("Unexpected operation in destroy plan.");
+    }
+    if (
+      !resource.type.startsWith("digitalocean_database_") &&
+      !databaseAddress.test(resource.address) &&
+      !databaseAddress.test(resource.previous_address ?? "")
+    )
+      continue;
+
+    const boundAddress = binding?.index === 0 ? indexedAddress : address;
+    const sameAddress = resource.address === boundAddress && resource.previous_address === undefined;
+    const movedSingleton =
+      boundAddress === address && resource.address === indexedAddress && resource.previous_address === address;
+    if (
+      !binding ||
+      ++databaseDeletes !== 1 ||
+      resource.mode !== "managed" ||
+      action !== "delete" ||
+      after !== null ||
+      resource.type !== "digitalocean_database_cluster" ||
+      resource.name !== "postgres" ||
+      resource.provider_name !== "registry.terraform.io/digitalocean/digitalocean" ||
+      resource.module_address !== undefined ||
+      !(sameAddress || movedSingleton) ||
+      resource.index !== (resource.address === indexedAddress ? 0 : undefined) ||
+      before?.id !== binding.id ||
+      before.name !== binding.name ||
+      !validDatabaseIdentity(before.id, before.name, before.tags) ||
+      databaseOwnership(before, prNumber) !== "owned"
+    ) {
+      throw new Error("Destroy plan database does not match the admitted owner.");
+    }
+  }
+  if (binding && databaseDeletes !== 1) throw new Error("Destroy plan omits the admitted database.");
+}
+
+async function planFingerprint(path) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+export async function applyPreviewDestroyPlan(options, dependencies = {}) {
+  let stage = "state-admission";
+  let failure = null;
+  let directory;
+  const cleanup = () => rmSync(directory, { recursive: true, force: true });
+  const cleanOnExit = () => {
+    try {
+      cleanup();
+    } catch {
+      process.stderr.write("Unable to remove the private preview destroy plan.\n");
+    }
+  };
   try {
     const proof = await readFile(options.stateProofPath, "utf8");
-    if (!/^[a-f0-9]{64}$/.test(proof)) return false;
-    const current = await pullPreviewDatabaseState(
-      Number(options.prNumber),
-      options.terraformDirectory,
-      options.terraformAddress,
-      dependencies.commandOutput ?? commandOutput,
-    );
-    return current.proof === proof;
+    if (!/^[a-f0-9]{64}$/.test(proof)) throw new Error("Invalid state proof.");
+    const { terraform, pull } = previewDatabaseTerraform(options, dependencies);
+    const admitted = await pull();
+    if (admitted.proof !== proof) throw new Error("State proof does not match.");
+
+    stage = "plan";
+    if (!isAbsolute(options.runnerTemp ?? "")) throw new Error("Runner temporary directory is required.");
+    directory = await mkdtemp(join(options.runnerTemp, "preview-destroy-"));
+    process.once("exit", cleanOnExit);
+    const planPath = join(directory, "destroy.tfplan");
+    await writeFile(planPath, "", { mode: 0o600, flag: "wx" });
+    await terraform(["plan", "-destroy", "-input=false", "-lock=true", `-out=${planPath}`]);
+    await chmod(planPath, 0o600);
+
+    stage = "plan-inspection";
+    const before = await planFingerprint(planPath);
+    const plan = JSON.parse(await terraform(["show", "-json", planPath], PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS));
+    assertPreviewDestroyPlan(plan, admitted.binding, Number(options.prNumber));
+
+    stage = "state-recheck";
+    if ((await pull()).proof !== proof) throw new Error("State changed during planning.");
+    stage = "plan-recheck";
+    if ((await planFingerprint(planPath)) !== before) throw new Error("Saved plan changed during inspection.");
+
+    // Terraform checks the saved plan's lineage and serial while holding the backend lock.
+    stage = "saved-plan-apply";
+    await terraform(["apply", "-input=false", "-lock=true", planPath]);
   } catch {
-    return false;
+    failure = stage;
+  } finally {
+    if (directory) {
+      process.removeListener("exit", cleanOnExit);
+      try {
+        cleanup();
+      } catch {
+        failure = "temporary-plan-cleanup";
+      }
+    }
   }
+  return failure;
 }
 
 export async function importPreviewDatabaseClusterIntoTerraformState(options, dependencies = {}) {
@@ -1603,6 +1783,9 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
   if (!isNonEmptyString(terraformDirectory)) {
     record.errors.push("--terraform-directory is required.");
   }
+  if (!isNonEmptyString(options.stateProofPath)) {
+    record.errors.push("--state-proof is required before Terraform database admission.");
+  }
   if (terraformAddress !== PREVIEW_DATABASE_TERRAFORM_ADDRESS) {
     record.errors.push("Preview cleanup requires the configured Terraform database address.");
   }
@@ -1619,10 +1802,11 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
           timeout: DISCOVERY_COMMAND_TIMEOUT_MS,
         }),
       ));
-  const pullState = () => pullPreviewDatabaseState(prNumber, terraformDirectory, terraformAddress, output);
-  const accept = async (action, { proof }) => {
+  const accept = async (action, { proof }, file) => {
     try {
-      if (options.stateProofPath) {
+      if (file) {
+        await file.writeFile(proof);
+      } else {
         await writeFile(options.stateProofPath, proof, { mode: 0o600, flag: "wx" });
       }
       record.action = action;
@@ -1662,9 +1846,11 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
   }
 
   const [selected] = matchingClusters;
+  let backend;
   let state;
   try {
-    state = await pullState();
+    backend = previewDatabaseTerraform({ ...options, prNumber, terraformDirectory }, dependencies);
+    state = await backend.pull();
   } catch {
     record.errors.push("Preview Terraform database binding could not be verified.");
     return record;
@@ -1691,19 +1877,22 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
     return record;
   }
 
+  let proofFile;
   try {
+    proofFile = await open(options.stateProofPath, "wx", 0o600);
     // Preview normally has count=0. Expose only the proven import target, then
     // remove the override before pulling the post-import snapshot or destroying.
     const override = join(terraformDirectory, "preview_cleanup_import_override.tf");
     await writeFile(override, 'resource "digitalocean_database_cluster" "postgres" { count = 1 }\n', { flag: "wx" });
     try {
-      await output("terraform", [`-chdir=${terraformDirectory}`, "import", `${terraformAddress}[0]`, selected.id], {
-        timeout: PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS,
-      });
+      await backend.terraform(
+        ["import", "-lock=true", `${terraformAddress}[0]`, selected.id],
+        PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS,
+      );
     } finally {
       await unlink(override);
     }
-    const imported = await pullState();
+    const imported = await backend.pull();
     if (!ownedBinding(imported.binding)) throw new Error("Import did not produce the expected binding.");
     record.selectedCluster = {
       prNumber,
@@ -1711,9 +1900,19 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
       clusterName: selected.name,
       classification: "preview-*",
     };
-    return accept("imported", imported);
+    await accept("imported", imported, proofFile);
   } catch {
     record.errors.push("Preview database import did not produce a verified Terraform binding.");
+  } finally {
+    if (proofFile) {
+      try {
+        await proofFile.close();
+        if (record.result !== "success") await unlink(options.stateProofPath);
+      } catch {
+        record.result = "failure";
+        record.errors.push("Unable to finalize preview state verification for destroy.");
+      }
+    }
   }
 
   return record;
@@ -2161,6 +2360,7 @@ function parseImportDatabaseArgs(argv, env = process.env) {
     checkedAt: readOption(argv, "--checked-at", new Date().toISOString()),
     outPath: readOption(argv, "--out", env.PREVIEW_DATABASE_CLEANUP_OUT),
     stateProofPath: readOption(argv, "--state-proof", undefined),
+    runnerTemp: env.RUNNER_TEMP,
   };
 }
 
@@ -2361,11 +2561,19 @@ async function main(argv = process.argv.slice(2)) {
     return record.result === "failure" ? 1 : 0;
   }
 
-  if (command === "verify-database-state") {
+  if (command === "apply-destroy-plan") {
     const options = parseImportDatabaseArgs(commandArgs);
-    if (await verifyPreviewDatabaseState(options)) return 0;
-    console.error("Preview Terraform state no longer matches the verified database admission; destroy refused.");
-    return 1;
+    const signals = { SIGINT: 130, SIGHUP: 129, SIGTERM: 143 };
+    const onSignal = (signal) => process.exit(signals[signal]);
+    for (const signal of Object.keys(signals)) process.once(signal, onSignal);
+    try {
+      const failure = await applyPreviewDestroyPlan(options);
+      if (!failure) return 0;
+      console.error(`Preview Terraform cleanup failed at ${failure}.`);
+      return 1;
+    } finally {
+      for (const signal of Object.keys(signals)) process.removeListener(signal, onSignal);
+    }
   }
 
   if (command === "retire-state") {
@@ -2393,7 +2601,7 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   throw new Error(
-    "Usage: node scripts/digitalocean-preview-cleanup-sweep.mjs <discover|discover-idle-drafts|inventory|cleanup-databases|import-database|verify-database-state|retire-state|apply-shared-dns|destroy-dns> [options]",
+    "Usage: node scripts/digitalocean-preview-cleanup-sweep.mjs <discover|discover-idle-drafts|inventory|cleanup-databases|import-database|apply-destroy-plan|retire-state|apply-shared-dns|destroy-dns> [options]",
   );
 }
 

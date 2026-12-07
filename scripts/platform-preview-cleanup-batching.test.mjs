@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -425,7 +425,7 @@ describe("daily preview cleanup re-check", () => {
         expect(result.target?.trim()).toBe(String(number));
         expect(result.provider).toContain(`destroy-dns --pr-number ${number}`);
         expect(result.provider).toContain(`teardown --namespace chase-sets-pr-${number}`);
-        expect(result.provider).toContain("destroy -auto-approve");
+        expect(result.provider).toContain("apply-destroy-plan");
       } else {
         expect(result.stdout).toContain("current closure not confirmed");
         expect(result.target).toBeNull();
@@ -650,7 +650,7 @@ describe("idle draft cleanup under the PR lock", () => {
     expect(result.calls).toContain(`/pulls/${pr.number}`);
     if (allowed) {
       expect(result.provider).toContain(`teardown --namespace chase-sets-pr-${pr.number}`);
-      expect(result.provider).toContain("destroy -auto-approve");
+      expect(result.provider).toContain("apply-destroy-plan");
     } else {
       expect(result.target).toBeNull();
       expect(result.provider).toBeNull();
@@ -735,45 +735,81 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     'command="$2"; shift 2; pr=""; cleanup=""',
     'while [ "$#" -gt 0 ]; do case "$1" in --pr-number) pr="$2"; shift 2;; --cleanup-succeeded) cleanup="$2"; shift 2;; *) shift;; esac; done',
     'printf "%s|%s|%s\\n" "$command" "$pr" "$cleanup" >> "$FIXTURE_ROOT/commands.log"',
-    `if [ "$pr" = 2 ] && [[ "$FIXTURE_FAILURE" =~ ^(ownership|foreign|foreign-empty|unknown-state|changed-state|empty-state-ok|owned-state-ok)$ ]] &&
-      [[ "$command" =~ ^(import-database|verify-database-state)$ ]]; then
+    `if [[ "$FIXTURE_FAILURE" =~ ^(ownership|foreign|foreign-empty|unknown-state|changed-state|stale-plan|empty-state-ok|owned-state-ok)$ ]] &&
+      [[ "$command" =~ ^(import-database|apply-destroy-plan)$ ]]; then
       "${process.execPath.replaceAll("\\", "/")}" -e '
-        import { appendFileSync } from "node:fs";
-        import { importPreviewDatabaseClusterIntoTerraformState, verifyPreviewDatabaseState } from ${JSON.stringify(sweepModule)};
-        const failure = process.env.FIXTURE_FAILURE;
-        const verifying = process.argv[1] === "verify-database-state";
-        const owned = { id: "synthetic-owned", name: "chase-sets-pr-2-postgres" };
+        import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+        import { importPreviewDatabaseClusterIntoTerraformState, applyPreviewDestroyPlan } from ${JSON.stringify(sweepModule)};
+        const pr = Number(process.argv[2]);
+        const failure = pr === 2 ? process.env.FIXTURE_FAILURE : "owned-state-ok";
+        const applying = process.argv[1] === "apply-destroy-plan";
+        const owned = { id: "synthetic-owned-" + pr, name: "chase-sets-pr-" + pr + "-postgres" };
+        const bucket = "chase-sets-terraform-state";
+        const key = "platform/previews/pr-" + pr + ".tfstate";
+        const endpoint = "https://nyc3.digitaloceanspaces.com";
+        const log = (line) => appendFileSync(process.env.FIXTURE_ROOT + "/commands.log", line + "\\n");
+        let backendSerial = 1;
         const options = {
-          prNumber: 2,
+          prNumber: pr,
           terraformDirectory: "infrastructure/digitalocean/platform",
-          terraformAddress: "digitalocean_database_cluster.postgres",
-          stateProofPath: process.env.FIXTURE_ROOT + "/runner/preview-state-proof-2",
+          runnerTemp: process.env.FIXTURE_ROOT + "/runner",
+          stateProofPath: process.env.FIXTURE_ROOT + "/runner/preview-state-proof-" + pr,
         };
         const dependencies = {
+          readBackend: async () => ({ backend: { type: "s3", config: {
+            bucket, key, region: "us-east-1", endpoints: { s3: endpoint }, use_path_style: true, use_lockfile: true,
+          } } }),
           listDatabaseClusters: async () => failure === "ownership"
             ? [{ id: "synthetic-production-db", name: "synthetic-production", tags: ["production", "pr-2"] }]
             : (failure === "foreign-empty" || failure === "empty-state-ok") ? [] : [owned],
           commandOutput: async (command, args) => {
-            appendFileSync(process.env.FIXTURE_ROOT + "/commands.log", [command, ...args].join(" ") + "\\n");
+            if (command === "aws") {
+              log("proved-absent|" + pr);
+              return JSON.stringify({ Name: bucket, Prefix: key, KeyCount: 0, IsTruncated: false });
+            }
+            log([command, ...args].join(" "));
             if (args.includes("import")) throw new Error("Fixture observed unexpected import");
+            if (args[1] === "plan") {
+              if (!args.includes("-lock=true") || !args.includes("-destroy")) throw new Error("Unlocked or wrong plan");
+              writeFileSync(args.at(-1).slice(5), String(backendSerial));
+              return "";
+            }
+            if (args[1] === "show") return JSON.stringify({
+              format_version: "1.2", complete: true, errored: false,
+              ...(failure === "empty-state-ok" ? {} : { resource_changes: [{
+                address: "digitalocean_database_cluster.postgres", mode: "managed", type: "digitalocean_database_cluster",
+                name: "postgres", provider_name: "registry.terraform.io/digitalocean/digitalocean",
+                change: { actions: ["delete"], before: owned, after: null },
+              }] }),
+            });
+            if (args[1] === "apply") {
+              if (!args.includes("-lock=true")) throw new Error("Unlocked apply");
+              if (failure === "stale-plan") backendSerial++;
+              if (Number(readFileSync(args.at(-1), "utf8")) !== backendSerial) {
+                log("backend-rejected-stale-plan|" + pr);
+                throw new Error("synthetic-private-provider-body");
+              }
+              log("applied|" + pr);
+              return "";
+            }
             if (failure === "unknown-state") throw new Error("synthetic-private-provider-body");
             if (failure === "empty-state-ok") return "";
             const attributes = failure.startsWith("foreign")
               ? { id: "synthetic-foreign", name: "chase-sets-staging-postgres" }
-              : verifying && failure === "changed-state" ? { ...owned, id: "synthetic-state-replacement" } : owned;
-            return JSON.stringify({ version: 4, lineage: "synthetic-state", serial: 1, resources: [
+              : applying && failure === "changed-state" ? { ...owned, id: "synthetic-state-replacement" } : owned;
+            return JSON.stringify({ version: 4, lineage: "synthetic-state", serial: backendSerial, resources: [
               { mode: "managed", type: "digitalocean_database_cluster", name: "postgres", instances: [{ attributes }] },
             ] });
           },
         };
-        process.exitCode = verifying
-          ? Number(!await verifyPreviewDatabaseState(options, dependencies))
+        process.exitCode = applying
+          ? Number((await applyPreviewDestroyPlan(options, dependencies)) !== null)
           : Number((await importPreviewDatabaseClusterIntoTerraformState(options, dependencies)).result !== "success");
-      ' "$command"
+      ' "$command" "$pr"
       return $?
     fi`,
     'if [ "$command" = "infrastructure/digitalocean/platform/main.tf" ] && [ "$FIXTURE_FAILURE" = disable ]; then return 1; fi',
-    'if [ "$pr" = 2 ]; then case "$command:$FIXTURE_FAILURE" in destroy-dns:dns|import-database:import|retire-state:retire) return 1;; esac; fi',
+    'if [ "$pr" = 2 ]; then case "$command:$FIXTURE_FAILURE" in destroy-dns:dns|import-database:import|apply-destroy-plan:destroy|retire-state:retire) return 1;; esac; fi',
     'if [ "$command" = retire-state ] && [ "$cleanup" != true ]; then return 1; fi',
     "return 0",
     "}",
@@ -782,7 +818,6 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     "return 0",
     "}",
     "terraform() {",
-    'if [[ "$*" = *"destroy -auto-approve"* ]]; then printf "destroy|%s\\n" "$TF_VAR_preview_identifier" >> "$FIXTURE_ROOT/commands.log"; if [ "$FIXTURE_FAILURE" = destroy ] && [ "$TF_VAR_preview_identifier" = pr-2 ]; then return 1; fi; fi',
     'if [ "$FIXTURE_FAILURE" = init ] && [[ "$*" = *"pr-2.tfstate"* ]]; then return 1; fi',
     "return 0",
     "}",
@@ -818,6 +853,8 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
       timeout: 30_000,
     });
     expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(path.join(root, "runner")).filter((entry) => entry.startsWith("preview-destroy-"))).toEqual([]);
+    expect(result.stderr).not.toContain("synthetic-private-provider-body");
     return {
       commands: readFileSync(path.join(root, "commands.log"), "utf8").trim().split(/\r?\n/),
       statuses: readFileSync(path.join(root, "statuses.log"), "utf8").trim().split(/\r?\n/),
@@ -831,27 +868,36 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
 describe("scheduled preview cleanup batching", () => {
   it.each(["empty-state-ok", "owned-state-ok"])("destroys with %s on the same backend without import", (fixture) => {
     const result = executeCleanup({ failure: fixture });
-    const proof = result.commands.indexOf("verify-database-state|2|");
+    const proof = result.commands.indexOf("apply-destroy-plan|2|");
     expect(proof).toBeGreaterThan(result.commands.indexOf("import-database|2|"));
-    expect(result.commands.slice(proof, proof + 3)).toEqual([
-      "verify-database-state|2|",
+    expect(result.commands.slice(proof, result.commands.indexOf("applied|2") + 1)).toEqual([
+      "apply-destroy-plan|2|",
       "terraform -chdir=infrastructure/digitalocean/platform state pull",
-      "destroy|pr-2",
+      ...(fixture === "empty-state-ok" ? ["proved-absent|2"] : []),
+      expect.stringMatching(/ plan -destroy -input=false -lock=true -out=.*destroy\.tfplan$/),
+      expect.stringMatching(/ show -json .*destroy\.tfplan$/),
+      "terraform -chdir=infrastructure/digitalocean/platform state pull",
+      ...(fixture === "empty-state-ok" ? ["proved-absent|2"] : []),
+      expect.stringMatching(/ apply -input=false -lock=true .*destroy\.tfplan$/),
+      "applied|2",
     ]);
     expect(result.commands).not.toContainEqual(expect.stringMatching(/^terraform .* import /));
     expect(result.commands).toContain("retire-state|2|true");
   });
 
-  it.each(["ownership", "foreign", "foreign-empty", "unknown-state", "changed-state"])(
+  it.each(["ownership", "foreign", "foreign-empty", "unknown-state", "changed-state", "stale-plan"])(
     "records %s as a failure without Terraform import or destroy for that PR",
     (failure) => {
       const result = executeCleanup({ failure });
       expect(result.commands).toContain("import-database|2|");
-      if (failure === "changed-state") expect(result.commands).toContain("verify-database-state|2|");
-      else expect(result.commands).not.toContain("verify-database-state|2|");
+      if (["changed-state", "stale-plan"].includes(failure)) expect(result.commands).toContain("apply-destroy-plan|2|");
+      else expect(result.commands).not.toContain("apply-destroy-plan|2|");
+      if (failure === "stale-plan") expect(result.commands).toContain("backend-rejected-stale-plan|2");
+      if (failure === "changed-state")
+        expect(result.commands.filter((line) => line.includes(" plan -destroy "))).toHaveLength(2);
       expect(result.commands).not.toContainEqual(expect.stringMatching(/^terraform .* import /));
       expect(result.commands.join("\n")).not.toContain("synthetic-production-db");
-      expect(result.commands.filter((line) => line.startsWith("destroy|"))).toEqual(["destroy|pr-1", "destroy|pr-3"]);
+      expect(result.commands.filter((line) => line.startsWith("applied|"))).toEqual(["applied|1", "applied|3"]);
       expect(result.commands).toContain("retire-state|2|false");
       expect(result.statuses).toContain("6|1");
     },
@@ -869,10 +915,10 @@ describe("scheduled preview cleanup batching", () => {
       expect(result.statuses).toContain("6|1");
       expect(result.environment).toContain("PREVIEW_BATCH_FAILED=1");
       if (["dns", "namespace", "destroy", "retire"].includes(failure)) {
-        expect(result.commands.filter((line) => line.startsWith("destroy|"))).toEqual([
-          "destroy|pr-1",
-          "destroy|pr-2",
-          "destroy|pr-3",
+        expect(result.commands.filter((line) => line.startsWith("apply-destroy-plan|"))).toEqual([
+          "apply-destroy-plan|1|",
+          "apply-destroy-plan|2|",
+          "apply-destroy-plan|3|",
         ]);
       }
     },
@@ -908,10 +954,10 @@ describe("scheduled preview cleanup batching", () => {
 
   it("preserves scheduled destroy and manual skip semantics after disable failure", () => {
     const scheduled = executeCleanup({ failure: "disable" });
-    expect(scheduled.commands.filter((line) => line.startsWith("destroy|"))).toEqual([
-      "destroy|pr-1",
-      "destroy|pr-2",
-      "destroy|pr-3",
+    expect(scheduled.commands.filter((line) => line.startsWith("apply-destroy-plan|"))).toEqual([
+      "apply-destroy-plan|1|",
+      "apply-destroy-plan|2|",
+      "apply-destroy-plan|3|",
     ]);
     expect(scheduled.commands.filter((line) => line.startsWith("retire-state|"))).toEqual([
       "retire-state|1|false",
@@ -1190,7 +1236,7 @@ describe("scheduled preview cleanup batching", () => {
       "exit 0",
       "EOF",
       `chmod +x "${rootPath}/bin/terraform"`,
-      "node() { return 0; }",
+      'node() { printf "%s\\n" "$*" >> "$RUNNER_TEMP/../terraform.log"; }',
       `(${destroy})`,
     ].join("\n");
     const shellPath = `${rootPath}/workflow.sh`;
@@ -1199,7 +1245,7 @@ describe("scheduled preview cleanup batching", () => {
       const result = spawnSync(bashLauncher, [shellPath], { cwd: repoRoot, encoding: "utf8", timeout: 30_000 });
       expect(result.status, result.stderr).toBe(0);
       const log = readFileSync(path.join(root, "terraform.log"), "utf8");
-      expect(log.match(/destroy -auto-approve/g)).toHaveLength(3);
+      expect(log.match(/apply-destroy-plan/g)).toHaveLength(3);
       expect(log).toContain("key=platform/previews/pr-2.tfstate");
     } finally {
       rmSync(root, { recursive: true, force: true });
