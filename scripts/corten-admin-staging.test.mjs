@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ import {
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
 import { classifyChanges } from "./change-scope.mjs";
+import { assertRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -48,8 +49,8 @@ describe("Corten admin staging deployment", () => {
       // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
       // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
       // Then for refusing managed PostgreSQL major changes before applying the saved plan.
-      "deploy-production": "2324845a5140124803fb739f1c1b9024e7639af35b82416d733e88a1c54adf54",
-      "notify-production-deploy-incident": "e16203ac91f21e47658e6f819eebb13ff646d9cb1f8b84926475dd06c6b5127c",
+      "deploy-production": "1edfc4fc6c4648f4f24635d9e550923e3943537aaad6b680cfe3275f04b234c4",
+      "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
@@ -341,24 +342,14 @@ describe("Corten admin staging deployment", () => {
     expect(pilot.steps.find(({ id }) => id === "corten_pilot_push")["timeout-minutes"]).toBe(15);
 
     expect(jobs["deploy-staging"].needs).toEqual(["resolve-release", "build-image", "build-corten-pilot-images"]);
-    expect(jobs["deploy-staging"].if).toBe(
-      "!cancelled() && " +
-        "needs.resolve-release.result == 'success' && " +
-        "needs.build-image.result == 'success' && " +
-        "needs.build-corten-pilot-images.result == 'success' && " +
-        "needs.resolve-release.outputs.deployment_required == 'true'",
-    );
     expect(jobs["deploy-staging"].if).not.toContain("always()");
 
-    // Deployment still flows through staging; the only other consumer is incident reporting.
-    const heading = workflowText.indexOf("\n  deploy-production:\n");
-    expect(workflowText.slice(heading, workflowText.indexOf("    environment:", heading))).toContain(
-      "    needs:\n      - resolve-release\n      - deploy-staging\n    if: needs.deploy-staging.outputs.deployed == 'true'\n",
-    );
+    // Production consumes staged references, not the build outputs.
+    expect(jobs["deploy-production"].needs).toEqual(["resolve-release", "deploy-staging"]);
     const dependants = Object.entries(jobs)
       .filter(([, job]) => [job.needs ?? []].flat().includes("build-corten-pilot-images"))
       .map(([name]) => name);
-    expect(dependants).toEqual(["deploy-staging", "notify-production-deploy-incident"]);
+    expect(dependants).toEqual(["deploy-staging", "check-corten-image-receipts", "notify-production-deploy-incident"]);
   });
 
   describe("pilot image steps, run in order with stubbed registry tools", () => {
@@ -366,9 +357,19 @@ describe("Corten admin staging deployment", () => {
     const step = (id) => steps.find((candidate) => candidate.id === id);
     const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
     const digestValue = "sha256:" + "c".repeat(64);
+    const registry = "synthetic-registry";
+    const activeRefusal = () =>
+      assertRegistryWritable(registry, {
+        commandOutput: async () =>
+          JSON.stringify([
+            { uuid: "aaaaaaaa-0000-4000-8000-000000000001", registry_name: registry, status: "running" },
+          ]),
+      });
     // The stubs record each call. The registry has the image when $REGISTRY_HAS_IMAGE says so, or once a push ran.
     const stubs = [
-      'doctl() { echo "doctl $*" >> "$CALLS"; if [ "$1 $2" = "registry get" ]; then echo chase-sets; fi; }',
+      'doctl() { echo "doctl $*" >> "$CALLS"; if [ "$1 $2" = "registry get" ]; then',
+      '  if [ "$LOOKUP_EXIT" != 0 ]; then echo "synthetic registry lookup failed" >&2; return "$LOOKUP_EXIT"; fi',
+      '  echo "$REGISTRY"; fi; }',
       "docker() {",
       '  echo "docker $*" >> "$CALLS"',
       '  if [ "$2" = "build" ]; then [ "$BUILD_EXIT" = 0 ] && touch "$PUSHED"; return "$BUILD_EXIT"; fi',
@@ -379,7 +380,7 @@ describe("Corten admin staging deployment", () => {
       '  echo "node $*" >> "$CALLS"',
       '  case "$1 $2" in',
       '    "./scripts/digitalocean-registry-gc-gate.mjs assert-writable")',
-      '      if [ "$GATE_EXIT" != 0 ]; then printf "%s\n" "$GATE_RECORD" > "${4#--out=}"; fi',
+      '      if [ -n "$GATE_RECORD" ]; then printf "%s\n" "$GATE_RECORD" > "${4#--out=}"; fi',
       '      return "$GATE_EXIT";;',
       '    "./scripts/platform-deploy-incident.mjs --command") shift; "$NODE_BIN" "$INCIDENT_SCRIPT" "$@";;',
       "    *) return 90;;",
@@ -419,7 +420,7 @@ describe("Corten admin staging deployment", () => {
           .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
       );
       expect(result.error).toBeUndefined();
-      return { status: result.status, outputs };
+      return { status: result.status, stderr: result.stderr, outputs };
     };
     // The workflow's step conditions, read from the steps themselves rather than restated.
     const runsAfter = (id, outcomes, conclusion) => {
@@ -429,24 +430,31 @@ describe("Corten admin staging deployment", () => {
     const runLeg = ({
       pilot = "admin",
       registryHasImage = false,
-      gcActive = false,
-      gateExit = gcActive ? 1 : 0,
+      gateExit = 0,
+      gateRecord,
+      staleRecord,
+      lookupExit = 0,
       buildExit = 0,
       digest,
       imageRef,
     }) => {
       const scratch = mkdtempSync(join(tmpdir(), "corten-pilot-image-"));
       try {
+        if (staleRecord) {
+          mkdirSync(join(scratch, "artifacts/release-health"), { recursive: true });
+          writeFileSync(
+            join(scratch, `artifacts/release-health/registry-gc-corten-${pilot}.json`),
+            JSON.stringify(staleRecord),
+          );
+        }
         const base = {
           CALLS: `${scratch}/calls`,
           PUSHED: `${scratch}/pushed`,
           REGISTRY_HAS_IMAGE: String(registryHasImage),
+          REGISTRY: registry,
+          LOOKUP_EXIT: String(lookupExit),
           GATE_EXIT: String(gateExit),
-          GATE_RECORD: JSON.stringify(
-            gcActive
-              ? { result: "refused", rootCauseCode: "registry-gc-read-only", active: true, detail: "running" }
-              : { result: "refused", rootCauseCode: "unknown", active: false },
-          ),
+          GATE_RECORD: gateRecord === undefined ? "" : JSON.stringify(gateRecord),
           BUILD_EXIT: String(buildExit),
           DIGEST_VALUE: digest ?? digestValue,
           PILOT: pilot,
@@ -455,21 +463,25 @@ describe("Corten admin staging deployment", () => {
           NODE_BIN: process.execPath,
           INCIDENT_SCRIPT: resolve("scripts/platform-deploy-incident.mjs"),
           GITHUB_STEP_SUMMARY: `${scratch}/summary`,
+          RUNNER_TEMP: scratch,
         };
         const outcomes = {};
         let conclusion = "success";
         const run = (id, env) => {
-          const { status, outputs } = runStep(id, { ...base, ...env }, scratch);
-          outcomes[id] = status === 0 ? "success" : "failure";
-          if (status !== 0 && !step(id)["continue-on-error"]) conclusion = "failure";
-          return outputs;
+          const result = runStep(id, { ...base, ...env }, scratch);
+          outcomes[id] = result.status === 0 ? "success" : "failure";
+          if (result.status !== 0 && !step(id)["continue-on-error"]) conclusion = "failure";
+          return result;
         };
         const gate = run("corten_pilot_gate");
         let published = {};
         if (runsAfter("corten_pilot_push", outcomes, conclusion)) {
-          const push = run("corten_pilot_push", { IMAGE: gate.image, IMAGE_EXISTS: gate.exists });
+          const push = run("corten_pilot_push", { IMAGE: gate.outputs.image, IMAGE_EXISTS: gate.outputs.exists });
           if (runsAfter("corten_pilot_image", outcomes, conclusion)) {
-            published = run("corten_pilot_image", { IMAGE: gate.image, IMAGE_REF: imageRef ?? push.image });
+            published = run("corten_pilot_image", {
+              IMAGE: gate.outputs.image,
+              IMAGE_REF: imageRef ?? push.outputs.image,
+            }).outputs;
           }
         }
         const diagnostic = step("corten_gc_refusal");
@@ -477,14 +489,29 @@ describe("Corten admin staging deployment", () => {
           diagnostic?.if === "failure() && steps.corten_pilot_gate.outcome == 'failure'" &&
           conclusion === "failure" &&
           outcomes.corten_pilot_gate === "failure"
-            ? runStep(diagnostic.id, base, scratch)
+            ? runStep(
+                diagnostic.id,
+                {
+                  ...base,
+                  ...Object.fromEntries(
+                    Object.entries(diagnostic.env)
+                      .filter(([name]) => name !== "PILOT")
+                      .map(([name, expr]) => {
+                        const output = /^\$\{\{ steps\.corten_pilot_gate\.outputs\.(\w+) \}\}$/.exec(expr);
+                        expect(output, name).not.toBeNull();
+                        return [name, gate.outputs[output[1]] ?? ""];
+                      }),
+                  ),
+                },
+                scratch,
+              )
             : undefined;
-        return { conclusion, outcomes, published, refusal, calls: readFile(base.CALLS) };
+        return { conclusion, outcomes, published, refusal, gate, calls: readFile(base.CALLS) };
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
     };
-    const image = (pilot) => `registry.digitalocean.com/chase-sets/chase-sets-corten-${pilot}:${"a".repeat(40)}`;
+    const image = (pilot) => `registry.digitalocean.com/${registry}/chase-sets-corten-${pilot}:${"a".repeat(40)}`;
 
     it("reuses an existing exact image without checking write admission or pushing", () => {
       const { conclusion, published, calls } = runLeg({ pilot: "public", registryHasImage: true, gateExit: 1 });
@@ -502,20 +529,57 @@ describe("Corten admin staging deployment", () => {
       expect(calls.indexOf("assert-writable")).toBeLessThan(calls.indexOf("buildx build"));
     });
 
-    it("fails the job without a write or publication when the GC gate refuses", () => {
-      const { conclusion, outcomes, published, refusal, calls } = runLeg({ gcActive: true });
-      expect(outcomes).toEqual({ corten_pilot_gate: "failure" });
+    it.each(["admin", "marketplace", "public"])(
+      "classifies a fresh canonical GC refusal for %s without pushing",
+      async (pilot) => {
+        const { conclusion, outcomes, published, refusal, calls } = runLeg({
+          pilot,
+          gateExit: 1,
+          gateRecord: await activeRefusal(),
+        });
+        expect(outcomes).toEqual({ corten_pilot_gate: "failure" });
+        expect(published).toEqual({});
+        expect(calls).toContain("assert-writable");
+        expect(calls).not.toContain("buildx build");
+        expect(conclusion).toBe("failure");
+        expect(refusal.status, refusal.stderr).toBe(0);
+        expect(refusal.outputs).toEqual({ [`corten_${pilot}_gc_refusal`]: "running" });
+      },
+    );
+
+    it("does not attribute a failed registry lookup to a stale canonical GC record", async () => {
+      const { conclusion, refusal, gate, calls } = runLeg({ lookupExit: 23, staleRecord: await activeRefusal() });
+      expect(gate).toMatchObject({ status: 23, stderr: expect.stringContaining("synthetic registry lookup failed") });
+      expect(calls).not.toContain("assert-writable");
+      expect(calls).not.toContain("buildx build");
+      expect(conclusion).toBe("failure");
+      expect(refusal.status, refusal.stderr).toBe(0);
+      expect(refusal.outputs).toEqual({});
+    });
+
+    it.each([
+      ["missing", () => undefined],
+      ["incomplete", () => ({ rootCauseCode: "registry-gc-read-only", active: true })],
+      ["malformed", () => null],
+      ["wrong registry", async () => ({ ...(await activeRefusal()), repository: "synthetic-other-registry" })],
+      [
+        "non-GC",
+        () =>
+          assertRegistryWritable(registry, {
+            commandOutput: async () => {
+              throw new Error("synthetic read failed");
+            },
+          }),
+      ],
+    ])("does not attribute a failed admission to %s GC evidence", async (_evidence, record) => {
+      const gateRecord = await record();
+      const { conclusion, published, refusal, calls } = runLeg({ gateExit: 1, gateRecord });
+      expect(conclusion).toBe("failure");
       expect(published).toEqual({});
       expect(calls).toContain("assert-writable");
       expect(calls).not.toContain("buildx build");
-      expect(conclusion).toBe("failure");
-      expect(refusal).toEqual({ status: 0, outputs: { corten_admin_gc_refusal: "running" } });
-    });
-
-    it("does not attribute an unclassified admission failure to GC", () => {
-      const { conclusion, refusal } = runLeg({ gateExit: 1 });
-      expect(conclusion).toBe("failure");
-      expect(refusal).toEqual({ status: 0, outputs: {} });
+      expect(refusal.status, refusal.stderr).toBe(0);
+      expect(refusal.outputs).toEqual({});
     });
 
     it.each([

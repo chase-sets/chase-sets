@@ -20,6 +20,7 @@ import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import {
   assertNoDestructiveChanges,
@@ -1709,12 +1710,19 @@ describe("Platform Deploy staging recovery", () => {
     staging_recovery_image_digests: digests.join(","),
   };
   const jobResult = (result, outputs = {}) => ({ result, outputs });
+  const cortenReceipts = Object.fromEntries(
+    ["admin", "marketplace", "public"].map((pilot, index) => [
+      `corten_${pilot}_image`,
+      `synthetic.invalid/corten-${pilot}@${digests[index + 1]}`,
+    ]),
+  );
   const needs = {
     "resolve-release": jobResult("success", { deployment_required: "true" }),
     "deployment-contract-preflight": jobResult("success"),
     "build-image": jobResult("success"),
-    "build-corten-pilot-images": jobResult("success"),
-    "deploy-staging": jobResult("success", { deployed: "true", applied: "true" }),
+    "build-corten-pilot-images": jobResult("success", cortenReceipts),
+    "deploy-staging": jobResult("success", { ...cortenReceipts, deployed: "true", applied: "true" }),
+    "check-corten-image-receipts": jobResult("skipped"),
     "deploy-production": jobResult("skipped"),
     "record-staging-release-health": jobResult("skipped"),
     "reconcile-managed-postgres-ca-staging": jobResult("success"),
@@ -1738,7 +1746,13 @@ describe("Platform Deploy staging recovery", () => {
     )(
       selectedInputs,
       { event_name: "workflow_dispatch" },
-      results,
+      // GitHub resolves absent output properties to the empty string.
+      Object.fromEntries(
+        Object.entries(results).map(([id, job]) => [
+          id,
+          { ...job, outputs: new Proxy(job.outputs, { get: (outputs, key) => outputs[key] ?? "" }) },
+        ]),
+      ),
       { PLATFORM_EPHEMERAL_VERIFICATION_ENABLED: "true" },
       steps,
       JSON.parse,
@@ -2039,6 +2053,113 @@ describe("Platform Deploy staging recovery", () => {
     expect(admitted("notify-production-deploy-incident", recovery, failed)).toBe(false);
   });
 
+  const classifyDeploy = (results) => {
+    const classify = jobs["notify-production-deploy-incident"].steps.find(({ id }) => id === "classify_deploy_outcome");
+    const names = [
+      "CORTEN_IMAGE_RECEIPTS_RESULT",
+      "CORTEN_IMAGE_RESULT",
+      "CORTEN_GC_REFUSAL",
+      "DEPLOY_STAGING_RESULT",
+      "DEPLOY_PRODUCTION_RESULT",
+      "BUILD_IMAGE_RESULT",
+      "RESOLVE_RELEASE_RESULT",
+      "RECORD_STAGING_HEALTH_RESULT",
+      "STAGING_APPLIED",
+      "STAGING_DEPLOYED",
+      "STAGING_SUPERSEDED",
+    ];
+    const env = Object.fromEntries(names.map((name) => [name, evalExpression(classify.env[name], inputs, results)]));
+    return classifyPlatformDeployRun(parsePlatformDeployIncidentOptions([], env));
+  };
+
+  it.each(["staging", "production"].flatMap((boundary) => Object.keys(cortenReceipts).map((key) => [boundary, key])))(
+    "rejects absent %s receipt %s at job admission and fails visibly",
+    (boundary, key) => {
+      const producer = boundary === "staging" ? "build-corten-pilot-images" : "deploy-staging";
+      const outputs = { ...needs[producer].outputs };
+      delete outputs[key];
+      const results = {
+        ...needs,
+        "deploy-staging": boundary === "staging" ? jobResult("skipped") : needs["deploy-staging"],
+        [producer]: jobResult("success", outputs),
+      };
+      const deploy = `deploy-${boundary}`;
+      expect(admitted(deploy, inputs)).toBe(true);
+      expect(admitted(deploy, inputs, results)).toBe(false);
+      if (boundary === "staging") expect(admitted("deploy-production", inputs, results)).toBe(false);
+      else expect(admitted("deploy-staging", inputs, results)).toBe(true);
+
+      const guard = "check-corten-image-receipts";
+      expect(admitted(guard, inputs, results)).toBe(true);
+      const [step] = jobs[guard].steps;
+      const failed = spawnSync(operatorBash, ["-e", "-c", step.run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ...Object.fromEntries(
+            Object.entries(step.env).map(([name, expr]) => [name, evalExpression(expr, inputs, results)]),
+          ),
+        },
+      });
+      expect(failed.error).toBeUndefined();
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain(`::error::${boundary}`);
+      expect(admitted("notify-production-deploy-incident", inputs, results)).toBe(false);
+      const reported = { ...results, [guard]: jobResult("failure") };
+      expect(admitted("notify-production-deploy-incident", inputs, reported)).toBe(true);
+      expect(admitted("notify-production-deploy-incident", recovery, reported)).toBe(false);
+      expect(classifyDeploy(reported)).toMatchObject({
+        action: "create-or-update",
+        noOp: false,
+        rootCauseCode: "unknown",
+        affectedComponent: "corten-images",
+        phase: "corten-image-receipts",
+        providerReason: "No provider reason was captured.",
+      });
+    },
+  );
+
+  it("keeps healthy, no-deploy, recovery and deferred receipt checks neutral", () => {
+    const guard = "check-corten-image-receipts";
+    expect(admitted("deploy-staging", inputs)).toBe(true);
+    expect(admitted("deploy-production", inputs)).toBe(true);
+    const noDeploy = {
+      ...needs,
+      "resolve-release": jobResult("success", { deployment_required: "false" }),
+      "build-image": jobResult("skipped"),
+      "build-corten-pilot-images": jobResult("skipped"),
+      "deploy-staging": jobResult("skipped"),
+    };
+    const deferred = {
+      ...needs,
+      "deploy-staging": jobResult("success", { deployed: "false", applied: "false", superseded: "true" }),
+      "record-staging-release-health": jobResult("success"),
+    };
+    const recovered = {
+      ...needs,
+      "deploy-staging": jobResult("success", stagingOutputs(recovery, { deployed: "true", applied: "true" })),
+    };
+    const retainedStaging = { ...needs, "build-corten-pilot-images": jobResult("success") };
+    expect(admitted("deploy-staging", inputs, noDeploy)).toBe(false);
+    expect(admitted("deploy-production", inputs, noDeploy)).toBe(false);
+    expect(admitted("deploy-production", inputs, deferred)).toBe(false);
+    expect(admitted("deploy-staging", recovery, recovered)).toBe(true);
+    expect(admitted("deploy-production", recovery, recovered)).toBe(false);
+    expect(admitted("deploy-production", inputs, retainedStaging)).toBe(true);
+    for (const results of [needs, noDeploy, retainedStaging]) {
+      expect(admitted(guard, inputs, results)).toBe(false);
+      expect(admitted("notify-production-deploy-incident", inputs, results)).toBe(false);
+    }
+    expect(admitted(guard, recovery, recovered)).toBe(false);
+    expect(admitted(guard, inputs, deferred)).toBe(false);
+    expect(admitted("notify-production-deploy-incident", inputs, deferred)).toBe(true);
+    expect(classifyDeploy(deferred)).toMatchObject({
+      action: "close",
+      noOp: true,
+      rootCauseCode: "superseded-pre-mutation",
+    });
+  });
+
   it("passes admission evidence from any failed Corten leg to the incident classifier", () => {
     const classify = jobs["notify-production-deploy-incident"].steps.find(
       (step) => step.id === "classify_deploy_outcome",
@@ -2050,7 +2171,7 @@ describe("Platform Deploy staging recovery", () => {
       expect(evalExpression(classify.env.CORTEN_IMAGE_RESULT, inputs, failed)).toBe("failure");
       expect(evalExpression(classify.env.CORTEN_GC_REFUSAL, inputs, failed)).toBe("running");
     }
-    expect(evalExpression(classify.env.CORTEN_GC_REFUSAL, inputs)).toBeUndefined();
+    expect(evalExpression(classify.env.CORTEN_GC_REFUSAL, inputs)).toBe("");
   });
 
   it("runs only no-op plans in staging recovery and keeps normal infrastructure steps", () => {

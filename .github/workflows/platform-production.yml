@@ -1005,7 +1005,6 @@ jobs:
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
           # Read only: Build Release Image owns the registry's create-only fallback.
           registry_name="$(doctl registry get --format Name --no-header | tr -d '[:space:]')"
           test -n "$registry_name"
@@ -1025,9 +1024,11 @@ jobs:
             echo "Staging-only recovery cannot build a missing Corten image." >&2
             exit 1
           fi
+          diagnostics="$(mktemp -d "${RUNNER_TEMP}/corten-${PILOT}-gc.XXXXXXXX")/admission.json"
+          printf 'gc_diagnostics=%s\ngc_registry=%s\n' "$diagnostics" "$registry_name" >> "$GITHUB_OUTPUT"
           node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
             --registry="$registry_name" \
-            --out="artifacts/release-health/registry-gc-corten-${PILOT}.json"
+            --out="$diagnostics"
           echo "exists=false" >> "$GITHUB_OUTPUT"
 
       - name: Build and push Corten pilot image
@@ -1090,12 +1091,19 @@ jobs:
         timeout-minutes: 1
         env:
           PILOT: ${{ matrix.pilot }}
+          GC_DIAGNOSTICS: ${{ steps.corten_pilot_gate.outputs.gc_diagnostics }}
+          GC_REGISTRY: ${{ steps.corten_pilot_gate.outputs.gc_registry }}
         run: |
           set -euo pipefail
           # Classify the admission decision, not a later probe of the registry.
+          if [[ ! -f "$GC_DIAGNOSTICS" || -z "$GC_REGISTRY" ]]; then
+            exit 0
+          fi
           node ./scripts/platform-deploy-incident.mjs \
             --command classify-root-cause \
-            --diagnostics "artifacts/release-health/registry-gc-corten-${PILOT}.json" \
+            --phase corten-image-admission \
+            --corten-admission-registry "$GC_REGISTRY" \
+            --diagnostics "$GC_DIAGNOSTICS" \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             | jq -r --arg pilot "$PILOT" 'select(.rootCauseCode == "registry-gc-read-only") | "corten_\($pilot)_gc_refusal=\(.providerReason)"' \
             >> "$GITHUB_OUTPUT"
@@ -1395,10 +1403,13 @@ jobs:
       needs.resolve-release.result == 'success' &&
       needs.build-image.result == 'success' &&
       needs.build-corten-pilot-images.result == 'success' &&
-      needs.resolve-release.outputs.deployment_required == 'true'
+      needs.resolve-release.outputs.deployment_required == 'true' &&
+      needs.build-corten-pilot-images.outputs.corten_admin_image != '' &&
+      needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' &&
+      needs.build-corten-pilot-images.outputs.corten_public_image != ''
     environment: staging
     outputs:
-      # Only this output can admit Deploy Production. The actual staging result is applied.
+      # Staging-only recovery must not promote, even when staging applied.
       deployed: ${{ inputs.staging_recovery_only != true && (steps.staging_applied.outputs.deployed || 'false') || 'false' }}
       applied: ${{ steps.staging_applied.outputs.applied || 'false' }}
       # Set only when staging deployed and so smoked the Corten admin; production deploys this digest.
@@ -3466,6 +3477,50 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  check-corten-image-receipts:
+    name: Check Required Corten Image Receipts
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    needs:
+      - resolve-release
+      - build-image
+      - build-corten-pilot-images
+      - deploy-staging
+    # A successful producer can still lose a job output. Fail rather than report a neutral deploy skip.
+    if: >-
+      !cancelled() &&
+      needs.resolve-release.result == 'success' &&
+      (
+        (
+          needs.deploy-staging.result == 'skipped' &&
+          needs.resolve-release.outputs.deployment_required == 'true' &&
+          needs.build-image.result == 'success' &&
+          needs.build-corten-pilot-images.result == 'success' &&
+          (
+            needs.build-corten-pilot-images.outputs.corten_admin_image == '' ||
+            needs.build-corten-pilot-images.outputs.corten_marketplace_image == '' ||
+            needs.build-corten-pilot-images.outputs.corten_public_image == ''
+          )
+        ) ||
+        (
+          needs.deploy-staging.result == 'success' &&
+          needs.deploy-staging.outputs.deployed == 'true' &&
+          (
+            needs.deploy-staging.outputs.corten_admin_image == '' ||
+            needs.deploy-staging.outputs.corten_marketplace_image == '' ||
+            needs.deploy-staging.outputs.corten_public_image == ''
+          )
+        )
+      )
+    steps:
+      - name: Fail on missing Corten image receipts
+        env:
+          DEPLOY_BOUNDARY: ${{ needs.deploy-staging.result == 'success' && 'production' || 'staging' }}
+        run: |
+          echo "::error::${DEPLOY_BOUNDARY} deployment was blocked because at least one of the required admin, marketplace, and public Corten image references was not received."
+          exit 1
+
   deploy-production:
     name: Deploy Production
     runs-on: ubuntu-latest
@@ -3473,7 +3528,11 @@ jobs:
     needs:
       - resolve-release
       - deploy-staging
-    if: needs.deploy-staging.outputs.deployed == 'true'
+    if: >-
+      needs.deploy-staging.outputs.deployed == 'true' &&
+      needs.deploy-staging.outputs.corten_admin_image != '' &&
+      needs.deploy-staging.outputs.corten_marketplace_image != '' &&
+      needs.deploy-staging.outputs.corten_public_image != ''
     environment: production
     outputs:
       rollback_result: ${{ steps.production_rollback.outputs.result || 'not-attempted' }}
@@ -5588,6 +5647,7 @@ jobs:
       - deployment-contract-preflight
       - build-image
       - build-corten-pilot-images
+      - check-corten-image-receipts
       - deploy-staging
       - deploy-production
       - record-staging-release-health
@@ -5600,6 +5660,7 @@ jobs:
         contains(fromJSON('["failure", "cancelled"]'), needs.deployment-contract-preflight.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.build-image.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.build-corten-pilot-images.result) ||
+        contains(fromJSON('["failure", "cancelled"]'), needs.check-corten-image-receipts.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deploy-staging.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deploy-production.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.record-staging-release-health.result) ||
@@ -5626,6 +5687,7 @@ jobs:
           BUILD_IMAGE_RESULT: ${{ needs.build-image.result }}
           BUILD_ROOT_CAUSE_CODE: ${{ needs.build-image.outputs.root_cause_code || 'unknown' }}
           CORTEN_IMAGE_RESULT: ${{ needs.build-corten-pilot-images.result }}
+          CORTEN_IMAGE_RECEIPTS_RESULT: ${{ needs.check-corten-image-receipts.result }}
           CORTEN_GC_REFUSAL: ${{ needs.build-corten-pilot-images.outputs.corten_admin_gc_refusal || needs.build-corten-pilot-images.outputs.corten_marketplace_gc_refusal || needs.build-corten-pilot-images.outputs.corten_public_gc_refusal }}
           DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
           DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
