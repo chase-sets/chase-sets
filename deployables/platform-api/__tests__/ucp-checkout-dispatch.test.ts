@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { createCheckoutUcpHandlers } from "@chase-sets/checkout/server";
 import type { DiscoveryServices } from "@chase-sets/discovery/server";
+import type { OrderingOrderServices } from "@chase-sets/ordering/server";
 import { buildAccountCapabilityRegistry } from "@chase-sets/platform-runtime/api";
 import {
   createUcpEnvelope,
@@ -93,6 +94,7 @@ function fixture(
     searchItems?: (...args: never[]) => unknown;
     getItemDetail?: (...args: never[]) => unknown;
     getPurchase?: (...args: never[]) => unknown;
+    ordering?: unknown;
     retainedQuote?: unknown;
     paymentStatus?: string | null;
     previewUnavailable?: boolean;
@@ -262,9 +264,11 @@ function fixture(
           projectors: [],
         },
       },
-      ordering: options.getPurchase
-        ? { orders: { getPurchase: options.getPurchase, getSale: vi.fn(async () => null) } }
-        : undefined,
+      ordering:
+        options.ordering ??
+        (options.getPurchase
+          ? { orders: { getPurchase: options.getPurchase, getSale: vi.fn(async () => null) } }
+          : undefined),
       ...(options.paymentPublicConfig === undefined ? {} : { payments: { publicConfig: options.paymentPublicConfig } }),
       ...(options.unavailableUcpCapabilities ? { checkout: {}, discovery: {}, ordering: {} } : {}),
     },
@@ -472,6 +476,57 @@ afterEach(() => {
 });
 
 describe("mounted UCP product capabilities", () => {
+  it.each([
+    ["absent Ordering", undefined],
+    ["purchase only", { orders: { getPurchase: vi.fn(async () => null) } }],
+    ["sale only", { orders: { getSale: vi.fn(async () => null) } }],
+    ["malformed sale", { orders: { getPurchase: vi.fn(async () => null), getSale: true } }],
+  ])("leaves UCP Orders unwired with %s", async (_name, ordering) => {
+    expect(await expectTransportParity("get_order", { id: "ord_missing" }, { ordering })).toMatchObject({
+      ucp: { status: "error" },
+      messages: [{ code: "operation_not_wired" }],
+    });
+  });
+
+  it("uses a purchase-only Ordering port for Checkout order facts", async () => {
+    const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async () => routeOrder);
+    const orders = { getPurchase };
+    const f = fixture({ ordering: { orders }, session: { order_ids: [routeOrder.order_id] } });
+
+    const result = await f.call("rest", "get_checkout");
+    expectUcpCapture(result, { operation: "get_checkout", kind: "resource" });
+    expect(getPurchase).toHaveBeenCalledExactlyOnceWith(routeOrder.order_id, buyer.accountId);
+    expect(getPurchase.mock.contexts[0]).toBe(orders);
+  });
+
+  it("reads purchase then sale with the linked account and original receiver on all transports", async () => {
+    const seller = { ...buyer, accountId: routeOrder.seller_account_id };
+    const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async (_id, accountId) =>
+      accountId === buyer.accountId ? routeOrder : null,
+    );
+    const getSale = vi.fn<OrderingOrderServices["getSale"]>(async () => routeOrder);
+    const orders = { getPurchase, getSale };
+    const callOptions = { id: routeOrder.order_id };
+    const purchase = await expectTransportParity("get_order", callOptions, { ordering: { orders } });
+    expectUcpCapture(purchase, { operation: "get_order", kind: "resource" });
+    expect(purchase).toMatchObject({
+      permalink_url: `https://marketplace.example/account/purchases/${routeOrder.order_id}`,
+    });
+    expect(getSale).not.toHaveBeenCalled();
+
+    getPurchase.mockClear();
+    const sale = await expectTransportParity("get_order", callOptions, { ordering: { orders }, actor: seller });
+    expectUcpCapture(sale, { operation: "get_order", kind: "resource" });
+    expect(sale).toMatchObject({ permalink_url: `https://marketplace.example/account/sales/${routeOrder.order_id}` });
+    for (const lookup of [getPurchase, getSale]) {
+      expect(lookup.mock.calls).toEqual(Array.from({ length: 3 }, () => [routeOrder.order_id, seller.accountId]));
+      for (const receiver of lookup.mock.contexts) expect(receiver).toBe(orders);
+    }
+    for (const [index, purchaseCall] of getPurchase.mock.invocationCallOrder.entries()) {
+      expect(purchaseCall).toBeLessThan(getSale.mock.invocationCallOrder[index]!);
+    }
+  });
+
   it.each(["rest", "legacy", "modern"] as const)(
     "keeps unavailable owner operations unwired on %s",
     async (transport) => {
@@ -1089,7 +1144,7 @@ const routeOrder = {
   ],
   inventory_holds: [],
   money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },
-};
+} satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getSale"]>>>;
 
 function stateFixtureOptions(title: (typeof STATE_TITLES)[number]): FixtureOptions {
   switch (title) {
