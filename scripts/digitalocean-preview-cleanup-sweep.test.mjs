@@ -766,7 +766,13 @@ describe("digitalocean-preview-cleanup-sweep", () => {
       listDatabaseClusters: async () => [{ id: "synthetic-legacy", name: "preview-pr-41-postgres" }],
       commandOutput,
     });
-    expect(record.result).toBe("failure");
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: [
+        `Preview Terraform database binding could not be verified (${response instanceof Error ? "absence-list" : "absence-proof"}).`,
+      ],
+    });
     expect(commandOutput.mock.calls.map(([command]) => command)).toEqual(["terraform", "aws"]);
     expect(await readdir(options.runnerTemp)).toEqual([]);
     expect(JSON.stringify(record)).not.toContain("synthetic-private");
@@ -788,8 +794,44 @@ describe("digitalocean-preview-cleanup-sweep", () => {
       listDatabaseClusters: async () => [{ id: "synthetic-legacy", name: "preview-pr-41-postgres" }],
       commandOutput,
     });
-    expect(record.result).toBe("failure");
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: ["Preview Terraform database binding could not be verified (backend-identity)."],
+    });
     expect(commandOutput).not.toHaveBeenCalled();
+    expect(await readdir(options.runnerTemp)).toEqual([]);
+  });
+
+  it.each([
+    ["backend-read", [], new Error("synthetic-private-backend-error")],
+    ["state-pull", ["terraform"], new Error("synthetic-private-command-error")],
+    ["state-binding", ["terraform"], "synthetic-private-state-body"],
+  ])("reports a sanitized pre-import %s failure without writes", async (stage, commands, response) => {
+    const options = databaseFixture(41);
+    const commandOutput = vi.fn(async () => {
+      if (response instanceof Error) throw response;
+      return response;
+    });
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+      readBackend: async () => {
+        if (stage === "backend-read") throw response;
+        return syntheticBackend(41);
+      },
+      listDatabaseClusters: async () => [{ id: "synthetic-legacy", name: "preview-pr-41-postgres" }],
+      commandOutput,
+    });
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      selectedCluster: null,
+      errors: [`Preview Terraform database binding could not be verified (${stage}).`],
+    });
+    expect(JSON.stringify(record)).not.toContain("synthetic-private");
+    expect(commandOutput.mock.calls.map(([command]) => command)).toEqual(commands);
+    if (commands.length > 0) {
+      expect(commandOutput.mock.calls[0][1]).toEqual([`-chdir=${options.terraformDirectory}`, "state", "pull"]);
+    }
     expect(await readdir(options.runnerTemp)).toEqual([]);
   });
 

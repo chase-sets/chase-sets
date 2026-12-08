@@ -1562,8 +1562,10 @@ function previewDatabaseTerraform(options, dependencies) {
     throw new Error("Unexpected Terraform environment.");
   }
   const terraform = (args, timeout) => output("terraform", [`-chdir=${directory}`, ...args], { env, timeout });
-  const pull = async () => {
+  const pull = async (onStage) => {
+    onStage?.("backend-read");
     const { backend } = await readBackend(join(directory, ".terraform", "terraform.tfstate"));
+    onStage?.("backend-identity");
     const config = backend?.config;
     if (
       backend?.type !== "s3" ||
@@ -1577,33 +1579,35 @@ function previewDatabaseTerraform(options, dependencies) {
       throw new Error("Unexpected preview state backend.");
     }
 
+    onStage?.("state-pull");
     const raw = await terraform(["state", "pull"], PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS);
     if (raw === "") {
       // A successful, bounded listing distinguishes absence from an empty or unreadable object.
-      const objects = JSON.parse(
-        await output(
-          "aws",
-          [
-            "s3api",
-            "list-objects-v2",
-            "--bucket",
-            DEFAULT_STATE_BUCKET,
-            "--prefix",
-            key,
-            "--endpoint-url",
-            DEFAULT_SPACES_ENDPOINT,
-            "--region",
-            "us-east-1",
-            "--max-keys",
-            "1",
-            "--no-paginate",
-            "--no-cli-pager",
-            "--output",
-            "json",
-          ],
-          { env: { ...env, AWS_MAX_ATTEMPTS: "1" }, timeout: PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS },
-        ),
+      onStage?.("absence-list");
+      const listing = await output(
+        "aws",
+        [
+          "s3api",
+          "list-objects-v2",
+          "--bucket",
+          DEFAULT_STATE_BUCKET,
+          "--prefix",
+          key,
+          "--endpoint-url",
+          DEFAULT_SPACES_ENDPOINT,
+          "--region",
+          "us-east-1",
+          "--max-keys",
+          "1",
+          "--no-paginate",
+          "--no-cli-pager",
+          "--output",
+          "json",
+        ],
+        { env: { ...env, AWS_MAX_ATTEMPTS: "1" }, timeout: PREVIEW_STATE_RETIREMENT_COMMAND_TIMEOUT_MS },
       );
+      onStage?.("absence-proof");
+      const objects = JSON.parse(listing);
       if (
         objects?.Name !== DEFAULT_STATE_BUCKET ||
         objects?.Prefix !== key ||
@@ -1616,6 +1620,7 @@ function previewDatabaseTerraform(options, dependencies) {
         throw new Error("Exact preview state absence was not proved.");
       }
     }
+    onStage?.("state-binding");
     return {
       binding: raw === "" ? null : previewDatabaseBinding(raw),
       proof: createHash("sha256")
@@ -1852,11 +1857,14 @@ export async function importPreviewDatabaseClusterIntoTerraformState(options, de
   const [selected] = matchingClusters;
   let backend;
   let state;
+  let stage = "terraform-environment";
   try {
     backend = previewDatabaseTerraform({ ...options, prNumber, terraformDirectory }, dependencies);
-    state = await backend.pull();
+    state = await backend.pull((currentStage) => {
+      stage = currentStage;
+    });
   } catch {
-    record.errors.push("Preview Terraform database binding could not be verified.");
+    record.errors.push(`Preview Terraform database binding could not be verified (${stage}).`);
     return record;
   }
 
