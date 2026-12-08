@@ -254,6 +254,92 @@ afterEach(() => {
 });
 
 describe("read-after-write route inventory guard", () => {
+  it("requires a real API mutation and its source projection for API receipts without browser routes", async () => {
+    const root = createTempRepo();
+    const sourceFile = "bounded-contexts/checkout/features/sessions/api/start.ts";
+    const surface = `api-route:${sourceFile}:POST /start`;
+    writeFileSync(
+      path.join(root, sourceFile),
+      'import { Hono } from "hono"; export function startRoutes() { const app = new Hono(); app.post("/start", (c) => c.json({})); return app; }',
+    );
+    const entry = {
+      id: "checkout.start-api-receipt",
+      kind: "api-receipt",
+      owner: "checkout",
+      risk: "important",
+      freshnessSlo: { flowClass: "important-self-refresh", p95Ms: 1000, p99Ms: 2500 },
+      source: { apiContextName: "checkout", mutationSurface: surface },
+      destination: {
+        apiContextName: "checkout",
+        apiRoutePath: "/account/checkout-sessions/:sessionId",
+        readModelTables: ["checkout_session_pages"],
+        transientRecovery: recovery("pending-projection"),
+      },
+    };
+    const check = async (candidate, overrides = {}) =>
+      (
+        await validate(
+          root,
+          createContextManifest(root, {
+            readAfterWriteRouteInventory: [candidate],
+            mutationConsistencyInventory: [
+              {
+                id: "checkout.start-api-snapshot",
+                owner: "checkout",
+                risk: "important",
+                strategy: "snapshot-return",
+                surfaces: [surface],
+                visibleDestination: { description: "Session snapshot returned by the command." },
+                proof: {
+                  authoritativeResponse: "Returns the committed session snapshot",
+                  tests: ["source route fixture"],
+                },
+              },
+            ],
+            ...overrides,
+          }),
+        )
+      ).violations;
+    expect(await check(entry)).toEqual([]);
+    for (const source of [
+      {},
+      { ...entry.source, apiContextName: "unknown" },
+      { ...entry.source, mutationSurface: `${surface}-not-mounted` },
+    ]) {
+      expect(await check({ ...entry, source })).toEqual([
+        expect.stringContaining("API receipt source must name a discovered mutating API route in its source context"),
+      ]);
+    }
+    const projectionGroups = [
+      {
+        projectionName: "checkout.session-projection",
+        sourceContextNames: ["catalog"],
+        ownedTables: ["checkout_session_pages"],
+      },
+    ];
+    expect(await check(entry, { projectionGroups })).toEqual([
+      expect.stringContaining("API receipt source context does not feed destination table 'checkout_session_pages'"),
+    ]);
+    expect(await check({ ...entry, destination: { ...entry.destination, readModelTables: ["wrong_pages"] } })).toEqual(
+      expect.arrayContaining([expect.stringContaining("matching readFreshnessRoutes dependencies do not")]),
+    );
+    expect(await check({ ...entry, destination: { ...entry.destination, readModelTables: [] } })).toEqual([
+      expect.stringContaining("API receipt destination must declare its exact readModelTables"),
+    ]);
+    expect(await check({ ...entry, source: { ...entry.source, helperUses: ["appendFreshWriteToken"] } })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("API receipt source cannot declare browser route or helper coverage"),
+      ]),
+    );
+    const { kind: _api, ...browser } = entry;
+    expect(await check(browser)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("source.routeId must reference a deployable route"),
+        expect.stringContaining("destination.routeId must reference a deployable route"),
+      ]),
+    );
+  });
+
   it("attributes helpers and actions behind a same-context feature route re-export", async () => {
     const root = createTempRepo();
     const adapter = "bounded-contexts/checkout/routes/checkout-start.tsx";

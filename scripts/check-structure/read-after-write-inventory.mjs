@@ -1618,6 +1618,7 @@ function validateInventoryEntry(options) {
     apiRoutePathsByContext,
     routesById,
     tableOwnersByContext,
+    mutationSurfacesById,
     violations,
   } = options;
   const entryLabel = `${context.root}/context.json readAfterWriteRouteInventory[${index}]`;
@@ -1639,6 +1640,30 @@ function validateInventoryEntry(options) {
     violations.push(`${entryLabel}: risk must be one of ${[...supportedRiskClassifications].sort().join(", ")}`);
   }
 
+  const apiReceipt = entry.kind === "api-receipt";
+  if (entry.kind !== undefined && !apiReceipt) {
+    violations.push(`${entryLabel}: kind must be 'api-receipt' when provided`);
+  }
+  let apiReceiptSourceContext;
+  if (apiReceipt) {
+    const source = entry.source;
+    const surface = mutationSurfacesById.get(source?.mutationSurface);
+    if (
+      !contextsByName.has(source?.apiContextName) ||
+      surface?.kind !== "api-route" ||
+      surface.contextName !== source.apiContextName
+    ) {
+      violations.push(
+        `${entryLabel}: API receipt source must name a discovered mutating API route in its source context`,
+      );
+    } else {
+      apiReceiptSourceContext = surface.contextName;
+    }
+    if ("exception" in entry) {
+      violations.push(`${entryLabel}: API receipt entries must declare exact freshness, not an exception`);
+    }
+  }
+
   for (const sectionName of ["source", "destination"]) {
     if (!isPlainObject(entry[sectionName])) {
       violations.push(`${entryLabel}: ${sectionName} must be an object`);
@@ -1655,8 +1680,14 @@ function validateInventoryEntry(options) {
     }
 
     const routeIds = [section.routeId, ...(section.routeIds ?? [])].filter(isNonEmptyString);
-    if (sectionName !== "exception" && routeIds.length === 0) {
+    if (!apiReceipt && sectionName !== "exception" && routeIds.length === 0) {
       violations.push(`${entryLabel}: ${sectionName}.routeId must reference a deployable route`);
+    }
+    if (
+      apiReceipt &&
+      ["routeId", "routeIds", "helperUses", "files", "postWriteHandoffs"].some((key) => key in section)
+    ) {
+      violations.push(`${entryLabel}: API receipt ${sectionName} cannot declare browser route or helper coverage`);
     }
 
     for (const routeId of routeIds) {
@@ -1750,6 +1781,22 @@ function validateInventoryEntry(options) {
     return entry;
   }
 
+  if (apiReceipt) {
+    const tables = destination.readModelTables;
+    if (!isNonEmptyStringArray(tables) || "projectionDependencies" in destination) {
+      violations.push(`${entryLabel}: API receipt destination must declare its exact readModelTables`);
+      return entry;
+    }
+    if (apiReceiptSourceContext) {
+      for (const table of tables) {
+        const owners = tableOwnersByContext.get(destination.apiContextName)?.get(table) ?? [];
+        if (!owners.some((owner) => owner.sourceContextNames?.includes(apiReceiptSourceContext))) {
+          violations.push(`${entryLabel}: API receipt source context does not feed destination table '${table}'`);
+        }
+      }
+    }
+  }
+
   validateInventoryFreshnessDependencies({
     entryLabel,
     sectionLabel: "destination",
@@ -1788,6 +1835,7 @@ export async function validateReadAfterWriteRouteInventory(options) {
   const helperUsages = await collectFreshWriteHelperUsage({ repoRoot, contextManifests });
   const rawPostWriteHandoffMetadataUsages = await collectRawPostWriteHandoffMetadataUsage({ repoRoot });
   const mutationSurfaces = await collectMutationConsistencySurfaces({ repoRoot, contextManifests });
+  const mutationSurfacesById = new Map(mutationSurfaces.map((surface) => [surface.id, surface]));
   const { helpersUsedByFile, helpersUsedByRoute } = collectHelperUsageIndexes(helperUsages);
   const violations = [];
   const warnings = [];
@@ -1840,6 +1888,7 @@ export async function validateReadAfterWriteRouteInventory(options) {
       apiRoutePathsByContext: indexes.apiRoutePathsByContext,
       routesById: indexes.routesById,
       tableOwnersByContext: indexes.tableOwnersByContext,
+      mutationSurfacesById,
       violations,
     });
     if (!validatedEntry) {
@@ -1889,8 +1938,14 @@ export async function validateReadAfterWriteRouteInventory(options) {
       risk: validatedEntry.risk ?? "(missing risk)",
       flowClass: validatedEntry.freshnessSlo?.flowClass ?? "(exception)",
       freshnessSlo: formatFreshnessSlo(validatedEntry.freshnessSlo),
-      sourceRoute: sectionRouteIds(validatedEntry.source).join(", ") || "(missing source)",
-      destinationRoute: sectionRouteIds(validatedEntry.destination).join(", ") || "(missing destination)",
+      sourceRoute:
+        validatedEntry.kind === "api-receipt"
+          ? (validatedEntry.source?.mutationSurface ?? "(missing source)")
+          : sectionRouteIds(validatedEntry.source).join(", ") || "(missing source)",
+      destinationRoute:
+        validatedEntry.kind === "api-receipt"
+          ? "(API receipt)"
+          : sectionRouteIds(validatedEntry.destination).join(", ") || "(missing destination)",
       apiRoute: validatedEntry.destination?.apiContextName
         ? `${validatedEntry.destination.apiContextName}${validatedEntry.destination.apiRoutePath ?? ""}`
         : "(exception)",

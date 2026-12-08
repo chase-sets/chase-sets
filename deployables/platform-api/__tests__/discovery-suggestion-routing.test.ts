@@ -3,7 +3,13 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySuggestionReader, type DiscoveryServices } from "@chase-sets/discovery/server";
-import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
+import { recordCommittedEvents, type StoredEvent } from "@chase-sets/event-core";
+import {
+  CHASE_SETS_COMMIT_RECEIPT_HEADER,
+  CHASE_SETS_READ_AFTER_WRITE_HEADER,
+  decodeCommitReceipt,
+  encodeFreshWriteReceipt,
+} from "@chase-sets/http/responses";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 import { createPlatformDiscoverySuggestionReader } from "../src/discovery-suggestion-reader";
@@ -66,12 +72,52 @@ it.each([
       },
     };
     const authorization = "Bearer revoked-discovery-test";
-    const resolveActor = vi.fn(async (request: Request) =>
-      request.headers.get("Authorization") === authorization ? grantActor : null,
-    );
+    const catalogAuthorization = "Bearer catalog-publisher-fixture";
+    const catalogActor: ResolvedActor = {
+      ...grantActor,
+      agentGrant: undefined,
+      roleKey: "platform-admin",
+      permissions: ["catalog.manage"],
+    };
+    const resolveActor = vi.fn(async (request: Request) => {
+      const header = request.headers.get("Authorization");
+      if (header === catalogAuthorization) return catalogActor;
+      return header === authorization ? grantActor : null;
+    });
     const isActiveGrant = vi.fn(async (_accountId: string, _grantId: string) => false);
     const unused = createServiceProxy();
     const runtime = createRouteInventoryRuntime({
+      catalog: Object.create(unused as object, {
+        items: {
+          value: {
+            commandHandler: async (input: unknown) => {
+              expect(input).toMatchObject({
+                streamId: "catalog.item-cat_fixture",
+                command: { type: "PublishCatalogItem" },
+              });
+              const at = new Date().toISOString() as StoredEvent["occurredAt"];
+              // Stand in for the committed append, not for the route or its receipt encoder.
+              recordCommittedEvents([
+                {
+                  eventId: "evt_catalog" as StoredEvent["eventId"],
+                  streamId: "catalog.item-cat_fixture",
+                  streamVersion: 1,
+                  globalPosition: "42" as StoredEvent["globalPosition"],
+                  tenantId: "tenant-1" as StoredEvent["tenantId"],
+                  eventType: "catalog.catalog-item.published",
+                  payload: {},
+                  metadata: {},
+                  occurredAt: at,
+                  recordedAt: at,
+                  performedByUserId: "user-1" as StoredEvent["performedByUserId"],
+                  forAccountId: "account-1" as StoredEvent["forAccountId"],
+                },
+              ]);
+              return { version: 1, state: { status: "published" } };
+            },
+          },
+        },
+      }),
       identity: Object.create(unused as object, {
         agentGrantRevocations: { value: { isActiveGrant }, enumerable: true },
       }),
@@ -168,10 +214,15 @@ it.each([
     expect(write.status).toBe(404);
     expect(suggestItems).toHaveBeenCalledTimes(2);
 
-    const receipt = encodeFreshWriteReceipt({
-      observedAtMs: Date.now(),
-      sources: [{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }],
+    const published = await app.request("/api/catalog/items/cat_fixture/publish", {
+      method: "POST",
+      headers: { Authorization: catalogAuthorization, "Content-Type": "application/json" },
+      body: "{}",
     });
+    expect(published.status).toBe(200);
+    const sources = decodeCommitReceipt(published.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER));
+    expect(sources).toEqual([{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }]);
+    const receipt = encodeFreshWriteReceipt({ observedAtMs: Date.now(), sources });
     const headers = { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt };
     // A receipt on an ordinary item read still waits only on its own dependencies.
     const receiptItem = await app.request(root + "/suggestion", { headers });
