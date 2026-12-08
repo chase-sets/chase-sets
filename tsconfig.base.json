@@ -960,6 +960,9 @@
       "@chase-sets/platform-runtime/worker-jobs": [
         "./infrastructure/platform-runtime/worker-jobs.ts"
       ],
+      "@chase-sets/platform-runtime/worker-lease": [
+        "./infrastructure/platform-runtime/worker-lease.ts"
+      ],
       "@chase-sets/platform-runtime/worker-observer": [
         "./infrastructure/platform-runtime/worker-observer.ts"
       ],
