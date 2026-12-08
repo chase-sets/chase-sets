@@ -17,13 +17,12 @@ import {
 import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
-  createCheckoutUcpHandlers,
   createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
+  createMountedCheckoutUcpHandlers,
   createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
   type CheckoutOfferAcceptanceTermsSource,
-  type CheckoutServices,
 } from "@chase-sets/checkout/server";
 import {
   createSavedListAnalyticsRecorder,
@@ -605,11 +604,9 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   } satisfies PlatformIdentityServices;
   const {
     discovery: discoveryServices,
-    checkout: checkoutServices,
     payments: paymentsServices,
   }: Readonly<{
     discovery?: Pick<DiscoveryServices, "items">;
-    checkout?: Pick<CheckoutServices, "sessions">;
     payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
   }> = runtime.services;
   const orderingBindings = createMountedOrderingApiBindings(
@@ -620,14 +617,12 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
   const paymentHandoff = createPaymentsUcpPublicHandoff(paymentsServices?.publicConfig);
-  const checkoutUcpHandlers = checkoutServices?.sessions
-    ? createCheckoutUcpHandlers(checkoutServices, {
-        checkoutClosed: options.checkoutClosed,
-        paymentHandoff,
-        getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
-        getOrderFacts: createCheckoutUcpOrderFactsReader(orderingBindings.getPurchase),
-      })
-    : undefined;
+  const checkoutUcpHandlers = createMountedCheckoutUcpHandlers(runtime.services.checkout, () => ({
+    checkoutClosed: options.checkoutClosed,
+    paymentHandoff,
+    getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
+    getOrderFacts: createCheckoutUcpOrderFactsReader(orderingBindings.getPurchase),
+  }));
   const orderingUcpHandlers = orderingBindings.ucpHandlers;
   const moduleMcpHandlers = buildMcpHandlersFromModules(runtime.mountedModules);
   const toolHandlers = applyCheckoutClosedMcpPolicy(
