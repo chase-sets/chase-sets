@@ -1,9 +1,17 @@
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import { module as discoveryModule } from "@chase-sets/discovery";
+import { contextManifest as discoveryManifest, module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySuggestionReader, type DiscoveryServices } from "@chase-sets/discovery/server";
-import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
+import { recordCommittedEvents, type StoredEvent } from "@chase-sets/event-core";
+import {
+  CHASE_SETS_COMMIT_RECEIPT_HEADER,
+  CHASE_SETS_READ_AFTER_WRITE_HEADER,
+  CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
+  decodeCommitReceipt,
+  encodeFreshWriteReceipt,
+} from "@chase-sets/http/responses";
+import { resolveApiHostMounts } from "@chase-sets/platform-runtime/api";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 import { createPlatformDiscoverySuggestionReader } from "../src/discovery-suggestion-reader";
@@ -66,12 +74,53 @@ it.each([
       },
     };
     const authorization = "Bearer revoked-discovery-test";
-    const resolveActor = vi.fn(async (request: Request) =>
-      request.headers.get("Authorization") === authorization ? grantActor : null,
-    );
+    const catalogAuthorization = "Bearer catalog-publisher-fixture";
+    const catalogActor: ResolvedActor = {
+      ...grantActor,
+      agentGrant: undefined,
+      roleKey: "platform-admin",
+      permissions: ["catalog.manage"],
+    };
+    const resolveActor = vi.fn(async (request: Request) => {
+      const header = request.headers.get("Authorization");
+      if (header === catalogAuthorization) return catalogActor;
+      return header === authorization ? grantActor : null;
+    });
     const isActiveGrant = vi.fn(async (_accountId: string, _grantId: string) => false);
     const unused = createServiceProxy();
     const runtime = createRouteInventoryRuntime({
+      catalog: Object.create(unused as object, {
+        items: {
+          value: {
+            previewBulkPublish: async () => ({ items: [] }),
+            commandHandler: async (input: unknown) => {
+              expect(input).toMatchObject({
+                streamId: "catalog.item-cat_fixture",
+                command: { type: "PublishCatalogItem" },
+              });
+              const at = new Date().toISOString() as StoredEvent["occurredAt"];
+              // Stand in for the committed append, not for the route or its receipt encoder.
+              recordCommittedEvents([
+                {
+                  eventId: "evt_catalog" as StoredEvent["eventId"],
+                  streamId: "catalog.item-cat_fixture",
+                  streamVersion: 1,
+                  globalPosition: "42" as StoredEvent["globalPosition"],
+                  tenantId: "tenant-1" as StoredEvent["tenantId"],
+                  eventType: "catalog.catalog-item.published",
+                  payload: {},
+                  metadata: {},
+                  occurredAt: at,
+                  recordedAt: at,
+                  performedByUserId: "user-1" as StoredEvent["performedByUserId"],
+                  forAccountId: "account-1" as StoredEvent["forAccountId"],
+                },
+              ]);
+              return { version: 1, state: { status: "published" } };
+            },
+          },
+        },
+      }),
       identity: Object.create(unused as object, {
         agentGrantRevocations: { value: { isActiveGrant }, enumerable: true },
       }),
@@ -84,26 +133,54 @@ it.each([
         googleShoppingSync: unused,
       },
     });
-    let catalogPosition = "7";
-    const projectionName = "discovery-item-detail-projection";
-    const projectionGroups = runtime.projectionGroups.map((group) =>
-      group.targetContextName === "discovery" && group.projectionName === projectionName
-        ? {
-            ...group,
-            subscriptionRunners: [
-              {
-                sourceContextName: "catalog",
-                refreshStatus: async () => ({ lastGlobalPosition: catalogPosition, state: "running" }),
-              },
-            ],
-          }
-        : group,
-    );
+    const searchProjection = "discovery-search-item-projection";
+    const detailProjection = "discovery-item-detail-projection";
+    const marketProjection = "discovery-market-projection";
+    const catalogPositions = new Map([
+      [searchProjection, "7"],
+      [detailProjection, "42"],
+      [marketProjection, "42"],
+    ]);
+    const projectionGroups = runtime.projectionGroups.map((group) => {
+      if (group.targetContextName !== "discovery" || !catalogPositions.has(group.projectionName)) return group;
+      expect(group.sourceContextNames).toContain("catalog");
+      return {
+        ...group,
+        subscriptionRunners: [
+          {
+            sourceContextName: "catalog",
+            refreshStatus: async () => ({
+              lastGlobalPosition: catalogPositions.get(group.projectionName)!,
+              state: "running",
+            }),
+          },
+        ],
+      };
+    });
     const app = Reflect.apply(buildPlatformApiApp, undefined, [
       { ...runtime, projectionGroups },
       { runtimeProfile, resolveActor, readConsistency: { timeoutMs: 0 } },
     ]);
     const root = "/api/marketplace/items";
+    const inventory = discoveryManifest.readAfterWriteRouteInventory.find(
+      (entry) => entry.id === "discovery.catalog-publish-to-suggestions-receipt",
+    );
+    const destination = inventory?.destination;
+    expect(destination).toMatchObject({
+      apiContextName: "discovery",
+      apiMountPath: "/api/marketplace",
+      apiRoutePath: "/items/suggest",
+    });
+    const mounts = resolveApiHostMounts(runtime as unknown as Parameters<typeof resolveApiHostMounts>[0]).filter(
+      (mount) => mount.contextName === destination?.apiContextName && mount.mountPath === destination?.apiMountPath,
+    );
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]).toMatchObject({
+      readFreshnessRoutes: expect.arrayContaining([
+        expect.objectContaining({ routePath: "/items/suggest", methods: ["GET", "HEAD"], useServingContext: true }),
+      ]),
+      router: { routes: expect.arrayContaining([expect.objectContaining({ method: "GET", path: "/items/suggest" })]) },
+    });
 
     const blank = await app.request(root + "/suggest?q=%20");
     expect(blank.status).toBe(200);
@@ -159,37 +236,62 @@ it.each([
     expect(write.status).toBe(404);
     expect(suggestItems).toHaveBeenCalledTimes(2);
 
-    // The item-detail freshness declaration currently also matches /items/suggest.
-    const receipt = encodeFreshWriteReceipt({
-      observedAtMs: Date.now(),
-      sources: [{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }],
-    });
+    const catalogWrite = {
+      method: "POST",
+      headers: { Authorization: catalogAuthorization, "Content-Type": "application/json" },
+      body: "{}",
+    };
+    const previewResponse = await app.request("/api/catalog/items/bulk-publish/preview", catalogWrite);
+    expect(previewResponse.status).toBe(200);
+    expect(previewResponse.headers.has(CHASE_SETS_COMMIT_RECEIPT_HEADER)).toBe(false);
+
+    const published = await app.request("/api/catalog/items/cat_fixture/publish", catalogWrite);
+    expect(published.status).toBe(200);
+    const sources = decodeCommitReceipt(published.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER));
+    expect(sources).toEqual([{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }]);
+    const receipt = encodeFreshWriteReceipt({ observedAtMs: Date.now(), sources });
     const headers = { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt };
-    const stale = await app.request(root + "/suggest?q=ember", { headers });
-    expect(stale.status).toBe(503);
-    expect(await stale.json()).toMatchObject({
-      error: {
-        code: "projection_freshness_timeout",
-        pending: [{ targetContextName: "discovery", projectionName, lastGlobalPosition: "7" }],
-      },
-    });
-    expect(suggestItems).toHaveBeenCalledTimes(2);
+    // A receipt on an ordinary item read still waits only on its own dependencies.
+    const receiptItem = await app.request(root + "/suggestion", { headers });
+    expect(receiptItem.status).toBe(404);
+    expect(getItemDetail.mock.calls).toEqual([["suggestion"], ["suggestion"]]);
 
-    const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
-    expect(staleHead.status).toBe(503);
-    expect(await staleHead.text()).toBe("");
-    expect(suggestItems).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenCalledTimes(backend === "reader" ? 2 : 0);
+    async function expectSuggestionPending(projectionName: string, requestHeaders = headers) {
+      const stale = await app.request(root + "/suggest?q=ember", { headers: requestHeaders });
+      expect(stale.status).toBe(503);
+      expect(await stale.json()).toMatchObject({
+        error: {
+          code: "projection_freshness_timeout",
+          pending: [{ targetContextName: "discovery", projectionName, lastGlobalPosition: "7" }],
+        },
+      });
+      const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers: requestHeaders });
+      expect(staleHead.status).toBe(503);
+      expect(await staleHead.text()).toBe("");
+      expect(suggestItems).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(backend === "reader" ? 2 : 0);
+    }
 
-    catalogPosition = "42";
+    const conflictingHint = { ...headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: "fulfillment" };
+    await expectSuggestionPending(searchProjection);
+    await expectSuggestionPending(searchProjection, conflictingHint);
+    // Keep the pre-existing item-detail and market gates matched by /items/:id.
+    catalogPositions.set(searchProjection, "42");
+    for (const projectionName of [detailProjection, marketProjection]) {
+      catalogPositions.set(projectionName, "7");
+      await expectSuggestionPending(projectionName);
+      await expectSuggestionPending(projectionName, conflictingHint);
+      catalogPositions.set(projectionName, "42");
+    }
+
     const current = await app.request(root + "/suggest?q=ember", {
-      headers: { ...headers, Authorization: authorization, Cookie: "synthetic=session" },
+      headers: { ...conflictingHint, Authorization: authorization, Cookie: "synthetic=session" },
     });
     expect(current.status).toBe(200);
     expect(await current.json()).toEqual({ items, count: 1 });
     expect(suggestItems).toHaveBeenCalledTimes(3);
 
-    const currentHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
+    const currentHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers: conflictingHint });
     expect(currentHead.status).toBe(200);
     expect(currentHead.headers.get("content-type")).toContain("application/json");
     expect(await currentHead.text()).toBe("");
