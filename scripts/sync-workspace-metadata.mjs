@@ -352,10 +352,17 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     keys: entries.map(([key]) => key),
     entries,
     ...(reviewsLocalePaths.includes(filePath) && {
-      reviewProperties: expression.properties.map((property, index) => ({
-        key: entries[index][0],
-        literal: `  ${property.getText(sourceFile)},\n`,
-      })),
+      reviewProperties: expression.properties.map((property, index) => {
+        const [key, value] = entries[index];
+        const { name, initializer } = property;
+        const wrappedKey = ts.isComputedPropertyName(name) && unwrapExpression(name.expression) !== name.expression;
+        // A wrapper can reference types that only exist in the authored module.
+        const text =
+          wrappedKey || unwrapExpression(initializer) !== initializer
+            ? `${JSON.stringify(key)}: ${JSON.stringify(value)}`
+            : property.getText(sourceFile);
+        return { key, literal: `  ${text},\n` };
+      }),
     }),
     ...(compatibility && { compatibility }),
     ...(filePath === pricingHealthLocale && {
@@ -489,7 +496,7 @@ function buildReputationCompatibility(leafModules) {
     if (!module) {
       throw new Error(`Reputation compatibility requires the Reviews catalog "${filePath}".`);
     }
-    return module.reviewProperties;
+    return module.reviewProperties.filter(({ key }) => key.startsWith("reputation."));
   });
   // The old catalog placed notifications just before the context-only rating copy.
   const isNotification = ({ key }) => key.startsWith("reputation.features.reviews.integrations.notifications.");
@@ -509,6 +516,9 @@ function buildReputationCompatibility(leafModules) {
 }
 
 function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
+  const needsReputationCompatibility =
+    trackedModulePaths.includes(legacyReputationLocale) ||
+    reviewsLocalePaths.some((filePath) => trackedModulePaths.includes(filePath));
   const sources = new Map();
   const generatedPaths = [];
   for (const filePath of [...new Set(trackedModulePaths)].sort()) {
@@ -543,10 +553,7 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
       }),
   ]);
   const outputPathSet = new Set([...namespaceDirectories].map((directory) => `${directory}.ts`));
-  if (
-    trackedModulePaths.includes(legacyReputationLocale) ||
-    reviewsLocalePaths.some((filePath) => sources.has(filePath))
-  ) {
+  if (needsReputationCompatibility) {
     outputPathSet.add(legacyReputationLocale);
   }
   const outputPaths = [...outputPathSet].sort((left, right) => left.localeCompare(right));
