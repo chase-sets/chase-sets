@@ -582,35 +582,108 @@ describe("owner-local localization bridge", () => {
     const fixture = await createMetadataFixture();
     const legacy = "contracts/localization/locales/en/pricing.ts";
     const owner = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+    const previousKey = "pricing.features.repricingPolicies.ui.shared.configuration.applied";
+    const nextKey = "pricing.features.repricingPolicies.ui.editor.create";
     const before = [
       "export const pricingEnglishTranslations = {",
-      '  "pricing.first": "First",',
+      `  "${previousKey}": "Applied",`,
       "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY",
     ].join("\n");
     const after = [
       "  // END GENERATED PRICING HEALTH COMPATIBILITY",
-      '  "pricing.last": "Last",',
+      `  "${nextKey}": "Create repricing policy",`,
       "} as const;",
       "",
     ].join("\n");
-    const stale = `${before}\n  "pricing.health": "Old",\n${after}`;
-    const generated = `${before}\n  "pricing.health": "Health {value}",\n${after}`;
+    const key = "pricing.features.pricingHealth.title";
+    const firstKey = "pricing.features.pricingHealth.goals.pending";
+    const stale = `${before}\n  "${key}": "Old",\n  "pricing.features.pricingHealth.retired": "Old",\n${after}`;
+    const generated = `${before}\n  "${firstKey}": "Pending",\n  "${key}": "Health {value}",\n${after}`;
     writeFixtureSource(fixture, legacy, stale);
-    writeFixtureSource(fixture, owner, 'export const health = {\n  "pricing.health": "Health {value}",\n} as const;\n');
+    writeFixtureSource(
+      fixture,
+      owner,
+      `export const health = {\n  "${firstKey}": "Pending",\n  "${key}": "Health {value}"\n} as const;\n`,
+    );
     fixture.trackedLocaleFiles.push(legacy);
     expect(() => syncWorkspaceMetadata(fixture)).toThrow(/requires both/);
     fixture.trackedLocaleFiles.push(owner);
     syncWorkspaceMetadata(fixture);
     const legacyPath = path.join(fixture.rootDir, legacy);
-    expect(readFileSync(legacyPath, "utf8")).toBe(generated);
-    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
+    const snapshotPath = path.join(fixture.rootDir, "contracts/localization/locales/en.ts");
+    const synced = readFileSync(legacyPath, "utf8");
+    expect.soft(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
+    const diagnostics = ts.createSourceFile(legacy, synced, ts.ScriptTarget.Latest).parseDiagnostics;
+    expect.soft(diagnostics.map(({ messageText }) => messageText)).toEqual([]);
+    expect(synced).toBe(generated);
+    expect(Object.entries(loadLocalizationModule(legacyPath, snapshotPath).pricingEnglishTranslations)).toEqual([
+      [previousKey, "Applied"],
+      [firstKey, "Pending"],
+      [key, "Health {value}"],
+      [nextKey, "Create repricing policy"],
+    ]);
+    expect(loadLocalizationModule(snapshotPath, snapshotPath).englishTranslations).toEqual({
+      "example.key": "Example",
+      [previousKey]: "Applied",
+      [firstKey]: "Pending",
+      [key]: "Health {value}",
+      [nextKey]: "Create repricing policy",
+    });
 
     writeFixtureSource(fixture, legacy, stale);
     expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).toThrow(/en\/pricing\.ts is stale/);
     expect(readFileSync(legacyPath, "utf8")).toBe(stale);
 
-    writeFixtureSource(fixture, legacy, generated.replace('"pricing.last"', '"pricing.health"'));
-    expect(() => syncWorkspaceMetadata(fixture)).toThrow(/Duplicate localization key "pricing\.health"/);
+    writeFixtureSource(fixture, legacy, generated.replace(`"${nextKey}"`, `"${key}"`));
+    expect(() => syncWorkspaceMetadata(fixture)).toThrow(
+      /Duplicate localization key "pricing\.features\.pricingHealth\.title"/,
+    );
+  });
+
+  it("rejects a Pricing Health end marker moved over the next sibling before writing any files", async () => {
+    const fixture = await createMetadataFixture();
+    const legacy = "contracts/localization/locales/en/pricing.ts";
+    const owner = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+    const sibling = '  "pricing.features.repricingPolicies.ui.editor.create": "Create repricing policy",';
+    const end = "  // END GENERATED PRICING HEALTH COMPATIBILITY";
+    const legacySource = [
+      "export const pricingEnglishTranslations = {",
+      "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY",
+      '  "pricing.features.pricingHealth.title": "Pricing Health",',
+      end,
+      sibling,
+      "} as const;",
+      "",
+    ].join("\n");
+    writeFixtureSource(fixture, legacy, legacySource);
+    writeFixtureSource(
+      fixture,
+      owner,
+      'export const health = { "pricing.features.pricingHealth.title": "Pricing Health", };',
+    );
+    fixture.trackedLocaleFiles.push(legacy, owner);
+    syncWorkspaceMetadata(fixture);
+
+    writeFixtureSource(fixture, legacy, legacySource.replace(`${end}\n${sibling}`, `${sibling}\n${end}`));
+    writeFixtureSource(
+      fixture,
+      "bounded-contexts/catalog/context.source.mjs",
+      'export const contextManifest = { contextName: "catalog" };',
+    );
+    const before = snapshotFiles(fixture.rootDir);
+    for (const check of [false, true]) {
+      expect
+        .soft(() => syncWorkspaceMetadata({ ...fixture, check }))
+        .toThrow(/Invalid pricing-health compatibility.*pricing\.features\.repricingPolicies\.ui\.editor\.create/);
+      expect.soft(snapshotFiles(fixture.rootDir)).toEqual(before);
+    }
+
+    writeFixtureSource(fixture, legacy, legacySource.replace('"Pricing Health"', '"Pricing" + " Health"'));
+    const nonliteral = snapshotFiles(fixture.rootDir);
+    for (const check of [false, true]) {
+      expect(() => syncWorkspaceMetadata({ ...fixture, check })).toThrow(/must be a string literal/);
+      expect(snapshotFiles(fixture.rootDir)).toEqual(nonliteral);
+    }
   });
 
   it("reports added, missing and deleted membership/output without mutation", async () => {
