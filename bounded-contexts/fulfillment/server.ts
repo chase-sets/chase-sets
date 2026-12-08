@@ -1,3 +1,4 @@
+export { createPostageLabelProvider } from "./support/runtime-support/postage-provider-binding";
 export {
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,

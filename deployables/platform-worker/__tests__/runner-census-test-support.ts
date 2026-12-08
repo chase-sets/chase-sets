@@ -4,9 +4,10 @@ import { getWorkerHostEntries, type WorkerHostRuntime } from "@chase-sets/platfo
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { getContextDatabaseEnvName } from "@chase-sets/platform-runtime/config-schema";
 import { workerContextRegistry } from "../src/context-registry";
-import { createAgentGrantRevocationWorkerPorts } from "../src/agent-webhook-runners";
+import { createAgentGrantRevocationWorkerPorts } from "@chase-sets/auth/server";
 import { getPlatformWorkerContextsForRuntimeProfile, loadConfig, type PlatformWorkerConfig } from "../src/config";
 import { createNoopNotificationAdapter } from "@chase-sets/outbound-messaging";
+import { collectNotificationOutboxContextNames } from "@chase-sets/notifications/server";
 
 // Services are deliberately inert. Composition may inspect capabilities, but
 // any database access during construction is a regression.
@@ -82,7 +83,12 @@ export function censusInput(profile: "landing" | "proof" | "public", enabled = t
   return {
     services,
     runtime,
-    ports: createAgentGrantRevocationWorkerPorts(runtime),
+    ports: {
+      ...createAgentGrantRevocationWorkerPorts(runtime),
+      googleShoppingMerchantClientForMode: () => {
+        throw new Error("census must not construct a merchant client");
+      },
+    },
     config,
     controlPlane,
     logger,
@@ -90,11 +96,7 @@ export function censusInput(profile: "landing" | "proof" | "public", enabled = t
     notification: {
       emailAdapter: createNoopNotificationAdapter("email"),
       mobileMessageAdapters: () => [],
-      outboxContextNames: new Set<string>(
-        workerContextRegistry
-          .filter((entry) => entry.manifest.hostPorts?.some((port) => port.portName === "notificationOutbox"))
-          .map((entry) => entry.contextName),
-      ),
+      outboxContextNames: collectNotificationOutboxContextNames(workerContextRegistry),
     },
   };
 }

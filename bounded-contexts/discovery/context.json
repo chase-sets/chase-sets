@@ -1,6 +1,81 @@
 {
   "scheduledJobs": [
     {
+      "id": "discovery.google-shopping-maintenance",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "googleShoppingMaintenanceIntervalMs"
+      },
+      "runnerExport": "createGoogleShoppingScheduledRunners",
+      "group": "scheduled",
+      "order": 126,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:discovery.google-shopping-maintenance"
+    },
+    {
+      "id": "discovery.google-shopping-diagnostics",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "googleShoppingDiagnosticsIntervalMs"
+      },
+      "runnerExport": "createGoogleShoppingScheduledRunners",
+      "group": "scheduled",
+      "order": 126,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:discovery.google-shopping-diagnostics"
+    },
+    {
+      "id": "discovery.google-shopping-full-sync-jobs",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": 1
+      },
+      "runnerExport": "createGoogleShoppingJobRunners",
+      "group": "jobs",
+      "order": 20,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:job:discovery.google-shopping-full-sync-jobs.lane-{lane}"
+    },
+    {
+      "id": "discovery.google-shopping-incremental-sync-jobs",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": 1
+      },
+      "runnerExport": "createGoogleShoppingJobRunners",
+      "group": "jobs",
+      "order": 20,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:job:discovery.google-shopping-incremental-sync-jobs.lane-{lane}"
+    },
+    {
+      "id": "discovery.google-shopping-diagnostics-jobs",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": 1
+      },
+      "runnerExport": "createGoogleShoppingJobRunners",
+      "group": "jobs",
+      "order": 20,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:job:discovery.google-shopping-diagnostics-jobs.lane-{lane}"
+    },
+    {
       "id": "discovery.search-embedding-enrichment",
       "schedule": {
         "kind": "configured-interval",

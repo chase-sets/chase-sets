@@ -10,9 +10,11 @@ import { serve } from "@hono/node-server";
 import { createClient } from "redis";
 import { refreshProjectionReplaySummary } from "@chase-sets/bounded-context-runtime";
 import { createFacebookSocialLoginProvider, createGoogleSocialLoginProvider } from "@chase-sets/auth/server";
-import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
-import { createStripeConnectMoneyMovementGateway } from "@chase-sets/stripe-connect";
-import { createEasyPostPostageLabelProvider, createEasyPostPostageWebhookGateway } from "@chase-sets/easypost-postage";
+import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
+import { createPostageLabelProvider } from "@chase-sets/fulfillment/server";
+import { createEasyPostPostageWebhookGateway } from "@chase-sets/easypost-postage";
+import { createCatalogAssetStorage, createSourceObservationTelemetry } from "@chase-sets/catalog/server";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import {
   createFilesystemObjectStorage,
   createS3ObjectStorage,
@@ -69,12 +71,6 @@ import {
 } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import {
   getObservabilityRuntime,
-  recordCatalogControlPlaneEvent,
-  recordCatalogIntegrationJob,
-  recordCatalogIntegrationOptionQuery,
-  recordDiscoverySearchQuerySignal,
-  recordDiscoveryQueryEmbeddingLoad,
-  recordDiscoverySearchRetrievalFailure,
   recordCheckoutObservabilityEvent,
   recordMcpAuditRecord,
   recordPublicPresenceWaitlistAnalytics,
@@ -90,7 +86,6 @@ import {
   recordRealtimeSyncRequired,
   recordRealtimeWakeNotificationReceived,
   recordRealtimeWakeWaitEnded,
-  recordSettlementOperationSignal,
   recordUcpIdempotencyConflict,
   recordUcpIdempotencyReplayed,
   recordUcpOperationCompleted,
@@ -104,7 +99,7 @@ import {
   type IdentityHostPorts,
   type IdentityServices,
 } from "@chase-sets/identity/server";
-import { settlementOperationLogFields } from "@chase-sets/settlement/server";
+import { createMoneyMovementGateway, createSettlementOperationsRecorder } from "@chase-sets/settlement/server";
 import {
   loadConfig,
   type PlatformApiCatalogAssetStorageConfig,
@@ -115,11 +110,6 @@ import { bindRealtimeLiveStores } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
 import { createProductionTaxQuoteResolverBlocker, shouldBlockProductionTaxQuotes } from "./tax-readiness";
-import {
-  createFakeMoneyMovementGateway,
-  createFakePaymentProcessorGateway,
-  createSandboxPostageLabelProvider,
-} from "./test-support/provider-gateways";
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
 registerPostWriteConsistencyRecorder(recordPostWriteConsistencyEvent);
@@ -159,45 +149,15 @@ await runPlatformApiStartup(runtimePools, async () => {
       ? createEvidenceWindowCorrelation(evidenceWindowRegistration)
       : createNullEvidenceWindowCorrelation();
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(pools.control);
-  const paymentProcessorGateway =
-    config.paymentProcessor.kind === "stripe"
-      ? createStripePaymentProcessorGateway({
-          evidenceWindowCorrelation,
-          evidenceWindowProviderWrite,
-          secretKey: config.paymentProcessor.secretKey,
-          publishableKey: config.paymentProcessor.publishableKey,
-          webhookSecret: config.paymentProcessor.webhookSecret,
-          previousWebhookSecrets: config.paymentProcessor.previousWebhookSecrets,
-          apiBaseUrl: config.paymentProcessor.apiBaseUrl,
-        })
-      : createFakePaymentProcessorGateway();
-  const moneyMovementGateway =
-    config.moneyMovement.kind === "stripe"
-      ? createStripeConnectMoneyMovementGateway({
-          evidenceWindowCorrelation,
-          evidenceWindowProviderWrite,
-          secretKey: config.moneyMovement.secretKey,
-          webhookSecret: config.moneyMovement.webhookSecret,
-          previousWebhookSecrets: config.moneyMovement.previousWebhookSecrets,
-          accountsApi: config.moneyMovement.connectAccountsApi,
-          apiBaseUrl: config.moneyMovement.apiBaseUrl,
-        })
-      : createFakeMoneyMovementGateway();
-  const settlementOperationsRecorder = {
-    record(event: Record<string, unknown>) {
-      recordSettlementOperationSignal({
-        kind: String(event.kind ?? "unknown"),
-        providerName: typeof event.providerName === "string" ? event.providerName : null,
-        setupSurface: typeof event.setupSurface === "string" ? event.setupSurface : null,
-        safeCategory: typeof event.safeCategory === "string" ? event.safeCategory : null,
-        readinessStatus: typeof event.readinessStatus === "string" ? event.readinessStatus : null,
-      });
-      logger.info("Settlement operation recorded.", {
-        type: "settlement.operation",
-        ...settlementOperationLogFields(event),
-      });
-    },
-  };
+  const paymentProcessorGateway = createPaymentProcessorGateway(config.paymentProcessor, {
+    evidenceWindowCorrelation,
+    evidenceWindowProviderWrite,
+  });
+  const moneyMovementGateway = createMoneyMovementGateway(config.moneyMovement, {
+    evidenceWindowCorrelation,
+    evidenceWindowProviderWrite,
+  });
+  const settlementOperationsRecorder = createSettlementOperationsRecorder(logger);
   const webhookTelemetry = {
     record(
       event: Parameters<typeof recordProviderWebhookIngestion>[0] &
@@ -227,14 +187,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       }
     },
   };
-  const postageLabelProvider =
-    config.postage.kind === "easypost"
-      ? createEasyPostPostageLabelProvider({
-          apiKey: config.postage.apiKey,
-          apiBaseUrl: config.postage.apiBaseUrl,
-          mode: config.postage.mode,
-        })
-      : createSandboxPostageLabelProvider();
+  const postageLabelProvider = createPostageLabelProvider(config.postage);
   const postageWebhookGateway =
     config.postage.kind === "easypost"
       ? createEasyPostPostageWebhookGateway({
@@ -391,13 +344,8 @@ await runPlatformApiStartup(runtimePools, async () => {
       evidenceWindowCorrelation,
       evidenceWindowProviderWrite,
       securityLifetimes: config.authSecurityLifetimes,
-      searchEmbeddingConfig: config.discoverySearchEmbeddings,
+      ...createDiscoverySearchHostPorts(config.discoverySearchEmbeddings),
       ...buildDiscoverySuggestionHostPorts(config),
-      searchTelemetry: {
-        recordSearchQuery: recordDiscoverySearchQuerySignal,
-        recordQueryEmbeddingLoad: recordDiscoveryQueryEmbeddingLoad,
-        recordSearchRetrievalFailure: recordDiscoverySearchRetrievalFailure,
-      },
       emailWebhookGateway,
       ...(mobileMessageWebhookGateway ? { mobileMessageWebhookGateway } : {}),
     },
@@ -795,23 +743,6 @@ await runPlatformApiStartup(runtimePools, async () => {
     : undefined;
   if (realtimeRetentionSweeper) {
     void realtimeRetentionSweeper.sweep();
-  }
-
-  function createCatalogAssetStorage(storageConfig: PlatformApiCatalogAssetStorageConfig): ObjectStorage {
-    return storageConfig.kind === "s3"
-      ? createS3ObjectStorage(storageConfig)
-      : createFilesystemObjectStorage(storageConfig);
-  }
-
-  function createSourceObservationTelemetry() {
-    return {
-      recordProviderOptionQuery: recordCatalogIntegrationOptionQuery,
-      recordIntegrationJob: (event: { jobKind: string; result: string }) =>
-        recordCatalogIntegrationJob({ ...event, operation: "integration-job" }),
-      recordBulkReviewWorkUnit: (event: { jobKind: string; result: string }) =>
-        recordCatalogIntegrationJob({ ...event, operation: "bulk-review-work-unit" }),
-      recordControlPlaneEvent: recordCatalogControlPlaneEvent,
-    };
   }
 
   function createCheckoutObservabilityTelemetry() {

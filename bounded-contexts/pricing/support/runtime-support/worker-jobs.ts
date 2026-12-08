@@ -10,6 +10,28 @@ import type { PricingServices } from "./services";
 import { listingCommandInput, type MarketplaceServices } from "@chase-sets/marketplace/server";
 import type { RepricingEngineServices } from "../../features/repricing-engine/api/runtime";
 
+export function createPricingDurableJobRetentionTasks(
+  services: unknown,
+  window: () => { completedBefore: Date; limit: number },
+): readonly (() => Promise<number>)[] {
+  const pricing = services as PricingServices | undefined;
+  const tasks: Array<() => Promise<number>> = [];
+  if (pricing?.recommendations?.pruneRecommendationJobRetention) {
+    tasks.push(() => pricing.recommendations!.pruneRecommendationJobRetention!(window()));
+  }
+  return tasks;
+}
+
+export function readPricingDurableWorkflowStatuses(services: unknown) {
+  const pricing = services as PricingServices | undefined;
+  return [
+    pricing?.recommendations?.getRecommendationWorkUnitSummary?.().then((summary) => ({
+      workflowName: "pricing.recommendations",
+      summary,
+    })),
+  ];
+}
+
 const SYSTEM_CONTEXT = {
   tenantId: "tnt_identity" as never,
   audit: {

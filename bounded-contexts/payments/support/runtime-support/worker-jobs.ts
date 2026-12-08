@@ -1,7 +1,17 @@
 import type { PaymentsServices } from "./services";
+import type { ReconcileOrderPaymentBeforeDeadline } from "@chase-sets/ordering/server";
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+
+export function createOrderPaymentDeadlineWorkerPorts(services: WorkerJobInput<unknown>["services"]) {
+  const payments = services.payments as PaymentsServices | undefined;
+  return {
+    reconcileOrderPaymentBeforeDeadline: payments?.payments?.reconcileOrderPaymentBeforeDeadline satisfies
+      | ReconcileOrderPaymentBeforeDeadline
+      | undefined,
+  };
+}
 
 const SYSTEM_CONTEXT = {
   tenantId: "tnt_identity" as never,

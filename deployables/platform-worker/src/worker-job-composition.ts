@@ -4,23 +4,16 @@ import {
   type WorkerJobRegistry,
 } from "@chase-sets/platform-runtime/worker-jobs";
 import { workerContextRegistry } from "./context-registry";
-import { createGoogleShoppingJobRunners } from "./google-shopping-job-runners";
-import { createDeferredScheduledRunners, createInfrastructureScheduledRunners } from "./scheduled-runners";
+import { createInfrastructureScheduledRunners } from "./scheduled-runners";
+import type { GoogleShoppingWorkerPorts } from "@chase-sets/discovery/server";
+import { createOrderPaymentDeadlineWorkerPorts } from "@chase-sets/payments/server";
 import type { PlatformWorkerConfig } from "./config";
-import type { ReconcileOrderPaymentBeforeDeadline } from "@chase-sets/ordering/server";
-import type { PaymentsServices } from "@chase-sets/payments/server";
 
-export function createOrderPaymentDeadlineWorkerPorts(services: WorkerJobInput<PlatformWorkerConfig>["services"]) {
-  const payments = services.payments as PaymentsServices | undefined;
-  return {
-    reconcileOrderPaymentBeforeDeadline: payments?.payments?.reconcileOrderPaymentBeforeDeadline satisfies
-      | ReconcileOrderPaymentBeforeDeadline
-      | undefined,
-  };
-}
+type PlatformWorkerJobInput = WorkerJobInput<PlatformWorkerConfig> &
+  Readonly<{ ports: GoogleShoppingWorkerPorts & Readonly<Record<string, unknown>> }>;
 
 export function createPlatformWorkerJobComposition(
-  input: WorkerJobInput<PlatformWorkerConfig>,
+  input: PlatformWorkerJobInput,
   retention: Pick<Parameters<typeof createInfrastructureScheduledRunners>[0], "workSignalCleanup" | "retentionSweep">,
   registry: WorkerJobRegistry<WorkerJobInput<PlatformWorkerConfig>> = workerContextRegistry,
 ) {
@@ -31,12 +24,6 @@ export function createPlatformWorkerJobComposition(
     input.config.runtimeProfile,
     active
       ? [
-          {
-            order: 20,
-            group: "jobs",
-            create: () => createGoogleShoppingJobRunners(input.services, input.config, input.logger),
-          },
-          { order: 126, group: "scheduled", create: () => createDeferredScheduledRunners(input) },
           {
             order: 190,
             group: "scheduled",

@@ -1,56 +1,53 @@
-import type { CatalogServices } from "@chase-sets/catalog/server";
-import type { InventoryServices } from "@chase-sets/inventory/server";
 import type { SettlementServices } from "@chase-sets/settlement/server";
 
 import "./uncaught-exception";
 import "./observability-prelude";
-import { createMarketplaceListingConsumer } from "@chase-sets/marketplace/server";
+import { createCatalogAssetStorage, createSourceObservationTelemetry } from "@chase-sets/catalog/server";
+import {
+  bindInventoryDraftListingConsumer,
+  createMarketplaceChannelInboundClampCapability,
+  createMarketplaceListingConsumer,
+  readMarketplaceChannelInboundClampSource,
+  readMarketplaceInventoryDraftListingConsumer,
+} from "@chase-sets/marketplace/server";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { createNoopNotificationAdapter, type NotificationChannelAdapter } from "@chase-sets/outbound-messaging";
-import { isChannelsServices, type ChannelsServices } from "@chase-sets/channels/server";
+import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
+import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
-  createBuyerOfferPricing,
-  type ChannelConnectionIdentityReader,
-  type PricingHostPorts,
-} from "@chase-sets/pricing/server";
-import { createSesEmailNotificationAdapter, createSesSendRequest } from "@chase-sets/ses-email";
-import { createLocalEmailCaptureNotificationAdapter } from "@chase-sets/local-email-capture";
-import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
-import { createStripeConnectMoneyMovementGateway } from "@chase-sets/stripe-connect";
-import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage";
+  collectNotificationOutboxContextNames,
+  createMobileMessageAdapters,
+  createPlatformEmailNotificationAdapter,
+} from "@chase-sets/notifications/server";
+import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
+import { createPostageLabelProvider } from "@chase-sets/fulfillment/server";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
-import { createFilesystemObjectStorage, createS3ObjectStorage, type ObjectStorage } from "@chase-sets/object-storage";
 
 import {
   createInventoryItemGradedCardAuthority,
   createInventoryStockAuthorityForPool,
-  createStorageLocationAuthority,
+  createStorageLocationAuthorityBinding,
 } from "@chase-sets/inventory/server";
-import { type MarketplaceServices } from "@chase-sets/marketplace/server";
-import { createPlatformWorkerInventoryDraftListingConsumer } from "./inventory-draft-listing-consumer";
-import type { PricingServices } from "@chase-sets/pricing/server";
 import {
-  createIdentityManualPayoutReviewBadgeReader,
+  createCommittedManualPayoutReviewBadgeReader,
   createIdentityTermsAcceptanceResolver,
-  type IdentityServices,
+  DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
+  readIdentityAccounts,
 } from "@chase-sets/identity/server";
 import {
   activateMarketplaceLabelPostage,
-  settlementOperationLogFields,
+  createMoneyMovementGateway,
+  createSettlementOperationsRecorder,
+  createSettlementCheckoutBalanceCreditResolver,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
 import {
   createCheckoutProcessingFeePolicyResolver,
-  createCommercialTermsResolver,
-  type CommercialTermsAccountSource,
-  type CommercialTermsResolver,
+  createCommercialTermsHostResolver,
 } from "@chase-sets/commercial-terms/server";
-import {
-  createSettlementBalanceCreditResolver,
-  createSettlementWalletSpendHoldPort,
-} from "@chase-sets/settlement/server";
 import {
   collectProjectionOperationRunners,
   collectWorkerRunners,
@@ -98,7 +95,6 @@ import {
 } from "@chase-sets/platform-runtime/worker-capacity";
 import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projection-hot-lag-evidence";
 
-import { createTwilioMessagingAdapter } from "@chase-sets/twilio-messaging";
 import {
   bootstrapPlatformControlPlane,
   createEvidenceWindowCorrelation,
@@ -119,42 +115,24 @@ import {
 } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import {
   getObservabilityRuntime,
-  recordCatalogControlPlaneEvent,
-  recordCatalogIntegrationJob,
-  recordCatalogIntegrationOptionQuery,
-  recordDiscoverySearchQuerySignal,
-  recordDiscoveryQueryEmbeddingLoad,
-  recordDiscoverySearchRetrievalFailure,
   recordProjectionInterestIndexLookup,
   recordProjectionStatus,
   recordProjectionWakeIntentEnqueueOutcome,
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
-  recordSettlementOperationSignal,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
-import { loadConfig, type PlatformWorkerCatalogAssetStorageConfig } from "./config";
-import {
-  createAgentGrantRevocationWorkerPorts,
-  createOrderingAgentWebhookOrderResolvers,
-} from "./agent-webhook-runners";
-
-import { createPlatformWorkerMarketplaceChannelInboundClampBinding } from "./channels-outbound-runners";
-import { createPlatformChannelSaleRecorder } from "./channels-reconciliation-runners";
+import { loadConfig } from "./config";
+import { createAgentGrantRevocationWorkerPorts, createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
+import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
-import { platformEmailTemplateRenderer } from "./email-template-renderer";
 import { workerContextRegistry } from "./context-registry";
+import { createGoogleShoppingMerchantClient } from "./google-shopping-merchant-binding";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
-import { createSupportEvidenceCleanupHostPort } from "./scheduled-runners";
+import { collectDurableWorkflowStatuses } from "./scheduled-runners";
 
 import { runStartupRetry } from "./startup-retry";
-
-import {
-  createFakeMoneyMovementGateway,
-  createFakePaymentProcessorGateway,
-  createSandboxPostageLabelProvider,
-} from "./test-support/provider-gateways";
 
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
@@ -243,95 +221,45 @@ const workSignalStore = createPostgresWorkSignalStore(pools.workSignal, {
 });
 
 const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(pools.control);
-const paymentProcessorGateway =
-  config.paymentProcessor.kind === "stripe"
-    ? createStripePaymentProcessorGateway({
-        evidenceWindowCorrelation,
-        evidenceWindowProviderWrite,
-        secretKey: config.paymentProcessor.secretKey,
-        publishableKey: config.paymentProcessor.publishableKey,
-        webhookSecret: config.paymentProcessor.webhookSecret,
-        previousWebhookSecrets: config.paymentProcessor.previousWebhookSecrets,
-        apiBaseUrl: config.paymentProcessor.apiBaseUrl,
-      })
-    : createFakePaymentProcessorGateway();
-const moneyMovementGateway =
-  config.moneyMovement.kind === "stripe"
-    ? createStripeConnectMoneyMovementGateway({
-        evidenceWindowCorrelation,
-        evidenceWindowProviderWrite,
-        secretKey: config.moneyMovement.secretKey,
-        webhookSecret: config.moneyMovement.webhookSecret,
-        previousWebhookSecrets: config.moneyMovement.previousWebhookSecrets,
-        accountsApi: config.moneyMovement.connectAccountsApi,
-        apiBaseUrl: config.moneyMovement.apiBaseUrl,
-      })
-    : createFakeMoneyMovementGateway();
-const settlementOperationsRecorder = {
-  record(event: Record<string, unknown>) {
-    recordSettlementOperationSignal({
-      kind: String(event.kind ?? "unknown"),
-      providerName: typeof event.providerName === "string" ? event.providerName : null,
-      setupSurface: typeof event.setupSurface === "string" ? event.setupSurface : null,
-      safeCategory: typeof event.safeCategory === "string" ? event.safeCategory : null,
-      readinessStatus: typeof event.readinessStatus === "string" ? event.readinessStatus : null,
-    });
-    logger.info("Settlement operation recorded.", {
-      type: "settlement.operation",
-      ...settlementOperationLogFields(event),
-    });
-  },
-};
-const postageLabelProvider =
-  config.postage.kind === "easypost"
-    ? createEasyPostPostageLabelProvider({
-        apiKey: config.postage.apiKey,
-        apiBaseUrl: config.postage.apiBaseUrl,
-        mode: config.postage.mode,
-      })
-    : createSandboxPostageLabelProvider();
+const paymentProcessorGateway = createPaymentProcessorGateway(config.paymentProcessor, {
+  evidenceWindowCorrelation,
+  evidenceWindowProviderWrite,
+});
+const moneyMovementGateway = createMoneyMovementGateway(config.moneyMovement, {
+  evidenceWindowCorrelation,
+  evidenceWindowProviderWrite,
+});
+const settlementOperationsRecorder = createSettlementOperationsRecorder(logger);
+const postageLabelProvider = createPostageLabelProvider(config.postage);
 const catalogAssetStorage = createCatalogAssetStorage(config.catalogAssetStorage);
 const sourceObservationTelemetry = createSourceObservationTelemetry();
 let runtime: WorkerHostRuntime | null = null;
-const marketplaceChannelInboundClamp = createPlatformWorkerMarketplaceChannelInboundClampBinding(
-  Boolean(pools.marketplace),
-  () => runtime?.services.marketplace as MarketplaceServices | undefined,
+const marketplaceChannelInboundClamp = createMarketplaceChannelInboundClampCapability(Boolean(pools.marketplace), () =>
+  readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
 );
-const commercialTermsResolver = pools["commercial-terms"]
-  ? createCommercialTermsResolver({
-      db: pools["commercial-terms"],
-      accountSource: createIdentityCommercialTermsAccountSource(
-        () => runtime?.services.identity as IdentityServices | undefined,
-      ),
-    })
-  : undefined;
-if (pools.checkout && !commercialTermsResolver) {
-  throw new Error("Checkout requires a Commercial Terms resolver backed by the Commercial Terms database.");
-}
-const pricingHostPorts: PricingHostPorts | undefined = pools.pricing
-  ? {
-      commercialTermsResolver: requirePricingCommercialTermsResolver(commercialTermsResolver),
-      channelConnectionIdentityReader: createChannelConnectionIdentityReader(() => {
-        const services = runtime?.services.channels;
-        return isChannelsServices(services) ? services : undefined;
-      }),
-    }
-  : undefined;
+const commercialTermsResolver = createCommercialTermsHostResolver(
+  pools["commercial-terms"],
+  Boolean(pools.checkout),
+  () => readIdentityAccounts(runtime?.services.identity),
+);
+const pricingHostPorts = createPricingHostPorts({
+  hasPricingPool: Boolean(pools.pricing),
+  commercialTermsResolver,
+  getChannelConnections: () => {
+    const services = runtime?.services.channels;
+    return isChannelsServices(services) ? services.connections : undefined;
+  },
+});
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;
 const balanceCreditResolver = pools.settlement
-  ? createSettlementBalanceCreditResolver(pools.settlement, {
-      termsAcceptanceResolver,
-      // Wallet write port so checkout reserves applied balance authoritatively
-      // and concurrent checkouts cannot double-spend wallet credit.
-      walletSpendHolds: createSettlementWalletSpendHoldPort(pools.settlement),
-    })
+  ? createSettlementCheckoutBalanceCreditResolver(pools.settlement, termsAcceptanceResolver)
   : undefined;
 const checkoutProcessingFeePolicyResolver = pools["commercial-terms"]
   ? createCheckoutProcessingFeePolicyResolver(pools["commercial-terms"])
   : undefined;
-const emailNotificationAdapter = createPlatformEmailNotificationAdapter(config.notificationEmail);
-const inventoryDraftListingConsumer = createPlatformWorkerInventoryDraftListingConsumer(
-  () => runtime?.services.marketplace as MarketplaceServices | undefined,
+const emailNotificationAdapter = createPlatformEmailNotificationAdapter(config.notificationEmail, logger);
+const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer(() =>
+  readMarketplaceInventoryDraftListingConsumer(runtime?.services.marketplace),
 );
 
 const listingConsumer =
@@ -340,11 +268,10 @@ const listingConsumer =
     : undefined;
 await listingConsumer?.initialize();
 const identityHostPorts = {
-  capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+  capabilityAdministrationAuthority: DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
 } satisfies Pick<import("@chase-sets/identity/server").IdentityHostPorts, "capabilityAdministrationAuthority">;
-// Read the Identity stream outside the projection-aware pool, which uses Settlement's active transaction.
 const readCommittedManualPayoutReviewBadge: SettlementServices["readCommittedManualPayoutReviewBadge"] = pools.identity
-  ? createIdentityManualPayoutReviewBadgeReader(createPostgresEventStore({ pool: pools.identity }))
+  ? createCommittedManualPayoutReviewBadgeReader(pools.identity)
   : undefined;
 const supportEvidenceCleanupHostPort = createSupportEvidenceCleanupHostPort(config, logger);
 const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation) =>
@@ -393,8 +320,11 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       readCommittedManualPayoutReviewBadge,
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
-      agentWebhookOrderResolvers: createOrderingAgentWebhookOrderResolvers({
-        ordering: pools.ordering,
+      agentWebhookOrderResolvers: createAgentWebhookOrderResolvers({
+        ordering: {
+          resolveOrderRecipient: (orderId) => resolveOrderRecipient(pools.ordering, orderId),
+          resolveShipmentOrderId: (shipmentId) => resolveShipmentOrderId(pools.ordering, shipmentId),
+        },
         linkedAuthorizations: pools.identity,
         oauthClients: pools.auth,
       }),
@@ -407,13 +337,9 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       ...(pools.inventory
-        ? { channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory, pools.marketplace) }
+        ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),
-      storageLocationAuthority: {
-        resolve: pools.inventory
-          ? createStorageLocationAuthority(pools.inventory).resolveStorageLocationAuthority
-          : async () => null,
-      },
+      storageLocationAuthority: createStorageLocationAuthorityBinding(pools.inventory),
       // The Inventory draft consumer reads an imported item's grading here before it creates the draft Listing.
       ...(pools.inventory
         ? {
@@ -422,12 +348,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
             },
           }
         : {}),
-      searchEmbeddingConfig: config.discoverySearchEmbeddings,
-      searchTelemetry: {
-        recordSearchQuery: recordDiscoverySearchQuerySignal,
-        recordQueryEmbeddingLoad: recordDiscoveryQueryEmbeddingLoad,
-        recordSearchRetrievalFailure: recordDiscoverySearchRetrievalFailure,
-      },
+      ...createDiscoverySearchHostPorts(config.discoverySearchEmbeddings),
       ...(marketplaceLabelPostageActivation ? { marketplaceLabelPostageActivation } : {}),
     },
   });
@@ -456,51 +377,6 @@ if (config.runtimeProfile === "landing") {
   runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
 }
 
-function createChannelConnectionIdentityReader(
-  getServices: () => ChannelsServices | undefined,
-): ChannelConnectionIdentityReader {
-  return {
-    resolve: async (input) => {
-      const connection = await getServices()?.connections.getConnection(input);
-      return connection
-        ? {
-            connectionId: connection.connectionId,
-            providerKey: connection.providerKey,
-            environment: connection.environment,
-          }
-        : null;
-    },
-  };
-}
-
-function requirePricingCommercialTermsResolver(resolver: CommercialTermsResolver | undefined): CommercialTermsResolver {
-  if (!resolver) {
-    throw new Error("Pricing cannot be mounted without the Commercial Terms resolver host port.");
-  }
-  return resolver;
-}
-
-function createIdentityCommercialTermsAccountSource(
-  getIdentityServices: () => IdentityServices | undefined,
-): CommercialTermsAccountSource {
-  return {
-    getAccount: async (accountId) => {
-      const account = await getIdentityServices()?.accounts?.getAccountState?.(accountId);
-      if (!account?.id || !account.accountType) {
-        return null;
-      }
-
-      return {
-        account_id: account.id,
-        account_type: account.accountType,
-        status: account.status,
-        founders_window_started_at: account.foundersWindow?.startedAt ?? null,
-        founders_window_ends_at: account.foundersWindow?.endsAt ?? null,
-      };
-    },
-  };
-}
-
 const projectionRunners = collectWorkerRunners(runtime, {
   workSignalStore,
 });
@@ -522,23 +398,23 @@ const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   workSignalStore,
   observer: createWorkerObserver(logger, workerKind, undefined, recordProjectionStatus),
 });
-const notificationOutboxContextNames = new Set<string>(
-  workerContextRegistry
-    .filter((entry) => entry.manifest.hostPorts?.some((port) => port.portName === "notificationOutbox"))
-    .map((entry) => entry.contextName),
-);
+const notificationOutboxContextNames = collectNotificationOutboxContextNames(workerContextRegistry);
 const jobComposition = createPlatformWorkerJobComposition(
   {
     services: runtime.services,
     runtime,
-    ports: createAgentGrantRevocationWorkerPorts(runtime),
+    ports: {
+      ...createAgentGrantRevocationWorkerPorts(runtime),
+      googleShoppingMerchantClientForMode: (mode) =>
+        createGoogleShoppingMerchantClient(config.googleMerchant, mode, logger),
+    },
     config,
     controlPlane,
     logger,
     notification: platformWorkerGroupsEnabled
       ? {
           emailAdapter: emailNotificationAdapter,
-          mobileMessageAdapters: () => createMobileMessageAdapters(config),
+          mobileMessageAdapters: () => createMobileMessageAdapters(config.mobileMessaging),
           outboxContextNames: notificationOutboxContextNames,
         }
       : undefined,
@@ -1110,40 +986,6 @@ async function stopRunnerLoops(loops: readonly WorkerRunnerLoop[]) {
   );
 }
 
-async function collectDurableWorkflowStatuses(services: Readonly<Record<string, unknown>>) {
-  const catalog = services.catalog as CatalogServices | undefined;
-  const inventory = services.inventory as InventoryServices | undefined;
-  const pricing = services.pricing as PricingServices | undefined;
-  const settlement = services.settlement as SettlementServices | undefined;
-  const summaries = await Promise.all([
-    catalog?.sourceObservations?.getBulkReviewWorkUnitSummary?.().then((summary) => ({
-      workflowName: "catalog.source-observation-bulk-review",
-      summary,
-    })),
-    catalog?.sourceObservations?.getIntegrationWorkUnitSummary?.().then((summary) => ({
-      workflowName: "catalog.source-observation-integration",
-      summary,
-    })),
-    catalog?.authoringBulkJobs?.getWorkUnitSummary?.().then((summary) => ({
-      workflowName: "catalog.authoring-bulk",
-      summary,
-    })),
-    inventory?.importBatches?.getImportBatchWorkUnitSummary?.().then((summary) => ({
-      workflowName: "inventory.import-batch",
-      summary,
-    })),
-    pricing?.recommendations?.getRecommendationWorkUnitSummary?.().then((summary) => ({
-      workflowName: "pricing.recommendations",
-      summary,
-    })),
-    settlement?.payouts?.getPayoutReconciliationWorkUnitSummary?.().then((summary) => ({
-      workflowName: "settlement.payout-reconciliation",
-      summary,
-    })),
-  ]);
-  return summaries.filter(Boolean);
-}
-
 async function closeProjectionWakeRelayListenerPools(listenerPools: ReadonlyMap<string, PgTransactionalPool>) {
   await Promise.allSettled(
     [...listenerPools.values()].map((pool) => (pool as unknown as { end: () => Promise<void> }).end()),
@@ -1406,121 +1248,4 @@ function createProjectionWakeSchedulerLogObserver(
         ...event.result,
       }),
   };
-}
-
-function createCatalogAssetStorage(storageConfig: PlatformWorkerCatalogAssetStorageConfig): ObjectStorage {
-  return storageConfig.kind === "s3"
-    ? createS3ObjectStorage(storageConfig)
-    : createFilesystemObjectStorage(storageConfig);
-}
-
-function createSourceObservationTelemetry() {
-  return {
-    recordProviderOptionQuery: recordCatalogIntegrationOptionQuery,
-    recordIntegrationJob: (event: { jobKind: string; result: string }) =>
-      recordCatalogIntegrationJob({ ...event, operation: "integration-job" }),
-    recordBulkReviewWorkUnit: (event: { jobKind: string; result: string }) =>
-      recordCatalogIntegrationJob({ ...event, operation: "bulk-review-work-unit" }),
-    recordControlPlaneEvent: recordCatalogControlPlaneEvent,
-  };
-}
-
-function createPlatformEmailNotificationAdapter(
-  input: ReturnType<typeof loadConfig>["notificationEmail"],
-): NotificationChannelAdapter {
-  if (input.provider === "local-capture") {
-    return createLocalEmailCaptureNotificationAdapter({
-      captureFilePath: input.localCapture.filePath,
-      templateRenderer: platformEmailTemplateRenderer,
-    });
-  }
-
-  if (input.provider !== "amazon-ses") {
-    return createNoopNotificationAdapter("email");
-  }
-
-  const ses = requireCompleteSesConfig(input.ses);
-
-  return createSesEmailNotificationAdapter({
-    fromEmail: ses.fromEmail,
-    configurationSetName: ses.configurationSetName,
-    sourceArn: ses.sourceArn,
-    templateRenderer: platformEmailTemplateRenderer,
-    sendRequest: createSesSendRequest({
-      region: ses.region,
-      clientConfig: {
-        credentials: {
-          accessKeyId: ses.accessKeyId,
-          secretAccessKey: ses.secretAccessKey,
-        },
-      },
-    }),
-    onAttempt: (event) => {
-      logger.info("Email notification send attempted.", {
-        type: "notification.email.send.attempt",
-        provider: "amazon-ses",
-        messageType: event.messageType,
-        attempt: event.attempt,
-        correlationId: event.correlationId,
-      });
-    },
-    onResult: (event) => {
-      const payload = {
-        type: "notification.email.send.result",
-        provider: "amazon-ses",
-        messageType: event.messageType,
-        success: event.success,
-        ...(event.error ? { error: event.error } : {}),
-      };
-      if (event.success) {
-        logger.info("Email notification send accepted.", payload);
-      } else {
-        logger.warn("Email notification send failed.", payload);
-      }
-    },
-  });
-}
-
-function requireCompleteSesConfig(ses: ReturnType<typeof loadConfig>["notificationEmail"]["ses"]) {
-  const { region, accessKeyId, secretAccessKey, fromEmail, configurationSetName, sourceArn } = ses;
-  if (!region || !accessKeyId || !secretAccessKey || !fromEmail || !configurationSetName || !sourceArn) {
-    throw new Error("Complete SES configuration is required when Amazon SES email is enabled.");
-  }
-
-  return {
-    region,
-    accessKeyId,
-    secretAccessKey,
-    fromEmail,
-    configurationSetName,
-    sourceArn,
-  };
-}
-
-function createMobileMessageAdapters(
-  config: Pick<ReturnType<typeof loadConfig>, "mobileMessaging">,
-): readonly NotificationChannelAdapter[] {
-  const mobileMessageAdapters: readonly NotificationChannelAdapter[] =
-    config.mobileMessaging.kind === "twilio"
-      ? [
-          createTwilioMessagingAdapter({
-            accountSid: config.mobileMessaging.accountSid,
-            authToken: config.mobileMessaging.authToken,
-            messagingServiceSid: config.mobileMessaging.messagingServiceSid,
-            channel: "sms",
-            apiBaseUrl: config.mobileMessaging.apiBaseUrl,
-            statusCallbackBaseUrl: config.mobileMessaging.statusCallbackBaseUrl,
-          }),
-          createTwilioMessagingAdapter({
-            accountSid: config.mobileMessaging.accountSid,
-            authToken: config.mobileMessaging.authToken,
-            messagingServiceSid: config.mobileMessaging.messagingServiceSid,
-            channel: "rcs",
-            apiBaseUrl: config.mobileMessaging.apiBaseUrl,
-            statusCallbackBaseUrl: config.mobileMessaging.statusCallbackBaseUrl,
-          }),
-        ]
-      : [createNoopNotificationAdapter("sms"), createNoopNotificationAdapter("rcs")];
-
-  return mobileMessageAdapters;
 }

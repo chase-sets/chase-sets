@@ -8,7 +8,7 @@ import { listProjectionInterestOverridesForPushMigration } from "@chase-sets/pla
 import { createWorkerHost, type WorkerHostRuntime } from "@chase-sets/platform-runtime/worker";
 import { describe, expect, it } from "vitest";
 import { workerContextRegistry } from "../src/context-registry";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import {
   createFakeMoneyMovementGateway,
   createFakePaymentProcessorGateway,
@@ -118,7 +118,7 @@ function createPlatformWorkerHost() {
       operationsRecorder: { record: () => undefined },
       postageLabelProvider: createSandboxPostageLabelProvider(),
       inventoryCleanupAuthority: { kind: "not-mounted" },
-      channelSaleRecorder: createPlatformChannelSaleRecorder(createUnusedPool()),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(createUnusedPool()),
       notificationAdapter: { send: async () => undefined },
       agentWebhookOrderResolvers: {
         resolveOrderRecipient: async () => null,

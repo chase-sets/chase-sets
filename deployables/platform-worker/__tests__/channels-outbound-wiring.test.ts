@@ -9,7 +9,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createWorkerRunnerLoop } from "@chase-sets/platform-runtime/worker";
 import { describe, expect, it, vi } from "vitest";
-import { createPlatformWorkerMarketplaceChannelInboundClampBinding } from "../src/channels-outbound-runners";
+import { createMarketplaceChannelInboundClampCapability } from "@chase-sets/marketplace/server";
 import { createChannelsOutboundRunners } from "@chase-sets/channels/server";
 
 describe("Channels outbound worker wiring", () => {
@@ -207,11 +207,9 @@ describe("Channels outbound worker wiring", () => {
 
   it("mounts the real Marketplace-owned inbound clamp capability for Channels", () => {
     const source = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-    const bindingSource = readFileSync(new URL("../src/channels-outbound-runners.ts", import.meta.url), "utf8");
-    expect(source).toContain("createPlatformWorkerMarketplaceChannelInboundClampBinding(");
-    expect(bindingSource).toContain("createMarketplaceChannelInboundClampCapability(");
+    expect(source).toContain("createMarketplaceChannelInboundClampCapability(");
     expect(source).toContain("Boolean(pools.marketplace)");
-    expect(source).toContain("runtime?.services.marketplace as MarketplaceServices | undefined");
+    expect(source).toContain("readMarketplaceChannelInboundClampSource(runtime?.services.marketplace)");
     expect(source).toContain("marketplaceChannelInboundClamp,");
     expect(source).not.toContain("services.channelInboundClamp.engage(input, context)");
     expect(source).not.toContain("services.channelInboundClamp.recover(input, context)");
@@ -233,7 +231,7 @@ describe("Channels outbound worker wiring", () => {
       retainedListingCount: 0,
       recoveryListingCount: 0,
     }));
-    const capability = createPlatformWorkerMarketplaceChannelInboundClampBinding(true, () => ({
+    const capability = createMarketplaceChannelInboundClampCapability(true, () => ({
       channelInboundClamp: { engage, recover },
     }));
     if (capability.kind !== "available") throw new Error("Expected worker-host Marketplace clamp binding.");

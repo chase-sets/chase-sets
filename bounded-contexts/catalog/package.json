@@ -45,6 +45,8 @@
     "@chase-sets/http": "workspace:*",
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
+    "@chase-sets/object-storage": "workspace:*",
+    "@chase-sets/observability": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
     "@chase-sets/product-measures": "workspace:*",
     "@chase-sets/provider-credentials": "workspace:*",

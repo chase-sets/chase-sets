@@ -41,6 +41,7 @@
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/marketplace": "workspace:*",
     "@chase-sets/notification-outbox": "workspace:*",
+    "@chase-sets/observability": "workspace:*",
     "@chase-sets/outbound-messaging": "workspace:*",
     "@chase-sets/platform-policy": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",

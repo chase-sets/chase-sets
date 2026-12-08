@@ -4,7 +4,7 @@ import type { AgentGrantRevocations, RevocationState } from "@chase-sets/identit
 import type { PaymentServices } from "@chase-sets/payments/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createAgentWebhookDispatchRunners } from "@chase-sets/auth/server";
-import { createAgentGrantRevocationWorkerPorts } from "../src/agent-webhook-runners";
+import { createAgentGrantRevocationWorkerPorts } from "@chase-sets/auth/server";
 
 describe("agent webhook worker runners", () => {
   it("recovery-isolation completes healthy work after a throwing operation", async () => {
