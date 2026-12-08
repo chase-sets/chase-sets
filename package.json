@@ -25,7 +25,6 @@
     "deps:prune-store": "node ./scripts/worktree-deps.mjs prune-store",
     "setup:worktree": "node ./scripts/worktree-deps.mjs install",
     "sync:workspace-metadata": "node ./scripts/sync-workspace-metadata.mjs",
-    "sync:workspace-and-sql-inventory": "node ./scripts/sync-workspace-metadata.mjs && node ./scripts/check-structure/generate-sql-execution-surface-partition.mjs",
     "backfill:discovery-search-embeddings": "node ./scripts/discovery-search-embedding-backfill.mjs",
     "evaluate:discovery-search-relevance": "node ./scripts/discovery-search-relevance.mjs",
     "generate:discovery-search-relevance-embeddings": "node ./scripts/discovery-search-relevance-embeddings.mjs",
