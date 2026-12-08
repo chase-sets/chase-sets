@@ -84,21 +84,30 @@ it.each([
         googleShoppingSync: unused,
       },
     });
-    let catalogPosition = "7";
-    const projectionName = "discovery-item-detail-projection";
-    const projectionGroups = runtime.projectionGroups.map((group) =>
-      group.targetContextName === "discovery" && group.projectionName === projectionName
-        ? {
-            ...group,
-            subscriptionRunners: [
-              {
-                sourceContextName: "catalog",
-                refreshStatus: async () => ({ lastGlobalPosition: catalogPosition, state: "running" }),
-              },
-            ],
-          }
-        : group,
-    );
+    const searchProjection = "discovery-search-item-projection";
+    const detailProjection = "discovery-item-detail-projection";
+    const marketProjection = "discovery-market-projection";
+    const catalogPositions = new Map([
+      [searchProjection, "7"],
+      [detailProjection, "42"],
+      [marketProjection, "42"],
+    ]);
+    const projectionGroups = runtime.projectionGroups.map((group) => {
+      if (group.targetContextName !== "discovery" || !catalogPositions.has(group.projectionName)) return group;
+      expect(group.sourceContextNames).toContain("catalog");
+      return {
+        ...group,
+        subscriptionRunners: [
+          {
+            sourceContextName: "catalog",
+            refreshStatus: async () => ({
+              lastGlobalPosition: catalogPositions.get(group.projectionName)!,
+              state: "running",
+            }),
+          },
+        ],
+      };
+    });
     const app = Reflect.apply(buildPlatformApiApp, undefined, [
       { ...runtime, projectionGroups },
       { runtimeProfile, resolveActor, readConsistency: { timeoutMs: 0 } },
@@ -159,29 +168,41 @@ it.each([
     expect(write.status).toBe(404);
     expect(suggestItems).toHaveBeenCalledTimes(2);
 
-    // The item-detail freshness declaration currently also matches /items/suggest.
     const receipt = encodeFreshWriteReceipt({
       observedAtMs: Date.now(),
       sources: [{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }],
     });
     const headers = { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt };
-    const stale = await app.request(root + "/suggest?q=ember", { headers });
-    expect(stale.status).toBe(503);
-    expect(await stale.json()).toMatchObject({
-      error: {
-        code: "projection_freshness_timeout",
-        pending: [{ targetContextName: "discovery", projectionName, lastGlobalPosition: "7" }],
-      },
-    });
-    expect(suggestItems).toHaveBeenCalledTimes(2);
+    // A receipt on an ordinary item read still waits only on its own dependencies.
+    const receiptItem = await app.request(root + "/suggestion", { headers });
+    expect(receiptItem.status).toBe(404);
+    expect(getItemDetail.mock.calls).toEqual([["suggestion"], ["suggestion"]]);
 
-    const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
-    expect(staleHead.status).toBe(503);
-    expect(await staleHead.text()).toBe("");
-    expect(suggestItems).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenCalledTimes(backend === "reader" ? 2 : 0);
+    async function expectSuggestionPending(projectionName: string) {
+      const stale = await app.request(root + "/suggest?q=ember", { headers });
+      expect(stale.status).toBe(503);
+      expect(await stale.json()).toMatchObject({
+        error: {
+          code: "projection_freshness_timeout",
+          pending: [{ targetContextName: "discovery", projectionName, lastGlobalPosition: "7" }],
+        },
+      });
+      const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
+      expect(staleHead.status).toBe(503);
+      expect(await staleHead.text()).toBe("");
+      expect(suggestItems).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(backend === "reader" ? 2 : 0);
+    }
 
-    catalogPosition = "42";
+    await expectSuggestionPending(searchProjection);
+    // Keep the pre-existing item-detail and market gates matched by /items/:id.
+    catalogPositions.set(searchProjection, "42");
+    for (const projectionName of [detailProjection, marketProjection]) {
+      catalogPositions.set(projectionName, "7");
+      await expectSuggestionPending(projectionName);
+      catalogPositions.set(projectionName, "42");
+    }
+
     const current = await app.request(root + "/suggest?q=ember", {
       headers: { ...headers, Authorization: authorization, Cookie: "synthetic=session" },
     });
