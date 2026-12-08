@@ -66,6 +66,8 @@
     "@chase-sets/ses-email": "workspace:*",
     "@chase-sets/settlement": "workspace:*",
     "@chase-sets/stripe-config": "workspace:*",
+    "@chase-sets/stripe-connect": "workspace:*",
+    "@chase-sets/stripe-payments": "workspace:*",
     "@chase-sets/typescript-compiler-api": "workspace:*",
     "@hono/node-server": "^2.1.3",
     "hono": "^4.13.13",
