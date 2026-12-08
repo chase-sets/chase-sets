@@ -2274,6 +2274,7 @@ describe("platform api app wiring", () => {
             recordPaymentStarted: vi.fn(),
             recordOfferSubmitted: vi.fn(),
             getSession,
+            getPaymentSummary: vi.fn(async () => null),
             getLastRecordedQuote: vi.fn(async () => null),
             projectionHandlerSets: [],
           },
@@ -2397,6 +2398,8 @@ describe("platform api app wiring", () => {
       recordPaymentStarted: vi.fn(),
       recordOfferSubmitted: vi.fn(),
       getSession: vi.fn(),
+      getPaymentSummary: vi.fn(async () => null),
+      getLastRecordedQuote: vi.fn(async () => null),
       projectionHandlerSets: [],
     };
     const app = buildPlatformApiApp(
