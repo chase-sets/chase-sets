@@ -716,14 +716,38 @@ describe("owner-local localization bridge", () => {
       [multiKey]: multiline,
     });
 
-    writeFixtureSource(fixture, legacy, `${generated}${begin}\n`);
-    const before = snapshotFiles(fixture.rootDir);
-    for (const check of [false, true]) {
-      expect(() => syncWorkspaceMetadata({ ...fixture, check })).toThrow(
-        /Invalid pricing-health compatibility markers/,
-      );
-      expect(snapshotFiles(fixture.rootDir)).toEqual(before);
+    const inline = generated.replace(`${JSON.stringify(title)},\n`, `${JSON.stringify(title)},${begin}\n`);
+    expect(inline).not.toBe(generated);
+    for (const duplicate of [`${generated}${begin}\n`, inline]) {
+      expect(ts.createSourceFile(legacy, duplicate, ts.ScriptTarget.Latest).parseDiagnostics).toEqual([]);
+      writeFixtureSource(fixture, legacy, duplicate);
+      const before = snapshotFiles(fixture.rootDir);
+      for (const check of [false, true]) {
+        expect(() => syncWorkspaceMetadata({ ...fixture, check })).toThrow(
+          /Invalid pricing-health compatibility markers/,
+        );
+        expect(snapshotFiles(fixture.rootDir)).toEqual(before);
+      }
     }
+  });
+
+  it("preserves marker-shaped text in a Pricing Health catalog JSDoc block", async () => {
+    const fixture = await createMetadataFixture();
+    const legacy = "contracts/localization/locales/en/pricing.ts";
+    const owner = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+    const begin = "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY";
+    const end = "  // END GENERATED PRICING HEALTH COMPATIBILITY";
+    const key = "pricing.features.pricingHealth.title";
+    const doc = `/** @type {{ x: string,\n${begin}\n y: string }} */\n`;
+    const source = `${doc}export const pricingEnglishTranslations = {\n${begin}\n  "${key}": "Stale",\n${end}\n} as const;\n`;
+    expect(ts.createSourceFile(legacy, source, ts.ScriptTarget.Latest).parseDiagnostics).toEqual([]);
+    writeFixtureSource(fixture, legacy, source);
+    writeFixtureSource(fixture, owner, `export const health = { "${key}": "Updated", } as const;\n`);
+    fixture.trackedLocaleFiles.push(legacy, owner);
+
+    syncWorkspaceMetadata(fixture);
+    expect(readFileSync(path.join(fixture.rootDir, legacy), "utf8")).toBe(source.replace('"Stale"', '"Updated"'));
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
   });
 
   it("rejects a Pricing Health end marker moved over the next sibling before writing any files", async () => {

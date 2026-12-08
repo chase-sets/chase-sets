@@ -105,17 +105,21 @@ function readPricingHealthCompatibility(sourceFile) {
   const beginText = pricingHealthStart.trimStart();
   const endText = pricingHealthEnd.trimStart();
   const markers = new Map();
-  function visit(node) {
-    const children = node.getChildren(sourceFile);
-    if (children.length > 0) {
-      children.forEach(visit);
-      return;
-    }
-    // A parsed literal is one token. Its text cannot become comment trivia.
-    for (const { pos, end } of ts.getLeadingCommentRanges(source, node.getFullStart()) ?? []) {
+  function record(ranges) {
+    for (const { pos, end } of ranges ?? []) {
       const comment = source.slice(pos, end);
       if (comment === beginText || comment === endText) markers.set(pos, comment);
     }
+  }
+  function visit(node) {
+    // JSDoc has a nested type AST, but the whole block is trivia in the source.
+    if (ts.isJSDoc(node)) return;
+    if (ts.isToken(node)) {
+      record(ts.getLeadingCommentRanges(source, node.getFullStart()));
+      record(ts.getTrailingCommentRanges(source, node.getEnd()));
+      return;
+    }
+    node.getChildren(sourceFile).forEach(visit);
   }
   visit(sourceFile);
   if (markers.size === 0) return null;
