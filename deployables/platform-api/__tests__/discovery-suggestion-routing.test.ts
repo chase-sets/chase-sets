@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import { module as discoveryModule } from "@chase-sets/discovery";
+import { contextManifest as discoveryManifest, module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySuggestionReader, type DiscoveryServices } from "@chase-sets/discovery/server";
 import { recordCommittedEvents, type StoredEvent } from "@chase-sets/event-core";
 import {
@@ -11,6 +11,7 @@ import {
   decodeCommitReceipt,
   encodeFreshWriteReceipt,
 } from "@chase-sets/http/responses";
+import { resolveApiHostMounts } from "@chase-sets/platform-runtime/api";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 import { createPlatformDiscoverySuggestionReader } from "../src/discovery-suggestion-reader";
@@ -161,6 +162,25 @@ it.each([
       { runtimeProfile, resolveActor, readConsistency: { timeoutMs: 0 } },
     ]);
     const root = "/api/marketplace/items";
+    const inventory = discoveryManifest.readAfterWriteRouteInventory.find(
+      (entry) => entry.id === "discovery.catalog-publish-to-suggestions-receipt",
+    );
+    const destination = inventory?.destination;
+    expect(destination).toMatchObject({
+      apiContextName: "discovery",
+      apiMountPath: "/api/marketplace",
+      apiRoutePath: "/items/suggest",
+    });
+    const mounts = resolveApiHostMounts(runtime as unknown as Parameters<typeof resolveApiHostMounts>[0]).filter(
+      (mount) => mount.contextName === destination?.apiContextName && mount.mountPath === destination?.apiMountPath,
+    );
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]).toMatchObject({
+      readFreshnessRoutes: expect.arrayContaining([
+        expect.objectContaining({ routePath: "/items/suggest", methods: ["GET", "HEAD"], useServingContext: true }),
+      ]),
+      router: { routes: expect.arrayContaining([expect.objectContaining({ method: "GET", path: "/items/suggest" })]) },
+    });
 
     const blank = await app.request(root + "/suggest?q=%20");
     expect(blank.status).toBe(200);

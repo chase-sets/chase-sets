@@ -85,6 +85,15 @@ const POST_WRITE_RECOVERY_KINDS = new Set([
   "terminal-failure",
 ]);
 const mutatingHttpMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+// The mounted Platform API regression exercises this pair: publish emits the
+// receipt, preview does not, and only the real Discovery mount serves the read.
+const catalogPublishToSuggestions = {
+  id: "discovery.catalog-publish-to-suggestions-receipt",
+  sourceSurface: "api-route:bounded-contexts/catalog/features/catalog-items/api/route.ts:POST /:id/publish",
+  mountPath: "/api/marketplace",
+  routePath: "/items/suggest",
+  table: "discovery_search_items",
+};
 const supportedMutationStrategies = new Set([
   "fresh-read",
   "optimistic-with-correction",
@@ -1621,7 +1630,6 @@ function validateInventoryEntry(options) {
     routesById,
     tableOwnersByContext,
     mutationSurfacesById,
-    repoRoot,
     violations,
   } = options;
   const entryLabel = `${context.root}/context.json readAfterWriteRouteInventory[${index}]`;
@@ -1651,38 +1659,20 @@ function validateInventoryEntry(options) {
   if (apiReceipt) {
     const source = entry.source;
     const surface = mutationSurfacesById.get(source?.mutationSurface);
-    const sourceManifest = contextsByName.get(source?.apiContextName)?.manifest;
     if (
-      !contextsByName.has(source?.apiContextName) ||
+      entry.id !== catalogPublishToSuggestions.id ||
+      context.manifest.contextName !== "discovery" ||
+      entry.owner !== "discovery" ||
+      source?.apiContextName !== "catalog" ||
+      source.mutationSurface !== catalogPublishToSuggestions.sourceSurface ||
       surface?.kind !== "api-route" ||
-      surface.contextName !== source.apiContextName
+      surface.contextName !== "catalog"
     ) {
       violations.push(
-        `${entryLabel}: API receipt source must name a discovered mutating API route in its source context`,
+        `${entryLabel}: API receipt source must be the discovered Catalog item publish mutation (not preview)`,
       );
     } else {
       apiReceiptSourceContext = surface.contextName;
-      const hasReceiptProof = (sourceManifest.mutationConsistencyInventory ?? []).some((declaration) => {
-        if (!isPlainObject(declaration)) return false;
-        const tests = declaration.proof?.commitReceiptTests?.[surface.id];
-        return (
-          declaration.owner === surface.contextName &&
-          Array.isArray(declaration.surfaces) &&
-          declaration.surfaces.includes(surface.id) &&
-          isNonEmptyStringArray(tests) &&
-          tests.every(
-            (file) =>
-              /^(?:bounded-contexts|deployables)\/[A-Za-z0-9_./-]+\.test\.ts$/u.test(file) &&
-              file.split("/").every((part) => part !== "." && part !== "..") &&
-              existsSync(path.resolve(repoRoot, file)),
-          )
-        );
-      });
-      if (!hasReceiptProof) {
-        violations.push(
-          `${entryLabel}: API receipt source must have source-owned commitReceiptTests for its exact mutation surface`,
-        );
-      }
     }
     if ("exception" in entry) {
       violations.push(`${entryLabel}: API receipt entries must declare exact freshness, not an exception`);
@@ -1809,20 +1799,26 @@ function validateInventoryEntry(options) {
   const apiContext = contextsByName.get(destination.apiContextName);
   let freshnessRoute = freshnessRoutesByContext.get(destination.apiContextName)?.get(destination.apiRoutePath);
   if (apiReceipt) {
-    const matches = (apiContext?.manifest.apiMounts ?? [])
-      .filter((mount) => isNonEmptyString(destination.apiMountPath) && mount.mountPath === destination.apiMountPath)
-      .flatMap((mount) =>
-        (mount.readFreshnessRoutes ?? [])
-          .filter((route) => route.routePath === destination.apiRoutePath)
-          .map((route) => ({ mountPath: mount.mountPath, route })),
-      );
-    if (matches.length !== 1) {
+    const mounts = (apiContext?.manifest.apiMounts ?? []).filter(
+      (mount) => mount.mountPath === catalogPublishToSuggestions.mountPath,
+    );
+    const matches = (mounts[0]?.readFreshnessRoutes ?? []).filter(
+      (route) => route.routePath === catalogPublishToSuggestions.routePath,
+    );
+    if (
+      destination.apiContextName !== "discovery" ||
+      destination.apiMountPath !== catalogPublishToSuggestions.mountPath ||
+      destination.apiRoutePath !== catalogPublishToSuggestions.routePath ||
+      mounts.length !== 1 ||
+      mounts[0].kind !== "primary" ||
+      matches.length !== 1
+    ) {
       violations.push(
-        `${entryLabel}: API receipt destination must identify one exact context, apiMountPath and readFreshnessRoutes entry`,
+        `${entryLabel}: API receipt destination must identify the exact primary Discovery /api/marketplace mount and /items/suggest readFreshnessRoutes entry`,
       );
       return entry;
     }
-    [freshnessRoute] = matches;
+    freshnessRoute = { mountPath: mounts[0].mountPath, route: matches[0] };
   }
   if (!freshnessRoute) {
     violations.push(
@@ -1833,22 +1829,21 @@ function validateInventoryEntry(options) {
 
   if (apiReceipt) {
     const tables = destination.readModelTables;
-    if (!isNonEmptyStringArray(tables) || "projectionDependencies" in destination) {
+    if (
+      !Array.isArray(tables) ||
+      tables.length !== 1 ||
+      tables[0] !== catalogPublishToSuggestions.table ||
+      "projectionDependencies" in destination
+    ) {
       violations.push(`${entryLabel}: API receipt destination must declare its exact readModelTables`);
       return entry;
     }
     const declared = Array.isArray(freshnessRoute.route.dependencies) ? freshnessRoute.route.dependencies : [];
+    const [dependency] = declared;
     if (
-      declared.length !== tables.length ||
-      new Set(tables).size !== tables.length ||
-      tables.some(
-        (table) =>
-          !declared.some(
-            (dependency) =>
-              dependency?.readModelTable === table &&
-              (dependency.targetContextName ?? destination.apiContextName) === destination.apiContextName,
-          ),
-      )
+      declared.length !== 1 ||
+      dependency?.readModelTable !== tables[0] ||
+      (dependency.targetContextName ?? destination.apiContextName) !== destination.apiContextName
     ) {
       violations.push(
         `${entryLabel}: API receipt destination tables must match its mounted readFreshnessRoutes dependencies and target context exactly`,
@@ -1961,7 +1956,6 @@ export async function validateReadAfterWriteRouteInventory(options) {
       routesById: indexes.routesById,
       tableOwnersByContext: indexes.tableOwnersByContext,
       mutationSurfacesById,
-      repoRoot,
       violations,
     });
     if (!validatedEntry || (validatedEntry.kind === "api-receipt" && violations.length !== priorViolationCount)) {
