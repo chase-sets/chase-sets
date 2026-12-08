@@ -608,6 +608,28 @@ describe("canonical proof sets:", () => {
     );
   });
 
+  it("opts only Static Source Checks out of the optional pnpm store cache", () => {
+    const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
+    const setupPath = "./.github/actions/setup-pnpm-workspace";
+    const setup = parseYaml(readFileSync(path.join(repoRoot, setupPath, "action.yml"), "utf8"));
+    const caller = (job) => job.steps.find((step) => step.uses === setupPath);
+    expect(caller(workflow.jobs["static-source"]).with).toEqual({
+      install: true,
+      "cache-pnpm": "${{ matrix.phase != 'checks' }}",
+    });
+    expect(caller(workflow.jobs.static).with).toEqual({ install: true });
+    expect(setup.inputs["cache-pnpm"].default).toBe("true");
+    const node = setup.runs.steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+    expect(node.with).toEqual({
+      "node-version-file": "package.json",
+      cache: "${{ inputs.cache-pnpm == 'true' && 'pnpm' || '' }}",
+      "package-manager-cache": "${{ inputs.cache-pnpm == 'true' }}",
+    });
+    const install = setup.runs.steps.find((step) => step.name === "Install dependencies");
+    expect(install.if).toBe("inputs.install == 'true'");
+    expect(install.run.split("\n")).toContain("pnpm install --frozen-lockfile");
+  });
+
   it("canonical proof sets: pins exact-head invocation and fail-closed workflow aggregation", () => {
     const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
     const job = workflow.jobs["canonical-proof-sets"];
