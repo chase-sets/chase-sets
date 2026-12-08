@@ -34,7 +34,7 @@ const transactionBegin = {
 } as const;
 
 export async function withPgTransaction<T>(
-  pool: PgTransactionalPool,
+  pool: Omit<PgTransactionalPool, "query"> & Partial<PgQueryable>,
   work: (client: PgPoolClient) => Promise<T>,
   options: Readonly<{
     isolationLevel?: keyof typeof transactionBegin;

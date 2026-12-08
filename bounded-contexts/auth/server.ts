@@ -17,6 +17,7 @@ export type { RevokeAgentGrantPaymentInstruments } from "./features/agent-grants
 export { fenceAgentGrantActor, fenceAgentGrantSpendPolicy } from "./features/agent-grants/api/authority";
 export {
   createConnectorOAuthService,
+  createMountedConnectorOAuthService,
   ConnectorOAuthError,
   connectorRecord,
   connectorString,

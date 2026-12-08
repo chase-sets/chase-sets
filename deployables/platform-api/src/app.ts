@@ -6,7 +6,7 @@ import {
   createUcpOAuthRoutes,
   createPostgresAgentWebhookOutbox,
   fenceAgentGrantActor,
-  createConnectorOAuthService,
+  createMountedConnectorOAuthService,
   createRegistrationAdmissionHostPort,
   readAuthSessionAuthority,
   UCP_OAUTH_SUPPORTED_SCOPES,
@@ -575,14 +575,9 @@ export function createPlatformApiHost(
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
-      connectorOAuth: createConnectorOAuthService(
-        () => {
-          const auth = runtime?.services.auth as ReturnType<typeof authModule.createServices> | undefined;
-          if (!auth) throw new Error("Connector authentication is unavailable.");
-          return auth;
-        },
-        { connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI] },
-      ),
+      connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
+        connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
+      }),
       ...(pricingHostPorts
         ? {
             commercialTermsResolver: pricingHostPorts.commercialTermsResolver,
