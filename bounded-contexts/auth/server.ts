@@ -33,6 +33,8 @@ export {
 } from "./support/runtime-support/production-bootstrap";
 export {
   createRegistrationAdmissionHostPort,
+  readAuthBootstrapServices,
+  readAuthOperatorAuthority,
   readAuthSessionAuthority,
   resolveActorFromSessionId,
   type RegistrationAdmissionHostConfig,
@@ -74,6 +76,7 @@ export {
   UCP_OAUTH_SCOPE_FAMILIES,
   UCP_OAUTH_SUPPORTED_SCOPES,
 } from "./support/ucp-support/oauth";
+export { readAuthUcpOAuthServices } from "./support/ucp-support/oauth-services";
 export {
   AGENT_ORDER_UPDATE_TYPE,
   AGENT_ORDER_WEBHOOK_PROJECTION,

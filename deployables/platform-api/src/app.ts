@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
-import { module as authModule } from "@chase-sets/auth";
 import {
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
@@ -8,7 +7,10 @@ import {
   fenceAgentGrantActor,
   createMountedConnectorOAuthService,
   createRegistrationAdmissionHostPort,
+  readAuthBootstrapServices,
+  readAuthOperatorAuthority,
   readAuthSessionAuthority,
+  readAuthUcpOAuthServices,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type ReceiptLookupActorOptions,
   type RegistrationAdmissionHostConfig,
@@ -55,7 +57,6 @@ import {
 import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
 import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
-import { module as identityModule } from "@chase-sets/identity";
 import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
@@ -63,6 +64,7 @@ import {
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
+  readIdentityMountedAgentAuthorizations,
   readIdentityOperatorMemberships,
   type IdentityServices,
 } from "@chase-sets/identity/server";
@@ -225,11 +227,6 @@ import {
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
 } from "@chase-sets/marketplace/server";
-
-export type PlatformIdentityServices = Readonly<{
-  auth: ReturnType<typeof authModule.createServices>;
-  identity: ReturnType<typeof identityModule.createServices>;
-}>;
 
 export type BuildPlatformApiOptions = Readonly<{
   widgetResources?: CreateMcpRoutesOptions["widgetResources"];
@@ -598,10 +595,8 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const apiMounts = resolveApiHostMounts(runtime);
   const realtimeStores = bindRealtimeRouteStores(runtime.mountedContexts);
   const realtimeTopicPolicyManifest = composePlatformApiRealtimeTopicPolicies();
-  const identityServices = {
-    auth: runtime.services.auth as ReturnType<typeof authModule.createServices>,
-    identity: runtime.services.identity as ReturnType<typeof identityModule.createServices>,
-  } satisfies PlatformIdentityServices;
+  const authServices = runtime.services.auth;
+  const identityAgentAuthorizations = readIdentityMountedAgentAuthorizations(runtime.services.identity);
   const {
     discovery: discoveryServices,
     payments: paymentsServices,
@@ -632,7 +627,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const mcpOptions = {
     ...options.mcp,
     widgetResources: options.widgetResources,
-    operatorAuthority: options.mcp?.operatorAuthority ?? identityServices.auth?.identity?.operatorAuthority,
+    operatorAuthority: options.mcp?.operatorAuthority ?? readAuthOperatorAuthority(authServices),
     agentGrantRateLimiter: options.mcp?.agentGrantRateLimiter ?? options.ucp?.agentGrantRateLimiter,
     toolHandlers,
     resourceHandlers: {
@@ -664,7 +659,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       : options.ucp;
   const resolveActor = fenceAgentGrantActor(
     options.resolveActor ?? (async () => null),
-    identityServices.identity?.agentGrantRevocations,
+    identityAgentAuthorizations.grantActivity,
   );
   const anonymousRoutes = resolveAuthIdentityAnonymousRoutes(runtime);
   const platformActorAnonymousRoutes = resolvePlatformActorAnonymousRoutes(runtime);
@@ -735,18 +730,21 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       createMcpOAuthProtectedResourceMetadataRoutes({ scopesSupported: UCP_OAUTH_SUPPORTED_SCOPES }),
     );
     app.use("/ucp/oauth/*", platformActorMiddleware);
+    const oauthAuth = readAuthUcpOAuthServices(authServices);
     app.route(
       "/ucp/oauth",
       createUcpOAuthRoutes({
-        auth: identityServices.auth,
-        linkedPlatformAuthorizations: identityServices.identity.linkedPlatformAuthorizations,
-        agentGrantRevocations: identityServices.identity.agentGrantRevocations,
+        auth: oauthAuth,
+        linkedPlatformAuthorizations: identityAgentAuthorizations.linkedPlatformAuthorizations,
+        agentGrantRevocations: identityAgentAuthorizations.agentGrantRevocations,
         resolveActor,
         agentGrantConsent: options.agentGrantConsent,
         agentGrantActivity: options.agentGrantActivity,
         agentWebhookOutbox: createPostgresAgentWebhookOutbox({
-          db: identityServices.auth.db,
-          withActiveGrants: identityServices.identity.agentGrantRevocations?.withActiveGrants,
+          db: oauthAuth.db,
+          get withActiveGrants() {
+            return identityAgentAuthorizations.withActiveGrants;
+          },
         }),
         revokeStoredPaymentMethodsForAgentGrant: paymentsServices?.payments
           ?.revokeSavedCheckoutInstrumentsForAgentGrant satisfies RevokeAgentGrantPaymentInstruments | undefined,
@@ -803,7 +801,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     apiMounts
       .filter((mount) => mount.contextName === "auth" || mount.contextName === "identity")
       .map((mount) => mount.mountPath),
-    createIdentityAuthMiddleware(identityServices, {
+    createIdentityAuthMiddleware(readAuthBootstrapServices(authServices), {
       internalAuthSecret: options.internalAuthSecret,
       anonymousRoutes,
       resolveActor,

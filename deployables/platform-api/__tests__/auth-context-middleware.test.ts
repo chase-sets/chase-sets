@@ -2,7 +2,6 @@ import { createAccountUserTestActor } from "@chase-sets/bounded-context-runtime/
 import { PLATFORM_INTERNAL_AUTH_HEADER } from "@chase-sets/platform-runtime/http";
 import { Hono, type Context } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import type { PlatformIdentityServices } from "../src/app";
 import {
   createIdentityAuthMiddleware,
   createPlatformActorMiddleware,
@@ -24,7 +23,7 @@ function buildApp(resolveActor: PlatformActorResolver) {
   const app = new Hono<TenantContextEnv>();
   app.use(
     "*",
-    createIdentityAuthMiddleware({} as PlatformIdentityServices, {
+    createIdentityAuthMiddleware(undefined, {
       internalAuthSecret: "server-secret",
       resolveActor,
     }),

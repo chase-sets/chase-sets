@@ -12,6 +12,7 @@ import {
   isSocialLoginProviderKey,
   isSyntheticAuthSessionId,
   resolveRolePermissions,
+  type AuthBootstrapServices,
   type OperatorAuthority,
   type ResolvedActor,
   type ResolvedActorWithheldPermission,
@@ -160,6 +161,27 @@ export function readAuthSessionAuthority(services: unknown): AuthServices["sessi
   if (!services || typeof services !== "object" || !("sessionAuthority" in services)) return undefined;
   const authority = services.sessionAuthority;
   return isSessionAuthority(authority) ? authority : undefined;
+}
+
+function readAuthIdentityServices(services: unknown): unknown {
+  return services && typeof services === "object" && "identity" in services ? services.identity : undefined;
+}
+
+export function readAuthBootstrapServices(services: unknown): AuthBootstrapServices | undefined {
+  const identity = readAuthIdentityServices(services);
+  if (!identity || typeof identity !== "object" || !("bootstrapTenantId" in identity)) return undefined;
+  const { bootstrapTenantId } = identity;
+  return typeof bootstrapTenantId === "string" ? { identity: { bootstrapTenantId } } : undefined;
+}
+
+export function readAuthOperatorAuthority(services: unknown): OperatorAuthority | undefined {
+  const identity = readAuthIdentityServices(services);
+  if (!identity || typeof identity !== "object" || !("operatorAuthority" in identity)) return undefined;
+  return isOperatorAuthority(identity.operatorAuthority) ? identity.operatorAuthority : undefined;
+}
+
+function isOperatorAuthority(value: unknown): value is OperatorAuthority {
+  return typeof value === "function";
 }
 
 function isSessionAuthority(value: unknown): value is NonNullable<AuthServices["sessionAuthority"]> {

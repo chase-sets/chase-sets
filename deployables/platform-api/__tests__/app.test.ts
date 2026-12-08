@@ -5,13 +5,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
 import { describe, expect, it, vi } from "vitest";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { module as authModule } from "@chase-sets/auth";
+import type { OperatorAuthority, ResolvedActor } from "@chase-sets/auth-context";
 import { contextManifest as catalogContextManifest, module as catalogContextModule } from "@chase-sets/catalog";
 import { module as checkoutModule } from "@chase-sets/checkout";
 import type { module as collectionsModule } from "@chase-sets/collections";
 import type { SavedListId } from "@chase-sets/collections/server";
 import { module as identityModule } from "@chase-sets/identity";
+import type { AgentGrantRevocations, LinkedPlatformAuthorizationStore } from "@chase-sets/identity/server";
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as orderingModule } from "@chase-sets/ordering";
 import type { OrderingOrderServices } from "@chase-sets/ordering/server";
@@ -36,7 +38,10 @@ import {
   type PlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
 import { deriveProjectionTriage, deriveWakeAttentionItems } from "@chase-sets/platform-operations/server";
-import { CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV } from "@chase-sets/platform-runtime/http";
+import {
+  CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV,
+  PLATFORM_INTERNAL_AUTH_HEADER,
+} from "@chase-sets/platform-runtime/http";
 import {
   createUcpEnvelope,
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
@@ -47,6 +52,7 @@ import {
 import { buildPlatformApiApp, createPlatformApiHost, type BuildPlatformApiOptions } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
 import { apiContextRegistry } from "../src/context-registry";
+import type { TenantContextEnv } from "../src/middleware/auth-context";
 
 const NO_API_ENTRIES: ReturnType<typeof authModule.buildApis> = [];
 
@@ -770,6 +776,103 @@ describe("platform api app wiring", () => {
     });
   });
 
+  it("keeps OAuth route denials and metadata mounted without Auth or Identity services", async () => {
+    const resolveActor = vi.fn(async () => null);
+    const empty: Parameters<typeof buildPlatformApiApp>[0] = createEmptyRuntime();
+    const runtime = { ...empty, services: {} };
+    const app = buildPlatformApiApp(runtime, { resolveActor });
+
+    const authorizations = await app.request("/ucp/oauth/authorizations");
+    expect(authorizations.status).toBe(401);
+    await expect(authorizations.json()).resolves.toEqual({ error: "login_required" });
+    expect(resolveActor).toHaveBeenCalled();
+
+    const metadata = await app.request("/.well-known/oauth-authorization-server");
+    expect(metadata.status).toBe(200);
+    const landing = buildPlatformApiApp(runtime, { runtimeProfile: "landing", resolveActor });
+    expect((await landing.request("/ucp/oauth/authorizations")).status).toBe(404);
+  });
+
+  it("uses the mounted Auth operator authority only without an explicit MCP override and fences the grant first", async () => {
+    const tool = "platform-operations.get-offer-economics-summary";
+    const operator: ResolvedActor = {
+      ...platformActor(["insights-dashboards.view"]),
+      roleKey: "platform-admin",
+      agentGrant: {
+        grantId: "grant_operator",
+        platformProfileUrl: "https://agent.example/.well-known/ucp",
+        scopes: ["operations:write"],
+        rolePermissions: ["insights-dashboards.view"],
+      },
+    };
+    const mountedAuthority = vi.fn<OperatorAuthority>(async () => ({
+      kind: "granted",
+      membershipId: operator.membershipId,
+      roleKey: "platform-admin",
+      rolePermissions: operator.permissions,
+    }));
+    const explicitAuthority = vi.fn<OperatorAuthority>(async () => ({ kind: "denied", reason: "inactive" }));
+    const isActiveGrant = vi.fn<AgentGrantRevocations["isActiveGrant"]>(async function (this: unknown) {
+      expect(this).toBe(agentGrantRevocations);
+      return true;
+    });
+    const agentGrantRevocations = { isActiveGrant };
+    const auth = { identity: { operatorAuthority: mountedAuthority } };
+    async function listedTools(
+      services: Record<string, unknown>,
+      operatorAuthority?: OperatorAuthority,
+    ): Promise<string[]> {
+      const app = buildPlatformApiApp(createEmptyRuntime(services), {
+        resolveActor: async () => operator,
+        mcp: { operatorAuthority, toolHandlers: { [tool]: () => ({}) } },
+      });
+      const response = await app.request("/mcp", {
+        method: "POST",
+        headers: statelessMcpHeaders("tools/list"),
+        body: JSON.stringify(statelessMcpRequest("tools/list")),
+      });
+      expect(response.status).toBe(200);
+      const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
+      return result.tools.map(({ name }) => name);
+    }
+
+    expect(await listedTools({ auth, identity: { agentGrantRevocations } })).toContain(tool);
+    expect(isActiveGrant).toHaveBeenCalledWith(operator.accountId, operator.agentGrant!.grantId);
+    expect(mountedAuthority).toHaveBeenCalledWith(operator);
+    mountedAuthority.mockClear();
+
+    expect(await listedTools({ auth, identity: { agentGrantRevocations } }, explicitAuthority)).not.toContain(tool);
+    expect(explicitAuthority).toHaveBeenCalledWith(operator);
+    expect(mountedAuthority).not.toHaveBeenCalled();
+    expect(await listedTools({ auth })).not.toContain(tool);
+    expect(mountedAuthority).not.toHaveBeenCalled();
+    expect(await listedTools({ identity: { agentGrantRevocations } })).not.toContain(tool);
+  });
+
+  it("passes a partial Identity linked store to OAuth without requiring revocations or the Auth DB", async () => {
+    const listForAccount = vi.fn<LinkedPlatformAuthorizationStore["listForAccount"]>(async function (this: unknown) {
+      expect(this).toBe(linkedPlatformAuthorizations);
+      return [];
+    });
+    const revokeAuthorization = vi.fn<LinkedPlatformAuthorizationStore["revokeAuthorization"]>(async () => false);
+    const linkedPlatformAuthorizations = { listForAccount, revokeAuthorization };
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity: { linkedPlatformAuthorizations } }), {
+      resolveActor: async () => platformActor([]),
+    });
+
+    const response = await app.request("/ucp/oauth/authorizations");
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ authorizations: [] });
+    expect(listForAccount).toHaveBeenCalledWith("acc_1");
+
+    const revoke = await app.request("/ucp/oauth/authorizations/grant_synthetic/revoke", { method: "POST" });
+    expect(revoke.status).toBe(200);
+    await expect(revoke.json()).resolves.toEqual({ revoked: false });
+    expect(revokeAuthorization).toHaveBeenCalledWith(
+      expect.objectContaining({ authorizationId: "grant_synthetic", accountId: "acc_1" }),
+    );
+  });
+
   it("names the same authorization-server issuer through the trusted public-origin resolver", async () => {
     const app = buildPlatformApiApp(createEmptyRuntime());
     const forwarded = {
@@ -1412,6 +1515,48 @@ describe("platform api app wiring", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true });
     expect(resolveActor).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses only Auth's bootstrap tenant for an internal Identity route after the credential check", async () => {
+    const resolveActor = vi.fn(async () => platformActor([]));
+    const route = vi.fn((c: Context<TenantContextEnv>) =>
+      c.json({ actor: c.var.actor, tenantId: c.var.context?.tenantId }),
+    );
+    const router = new Hono<TenantContextEnv>();
+    router.post("/internal/auth/probe", route);
+    const module = {
+      contextName: "identity",
+      apiMounts: [{ mountPath: "/api/identity", kind: "primary", requiresAuth: true }],
+      buildApis: () => [{ mountPath: "/api/identity", contextMountOrdinal: 1, router }],
+      projectionHandlerSets: () => [],
+    };
+    const runtime: Parameters<typeof buildPlatformApiApp>[0] = createEmptyRuntime({
+      auth: { identity: { bootstrapTenantId: "tenant_auth" } },
+    });
+    const app = buildPlatformApiApp(
+      {
+        ...runtime,
+        mountedContexts: [{ contextName: "identity", mountRole: "active", module, services: {} }],
+      } as never,
+      { internalAuthSecret: "synthetic-internal-secret", resolveActor },
+    );
+
+    for (const credential of [undefined, "incorrect"]) {
+      const denied = await app.request("/api/identity/internal/auth/probe", {
+        method: "POST",
+        headers: credential ? { [PLATFORM_INTERNAL_AUTH_HEADER]: credential } : undefined,
+      });
+      expect(denied.status).toBe(401);
+    }
+    expect(route).not.toHaveBeenCalled();
+
+    const admitted = await app.request("/api/identity/internal/auth/probe", {
+      method: "POST",
+      headers: { [PLATFORM_INTERNAL_AUTH_HEADER]: "synthetic-internal-secret" },
+    });
+    expect(admitted.status).toBe(200);
+    await expect(admitted.json()).resolves.toEqual({ actor: null, tenantId: "tenant_auth" });
+    expect(resolveActor).not.toHaveBeenCalled();
   });
 
   it.each(["session", "admin/session"])("waits for fresh Auth projections at %s", async (path) => {

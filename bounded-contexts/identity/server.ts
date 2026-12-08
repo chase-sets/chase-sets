@@ -5,6 +5,11 @@ import {
 } from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
 export {
+  readIdentityMountedAgentAuthorizations,
+  type UcpOAuthAgentGrantRevocations,
+  type UcpOAuthLinkedPlatformAuthorizations,
+} from "./support/runtime-support/mounted-agent-authorizations";
+export {
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
   readIdentityOperatorMemberships,
