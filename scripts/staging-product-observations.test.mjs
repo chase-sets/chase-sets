@@ -330,6 +330,18 @@ describe("binds both readiness schemas", () => {
     ["an origin with a path", () => reply(webBody({ origin: "http://marketplace.staging.chasesets.com/" })), 200],
     ["HTML", () => cortenReply("<html>ready</html>", "text/html"), 200],
     ["the right body with a JSON media type", () => cortenReply("ok", "application/json"), 200],
+    [
+      "conflicting Content-Type fields",
+      () =>
+        new Response("ok", {
+          headers: [
+            ["Content-Type", "text/plain; charset=utf-8"],
+            ["Content-Type", "application/json"],
+            ["Cache-Control", "no-store"],
+          ],
+        }),
+      200,
+    ],
     ["a trailing newline", () => cortenReply("ok\n"), 200],
     ["a UTF-8 byte order mark", () => cortenReply("\uFEFFok"), 200],
     ["a missing no-store directive", () => cortenReply("ok", undefined, null), 200],

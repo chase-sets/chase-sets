@@ -191,7 +191,9 @@ async function readProductResponse({
     const webReady =
       path === WEB_READINESS_PATH &&
       bytes.equals(CORTEN_READY_BODY) &&
-      response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() === "text/plain" &&
+      ["text/plain", "text/plain; charset=utf-8"].includes(
+        response.headers.get("content-type")?.trim().toLowerCase(),
+      ) &&
       response.headers.get("cache-control")?.trim().toLowerCase() === "no-store";
     return { httpStatus, body: bytes, webReady };
   } catch {
