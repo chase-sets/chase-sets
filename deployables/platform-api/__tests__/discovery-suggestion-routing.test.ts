@@ -7,6 +7,7 @@ import { recordCommittedEvents, type StoredEvent } from "@chase-sets/event-core"
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
+  CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
   decodeCommitReceipt,
   encodeFreshWriteReceipt,
 } from "@chase-sets/http/responses";
@@ -90,6 +91,7 @@ it.each([
       catalog: Object.create(unused as object, {
         items: {
           value: {
+            previewBulkPublish: async () => ({ items: [] }),
             commandHandler: async (input: unknown) => {
               expect(input).toMatchObject({
                 streamId: "catalog.item-cat_fixture",
@@ -214,11 +216,16 @@ it.each([
     expect(write.status).toBe(404);
     expect(suggestItems).toHaveBeenCalledTimes(2);
 
-    const published = await app.request("/api/catalog/items/cat_fixture/publish", {
+    const catalogWrite = {
       method: "POST",
       headers: { Authorization: catalogAuthorization, "Content-Type": "application/json" },
       body: "{}",
-    });
+    };
+    const previewResponse = await app.request("/api/catalog/items/bulk-publish/preview", catalogWrite);
+    expect(previewResponse.status).toBe(200);
+    expect(previewResponse.headers.has(CHASE_SETS_COMMIT_RECEIPT_HEADER)).toBe(false);
+
+    const published = await app.request("/api/catalog/items/cat_fixture/publish", catalogWrite);
     expect(published.status).toBe(200);
     const sources = decodeCommitReceipt(published.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER));
     expect(sources).toEqual([{ sourceContextName: "catalog", maxGlobalPosition: "42", eventIds: ["evt_catalog"] }]);
@@ -229,8 +236,8 @@ it.each([
     expect(receiptItem.status).toBe(404);
     expect(getItemDetail.mock.calls).toEqual([["suggestion"], ["suggestion"]]);
 
-    async function expectSuggestionPending(projectionName: string) {
-      const stale = await app.request(root + "/suggest?q=ember", { headers });
+    async function expectSuggestionPending(projectionName: string, requestHeaders = headers) {
+      const stale = await app.request(root + "/suggest?q=ember", { headers: requestHeaders });
       expect(stale.status).toBe(503);
       expect(await stale.json()).toMatchObject({
         error: {
@@ -238,30 +245,33 @@ it.each([
           pending: [{ targetContextName: "discovery", projectionName, lastGlobalPosition: "7" }],
         },
       });
-      const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
+      const staleHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers: requestHeaders });
       expect(staleHead.status).toBe(503);
       expect(await staleHead.text()).toBe("");
       expect(suggestItems).toHaveBeenCalledTimes(2);
       expect(send).toHaveBeenCalledTimes(backend === "reader" ? 2 : 0);
     }
 
+    const conflictingHint = { ...headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: "fulfillment" };
     await expectSuggestionPending(searchProjection);
+    await expectSuggestionPending(searchProjection, conflictingHint);
     // Keep the pre-existing item-detail and market gates matched by /items/:id.
     catalogPositions.set(searchProjection, "42");
     for (const projectionName of [detailProjection, marketProjection]) {
       catalogPositions.set(projectionName, "7");
       await expectSuggestionPending(projectionName);
+      await expectSuggestionPending(projectionName, conflictingHint);
       catalogPositions.set(projectionName, "42");
     }
 
     const current = await app.request(root + "/suggest?q=ember", {
-      headers: { ...headers, Authorization: authorization, Cookie: "synthetic=session" },
+      headers: { ...conflictingHint, Authorization: authorization, Cookie: "synthetic=session" },
     });
     expect(current.status).toBe(200);
     expect(await current.json()).toEqual({ items, count: 1 });
     expect(suggestItems).toHaveBeenCalledTimes(3);
 
-    const currentHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers });
+    const currentHead = await app.request(root + "/suggest?q=ember", { method: "HEAD", headers: conflictingHint });
     expect(currentHead.status).toBe(200);
     expect(currentHead.headers.get("content-type")).toContain("application/json");
     expect(await currentHead.text()).toBe("");

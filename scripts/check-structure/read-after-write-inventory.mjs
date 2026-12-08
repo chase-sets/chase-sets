@@ -1500,7 +1500,9 @@ function validateMutationBaselineFreeze(options) {
 function validateMutationConsistencyInventory(options) {
   const { repoRoot, contextManifests, mutationSurfaces, indexes, violations, frozenBaselineSurfaces } = options;
   const declarations = collectMutationConsistencyDeclarations(contextManifests);
-  const readAfterWriteEntries = routeInventoryEntries(contextManifests);
+  const readAfterWriteEntries = routeInventoryEntries(contextManifests).filter(
+    ({ entry }) => entry?.kind !== "api-receipt",
+  );
   const baseline = collectBaselineMutationSurfaces(repoRoot);
   const declaredSurfaceIds = new Set();
   const declarationBySurfaceId = new Map();
@@ -1619,6 +1621,7 @@ function validateInventoryEntry(options) {
     routesById,
     tableOwnersByContext,
     mutationSurfacesById,
+    repoRoot,
     violations,
   } = options;
   const entryLabel = `${context.root}/context.json readAfterWriteRouteInventory[${index}]`;
@@ -1648,6 +1651,7 @@ function validateInventoryEntry(options) {
   if (apiReceipt) {
     const source = entry.source;
     const surface = mutationSurfacesById.get(source?.mutationSurface);
+    const sourceManifest = contextsByName.get(source?.apiContextName)?.manifest;
     if (
       !contextsByName.has(source?.apiContextName) ||
       surface?.kind !== "api-route" ||
@@ -1658,6 +1662,27 @@ function validateInventoryEntry(options) {
       );
     } else {
       apiReceiptSourceContext = surface.contextName;
+      const hasReceiptProof = (sourceManifest.mutationConsistencyInventory ?? []).some((declaration) => {
+        if (!isPlainObject(declaration)) return false;
+        const tests = declaration.proof?.commitReceiptTests?.[surface.id];
+        return (
+          declaration.owner === surface.contextName &&
+          Array.isArray(declaration.surfaces) &&
+          declaration.surfaces.includes(surface.id) &&
+          isNonEmptyStringArray(tests) &&
+          tests.every(
+            (file) =>
+              /^(?:bounded-contexts|deployables)\/[A-Za-z0-9_./-]+\.test\.ts$/u.test(file) &&
+              file.split("/").every((part) => part !== "." && part !== "..") &&
+              existsSync(path.resolve(repoRoot, file)),
+          )
+        );
+      });
+      if (!hasReceiptProof) {
+        violations.push(
+          `${entryLabel}: API receipt source must have source-owned commitReceiptTests for its exact mutation surface`,
+        );
+      }
     }
     if ("exception" in entry) {
       violations.push(`${entryLabel}: API receipt entries must declare exact freshness, not an exception`);
@@ -1679,15 +1704,24 @@ function validateInventoryEntry(options) {
       continue;
     }
 
-    const routeIds = [section.routeId, ...(section.routeIds ?? [])].filter(isNonEmptyString);
-    if (!apiReceipt && sectionName !== "exception" && routeIds.length === 0) {
-      violations.push(`${entryLabel}: ${sectionName}.routeId must reference a deployable route`);
+    if (apiReceipt) {
+      if (["routeId", "routeIds", "helperUses", "files", "postWriteHandoffs"].some((key) => key in section)) {
+        violations.push(`${entryLabel}: API receipt ${sectionName} cannot declare browser route or helper coverage`);
+      }
+      if ("transientRecovery" in section) {
+        validateTransientRecoveryDeclaration({
+          entryLabel,
+          fieldPath: `${sectionName}.transientRecovery`,
+          value: section.transientRecovery,
+          violations,
+        });
+      }
+      continue;
     }
-    if (
-      apiReceipt &&
-      ["routeId", "routeIds", "helperUses", "files", "postWriteHandoffs"].some((key) => key in section)
-    ) {
-      violations.push(`${entryLabel}: API receipt ${sectionName} cannot declare browser route or helper coverage`);
+
+    const routeIds = sectionRouteIds(section);
+    if (sectionName !== "exception" && routeIds.length === 0) {
+      violations.push(`${entryLabel}: ${sectionName}.routeId must reference a deployable route`);
     }
 
     for (const routeId of routeIds) {
@@ -1772,8 +1806,24 @@ function validateInventoryEntry(options) {
     return entry;
   }
 
-  const freshnessRoutes = freshnessRoutesByContext.get(destination.apiContextName) ?? new Map();
-  const freshnessRoute = freshnessRoutes.get(destination.apiRoutePath);
+  const apiContext = contextsByName.get(destination.apiContextName);
+  let freshnessRoute = freshnessRoutesByContext.get(destination.apiContextName)?.get(destination.apiRoutePath);
+  if (apiReceipt) {
+    const matches = (apiContext?.manifest.apiMounts ?? [])
+      .filter((mount) => isNonEmptyString(destination.apiMountPath) && mount.mountPath === destination.apiMountPath)
+      .flatMap((mount) =>
+        (mount.readFreshnessRoutes ?? [])
+          .filter((route) => route.routePath === destination.apiRoutePath)
+          .map((route) => ({ mountPath: mount.mountPath, route })),
+      );
+    if (matches.length !== 1) {
+      violations.push(
+        `${entryLabel}: API receipt destination must identify one exact context, apiMountPath and readFreshnessRoutes entry`,
+      );
+      return entry;
+    }
+    [freshnessRoute] = matches;
+  }
   if (!freshnessRoute) {
     violations.push(
       `${entryLabel}: destination.apiRoutePath '${destination.apiContextName}.${destination.apiRoutePath}' has no matching readFreshnessRoutes declaration`,
@@ -1786,6 +1836,27 @@ function validateInventoryEntry(options) {
     if (!isNonEmptyStringArray(tables) || "projectionDependencies" in destination) {
       violations.push(`${entryLabel}: API receipt destination must declare its exact readModelTables`);
       return entry;
+    }
+    const declared = Array.isArray(freshnessRoute.route.dependencies) ? freshnessRoute.route.dependencies : [];
+    if (
+      declared.length !== tables.length ||
+      new Set(tables).size !== tables.length ||
+      tables.some(
+        (table) =>
+          !declared.some(
+            (dependency) =>
+              dependency?.readModelTable === table &&
+              (dependency.targetContextName ?? destination.apiContextName) === destination.apiContextName,
+          ),
+      )
+    ) {
+      violations.push(
+        `${entryLabel}: API receipt destination tables must match its mounted readFreshnessRoutes dependencies and target context exactly`,
+      );
+    }
+    const recovery = postWriteRecoveryKinds(destination.transientRecovery);
+    if (recovery?.length !== 1 || recovery[0] !== "refreshable-catching-up") {
+      violations.push(`${entryLabel}: API receipt freshness timeout requires refreshable-catching-up recovery`);
     }
     if (apiReceiptSourceContext) {
       for (const table of tables) {
@@ -1808,7 +1879,6 @@ function validateInventoryEntry(options) {
     violations,
   });
 
-  const apiContext = contextsByName.get(destination.apiContextName);
   validateFreshnessRouteDependencies({
     context: apiContext,
     contextLabel: `${apiContext.root}/context.json`,
@@ -1844,6 +1914,7 @@ export async function validateReadAfterWriteRouteInventory(options) {
   const helperCoverageByRoute = new Map();
   const helperCoverageByFile = new Map();
   const freshnessRoutesCovered = new Set();
+  const mountedApiFreshnessRoutesCovered = new Set();
   const reportEntries = [];
 
   for (const file of rawPostWriteHandoffMetadataUsages) {
@@ -1871,6 +1942,7 @@ export async function validateReadAfterWriteRouteInventory(options) {
   for (const inventoryEntry of entries) {
     const { context, index, entry } = inventoryEntry;
     const entryLabel = `${context.root}/context.json readAfterWriteRouteInventory[${index}]`;
+    const priorViolationCount = violations.length;
     if (isPlainObject(entry) && isNonEmptyString(entry.id)) {
       if (entryIds.has(entry.id)) {
         violations.push(`${entryLabel}: id '${entry.id}' must be unique`);
@@ -1889,9 +1961,10 @@ export async function validateReadAfterWriteRouteInventory(options) {
       routesById: indexes.routesById,
       tableOwnersByContext: indexes.tableOwnersByContext,
       mutationSurfacesById,
+      repoRoot,
       violations,
     });
-    if (!validatedEntry) {
+    if (!validatedEntry || (validatedEntry.kind === "api-receipt" && violations.length !== priorViolationCount)) {
       continue;
     }
 
@@ -1899,33 +1972,42 @@ export async function validateReadAfterWriteRouteInventory(options) {
     // inventory must exist in production route modules, so the inventory
     // cannot promise loader recovery (for example loadFreshlyWrittenResource)
     // that the route never implements.
-    validateHelperUseClaims({
-      entry: validatedEntry,
-      entryLabel,
-      helpersUsedByFile,
-      helpersUsedByRoute,
-      metadataOnlyRouteIds: indexes.metadataOnlyRouteIds,
-      routesById: indexes.routesById,
-      violations,
-    });
+    if (validatedEntry.kind !== "api-receipt") {
+      validateHelperUseClaims({
+        entry: validatedEntry,
+        entryLabel,
+        helpersUsedByFile,
+        helpersUsedByRoute,
+        metadataOnlyRouteIds: indexes.metadataOnlyRouteIds,
+        routesById: indexes.routesById,
+        violations,
+      });
 
-    const { fileCoverage, routeCoverage } = helperCoverageForEntry(validatedEntry);
-    for (const [routeId, helpers] of routeCoverage.entries()) {
-      const routeHelpers = helperCoverageByRoute.get(routeId) ?? new Set();
-      for (const helper of helpers) {
-        routeHelpers.add(helper);
+      const { fileCoverage, routeCoverage } = helperCoverageForEntry(validatedEntry);
+      for (const [routeId, helpers] of routeCoverage.entries()) {
+        const routeHelpers = helperCoverageByRoute.get(routeId) ?? new Set();
+        for (const helper of helpers) {
+          routeHelpers.add(helper);
+        }
+        helperCoverageByRoute.set(routeId, routeHelpers);
       }
-      helperCoverageByRoute.set(routeId, routeHelpers);
-    }
-    for (const [file, helpers] of fileCoverage.entries()) {
-      const fileHelpers = helperCoverageByFile.get(file) ?? new Set();
-      for (const helper of helpers) {
-        fileHelpers.add(helper);
+      for (const [file, helpers] of fileCoverage.entries()) {
+        const fileHelpers = helperCoverageByFile.get(file) ?? new Set();
+        for (const helper of helpers) {
+          fileHelpers.add(helper);
+        }
+        helperCoverageByFile.set(file, fileHelpers);
       }
-      helperCoverageByFile.set(file, fileHelpers);
     }
-
-    if (isPlainObject(validatedEntry.destination) && isNonEmptyString(validatedEntry.destination.apiContextName)) {
+    if (validatedEntry.kind === "api-receipt") {
+      const destination = validatedEntry.destination;
+      mountedApiFreshnessRoutesCovered.add(
+        JSON.stringify([destination.apiContextName, destination.apiMountPath, destination.apiRoutePath]),
+      );
+    } else if (
+      isPlainObject(validatedEntry.destination) &&
+      isNonEmptyString(validatedEntry.destination.apiContextName)
+    ) {
       freshnessRoutesCovered.add(
         `${validatedEntry.destination.apiContextName}:${validatedEntry.destination.apiRoutePath ?? ""}`,
       );
@@ -1996,7 +2078,12 @@ export async function validateReadAfterWriteRouteInventory(options) {
     for (const mount of context.manifest.apiMounts ?? []) {
       for (const route of mount.readFreshnessRoutes ?? []) {
         const key = `${context.manifest.contextName}:${route.routePath ?? ""}`;
-        if (!freshnessRoutesCovered.has(key)) {
+        if (
+          !freshnessRoutesCovered.has(key) &&
+          !mountedApiFreshnessRoutesCovered.has(
+            JSON.stringify([context.manifest.contextName, mount.mountPath, route.routePath]),
+          )
+        ) {
           violations.push(
             `${context.root}/context.json: readFreshnessRoutes '${route.routePath ?? "unknown"}' must be referenced by readAfterWriteRouteInventory`,
           );

@@ -542,6 +542,7 @@
         {
           "routePath": "/items/suggest",
           "methods": ["GET", "HEAD"],
+          "useServingContext": true,
           "dependencies": [{ "readModelTable": "discovery_search_items" }]
         },
         {
@@ -647,11 +648,12 @@
       },
       "destination": {
         "apiContextName": "discovery",
+        "apiMountPath": "/api/marketplace",
         "apiRoutePath": "/items/suggest",
         "readModelTables": ["discovery_search_items"],
         "transientRecovery": {
-          "kinds": ["pending-projection"],
-          "behavior": "An API caller can carry the Catalog publish receipt into the suggestion read. While the projection is behind, the API returns a retryable freshness timeout before calling either reader."
+          "kinds": ["refreshable-catching-up"],
+          "behavior": "If suggestions return a freshness timeout before reaching either reader, retry the same read with the original Catalog publish receipt while it is valid."
         }
       }
     },

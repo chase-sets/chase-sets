@@ -258,10 +258,13 @@ describe("read-after-write route inventory guard", () => {
     const root = createTempRepo();
     const sourceFile = "bounded-contexts/checkout/features/sessions/api/start.ts";
     const surface = `api-route:${sourceFile}:POST /start`;
+    const previewSurface = `api-route:${sourceFile}:POST /preview`;
+    const receiptTest = "bounded-contexts/checkout/features/sessions/api/start.test.ts";
     writeFileSync(
       path.join(root, sourceFile),
-      'import { Hono } from "hono"; export function startRoutes() { const app = new Hono(); app.post("/start", (c) => c.json({})); return app; }',
+      'import { Hono } from "hono"; export function startRoutes() { const app = new Hono(); app.post("/start", (c) => appendSessionAndRespond(c)); app.post("/preview", (c) => c.json({})); return app; }',
     );
+    writeFileSync(path.join(root, receiptTest), "// Represents a mounted commit-receipt test.");
     const entry = {
       id: "checkout.start-api-receipt",
       kind: "api-receipt",
@@ -271,45 +274,51 @@ describe("read-after-write route inventory guard", () => {
       source: { apiContextName: "checkout", mutationSurface: surface },
       destination: {
         apiContextName: "checkout",
+        apiMountPath: "/api/marketplace",
         apiRoutePath: "/account/checkout-sessions/:sessionId",
         readModelTables: ["checkout_session_pages"],
-        transientRecovery: recovery("pending-projection"),
+        transientRecovery: recovery("refreshable-catching-up"),
       },
     };
-    const check = async (candidate, overrides = {}) =>
-      (
-        await validate(
-          root,
-          createContextManifest(root, {
-            readAfterWriteRouteInventory: [candidate],
-            mutationConsistencyInventory: [
-              {
-                id: "checkout.start-api-snapshot",
-                owner: "checkout",
-                risk: "important",
-                strategy: "snapshot-return",
-                surfaces: [surface],
-                visibleDestination: { description: "Session snapshot returned by the command." },
-                proof: {
-                  authoritativeResponse: "Returns the committed session snapshot",
-                  tests: ["source route fixture"],
-                },
-              },
-            ],
-            ...overrides,
-          }),
-        )
-      ).violations;
+    const snapshot = {
+      id: "checkout.start-api-snapshot",
+      owner: "checkout",
+      risk: "important",
+      strategy: "snapshot-return",
+      surfaces: [surface, previewSurface],
+      visibleDestination: { description: "Session snapshot or computed preview." },
+      proof: {
+        authoritativeResponse: "Returns the committed session or computed preview",
+        tests: [receiptTest],
+        commitReceiptTests: { [surface]: [receiptTest] },
+      },
+    };
+    const check = async (candidate, overrides = {}, extraContexts = []) => {
+      const contexts = createContextManifest(root, {
+        readAfterWriteRouteInventory: [candidate],
+        mutationConsistencyInventory: [snapshot],
+        ...overrides,
+      });
+      for (const context of extraContexts) contexts.set(context.root, context);
+      return (await validate(root, contexts)).violations;
+    };
+    const missingCoverage = expect.stringContaining("must be referenced by readAfterWriteRouteInventory");
     expect(await check(entry)).toEqual([]);
     for (const source of [
       {},
       { ...entry.source, apiContextName: "unknown" },
       { ...entry.source, mutationSurface: `${surface}-not-mounted` },
     ]) {
-      expect(await check({ ...entry, source })).toEqual([
-        expect.stringContaining("API receipt source must name a discovered mutating API route in its source context"),
-      ]);
+      expect(await check({ ...entry, source })).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("API receipt source must name a discovered mutating API route in its source context"),
+          missingCoverage,
+        ]),
+      );
     }
+    expect(await check({ ...entry, source: { ...entry.source, mutationSurface: previewSurface } })).toEqual(
+      expect.arrayContaining([expect.stringContaining("source-owned commitReceiptTests"), missingCoverage]),
+    );
     const projectionGroups = [
       {
         projectionName: "checkout.session-projection",
@@ -317,19 +326,95 @@ describe("read-after-write route inventory guard", () => {
         ownedTables: ["checkout_session_pages"],
       },
     ];
-    expect(await check(entry, { projectionGroups })).toEqual([
-      expect.stringContaining("API receipt source context does not feed destination table 'checkout_session_pages'"),
-    ]);
+    expect(await check(entry, { projectionGroups })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("API receipt source context does not feed destination table 'checkout_session_pages'"),
+        missingCoverage,
+      ]),
+    );
     expect(await check({ ...entry, destination: { ...entry.destination, readModelTables: ["wrong_pages"] } })).toEqual(
       expect.arrayContaining([expect.stringContaining("matching readFreshnessRoutes dependencies do not")]),
     );
-    expect(await check({ ...entry, destination: { ...entry.destination, readModelTables: [] } })).toEqual([
-      expect.stringContaining("API receipt destination must declare its exact readModelTables"),
+    expect(await check({ ...entry, destination: { ...entry.destination, readModelTables: [] } })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("API receipt destination must declare its exact readModelTables"),
+        missingCoverage,
+      ]),
+    );
+    expect(
+      await check({
+        ...entry,
+        destination: { ...entry.destination, transientRecovery: recovery("pending-projection") },
+      }),
+    ).toEqual(
+      expect.arrayContaining([expect.stringContaining("requires refreshable-catching-up recovery"), missingCoverage]),
+    );
+
+    const [{ manifest }] = createContextManifest(root).values();
+    const [mount] = manifest.apiMounts;
+    const [route] = mount.readFreshnessRoutes;
+    expect(await check(entry, { apiMounts: [mount, { ...mount, mountPath: "/api/another" }] })).toEqual([
+      missingCoverage,
     ]);
-    expect(await check({ ...entry, source: { ...entry.source, helperUses: ["appendFreshWriteToken"] } })).toEqual(
+    expect(await check(entry, { apiMounts: [mount, mount] })).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("must identify one exact context, apiMountPath and readFreshnessRoutes entry"),
+        missingCoverage,
+      ]),
+    );
+    expect(
+      await check(
+        entry,
+        {
+          apiMounts: [
+            {
+              ...mount,
+              readFreshnessRoutes: [
+                {
+                  ...route,
+                  dependencies: [{ readModelTable: "checkout_session_pages", targetContextName: "another" }],
+                },
+              ],
+            },
+          ],
+        },
+        [
+          {
+            root: "bounded-contexts/another",
+            rootAbs: path.join(root, "bounded-contexts/another"),
+            manifest: { contextName: "another", projectionGroups },
+          },
+        ],
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("must match its mounted readFreshnessRoutes dependencies and target context exactly"),
+        missingCoverage,
+      ]),
+    );
+
+    writeRoute(root, "bounded-contexts/checkout/routes/checkout-start.tsx", ["appendFreshWriteToken"]);
+    const browserMutation = manifest.mutationConsistencyInventory[0];
+    expect(
+      await check(
+        {
+          ...entry,
+          source: { ...entry.source, routeId: "buy-checkout-readiness", helperUses: ["appendFreshWriteToken"] },
+        },
+        { mutationConsistencyInventory: [snapshot, browserMutation] },
+      ),
+    ).toEqual(
       expect.arrayContaining([
         expect.stringContaining("API receipt source cannot declare browser route or helper coverage"),
+        expect.stringContaining(
+          "fresh-write helper(s) appendFreshWriteToken on route 'buy-checkout-readiness' must be declared",
+        ),
+        expect.stringContaining("without a declared afterWrite receipt source"),
+        missingCoverage,
       ]),
+    );
+    expect(await check({ ...entry, source: { ...entry.source, routeIds: 7 } })).toEqual(
+      expect.arrayContaining([expect.stringContaining("API receipt source cannot declare browser"), missingCoverage]),
     );
     const { kind: _api, ...browser } = entry;
     expect(await check(browser)).toEqual(
