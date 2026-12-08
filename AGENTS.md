@@ -2,6 +2,15 @@ This is a greenfield project. Breaking changes are encouraged when they reduce e
 
 The ordinary lane pre-push set is changed-file Prettier, `pnpm run format:check -- --changed`, `pnpm run typecheck:changed`, named non-DB focused tests, and `scripts/check-structure/issue-reference-comments.test.mjs` when non-test source changed. The scoped `typecheck:changed` runs without heavy admission; hosted exact-head `Typecheck` remains authoritative. Exit 3 from `typecheck:changed` means full Typecheck is required and no local compiler ran; disclose it as not executed, not a pass. Prettier is `--write` on committed changed files. On concurrent-lane hosts, set `CHASE_SETS_LANE_MODE=1` for local Vitest commands so the shared config uses lane-safe timeouts and capped workers; leave it unset for the strict default and hosted CI profile. Lanes run no `verify:*` gate (including `verify:static:scoped`), local DB test, workspace-wide or full battery, or other unadmitted heavy command; hosted CI owns full Static, Typecheck, Unit and DB Profile proof.
 
+When changing workspace exports and moving SQL-executing TypeScript, regenerate both workspace metadata and the SQL inventory. Do the same for an export-only change that alters how a SQL receiver resolves, even if no file moves. Both generators discover files through the Git index:
+
+1. Stage source TypeScript additions and deletions, including both sides of any move.
+2. Run `pnpm run sync:workspace-metadata`.
+3. If metadata added or deleted TypeScript files (for example, a generated localization catalog), stage those additions and deletions too.
+4. Run `node scripts/check-structure/generate-sql-execution-surface-partition.mjs` and review the generated diff before pushing.
+
+For metadata-only changes that do not affect SQL classification, run only the metadata command. For SQL-only moves, stage both sides and run only the SQL inventory command. Unrelated changes need neither step; hosted checks still verify the generated files.
+
 ## Corten pilot
 
 `deployables/corten-pilot/` is owned by Todd and worked in its own Codex task, not by the delivery loop. Lanes do not take work there. Platform PR's Corten Pilot Check is required when selected; the separate `corten-pilot.yml` workflow is advisory. If a change elsewhere makes either check fail, say so on the PR and coordinate the fix with the pilot task. See `deployables/corten-pilot/AGENTS.md`.
