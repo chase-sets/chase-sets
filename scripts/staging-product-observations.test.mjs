@@ -17,7 +17,7 @@ import {
   requestProductHost,
 } from "./staging-product-observations.mjs";
 
-// Both readiness bodies exactly as captured anonymously from staging on 2026-08-12.
+// Anonymous captures of the backend and the old and current web tier contracts.
 const captured = JSON.parse(
   readFileSync(new URL("./fixtures/staging-product-observations/captured-readiness.json", import.meta.url), "utf8"),
 );
@@ -246,18 +246,40 @@ describe("binds both readiness schemas", () => {
     degradedCheckNames: [],
   });
   const webBody = (overrides = {}) => ({ ...JSON.parse(captured.web.body), ...overrides });
+  const cortenReply = (
+    body = captured.cortenWeb.body,
+    contentType = captured.cortenWeb.mediaType,
+    cacheControl = captured.cortenWeb.cacheControl,
+  ) =>
+    new Response(body, {
+      status: captured.cortenWeb.httpStatus,
+      headers: { "content-type": contentType, ...(cacheControl === null ? {} : { "cache-control": cacheControl }) },
+    });
   const okCheck = (name) => ({ name, status: "ok" });
   const okChecks = (count) => Array.from({ length: count }, (_, index) => okCheck(`synthetic.check-${index}`));
 
-  it("grants the captured web shape and the shipped web readiness loader", async () => {
+  it("accepts the current Corten web readiness response from one anonymous GET", async () => {
+    const transport = answering(cortenReply);
+    expect(await observeWebReadiness({ timeoutMs, transport })).toStrictEqual(webGrant);
+    expect(transport).toHaveBeenCalledTimes(1);
+    const [url, init] = transport.mock.calls[0];
+    expect(url).toBe(captured.cortenWeb.url);
+    expect(init).toMatchObject({ method: "GET", redirect: "manual", credentials: "omit" });
+    expect(init.headers).toStrictEqual({ accept: "text/plain" });
     expect(
-      await observeWebReadiness({ timeoutMs, transport: answering(() => reply(captured.web.body)) }),
+      await observeWebReadiness({
+        timeoutMs,
+        transport: answering(() => cortenReply("ok", "text/plain; charset=utf-8")),
+      }),
     ).toStrictEqual(webGrant);
+  });
+
+  it("does not treat the legacy web loader as the current web tier", async () => {
     const loader = createWebReadyLoader("marketplace");
     const transport = vi.fn(async (url) => loader({ request: new Request(url) }));
-    expect(await observeWebReadiness({ timeoutMs, transport })).toStrictEqual(webGrant);
-    expect(transport.mock.calls[0][0]).toBe(webUrl);
-    expect(transport.mock.calls[0][1].headers).toStrictEqual({ accept: "application/json" });
+    expect(await observeWebReadiness({ timeoutMs, transport })).toStrictEqual(
+      stopped("readiness-schema-unexpected", 200),
+    );
   });
 
   it("grants the captured backend shape and the shipped health routes", async () => {
@@ -277,8 +299,12 @@ describe("binds both readiness schemas", () => {
   });
 
   it.each([
-    ["ok false", () => reply(webBody({ ok: false })), "web-not-ready", 200],
-    ["another service", () => reply(webBody({ service: "platform-api" })), "web-not-ready", 200],
+    [
+      "a redirect with the expected body and headers",
+      () => new Response("ok", { status: 302, headers: cortenReply().headers }),
+      "web-not-ready",
+      302,
+    ],
     ["503", () => new Response("Service Unavailable", { status: 503 }), "web-not-ready", 503],
     ["a transport failure", failing, "web-not-ready", null],
     ["a body over the byte limit", oversized, "response-too-large", 200],
@@ -295,11 +321,19 @@ describe("binds both readiness schemas", () => {
       () => reply({ status: "degraded", checks: [{ name: "a", status: "degraded" }] }, 503),
       503,
     ],
+    ["the captured legacy web shape", () => reply(captured.web.body), 200],
+    ["legacy ok false", () => reply(webBody({ ok: false })), 200],
+    ["legacy another service", () => reply(webBody({ service: "platform-api" })), 200],
     ["an extra key", () => reply(webBody({ status: "ok" })), 200],
     ["a string ok", () => reply(webBody({ ok: "true" })), 200],
     ["an offset-less checkedAt", () => reply(webBody({ checkedAt: "2026-08-12T00:04:31.570" })), 200],
     ["an origin with a path", () => reply(webBody({ origin: "http://marketplace.staging.chasesets.com/" })), 200],
-    ["text that is not JSON", () => reply("<html>ready</html>"), 200],
+    ["HTML", () => cortenReply("<html>ready</html>", "text/html"), 200],
+    ["the right body with a JSON media type", () => cortenReply("ok", "application/json"), 200],
+    ["a trailing newline", () => cortenReply("ok\n"), 200],
+    ["a UTF-8 byte order mark", () => cortenReply("\uFEFFok"), 200],
+    ["a missing no-store directive", () => cortenReply("ok", undefined, null), 200],
+    ["a cacheable response", () => cortenReply("ok", undefined, "public, max-age=60"), 200],
   ])("refuses web readiness given %s as an unexpected schema", async (_case, respond, httpStatus) => {
     expect(await observeWebReadiness({ timeoutMs, transport: answering(respond) })).toStrictEqual(
       stopped("readiness-schema-unexpected", httpStatus),
@@ -409,7 +443,7 @@ describe("binds both readiness schemas", () => {
   });
 
   it("reads only the two named readiness paths, never /api/health", async () => {
-    const transport = vi.fn(async (url) => reply(url === webUrl ? captured.web.body : captured.backend.body));
+    const transport = vi.fn(async (url) => (url === webUrl ? cortenReply() : reply(captured.backend.body)));
     expect(await observeWebReadiness({ timeoutMs, transport })).toStrictEqual(webGrant);
     expect(await observeBackendReadiness({ timeoutMs, transport })).toStrictEqual(backendGrant(1));
     expect(transport.mock.calls.map(([url]) => url)).toEqual([webUrl, backendUrl]);

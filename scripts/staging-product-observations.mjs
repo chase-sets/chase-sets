@@ -13,12 +13,14 @@ const WEB_READINESS_PATH = "/health/ready";
 // `/api/health` reports projection replay, not readiness, and is never read.
 const BACKEND_READINESS_PATH = "/api/health/ready";
 
-// The shipped shapes: bounded-contexts/payments/features/payments/api/contracts.ts,
-// infrastructure/platform-runtime/web-assets.ts and infrastructure/platform-runtime/health.ts.
+// The shipped JSON shapes: bounded-contexts/payments/features/payments/api/contracts.ts
+// and infrastructure/platform-runtime/health.ts. Retain the former web loader shape
+// only to recognize a misrouted backend probe.
 const PROVIDER_MODE_KEYS = ["mode", "paymentProcessorKind", "moneyMovementKind", "deploymentEnvironment", "observedAt"];
 const PROVIDER_MODES = ["test", "live", "unconfigured"];
 const GATEWAY_KINDS = ["stripe", "fake"];
-const WEB_READINESS_KEYS = ["ok", "service", "checkedAt", "origin"];
+const LEGACY_WEB_READINESS_KEYS = ["ok", "service", "checkedAt", "origin"];
+const CORTEN_READY_BODY = Buffer.from("ok");
 const CHECK_STATUSES = ["ok", "degraded"];
 const MAXIMUM_CHECKS = 200;
 
@@ -139,7 +141,12 @@ function productUrl(path) {
  * `response-too-large`, `request-timeout` or `request-failed` and `httpStatus` is null
  * until headers arrive. Only an invalid argument rejects, before anything is sent.
  */
-export async function requestProductHost({
+export async function requestProductHost(options) {
+  const result = await readProductResponse(options);
+  return result.failure ? result : { httpStatus: result.httpStatus, body: result.body };
+}
+
+async function readProductResponse({
   method = "GET",
   path,
   headers = {},
@@ -180,7 +187,13 @@ export async function requestProductHost({
     if (!isHttpStatus(response.status)) return { failure: "request-failed", httpStatus: null };
     httpStatus = response.status;
     const bytes = await readBounded(response, deadline);
-    return bytes === null ? { failure: "response-too-large", httpStatus } : { httpStatus, body: bytes };
+    if (bytes === null) return { failure: "response-too-large", httpStatus };
+    const webReady =
+      path === WEB_READINESS_PATH &&
+      bytes.equals(CORTEN_READY_BODY) &&
+      response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() === "text/plain" &&
+      response.headers.get("cache-control")?.trim().toLowerCase() === "no-store";
+    return { httpStatus, body: bytes, webReady };
   } catch {
     return { failure: timedOut ? "request-timeout" : "request-failed", httpStatus };
   } finally {
@@ -189,13 +202,13 @@ export async function requestProductHost({
   }
 }
 
-// One anonymous GET: a stop, or the status with the parsed body. A transport failure or
-// timeout is the observing step's own stop.
+// One anonymous GET: a stop, or the status with the applicable wire observation.
+// A transport failure or timeout is the observing step's own stop.
 async function anonymousGet(path, { headers = {}, timeoutMs, transport } = {}, failureStop) {
   const requestHeaders = new Headers(headers);
   if (CREDENTIAL_HEADERS.some((name) => requestHeaders.has(name))) return stop("request-credential-not-permitted");
-  requestHeaders.set("accept", "application/json");
-  const response = await requestProductHost({
+  requestHeaders.set("accept", path === WEB_READINESS_PATH ? "text/plain" : "application/json");
+  const response = await readProductResponse({
     path,
     headers: Object.fromEntries(requestHeaders),
     timeoutMs,
@@ -203,7 +216,7 @@ async function anonymousGet(path, { headers = {}, timeoutMs, transport } = {}, f
   });
   if (response.failure === "response-too-large") return stop("response-too-large", response.httpStatus);
   if (response.failure) return stop(failureStop, response.httpStatus);
-  return { httpStatus: response.httpStatus, json: parseBody(response.body) };
+  return { httpStatus: response.httpStatus, json: parseBody(response.body), webReady: response.webReady };
 }
 
 const isProviderModeBody = (body) =>
@@ -214,8 +227,8 @@ const isProviderModeBody = (body) =>
   body.deploymentEnvironment === "staging" &&
   isOffsetInstant(body.observedAt);
 
-const isWebReadinessBody = (body) =>
-  hasExactly(body, WEB_READINESS_KEYS) &&
+const isLegacyWebReadinessBody = (body) =>
+  hasExactly(body, LEGACY_WEB_READINESS_KEYS) &&
   typeof body.ok === "boolean" &&
   typeof body.service === "string" &&
   isOffsetInstant(body.checkedAt) &&
@@ -272,24 +285,22 @@ export async function observeProviderMode(options) {
 }
 
 /**
- * GET /health/ready, the web tier's `{ok, service, checkedAt, origin}`. Grants on 200
- * with `ok: true` from the `marketplace` service; `checkedAt` and `origin` are
- * validated, not kept. The backend's shape here, at any status, is
- * `readiness-schema-unexpected`.
+ * GET /health/ready on the fixed staging ingress, where the root routes to
+ * marketplace-corten. The framework's success is HTTP 200, plain text `ok`
+ * and `Cache-Control: no-store`. This is a web process check, not backend
+ * readiness or evidence of the deployed generation.
  */
 export async function observeWebReadiness(options) {
   const response = await anonymousGet(WEB_READINESS_PATH, options, "web-not-ready");
   if (response.stop) return response;
-  const body = response.json;
-  if (isBackendReadinessBody(body)) return stop("readiness-schema-unexpected", response.httpStatus);
+  if (isBackendReadinessBody(response.json)) return stop("readiness-schema-unexpected", response.httpStatus);
   if (response.httpStatus !== 200) return stop("web-not-ready", response.httpStatus);
-  if (!isWebReadinessBody(body)) return stop("readiness-schema-unexpected", 200);
-  if (body.ok !== true || body.service !== "marketplace") return stop("web-not-ready", 200);
+  if (!response.webReady) return stop("readiness-schema-unexpected", 200);
   return Object.freeze({
     url: `${STAGING_PRODUCT_ORIGIN}${WEB_READINESS_PATH}`,
     httpStatus: 200,
     ok: true,
-    service: body.service,
+    service: "marketplace",
   });
 }
 
@@ -303,7 +314,7 @@ export async function observeBackendReadiness(options) {
   const response = await anonymousGet(BACKEND_READINESS_PATH, options, "host-not-ready");
   if (response.stop) return response;
   const body = response.json;
-  if (isWebReadinessBody(body)) return stop("readiness-schema-unexpected", response.httpStatus);
+  if (isLegacyWebReadinessBody(body)) return stop("readiness-schema-unexpected", response.httpStatus);
   const bound = isBackendReadinessBody(body);
   if (response.httpStatus !== 200) {
     return stop("host-not-ready", response.httpStatus, bound ? degradedCheckNames(body.checks) : []);
