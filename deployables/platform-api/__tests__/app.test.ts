@@ -793,7 +793,7 @@ describe("platform api app wiring", () => {
     expect((await landing.request("/ucp/oauth/authorizations")).status).toBe(404);
   });
 
-  it.each(["auth", "securityLifetimes"])(
+  it.each(["auth", "db", "securityLifetimes"])(
     "does not read Auth OAuth %s before an unauthenticated denial",
     async (key) => {
       const readCapability = vi.fn(() => {
@@ -836,6 +836,67 @@ describe("platform api app wiring", () => {
     expect((await revoke()).status).toBe(500);
     expect(hashSecret).toHaveBeenCalledOnce();
     expect(resolveRevocationToken).toHaveBeenCalledOnce();
+  });
+
+  it("uses the current Auth database for an authorized OAuth account list", async () => {
+    const actor = platformActor([]);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const listForAccount = vi.fn<LinkedPlatformAuthorizationStore["listForAccount"]>(async () => [
+      {
+        authorization_id: "grant_synthetic",
+        platform_profile_url: "https://agent.example/.well-known/ucp",
+        client_id: "client_synthetic",
+        user_id: actor.userId,
+        account_id: actor.accountId,
+        scopes: [],
+        status: "active",
+        access_token_hash: "synthetic-hash",
+        refresh_token_hash: null,
+        access_token_expires_at: timestamp,
+        refresh_token_expires_at: null,
+        granted_at: timestamp,
+        last_refreshed_at: null,
+        refresh_token_rotated_at: null,
+        revoked_at: null,
+        revocation_reason: null,
+        updated_at: timestamp,
+      },
+    ]);
+    const original = { query: vi.fn(async () => ({ rows: [] })) };
+    const replacement = {
+      query: vi.fn(async function (this: unknown) {
+        expect(this).toBe(replacement);
+        return { rows: [] };
+      }),
+    };
+    const auth = { db: original };
+    const app = buildPlatformApiApp(
+      createEmptyRuntime({ auth, identity: { linkedPlatformAuthorizations: { listForAccount } } }),
+      {
+        resolveActor: async () => actor,
+      },
+    );
+    auth.db = replacement;
+
+    const response = await app.request("/ucp/oauth/authorizations");
+    expect(response.status).toBe(200);
+    expect(original.query).not.toHaveBeenCalled();
+    expect(replacement.query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("identity_ucp_oauth_clients"), [
+      ["client_synthetic"],
+    ]);
+  });
+
+  it("does not read the OAuth authorization store before an unauthenticated denial", async () => {
+    const readStore = vi.fn(() => {
+      throw new Error("OAuth store was read before use");
+    });
+    const identity = Object.defineProperty({}, "linkedPlatformAuthorizations", { get: readStore });
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity }));
+
+    const response = await app.request("/ucp/oauth/authorizations");
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "login_required" });
+    expect(readStore).not.toHaveBeenCalled();
   });
 
   it("does not read the OAuth authorization store on the landing profile", async () => {
@@ -913,13 +974,19 @@ describe("platform api app wiring", () => {
     });
     const revokeAuthorization = vi.fn<LinkedPlatformAuthorizationStore["revokeAuthorization"]>(async () => false);
     const linkedPlatformAuthorizations = { listForAccount, revokeAuthorization };
-    const app = buildPlatformApiApp(createEmptyRuntime({ identity: { linkedPlatformAuthorizations } }), {
+    const initialList = vi.fn(async () => []);
+    const identity: {
+      linkedPlatformAuthorizations: Pick<LinkedPlatformAuthorizationStore, "listForAccount" | "revokeAuthorization">;
+    } = { linkedPlatformAuthorizations: { listForAccount: initialList, revokeAuthorization } };
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity }), {
       resolveActor: async () => platformActor([]),
     });
+    identity.linkedPlatformAuthorizations = linkedPlatformAuthorizations;
 
     const response = await app.request("/ucp/oauth/authorizations");
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ authorizations: [] });
+    expect(initialList).not.toHaveBeenCalled();
     expect(listForAccount).toHaveBeenCalledWith("acc_1");
 
     const revoke = await app.request("/ucp/oauth/authorizations/grant_synthetic/revoke", { method: "POST" });

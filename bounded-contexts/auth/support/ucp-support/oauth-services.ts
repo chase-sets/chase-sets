@@ -37,7 +37,6 @@ function readLifetime(lifetimes: object, key: keyof OAuthSecurityLifetimes): num
 
 export function readAuthUcpOAuthServices(services: unknown): UcpOAuthAuthServices {
   const mount = services && typeof services === "object" ? services : undefined;
-  const db = mount && "db" in mount ? mount.db : undefined;
   const readSecretAdapters = () => (mount && "auth" in mount ? mount.auth : undefined);
 
   // Routes can validate or deny a request before touching storage or token adapters.
@@ -45,7 +44,9 @@ export function readAuthUcpOAuthServices(services: unknown): UcpOAuthAuthService
   return {
     db: {
       query<Row>(...args: Parameters<PgQueryable["query"]>) {
-        if (!hasQuery(db)) throw new Error("Auth OAuth database is unavailable.");
+        const candidate = mount && "db" in mount ? mount.db : undefined;
+        if (!hasQuery(candidate)) throw new Error("Auth OAuth database is unavailable.");
+        const db: PgQueryable = candidate;
         return db.query<Row>(...args);
       },
     },

@@ -44,30 +44,30 @@ function readMountedOwner<Owner extends keyof MountedOwners>(services: unknown, 
 }
 
 function readLinkedPlatformAuthorizations(services: unknown): UcpOAuthLinkedPlatformAuthorizations {
-  const linked = readMountedOwner(services, "linkedPlatformAuthorizations");
+  const linked = () => readMountedOwner(services, "linkedPlatformAuthorizations");
 
   // Resolve methods independently and only when used, not when registering routes.
   return {
     get grant() {
-      return linked.require("grant");
+      return linked().require("grant");
     },
     get resolveToken() {
-      return linked.require("resolveToken");
+      return linked().require("resolveToken");
     },
     get resolveRevocationToken() {
-      return linked.require("resolveRevocationToken");
+      return linked().require("resolveRevocationToken");
     },
     get revokeToken() {
-      return linked.require("revokeToken");
+      return linked().require("revokeToken");
     },
     get revokeAuthorization() {
-      return linked.require("revokeAuthorization");
+      return linked().require("revokeAuthorization");
     },
     get rotateRefreshToken() {
-      return linked.require("rotateRefreshToken");
+      return linked().require("rotateRefreshToken");
     },
     get listForAccount() {
-      return linked.require("listForAccount");
+      return linked().require("listForAccount");
     },
   };
 }
