@@ -6,7 +6,7 @@ vi.mock("@chase-sets/platform-runtime/auth", () => ({
   requireActorFromAuthApi: mockRequireActor,
 }));
 
-vi.mock("../../features/listing-evidence-policy/api/client", () => ({
+vi.mock("../../api/client", () => ({
   ListingEvidencePolicyRequestError: class extends Error {},
   activateListingEvidencePolicyDraft: mockActivate,
   createListingEvidencePolicyDraft: vi.fn(),

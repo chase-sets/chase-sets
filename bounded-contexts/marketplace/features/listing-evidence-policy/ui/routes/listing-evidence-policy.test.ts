@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../features/listing-evidence-policy/api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../features/listing-evidence-policy/api/client")>();
+vi.mock("../../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../api/client")>();
   return {
     ...actual,
     createListingEvidencePolicyDraft: vi.fn(async () => ({})),
