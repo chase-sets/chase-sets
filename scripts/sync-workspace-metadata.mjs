@@ -589,11 +589,16 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
 
   const compatibility = leafModules.find(({ filePath }) => filePath === legacyPricingLocale)?.compatibility ?? [];
   for (const block of pricingCompatibilityBlocks) {
-    const hasOwner = leafModules.some(({ filePath }) => filePath === block.ownerPath);
+    const owner = leafModules.find(({ filePath }) => filePath === block.ownerPath);
     const hasRange = compatibility.some((range) => range.block === block);
-    if (hasOwner !== hasRange) {
+    if (Boolean(owner) !== hasRange) {
       throw new Error(
         `${block.title} requires both "${block.ownerPath}" and the compatibility block in "${legacyPricingLocale}".`,
+      );
+    }
+    if (owner && !owner.compatibilityBodies.get(block)) {
+      throw new Error(
+        `${block.title} compatibility owner "${block.ownerPath}" must contribute at least one key with prefix "${block.keyPrefix}".`,
       );
     }
   }

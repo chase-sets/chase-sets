@@ -876,6 +876,95 @@ describe("owner-local localization bridge", () => {
         expect(snapshotFiles(fixture.rootDir)).toEqual(before);
       }
     }
+
+    const withoutBulk = generated.replace(
+      /^  \/\/ BEGIN GENERATED BULK REPRICE (?:INGESTION|ROUTE) COMPATIBILITY\n[^\n]+\n  \/\/ END GENERATED BULK REPRICE (?:INGESTION|ROUTE) COMPATIBILITY\n/gm,
+      "",
+    );
+    writeFixtureSource(fixture, legacy, withoutBulk);
+    rmSync(path.join(fixture.rootDir, bulk));
+    fixture.trackedLocaleFiles = fixture.trackedLocaleFiles.filter((file) => file !== bulk);
+    syncWorkspaceMetadata(fixture);
+    expect(readFileSync(legacyPath, "utf8")).toBe(withoutBulk);
+    expect(loadLocalizationModule(snapshotPath, snapshotPath).englishTranslations).toEqual({
+      "example.key": "Example",
+      "pricing.features.recommendations.ui.recommendationListPage.bulk.reprice": "Bulk reprice",
+      [healthKey]: "Pricing Health",
+    });
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
+  });
+
+  const compatibilityNamespaces = [
+    {
+      title: "Pricing Health",
+      prefix: "pricing.features.pricingHealth.",
+      owner: "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts",
+    },
+    {
+      title: "Bulk Reprice Ingestion",
+      prefix: "pricing.features.bulkRepriceIngestion.",
+      owner: "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts",
+    },
+    {
+      title: "Bulk Reprice Route",
+      prefix: "pricing.routes.marketplace.bulkReprice.",
+      owner: "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts",
+    },
+  ];
+
+  it.each(compatibilityNamespaces)("rejects an empty $title contribution without changing outputs", async (target) => {
+    const fixture = await createMetadataFixture();
+    const legacy = "contracts/localization/locales/en/pricing.ts";
+    const snapshot = "contracts/localization/locales/en.ts";
+    const key = `${target.prefix}fixture`;
+    const ownerPaths = [...new Set(compatibilityNamespaces.map(({ owner }) => owner))];
+    const entryLine = ({ prefix }) => `  "${prefix}fixture": "Fixture copy",`;
+    const writeOwner = (owner, namespaces) => {
+      const entries = namespaces.filter((block) => block.owner === owner).map(entryLine);
+      writeFixtureSource(fixture, owner, ["export const copy = {", ...entries, "} as const;", ""].join("\n"));
+    };
+    writeFixtureSource(
+      fixture,
+      legacy,
+      [
+        "export const pricingEnglishTranslations = {",
+        ...compatibilityNamespaces.flatMap((block) => [
+          `  // BEGIN GENERATED ${block.title.toUpperCase()} COMPATIBILITY`,
+          entryLine(block),
+          `  // END GENERATED ${block.title.toUpperCase()} COMPATIBILITY`,
+        ]),
+        "} as const;",
+        "",
+      ].join("\n"),
+    );
+    for (const owner of ownerPaths) writeOwner(owner, compatibilityNamespaces);
+    fixture.trackedLocaleFiles.push(legacy, ...ownerPaths);
+    syncWorkspaceMetadata(fixture);
+    writeOwner(
+      target.owner,
+      compatibilityNamespaces.filter((block) => block !== target),
+    );
+
+    const error = `${target.title} compatibility owner "${target.owner}" must contribute at least one key with prefix "${target.prefix}".`;
+    const beforeWrite = snapshotFiles(fixture.rootDir);
+    const outputs = [legacy, snapshot].map((file) => [file, readFileSync(path.join(fixture.rootDir, file), "utf8")]);
+    expect.soft(() => syncWorkspaceMetadata(fixture)).toThrow(error);
+    expect.soft(snapshotFiles(fixture.rootDir)).toEqual(beforeWrite);
+
+    // Simulate the old generator having already erased the key from both outputs.
+    for (const [output, source] of outputs) {
+      writeFixtureSource(
+        fixture,
+        output,
+        source
+          .split("\n")
+          .filter((line) => !line.includes(`"${key}"`))
+          .join("\n"),
+      );
+    }
+    const beforeCheck = snapshotFiles(fixture.rootDir);
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).toThrow(error);
+    expect(snapshotFiles(fixture.rootDir)).toEqual(beforeCheck);
   });
 
   it("reports added, missing and deleted membership/output without mutation", async () => {
