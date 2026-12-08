@@ -567,6 +567,7 @@
     "infrastructure/platform-runtime/ucp.ts",
     "infrastructure/platform-runtime/work-signal-composite.ts",
     "infrastructure/platform-runtime/work-signal-store.ts",
+    "infrastructure/platform-runtime/worker-lease.ts",
     "infrastructure/provider-webhook-inbox/index.ts",
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
