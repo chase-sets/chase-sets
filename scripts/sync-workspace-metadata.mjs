@@ -100,22 +100,48 @@ const pricingHealthKeyPrefix = "pricing.features.pricingHealth.";
 const pricingHealthStart = "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY";
 const pricingHealthEnd = "  // END GENERATED PRICING HEALTH COMPATIBILITY";
 
-function splitPricingHealthCompatibility(source) {
-  const sections = source.split(pricingHealthStart);
-  const tail = sections[1]?.split(pricingHealthEnd);
-  if (sections.length === 1 && !source.includes(pricingHealthEnd)) return null;
-  if (
-    sections.length !== 2 ||
-    tail?.length !== 2 ||
-    sections[0].includes(pricingHealthEnd) ||
-    !sections[0].endsWith("\n") ||
-    !/^\r?\n/.test(tail[0]) ||
-    !tail[0].endsWith("\n") ||
-    !/^\r?\n/.test(tail[1])
-  ) {
-    throw new Error(`Invalid pricing-health compatibility markers in "${legacyPricingLocale}".`);
+function readPricingHealthCompatibility(sourceFile) {
+  const source = sourceFile.text;
+  const beginText = pricingHealthStart.trimStart();
+  const endText = pricingHealthEnd.trimStart();
+  const markers = new Map();
+  function visit(node) {
+    const children = node.getChildren(sourceFile);
+    if (children.length > 0) {
+      children.forEach(visit);
+      return;
+    }
+    // A parsed literal is one token. Its text cannot become comment trivia.
+    for (const { pos, end } of ts.getLeadingCommentRanges(source, node.getFullStart()) ?? []) {
+      const comment = source.slice(pos, end);
+      if (comment === beginText || comment === endText) markers.set(pos, comment);
+    }
   }
-  return { before: sections[0], after: tail[1] };
+  visit(sourceFile);
+  if (markers.size === 0) return null;
+
+  const starts = [...markers.keys()].filter((pos) => markers.get(pos) === beginText);
+  const ends = [...markers.keys()].filter((pos) => markers.get(pos) === endText);
+  const invalidMarkers = () => new Error(`Invalid pricing-health compatibility markers in "${legacyPricingLocale}".`);
+  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw invalidMarkers();
+  const [startComment] = starts;
+  const [endComment] = ends;
+  const start = startComment - (pricingHealthStart.length - beginText.length);
+  const end = endComment - (pricingHealthEnd.length - endText.length);
+  const before = source.slice(0, start);
+  const body = source.slice(startComment + beginText.length, end);
+  const after = source.slice(endComment + endText.length);
+  if (
+    source.slice(start, startComment + beginText.length) !== pricingHealthStart ||
+    source.slice(end, endComment + endText.length) !== pricingHealthEnd ||
+    !before.endsWith("\n") ||
+    !/^\r?\n/.test(body) ||
+    !body.endsWith("\n") ||
+    !/^\r?\n/.test(after)
+  ) {
+    throw invalidMarkers();
+  }
+  return { before, after, startComment, endComment };
 }
 
 function gitErrorMessage(error) {
@@ -223,14 +249,17 @@ function hasExportModifier(node) {
 }
 
 export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
-  const compatibility = filePath === legacyPricingLocale ? splitPricingHealthCompatibility(source) : null;
   const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  if ((compatibility || filePath === pricingHealthLocale) && sourceFile.parseDiagnostics.length > 0) {
+  if (
+    (filePath === legacyPricingLocale || filePath === pricingHealthLocale) &&
+    sourceFile.parseDiagnostics.length > 0
+  ) {
     const { messageText } = sourceFile.parseDiagnostics[0];
     throw new Error(
       `Invalid localization syntax in "${filePath}": ${ts.flattenDiagnosticMessageText(messageText, "\n")}`,
     );
   }
+  const compatibility = filePath === legacyPricingLocale ? readPricingHealthCompatibility(sourceFile) : null;
   const catalogDeclarations = new Map();
   const exportedNames = new Map();
 
@@ -287,14 +316,12 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     const { properties } = expression;
     const boundaries = properties.map(({ pos }) => pos);
     boundaries.push(properties.end);
-    const markerIndex = (offset, marker) =>
+    const markerIndex = (offset) =>
       boundaries.findIndex((boundary) =>
-        ts
-          .getLeadingCommentRanges(source, boundary)
-          ?.some(({ pos, end }) => pos === offset + 2 && end === offset + marker.length),
+        ts.getLeadingCommentRanges(source, boundary)?.some(({ pos }) => pos === offset),
       );
-    const first = markerIndex(compatibility.before.length, pricingHealthStart);
-    const next = markerIndex(source.length - compatibility.after.length - pricingHealthEnd.length, pricingHealthEnd);
+    const first = markerIndex(compatibility.startComment);
+    const next = markerIndex(compatibility.endComment);
     // Ending an existing block needs no trailing comma; inserting after an authored property does.
     const emptyAfterUndelimitedProperty =
       properties.length > 0 && !properties.hasTrailingComma && first === properties.length;
@@ -316,6 +343,7 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     exportName,
     keys: entries.map(([key]) => key),
     entries,
+    ...(compatibility && { compatibility }),
     ...(filePath === pricingHealthLocale && {
       // Preserve each parsed literal property's wrapping, but own the delimiters between properties.
       body: expression.properties.map((property) => `  ${property.getText(sourceFile)},\n`).join(""),
@@ -525,8 +553,7 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
   });
 
   const pricingHealth = leafModules.find(({ filePath }) => filePath === pricingHealthLocale);
-  const pricingSource = sources.get(legacyPricingLocale);
-  const compatibility = pricingSource && splitPricingHealthCompatibility(pricingSource);
+  const compatibility = leafModules.find(({ filePath }) => filePath === legacyPricingLocale)?.compatibility;
   if (pricingHealth || compatibility) {
     if (!pricingHealth || !compatibility) {
       throw new Error(
