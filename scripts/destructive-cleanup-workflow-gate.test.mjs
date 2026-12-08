@@ -41,16 +41,16 @@ function assertStrictGate(lines, gateIndex, writerIndex) {
   expect(lines.slice(gateIndex, writerIndex).join("\n")).not.toMatch(/assert-writable[\s\S]*\|\|\s*(?:true|:)/);
 }
 
-// A writer that continues on error is admitted only behind an earlier gate step of its own job, and runs only
-// when that gate succeeded; a refusal there skips the write.
-function assertSeparatelyGatedWriter(block) {
-  const condition = /^steps\.([A-Za-z0-9_-]+)\.outcome == 'success'$/.exec(String(block.step.if ?? "").trim());
-  expect(condition, `${block.name} must run only after its gate step succeeded`).not.toBeNull();
-  const gateIndex = block.steps.findIndex((step) => step.id === condition[1]);
+function assertSeparatelyGatedWriter(block, gateStepId) {
+  expect(block.step.if, `${block.name} must run only after its gate step succeeded`).toBe(
+    `steps.${gateStepId}.outcome == 'success'`,
+  );
+  const gateIndex = block.steps.findIndex((step) => step.id === gateStepId);
   expect(gateIndex).toBeGreaterThanOrEqual(0);
   expect(gateIndex).toBeLessThan(block.index);
   const gateStep = block.steps[gateIndex];
   expect(gateStep.if).toBeUndefined();
+  expect(gateStep["continue-on-error"]).not.toBe(true);
   expect(gateStep.run).toMatch(/\bset\s+-euo\s+pipefail\b/);
   expect(gateStep.run).not.toMatch(/\bset\s+\+e\b/);
   const lines = gateStep.run.split(/\r?\n/);
@@ -62,16 +62,17 @@ function assertSeparatelyGatedWriter(block) {
 
 function assertWriterGates(source, writers) {
   const blocks = workflowRunBlocks(source);
-  for (const { name, writer } of writers) {
+  for (const { name, writer, gateStep } of writers) {
     const block = blocks.find((entry) => entry.name === name);
     expect(block, `missing writer step ${name}`).toBeDefined();
     const lines = block.text.split(/\r?\n/);
     const writerIndex = writer(lines);
     expect(writerIndex, `missing writer in ${name}`).toBeGreaterThanOrEqual(0);
-    if (block.step["continue-on-error"] === true) {
-      expect(block.text).not.toMatch(/\bset\s+\+e\b/);
+    expect(block.step["continue-on-error"]).not.toBe(true);
+    expect(block.text).not.toMatch(/\bset\s+\+e\b/);
+    if (gateStep) {
       expect(lines.slice(0, writerIndex).some((line) => line.includes(gateCommand))).toBe(false);
-      assertSeparatelyGatedWriter(block);
+      assertSeparatelyGatedWriter(block, gateStep);
       continue;
     }
     const gateIndices = lines
@@ -81,8 +82,6 @@ function assertWriterGates(source, writers) {
       );
     expect(gateIndices, `missing gate before ${name}`).not.toHaveLength(0);
     const gate = gateIndices.at(-1);
-    expect(block.step["continue-on-error"]).not.toBe(true);
-    expect(block.text).not.toMatch(/\bset\s+\+e\b/);
     expect(gate.line).toMatch(/^\s*node\s/);
     expect(lines.slice(gate.index, writerIndex).join("\n")).toContain("--registry=");
     expect(lines.slice(gate.index, writerIndex).join("\n")).not.toMatch(/assert-writable[\s\S]*\|\|\s*(?:true|:)/);
@@ -150,6 +149,11 @@ const buildPushWriter = (lines) => {
   const start = lines.findIndex((line) => /docker buildx build/.test(line));
   return start >= 0 && lines.slice(start).some((line) => /--push/.test(line)) ? start : -1;
 };
+const cortenPilotWriter = {
+  name: "Build and push Corten pilot image",
+  writer: buildPushWriter,
+  gateStep: "corten_pilot_gate",
+};
 
 it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
@@ -176,7 +180,7 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
   const productionWriters = [
     { name: "Build release image", writer: lineContaining(/docker buildx imagetools create/) },
     { name: "Push release image", writer: lineContaining(/docker push "\$RELEASE_IMAGE"/) },
-    { name: "Build and push Corten pilot image", writer: buildPushWriter },
+    cortenPilotWriter,
   ];
   const pullRequestWriters = [
     { name: "Push boot-smoked merge-group image", writer: lineContaining(/docker push "\$image"/) },
@@ -207,9 +211,9 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
   }
 });
 
-it("admits a continue-on-error writer only behind a succeeded gate step of its own job", () => {
+it("requires the Corten push and its separately gated admission to fail closed", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
-  const pilotWriter = [{ name: "Build and push Corten pilot image", writer: buildPushWriter }];
+  const pilotWriter = [cortenPilotWriter];
   assertWriterGates(production, pilotWriter);
   for (const mutant of [
     production.replace("        if: steps.corten_pilot_gate.outcome == 'success'\n", ""),
@@ -223,9 +227,9 @@ it("admits a continue-on-error writer only behind a succeeded gate step of its o
       "      - name: Admit the Corten pilot image write\n        id: corten_pilot_gate\n",
       "      - name: Admit the Corten pilot image write\n        id: corten_pilot_gate\n        if: always()\n",
     ),
-    production.replace(
-      '            --out="artifacts/release-health/registry-gc-corten-${PILOT}.json"\n',
-      '            --out="artifacts/release-health/registry-gc-corten-${PILOT}.json" || true\n',
+    production.replace('            --out="$diagnostics"\n', '            --out="$diagnostics" || true\n'),
+    ...["corten_pilot_gate", "corten_pilot_push"].map((id) =>
+      production.replace(`        id: ${id}\n`, `        id: ${id}\n        continue-on-error: true\n`),
     ),
   ]) {
     expect(mutant).not.toBe(production);
