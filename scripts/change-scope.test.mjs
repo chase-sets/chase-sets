@@ -1400,9 +1400,10 @@ describe("shared E2E setup selection", () => {
     expect(candidate.families.slice(0, expectedFamiliesAfterRouteDeletion.length)).toEqual(
       expectedFamiliesAfterRouteDeletion,
     );
+    const catalogFamiliesEnd = expectedFamiliesAfterRouteDeletion.length + catalogLocalityCases.length;
     expect(
       candidate.families
-        .slice(expectedFamiliesAfterRouteDeletion.length)
+        .slice(expectedFamiliesAfterRouteDeletion.length, catalogFamiliesEnd)
         .map(({ family, path, suites, synthetic }) => ({ family, path, suites, synthetic })),
     ).toEqual(
       catalogLocalityCases.map(({ changedFiles: [path], suiteIds: suites }, index) => ({
@@ -1411,6 +1412,9 @@ describe("shared E2E setup selection", () => {
         suites,
         synthetic: false,
       })),
+    );
+    expect(candidate.families.slice(catalogFamiliesEnd)).toEqual(
+      routeMoves.flatMap(({ appendedFamilies = [] }) => appendedFamilies),
     );
     for (const { movedRoutes, selectorCases = [] } of routeMoves) {
       for (const { file, suites, batches, cortenMarketplaceBrowser } of selectorCases) {
