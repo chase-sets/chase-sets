@@ -201,9 +201,14 @@ describe("Deploy Production wiring for the Corten admin", () => {
   const job = workflow.jobs["deploy-production"];
   const deploy = job.steps.find(({ id }) => id === "production_kubernetes_deploy");
 
-  it("keeps Deploy Production's needs and if exactly as they were", () => {
+  it("requires staging deployment and all three immutable image references before production", () => {
     expect(job.needs).toEqual(["resolve-release", "deploy-staging"]);
-    expect(job.if).toBe("needs.deploy-staging.outputs.deployed == 'true'");
+    expect(job.if.split(" && ")).toEqual([
+      "needs.deploy-staging.outputs.deployed == 'true'",
+      "needs.deploy-staging.outputs.corten_admin_image != ''",
+      "needs.deploy-staging.outputs.corten_marketplace_image != ''",
+      "needs.deploy-staging.outputs.corten_public_image != ''",
+    ]);
     const block = workflowText.slice(workflowText.indexOf("  deploy-production:\n"));
     expect(block.slice(0, block.indexOf("    environment: production\n"))).toBe(
       [
@@ -214,7 +219,11 @@ describe("Deploy Production wiring for the Corten admin", () => {
         "    needs:",
         "      - resolve-release",
         "      - deploy-staging",
-        "    if: needs.deploy-staging.outputs.deployed == 'true'",
+        "    if: >-",
+        "      needs.deploy-staging.outputs.deployed == 'true' &&",
+        "      needs.deploy-staging.outputs.corten_admin_image != '' &&",
+        "      needs.deploy-staging.outputs.corten_marketplace_image != '' &&",
+        "      needs.deploy-staging.outputs.corten_public_image != ''",
         "",
       ].join("\n"),
     );

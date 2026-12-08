@@ -221,6 +221,18 @@ const noopAgentWebhookOrderResolvers: AgentWebhookOrderResolvers = {
   resolveWebhookTargets: async () => [],
 };
 
+export function createRegistrationAdmissionHostPort({
+  configured,
+  admittedWaitlistLookup,
+}: Readonly<{
+  configured: Partial<RegistrationAdmissionHostConfig> | undefined;
+  admittedWaitlistLookup:
+    | Required<Pick<RegistrationAdmissionHostConfig, "findAdmittedWaitlistSignupByEmail">>
+    | undefined;
+}>): Partial<RegistrationAdmissionHostConfig> {
+  return { ...configured, ...admittedWaitlistLookup };
+}
+
 function resolveRegistrationAdmissionConfig(
   config: RegistrationAdmissionHostConfig | undefined,
 ): RegistrationAdmissionHostConfig {
@@ -457,8 +469,16 @@ function isAuthMethod(value: unknown): value is AuthMethod {
   );
 }
 
+export type AuthSessionActorServices = Readonly<{
+  sessions: Pick<AuthServices["sessions"], "readAuthenticatedSession" | "getSession">;
+  identity: Pick<
+    AuthServices["identity"],
+    "getActiveMembershipForUserAccount" | "getUser" | "listGrantedAccountCapabilities"
+  >;
+}>;
+
 async function getSessionForAuth(
-  services: AuthServices,
+  services: Pick<AuthSessionActorServices, "sessions">,
   sessionId: string,
   requireAdminWorkspaceProof = false,
 ): Promise<SessionRow | null> {
@@ -831,7 +851,7 @@ export async function revokeSession(
 }
 
 export async function resolveActorFromSessionId(
-  services: AuthServices,
+  services: AuthSessionActorServices,
   sessionId: string,
 ): Promise<ResolvedActor | null> {
   const session = await getSessionForAuth(services, sessionId);
@@ -843,7 +863,10 @@ export async function resolveAdminActorFromSessionId(services: AuthServices, ses
   return session ? resolveActorForSession(services, session) : null;
 }
 
-async function resolveActorForSession(services: AuthServices, session: SessionRow): Promise<ResolvedActor | null> {
+async function resolveActorForSession(
+  services: Pick<AuthSessionActorServices, "identity">,
+  session: SessionRow,
+): Promise<ResolvedActor | null> {
   const membership = await services.identity.getActiveMembershipForUserAccount(session.user_id, session.account_id);
 
   if (!membership) {

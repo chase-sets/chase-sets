@@ -266,6 +266,28 @@ describe("deployment root-cause taxonomy", () => {
     });
   });
 
+  it.each([
+    ["running", "registry-gc-read-only", "registry-gc", "digitalocean-container-registry"],
+    ["", "unknown", "corten-image-build", "corten-images"],
+  ])("reports a Corten image failure with admission evidence %j", (refusal, code, phase, component) => {
+    const options = parsePlatformDeployIncidentOptions([], {
+      RESOLVE_RELEASE_RESULT: "success",
+      BUILD_IMAGE_RESULT: "success",
+      CORTEN_IMAGE_RESULT: "failure",
+      CORTEN_GC_REFUSAL: refusal,
+      DEPLOY_STAGING_RESULT: "skipped",
+      DEPLOY_PRODUCTION_RESULT: "skipped",
+      RECORD_STAGING_HEALTH_RESULT: "success",
+    });
+    expect(classifyPlatformDeployRun(options)).toMatchObject({
+      action: "create-or-update",
+      rootCauseCode: code,
+      phase,
+      affectedComponent: component,
+      providerReason: refusal || "No provider reason was captured.",
+    });
+  });
+
   it("redacts tokens, connection strings, cookies, authorization headers, JSON secrets, and private keys", () => {
     const redacted = redactDeployDiagnosticText(
       [

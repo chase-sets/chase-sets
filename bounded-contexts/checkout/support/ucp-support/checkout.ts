@@ -118,8 +118,59 @@ export function createCheckoutUcpOrderFactsReader(
 
 const handoffTtlMs = 6 * 60 * 60 * 1000;
 
+type CheckoutSessions = CheckoutServices["sessions"];
+const lookupMethods = ["getSession"] as const;
+const resourceMethods = ["getPaymentSummary", "getLastRecordedQuote"] as const;
+const entryMethods = ["resolveEntryAttempt", "firstPreviewShippingAddress", "createBuyNow"] as const;
+const cancellationMethods = ["readSessionForCancellation", "cancelSession"] as const;
+
+function hasSessionMethods<Key extends keyof CheckoutSessions>(
+  sessions: ReturnType<typeof readObject>,
+  methods: readonly Key[],
+): sessions is NonNullable<typeof sessions> & Pick<CheckoutSessions, Key> {
+  return sessions !== null && methods.every((method) => typeof sessions[method] === "function");
+}
+
+export function createMountedCheckoutUcpHandlers(
+  checkout: unknown,
+  getOptions: () => CheckoutUcpOptions,
+): CheckoutUcpHandlers | undefined {
+  const sessions = readObject(readObject(checkout)?.sessions);
+  if (!hasSessionMethods(sessions, lookupMethods)) return undefined;
+  return createCheckoutUcpHandlersForSessions(
+    {
+      lookup: sessions,
+      resource: hasSessionMethods(sessions, resourceMethods) ? sessions : undefined,
+      entry: hasSessionMethods(sessions, entryMethods) ? sessions : undefined,
+      cancellation: hasSessionMethods(sessions, cancellationMethods) ? sessions : undefined,
+    },
+    getOptions(),
+  );
+}
+
 export function createCheckoutUcpHandlers(
   checkout: Pick<CheckoutServices, "sessions">,
+  options: CheckoutUcpOptions,
+): CheckoutUcpHandlers {
+  const { sessions } = checkout;
+  return createCheckoutUcpHandlersForSessions(
+    { lookup: sessions, resource: sessions, entry: sessions, cancellation: sessions },
+    options,
+  );
+}
+
+function createCheckoutUcpHandlersForSessions(
+  {
+    lookup,
+    resource,
+    entry,
+    cancellation,
+  }: Readonly<{
+    lookup: Pick<CheckoutSessions, (typeof lookupMethods)[number]>;
+    resource?: Pick<CheckoutSessions, (typeof resourceMethods)[number]>;
+    entry?: Pick<CheckoutSessions, (typeof entryMethods)[number]>;
+    cancellation?: Pick<CheckoutSessions, (typeof cancellationMethods)[number]>;
+  }>,
   options: CheckoutUcpOptions,
 ): CheckoutUcpHandlers {
   const now = () => options.now?.() ?? new Date();
@@ -127,11 +178,10 @@ export function createCheckoutUcpHandlers(
     const id = input.params.id || readString(input.arguments.id) || "";
     if (!/^chk_[0-9A-Za-z]{26,32}$/.test(id))
       throw new CheckoutDomainError("Checkout id is invalid.", "invalid_request");
-    const session = await checkout.sessions.getSession(id, input.actor!.accountId);
+    const session = await lookup.getSession(id, input.actor!.accountId);
     if (!session) throw new CheckoutDomainError("Checkout was not found.", "not_found");
     return session;
   };
-
   const expiredWrite: UcpPreflight = async (input) => {
     if (!input.actor) return null;
     try {
@@ -142,6 +192,9 @@ export function createCheckoutUcpHandlers(
       return error instanceof CheckoutDomainError && error.code === "checkout_expired" ? validationError(error) : null;
     }
   };
+  // A lookup alone can enforce expiry for a caller-supplied handler, but cannot render a Checkout resource.
+  const preflight = { update_checkout: expiredWrite, complete_checkout: expiredWrite };
+  if (!resource) return { restHandlers: {}, mcpToolHandlers: {}, preflight };
 
   const payload = async (
     input: UcpOperationHandlerInput,
@@ -152,7 +205,7 @@ export function createCheckoutUcpHandlers(
     const hasOrders = session.order_ids.length > 0;
     const facts = hasOrders ? await options.getOrderFacts(session.order_ids, session.buyer_account_id) : [];
     const payment = session.payment_id
-      ? await checkout.sessions.getPaymentSummary(session.payment_id, input.actor!.accountId)
+      ? await resource.getPaymentSummary(session.payment_id, input.actor!.accountId)
       : null;
     const preview =
       hasOrders || session.cancelled_at || isExpiredHandoff(session, currentTime)
@@ -169,7 +222,7 @@ export function createCheckoutUcpHandlers(
       session,
       orderFacts: facts,
       preview,
-      loadRetainedQuote: () => checkout.sessions.getLastRecordedQuote(session.session_id, session.buyer_account_id),
+      loadRetainedQuote: () => resource.getLastRecordedQuote(session.session_id, session.buyer_account_id),
     });
     if (!quote) return null;
     return checkoutUcpResource({ session, state, quote, payment, request: input.request, now: currentTime });
@@ -199,8 +252,8 @@ export function createCheckoutUcpHandlers(
     };
   const closed = () =>
     createUcpEnvelope("error", {}, [{ code: "checkout_closed", content: "Checkout is closed until public launch." }]);
-  const handlers = {
-    create_checkout: handler("orders.manage", async (input) => {
+  const create = (sessions: NonNullable<typeof entry>) =>
+    handler("orders.manage", async (input) => {
       if (options.checkoutClosed) return closed();
       const lines = await normalizeLineItems(input);
       if (lines.length !== 1)
@@ -225,9 +278,9 @@ export function createCheckoutUcpHandlers(
           ),
         ),
       };
-      const replayed = await checkout.sessions.resolveEntryAttempt({ accountId, entryAttempt });
+      const replayed = await sessions.resolveEntryAttempt({ accountId, entryAttempt });
       if (replayed) {
-        const session = await checkout.sessions.getSession(replayed.sessionId, accountId);
+        const session = await lookup.getSession(replayed.sessionId, accountId);
         if (!session) throw new CheckoutDomainError("Checkout was not found.", "not_found");
         return resourceEnvelope(await payload(input, session));
       }
@@ -241,7 +294,7 @@ export function createCheckoutUcpHandlers(
       const createdAt = now().toISOString();
       const prepared = await prepareBuyNowCheckout({
         request: input.request,
-        services: checkout.sessions,
+        services: sessions,
         accountId,
         listing: {
           listingId: listing.listing_id,
@@ -259,12 +312,28 @@ export function createCheckoutUcpHandlers(
         createdAt,
         handoffExpiresAt: new Date(Date.parse(createdAt) + handoffTtlMs).toISOString(),
         // The buyer confirms on the web checkout (continue_url), which preselects this address.
-        previewShippingAddress: await checkout.sessions.firstPreviewShippingAddress(accountId),
+        previewShippingAddress: await sessions.firstPreviewShippingAddress(accountId),
       });
-      const session = await checkout.sessions.getSession(prepared.sessionId, accountId);
+      const session = await lookup.getSession(prepared.sessionId, accountId);
       if (!session) throw new CheckoutDomainError("Checkout was not found after creation.", "not_found");
       return resourceEnvelope(await payload(input, session, prepared.fulfillmentPreview));
-    }),
+    });
+  const cancel = (sessions: NonNullable<typeof cancellation>) =>
+    handler("orders.manage", async (input) => {
+      const session = await loadSession(input);
+      if (session.cancelled_at) return resourceEnvelope(await payload(input, session));
+      if (!["Signature-Input", "Signature", "Content-Digest"].some((name) => input.request.headers.has(name)))
+        return resourceEnvelope(await payload(input, session));
+      const result = await cancelCheckout(
+        input.request,
+        sessions,
+        { sessionId: session.session_id, accountId: input.actor!.accountId as AccountId },
+        input.context!,
+      );
+      return resourceEnvelope(await payload(input, result.session));
+    });
+  const handlers = {
+    ...(entry ? { create_checkout: create(entry) } : {}),
     get_checkout: handler(
       "orders.view",
       async (input) => {
@@ -295,24 +364,12 @@ export function createCheckoutUcpHandlers(
       assertHandoffLive(session, now());
       return resourceEnvelope(await payload(input, session));
     }),
-    cancel_checkout: handler("orders.manage", async (input) => {
-      const session = await loadSession(input);
-      if (session.cancelled_at) return resourceEnvelope(await payload(input, session));
-      if (!["Signature-Input", "Signature", "Content-Digest"].some((name) => input.request.headers.has(name)))
-        return resourceEnvelope(await payload(input, session));
-      const result = await cancelCheckout(
-        input.request,
-        checkout.sessions,
-        { sessionId: session.session_id, accountId: input.actor!.accountId as AccountId },
-        input.context!,
-      );
-      return resourceEnvelope(await payload(input, result.session));
-    }),
+    ...(cancellation ? { cancel_checkout: cancel(cancellation) } : {}),
   };
   return {
     restHandlers: handlers,
     mcpToolHandlers: handlers,
-    preflight: { update_checkout: expiredWrite, complete_checkout: expiredWrite },
+    preflight,
   };
 }
 

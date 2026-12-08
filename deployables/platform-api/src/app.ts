@@ -6,22 +6,23 @@ import {
   createUcpOAuthRoutes,
   createPostgresAgentWebhookOutbox,
   fenceAgentGrantActor,
-  createConnectorOAuthService,
+  createMountedConnectorOAuthService,
+  createRegistrationAdmissionHostPort,
   readAuthSessionAuthority,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type ReceiptLookupActorOptions,
+  type RegistrationAdmissionHostConfig,
   type RevokeAgentGrantPaymentInstruments,
 } from "@chase-sets/auth/server";
 import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
-  createCheckoutUcpHandlers,
   createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
+  createMountedCheckoutUcpHandlers,
   createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
   type CheckoutOfferAcceptanceTermsSource,
-  type CheckoutServices,
 } from "@chase-sets/checkout/server";
 import {
   createSavedListAnalyticsRecorder,
@@ -60,7 +61,9 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityPolicyConsoleSource,
+  readIdentityAccounts,
   readIdentityListingActivationAuthority,
+  readIdentityOperatorMemberships,
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
@@ -75,11 +78,10 @@ import {
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
-  createOrderingUcpHandlers,
+  createMountedOrderingApiBindings,
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
-  type OrderingServices,
 } from "@chase-sets/ordering/server";
 import {
   createShipByAttentionSourceFromReadModel,
@@ -165,8 +167,6 @@ import {
 import { createApiHost, resolveApiHostMounts, type ApiHostRuntime } from "@chase-sets/platform-runtime/api";
 import {
   createEvidenceWindowRegistrationRoutes,
-  createEvidenceWindowSourceAdmissionMiddleware,
-  createEvidenceWindowSourceRecoveryRoutes,
   type EvidenceWindowRoutesOptions,
   type EvidenceWindowSourceRecoveryRoutesOptions,
   type PlatformControlPlane,
@@ -272,6 +272,7 @@ export type BuildPlatformApiOptions = Readonly<{
 export function createPlatformApiHost(
   options: Parameters<typeof createApiHost>[2] &
     Readonly<{
+      hostPorts?: Readonly<{ registrationAdmission?: Partial<RegistrationAdmissionHostConfig> }>;
       runtimeProfile?: PlatformApiRuntimeProfile;
       controlPlane?: PlatformControlPlane;
       workSignalStore?: ProjectionWakeStatusWorkSignalStore;
@@ -332,8 +333,8 @@ export function createPlatformApiHost(
   const commercialTermsResolver = commercialTermsPool
     ? createCommercialTermsResolver({
         db: commercialTermsPool,
-        accountSource: createIdentityCommercialTermsAccountSource(
-          () => (runtime?.services.identity as IdentityServices | undefined)?.accounts,
+        accountSource: createIdentityCommercialTermsAccountSource(() =>
+          readIdentityAccounts(runtime?.services.identity),
         ),
       })
     : undefined;
@@ -359,11 +360,8 @@ export function createPlatformApiHost(
   // Reads the Membership aggregate through the Identity services this host composes; Auth carries it on its
   // identity port and native MCP consumes it from there.
   const operatorAuthority = createIdentityOperatorAuthority({
-    getMembershipState: (membershipId) => {
-      const identity = runtime?.services.identity as ReturnType<typeof identityModule.createServices> | undefined;
-      if (!identity) throw new Error("Identity services are not composed on this host.");
-      return identity.memberships.getMembershipState(membershipId);
-    },
+    getMembershipState: (membershipId) =>
+      readIdentityOperatorMemberships(runtime?.services.identity).getMembershipState(membershipId),
   });
   const catalogOperatorAuthority: CatalogOperatorAuthority = {
     forActor: operatorAuthority,
@@ -388,12 +386,10 @@ export function createPlatformApiHost(
   const savedListProductCatalog: CollectionsHostPorts["savedListProductCatalog"] = catalogPool
     ? createCatalogSavedListProductLookup(catalogPool)
     : undefined;
-  const configuredRegistrationAdmission = (options.hostPorts as Record<string, unknown> | undefined)
-    ?.registrationAdmission as Record<string, unknown> | undefined;
-  const registrationAdmission = {
-    ...(configuredRegistrationAdmission ?? {}),
-    ...(publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : {}),
-  };
+  const registrationAdmission = createRegistrationAdmissionHostPort({
+    configured: options.hostPorts?.registrationAdmission,
+    admittedWaitlistLookup: publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : undefined,
+  });
   const policyConsoleCrossContextSources = [
     createPaymentsPolicyConsoleSource(paymentsPool, () => readPolicyConsoleWritePort(runtime?.services.payments)),
     createIdentityPolicyConsoleSource(identityPool, () => readPolicyConsoleWritePort(runtime?.services.identity)),
@@ -573,14 +569,9 @@ export function createPlatformApiHost(
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
-      connectorOAuth: createConnectorOAuthService(
-        () => {
-          const auth = runtime?.services.auth as ReturnType<typeof authModule.createServices> | undefined;
-          if (!auth) throw new Error("Connector authentication is unavailable.");
-          return auth;
-        },
-        { connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI] },
-      ),
+      connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
+        connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
+      }),
       ...(pricingHostPorts
         ? {
             commercialTermsResolver: pricingHostPorts.commercialTermsResolver,
@@ -613,30 +604,26 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   } satisfies PlatformIdentityServices;
   const {
     discovery: discoveryServices,
-    checkout: checkoutServices,
-    ordering: orderingServices,
     payments: paymentsServices,
   }: Readonly<{
     discovery?: Pick<DiscoveryServices, "items">;
-    checkout?: Pick<CheckoutServices, "sessions">;
-    ordering?: Pick<OrderingServices, "orders">;
     payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
   }> = runtime.services;
+  const orderingBindings = createMountedOrderingApiBindings(
+    runtime.services.ordering,
+    options.evidenceWindowSourceRecovery,
+  );
   const discoveryUcpHandlers = discoveryServices?.items
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
   const paymentHandoff = createPaymentsUcpPublicHandoff(paymentsServices?.publicConfig);
-  const checkoutUcpHandlers = checkoutServices?.sessions
-    ? createCheckoutUcpHandlers(checkoutServices, {
-        checkoutClosed: options.checkoutClosed,
-        paymentHandoff,
-        getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
-        getOrderFacts: createCheckoutUcpOrderFactsReader(
-          orderingServices?.orders ? orderingServices.orders.getPurchase.bind(orderingServices.orders) : undefined,
-        ),
-      })
-    : undefined;
-  const orderingUcpHandlers = orderingServices?.orders ? createOrderingUcpHandlers(orderingServices) : undefined;
+  const checkoutUcpHandlers = createMountedCheckoutUcpHandlers(runtime.services.checkout, () => ({
+    checkoutClosed: options.checkoutClosed,
+    paymentHandoff,
+    getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
+    getOrderFacts: createCheckoutUcpOrderFactsReader(orderingBindings.getPurchase),
+  }));
+  const orderingUcpHandlers = orderingBindings.ucpHandlers;
   const moduleMcpHandlers = buildMcpHandlersFromModules(runtime.mountedModules);
   const toolHandlers = applyCheckoutClosedMcpPolicy(
     { ...moduleMcpHandlers.toolHandlers, ...options.mcp?.toolHandlers },
@@ -706,14 +693,8 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   if (options.evidenceWindowRegistration) {
     app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
   }
-  if (options.evidenceWindowSourceRecovery && orderingServices?.orders) {
-    app.route(
-      "/internal/evidence-windows",
-      createEvidenceWindowSourceRecoveryRoutes({
-        ...options.evidenceWindowSourceRecovery,
-        sources: orderingServices.orders.evidenceWindowSources,
-      }),
-    );
+  if (orderingBindings.evidenceWindowRecoveryRoutes) {
+    app.route("/internal/evidence-windows", orderingBindings.evidenceWindowRecoveryRoutes);
   }
   if (marketplacePlatformRoutesEnabled) {
     app.get("/internal/realtime/status", async (c) =>
@@ -849,12 +830,9 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     apiMounts.filter((mount) => mount.contextName === "catalog" && mount.requiresAuth).map((mount) => mount.mountPath),
     catalogApiPermissionMiddleware,
   );
-  if (options.evidenceWindowSourceRecovery && orderingServices?.orders) {
-    const evidenceWindowSourceAdmission = createEvidenceWindowSourceAdmissionMiddleware(
-      options.evidenceWindowSourceRecovery,
-    );
+  if (orderingBindings.evidenceWindowSourceAdmission) {
     for (const mount of apiMounts.filter((entry) => entry.contextName === "ordering")) {
-      app.use(`${mount.mountPath}/account/purchases/checkout`, evidenceWindowSourceAdmission);
+      app.use(`${mount.mountPath}/account/purchases/checkout`, orderingBindings.evidenceWindowSourceAdmission);
     }
   }
 

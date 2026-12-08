@@ -110,9 +110,9 @@ export function resolveAuthSecurityLifetimesMs(
  * this fallback keeps compiled defaults as the behavior when it is absent,
  * matching prior hardcoded behavior exactly.
  */
-export function authSecurityLifetimesOf(services: {
-  securityLifetimes?: AuthSecurityLifetimesMs;
-}): AuthSecurityLifetimesMs {
+export function authSecurityLifetimesOf<Key extends keyof AuthSecurityLifetimesMs>(services: {
+  securityLifetimes?: Pick<AuthSecurityLifetimesMs, Key>;
+}): Pick<AuthSecurityLifetimesMs, Key> {
   return services.securityLifetimes ?? DEFAULT_AUTH_SECURITY_LIFETIMES_MS;
 }
 

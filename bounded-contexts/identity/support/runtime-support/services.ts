@@ -71,6 +71,39 @@ export type IdentityServices = Readonly<{
   auth: ReturnType<typeof createIdentitySecretAdapters>;
 }>;
 
+type IdentityAccountReader = Pick<IdentityServices["accounts"], "getAccountState">;
+
+export function readIdentityAccounts(services: unknown): IdentityAccountReader | undefined {
+  if (!services || typeof services !== "object" || !("accounts" in services)) return undefined;
+  const accounts = services.accounts;
+  return isIdentityAccountReader(accounts) ? accounts : undefined;
+}
+
+function isIdentityAccountReader(value: unknown): value is IdentityAccountReader {
+  return (
+    !!value && typeof value === "object" && "getAccountState" in value && typeof value.getAccountState === "function"
+  );
+}
+
+type OperatorMembershipReader = Pick<IdentityServices["memberships"], "getMembershipState">;
+
+export function readIdentityOperatorMemberships(services: unknown): OperatorMembershipReader {
+  if (services && typeof services === "object" && "memberships" in services) {
+    const { memberships } = services;
+    if (isOperatorMembershipReader(memberships)) return memberships;
+  }
+  throw new Error("Identity services are not composed on this host.");
+}
+
+function isOperatorMembershipReader(value: unknown): value is OperatorMembershipReader {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "getMembershipState" in value &&
+    typeof value.getMembershipState === "function"
+  );
+}
+
 type ListingActivationServices = Readonly<{
   mutationPersistence: Parameters<typeof createIdentityListingActivationAuthority>[0];
   ownerEpochs: Parameters<typeof createIdentityListingActivationAuthority>[1];
