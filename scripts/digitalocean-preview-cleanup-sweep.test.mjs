@@ -1829,21 +1829,6 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     ]);
     expect(result.record.phases.map((phase) => phase.count)).toEqual([4, 1, 1, 1, 7]);
 
-    const dedicatedDns = await discoverPreviewCleanupTargets(discoveryOptions(), {
-      awsJson: async () => ({ Contents: [] }),
-      listDatabaseClusters: async () => [],
-      listDomains: async () => [{ name: "preview.chasesets.com" }],
-      listDomainRecords: async () => [
-        { id: "ns", type: "NS", name: "@", data: "ns1" },
-        { id: "soa", type: "SOA", name: "@", data: "soa" },
-        { id: "wild", type: "A", name: "*", data: "159.203.145.65" },
-        { id: "pr", type: "A", name: "pr-9", data: "159.203.145.65" },
-        { id: "wild-pr", type: "A", name: "*.pr-9", data: "159.203.145.65" },
-      ],
-      listNamespaces: async () => [],
-    });
-    expect(dedicatedDns.record.phases[2].count).toBe(5);
-
     const warning = await discoverPreviewCleanupTargets(discoveryOptions(), {
       awsJson: async () => ({ Contents: [] }),
       listDatabaseClusters: async () => {
@@ -1939,6 +1924,34 @@ describe("digitalocean-preview-cleanup-sweep", () => {
       "pr-lookups",
     ]);
     expect(budget.record.phases.map((phase) => phase.count)).toEqual([null, null, null, null, null]);
+  });
+
+  it("counts dedicated preview DNS records without contacting GitHub", async () => {
+    const unexpectedFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network request"));
+    const fetchPullRequest = vi.fn(async () => ({ state: "closed", merged: false }));
+    try {
+      const dedicatedDns = await discoverPreviewCleanupTargets(discoveryOptions(), {
+        awsJson: async () => ({ Contents: [] }),
+        listDatabaseClusters: async () => [],
+        listDomains: async () => [{ name: "preview.chasesets.com" }],
+        listDomainRecords: async () => [
+          { id: "ns", type: "NS", name: "@", data: "ns1" },
+          { id: "soa", type: "SOA", name: "@", data: "soa" },
+          { id: "wild", type: "A", name: "*", data: "159.203.145.65" },
+          { id: "pr", type: "A", name: "pr-9", data: "159.203.145.65" },
+          { id: "wild-pr", type: "A", name: "*.pr-9", data: "159.203.145.65" },
+        ],
+        listNamespaces: async () => [],
+        fetchPullRequest,
+      });
+      expect(dedicatedDns.record.phases[2].count).toBe(5);
+      expect(dedicatedDns.record.result).toBe("success");
+      expect(dedicatedDns.record.targets.map(({ prNumber }) => prNumber)).toEqual([9]);
+      expect(fetchPullRequest.mock.calls.map(([prNumber]) => prNumber)).toEqual([9]);
+      expect(unexpectedFetch).not.toHaveBeenCalled();
+    } finally {
+      unexpectedFetch.mockRestore();
+    }
   });
 });
 
