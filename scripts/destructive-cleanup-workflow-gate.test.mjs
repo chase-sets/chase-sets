@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { cleanupDigitalOceanRegistry } from "./digitalocean-registry-cleanup.mjs";
 
 const registryWorkflowPath = resolve(".github/workflows/platform-registry-cleanup.yml");
@@ -41,6 +41,12 @@ function assertStrictGate(lines, gateIndex, writerIndex) {
   expect(lines.slice(gateIndex, writerIndex).join("\n")).not.toMatch(/assert-writable[\s\S]*\|\|\s*(?:true|:)/);
 }
 
+function assertRequiredStep(step) {
+  if (Object.hasOwn(step, "continue-on-error")) {
+    expect(step["continue-on-error"], `${step.name} must not continue on error`).toBe(false);
+  }
+}
+
 function assertSeparatelyGatedWriter(block, gateStepId) {
   expect(block.step.if, `${block.name} must run only after its gate step succeeded`).toBe(
     `steps.${gateStepId}.outcome == 'success'`,
@@ -50,7 +56,8 @@ function assertSeparatelyGatedWriter(block, gateStepId) {
   expect(gateIndex).toBeLessThan(block.index);
   const gateStep = block.steps[gateIndex];
   expect(gateStep.if).toBeUndefined();
-  expect(gateStep["continue-on-error"]).not.toBe(true);
+  assertRequiredStep(gateStep);
+  assertRequiredStep(block.step);
   expect(gateStep.run).toMatch(/\bset\s+-euo\s+pipefail\b/);
   expect(gateStep.run).not.toMatch(/\bset\s+\+e\b/);
   const lines = gateStep.run.split(/\r?\n/);
@@ -58,6 +65,7 @@ function assertSeparatelyGatedWriter(block, gateStepId) {
   expect(gateLines, `missing gate step before ${block.name}`).toHaveLength(1);
   assertStrictGate(lines, gateLines[0].index, lines.length);
   expect(writerBlock({ text: gateStep.run })).toBe(false);
+  assertCortenAdmissionRefuses(gateStep.run);
 }
 
 function assertWriterGates(source, writers) {
@@ -68,13 +76,13 @@ function assertWriterGates(source, writers) {
     const lines = block.text.split(/\r?\n/);
     const writerIndex = writer(lines);
     expect(writerIndex, `missing writer in ${name}`).toBeGreaterThanOrEqual(0);
-    expect(block.step["continue-on-error"]).not.toBe(true);
     expect(block.text).not.toMatch(/\bset\s+\+e\b/);
     if (gateStep) {
       expect(lines.slice(0, writerIndex).some((line) => line.includes(gateCommand))).toBe(false);
       assertSeparatelyGatedWriter(block, gateStep);
       continue;
     }
+    expect(block.step["continue-on-error"]).not.toBe(true);
     const gateIndices = lines
       .map((line, index) => ({ line, index }))
       .filter(
@@ -154,6 +162,7 @@ const cortenPilotWriter = {
   writer: buildPushWriter,
   gateStep: "corten_pilot_gate",
 };
+const cortenPilotGateName = "Admit the Corten pilot image write";
 
 it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
@@ -215,6 +224,12 @@ it("requires the Corten push and its separately gated admission to fail closed",
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
   const pilotWriter = [cortenPilotWriter];
   assertWriterGates(production, pilotWriter);
+  const explicitlyRequired = parseYaml(production);
+  const pilot = requireJob(explicitlyRequired, "build-corten-pilot-images");
+  for (const name of [cortenPilotGateName, cortenPilotWriter.name]) {
+    requireNamedStep(pilot, name)["continue-on-error"] = false;
+  }
+  assertWriterGates(stringifyYaml(explicitlyRequired), pilotWriter);
   for (const mutant of [
     production.replace("        if: steps.corten_pilot_gate.outcome == 'success'\n", ""),
     production.replace("if: steps.corten_pilot_gate.outcome == 'success'", "if: always()"),
@@ -235,6 +250,43 @@ it("requires the Corten push and its separately gated admission to fail closed",
     expect(mutant).not.toBe(production);
     expect(() => assertWriterGates(mutant, pilotWriter)).toThrow();
   }
+});
+
+const softenCortenStep = (step) => {
+  step["continue-on-error"] = "${{ true }}";
+};
+
+it.each([
+  ["an expression on admission", cortenPilotGateName, softenCortenStep, /must not continue on error/],
+  ["an expression on push", cortenPilotWriter.name, softenCortenStep, /must not continue on error/],
+  [
+    "a different registry",
+    cortenPilotGateName,
+    (step) => {
+      step.run = step.run.replace('--registry="$registry_name"', '--registry="synthetic-other-registry"');
+    },
+    /must query the intended synthetic registry exactly once/,
+  ],
+  [
+    "a swallowed refusal",
+    cortenPilotGateName,
+    (step) => {
+      const command = [
+        `node ./scripts/${gateCommand} \\`,
+        '  --registry="$registry_name" \\',
+        '  --out="$diagnostics"',
+      ].join("\n");
+      step.run = step.run.replace(command, `if\n${command}\nthen :; else echo "ignored refusal"; fi`);
+    },
+    /must propagate the synthetic registry refusal/,
+  ],
+])("rejects a Corten writer bypass with %s", (_variant, stepName, mutate, reason) => {
+  const production = parseYaml(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+  const step = requireNamedStep(requireJob(production, "build-corten-pilot-images"), stepName);
+  const original = structuredClone(step);
+  mutate(step);
+  expect(step).not.toEqual(original);
+  expect(() => assertWriterGates(stringifyYaml(production), [cortenPilotWriter])).toThrow(reason);
 });
 
 it("rejects the F1 split-out mutant and binds a separate deploy-production probe as extra diagnostics", () => {
@@ -312,10 +364,13 @@ function scrubbedAmbientEnvironment(extra = {}, omitted = []) {
   return environment;
 }
 
-function executeBash(block, { env = {}, omitted = [], args = [], cwd = process.cwd(), launcher = bashLauncher } = {}) {
+function executeBash(
+  block,
+  { env = {}, omitted = [], args = [], cwd = process.cwd(), launcher = bashLauncher, isolated = false } = {},
+) {
   const result = spawnSync(launcher, ["-c", block, "workflow-test", ...args], {
     cwd,
-    env: scrubbedAmbientEnvironment(env, omitted),
+    env: isolated ? env : scrubbedAmbientEnvironment(env, omitted),
     encoding: "utf8",
     windowsHide: true,
   });
@@ -325,6 +380,57 @@ function executeBash(block, { env = {}, omitted = [], args = [], cwd = process.c
     stdout: result.stdout.trim(),
     stderr: result.stderr.trim(),
   };
+}
+
+function assertCortenAdmissionRefuses(block) {
+  const scratch = temporaryDirectory("corten-writer-admission");
+  const callsPath = join(scratch, "calls");
+  const registry = "synthetic-registry";
+  writeFileSync(callsPath, "");
+  // Use a missing image and no ambient commands or credentials. Only the intended registry refuses the write.
+  const stubs = String.raw`PATH=
+doctl() {
+  case "$1 $2" in
+    'registry get') printf '%s\n' "$SYNTHETIC_REGISTRY";;
+    'registry login') :;;
+    *) exit 90;;
+  esac
+}
+tr() { local name; IFS= read -r name; printf '%s' "$name"; }
+mktemp() { printf '%s\n' "$RUNNER_TEMP/synthetic-gc"; }
+docker() {
+  [[ "$1 $2 $3" == 'buildx imagetools inspect' ]] || exit 91
+  return 1
+}
+node() {
+  [[ "$1 $2" == './scripts/${gateCommand}' ]] || exit 92
+  printf '%s\n' "$@" >> "$ADMISSION_CALLS"
+  for arg; do
+    if [[ "$arg" == "--registry=$SYNTHETIC_REGISTRY" ]]; then return 1; fi
+  done
+  return 0
+}`;
+  const result = executeBash(`${stubs}\n${block}`, {
+    isolated: true,
+    cwd: scratch,
+    env: {
+      ADMISSION_CALLS: callsPath,
+      GITHUB_OUTPUT: join(scratch, "output"),
+      PILOT: "admin",
+      RELEASE_COMMIT: "a".repeat(40),
+      RUNNER_TEMP: scratch,
+      STAGING_RECOVERY_ONLY: "false",
+      SYNTHETIC_REGISTRY: registry,
+    },
+  });
+  const gateArguments = readFileSync(callsPath, "utf8")
+    .split(/\r?\n/)
+    .filter((arg) => arg === "assert-writable" || arg.startsWith("--registry="));
+  expect(gateArguments, "Corten admission must query the intended synthetic registry exactly once").toEqual([
+    "assert-writable",
+    `--registry=${registry}`,
+  ]);
+  expect(result.status, "Corten admission must propagate the synthetic registry refusal").toBeGreaterThan(0);
 }
 
 function requireJob(workflow, jobId) {
