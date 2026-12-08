@@ -64,6 +64,7 @@ import {
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
+  readIdentityOperatorMemberships,
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
@@ -363,11 +364,8 @@ export function createPlatformApiHost(
   // Reads the Membership aggregate through the Identity services this host composes; Auth carries it on its
   // identity port and native MCP consumes it from there.
   const operatorAuthority = createIdentityOperatorAuthority({
-    getMembershipState: (membershipId) => {
-      const identity = runtime?.services.identity as ReturnType<typeof identityModule.createServices> | undefined;
-      if (!identity) throw new Error("Identity services are not composed on this host.");
-      return identity.memberships.getMembershipState(membershipId);
-    },
+    getMembershipState: (membershipId) =>
+      readIdentityOperatorMemberships(runtime?.services.identity).getMembershipState(membershipId),
   });
   const catalogOperatorAuthority: CatalogOperatorAuthority = {
     forActor: operatorAuthority,
