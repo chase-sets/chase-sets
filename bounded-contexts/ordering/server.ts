@@ -1,6 +1,6 @@
 export { createOrderingRequestApiClient, OrderingApiError } from "./support/request-support/api-client";
 export type { CheckoutFulfillmentPreview, PurchaseDetail, SaleDetail } from "./support/request-support/api-client";
-export { createOrderingUcpHandlers } from "./support/ucp-support/orders";
+export { createMountedOrderingApiBindings } from "./support/runtime-support/mounted-api-bindings";
 export { resolveOrderRecipient, resolveShipmentOrderId } from "./features/orders/read-model/queries";
 /**
  * Support-safe order-by-reference lookups for the unified support-reference
