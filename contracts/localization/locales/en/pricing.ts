@@ -4,6 +4,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.shared.configuration.superseded-by-revision":
     "Request {revision} was replaced by request {replacement}.",
   "pricing.features.repricingPolicies.ui.shared.configuration.applied": "Request {revision} is installed.",
+  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY
   "pricing.features.pricingHealth.goals.pending": "Pricing goal request is pending",
   "pricing.features.pricingHealth.goals.pending.description":
     "Request {revision} is recorded. The installed policy is unchanged.",
@@ -244,6 +245,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.pricingHealth.goals.recommendation.no-change": "No change recommended: current goal leads",
   "pricing.features.pricingHealth.goals.recommendation.compare-goals": "Compare goals",
   "pricing.features.pricingHealth.goals.recommendation.refresh": "Refresh comparison",
+  // END GENERATED PRICING HEALTH COMPATIBILITY
   "pricing.features.repricingPolicies.ui.editor.create": "Create repricing policy",
   "pricing.features.repricingPolicies.ui.editor.revise": "Edit repricing policy",
   "pricing.features.repricingPolicies.ui.editor.save": "Save policy",
