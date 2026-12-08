@@ -3,7 +3,9 @@ import {
   booleanProperty,
   idempotencyKeyProperty,
   integerProperty,
+  type McpJsonSchemaProperty,
   mutationInput,
+  nullableProperty,
   type McpToolDescriptor,
   type McpServiceDescriptor,
   objectSchema,
@@ -83,43 +85,624 @@ const baseCatalogService = service(
   { packageName: "@chase-sets/catalog" },
 );
 
-const plannedCatalogTools: readonly McpToolDescriptor[] = [
-  readTool(
-    "catalog",
-    "search-items",
-    "Search Catalog Items",
-    "Search published and administrative catalog item read models.",
-    "catalog.view",
-    objectSchema({
-      query: stringProperty("Catalog search term."),
-      blueprintId: stringProperty("Optional blueprint filter."),
-    }),
-    "catalog-item",
-    ["Use before mapping inventory, listings, or pricing to a canonical catalog item."],
+const itemQuery = {
+  search: stringProperty("Catalog Item search term."),
+  status: stringProperty("Catalog Item lifecycle status."),
+  blueprintId: stringProperty("Filter by Blueprint identifier."),
+  tag: stringProperty("Filter by tag."),
+  language: stringProperty("Filter by language code."),
+  source: stringProperty("Filter by source provider."),
+  blueprintState: stringProperty("Filter by Blueprint assignment state."),
+  hasImages: stringProperty("Filter by presence of images."),
+  hasSourceReferences: stringProperty("Filter by presence of source references."),
+  missingRequiredFields: stringProperty("Filter by missing required Fields."),
+};
+const page = { limit: integerProperty("Page size."), offset: integerProperty("Page offset.") };
+const itemId = { catalogItemId: stringProperty("Catalog Item identifier.") };
+const itemIds = arrayProperty("Explicit Catalog Item identifiers.", itemId.catalogItemId);
+const itemCategory = { categoryId: stringProperty("Category identifier.") };
+const itemBlueprint = { blueprintId: stringProperty("Blueprint identifier.") };
+const itemField = { fieldId: stringProperty("Field identifier.") };
+const requiredItemFields = arrayProperty("Required Field identifiers.", itemField.fieldId);
+const itemTags = { tags: arrayProperty("Complete set of tags, or tags to merge.", stringProperty("Tag.")) };
+const itemSelection = {
+  selection: {
+    description: "Select explicit ids or all Catalog Items matching a filter.",
+    anyOf: [
+      {
+        ...objectSchema({ mode: stringProperty("Selection mode.", ["ids"]), ids: itemIds }, ["mode", "ids"]),
+        description: "Explicit ids.",
+      },
+      {
+        ...objectSchema(
+          {
+            mode: stringProperty("Selection mode.", ["filter"]),
+            query: { ...objectSchema(itemQuery), description: "Catalog Item filters." },
+          },
+          ["mode", "query"],
+        ),
+        description: "Filter selection.",
+      },
+    ],
+  },
+};
+const itemBulkEdit = {
+  ...itemSelection,
+  operation: {
+    description: "Bulk edit operation with the payload required by its action.",
+    anyOf: [
+      itemEditOperation(["assignBlueprint"], itemBlueprint),
+      itemEditOperation(["assignCategory", "removeCategory"], itemCategory),
+      itemEditOperation(["setTags", "mergeTags"], itemTags),
+      itemEditOperation(["clearTags"], {}),
+    ],
+  },
+};
+
+function itemEditOperation(
+  actions: readonly string[],
+  fields: Parameters<typeof objectSchema>[0],
+): McpJsonSchemaProperty {
+  return {
+    ...objectSchema({ action: stringProperty("Bulk edit action.", actions), ...fields }, [
+      "action",
+      ...Object.keys(fields),
+    ]),
+    description: actions.join(" or "),
+  };
+}
+
+const itemLifecycle = { action: stringProperty("Lifecycle action.", ["archive"]), ...itemSelection };
+const itemText = {
+  ...objectSchema(
+    {
+      defaultLocale: stringProperty("Default language tag."),
+      values: {
+        type: "object",
+        description: "Text keyed by language tag.",
+        additionalProperties: stringProperty("Localized text."),
+      },
+    },
+    ["defaultLocale", "values"],
   ),
-  readTool(
-    "catalog",
-    "get-blueprint",
-    "Get Blueprint",
-    "Read blueprint dimensions, components, and product resolution rules.",
-    "catalog.view",
-    objectSchema({ blueprintId: stringProperty("Blueprint identifier.") }, ["blueprintId"]),
-    "blueprint",
-    ["Use to understand valid product metadata and dimensions."],
+  description: "Localized text.",
+} as const;
+const itemMetadata = {
+  languageCode: stringProperty("Catalog Item language code."),
+  title: itemText,
+  subtitle: nullableProperty({ ...itemText, description: "Localized subtitle; null clears it explicitly." }),
+  description: itemText,
+};
+const itemReference = {
+  providerKey: stringProperty("External provider key."),
+  externalKey: stringProperty("External reference key."),
+};
+const selectedOptions = arrayProperty("Dimension and Option selections.", {
+  ...objectSchema(
+    { dimensionId: stringProperty("Dimension identifier."), optionId: stringProperty("Option identifier.") },
+    ["dimensionId", "optionId"],
   ),
-  writeTool(
-    "catalog",
-    "publish-item",
-    "Publish Catalog Item",
-    "Publish a catalog item for marketplace use.",
+  description: "One selected Option for a Dimension.",
+});
+const containerItem = { containerCatalogItemId: stringProperty("Container Catalog Item identifier.") };
+const containedItem = { containedCatalogItemId: stringProperty("Contained Catalog Item identifier.") };
+const containerOptions = {
+  ...selectedOptions,
+  description:
+    "Configured container selection. For the read tool, pass [] for the unconfigured authoring snapshot including its version, or omit to list projected contents.",
+};
+const jsonValue = { description: "A JSON value (including scalar values, objects, arrays, and null)." };
+const itemWrite = (
+  name: string,
+  title: string,
+  properties: Parameters<typeof objectSchema>[0],
+  required: readonly string[],
+  risk: "sensitive" | "destructive" = "sensitive",
+  target = "catalog-item",
+) => ({
+  ...opWrite(
+    name,
+    title,
     "catalog.manage",
-    mutationInput("catalogItemId", "Catalog item to publish."),
+    { ...properties, ...writeFields, confirmed: booleanProperty("Confirm this exact action.") },
+    [...required, ...writeRequired, "confirmed"],
+    target,
+  ),
+  risk,
+});
+const itemCommand = (
+  name: string,
+  title: string,
+  fields: Parameters<typeof objectSchema>[0] = {},
+  required: readonly string[] = [],
+  risk?: "sensitive" | "destructive",
+) => itemWrite(name, title, { ...itemId, ...fields }, ["catalogItemId", ...required], risk);
+
+const itemTools: readonly McpToolDescriptor[] = [
+  opRead("search-items", "Search Catalog Items", "catalog.view", { ...itemQuery, ...page }, [], "catalog-item"),
+  opRead("get-item", "Get Catalog Item", "catalog.view", itemId, ["catalogItemId"], "catalog-item"),
+  itemCommand("create-item", "Create Catalog Item", itemMetadata, ["title"]),
+  itemCommand("revise-item-metadata", "Revise Catalog Item Metadata", itemMetadata, ["title", "subtitle"]),
+  itemCommand("assign-blueprint", "Assign Blueprint", itemBlueprint, ["blueprintId"]),
+  itemCommand("assign-category", "Assign Category", itemCategory, ["categoryId"]),
+  itemCommand("remove-category", "Remove Category", itemCategory, ["categoryId"], "destructive"),
+  itemCommand("set-field-value", "Set Field Value", { ...itemField, value: jsonValue }, ["fieldId", "value"]),
+  itemCommand(
+    "clear-field-value",
+    "Clear Field Value",
+    { ...itemField, requiredFieldIds: requiredItemFields },
+    ["fieldId"],
+    "destructive",
+  ),
+  itemCommand("set-tags", "Set Tags", itemTags, ["tags"]),
+  itemCommand(
+    "set-image-urls",
+    "Set Image Urls",
+    { imageUrls: arrayProperty("Replacement image URLs.", stringProperty("Image URL.")) },
+    ["imageUrls"],
+  ),
+  itemCommand(
+    "set-image-fallback",
+    "Set Image Fallback",
+    {
+      imageFallback: {
+        ...objectSchema(
+          {
+            url: stringProperty("Fallback image URL."),
+            alt: stringProperty("Alt text; use an empty string for none."),
+            usage: stringProperty("Fallback usage.", ["loading-only", "permanent"]),
+            variants: {
+              type: "object",
+              description: "Complete replacement image densities by size; use {} for none.",
+              additionalProperties: {
+                ...objectSchema({ oneX: stringProperty("1x image URL."), twoX: stringProperty("2x image URL.") }),
+                description: "Image URLs for this size.",
+              },
+            },
+          },
+          ["url", "alt", "usage", "variants"],
+        ),
+        description: "Replacement fallback image.",
+      },
+    },
+    ["imageFallback"],
+  ),
+  itemCommand("clear-image-fallback", "Clear Image Fallback", {}, [], "destructive"),
+  itemCommand("link-external-catalog-item-reference", "Link External Catalog Item Reference", itemReference, [
+    "providerKey",
+    "externalKey",
+  ]),
+  itemCommand(
+    "unlink-external-catalog-item-reference",
+    "Unlink External Catalog Item Reference",
+    itemReference,
+    ["providerKey", "externalKey"],
+    "destructive",
+  ),
+  itemCommand(
+    "link-external-product-reference",
+    "Link External Product Reference",
+    {
+      ...itemReference,
+      selectedOptions: {
+        ...selectedOptions,
+        description: "Complete replacement selections; use [] for an unconfigured Product.",
+      },
+    },
+    ["providerKey", "externalKey", "selectedOptions"],
+  ),
+  itemCommand(
+    "unlink-external-product-reference",
+    "Unlink External Product Reference",
+    itemReference,
+    ["providerKey", "externalKey"],
+    "destructive",
+  ),
+  itemCommand("publish-item", "Publish Catalog Item", {
+    expectedVersion: {
+      description: "Expected stream version: a non-negative integer, any, or no_stream.",
+      anyOf: [integerProperty("Stream version."), stringProperty("Stream version policy.", ["any", "no_stream"])],
+    },
+    blueprintIsActive: booleanProperty("Legacy client hint; publication verifies the current Blueprint on the server."),
+    requiredFieldIds: {
+      ...requiredItemFields,
+      description: "Legacy client hints; publication verifies required Fields on the server.",
+    },
+  }),
+  itemCommand("archive-item", "Archive Catalog Item", {}, [], "destructive"),
+  itemCommand("remove-draft-item", "Remove Draft Catalog Item", {}, [], "destructive"),
+  opRead(
+    "preview-bulk-publish-catalog-items",
+    "Preview Bulk Publish Catalog Items",
+    "catalog.manage",
+    itemSelection,
+    ["selection"],
     "catalog-item",
-    ["Use after validating dimensions, fields, and merchandising readiness."],
+  ),
+  itemWrite("confirm-bulk-publish-catalog-items", "Confirm Bulk Publish Catalog Items", { itemIds }, ["itemIds"]),
+  opRead(
+    "preview-bulk-catalog-item-lifecycle",
+    "Preview Bulk Catalog Item Lifecycle",
+    "catalog.manage",
+    itemLifecycle,
+    ["action", "selection"],
+    "catalog-item",
+  ),
+  itemWrite(
+    "confirm-bulk-catalog-item-lifecycle",
+    "Confirm Bulk Catalog Item Lifecycle",
+    itemLifecycle,
+    ["action", "selection"],
+    "destructive",
+  ),
+  opRead(
+    "preview-bulk-catalog-item-edit",
+    "Preview Bulk Catalog Item Edit",
+    "catalog.manage",
+    itemBulkEdit,
+    ["operation", "selection"],
+    "catalog-item",
+  ),
+  itemWrite("confirm-bulk-catalog-item-edit", "Confirm Bulk Catalog Item Edit", itemBulkEdit, [
+    "operation",
+    "selection",
+  ]),
+  opRead(
+    "list-fields",
+    "List Fields",
+    "catalog.view",
+    {
+      search: stringProperty("Field search term."),
+      status: stringProperty("Field lifecycle status."),
+      valueType: stringProperty("Field value type."),
+      filterable: stringProperty("Filter by filterable behavior."),
+      searchable: stringProperty("Filter by searchable behavior."),
+      sortable: stringProperty("Filter by sortable behavior."),
+      ...page,
+    },
+    [],
+    "field",
+  ),
+  opRead(
+    "list-reference-records",
+    "List Reference Records",
+    "catalog.view",
+    {
+      search: stringProperty("Reference Record search term."),
+      status: stringProperty("Reference Record lifecycle status."),
+      typeKey: stringProperty("Reference Type key."),
+      relationshipType: stringProperty("Relationship type."),
+      relatedReferenceId: stringProperty("Related Reference Record identifier."),
+      attributeKey: stringProperty("Attribute key."),
+      attributeValue: stringProperty("Attribute value."),
+      ...page,
+    },
+    [],
+    "reference-record",
+  ),
+  opRead("list-product-content-types", "List Product Content Types", "catalog.view"),
+  opRead("list-product-content-inclusion-policies", "List Product Content Inclusion Policies", "catalog.view"),
+  opRead(
+    "list-product-contents-for-container",
+    "List Product Contents For Container",
+    "catalog.view",
+    {
+      ...containerItem,
+      containerSelectedOptions: containerOptions,
+    },
+    ["containerCatalogItemId"],
+    "product-contents",
+  ),
+  opRead(
+    "list-product-containers-for-contained",
+    "List Product Containers For Contained",
+    "catalog.view",
+    containedItem,
+    ["containedCatalogItemId"],
+    "product-contents",
+  ),
+  itemWrite(
+    "replace-product-contents",
+    "Replace Product Contents",
+    {
+      ...containerItem,
+      containerSelectedOptions: containerOptions,
+      expectedVersion: integerProperty("Version from the Product Contents authoring snapshot."),
+      lines: arrayProperty("Complete replacement line set; [] removes all lines.", {
+        ...objectSchema(
+          {
+            containedCatalogItemId: nullableProperty({
+              type: "string",
+              description: "Contained Catalog Item identifier.",
+            }),
+            containedSelectedOptions: selectedOptions,
+            quantity: nullableProperty({ type: "number", description: "Line quantity; defaults to 1." }),
+            contentTypeId: stringProperty("Product Content Type identifier."),
+            inclusionPolicyId: nullableProperty({
+              type: "string",
+              description: "Product Content Inclusion Policy identifier.",
+            }),
+            provenance: {
+              type: "object",
+              description: "Provenance keys mapped to JSON values.",
+              additionalProperties: true,
+            },
+          },
+          ["contentTypeId"],
+        ),
+        description: "Product Contents line.",
+      }),
+    },
+    ["containerCatalogItemId", "expectedVersion", "lines"],
+    "sensitive",
+    "product-contents",
   ),
 ];
 
+const blueprintQuery = {
+  search: stringProperty("Blueprint search term."),
+  status: stringProperty("Blueprint lifecycle status."),
+  hasComponents: stringProperty("Filter by component presence: true or false."),
+  hasFieldRules: stringProperty("Filter by field-rule presence: true or false."),
+  hasDimensionRules: stringProperty("Filter by dimension-rule presence: true or false."),
+};
+const blueprintId = { blueprintId: stringProperty("Blueprint identifier.") };
+const localizedText = {
+  ...objectSchema({ defaultLocale: stringProperty("Default locale."), values: unknownObject("Text by locale.") }, [
+    "defaultLocale",
+    "values",
+  ]),
+  description: "Localized text map.",
+};
+const blueprintMetadata = { key: stringProperty("Blueprint key."), name: localizedText, description: localizedText };
+const blueprintSelection = {
+  ...objectSchema(
+    {
+      mode: stringProperty("Selection mode.", ["ids", "filter"]),
+      ids: arrayProperty("Explicit Blueprint identifiers.", stringProperty("Blueprint identifier.")),
+      query: { ...objectSchema(blueprintQuery), description: "Matching Blueprints; incomplete scans fail visibly." },
+    },
+    ["mode"],
+  ),
+  description: "ids mode requires ids; filter mode requires query. Branches are exclusive.",
+};
+const blueprintBulk = {
+  action: stringProperty("Lifecycle action.", ["publish", "deprecate", "archive"]),
+  selection: blueprintSelection,
+};
+const blueprintWrite = (
+  name: string,
+  title: string,
+  properties: Parameters<typeof objectSchema>[0] = {},
+  required: readonly string[] = [],
+  risk: "sensitive" | "destructive" = "sensitive",
+) => ({
+  ...opWrite(
+    name,
+    title,
+    "catalog.manage",
+    {
+      ...blueprintId,
+      ...properties,
+      ...writeFields,
+      confirmed: booleanProperty("Confirm this exact action."),
+    },
+    ["blueprintId", ...required, ...writeRequired],
+    "blueprint",
+  ),
+  risk,
+});
+
+const blueprintTools: readonly McpToolDescriptor[] = [
+  opRead(
+    "list-blueprints",
+    "List Blueprints",
+    "catalog.view",
+    {
+      ...blueprintQuery,
+      limit: { type: "number", description: "Original list page limit." },
+      offset: { type: "number", description: "Original list page offset." },
+    },
+    [],
+    "blueprint",
+  ),
+  opRead("get-blueprint", "Get Blueprint", "catalog.view", blueprintId, ["blueprintId"], "blueprint"),
+  opRead(
+    "get-authoring-job",
+    "Get Authoring Job",
+    "catalog.view",
+    { jobId: stringProperty("Authoring job identifier.") },
+    ["jobId"],
+    "authoring-job",
+  ),
+  opRead(
+    "preview-bulk-blueprint-lifecycle",
+    "Preview Bulk Blueprint Lifecycle",
+    "catalog.manage",
+    blueprintBulk,
+    ["action", "selection"],
+    "blueprint",
+  ),
+  {
+    ...opWrite(
+      "confirm-bulk-blueprint-lifecycle",
+      "Confirm Bulk Blueprint Lifecycle",
+      "catalog.manage",
+      {
+        ...blueprintBulk,
+        ...writeFields,
+        confirmed: booleanProperty("Confirm this exact action."),
+      },
+      ["action", "selection", ...writeRequired],
+      "blueprint",
+    ),
+    risk: "destructive",
+  },
+  blueprintWrite("create-blueprint", "Create Blueprint", blueprintMetadata, ["key", "name"]),
+  blueprintWrite("revise-blueprint", "Revise Blueprint", blueprintMetadata, ["key", "name"]),
+  blueprintWrite("attach-component", "Attach Component", { componentId: stringProperty("Component identifier.") }, [
+    "componentId",
+  ]),
+  blueprintWrite(
+    "detach-component",
+    "Detach Component",
+    { componentId: stringProperty("Component identifier.") },
+    ["componentId"],
+    "destructive",
+  ),
+  blueprintWrite(
+    "set-blueprint-fields",
+    "Set Blueprint Fields",
+    {
+      fieldRules: arrayProperty("Blueprint field rules.", {
+        ...objectSchema(
+          { fieldId: stringProperty("Field identifier."), required: booleanProperty("Whether the field is required.") },
+          ["fieldId", "required"],
+        ),
+        description: "A field rule.",
+      }),
+    },
+    ["fieldRules"],
+  ),
+  blueprintWrite(
+    "set-blueprint-dimensions",
+    "Set Blueprint Dimensions",
+    {
+      dimensionRules: arrayProperty("Blueprint dimension rules.", {
+        ...objectSchema(
+          {
+            dimensionId: stringProperty("Dimension identifier."),
+            required: booleanProperty("Whether the dimension is required."),
+            allowedOptionIds: arrayProperty("Allowed options.", stringProperty("Option identifier.")),
+            appliesWhen: arrayProperty("Conditional dimension applicability.", {
+              ...objectSchema(
+                {
+                  dimensionId: stringProperty("Condition dimension identifier."),
+                  optionIds: arrayProperty("Condition options.", stringProperty("Option identifier.")),
+                },
+                ["dimensionId", "optionIds"],
+              ),
+              description: "An applicability clause.",
+            }),
+          },
+          ["dimensionId", "required", "allowedOptionIds"],
+        ),
+        description: "A dimension rule.",
+      }),
+    },
+    ["dimensionRules"],
+  ),
+  blueprintWrite(
+    "set-blueprint-product-resolution-rules",
+    "Set Blueprint Product Resolution Rules",
+    {
+      canonicalDimensionOrder: arrayProperty("Canonical dimension order.", stringProperty("Dimension identifier.")),
+    },
+    ["canonicalDimensionOrder"],
+  ),
+  blueprintWrite("publish-blueprint", "Publish Blueprint"),
+  blueprintWrite("deprecate-blueprint", "Deprecate Blueprint"),
+  blueprintWrite("archive-blueprint", "Archive Blueprint", {}, [], "destructive"),
+];
+
+const categoryQuery = {
+  search: stringProperty("Category key or name search term."),
+  status: stringProperty("Category lifecycle status."),
+  parentCategoryId: stringProperty("Filter by parent Category identifier."),
+  hierarchy: stringProperty("Category hierarchy filter: root or child."),
+};
+const categoryId = { categoryId: stringProperty("Category identifier.") };
+const categoryMetadata = {
+  key: stringProperty("Category key."),
+  name: localizedText,
+  description: localizedText,
+  parentCategoryId: nullableProperty({
+    type: "string",
+    description: "Parent Category identifier; null for a root Category.",
+  }),
+  displayOrder: integerProperty("Category display order (signed 32-bit integer)."),
+};
+const categoryBulk = {
+  action: stringProperty("Lifecycle action.", ["publish", "deprecate", "archive"]),
+  selection: {
+    ...objectSchema(
+      {
+        mode: stringProperty("Selection mode.", ["ids", "filter"]),
+        ids: arrayProperty("Explicit Category identifiers.", categoryId.categoryId),
+        query: { ...objectSchema(categoryQuery), description: "Matching Categories; incomplete scans fail visibly." },
+      },
+      ["mode"],
+    ),
+    description: "ids mode requires ids; filter mode requires query. Branches are exclusive.",
+  },
+} as const;
+const categoryWrite = (
+  name: string,
+  title: string,
+  properties: Parameters<typeof objectSchema>[0],
+  required: readonly string[],
+  risk: "sensitive" | "destructive" = "sensitive",
+) => ({
+  ...opWrite(
+    name,
+    title,
+    "catalog.manage",
+    { ...properties, ...writeFields, confirmed: booleanProperty("Confirm this exact action.") },
+    [...required, ...writeRequired],
+    "category",
+  ),
+  risk,
+});
+
+const categoryTools: readonly McpToolDescriptor[] = [
+  opRead(
+    "list-categories",
+    "List Categories",
+    "catalog.view",
+    {
+      ...categoryQuery,
+      limit: { type: "number", description: "Category page size (default 50, maximum 500)." },
+      offset: { type: "number", description: "Category page offset (default 0, maximum 10000)." },
+    },
+    [],
+    "category",
+  ),
+  opRead("get-category", "Get Category", "catalog.view", categoryId, ["categoryId"], "category"),
+  opRead(
+    "preview-bulk-category-lifecycle",
+    "Preview Bulk Category Lifecycle",
+    "catalog.manage",
+    categoryBulk,
+    ["action", "selection"],
+    "category",
+  ),
+  categoryWrite(
+    "confirm-bulk-category-lifecycle",
+    "Confirm Bulk Category Lifecycle",
+    categoryBulk,
+    ["action", "selection"],
+    "destructive",
+  ),
+  categoryWrite("create-category", "Create Category", { ...categoryId, ...categoryMetadata }, [
+    "categoryId",
+    "key",
+    "name",
+  ]),
+  categoryWrite("revise-category", "Revise Category", { ...categoryId, ...categoryMetadata }, [
+    "categoryId",
+    "key",
+    "name",
+    "description",
+    "parentCategoryId",
+  ]),
+  categoryWrite("publish-category", "Publish Category", categoryId, ["categoryId"]),
+  categoryWrite("deprecate-category", "Deprecate Category", categoryId, ["categoryId"]),
+  categoryWrite("archive-category", "Archive Category", categoryId, ["categoryId"], "destructive"),
+];
+
 const tools: readonly McpToolDescriptor[] = [
+  ...blueprintTools,
+  ...categoryTools,
   opRead(
     "list-provider-refresh-schedules",
     "List Provider Refresh Schedules",
@@ -381,7 +964,7 @@ const toolsWithWorkflowGuidance = tools.map((tool) =>
 
 export const catalogService = {
   ...baseCatalogService,
-  tools: [...plannedCatalogTools, ...toolsWithWorkflowGuidance],
+  tools: [...itemTools, ...toolsWithWorkflowGuidance],
   resources: [
     resource(
       "catalog",

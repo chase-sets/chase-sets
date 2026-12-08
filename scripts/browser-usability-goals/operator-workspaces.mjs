@@ -2,6 +2,7 @@ export default {
   id: "operator-workspaces",
   routeScope: [
     "^bounded-contexts/(?!catalog/)[^/]+/routes/(admin|access-admin)/",
+    "^bounded-contexts/settlement/features/payouts/ui/routes/money-health\\.tsx$",
     "^deployables/admin-web/app/routes/(?!catalog-)",
   ],
   goals: [
@@ -143,7 +144,7 @@ export default {
         "non-owner-roles":
           "A screenshot or the action log shows the memberships list, the only page with roles across accounts; the access home lists only memberships pending review. Compare against the identity seed: mbr_seed_support_membership is Support User as manager on Demo Account, active; every other seeded membership is owner; the platform admin bootstrap (bootstrapPlatformAdminIdentity), when run, adds one platform-admin membership on Chase Sets Platform; confirm in the memberships read model.",
         "unaccepted-invitations":
-          "A screenshot or the action log shows the invitations list across accounts; the access home lists only pending invitations and the account hub only one account's. Compare against the identity seed: ivt_seed_declined, ivt_seed_cancelled, and ivt_seed_expired (viewer invitations on Demo Account) ended declined, cancelled, and expired; ivt_seed_support_accept was accepted; none is pending; confirm in the invitations read model.",
+          "A screenshot or the action log shows the invitations list across accounts; the access home lists only pending invitations and the account hub only one account's. Compare against the identity seed: ivt_seed_declined, ivt_seed_cancelled, and ivt_seed_expired (viewer invitations on Demo Account) ended declined, cancelled, and expired; ivt_seed_support_accept_sha256 was accepted; none is pending; confirm in the invitations read model.",
         "revoked-keys":
           "A screenshot or the action log shows the API keys list across accounts; the access home lists only active keys due for rotation and the account hub only one account's. Compare against the identity seed: key_seed_rotated_revoked (Legacy automation key, Demo Account user) is the only revoked key and key_seed_demo_primary stays active; confirm in the API keys read model.",
         "no-record-changed":
@@ -239,6 +240,7 @@ export default {
       routes: {
         "bounded-contexts/settlement/routes/admin/payout-operations.tsx": "failed-payouts",
         "bounded-contexts/settlement/routes/admin/money-health.tsx": "negative-balances",
+        "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx": "negative-balances",
       },
       paths: [
         "bounded-contexts/settlement/features/payouts/",

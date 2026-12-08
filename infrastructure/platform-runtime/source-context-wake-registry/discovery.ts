@@ -11,12 +11,10 @@ export const discoveryWakeRegistryEntry = registryEntry({
   wakeStoreLoadEstimate: "low",
   affectedProjectionNames: [
     "discovery:discovery-product-alert-page-projection",
+    "discovery:platform-policy-document-projection",
     "customer-feedback:customer-feedback-csat-outcome-fact-projection",
   ],
   routeDependencyIds: [
-    "discovery.item-detail-add-to-cart-semantic-handoff",
-    "discovery.item-detail-add-to-sell-list-semantic-handoff",
-    "discovery.item-detail-checkout-handoff",
     "discovery.item-detail-listing-publication-self-refresh",
     "discovery.item-detail-ship-from-setup-self-refresh",
     "discovery.saved-list-addition-picker-self-refresh",

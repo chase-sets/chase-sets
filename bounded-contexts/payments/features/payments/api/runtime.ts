@@ -9,13 +9,23 @@ import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
+import { t } from "@chase-sets/localization";
 import { recordRateLimitExceeded } from "@chase-sets/http/rate-limit";
 import { cardDeclineSurface, type CardDeclineStore } from "./card-decline-store";
-import type { ProviderWebhookTelemetry, ProviderWebhookTelemetryEvent } from "@chase-sets/http/provider-errors";
-import { decideWebhookPayment, paymentWebhookErrorFromUnknown } from "./webhook-errors";
-import type { PaymentTransactionRunner, PaymentWebhookRunner, PaymentWebhookResult } from "./webhook-transaction";
-import { createId } from "@chase-sets/primitives/typed-ids";
-import type { AccountId, OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import {
+  ProviderAdapterError,
+  type ProviderWebhookTelemetry,
+  type ProviderWebhookTelemetryEvent,
+} from "@chase-sets/http/provider-errors";
+import { decideWebhookPayment, paymentWebhookErrorFromUnknown, paymentWebhookFailureCause } from "./webhook-errors";
+import {
+  paymentLockKey,
+  withPaymentLock,
+  type PaymentTransactionRunner,
+  type PaymentWebhookRunner,
+  type PaymentWebhookResult,
+} from "./webhook-transaction";
+import { createId, type AccountId, type OrderId, type PaymentId } from "@chase-sets/primitives/typed-ids";
 import { centsToMoneyAmount, moneyToCents, sumMoneyAmounts } from "@chase-sets/primitives/money";
 import {
   assert,
@@ -29,6 +39,9 @@ import {
   type RefundId,
 } from "../../../support/runtime-support/common";
 import { checkoutUnavailableReasonLabel } from "./reason-codes";
+import { cardAuthenticationPolicy, type CardAuthenticationPolicyValue } from "../domain/card-authentication-policy";
+import { isDeferredCheckoutPayment } from "../domain/deferred-checkout-payment";
+import { DeferredPaymentNotSent, isPaymentConfirmationTokenId } from "@chase-sets/payment-processing";
 import type {
   AgenticProcessorPaymentInput,
   PaymentProcessorGateway,
@@ -36,6 +49,7 @@ import type {
   ProcessorPaymentReconciliationResult,
 } from "@chase-sets/payment-processing";
 import type { BalanceCreditResolver } from "./balance-credit-resolver";
+import { sweepPaymentCreationReservations } from "./reservation-sweep";
 import type { WalletFundingServices } from "../../wallet-funding/api/runtime";
 import { listPaymentOrderInputs, type PaymentOrderInputRow } from "../integrations/order-input/order-input-queries";
 import {
@@ -54,7 +68,7 @@ import { buildPaymentProjectionHandlers } from "../read-model/projection";
 import {
   getAccountPayment,
   getPaymentById,
-  getPaymentByProcessorReference,
+  findPaymentIdByProcessorReference,
   getSavedCheckoutInstrument,
   getSavedCheckoutInstrumentByProviderReference,
   getProviderCustomer,
@@ -62,6 +76,7 @@ import {
   getSavedCheckoutSetupSessionByProcessorReference,
   getSavedCheckoutSetupSessionBySetupReference,
   listSavedCheckoutInstrumentsForAgentGrant,
+  listActivePaymentIdsForOrder,
   listPaymentProviderEvents,
   listPaymentProviderIdempotencyKeys,
   listPaymentProviderOperationsNeedingReconciliation,
@@ -80,12 +95,18 @@ import {
   recordPaymentProviderOperationFailed,
   recordPaymentProviderOperationPending,
   recordPaymentProviderOperationSucceeded,
+  enqueueWebhookProviderOperation,
   reservePaymentCreation,
   setSavedCheckoutInstrumentDefault,
   upsertProviderCustomer,
   upsertSavedCheckoutInstrument,
   getActivePaymentByOrderSet,
+  activePaymentStatuses,
+  getActivePaymentCreationReservationByOrderSet,
+  getActivePaymentCreationReservationBySource,
   getPaymentBySource,
+  paymentCreationOrderSetKey,
+  type PaymentCreationReservationRow,
   type PaymentDetailRow,
   type PaymentAccountRiskSourceRow,
   type PaymentProviderEventRow,
@@ -104,10 +125,15 @@ import {
   type PaymentState,
   type SellerPayoutComponent,
 } from "../domain/domain";
-import { decideRefund, evolveRefund, initialRefundState, type RefundEvent } from "../../refunds/domain/domain";
-import { createRefundRuntime } from "../../refunds/api/runtime";
+import { prepareRefund, refundAggregate } from "../../refunds/api/runtime";
 import {
-  defaultMarketplaceCheckoutFeePolicyValue,
+  fraudRefundOperationKey,
+  revokedGrantDetachOperationKey,
+  submitWebhookProviderOperation,
+  tryWebhookProviderOperation,
+} from "./webhook-effects";
+import {
+  MarketplaceCheckoutFeePolicyUnavailableError,
   marketplaceCheckoutFeePaymentMethodCategories,
   marketplaceCheckoutFeePolicy,
   normalizeMarketplaceCheckoutFeePaymentMethodCategory,
@@ -140,22 +166,23 @@ type PaymentRuntimeDeps = Readonly<{
   processorGateway: PaymentProcessorGateway;
   balanceCreditResolver?: BalanceCreditResolver;
   checkoutProcessingFeePolicyResolver?: CheckoutProcessingFeePolicyResolver;
+  resolveCardAuthenticationPolicy?: () => Promise<CardAuthenticationPolicyValue>;
   notificationOutbox?: NotificationOutbox;
   webhookTelemetry?: ProviderWebhookTelemetry;
 }>;
 
 /**
- * Resolves the checkout processing-fee policy in effect at quote time. When
- * no resolver is wired (standalone/dev usage without Commercial Terms
- * mounted) this falls back to the compiled launch values -- an empty or
- * absent policy table can never break the checkout hot path.
+ * Resolves the checkout processing-fee policy in effect at quote time from
+ * the wired resolver, which answers an empty policy table with the policy's
+ * own default, so an empty table never breaks the checkout hot path. With no
+ * resolver wired there is no sanctioned value, and this refuses to quote.
  */
 async function resolveMarketplaceCheckoutFeePolicy(
   deps: Pick<PaymentRuntimeDeps, "checkoutProcessingFeePolicyResolver">,
   at?: string,
 ): Promise<Readonly<{ value: MarketplaceCheckoutFeePolicyValue; effectiveFrom: string | null }>> {
   if (!deps.checkoutProcessingFeePolicyResolver) {
-    return { value: defaultMarketplaceCheckoutFeePolicyValue, effectiveFrom: null };
+    throw new MarketplaceCheckoutFeePolicyUnavailableError();
   }
 
   const resolved = await deps.checkoutProcessingFeePolicyResolver.resolveCheckoutProcessingFeePolicy(
@@ -221,7 +248,7 @@ type SavedCheckoutInstrumentReadiness = "ready" | "setup-required" | "removed";
 type SavedCheckoutConfirmationExperience = "trusted-payment-step" | "off-session-token";
 
 type PaymentReconciliationAttentionItem = Readonly<{
-  kind: "payment" | "provider-operation";
+  kind: "payment" | "provider-operation" | "creation-reservation";
   payment_id?: string | null;
   operation_key?: string | null;
   processor_payment_reference?: string | null;
@@ -513,6 +540,7 @@ function buildOrderRefundCaps(
 
 function buildMarketplaceRiskMetadata(
   sellerPayouts: readonly SellerPayoutComponent[],
+  highSellerExposureAmount: string,
 ): Record<string, string | number | boolean> {
   const sellerAccountIds = [...new Set(sellerPayouts.map((payout) => payout.sellerAccountId))].sort();
   const maxSellerOrderAmount = sellerPayouts.reduce(
@@ -524,7 +552,7 @@ function buildMarketplaceRiskMetadata(
     seller_account_ids: sellerAccountIds.join(","),
     seller_account_count: sellerAccountIds.length,
     max_seller_order_amount: maxSellerOrderAmount,
-    high_dollar_order: compareMoney(maxSellerOrderAmount, "250.00") >= 0,
+    high_dollar_order: compareMoney(maxSellerOrderAmount, highSellerExposureAmount) >= 0,
     fulfillment_required: sellerPayouts.length > 0,
   };
 }
@@ -534,12 +562,11 @@ type CardAuthenticationAssessment = Readonly<{
   reasonCodes: readonly string[];
 }>;
 
-const THREE_D_SECURE_PAYMENT_AMOUNT_THRESHOLD = "250.00";
-
 function buildCardAuthenticationAssessment(
   params: Readonly<{
     paymentMethodCategory: PaymentMethodCategory;
     processorAmount: string;
+    highPaymentAmount: string;
     marketplaceRiskMetadata: Readonly<Record<string, string | number | boolean>>;
     accountRisk: PaymentAccountRiskSourceRow | null;
   }>,
@@ -552,9 +579,7 @@ function buildCardAuthenticationAssessment(
     ...(params.accountRisk?.stripe_fraud_flag ? ["stripe-fraud-flag"] : []),
     ...(params.accountRisk && params.accountRisk.stripe_review_open_count > 0 ? ["stripe-fraud-review-open"] : []),
     ...(params.accountRisk?.manual_payout_review ? ["manual-payout-review"] : []),
-    ...(compareMoney(params.processorAmount, THREE_D_SECURE_PAYMENT_AMOUNT_THRESHOLD) >= 0
-      ? ["high-payment-amount"]
-      : []),
+    ...(compareMoney(params.processorAmount, params.highPaymentAmount) >= 0 ? ["high-payment-amount"] : []),
     ...(params.marketplaceRiskMetadata.high_dollar_order === true ? ["high-dollar-seller-exposure"] : []),
   ];
 
@@ -723,7 +748,6 @@ const CANONICAL_ATTEMPT_UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 export type SavedCheckoutInstrumentAttemptKind = "setup" | "default" | "remove";
-
 type SavedCheckoutInstrumentAttemptTarget = Readonly<{ setupReferenceId: string } | { instrumentId: string }>;
 type SavedCheckoutInstrumentAttemptStarted = Readonly<{
   version: 1;
@@ -1043,7 +1067,7 @@ async function ensureProviderCustomer(
 }
 
 async function persistProcessorSavedPaymentMethod(
-  deps: Pick<PaymentRuntimeDeps, "db" | "processorGateway">,
+  deps: Pick<PaymentRuntimeDeps, "db">,
   params: Readonly<{
     accountId: AccountId;
     providerCustomerReference: string;
@@ -1064,17 +1088,16 @@ async function persistProcessorSavedPaymentMethod(
   const existingInstrument = existingInstruments.find(
     (instrument) => instrument.provider_reference === params.savedPaymentMethod.providerReference,
   );
-  const revokedGrant = params.agentGrantId
-    ? await getRevokedAgentGrant(deps.db, { accountId: params.accountId, agentGrantId: params.agentGrantId })
-    : null;
-  if (revokedGrant) {
-    await deps.processorGateway.detachSavedPaymentMethod(params.savedPaymentMethod.providerReference);
+  const agentGrantId = params.agentGrantId ?? existingInstrument?.agent_grant_id ?? null;
+  const revokedGrant =
+    agentGrantId && (await getRevokedAgentGrant(deps.db, { accountId: params.accountId, agentGrantId }));
+  if (revokedGrant && agentGrantId) {
     const instrument = await upsertSavedCheckoutInstrument(deps.db, {
       instrumentId:
         existingInstrument?.instrument_id ??
         savedInstrumentIdForProviderReference(params.savedPaymentMethod.providerReference),
       accountId: params.accountId,
-      agentGrantId: params.agentGrantId,
+      agentGrantId,
       paymentMethodCategory: params.savedPaymentMethod.paymentMethodCategory,
       provider: params.savedPaymentMethod.processorName,
       providerCustomerReference:
@@ -1092,15 +1115,22 @@ async function persistProcessorSavedPaymentMethod(
       timestamp: revokedGrant.revoked_at,
     });
     await recordSavedCheckoutInstrumentAudit(deps.db, {
-      auditId: `audit_agent_grant_revoked_${params.agentGrantId}_${instrument.instrument_id}`,
+      auditId: `audit_agent_grant_revoked_${agentGrantId}_${instrument.instrument_id}`,
       instrumentId: instrument.instrument_id,
       accountId: params.accountId,
       action: "agent-grant-revoked",
-      reason: params.agentGrantId,
+      reason: agentGrantId,
       performedByAccountId: params.accountId,
       createdAt: revokedGrant.revoked_at,
     });
-    return instrument;
+    const operationKey = await enqueueWebhookProviderOperation(deps.db, {
+      key: revokedGrantDetachOperationKey(params.savedPaymentMethod.providerReference),
+      kind: "revoked-grant-detach",
+      providerName: params.savedPaymentMethod.processorName,
+      accountId: params.accountId,
+      targetReference: params.savedPaymentMethod.providerReference,
+    });
+    return { instrument, operationKey };
   }
   const shouldBecomeDefault =
     params.isDefault === true && (existingInstrument?.is_default === true || activeExistingInstruments.length === 0);
@@ -1108,7 +1138,7 @@ async function persistProcessorSavedPaymentMethod(
   const instrument = await upsertSavedCheckoutInstrument(deps.db, {
     instrumentId: savedInstrumentIdForProviderReference(params.savedPaymentMethod.providerReference),
     accountId: params.accountId,
-    agentGrantId: params.agentGrantId ?? existingInstrument?.agent_grant_id ?? null,
+    agentGrantId,
     paymentMethodCategory: params.savedPaymentMethod.paymentMethodCategory,
     provider: params.savedPaymentMethod.processorName,
     providerCustomerReference: params.savedPaymentMethod.providerCustomerReference ?? params.providerCustomerReference,
@@ -1131,7 +1161,7 @@ async function persistProcessorSavedPaymentMethod(
     reason: params.consentId ?? null,
     performedByAccountId: params.accountId,
   });
-  return instrument;
+  return { instrument, operationKey: null };
 }
 
 export type PaymentServices = Readonly<{
@@ -1147,6 +1177,7 @@ export type PaymentServices = Readonly<{
       requestedBalanceCreditAmount?: string | null;
       paymentMethodCategory?: string | null;
       marketplaceCheckoutFeeQuoteFingerprint?: string | null;
+      confirmationTokenId?: string | null;
       savedCheckoutInstrumentId?: string | null;
       savePaymentMethodForFuture?: boolean;
       returnUrlBase?: string | null;
@@ -1251,6 +1282,7 @@ export type PaymentServices = Readonly<{
   getAccountPayment: (
     paymentId: string,
     accountId: string,
+    readProcessorStatus?: boolean,
   ) => Promise<
     | (PaymentDetailRow &
         Readonly<{
@@ -1259,6 +1291,11 @@ export type PaymentServices = Readonly<{
         }>)
     | null
   >;
+  reconcileOrderPaymentBeforeDeadline: ReconcileOrderPaymentBeforeDeadline;
+  getCheckoutPaymentStart: (
+    sessionId: string,
+    accountId: AccountId,
+  ) => Promise<{ state: "not-started" | "ambiguous" } | { state: "recorded"; paymentId: string }>;
   getPaymentMoneyTimeline: (params: Readonly<{ paymentId: string; accountId: string }>) => Promise<Readonly<{
     payment_id: string;
     account_id: string;
@@ -1319,13 +1356,22 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       // Telemetry must never change webhook acknowledgement or retry behavior.
     }
   };
-  const { commandHandler, repository } = createAggregateCommandHandler({
-    eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<PaymentEvent>(),
-    initialState: () => initialPaymentState,
-    evolve: evolvePayment,
-    decide: decidePayment,
-  });
+  const aggregate = (eventStore: PaymentRuntimeDeps["eventStore"]) =>
+    createAggregateCommandHandler({
+      eventStore,
+      codec: createPassthroughDomainEventCodec<PaymentEvent>(),
+      initialState: () => initialPaymentState,
+      evolve: evolvePayment,
+      decide: decidePayment,
+    });
+  const readPaymentState = (paymentId: string) =>
+    withPaymentLock(deps.runPaymentTransaction, paymentId, ({ eventStore }) =>
+      aggregate(eventStore).repository.load(`payments.payment-${paymentId}`),
+    );
+  const commandHandler: ReturnType<typeof aggregate>["commandHandler"] = (input) =>
+    withPaymentLock(deps.runPaymentTransaction, input.streamId.slice("payments.payment-".length), ({ eventStore }) =>
+      aggregate(eventStore).commandHandler(input),
+    );
 
   const publicConfig = deps.processorGateway.getPublicConfiguration();
 
@@ -1360,8 +1406,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     assert(state.sellerPayoutAmount, "Payment creation is still in progress.");
     assert(state.currencyCode, "Payment creation is still in progress.");
     assert(state.processorName, "Payment creation is still in progress.");
-    assert(state.processorPaymentKind, "Payment creation is still in progress.");
-    assert(state.processorPaymentReference, "Payment creation is still in progress.");
     assert(state.processorStatus, "Payment creation is still in progress.");
     assert(state.status, "Payment creation is still in progress.");
     assert(state.createdAt, "Payment creation is still in progress.");
@@ -1425,6 +1469,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
   async function loadExistingPaymentSnapshot(
     paymentId: PaymentId,
     accountId: AccountId,
+    eligible: (payment: PaymentDetailRow) => boolean = () => true,
   ): Promise<
     | (PaymentDetailRow &
         Readonly<{
@@ -1432,24 +1477,24 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           provider_events: readonly PaymentProviderEventRow[];
         }>)
     | null
+    | undefined
   > {
-    const projected = await getPaymentById(deps.db, paymentId);
-    if (projected) {
-      return projected.buyer_account_id === accountId ? exposePayment(projected) : null;
-    }
-
-    const loaded = await repository.load(`payments.payment-${paymentId}`);
-    if (!loaded.state.paymentId || loaded.state.buyerAccountId !== accountId) {
-      return null;
-    }
-
-    return exposePayment(paymentStateToDetailRow(loaded.state));
+    return withPaymentLock(deps.runPaymentTransaction, paymentId, async ({ eventStore }) => {
+      const { state } = await aggregate(eventStore).repository.load(`payments.payment-${paymentId}`);
+      if (!state.paymentId || state.buyerAccountId !== accountId) return undefined;
+      const payment = paymentStateToDetailRow(state);
+      return eligible(payment) ? exposePayment(payment) : null;
+    });
   }
 
-  async function waitForExistingPaymentSnapshot(paymentId: PaymentId, accountId: AccountId) {
+  async function waitForExistingPaymentSnapshot(
+    paymentId: PaymentId,
+    accountId: AccountId,
+    eligible: (payment: PaymentDetailRow) => boolean,
+  ) {
     for (let attempt = 0; attempt < 80; attempt += 1) {
-      const payment = await loadExistingPaymentSnapshot(paymentId, accountId);
-      if (payment) {
+      const payment = await loadExistingPaymentSnapshot(paymentId, accountId, eligible);
+      if (payment !== undefined) {
         return payment;
       }
       await delay(25);
@@ -1557,97 +1602,132 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
   }
 
   async function applyProviderPaymentResult(
-    payment: PaymentDetailRow,
+    candidate: PaymentDetailRow,
     result: ProcessorPaymentReconciliationResult,
     context: EventStoreContext,
   ): Promise<Readonly<{ repaired: boolean; attention: PaymentReconciliationAttentionItem | null }>> {
-    const mismatch = providerResultMismatch(payment, result);
-    if (mismatch) {
-      return {
-        repaired: false,
-        attention: {
-          kind: "payment",
-          payment_id: payment.payment_id,
-          processor_payment_reference: payment.processor_payment_reference,
-          provider_status: result.processorStatus,
-          reason: mismatch,
-        },
-      };
-    }
-
-    const command = paymentCommandFromProviderResult(result);
-    if (!command) {
-      return {
-        repaired: false,
-        attention:
-          payment.status === "pending-confirmation"
-            ? {
+    try {
+      return await withPaymentLock(
+        deps.runPaymentTransaction,
+        candidate.payment_id,
+        async ({ db, eventStore, lock }) => {
+          const { commandHandler, repository } = aggregate(eventStore);
+          const projected = await getPaymentById(db, candidate.payment_id);
+          const { state } = await repository.load(`payments.payment-${candidate.payment_id}`);
+          const payment = state.paymentId ? paymentStateToDetailRow(state) : projected;
+          if (!payment) throw new Error("Payment reconciliation target was not found.");
+          const mismatch = providerResultMismatch(payment, result);
+          if (mismatch) {
+            return {
+              repaired: false,
+              attention: {
                 kind: "payment",
                 payment_id: payment.payment_id,
                 processor_payment_reference: payment.processor_payment_reference,
                 provider_status: result.processorStatus,
-                reason: "Provider payment is still pending after the reconciliation stale threshold.",
-              }
-            : null,
-      };
-    }
+                reason: mismatch,
+              },
+            };
+          }
 
-    try {
-      const outcome = await commandHandler({
-        streamId: `payments.payment-${payment.payment_id}`,
-        command,
-        context,
-      });
-      let repaired = outcome.newEvents.length > 0;
-      if (result.liabilityShiftOutcome) {
-        const liabilityOutcome = await commandHandler({
-          streamId: `payments.payment-${payment.payment_id}`,
-          command: {
-            type: "RecordPaymentLiabilityShiftOutcome",
-            providerEventId: `${result.processorPaymentReference}:${result.processorStatus}:${result.occurredAt}`,
-            threeDSecureRequested: result.liabilityShiftOutcome.threeDSecureRequested,
-            status: result.liabilityShiftOutcome.status,
-            authenticationResult: result.liabilityShiftOutcome.authenticationResult,
-            radarRiskLevel: result.liabilityShiftOutcome.radarRiskLevel ?? null,
-            recordedAt: result.occurredAt,
-          },
-          context,
-        });
-        repaired = repaired || liabilityOutcome.newEvents.length > 0;
-      }
-      if (result.outcome === "captured" && result.savedPaymentMethod) {
-        const customer =
-          result.savedPaymentMethod.providerCustomerReference ??
-          (
-            await getProviderCustomer(deps.db, {
-              accountId: payment.buyer_account_id,
-              provider: result.savedPaymentMethod.processorName,
-            })
-          )?.provider_customer_reference;
-        if (customer) {
-          await persistProcessorSavedPaymentMethod(deps, {
-            accountId: payment.buyer_account_id as AccountId,
-            providerCustomerReference: customer,
-            savedPaymentMethod: result.savedPaymentMethod,
-            consentId: result.savedPaymentConsentId ?? null,
-            consentText: result.savedPaymentConsentText ?? SAVE_PAYMENT_CONSENT_TEXT,
-            isDefault: true,
-            auditAction: "payment-reconciliation-saved",
+          const command = paymentCommandFromProviderResult(result);
+          if (!command) {
+            return {
+              repaired: false,
+              attention:
+                payment.status === "pending-confirmation"
+                  ? {
+                      kind: "payment",
+                      payment_id: payment.payment_id,
+                      processor_payment_reference: payment.processor_payment_reference,
+                      provider_status: result.processorStatus,
+                      reason: "Provider payment is still pending after the reconciliation stale threshold.",
+                    }
+                  : null,
+            };
+          }
+
+          await lock(`account:${payment.buyer_account_id}`);
+          const outcome = await commandHandler({
+            streamId: `payments.payment-${payment.payment_id}`,
+            command,
+            context,
           });
-        }
-      }
-      return { repaired, attention: null };
+          if (result.outcome === "failed" || result.outcome === "cancelled") {
+            await markPaymentCreationReservationInactive(db, {
+              paymentId: payment.payment_id,
+              status: result.outcome === "failed" ? "failed" : "released",
+              updatedAt: result.occurredAt,
+            });
+          }
+          let repaired = outcome.newEvents.length > 0;
+          if (result.liabilityShiftOutcome) {
+            const liabilityOutcome = await commandHandler({
+              streamId: `payments.payment-${payment.payment_id}`,
+              command: {
+                type: "RecordPaymentLiabilityShiftOutcome",
+                providerEventId: `${result.processorPaymentReference}:${result.processorStatus}:${result.occurredAt}`,
+                threeDSecureRequested: result.liabilityShiftOutcome.threeDSecureRequested,
+                status: result.liabilityShiftOutcome.status,
+                authenticationResult: result.liabilityShiftOutcome.authenticationResult,
+                radarRiskLevel: result.liabilityShiftOutcome.radarRiskLevel ?? null,
+                recordedAt: result.occurredAt,
+              },
+              context,
+            });
+            repaired = repaired || liabilityOutcome.newEvents.length > 0;
+          }
+          if (result.outcome === "captured" && result.savedPaymentMethod) {
+            const customer =
+              result.savedPaymentMethod.providerCustomerReference ??
+              (
+                await getProviderCustomer(db, {
+                  accountId: payment.buyer_account_id,
+                  provider: result.savedPaymentMethod.processorName,
+                })
+              )?.provider_customer_reference;
+            if (customer) {
+              await persistProcessorSavedPaymentMethod(
+                { db },
+                {
+                  accountId: payment.buyer_account_id as AccountId,
+                  providerCustomerReference: customer,
+                  savedPaymentMethod: result.savedPaymentMethod,
+                  consentId: result.savedPaymentConsentId ?? null,
+                  consentText: result.savedPaymentConsentText ?? SAVE_PAYMENT_CONSENT_TEXT,
+                  isDefault: true,
+                  auditAction: "payment-reconciliation-saved",
+                },
+              );
+            }
+          }
+          return { repaired, attention: null };
+        },
+      );
     } catch (error) {
       return {
         repaired: false,
         attention: {
           kind: "payment",
-          payment_id: payment.payment_id,
-          processor_payment_reference: payment.processor_payment_reference,
+          payment_id: candidate.payment_id,
+          processor_payment_reference: candidate.processor_payment_reference,
           provider_status: result.processorStatus,
           reason: error instanceof Error ? error.message : "Payment reconciliation command failed.",
         },
       };
+    }
+  }
+
+  const paymentLookupFailed = "Provider payment lookup failed.";
+
+  async function lookupPaymentForReconciliation(
+    retrieve: () => Promise<ProcessorPaymentReconciliationResult | null>,
+  ): Promise<ProcessorPaymentReconciliationResult | null | undefined> {
+    try {
+      return await retrieve();
+    } catch {
+      // An unavailable lookup is not a completed lookup that found nothing.
+      return undefined;
     }
   }
 
@@ -1661,6 +1741,27 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       attention: PaymentReconciliationAttentionItem | null;
     }>
   > {
+    if (operation.operation_kind === "early-fraud-refund" || operation.operation_kind === "revoked-grant-detach") {
+      let reason: string | null;
+      try {
+        reason = await submitWebhookProviderOperation(deps, operation);
+      } catch {
+        return {
+          resolved: false,
+          repaired: false,
+          attention: {
+            kind: "provider-operation",
+            operation_key: operation.operation_key,
+            reason: "Webhook provider operation is still pending and will be retried.",
+          },
+        };
+      }
+      return {
+        resolved: true,
+        repaired: false,
+        attention: reason ? { kind: "provider-operation", operation_key: operation.operation_key, reason } : null,
+      };
+    }
     const paymentId = operation.payment_id?.trim();
     if (!paymentId) {
       await recordPaymentProviderOperationFailed(deps.db, {
@@ -1679,7 +1780,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     }
 
     const payment = await getPaymentById(deps.db, paymentId);
-    if (payment) {
+    if (payment?.processor_payment_reference) {
       if (payment.processor_payment_kind === "balance-credit") {
         await recordPaymentProviderOperationSucceeded(deps.db, {
           operationKey: operation.operation_key,
@@ -1688,7 +1789,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return { resolved: true, repaired: false, attention: null };
       }
 
-      const providerResult = await deps.processorGateway.retrievePaymentResult(payment.processor_payment_reference);
+      const reference = payment.processor_payment_reference;
+      const providerResult = await lookupPaymentForReconciliation(() =>
+        deps.processorGateway.retrievePaymentResult(reference),
+      );
       if (!providerResult) {
         return {
           resolved: false,
@@ -1697,8 +1801,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             kind: "provider-operation",
             payment_id: payment.payment_id,
             operation_key: operation.operation_key,
-            processor_payment_reference: payment.processor_payment_reference,
-            reason: "Provider payment lookup returned no support-safe result for an existing local payment.",
+            processor_payment_reference: reference,
+            reason:
+              providerResult === undefined
+                ? paymentLookupFailed
+                : "Provider payment lookup returned no support-safe result for an existing local payment.",
           },
         };
       }
@@ -1718,10 +1825,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const applied = await applyProviderPaymentResult(payment, providerResult, context);
       return { resolved: true, repaired: applied.repaired, attention: applied.attention };
     }
+    if (payment) return { resolved: false, repaired: false, attention: null };
 
-    const providerResult = deps.processorGateway.retrievePaymentResultByPaymentId
-      ? await deps.processorGateway.retrievePaymentResultByPaymentId(paymentId as PaymentId)
-      : null;
+    const providerResult = await lookupPaymentForReconciliation(
+      async () => (await deps.processorGateway.retrievePaymentResultByPaymentId?.(paymentId as PaymentId)) ?? null,
+    );
+    if (providerResult === undefined) {
+      return {
+        resolved: false,
+        repaired: false,
+        attention: {
+          kind: "provider-operation",
+          payment_id: paymentId,
+          operation_key: operation.operation_key,
+          reason: paymentLookupFailed,
+        },
+      };
+    }
     if (!providerResult) {
       await recordPaymentProviderOperationFailed(deps.db, {
         operationKey: operation.operation_key,
@@ -1900,26 +2020,28 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return null;
       }
       const result = await deps.processorGateway.retrieveSetupSessionResult(setupSession.processor_setup_reference);
-      await completeSavedCheckoutSetupSession(deps.db, {
-        processorSetupReference: setupSession.processor_setup_reference,
-        processorStatus: result.processorStatus,
+      const committed = await deps.runPaymentTransaction(async (transaction) => {
+        await transaction.lock(`account:${accountId}`);
+        await completeSavedCheckoutSetupSession(transaction.db, {
+          processorSetupReference: setupSession.processor_setup_reference,
+          processorStatus: result.processorStatus,
+        });
+        if (!result.savedPaymentMethod) return null;
+        const saved = await persistProcessorSavedPaymentMethod(transaction, {
+          accountId,
+          providerCustomerReference: setupSession.provider_customer_reference,
+          savedPaymentMethod: result.savedPaymentMethod,
+          agentGrantId: setupSession.agent_grant_id,
+          consentId: setupSession.consent_id,
+          consentText: setupSession.consent_text,
+          isDefault: true,
+          auditAction: "setup-completed",
+        });
+        await publishCheckoutAffordances(accountId, context, transaction);
+        return saved;
       });
-      if (!result.savedPaymentMethod) {
-        return null;
-      }
-
-      const instrument = await persistProcessorSavedPaymentMethod(deps, {
-        accountId,
-        providerCustomerReference: setupSession.provider_customer_reference,
-        savedPaymentMethod: result.savedPaymentMethod,
-        agentGrantId: setupSession.agent_grant_id,
-        consentId: setupSession.consent_id,
-        consentText: setupSession.consent_text,
-        isDefault: true,
-        auditAction: "setup-completed",
-      });
-      await publishCheckoutAffordances(accountId, context);
-      return instrument;
+      if (committed?.operationKey) await tryWebhookProviderOperation(deps, committed.operationKey);
+      return committed?.instrument ?? null;
     },
     setSavedCheckoutInstrumentDefault: (params, context) =>
       closeSavedCheckoutInstrumentAttemptFailure(async () => {
@@ -2161,35 +2283,119 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       const sourceContext = params.sourceContext?.trim() || null;
       const sourceReferenceId = params.sourceReferenceId?.trim() || null;
-      if (sourceContext && sourceReferenceId) {
-        const existing = await getPaymentBySource(deps.db, sourceContext, sourceReferenceId, accountId);
-        if (existing) {
-          return exposePayment(existing);
-        }
+      const confirmationTokenId = params.confirmationTokenId ?? null;
+      if (
+        confirmationTokenId !== null &&
+        (!isPaymentConfirmationTokenId(confirmationTokenId) ||
+          sourceContext !== "checkout" ||
+          !sourceReferenceId ||
+          params.savedCheckoutInstrumentId ||
+          params.agenticPayment ||
+          params.paymentMethodCategory !== "card")
+      ) {
+        throw new PaymentsDomainError("Invalid new-card confirmation.", "invalid_payment_confirmation");
       }
       const orderIds = normalizeOrderIds(params.orderIds);
-      const orders = await loadAccountOrders(deps.db, orderIds, accountId);
-      const activeOrderSetPayment = await getActivePaymentByOrderSet(deps.db, orderIds, accountId);
-      if (activeOrderSetPayment) {
-        if (
-          sourceContext &&
-          sourceReferenceId &&
-          activeOrderSetPayment.source_context === sourceContext &&
-          activeOrderSetPayment.source_reference_id === sourceReferenceId
-        ) {
-          return exposePayment(activeOrderSetPayment);
-        }
-        throw new PaymentsDomainError(
-          "An active payment already exists for this order set.",
-          "active_payment_exists_for_order_set",
-        );
-      }
-      const amount = sumOrderAmounts(orders);
-      const currencyCode = normalizeCurrencyCode(params.currencyCode ?? "usd");
+      const orderSetKey = paymentCreationOrderSetKey(orderIds);
+      const requestedCurrencyCode = (params.currencyCode ?? "usd").trim().toLowerCase();
       const requestedBalanceCreditAmount = normalizeMoneyAmount(params.requestedBalanceCreditAmount ?? "0.00", {
         fieldName: "Balance credit amount",
         allowZero: true,
       });
+      const paymentMethodCategory = normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory);
+      const savedCheckoutInstrumentId = params.savedCheckoutInstrumentId?.trim() || null;
+      const conflict = () =>
+        new PaymentsDomainError(
+          "An active payment already exists for this order set.",
+          "active_payment_exists_for_order_set",
+        );
+      function assertRetryTarget(
+        target: Pick<
+          PaymentCreationReservationRow,
+          "buyer_account_id" | "order_ids" | "source_context" | "source_reference_id"
+        >,
+      ) {
+        const sourceMatches =
+          (!sourceContext && !sourceReferenceId) ||
+          (sourceContext &&
+            sourceReferenceId &&
+            sourceContext === target.source_context &&
+            sourceReferenceId === target.source_reference_id);
+        if (
+          !sourceMatches ||
+          target.buyer_account_id !== accountId ||
+          paymentCreationOrderSetKey(target.order_ids) !== orderSetKey
+        )
+          throw conflict();
+      }
+      function checkRetryIntent<T extends PaymentDetailRow>(payment: T): T {
+        assertRetryTarget(payment);
+        if (
+          payment.currency_code !== requestedCurrencyCode ||
+          payment.payment_method_category !== paymentMethodCategory ||
+          payment.saved_checkout_instrument_id !== savedCheckoutInstrumentId ||
+          payment.marketplace_checkout_fee_quote_fingerprint !== params.marketplaceCheckoutFeeQuoteFingerprint ||
+          compareMoney(requestedBalanceCreditAmount, payment.balance_credit_amount) < 0
+        )
+          throw conflict();
+        return payment;
+      }
+      function eligibleRetry(payment: PaymentDetailRow) {
+        return (
+          activePaymentStatuses.includes(payment.status) ||
+          Boolean(
+            sourceContext &&
+            sourceReferenceId &&
+            payment.source_context === sourceContext &&
+            payment.source_reference_id === sourceReferenceId,
+          )
+        );
+      }
+      async function retryReservation(reservation: PaymentCreationReservationRow) {
+        assertRetryTarget(reservation);
+        const id = reservation.payment_id as PaymentId;
+        const payment = confirmationTokenId
+          ? await loadExistingPaymentSnapshot(id, accountId, eligibleRetry)
+          : await waitForExistingPaymentSnapshot(id, accountId, eligibleRetry);
+        if (payment === undefined)
+          throw new PaymentsDomainError("Payment status is not yet known.", "payment_start_ambiguous");
+        return payment && checkRetryIntent(payment);
+      }
+      async function findRetry() {
+        const bySource =
+          sourceContext && sourceReferenceId
+            ? await getPaymentBySource(deps.db, sourceContext, sourceReferenceId, accountId)
+            : null;
+        if (bySource) {
+          const payment = await loadExistingPaymentSnapshot(bySource.payment_id as PaymentId, accountId);
+          if (!payment) throw conflict();
+          return checkRetryIntent(payment);
+        }
+        const excluded: string[] = [];
+        for (;;) {
+          const candidate = await getActivePaymentByOrderSet(deps.db, orderIds, accountId, excluded);
+          if (!candidate) break;
+          const payment = await loadExistingPaymentSnapshot(
+            candidate.payment_id as PaymentId,
+            accountId,
+            eligibleRetry,
+          );
+          // Discovery may lag the locked stream. Don't let a stale candidate mask a newer one.
+          if (payment) return checkRetryIntent(payment);
+          excluded.push(candidate.payment_id);
+        }
+        const reservation =
+          (sourceContext && sourceReferenceId
+            ? await getActivePaymentCreationReservationBySource(deps.db, sourceContext, sourceReferenceId)
+            : null) ?? (await getActivePaymentCreationReservationByOrderSet(deps.db, accountId, orderSetKey));
+        return reservation ? retryReservation(reservation) : null;
+      }
+      const retry = await findRetry();
+      if (retry) return retry;
+
+      const currencyCode = normalizeCurrencyCode(requestedCurrencyCode);
+      const orders = await loadAccountOrders(deps.db, orderIds, accountId);
+      const amount = sumOrderAmounts(orders);
       const balanceCredit = deps.balanceCreditResolver
         ? await deps.balanceCreditResolver.resolveBalanceCredit({
             buyerAccountId: accountId,
@@ -2216,7 +2422,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (compareMoney(balanceCreditAmount, amount) > 0) {
         throw new PaymentsDomainError("Balance credit cannot exceed the payment amount.");
       }
-      const paymentMethodCategory = normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory);
+      // A concurrent creator can reserve its own hold after our first lookup.
+      const concurrentRetry = await findRetry();
+      if (concurrentRetry) return concurrentRetry;
       if (paymentMethodCategory === "platform-credit" && compareMoney(externalBasisAmount, "0.00") > 0) {
         throw new PaymentsDomainError(
           "Platform credit must cover the order balance before it can be used as the payment method.",
@@ -2256,11 +2464,18 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const sellerPayoutAmount = sumFeeAmounts(orders, "seller_payout_amount");
       const sellerPayouts = buildSellerPayoutComponents(orders);
       const orderRefundCaps = buildOrderRefundCaps(orders, marketplaceCheckoutFeeAmount);
-      const marketplaceRiskMetadata = buildMarketplaceRiskMetadata(sellerPayouts);
+      const cardAuthenticationAmounts = deps.resolveCardAuthenticationPolicy
+        ? await deps.resolveCardAuthenticationPolicy()
+        : cardAuthenticationPolicy.defaultValue;
+      const marketplaceRiskMetadata = buildMarketplaceRiskMetadata(
+        sellerPayouts,
+        cardAuthenticationAmounts.highSellerExposureAmount,
+      );
       const accountRisk = await getPaymentAccountRiskSource(deps.db, accountId);
       const cardAuthentication = buildCardAuthenticationAssessment({
         paymentMethodCategory,
         processorAmount,
+        highPaymentAmount: cardAuthenticationAmounts.highPaymentAmount,
         marketplaceRiskMetadata,
         accountRisk,
       });
@@ -2268,7 +2483,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const window = (await deps.evidenceWindowCorrelation?.currentOpenWindow()) ?? undefined;
       const windowInput = deps.evidenceWindowCorrelation ? { evidenceWindow: window ?? null } : {};
       if (window && compareMoney(processorAmount, "0.00") > 0) {
-        if (params.agenticPayment) throw new ProviderWriteRefused("unsafe-material");
+        if (params.agenticPayment || confirmationTokenId) throw new ProviderWriteRefused("unsafe-material");
         if (!savedCheckoutInstrument?.provider_reference) admitGovernedPaymentInput(params, paymentId);
       }
       const createdAt = new Date().toISOString();
@@ -2286,13 +2501,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         sourceReferenceId,
         createdAt,
       });
-      if (reservation.outcome === "same-source") {
-        return waitForExistingPaymentSnapshot(reservation.reservation.payment_id as PaymentId, accountId);
-      }
-      if (reservation.outcome === "source-conflict" || reservation.outcome === "same-order-set") {
+      if (reservation.outcome !== "reserved") {
+        const matching = await retryReservation(reservation.reservation);
+        if (matching) return matching;
         throw new PaymentsDomainError(
-          "An active payment already exists for this order set.",
-          "active_payment_exists_for_order_set",
+          "Payment creation is already in progress. Try again in a moment.",
+          "payment_creation_in_progress",
         );
       }
       // Reserve the applied wallet balance authoritatively before any processor
@@ -2348,7 +2562,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           paymentProviderCustomer ?? (await ensureProviderCustomer(deps, { accountId, ...windowInput }));
       }
       const returnUrlBase = params.returnUrlBase?.trim().replace(/\/+$/, "") ?? "";
-      const returnUrlPath = resolvePaymentReturnPath(params.returnUrlPath, paymentId);
+      const returnUrlPath = confirmationTokenId
+        ? `${params.isGuestCheckout ? "/checkout" : "/account"}/payments/${paymentId}`
+        : resolvePaymentReturnPath(params.returnUrlPath, paymentId);
       const providerIdempotencyKey = `payments:payment:${paymentId}:create`;
       const providerOperationKey = `payment:${paymentId}:create`;
       const providerRequest = {
@@ -2428,6 +2644,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 })
               : await deps.processorGateway.createPaymentSession({
                   ...windowInput,
+                  ...(confirmationTokenId ? { confirmationTokenId } : {}),
                   paymentId,
                   buyerAccountId: accountId,
                   orderIds,
@@ -2448,52 +2665,101 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   savePaymentMethod: providerRequest.savePaymentMethod,
                 });
       } catch (error) {
-        await recordPaymentProviderOperationFailed(deps.db, {
-          operationKey: providerOperationKey,
-          errorMessage: error instanceof Error ? error.message : "Payment processor session creation failed.",
-        });
-        await markPaymentCreationReservationInactive(deps.db, {
-          paymentId,
-          status: "failed",
-        });
-        throw error;
+        let decline: PaymentsDomainError | null = null;
+        let recovered: ProcessorPaymentReconciliationResult | null = null;
+        if (confirmationTokenId && error instanceof ProviderAdapterError && error.providerStatus === 402) {
+          decline = new PaymentsDomainError(error.message, "payment_declined");
+        } else if (confirmationTokenId && !(error instanceof DeferredPaymentNotSent)) {
+          const found = await deps.processorGateway.retrievePaymentResultByPaymentId?.(paymentId).catch(() => null);
+          if (!found || found.internalPaymentId !== paymentId || found.processorPaymentKind !== "payment-intent") {
+            // Keep the source reservation and pending operation. A finite search miss is not a
+            // refusal and must not clear the way for another create + confirm.
+            throw new PaymentsDomainError("Payment status is not yet known.", "payment_start_ambiguous");
+          }
+          if (found.outcome === "failed" || found.outcome === "cancelled") {
+            decline = new PaymentsDomainError(
+              found.failureMessage ?? t("payments.features.payments.api.runtime.payment.failed"),
+              "payment_declined",
+            );
+          } else {
+            recovered = found;
+          }
+        }
+        if (recovered) {
+          processorPayment = {
+            processorName: recovered.processorName,
+            processorPaymentKind: recovered.processorPaymentKind,
+            processorPaymentReference: recovered.processorPaymentReference,
+            processorClientSecret: null,
+            processorRedirectUrl: recovered.processorRedirectUrl ?? null,
+            processorStatus: recovered.processorStatus,
+          };
+        } else {
+          const failure = decline ?? error;
+          await recordPaymentProviderOperationFailed(deps.db, {
+            operationKey: providerOperationKey,
+            errorMessage: failure instanceof Error ? failure.message : "Payment processor session creation failed.",
+          });
+          await markPaymentCreationReservationInactive(deps.db, { paymentId, status: "failed" });
+          if ((decline || error instanceof DeferredPaymentNotSent) && compareMoney(balanceCreditAmount, "0.00") > 0) {
+            await deps.balanceCreditResolver?.releaseSpendHold?.(
+              { paymentId, buyerAccountId: accountId, reason: "payment-cancelled" },
+              context,
+            );
+          }
+          throw failure;
+        }
       }
 
-      await commandHandler({
-        streamId: `payments.payment-${paymentId}`,
-        command: {
-          type: "CreatePayment",
-          paymentId,
-          buyerAccountId: accountId,
-          orderIds,
-          amount: paymentAmount,
-          balanceCreditAmount,
-          processorAmount,
-          marketplaceSalesFeeAmount,
-          authenticityFeeAmount,
-          marketplaceCheckoutFeeAmount,
-          marketplaceCheckoutFeePolicyVersion: marketplaceCheckoutFeeQuote.policy_version,
-          marketplaceCheckoutFeeQuoteFingerprint: marketplaceCheckoutFeeQuote.quote_fingerprint,
-          paymentMethodCategory,
-          savedCheckoutInstrumentId: savedCheckoutInstrument?.instrument_id ?? null,
-          sellerNetAmount,
-          sellerPayoutAmount,
-          sellerPayouts,
-          orderRefundCaps,
-          currencyCode,
-          processorName: processorPayment.processorName,
-          processorPaymentKind: processorPayment.processorPaymentKind,
-          processorPaymentReference: processorPayment.processorPaymentReference,
-          processorClientSecret: processorPayment.processorClientSecret,
-          processorRedirectUrl: processorPayment.processorRedirectUrl,
-          processorStatus: processorPayment.processorStatus,
-          sourceContext,
-          sourceReferenceId,
-          threeDSecureRequest: cardAuthentication?.requestThreeDSecure ?? null,
-          threeDSecureReasonCodes: cardAuthentication?.reasonCodes ?? [],
-          createdAt,
-        },
-        context,
+      await withPaymentLock(deps.runPaymentTransaction, paymentId, async ({ eventStore }) => {
+        const { commandHandler } = aggregate(eventStore);
+        await commandHandler({
+          streamId: `payments.payment-${paymentId}`,
+          command: {
+            type: "CreatePayment",
+            paymentId,
+            buyerAccountId: accountId,
+            orderIds,
+            amount: paymentAmount,
+            balanceCreditAmount,
+            processorAmount,
+            marketplaceSalesFeeAmount,
+            authenticityFeeAmount,
+            marketplaceCheckoutFeeAmount,
+            marketplaceCheckoutFeePolicyVersion: marketplaceCheckoutFeeQuote.policy_version,
+            marketplaceCheckoutFeeQuoteFingerprint: marketplaceCheckoutFeeQuote.quote_fingerprint,
+            paymentMethodCategory,
+            savedCheckoutInstrumentId: savedCheckoutInstrument?.instrument_id ?? null,
+            sellerNetAmount,
+            sellerPayoutAmount,
+            sellerPayouts,
+            orderRefundCaps,
+            currencyCode,
+            processorName: processorPayment.processorName,
+            processorPaymentKind: processorPayment.processorPaymentKind,
+            processorPaymentReference: processorPayment.processorPaymentReference,
+            processorClientSecret: processorPayment.processorClientSecret,
+            processorRedirectUrl: processorPayment.processorRedirectUrl,
+            processorStatus: processorPayment.processorStatus,
+            sourceContext,
+            sourceReferenceId,
+            threeDSecureRequest: cardAuthentication?.requestThreeDSecure ?? null,
+            threeDSecureReasonCodes: cardAuthentication?.reasonCodes ?? [],
+            createdAt,
+          },
+          context,
+        });
+        if (compareMoney(processorAmount, "0.00") === 0) {
+          await commandHandler({
+            streamId: `payments.payment-${paymentId}`,
+            command: {
+              type: "RecordPaymentCapture",
+              processorStatus: processorPayment.processorStatus,
+              capturedAt: createdAt,
+            },
+            context,
+          });
+        }
       });
       await recordPaymentProviderOperationSucceeded(deps.db, {
         operationKey: providerOperationKey,
@@ -2509,18 +2775,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         idempotencyKey: providerIdempotencyKey,
         createdAt,
       });
-
-      if (compareMoney(processorAmount, "0.00") === 0) {
-        await commandHandler({
-          streamId: `payments.payment-${paymentId}`,
-          command: {
-            type: "RecordPaymentCapture",
-            processorStatus: processorPayment.processorStatus,
-            capturedAt: createdAt,
-          },
-          context,
-        });
-      }
 
       return {
         payment_id: paymentId,
@@ -2572,7 +2826,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     },
     recoverCheckoutPayment(params, context) {
       const orderIds = normalizeOrderIds(params.orderIds);
-      const currencyCode = normalizeCurrencyCode(params.currencyCode ?? "usd");
+      const currencyCode = (params.currencyCode ?? "usd").trim().toLowerCase();
       const requestedBalanceCreditAmount = normalizeMoneyAmount(params.requestedBalanceCreditAmount ?? "0.00", {
         fieldName: "Balance credit amount",
         allowZero: true,
@@ -2632,8 +2886,20 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         checkout_status: checkoutStatus,
       };
     },
-    async getAccountPayment(paymentId, accountId) {
-      const payment = await getAccountPayment(deps.db, paymentId, accountId);
+    async getCheckoutPaymentStart(sessionId, accountId) {
+      const recorded = await getPaymentBySource(deps.db, "checkout", sessionId, accountId);
+      if (recorded) return { state: "recorded", paymentId: recorded.payment_id };
+      const reservation = await getActivePaymentCreationReservationBySource(deps.db, "checkout", sessionId);
+      if (!reservation || reservation.buyer_account_id !== accountId) return { state: "not-started" };
+      const payment = await loadExistingPaymentSnapshot(reservation.payment_id as PaymentId, accountId);
+      return payment ? { state: "recorded", paymentId: payment.payment_id } : { state: "ambiguous" };
+    },
+    async getAccountPayment(paymentId, accountId, readProcessorStatus) {
+      const payment =
+        (await getAccountPayment(deps.db, paymentId, accountId)) ??
+        (readProcessorStatus
+          ? await loadExistingPaymentSnapshot(paymentId as PaymentId, accountId as AccountId)
+          : null);
       if (!payment) {
         return null;
       }
@@ -2642,6 +2908,25 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         providerObjectReference: payment.processor_payment_reference,
         internalPaymentId: payment.payment_id,
       });
+      if (readProcessorStatus && payment.processor_payment_reference && isDeferredCheckoutPayment(payment)) {
+        const current = await deps.processorGateway
+          .retrievePaymentResult(payment.processor_payment_reference)
+          .catch(() => null);
+        // The recorded Payment binds the return to its actual Intent. The browser's redirect
+        // parameters are not evidence of either identity or success.
+        const matched =
+          current?.internalPaymentId === payment.payment_id &&
+          current.processorPaymentReference === payment.processor_payment_reference;
+        return exposePayment(
+          {
+            ...payment,
+            processor_status: matched ? current.processorStatus : payment.processor_status,
+            processor_redirect_url:
+              matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
+          },
+          providerEvents,
+        );
+      }
       return exposePayment(payment, providerEvents);
     },
     async getPaymentMoneyTimeline(params) {
@@ -2672,7 +2957,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         ...idempotencyKeys
           .filter(
             (entry) =>
-              entry.provider_object_reference === payment.processor_payment_reference ||
+              (payment.processor_payment_reference !== null &&
+                entry.provider_object_reference === payment.processor_payment_reference) ||
               entry.operation_key.includes(payment.payment_id),
           )
           .map((entry) => ({
@@ -2759,20 +3045,29 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             forAccountId: "acc_identity_system" as never,
           },
         } satisfies EventStoreContext);
+      const attentionItems: PaymentReconciliationAttentionItem[] = [
+        ...(await sweepPaymentCreationReservations(deps, { startedAt, limit: params?.limit }, reconciliationContext)),
+      ];
       const payments = await listPaymentsNeedingReconciliation(deps.db, params);
       const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
-      const attentionItems: PaymentReconciliationAttentionItem[] = [];
       let repaired = 0;
       let providerOperationsResolved = 0;
 
       for (const payment of payments) {
-        const providerResult = await deps.processorGateway.retrievePaymentResult(payment.processor_payment_reference);
+        const reference = payment.processor_payment_reference;
+        if (reference === null) continue;
+        const providerResult = await lookupPaymentForReconciliation(() =>
+          deps.processorGateway.retrievePaymentResult(reference),
+        );
         if (!providerResult) {
           attentionItems.push({
             kind: "payment",
             payment_id: payment.payment_id,
-            processor_payment_reference: payment.processor_payment_reference,
-            reason: "Provider payment lookup returned no support-safe result.",
+            processor_payment_reference: reference,
+            reason:
+              providerResult === undefined
+                ? paymentLookupFailed
+                : "Provider payment lookup returned no support-safe result.",
           });
           continue;
         }
@@ -2834,6 +3129,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           retryable: classified.retryable,
           providerEventId: classified.providerEventId,
           eventKind: classified.eventKind,
+          causeCode: paymentWebhookFailureCause(classified),
         });
         throw classified;
       }
@@ -2865,6 +3161,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         };
         await deps.cardDeclineStore.record(webhookEvent);
         const outerDeps = deps;
+        let operationKey: string | null = null;
         const committed = await deps.runWebhookTransaction(inboxEntry, async (transaction) => {
           const deps = { ...outerDeps, db: transaction.db, eventStore: transaction.eventStore };
           const { commandHandler } = createAggregateCommandHandler({
@@ -2874,17 +3171,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             evolve: evolvePayment,
             decide: decideWebhookPayment,
           });
-          const { commandHandler: refundCommandHandler } = createAggregateCommandHandler({
-            eventStore: deps.eventStore,
-            codec: createPassthroughDomainEventCodec<RefundEvent>(),
-            initialState: () => initialRefundState,
-            evolve: evolveRefund,
-            decide: decideRefund,
-          });
-          const refunds = createRefundRuntime({
-            ...deps,
-            handlers: { payment: commandHandler, refund: refundCommandHandler },
-          });
+          const { commandHandler: refundCommandHandler } = refundAggregate(deps.eventStore);
           const targetReference =
             webhookEvent.processorSetupReference ??
             (webhookEvent.kind === "saved-payment-method-detached"
@@ -2916,7 +3203,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               completedAt: webhookEvent.occurredAt,
             });
             if (webhookEvent.savedPaymentMethod) {
-              await persistProcessorSavedPaymentMethod(deps, {
+              const saved = await persistProcessorSavedPaymentMethod(deps, {
                 accountId: setupSession.account_id as AccountId,
                 providerCustomerReference: setupSession.provider_customer_reference,
                 savedPaymentMethod: webhookEvent.savedPaymentMethod,
@@ -2926,6 +3213,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 isDefault: true,
                 auditAction: "setup-webhook-saved",
               });
+              operationKey = saved.operationKey;
             }
             return { received: true, ignored: false };
           }
@@ -2972,31 +3260,34 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             }
             return { received: true, ignored: !instrument };
           }
-          if (deps.walletFunding && (await deps.walletFunding.processWebhook(webhookEvent, context))) {
+          // The inbox holds the transaction's backend; a pool lookup can wait on that same backend.
+          if (deps.walletFunding && (await deps.walletFunding.processWebhook(webhookEvent, context, transaction.db))) {
             return { received: true, ignored: false };
           }
 
-          if (webhookEvent.internalPaymentId) await transaction.lock(`payment:${webhookEvent.internalPaymentId}`);
-          let payment = webhookEvent.internalPaymentId
-            ? await getPaymentById(deps.db, webhookEvent.internalPaymentId)
-            : await getPaymentByProcessorReference(
-                deps.db,
-                webhookEvent.processorName,
-                webhookEvent.processorPaymentReference,
-              );
+          const paymentId =
+            webhookEvent.internalPaymentId ??
+            (await findPaymentIdByProcessorReference(
+              deps.db,
+              webhookEvent.processorName,
+              webhookEvent.processorPaymentReference,
+            ));
 
-          if (!payment) {
+          if (!paymentId) {
+            if (
+              !webhookEvent.internalPaymentId &&
+              webhookEvent.kind === "payment-captured" &&
+              webhookEvent.processorPaymentKind === "payment-intent"
+            ) {
+              return { received: true, ignored: true, failure_class: "unknown-event" };
+            }
             throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
           }
 
-          if (!webhookEvent.internalPaymentId) {
-            await transaction.lock(`payment:${payment.payment_id}`);
-            payment = await getPaymentById(deps.db, payment.payment_id);
-            if (!payment)
-              throw new PaymentsDomainError(
-                "Payment webhook target was not found.",
-                "payment_webhook_target_not_ready",
-              );
+          await transaction.lock(paymentLockKey(paymentId));
+          const payment = await getPaymentById(deps.db, paymentId);
+          if (!payment) {
+            throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
           }
           await transaction.lock(`account:${payment.buyer_account_id}`);
           const streamId = `payments.payment-${payment.payment_id}`;
@@ -3136,7 +3427,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               ) {
                 const refundableAmount = subtractMoney(payment.amount, payment.refunded_amount);
                 if (compareMoney(refundableAmount, "0.00") > 0) {
-                  await refunds.issueRefund(
+                  const prepared = await prepareRefund(
+                    transaction,
                     {
                       refundId: fraudRefundId(webhookEvent.providerObjectReference ?? webhookEvent.eventId),
                       paymentId: payment.payment_id as PaymentId,
@@ -3145,7 +3437,18 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                       reason: `Stripe early fraud warning ${webhookEvent.providerObjectReference ?? webhookEvent.eventId}.`,
                     },
                     context,
+                    { payment: commandHandler, refund: refundCommandHandler },
                   );
+                  if (prepared.outcome === "prepared" && prepared.newRequest) {
+                    operationKey = await enqueueWebhookProviderOperation(deps.db, {
+                      key: fraudRefundOperationKey(prepared.refundId),
+                      kind: "early-fraud-refund",
+                      providerName: webhookEvent.processorName,
+                      accountId: payment.buyer_account_id,
+                      paymentId: payment.payment_id,
+                      targetReference: prepared.processorPaymentReference,
+                    });
+                  }
                 }
               }
               break;
@@ -3224,6 +3527,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
 
           return { received: true, ignored: false };
         });
+        if (operationKey && !committed.result.ignored) await tryWebhookProviderOperation(deps, operationKey);
         recordWebhookTelemetry({
           endpoint: "payments",
           failureClass: committed.result.failure_class ?? null,
@@ -3248,9 +3552,83 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           retryable: classified.retryable,
           providerEventId: webhookEvent.eventId,
           eventKind: webhookEvent.kind,
+          causeCode: paymentWebhookFailureCause(classified),
         });
         throw classified;
       }
+    },
+    async reconcileOrderPaymentBeforeDeadline({ orderId, buyerAccountId, paymentId }, context) {
+      // The reservation can precede both the Payment page and Ordering's payment-created reaction.
+      let paymentIds: Set<string>;
+      let unverified = false;
+      try {
+        paymentIds = new Set(await listActivePaymentIdsForOrder(deps.db, orderId, buyerAccountId));
+      } catch {
+        paymentIds = new Set();
+        unverified = true;
+      }
+      if (paymentId) paymentIds.add(paymentId);
+
+      // Check durable captures before an unverifiable attempt can influence the deadline decision.
+      const payments: PaymentDetailRow[] = [];
+      for (const id of paymentIds) {
+        try {
+          const { state } = await readPaymentState(id);
+          if (
+            !state.paymentId ||
+            state.buyerAccountId !== buyerAccountId ||
+            !state.orderIds.includes(orderId as OrderId)
+          ) {
+            unverified = true;
+            continue;
+          }
+          if (state.capturedAt) return "captured";
+          payments.push(paymentStateToDetailRow(state));
+        } catch {
+          unverified = true;
+        }
+      }
+
+      for (const payment of payments) {
+        if (payment.processor_payment_reference === null) {
+          unverified = true;
+          continue;
+        }
+        if (payment.processor_payment_kind === "balance-credit") {
+          if (payment.status === "pending-confirmation") unverified = true;
+          continue;
+        }
+
+        let confirmedCapture = false;
+        try {
+          const current = await deps.processorGateway.retrievePaymentResult(payment.processor_payment_reference);
+          if (
+            !current ||
+            current.outcome === "unknown" ||
+            providerResultMismatch(payment, current) ||
+            current.processorPaymentKind !== payment.processor_payment_kind
+          ) {
+            unverified = true;
+          } else if (current.outcome === "captured") {
+            confirmedCapture = true;
+            const outcome = await applyProviderPaymentResult(payment, current, context);
+            if (!outcome.attention) return "captured";
+          }
+        } catch {
+          unverified = true;
+        }
+
+        // A webhook or the background reconciler can append a capture during the lookup or command.
+        try {
+          if ((await readPaymentState(payment.payment_id)).state.capturedAt) return "captured";
+        } catch {
+          unverified = true;
+        }
+        if (confirmedCapture) return "capture-not-recorded";
+      }
+
+      if (unverified) throw new Error("Payment for the order deadline is not yet verifiable.");
+      return "not-captured";
     },
     submitDisputeEvidence: (dispute, context) =>
       submitPaymentDisputeEvidence(
@@ -3283,3 +3661,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     ],
   };
 }
+
+type ReconcileOrderPaymentBeforeDeadline = (
+  order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
+  context: EventStoreContext,
+) => Promise<"captured" | "not-captured" | "capture-not-recorded">;

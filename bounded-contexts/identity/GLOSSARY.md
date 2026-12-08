@@ -92,7 +92,7 @@ Notes:
 - Account Badges must be assigned through Identity-owned account behavior so replay preserves the same visible account markers.
 - A **Founding Account Badge** is a permanent, numbered Account Badge claimed by an admitted Account's first Qualifying Act, while one of the 500 Founder Numbers remains.
 - A **Trusted Seller Account Badge** marks an Account that operations has approved for standard high-dollar listing and payout-release policies.
-- A **Manual Payout Review Account Badge** marks an Account whose payout release requires enhanced review because Stripe, support, fulfillment, or operations found seller-risk signals.
+- A **Manual Payout Review Account Badge** is frozen history: Identity refuses new assignment and removal, and existing badge events stay replayable only so Settlement can migrate them once. The live mechanism is Settlement's [Payout Review Hold](../settlement/GLOSSARY.md#payout-review-hold).
 
 ### Account Enforcement Action
 
@@ -267,6 +267,9 @@ Notes:
 - Auth owns the provider redirect, callback verification, and session journey.
 - A provider identity must not be linked to more than one User.
 - Provider tokens and raw profile payloads are not Identity facts.
+- A **Social Login Ownership Claim** is the event-sourced fact that decides which User owns one provider identity. Its stream is keyed by a hash of the provider name and trimmed subject, so the raw subject never appears in stream or scope names. A link is appended only in the same transaction that claims the subject for that User; the link projections are views of those facts and never move a provider identity to another User.
+- Links recorded before the claim existed are folded into claims by a bounded catch-up over link history, so an existing link and a later competing link are decided the same way.
+- **`repair-required`** is the claim state when link history shows one provider identity linked to more than one User. The provider identity then signs in, registers, and links no one until it is repaired; Auth refuses it with `provider_link_repair_required`.
 
 ### API Key
 
@@ -297,7 +300,15 @@ Notes:
 
 ### Account Profile
 
-An **Account Profile** is an Account's Profile as other users meet it. It is the `account-profile` noun in Identity's public facts: an **Account Profile Report** (`identity.account-profile.report-submitted` v1, `contracts/event-core/public-event-payloads/identity.ts`) records that one Account reported another Account's profile, and Platform Operations queues it as Reported Content. The reporting user, route and attempt stay Identity-private.
+An **Account Profile** is an Account's Profile as other users meet it. It is the `account-profile` noun in Identity's public facts.
+
+**Profile display-name redaction** replaces the current public display name with “Name removed” after an authorized Reported Content action. Identity records the action and operator alongside an ordinary Account Profile update. It does not change the legal name, Account status, or historical records, and an older action cannot replace a newer display name.
+
+### Account Profile Report
+
+An **Account Profile Report** records that one Account reported another Account's profile. Identity publishes it as `identity.account-profile.report-submitted` v1 and Platform Operations queues it as Reported Content. The reporting user, route and attempt stay Identity-private.
+
+An authenticated Account can submit one Account Profile Report per target Account. The response acknowledges receipt without identifying an eligible target or confirming that a report was recorded.
 
 ### Contact Method
 
@@ -624,6 +635,33 @@ A **Store Invitation** is the planned request for a User or email address to joi
 ### Agent Grant Revocation Operation
 
 An **Agent Grant Revocation Operation** is Identity's retained owner of one Account's withdrawal of an Agent Grant. It records the first revocation time, reason and provenance, then tracks Identity terminal authority, Payments cleanup, webhook exclusion and completion. Repeated token and Account requests resume that owner rather than creating another revocation. Adoption records system recovery of an already-revoked Grant; it does not invent historical user intent or cleanup completion.
+
+### Listing Activation Authority
+
+**Listing Activation Authority** is Identity's canonical capture of an active
+Account, an active User and their exact active owner or manager Membership.
+Each owner carries its stream-version seal and an installed class-C epoch grant
+for the registered consumer incarnation. Account Capability Assignments never
+grant `listings.manage`. A CLOSING key refuses capture until acknowledged closure
+and atomic installation complete; no per-Listing Identity promise is created.
+Linked-platform principals also require their canonical active Delegation,
+bound to the same User and Account with `listings:write`. Its epoch grant is
+bounded by token expiry. Grant creation, token rotation and both dormant and
+activated revocation writers participate in the same acknowledged closure.
+
+### Registration Completed
+
+**Registration Completed** is Identity's `identity.registration.completed` fact,
+published after the atomic registration commits its User, Account, Membership,
+and required consents. It carries the registered Account and User identifiers.
+
+### Onboarding Completed
+
+**Onboarding Completed** is Identity's `identity.onboarding.completed` fact for
+a granted guest-account Membership or an accepted Invitation. It carries the
+Account, User, and `guest-account` or `invitation` path; the invitation path also
+carries the Invitation identifier. Both invitation acceptance entrypoints publish
+the same fact identity for the same Invitation and User.
 
 ## Language Rules
 

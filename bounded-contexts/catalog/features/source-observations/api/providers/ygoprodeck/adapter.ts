@@ -2,7 +2,7 @@ import { catalogFixtureTransports, catalogProductionTransport } from "../catalog
 import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { createHash } from "node:crypto";
 
-import { t } from "@chase-sets/localization";
+import { t } from "../../../ui/localization/translator";
 import {
   runCatalogIntegrationDryRun,
   type CatalogIntegrationDryRunResult,

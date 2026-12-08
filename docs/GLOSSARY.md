@@ -4,6 +4,10 @@ This file is the cross-context index for marketplace language. Detailed definiti
 
 Aggregate language and projection language may differ. When they do, each model name must stay within its surface: the Ordering aggregate is `Order`, the buyer read model is `Purchase`, and the seller read model is `Sale`.
 
+## Scheduled Job Declaration
+
+A **Scheduled Job Declaration** is a context's `scheduledJobs` manifest contribution: an existing runner's identity, scheduling metadata, factory binding, runtime-profile eligibility, runner group and lock scope. The owning context defines its work; infrastructure composes it through the static worker context registry and retains scheduling and lease mechanics. See [Bounded Context Module](../contracts/bounded-context-module/README.md#scheduled-jobs).
+
 ## Language Constitution
 
 Bounded contexts own behavior and the words for that behavior. A context-local `GLOSSARY.md` is the source of truth for local terms; this master glossary indexes cross-context terms, external-facing terms, and language families that are easy to confuse.
@@ -50,6 +54,10 @@ Do not rename durable event fields, persisted columns, provider metadata, or tra
 | Guard History | Event Core | Canonical per-key, per-incarnation epoch records; caches and snapshots never seed it. |
 | CLOSED-THROUGH Receipt | Event Core | Durable consumer acknowledgement that a source epoch is no longer observable in that store incarnation. |
 | Store Incarnation | Event Core | The identity of one consumer or owner store lifetime used to reject stale grants. |
+| Owner-Stream Reservation | Event Core | Owner-local promise for one consumer request, target and command fingerprint; it is not an Owner-Stream Seal. |
+| Owner-Stream Seal | Event Core | Canonical owner-state version and store incarnation captured by a reservation. |
+| Request Terminal | Event Core | Consumer-local final CAS record that moves one request from OPEN to COMMITTED or ABORTED. |
+| Invalidation Intent | Event Core | Durable owner-side request to close a generation after affected request terminals settle. |
 | Source Topology | Event Core | Registered consumer store incarnations and their topology revision for one configuration key. |
 | Account | [Identity](../bounded-contexts/identity/GLOSSARY.md) | Root identity for marketplace participation. |
 | Shipping Address | [Identity](../bounded-contexts/identity/GLOSSARY.md) | Account-owned recipient destination reused during checkout; not an Inventory storage location or Fulfillment ship-from location. |
@@ -58,6 +66,7 @@ Do not rename durable event fields, persisted columns, provider metadata, or tra
 | Catalog Item | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Canonical parent definition of a thing. |
 | Product | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Valid sellable option combination under a Catalog Item. |
 | Product Measure Profile | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Reusable physical measurement rule for Products that share size, weight, stack behavior, and physical flags. |
+| Physical Flag | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Physical property of a Product (rigid, bendable, metal, jumbo, or irregular) declared on its Product Measure Profile; never a product kind. |
 | Resolved Product Measure | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Per-Product measurement snapshot published for shipping quote and fulfillment use. |
 | Product Contents | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Catalog-owned relationship describing what one configured Product contains. |
 | Product Content Type | [Catalog](../bounded-contexts/catalog/GLOSSARY.md) | Configured Catalog data that names and orders the meaning of a Product Content Line. |
@@ -86,7 +95,7 @@ Do not rename durable event fields, persisted columns, provider metadata, or tra
 | Self-Service Purchase Cancellation | [Ordering](../bounded-contexts/ordering/GLOSSARY.md) | Buyer-initiated cancellation of a paid purchase before Fulfillment starts package preparation. |
 | Shipment | [Fulfillment](../bounded-contexts/fulfillment/GLOSSARY.md) | Physical delivery execution for an order. |
 | Package Plan | [Fulfillment](../bounded-contexts/fulfillment/GLOSSARY.md) | Immutable package dimensions, weight, mailpiece class, and measurement-version snapshot executed by Fulfillment. |
-| Letter Mailpiece | [Fulfillment](../bounded-contexts/fulfillment/GLOSSARY.md) | Non-parcel shipment path for eligible low-risk raw-card orders. |
+| Letter Mailpiece | [Fulfillment](../bounded-contexts/fulfillment/GLOSSARY.md) | Non-parcel shipment path for low-risk orders the Postage Policy finds letter eligible. |
 | Shipping Evidence Tier | [Ordering](../bounded-contexts/ordering/GLOSSARY.md) | Evaluated delivery-evidence level committed to the order shipping plan and consumed by Fulfillment. |
 | Carrier Insurance Required | [Ordering](../bounded-contexts/ordering/GLOSSARY.md) | Postage policy result requiring carrier insurance on the label request for high-value orders. |
 | Cancellation Cutoff | [Fulfillment](../bounded-contexts/fulfillment/GLOSSARY.md) | Shipment state boundary that closes self-service purchase cancellation. |
@@ -171,7 +180,7 @@ External Order Reference are owned by the [Channels glossary](../bounded-context
 | Term | Source of truth | Other context use |
 | --- | --- | --- |
 | Channel Inbound Clamp | [Marketplace](../bounded-contexts/marketplace/GLOSSARY.md) | Marketplace owns the revision-fenced Listing pause and recovery record; [Channels](../bounded-contexts/channels/GLOSSARY.md) coordinates it from a genuine Channel Sync Run and presents its outcome. |
-| Hold family | [Inventory](../bounded-contexts/inventory/GLOSSARY.md) owns stock Holds, Hold Purpose, Hold Source Reference, Hold Expiry, Hold Release Reason, Hold Collision, Protect Orders, and Honor Offline. | [Settlement](../bounded-contexts/settlement/GLOSSARY.md) owns Payout Release Hold for wallet availability. Other contexts consume the qualified Inventory terms or name a qualified local hold. |
+| Hold family | [Inventory](../bounded-contexts/inventory/GLOSSARY.md) owns stock Holds, Hold Purpose, Hold Source Reference, Hold Expiry, Hold Release Reason, Hold Collision, Protect Orders, and Honor Offline. | [Settlement](../bounded-contexts/settlement/GLOSSARY.md) owns Payout Release Hold for wallet availability and Payout Review Hold, the account-scoped operator or risk-alert review signal that lengthens a Payout Release Hold to extended clearance while active and never blocks a payout. Other contexts consume the qualified Inventory terms or name a qualified local hold. |
 | Policy family | The context that owns the decision owns each named policy, such as Ordering Postage Policy, Marketplace High-Dollar Listing Publication Policy, Pricing Repricing Policy, or Payments Marketplace Checkout Fee Policy. | Do not use bare Policy as a durable term. Consumers reference the named policy and its owner, and adapters translate provider policy vocabulary at the boundary. |
 | Channel family | [Channels](../bounded-contexts/channels/GLOSSARY.md) owns Sales Channel connections and channel-sync language. [Notifications](../bounded-contexts/notifications/GLOSSARY.md) owns account notification delivery language, while platform architecture docs own wake/listener transport channels. | Qualify channel by surface or transport, such as Sales Channel, notification channel, wake channel, or listener channel. Do not let connection or transport channels become notification preferences. |
 | Shipping Evidence Tier | [Ordering](../bounded-contexts/ordering/GLOSSARY.md) evaluates and stores the tier in the order shipping plan. | [Fulfillment](../bounded-contexts/fulfillment/GLOSSARY.md) consumes the committed tier during label purchase and records it on postage diagnostics. |

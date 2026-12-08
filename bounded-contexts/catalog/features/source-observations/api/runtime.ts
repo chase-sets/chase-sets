@@ -21,6 +21,7 @@ import {
   listSourceObservationIntegrationScopes,
 } from "../read-model/queries";
 import { upsertSourceObservationAliasCandidates } from "../../alias-equivalence/read-model/projection";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPostgresDurableJobWorkUnitStore } from "@chase-sets/platform-runtime/durable-job-work-units";
 import { createCatalogIntegrationDryRunProofRegistry } from "./governance/catalog-integration-dry-run-proofs";
@@ -85,12 +86,25 @@ import {
   toCatalogSyncRunFanoutEventSnapshot,
   sourceObservationRetentionCutoff,
 } from "./source-observation-job-serialization";
-import { requireCatalogImportProfileVersion } from "./source-observation-promotion-execution";
+import {
+  requireCatalogImportProfileVersion,
+  snapshotCatalogProfileVersion,
+  integrationProfileSnapshotKey,
+} from "./source-observation-promotion-execution";
+import { createSetNameRequestRuntime } from "./source-observation-set-name-requests";
+import { sealedRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
+import {
+  createCatalogProviderIntegrationProfileVersionStore,
+  lockActiveCatalogProviderProfileVersion,
+} from "./providers/provider-integration-profile-store";
+import { catalogSetNamesProductLineId } from "./providers/catalog-sync-scope-planner";
+import { createCatalogSetNameRequestRecheck } from "./source-observation-catalog-sync-run-runtime";
 import { createSourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
 import { createSourceObservationPromotionReapplyRuntime } from "./source-observation-promotion-reapply-runtime";
 import { createSourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
 import {
   createCatalogScopeSyncStateRuntime,
+  recordCatalogScopeSyncFailureForLinkedJob,
   createCatalogSyncRunFanoutRuntime,
 } from "./source-observation-catalog-sync-run-runtime";
 import { createSourceObservationIntegrationJobRuntime } from "./source-observation-integration-job-runtime";
@@ -180,9 +194,12 @@ export type {
   SourceObservationAliasCandidateSink,
   SourceObservationAliasPromotion,
 } from "./source-observation-runtime-contracts";
+export type { CatalogMergeCandidateReviewCommandErrorCode } from "./source-observation-runtime-contracts";
 export {
+  CatalogMergeCandidateReviewCommandError,
   SourceObservationIntegrationJobLifecycleCommandError,
   catalogMergeCandidateBulkJobKinds,
+  isCatalogMergeCandidateReviewCommandError,
   isSourceObservationIntegrationJobLifecycleCommandError,
 } from "./source-observation-runtime-contracts";
 
@@ -195,7 +212,7 @@ export {
  * the sub-runtime modules imported above.
  */
 export function createSourceObservationRuntime(
-  deps: CatalogRuntimeDeps,
+  deps: CatalogRuntimeDeps & { extensionObservationPool?: PgTransactionalPool },
   items: CatalogItemServices,
   referenceData: ReferenceDataServices,
   profileVersions: CatalogProviderIntegrationProfileVersionReader = staticCatalogProviderIntegrationProfileVersions,
@@ -204,7 +221,11 @@ export function createSourceObservationRuntime(
     upsertSourceObservationAliasCandidates(deps.db, candidates, observedAt),
   aliasPromotion: SourceObservationAliasPromotion | null = null,
   productContents: ProductContentServices | null = null,
-): SourceObservationServices {
+): SourceObservationServices & {
+  currentCatalogObservationRequest?: ReturnType<typeof createSetNameRequestRuntime>["current"];
+  answerTcgplayerSetNameRequest?: ReturnType<typeof createSetNameRequestRuntime>["answer"];
+  answerTcgplayerSealedRequest?: ReturnType<typeof createSetNameRequestRuntime>["answerSealed"];
+} {
   const { commandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
@@ -259,6 +280,48 @@ export function createSourceObservationRuntime(
       eventSnapshot: toSourceObservationBulkJobEventSnapshot,
     },
   );
+  // The same stores over one transaction's client: a bulk promotion admission
+  // enqueues inside the transaction whose reads it checked. Waiters and the
+  // retention sweeps stay on the pooled stores above. The stores get only the
+  // client's query: a pg client also has connect(), which they would take for a
+  // pool's and call to open a transaction of their own on it.
+  const bulkReviewStoresIn = (client: PgQueryable) => bulkReviewStoresOn({ query: client.query.bind(client) });
+  const bulkReviewStoresOn = (db: PgQueryable) => ({
+    jobStore: createPostgresDurableJobStore<
+      SourceObservationBulkJobPayload,
+      BulkSourceObservationProgress,
+      SourceObservationBulkJobResult,
+      SourceObservationBulkJob
+    >(
+      db,
+      {
+        jobsTable: "catalog_source_observation_bulk_review_jobs",
+        eventsTable: "catalog_source_observation_bulk_review_job_events",
+        notifyChannel: "catalog_source_observation_durable_job_events",
+      },
+      { eventSnapshot: toSourceObservationBulkJobEventSnapshot },
+    ),
+    workUnitStore: createPostgresDurableJobWorkUnitStore<
+      SourceObservationBulkJobPayload,
+      BulkSourceObservationProgress,
+      SourceObservationBulkJobResult,
+      SourceObservationBulkWorkUnitPayload,
+      SourceObservationBulkWorkUnitResult,
+      SourceObservationBulkJob
+    >(
+      db,
+      {
+        jobsTable: "catalog_source_observation_bulk_review_jobs",
+        eventsTable: "catalog_source_observation_bulk_review_job_events",
+        workUnitsTable: "catalog_source_observation_bulk_review_work_units",
+        notifyChannel: "catalog_source_observation_durable_job_events",
+      },
+      {
+        workflowName: "catalog.source-observation-bulk-review",
+        eventSnapshot: toSourceObservationBulkJobEventSnapshot,
+      },
+    ),
+  });
   // Catalog Merge Candidate scope jobs share the bulk review tables and claim
   // budget; their own typed views keep candidate payloads out of the
   // observation job serializers.
@@ -299,23 +362,30 @@ export function createSourceObservationRuntime(
       eventSnapshot: toCatalogMergeCandidateBulkJobEventSnapshot,
     },
   );
-  const integrationJobStore = createPostgresDurableJobStore<
-    SourceObservationIntegrationJobPayload,
-    BulkSourceObservationProgress,
-    SourceObservationIntegrationJobResult,
-    SourceObservationIntegrationJob
-  >(
-    deps.db,
-    {
-      jobsTable: "catalog_source_observation_integration_durable_jobs",
-      eventsTable: "catalog_source_observation_integration_job_events",
-      notifyChannel: "catalog_source_observation_durable_job_events",
-    },
-    {
-      eventSnapshot: toSourceObservationIntegrationJobEventSnapshot,
-      notificationWaiterPool: deps.notificationWaiterPool,
-    },
-  );
+  const integrationJobStoreIn = (db: PgQueryable, live = false) =>
+    createPostgresDurableJobStore<
+      SourceObservationIntegrationJobPayload,
+      BulkSourceObservationProgress,
+      SourceObservationIntegrationJobResult,
+      SourceObservationIntegrationJob
+    >(
+      db,
+      {
+        jobsTable: "catalog_source_observation_integration_durable_jobs",
+        eventsTable: "catalog_source_observation_integration_job_events",
+        notifyChannel: "catalog_source_observation_durable_job_events",
+      },
+      {
+        eventSnapshot: toSourceObservationIntegrationJobEventSnapshot,
+        onClaimExhausted: async (queryable, job, reason) => {
+          if (job.jobKind === "import") {
+            await recordCatalogScopeSyncFailureForLinkedJob(queryable, job, reason, job.updatedAt);
+          }
+        },
+        notificationWaiterPool: live ? deps.notificationWaiterPool : undefined,
+      },
+    );
+  const integrationJobStore = integrationJobStoreIn(deps.db, true);
   const catalogSyncRunStore = createPostgresDurableJobStore<
     CatalogSyncRunPayload,
     CatalogSyncRunFanoutProgress,
@@ -406,6 +476,45 @@ export function createSourceObservationRuntime(
     integrationJobStore,
     catalogSyncRunStore,
   });
+  const setNames =
+    deps.extensionObservationPool &&
+    createSetNameRequestRuntime({
+      pool: deps.extensionObservationPool,
+      storeIn: integrationJobStoreIn,
+      recheck: createCatalogSetNameRequestRecheck(async (db, job) => {
+        const unit = job.payload.scope.ingestionUnitKey;
+        const sealed = job.payload.scope.execution === "extension-sealed-products";
+        if (
+          !unit ||
+          String(sealed ? sealedRequestProductLine(unit) : catalogSetNamesProductLineId(unit)) !==
+            job.payload.scope.productLineId
+        )
+          return false;
+        const profile = sealed
+          ? await lockActiveCatalogProviderProfileVersion(db, "tcgplayer", unit)
+          : await createCatalogProviderIntegrationProfileVersionStore(db).getActiveProfileVersion("tcgplayer", {
+              ingestionUnitKey: unit,
+            });
+        if (!profile || profile.lifecycle !== "active" || !profile.active || profile.profile.status !== "active")
+          return false;
+        return (
+          !!job.payload.profileSnapshot &&
+          integrationProfileSnapshotKey(snapshotCatalogProfileVersion(profile), job.jobId) ===
+            integrationProfileSnapshotKey(job.payload.profileSnapshot, job.jobId) &&
+          (["import", "provider-transport"] as const).every(
+            (capability) =>
+              rolloutControlPolicy.decide({
+                capability,
+                providerKey: "tcgplayer",
+                unitKey: unit,
+                profileKey: profile.profileKey,
+                profileVersion: profile.profileVersion,
+                profileLifecycle: profile.lifecycle,
+              }).allowed,
+          )
+        );
+      }),
+    });
   const integrationJobs = createSourceObservationIntegrationJobRuntime({
     deps,
     profileVersions,
@@ -415,11 +524,14 @@ export function createSourceObservationRuntime(
     promotionReapply,
     scopeSyncState,
     providerImport,
+    setNames,
   });
   const catalogSyncRuns = createCatalogSyncRunFanoutRuntime({
     catalogSyncRunStore,
     scopeSyncState,
     enqueueIntegrationJob: integrationJobs.enqueueIntegrationJob,
+    enqueueSetNames: integrationJobs.enqueueSetNames,
+    browserFanoutPool: deps.extensionObservationPool,
   });
   const mergeCandidateBulkJobs = createSourceObservationMergeCandidateBulkJobRuntime({
     deps,
@@ -436,6 +548,7 @@ export function createSourceObservationRuntime(
     rolloutControlPolicy,
     bulkReviewJobStore,
     bulkReviewWorkUnitStore,
+    bulkReviewStoresIn,
     promotionReapply,
     processNextMergeCandidateBulkJob: mergeCandidateBulkJobs.services.processNextCatalogMergeCandidateBulkJob,
   });
@@ -453,7 +566,7 @@ export function createSourceObservationRuntime(
     providerImport,
   });
 
-  return bindCatalogProviderServices(
+  const services = bindCatalogProviderServices(
     {
       commandHandler,
       getProviderSendWindow: () => readProviderSendWindow(deps.providerSendRuntime ?? null),
@@ -509,6 +622,17 @@ export function createSourceObservationRuntime(
         return { bulkReviewJobs: bulkReviewJobsPruned, integrationJobs: integrationJobsPruned };
       },
       getSourceObservationDetail: (observationId) => getSourceObservationDetail(deps.db, observationId),
+      ...(productContents
+        ? {
+            listProductContentsEvidenceLabels: async () => {
+              const [contentTypes, inclusionPolicies] = await Promise.all([
+                productContents.listProductContentTypes(),
+                productContents.listProductContentInclusionPolicies(),
+              ]);
+              return { contentTypes, inclusionPolicies };
+            },
+          }
+        : {}),
       recordControlPlaneTelemetry: (event) => {
         deps.sourceObservationTelemetry?.recordControlPlaneEvent?.(normalizeCatalogControlPlaneTelemetryEvent(event));
       },
@@ -516,6 +640,12 @@ export function createSourceObservationRuntime(
     },
     deps.providerSendRuntime ?? null,
   );
+  return {
+    ...services,
+    currentCatalogObservationRequest: setNames?.current,
+    answerTcgplayerSetNameRequest: setNames?.answer,
+    answerTcgplayerSealedRequest: setNames?.answerSealed,
+  };
 }
 
 function shouldInvalidateSourceObservationEvent(eventType: string, event: { data: unknown }): boolean {

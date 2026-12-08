@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
 import { parseTypedIdArrayBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import {
@@ -104,6 +104,28 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       context: c.get("context"),
     });
 
+    return c.json(result, 202);
+  });
+
+  app.post("/bulk-remove-drafts/preview", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const result = await services.previewBulkRemoveDrafts(
+      normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+    );
+    return c.json(result);
+  });
+
+  app.post("/bulk-remove-drafts/confirm", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const selection = normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord);
+    const preview = await services.previewBulkRemoveDrafts(selection);
+    const result = await authoringBulkJobs.enqueue({
+      kind: "catalog.authoring.items.remove-drafts",
+      action: "remove-drafts",
+      itemIds: preview.item_ids,
+      selection,
+      context: c.get("context"),
+    });
     return c.json(result, 202);
   });
 
@@ -520,7 +542,7 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
   return app;
 }
 
-function toExpectedVersion(value: unknown): ExpectedStreamVersion | undefined {
+export function toExpectedVersion(value: unknown): ExpectedStreamVersion | undefined {
   if (value === undefined || value === "any" || value === "no_stream") {
     return value;
   }
@@ -530,7 +552,7 @@ function toExpectedVersion(value: unknown): ExpectedStreamVersion | undefined {
   throw new CatalogDomainError("expectedVersion must be a non-negative integer, any, or no_stream.");
 }
 
-function catalogItemListQueryFromRecord(record: Record<string, unknown>) {
+export function catalogItemListQueryFromRecord(record: Record<string, unknown>) {
   return {
     search: optionalStringFromBulk(record.search),
     status: optionalStringFromBulk(record.status),
@@ -626,7 +648,7 @@ function toLocalizedTextMap(value: unknown): LocalizedTextMap {
   };
 }
 
-function toImageFallback(value: unknown): CatalogItemImageFallback {
+export function toImageFallback(value: unknown): CatalogItemImageFallback {
   const fallback = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
   return {

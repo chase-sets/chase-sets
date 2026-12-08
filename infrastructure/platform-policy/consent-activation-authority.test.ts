@@ -9,8 +9,11 @@ import {
   consentActivationGuardAppendInput,
   CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX,
   decodeConsentActivationAuthoritySnapshot,
+  decideConsentActivationAuthority,
+  initialConsentActivationAuthorityState,
   readConsentActivationAuthority,
   type ValidatedConsentActivationAuthoritySnapshot,
+  type ValidatedConsentActivationGuard,
 } from "./consent-activation-authority";
 import { definePolicy, type PolicyDefinition } from "./define-policy";
 import { createPolicyRuntime } from "./runtime";
@@ -44,7 +47,12 @@ const otherConsentPolicy: PolicyDefinition<ConsentValue> = definePolicy<ConsentV
 /** Reads never touch Postgres in this suite; the authority is stream-derived. */
 const emptyDb = { query: async () => ({ rows: [], rowCount: 0 }) } as never;
 
-function createHarness(cache = createPolicyCache()) {
+/** A pinned age clock, so an entry a test plants with `cache.set` never expires under it. */
+function createPinnedPolicyCache() {
+  return createPolicyCache({ now: () => 0 });
+}
+
+function createHarness(cache = createPinnedPolicyCache()) {
   const { eventStore } = createInMemoryEventStore();
   const runtime = createPolicyRuntime({ eventStore, db: emptyDb, cache });
   return { eventStore, runtime, cache };
@@ -90,6 +98,44 @@ function activatedPayload(policyKey: string, version: string, overrides: Record<
 }
 
 const canonicalStreamId = consentActivationAuthorityStreamId(consentPolicy.policyKey);
+
+describe("advance-only consent activation", () => {
+  it.each([
+    [null, "offer-automatic-charge-v1", true],
+    [null, "offer-automatic-charge-v01", false],
+    [null, "v1", false],
+    [null, "offer-automatic-charge-v1-extra", false],
+    ["offer-automatic-charge-v9", "offer-automatic-charge-v10", true],
+    ["offer-automatic-charge-v3", "offer-automatic-charge-v2", false],
+    ["offer-automatic-charge-v3", "offer-automatic-charge-v3", false],
+    ["offer-automatic-charge-v9007199254740992", "offer-automatic-charge-v9007199254740993", true],
+    ["v1", "offer-automatic-charge-v2", false],
+  ] as const)("from %s to %s (advances: %s)", (activeVersion, version, advances) => {
+    const decide = () =>
+      decideConsentActivationAuthority(
+        {
+          ...initialConsentActivationAuthorityState,
+          policyKey: consentPolicy.policyKey,
+          registered: true,
+          status: activeVersion === null ? "never-activated" : "active",
+          activeVersion,
+          activeDocumentId: activeVersion === null ? null : "pol_existing",
+        },
+        {
+          type: "ActivateConsentPolicyVersion",
+          policyKey: consentPolicy.policyKey,
+          version,
+          documentId: "pol_new",
+          activatedAt: "2026-07-25T01:00:00.000Z",
+          actorUserId: "usr_admin",
+          advanceOnly: true,
+        },
+      );
+
+    if (advances) expect(decide()).toHaveLength(1);
+    else expect(decide).toThrow(expect.objectContaining({ code: "version_not_newer" }));
+  });
+});
 
 function snapshotCandidate(overrides: Record<string, unknown> = {}, guardOverrides: Record<string, unknown> = {}) {
   return {
@@ -579,6 +625,16 @@ describe("canonical Consent Activation Authority snapshot decoder", () => {
       // @ts-expect-error The canonical decoder's private snapshot brand is required.
       const unvalidatedSnapshot: ValidatedConsentActivationAuthoritySnapshot = active;
       expect(unvalidatedSnapshot).toBeUndefined();
+
+      // Compile-time negative fixture: a spread copy with a changed field loses guard provenance.
+      // @ts-expect-error The canonical decoder's private brand does not survive a spread copy.
+      const changedGuard: ValidatedConsentActivationGuard = { ...decoded.guard, expectedVersion: 999 };
+      expect(changedGuard).toBeUndefined();
+
+      // Compile-time negative fixture: a spread copy with a changed field loses snapshot provenance.
+      // @ts-expect-error The canonical decoder's private snapshot brand does not survive a spread copy.
+      const changedSnapshot: ValidatedConsentActivationAuthoritySnapshot = { ...decoded, isActive: false };
+      expect(changedSnapshot).toBeUndefined();
     }
   });
 
@@ -991,7 +1047,7 @@ describe("guardable transitions", () => {
 
 describe("one authoritative read", () => {
   it("never pairs a cached policy value with an independently read authority revision", async () => {
-    const cache = createPolicyCache();
+    const cache = createPinnedPolicyCache();
     const { runtime } = createHarness(cache);
 
     await runtime.consentActivation.register(consentPolicy, context);

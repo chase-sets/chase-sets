@@ -14,7 +14,9 @@ export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices)
     }
 
     const requestedLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const items = await services.suggestItems(query, Number.isFinite(requestedLimit) ? requestedLimit : undefined);
+    const items = await services.suggestItems(query, Number.isFinite(requestedLimit) ? requestedLimit : undefined, {
+      signal: c.req.raw.signal,
+    });
 
     return c.json({ items, count: items.length });
   });
@@ -44,7 +46,7 @@ export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices)
           context,
         });
       } catch {
-        // CSAT publication is asynchronous and must not turn a successful
+        // Lifecycle publication must not turn a successful
         // search response into a failed request.
       }
     }

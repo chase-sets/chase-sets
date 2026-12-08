@@ -19,6 +19,7 @@ import {
 import type { AuthServices, RegistrationAdmissionHostConfig } from "../runtime-support/services";
 import type { AuthIdentityInvitationRow } from "../auth-support/identity-projection";
 import { registerRegistrationRoutes } from "./register-routes";
+import { qualifiesForFoundersWindow, requireRegistrationAdmission } from "./registration-gates";
 import type { AuthApiEnv } from "./support";
 import { createAuthApiClient } from "../../client";
 
@@ -77,7 +78,7 @@ function createServices() {
     },
     identity: {
       normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
-      getUserByEmail: vi.fn(async () => null),
+      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string } | null> => null),
       findPendingInvitationByEmail: vi.fn(async (_email: string): Promise<AuthIdentityInvitationRow | null> => null),
     },
     registrationAdmission,
@@ -134,6 +135,30 @@ describe("registration auth routes", () => {
     return Object.assign(new Error("synthetic Identity failure"), { status, body });
   }
 
+  it("account-profile-marker-scan: relays only the closed display-name rejection", async () => {
+    const services = createServices();
+    const marker = "account-profile-marker-scan";
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createPersonalIdentity: vi.fn(async () => {
+        throw identityError(400, { error: { code: "text_unsafe_link", message: marker } });
+      }),
+      enablePasswordCredential: vi.fn(),
+    });
+    const response = await buildApp(services).request("/register", {
+      method: "POST",
+      headers: registrationRequestHeaders("203.0.113.241"),
+      body: JSON.stringify({
+        email: "display-name-rejected@chasesets.test",
+        displayName: `${marker} http://test.example`,
+      }),
+    });
+    expect(response.status).toBe(400);
+    const body = await response.text();
+    expect(JSON.parse(body)).toEqual({ error: { code: "text_unsafe_link" } });
+    expect(body).not.toContain(marker);
+    expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+  });
+
   it.each(consentRejections)("relays the recognized $code rejection body unchanged", async (rejection) => {
     const services = createServices();
     const createPersonalIdentity = vi.fn(async () => {
@@ -187,6 +212,115 @@ describe("registration auth routes", () => {
     });
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual(body);
+  });
+
+  // The existing-email discriminator is the only conflict this route owns. Every
+  // row runs the real /register handler; only the server-normalized email match
+  // may answer email_already_taken, and the screening order before it is unchanged.
+  describe("existing-email conflict matrix", () => {
+    const existingEmail = "existing.user@chasesets.test";
+    const existingAccountCode = "email_already_taken";
+
+    function servicesWithExistingAccount(mode: RegistrationAdmissionHostConfig["mode"] = "open") {
+      const services = createServices();
+      services.registrationAdmission = { ...services.registrationAdmission, mode };
+      services.identity.getUserByEmail.mockImplementation(async (email: string) =>
+        email === existingEmail ? { user_id: "usr_existing" } : null,
+      );
+      return services;
+    }
+
+    function identityRefusal(status: number, body: unknown) {
+      const createPersonalIdentity = vi.fn(async () => {
+        throw identityError(status, body);
+      });
+      mockCreateIdentityAuthRequestClient.mockReturnValue({
+        createPersonalIdentity,
+        enablePasswordCredential: vi.fn(),
+      });
+      return createPersonalIdentity;
+    }
+
+    async function register(services: ReturnType<typeof createServices>, clientAddress: string, email: string) {
+      const response = await buildApp(services).request("/register", {
+        method: "POST",
+        headers: registrationRequestHeaders(clientAddress),
+        body: JSON.stringify({ email, password: "existing-password", displayName: "Existing User" }),
+      });
+      return { status: response.status, body: (await response.json()) as { error?: unknown } };
+    }
+
+    it("answers email_already_taken only for the server-normalized existing email, before any Identity effect", async () => {
+      const services = servicesWithExistingAccount();
+      const createPersonalIdentity = identityRefusal(409, { error: { code: "display_name_already_taken" } });
+
+      const result = await register(services, "198.51.100.10", "  Existing.User@ChaseSets.TEST ");
+
+      expect(result).toEqual({
+        status: 409,
+        body: { error: { code: existingAccountCode, message: "A user already exists for that email." } },
+      });
+      expect(services.identity.getUserByEmail).toHaveBeenCalledWith(existingEmail);
+      expect(createPersonalIdentity).not.toHaveBeenCalled();
+      expect(services.auth.hashPassword).not.toHaveBeenCalled();
+      expect(services.db.query).not.toHaveBeenCalled();
+      expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [21, 409, { error: { code: "display_name_already_taken", message: "Display name is already taken." } }],
+      [22, 409, { error: { code: "registration_operation_consent_disagreement", message: "Consent disagreement." } }],
+      [23, 409, { error: { code: "registration_operation_participant_disagreement", message: "Disagreement." } }],
+      [24, 409, { error: { code: "conflict", message: "Conflict." } }],
+      [25, 409, { error: { code: "unknown_conflict", message: "Conflict." } }],
+      [26, 409, "unstructured identity mutation conflict"],
+      [27, 400, { error: consentRejections[0] }],
+      [28, 400, { error: consentRejections[2] }],
+    ] as const)("keeps a distinct refusal for a new email (row %i: %i %j)", async (row, status, identityBody) => {
+      const services = servicesWithExistingAccount();
+      const createPersonalIdentity = identityRefusal(status, identityBody);
+
+      const result = await register(services, `198.51.100.${row}`, "New.User@ChaseSets.test");
+
+      expect(services.identity.getUserByEmail).toHaveBeenCalledWith("new.user@chasesets.test");
+      expect(createPersonalIdentity).toHaveBeenCalledOnce();
+      expect(result.status).toBe(status);
+      const code = (result.body.error as { code?: unknown } | undefined)?.code;
+      expect(code).toBe(
+        typeof identityBody === "string" ? "identity_mutation_conflict" : (identityBody.error as { code: string }).code,
+      );
+      expect(code).not.toBe(existingAccountCode);
+      expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    });
+
+    it("screens admission and disposable domains before the existing-email lookup, so neither enumerates", async () => {
+      const invitationOnly = servicesWithExistingAccount("invitation");
+      const admission = await register(invitationOnly, "198.51.100.230", existingEmail);
+      expect(admission.status).toBe(403);
+      expect(admission.body).toMatchObject({ error: { code: "registration_admission_required" } });
+      expect(invitationOnly.identity.getUserByEmail).not.toHaveBeenCalled();
+
+      const disposable = servicesWithExistingAccount();
+      disposable.identity.getUserByEmail.mockImplementation(async () => ({ user_id: "usr_existing" }));
+      const domain = await register(disposable, "198.51.100.231", "existing.user@mailinator.com");
+      expect(domain.status).toBe(403);
+      expect(domain.body).toMatchObject({ error: { code: "disposable_email_domain" } });
+      expect(disposable.identity.getUserByEmail).not.toHaveBeenCalled();
+    });
+
+    it("rate limits before the existing-email lookup", async () => {
+      const services = servicesWithExistingAccount();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect((await register(services, "198.51.100.232", existingEmail)).status).toBe(409);
+      }
+      services.identity.getUserByEmail.mockClear();
+
+      const limited = await register(services, "198.51.100.232", existingEmail);
+
+      expect(limited.status).toBe(429);
+      expect(limited.body).toMatchObject({ error: { code: "rate_limited", surface: "auth.register.ip" } });
+      expect(services.identity.getUserByEmail).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
@@ -793,5 +927,77 @@ describe("registration auth routes", () => {
       });
       expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("Founders Window qualification", () => {
+  const admittedSignup = { signup_id: "wls_admitted", beta_invitation_id: "bin_admitted", admitted_wave: 1 };
+  const pendingInvitation: AuthIdentityInvitationRow = {
+    invitation_id: "ivt_manual",
+    account_id: "acc_invited",
+    email: "new.user@chasesets.test",
+    role_key: "viewer",
+    status: "pending",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    accepted_by_user_id: null,
+    invited_by_user_id: "usr_inviter",
+    updated_at: new Date().toISOString(),
+  };
+
+  function arrange(mode: RegistrationAdmissionHostConfig["mode"], admitted: boolean, invited: boolean) {
+    const services = createServices();
+    const lookup = vi.fn(async (_email: string) => (admitted ? admittedSignup : null));
+    services.registrationAdmission = {
+      mode,
+      disposableEmailMode: "log-only",
+      disposableEmailDomains: [],
+      findAdmittedWaitlistSignupByEmail: lookup,
+    };
+    services.identity.findPendingInvitationByEmail.mockResolvedValue(invited ? pendingInvitation : null);
+    return { services: services as unknown as AuthServices, lookup };
+  }
+
+  const modes = ["invitation", "open"] as const;
+  const flags = [true, false] as const;
+  const matrix = modes.flatMap((mode) =>
+    flags.flatMap((admitted) => flags.map((invited) => ({ mode, admitted, invited }))),
+  );
+
+  it.each(matrix)(
+    "an admitted registration carries a founders start exactly when it qualifies: $mode, admitted $admitted, invited $invited",
+    async ({ mode, admitted, invited }) => {
+      const { services } = arrange(mode, admitted, invited);
+
+      const qualifies = await qualifiesForFoundersWindow(services, "new.user@chasesets.test");
+      const admission = await requireRegistrationAdmission(services, "new.user@chasesets.test");
+
+      expect(qualifies).toBe(mode === "invitation" && admitted);
+      expect(admission.ok).toBe(mode === "open" || admitted || invited);
+      if (admission.ok) {
+        expect(typeof admission.foundersBetaAccessStartedAt === "string").toBe(qualifies);
+      }
+    },
+  );
+
+  it("qualifies a mixed-case address by its normalized email", async () => {
+    const { services, lookup } = arrange("invitation", true, false);
+
+    await expect(qualifiesForFoundersWindow(services, "  New.User@ChaseSets.test ")).resolves.toBe(true);
+    expect(lookup).toHaveBeenCalledWith("new.user@chasesets.test");
+  });
+
+  it("never reads the wave in open mode and does not turn a failed lookup into not qualified", async () => {
+    const open = arrange("open", true, false);
+    await expect(qualifiesForFoundersWindow(open.services, "new.user@chasesets.test")).resolves.toBe(false);
+    expect(open.lookup).not.toHaveBeenCalled();
+
+    const failing = arrange("invitation", true, true);
+    failing.lookup.mockRejectedValue(new Error("synthetic wave lookup fault"));
+    await expect(qualifiesForFoundersWindow(failing.services, "new.user@chasesets.test")).rejects.toThrow(
+      "synthetic wave lookup fault",
+    );
+    await expect(requireRegistrationAdmission(failing.services, "new.user@chasesets.test")).rejects.toThrow(
+      "synthetic wave lookup fault",
+    );
   });
 });

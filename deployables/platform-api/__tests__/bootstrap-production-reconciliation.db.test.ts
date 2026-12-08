@@ -15,12 +15,20 @@ import {
   nonProductionDataProfiles,
   representativeCommerceStateDataProfiles,
   seedApiHostIfEmpty,
+  createApiHost,
+  createProjectionGroupLeasePort,
+  type ApiHostRuntime,
 } from "@chase-sets/platform-runtime/api";
+import { bootstrapPlatformControlPlane, type PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { publicPolicyValueKeys } from "@chase-sets/public-presence/server";
-import { settlementPayoutFeePolicy, type SettlementServices } from "@chase-sets/settlement/server";
+import {
+  settlementPayoutFeePolicy,
+  walletAdjustmentLimitsPolicy,
+  type SettlementServices,
+} from "@chase-sets/settlement/server";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import {
   assembleProductMeasurePublication,
@@ -32,15 +40,112 @@ import {
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import type { PlatformApiContextName } from "../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
-import { apiContextRegistry } from "../src/generated/api-context-registry";
-import { runRepresentativeCommerceState } from "../src/representative-commerce-state";
+import { apiContextRegistry } from "../src/context-registry";
+import {
+  runRepresentativeCommerceState,
+  syncRepresentativeProjection,
+  drainRepresentativeProjections,
+} from "../src/representative-commerce-state";
+import { syncBootstrapProjectionGroups } from "../src/bootstrap";
+import {
+  appendTargetItem,
+  createRecordingControlPlane,
+  createTargetRegistry,
+  deferred,
+  holdTargetLease,
+  readProjectedItems,
+  readTargetCheckpoint,
+  readTargetLeases,
+  TARGET_GROUP,
+  TARGET_LEASE_NAME,
+  type TargetProjectionHooks,
+} from "@chase-sets/platform-runtime/inline-seed-db-test-support";
 import {
   createPlatformApiBootstrapTestHarness,
   hasSettledWithin,
   holdSchemaBootstrapAdvisoryLock,
   listingPhotoStorage,
 } from "./bootstrap-db-test-support";
+
+const testProjectionGroupLeasePort = {
+  runWithLease: async <T>(_group: unknown, _signal: AbortSignal | undefined, work: (context: never) => Promise<T>) =>
+    work(undefined as never),
+};
 import type { PlatformApiTestPools } from "./bootstrap-db-test-support";
+
+type DirectCaller = "admin" | "representative" | "all-groups";
+
+async function directLeaseFixture() {
+  const targetPools = { platform: pools.control, target: pools.identity };
+  await bootstrapPlatformControlPlane(targetPools.platform);
+  await bootstrapContextDatabase(createTargetRegistry({})[0]!.module, targetPools.target);
+  const plane = createRecordingControlPlane(targetPools.platform);
+  const runtime = (hooks: TargetProjectionHooks = {}, revision = 1) =>
+    createApiHost(createTargetRegistry(hooks, revision), "platform-api", { pools: targetPools });
+  const port = createProjectionGroupLeasePort(plane.recording, "platform-api");
+  await appendTargetItem(targetPools, "item-1");
+  await syncBootstrapProjectionGroups(runtime(), "target", port);
+  const checkpoint = await readTargetCheckpoint(targetPools);
+  await appendTargetItem(targetPools, "item-2");
+  plane.trace.length = 0;
+  return { targetPools, plane, runtime, port, checkpoint };
+}
+
+function runDirectCaller(
+  caller: DirectCaller,
+  runtime: ApiHostRuntime,
+  controlPlane: PlatformControlPlane,
+  timeoutMs = 600_000,
+): Promise<void> {
+  const port = createProjectionGroupLeasePort(controlPlane, "platform-api");
+  if (caller === "admin") return syncBootstrapProjectionGroups(runtime, "target", port, timeoutMs);
+  if (caller === "representative") return syncRepresentativeProjection(runtime, port, "target", "items", { timeoutMs });
+  return drainRepresentativeProjections(runtime, port);
+}
+
+async function expectDirectContention(caller: DirectCaller, holderOwner?: string) {
+  const fixture = await directLeaseFixture();
+  const { targetPools, plane, runtime, port, checkpoint } = fixture;
+  const held = deferred();
+  const yieldGate = deferred();
+  const holder = holderOwner ? await holdTargetLease(plane.controlPlane, holderOwner) : undefined;
+  const sameHost = holder
+    ? undefined
+    : port.runWithLease(TARGET_GROUP, undefined, async () => {
+        held.resolve();
+        await yieldGate.promise;
+      });
+  if (sameHost) await held.promise;
+  const resets = vi.fn(async (db: PgQueryable) => {
+    await db.query("DELETE FROM projected_items");
+  });
+  const run = runDirectCaller(caller, runtime({ onReset: resets }, 2), plane.recording);
+  // Attach a handler before inspecting the blocked work, including when a mutant rejects early.
+  const outcome = run.then(
+    () => null,
+    (error: unknown) => error,
+  );
+  try {
+    await vi.waitFor(() => expect(plane.seedAttempts()).toBeGreaterThanOrEqual(sameHost ? 3 : 2), { timeout: 20_000 });
+    expect(resets).not.toHaveBeenCalled();
+    expect(await readProjectedItems(targetPools)).toEqual(["item-1"]);
+    expect(await readTargetCheckpoint(targetPools)).toEqual(checkpoint);
+    const acquired = plane.trace.filter((entry) => entry.operation === "acquired");
+    expect(acquired).toHaveLength(sameHost ? 1 : 0);
+    if (sameHost) {
+      const missed = plane.trace.find((entry) => entry.operation === "missed")!;
+      expect(missed.ownerId).not.toBe(acquired[0]!.ownerId);
+    }
+  } finally {
+    yieldGate.resolve();
+    await sameHost;
+    await holder?.release();
+    await outcome;
+  }
+  await expect(run).resolves.toBeUndefined();
+  expect(await readProjectedItems(targetPools)).toEqual(["item-1", "item-2"]);
+  expect(await readTargetLeases(plane.controlPlane)).toEqual([]);
+}
 
 const measureAppendTrace = vi.hoisted(() => ({ inputs: null as AppendToStreamInput[] | null }));
 vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
@@ -188,7 +293,9 @@ async function ensureRepresentativeProductContentsTestMeasureProfile(
   const catalogServices = runtime.services.catalog as ReturnType<typeof catalogModule.createServices>;
   await catalogServices.productMeasures.upsertProfile({
     profileId: "pmp_representative_commerce_resume_test_card",
-    key: "representative-commerce-resume-test-card",
+    // The key is written into every Product's measureVersion. The 85-Product publication case needs that length to
+    // stay larger than one event.
+    key: "representative-commerce-resume-test-card-profile",
     name: "Representative commerce resume test card",
     matchBlueprintId: catalogSeedIds.blueprints.pokemonCardSingle,
     precedence: 5,
@@ -196,7 +303,7 @@ async function ensureRepresentativeProductContentsTestMeasureProfile(
     unitWidthInches: 2.5,
     unitHeightInches: 0.012,
     unitWeightOunces: 0.064,
-    physicalFlags: ["raw-card", "bendable"],
+    physicalFlags: ["bendable"],
     stackBehavior: "stackable-thickness",
     confidence: "conservative-estimate",
   });
@@ -229,8 +336,162 @@ async function runRepresentativeIdentitySeed(runtime: ReturnType<typeof createId
     enabledDataProfiles: representativeCommerceStateDataProfiles,
     environmentName: "test",
     runtimeProfile: "public",
+    projectionGroupLeasePort: testProjectionGroupLeasePort,
   });
 }
+
+describe("inline-seed-direct-lease", () => {
+  it("inline-seed-direct-lease: admin waits for a worker before resetting or advancing", async () => {
+    await expectDirectContention("admin", "platform-worker-1");
+  });
+
+  it("inline-seed-direct-lease: representative sync waits for a projection operation before resetting", async () => {
+    await expectDirectContention("representative", "platform-worker-1:projection-operations");
+  });
+
+  it("inline-seed-direct-lease: all-group drain refuses live same-host reentry until release", async () => {
+    await expectDirectContention("all-groups");
+  });
+
+  it("inline-seed-direct-lease: no-groups admin and all-group paths refuse ungrouped runners without writes", async () => {
+    const { targetPools, plane, runtime, checkpoint } = await directLeaseFixture();
+    const ungrouped = { ...runtime(), projectionGroups: [] };
+    await expect(runDirectCaller("admin", ungrouped, plane.recording)).rejects.toThrow(/ungrouped subscriptions/);
+    await expect(runDirectCaller("all-groups", ungrouped, plane.recording)).rejects.toThrow(/ungrouped subscriptions/);
+    expect(plane.trace).toEqual([]);
+    expect(await readProjectedItems(targetPools)).toEqual(["item-1"]);
+    expect(await readTargetCheckpoint(targetPools)).toEqual(checkpoint);
+  });
+
+  it("inline-seed-direct-lease: admin miss times out and never acquires after the holder later expires", async () => {
+    const { targetPools, plane, runtime, checkpoint } = await directLeaseFixture();
+    const holder = await holdTargetLease(plane.controlPlane, "platform-worker-1", { ttlMs: 3_000 });
+    await expect(runDirectCaller("admin", runtime({}, 2), plane.recording, 1_000)).rejects.toMatchObject({
+      name: "SeedApiHostSubstepTimeoutError",
+      code: "BOOTSTRAP_SEED_SUBSTEP_TIMEOUT",
+    });
+    const attempts = plane.seedAttempts();
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    await vi.waitFor(
+      async () => {
+        const expired = await targetPools.platform.query(
+          "SELECT 1 FROM platform_control_leases WHERE lease_name = $1 AND expires_at <= now()",
+          [TARGET_LEASE_NAME],
+        );
+        expect(expired.rowCount).toBe(1);
+      },
+      { timeout: 5_000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(plane.seedAttempts()).toBe(attempts);
+    expect(await readProjectedItems(targetPools)).toEqual(["item-1"]);
+    expect(await readTargetCheckpoint(targetPools)).toEqual(checkpoint);
+    expect(await readTargetLeases(plane.controlPlane)).toEqual([
+      { ownerId: holder.lease.ownerId, fencingToken: holder.lease.fencingToken },
+    ]);
+    await holder.release();
+  });
+
+  it("inline-seed-direct-lease: representative timeout awaits late acquisition and exact-token cleanup", async () => {
+    const { targetPools, plane, runtime, checkpoint } = await directLeaseFixture();
+    const acquiredGate = deferred();
+    const returnGate = deferred();
+    const delayed: PlatformControlPlane = {
+      ...plane.recording,
+      acquireLease: async (input) => {
+        const lease = await plane.recording.acquireLease(input);
+        acquiredGate.resolve();
+        await returnGate.promise;
+        return lease;
+      },
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let rejected = false;
+      const run = runDirectCaller("representative", runtime({}, 2), delayed, 1_000).catch((error: unknown) => {
+        rejected = true;
+        throw error;
+      });
+      const assertion = expect(run).rejects.toThrow(
+        "Representative commerce state step 'sync target.items' exceeded 1000ms",
+      );
+      await acquiredGate.promise;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(rejected).toBe(false);
+      returnGate.resolve();
+      await assertion;
+      const acquired = plane.trace.filter((entry) => entry.operation === "acquired");
+      expect(acquired).toHaveLength(1);
+      expect(plane.trace.filter((entry) => entry.operation === "released")).toEqual(
+        acquired.map((entry) => ({ ...entry, operation: "released" })),
+      );
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(plane.seedAttempts()).toBe(1);
+      expect(await readTargetLeases(plane.controlPlane)).toEqual([]);
+      expect(await readProjectedItems(targetPools)).toEqual(["item-1"]);
+      expect(await readTargetCheckpoint(targetPools)).toEqual(checkpoint);
+    } finally {
+      returnGate.resolve();
+      vi.useRealTimers();
+    }
+  });
+
+  async function expectDirectRenewalLoss(caller: "admin" | "all-groups") {
+    const { targetPools, plane, runtime, checkpoint } = await directLeaseFixture();
+    let thief: Awaited<ReturnType<typeof holdTargetLease>> | undefined;
+    const steal = async () => {
+      await targetPools.platform.query(
+        "UPDATE platform_control_leases SET expires_at = now() - interval '1 second' WHERE lease_name = $1",
+        [TARGET_LEASE_NAME],
+      );
+      thief = await holdTargetLease(plane.controlPlane, "platform-worker-2");
+      vi.advanceTimersByTime(30_000);
+      await Promise.all(plane.renewals);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const hooks: TargetProjectionHooks =
+        caller === "admin"
+          ? {
+              onReset: async (db) => {
+                await db.query("DELETE FROM projected_items");
+                await steal();
+              },
+            }
+          : {
+              beforeProject: async (itemId) => {
+                if (itemId === "item-2") await steal();
+              },
+            };
+      await expect(
+        runDirectCaller(caller, runtime(hooks, caller === "admin" ? 2 : 1), plane.recording),
+      ).rejects.toThrow(`Lost lease '${TARGET_LEASE_NAME}'.`);
+      expect(plane.trace).toContainEqual(expect.objectContaining({ operation: "renewal-refused" }));
+      const acquired = plane.trace.filter((entry) => entry.operation === "acquired");
+      expect(acquired).toHaveLength(1);
+      expect(plane.trace.filter((entry) => entry.operation === "released")).toEqual(
+        acquired.map((entry) => ({ ...entry, operation: "released" })),
+      );
+      expect(await readProjectedItems(targetPools)).toEqual(["item-1"]);
+      expect(await readTargetCheckpoint(targetPools)).toEqual(checkpoint);
+      expect(await readTargetLeases(plane.controlPlane)).toEqual([
+        { ownerId: "platform-worker-2", fencingToken: thief!.lease.fencingToken },
+      ]);
+    } finally {
+      vi.useRealTimers();
+      await thief?.release();
+    }
+  }
+
+  it("inline-seed-direct-lease: admin renewal loss rolls back reset and releases only its exact token", async () => {
+    await expectDirectRenewalLoss("admin");
+  });
+
+  it("inline-seed-direct-lease: all-group renewal loss rolls back drain and preserves the successor lease", async () => {
+    await expectDirectRenewalLoss("all-groups");
+  });
+});
 
 describe("platform api bootstrap production reconciliation", () => {
   it("payout-fee-console-and-resolve bootstraps every whitelisted value in the production landing profile", async () => {
@@ -255,6 +516,7 @@ describe("platform api bootstrap production reconciliation", () => {
         enabledDataProfiles: productionLikeDataProfiles,
         environmentName: "production",
         runtimeProfile: "landing",
+        projectionGroupLeasePort: testProjectionGroupLeasePort,
       } as const;
       const settlementContext = runtime.mountedContexts.find((context) => context.contextName === "settlement");
       if (!settlementContext) throw new Error("Expected Settlement to be mounted in the landing profile.");
@@ -419,6 +681,47 @@ describe("platform api bootstrap production reconciliation", () => {
           "settlement.payout-fee.monthly": { value: "0.50", currency: "USD" },
         },
       });
+
+      // The Wallet Adjustment limits policy has no route of its own: the console is its only authoring path.
+      const limitsPolicyKey = walletAdjustmentLimitsPolicy.policyKey;
+      const listPolicyConsoleItems = async () => {
+        const consoleResponse = await app.request("/api/platform/policy-console");
+        expect(consoleResponse.status).toBe(200);
+        return ((await consoleResponse.json()) as typeof listBody).items;
+      };
+      await expect(settlementServices.walletAdjustments.resolveLimits()).resolves.toEqual(
+        walletAdjustmentLimitsPolicy.defaultValue,
+      );
+      expect(await listPolicyConsoleItems()).toContainEqual(
+        expect.objectContaining({
+          policyKey: limitsPolicyKey,
+          status: "fallback",
+          value: walletAdjustmentLimitsPolicy.defaultValue,
+        }),
+      );
+
+      const haltedLimits = { ...walletAdjustmentLimitsPolicy.defaultValue, haltNewActions: true };
+      const limitsRevisionResponse = await app.request(`/api/platform/policy-console/${limitsPolicyKey}/revisions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          value: haltedLimits,
+          status: "active",
+          effectiveFrom: "2026-01-01T00:00:00.000Z",
+        }),
+      });
+      expect(limitsRevisionResponse.status).toBe(201);
+      await expect(limitsRevisionResponse.json()).resolves.toMatchObject({ version: 1, scheduled: false });
+
+      await drainLocalProjectionHandlerSets(
+        "settlement",
+        landingPools.settlement,
+        settlementServices.policies.projectors,
+      );
+      expect(await listPolicyConsoleItems()).toContainEqual(
+        expect.objectContaining({ policyKey: limitsPolicyKey, status: "active", value: haltedLimits }),
+      );
+      await expect(settlementServices.walletAdjustments.resolveLimits()).resolves.toEqual(haltedLimits);
     } finally {
       await closePlatformApiPools(landingPools);
     }
@@ -507,6 +810,7 @@ describe("platform api bootstrap production reconciliation", () => {
       enabledDataProfiles: productionLikeDataProfiles,
       environmentName: "production",
       runtimeProfile: "public",
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
       schemaBootstrap: {
         lockAcquisitionTimeoutMs: 120_000,
         lockTimeoutMs: 50,
@@ -622,12 +926,14 @@ describe("platform api bootstrap production reconciliation", () => {
     const firstBootstrap = seedApiHostIfEmpty(apiContextRegistry, "platform-api", firstRuntime, {
       enabledDataProfiles: productionLikeDataProfiles,
       environmentName: "staging",
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
       runtimeProfile: "public",
       schemaBootstrap,
     });
     const secondBootstrap = seedApiHostIfEmpty(apiContextRegistry, "platform-api", secondRuntime, {
       enabledDataProfiles: productionLikeDataProfiles,
       environmentName: "staging",
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
       runtimeProfile: "public",
       schemaBootstrap,
     });
@@ -647,6 +953,9 @@ describe("platform api bootstrap production reconciliation", () => {
       `SELECT COUNT(*) AS migration_count FROM ${SCHEMA_MIGRATIONS_TABLE}`,
     );
     expect(Number(migrations.rows[0]?.migration_count ?? 0)).toBeGreaterThan(0);
+
+    // Neither production-like bootstrap published Product Measures or ran the Catalog reaction's catch-up.
+    await expectCatalogReactionPublishesProductMeasures(firstRuntime);
   }, 240_000);
 
   it("limits and reconciles every production-like seed context against current-code state", async () => {
@@ -661,6 +970,7 @@ describe("platform api bootstrap production reconciliation", () => {
     const bootstrapOptions = {
       enabledDataProfiles: productionLikeDataProfiles,
       environmentName: "staging",
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
     } as const;
     const reconciliationAttempts = new Map<string, number[]>();
     const productionSeedContextNames = runtime.mountedContexts
@@ -804,6 +1114,7 @@ describe("platform api bootstrap production reconciliation", () => {
     const bootstrapOptions = {
       enabledDataProfiles: productionLikeDataProfiles,
       environmentName: "production",
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
     } as const;
 
     await seedApiHostIfEmpty(apiContextRegistry, "platform-api", runtime, bootstrapOptions);
@@ -1237,6 +1548,173 @@ describe("platform api bootstrap production reconciliation", () => {
     expect(await countRepresentativeIdentityCreationEvents(pools.identity)).toEqual(beforeCounts);
   }, 120_000);
 
+  // Runs on a host whose production-like bootstrap has completed and whose subscriptions have not drained since.
+  // The test makes no resolve call: every Product Measure Publication below comes from the Catalog reaction.
+  async function expectCatalogReactionPublishesProductMeasures(
+    runtime: ReturnType<typeof createPlatformApiHost>,
+  ): Promise<void> {
+    const measureStreamEvents = async (): Promise<readonly string[]> =>
+      (
+        await pools.catalog.query<Readonly<{ stream_id: string }>>(
+          `SELECT stream_id
+           FROM event_store_events
+           WHERE stream_id LIKE 'catalog.product-measures-%'
+           ORDER BY global_position`,
+        )
+      ).rows.map((row) => row.stream_id);
+    const publicationCount = async (catalogItemId: string): Promise<number> => {
+      const result = await pools.catalog.query<Readonly<{ count: string }>>(
+        `SELECT COUNT(*) AS count
+         FROM event_store_events
+         WHERE stream_id = $1
+           AND event_type = ANY($2::text[])`,
+        [
+          `catalog.product-measures-${catalogItemId}`,
+          ["catalog.catalog-item.product-measures-resolved", productMeasurePublicationCompleted],
+        ],
+      );
+      return Number(result.rows[0]?.count ?? 0);
+    };
+    const reactionCheckpoints = await pools.catalog.query(
+      "SELECT 1 FROM event_subscription_checkpoints WHERE projection_name = 'catalog-product-measure-resolution'",
+    );
+    // The production profiles publish no measures and never run the reaction's catch-up.
+    expect(await measureStreamEvents()).toEqual([]);
+    expect(reactionCheckpoints.rows).toHaveLength(0);
+
+    const catalogContext = runtime.mountedContexts.find((context) => context.contextName === "catalog");
+    if (!catalogContext) {
+      throw new Error("Expected the production-like host to mount Catalog.");
+    }
+    // Catalog's own projections only: the reaction is not one of them, so it stays unrun until the drains below.
+    const projectCatalog = () =>
+      drainLocalProjectionHandlerSets(
+        catalogContext.contextName,
+        catalogContext.pool,
+        catalogContext.projectionHandlerSets,
+      );
+    const catalogServices = runtime.services.catalog as ReturnType<typeof catalogModule.createServices>;
+    const context = {
+      tenantId: "tnt_measure_reaction" as never,
+      audit: {
+        performedByUserId: "usr_measure_reaction" as never,
+        forAccountId: "acc_measure_reaction" as never,
+      },
+    };
+    const text = (en: string) => ({ defaultLocale: "en" as const, values: { en } });
+    const blueprintId = "bpr_measure_reaction";
+    const displayTemplateStreamId = "catalog.display-template-dtp_measure_reaction";
+    await catalogServices.blueprints.commandHandler({
+      streamId: `catalog.blueprint-${blueprintId}`,
+      command: {
+        type: "CreateBlueprint",
+        blueprintId: blueprintId as never,
+        key: "measure-reaction",
+        name: text("Measure reaction"),
+        description: text("Product Measure reaction proof"),
+      },
+      context,
+    });
+    await catalogServices.blueprints.commandHandler({
+      streamId: `catalog.blueprint-${blueprintId}`,
+      command: { type: "PublishBlueprint" },
+      context,
+    });
+    await projectCatalog();
+    await catalogServices.displayTemplates.commandHandler({
+      streamId: displayTemplateStreamId,
+      command: {
+        type: "CreateDisplayTemplate",
+        displayTemplateId: "dtp_measure_reaction" as never,
+        key: "measure-reaction",
+        name: text("Measure reaction"),
+        description: text("Product Measure reaction proof"),
+        target: { kind: "blueprint", id: blueprintId },
+        priority: 10,
+        titleTemplate: "{item.title}",
+        subtitleTemplate: null,
+      },
+      context,
+    });
+    await catalogServices.displayTemplates.commandHandler({
+      streamId: displayTemplateStreamId,
+      command: { type: "PublishDisplayTemplate" },
+      context,
+    });
+    await projectCatalog();
+    await catalogServices.productMeasures.upsertProfile({
+      profileId: "pmp_measure_reaction",
+      key: "measure-reaction",
+      name: "Measure reaction",
+      matchBlueprintId: blueprintId,
+      precedence: 5,
+      unitLengthInches: 3.5,
+      unitWidthInches: 2.5,
+      unitHeightInches: 0.012,
+      unitWeightOunces: 0.064,
+      physicalFlags: ["bendable"],
+      stackBehavior: "stackable-thickness",
+      confidence: "conservative-estimate",
+    });
+
+    const publishCatalogItem = async (catalogItemId: string) => {
+      const streamId = `catalog.item-${catalogItemId}`;
+      await catalogServices.items.commandHandler({
+        streamId,
+        command: {
+          type: "CreateCatalogItem",
+          itemId: catalogItemId as never,
+          title: text(catalogItemId),
+          subtitle: null,
+          description: text("Product Measure reaction proof"),
+        },
+        context,
+      });
+      await catalogServices.items.commandHandler({
+        streamId,
+        command: { type: "AssignBlueprintToCatalogItem", blueprintId: blueprintId as never },
+        context,
+      });
+      await projectCatalog();
+      await catalogServices.items.commandHandler({ streamId, command: { type: "PublishCatalogItem" }, context });
+    };
+    const expectPublishedMeasures = async (catalogItemId: string) => {
+      const resolved = await pools.catalog.query<Readonly<{ product_id: string }>>(
+        "SELECT product_id FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
+        [catalogItemId],
+      );
+      const supply = await pools.marketplace.query<Readonly<{ product_measure_snapshots: ProductMeasureSnapshot[] }>>(
+        "SELECT product_measure_snapshots FROM marketplace_catalog_items WHERE catalog_item_id = $1",
+        [catalogItemId],
+      );
+      expect(resolved.rows.map((row) => row.product_id)).toEqual([`${catalogItemId}::`]);
+      expect(supply.rows).toHaveLength(1);
+      expect(supply.rows[0]!.product_measure_snapshots.map(({ productId }) => productId)).toEqual([
+        `${catalogItemId}::`,
+      ]);
+      expect(await publicationCount(catalogItemId)).toBe(1);
+    };
+
+    // Published before the reaction's first run: its catch-up from the first Catalog event covers the item.
+    const publishedBefore = "cat_measure_reaction_before";
+    await publishCatalogItem(publishedBefore);
+    expect(await measureStreamEvents()).toEqual([]);
+    await drainContextRuntime(runtime);
+    await expectPublishedMeasures(publishedBefore);
+
+    // Published after the reaction has run.
+    const publishedAfter = "cat_measure_reaction_after";
+    await publishCatalogItem(publishedAfter);
+    expect(await publicationCount(publishedAfter)).toBe(0);
+    await drainContextRuntime(runtime);
+    await expectPublishedMeasures(publishedAfter);
+    await expectPublishedMeasures(publishedBefore);
+
+    const settled = await measureStreamEvents();
+    await drainContextRuntime(runtime);
+    expect(await measureStreamEvents()).toEqual(settled);
+  }
+
   it("publishes the existing 85-Product bootstrap profile atomically through context and replaces all six consumer tables", async () => {
     const runtime = createPlatformApiHost({
       runtimeProfile: "public",
@@ -1250,6 +1728,7 @@ describe("platform api bootstrap production reconciliation", () => {
     await seedApiHostIfEmpty(apiContextRegistry, "platform-api", runtime, {
       enabledDataProfiles: nonProductionDataProfiles,
       environmentName: "test",
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
     });
     await drainContextRuntime(runtime);
     await ensureRepresentativeProductContentsTestMeasureProfile(runtime);

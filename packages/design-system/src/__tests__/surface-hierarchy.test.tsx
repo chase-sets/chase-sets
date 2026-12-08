@@ -13,7 +13,6 @@ import {
   Card,
   DetailPanel,
   DetailConfidenceModule,
-  FormPanel,
   Inset,
   KeyValueList,
   MarketplaceDashboardPanel,
@@ -738,7 +737,6 @@ describe("Surface elevation guard", () => {
   });
 
   it.each([
-    ["public-presence shell #8270", "bounded-contexts/public-presence/features/waitlist/ui/public-pages.tsx"],
     ["payments root #8272", "bounded-contexts/payments/features/payments/ui/account-payment/account-payment-page.tsx"],
     ["design-system emitter #8273", "packages/design-system/src/components/checkout/status.tsx"],
   ])("restores exactly the owned historical omission: %s", (name, file) => {
@@ -1124,7 +1122,6 @@ describe("composed Card intent", () => {
   it("classifies every Card root exactly once with ruled intent after every spread", () => {
     const intent: Record<string, "tinted" | "elevated"> = {
       PriceBreakdown: "tinted",
-      ListingPurchasePanel: "elevated",
       OrderIntentSummary: "tinted",
       OrderProtectionModule: "tinted",
       PaymentRecoveryPanel: "tinted",
@@ -1135,7 +1132,6 @@ describe("composed Card intent", () => {
       OfferCard: "elevated",
       MarketplaceDashboardPanel: "tinted",
       SearchFilterPanel: "tinted",
-      AccountTrustCard: "elevated",
       RatingDistribution: "tinted",
       ActorIdentityCue: "tinted",
       DetailPanel: "tinted",
@@ -1144,7 +1140,6 @@ describe("composed Card intent", () => {
       CategoryTile: "elevated",
       FeatureCard: "elevated",
       TokenSwatch: "tinted",
-      FormPanel: "tinted",
     };
     const roots = productionCardEmitters().roots;
     expect(roots.map(({ owner }) => owner.split("#")[1]).sort()).toEqual(Object.keys(intent).sort());
@@ -1199,10 +1194,6 @@ describe("composed Card intent", () => {
       rootElement(<MarketplaceDashboardPanel title="Operations" metrics={[{ label: "Ready", value: "1" }]} />)
         .className,
     ).toBe(cardElevationMatrix.tinted.default);
-  });
-
-  it("renders FormPanel in its own tinted furniture cell without glow", () => {
-    expect(rootElement(<FormPanel glow>Form content</FormPanel>).className).toBe(cardElevationMatrix.tinted.default);
   });
 
   it("renders OfferCard in its own elevated entity cell", () => {

@@ -5,5 +5,6 @@ export { resolvePublicPolicyArticle } from "./features/help/integrations/resolve
 export { publicPolicyValueKeys } from "./features/help/domain/public-policy-value-whitelist.mjs";
 export { findPublicHelpArticleByPath } from "./features/help/domain/article-catalog";
 export type { PublicPolicySource, PublicPolicyValuesResponse } from "./features/help/api/public-policy-values";
-export { findAdmittedWaitlistSignupByEmail } from "./features/waitlist/read-model/queries";
+export { createAdmittedWaitlistSignupLookup } from "./features/waitlist/read-model/queries";
 export { betaWavePolicy } from "./features/waitlist/domain/wave-policy";
+export { createPublicPresencePolicyConsoleSource } from "./support/runtime-support/policy-console-source";

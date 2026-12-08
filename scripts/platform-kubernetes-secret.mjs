@@ -2,8 +2,20 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 import process from "node:process";
-import { buildPlatformHelmValues, platformHelmPreviewPostgresName } from "./render-platform-helm-values.mjs";
+import {
+  buildPlatformHelmValues,
+  managedPostgresCaItemPath,
+  managedPostgresCaMountPath,
+  platformEnvironmentComponents,
+  platformHelmPreviewPostgresName,
+} from "./render-platform-helm-values.mjs";
+import { managedPostgresConnectionUrl } from "./terraform-state-database-urls.mjs";
+
+// Pods read the cluster CA from the managed Postgres CA Secret volume; every staging and
+// production runtime URL names exactly this file as its verify-full sslrootcert.
+export const managedPostgresPodCaPath = posix.join(managedPostgresCaMountPath, managedPostgresCaItemPath);
 
 const defaultGeneratedBy = "node ./scripts/platform-kubernetes-secret.mjs";
 const previewPostgresAdminUrlKey = "PLATFORM_PREVIEW_POSTGRES_ADMIN_URL";
@@ -14,16 +26,31 @@ export const managedPostgresCaSecretName = "chase-sets-platform-runtime";
 export const managedPostgresCaSecretKey = "managed-postgres-ca.crt";
 export const managedPostgresCaFieldManager = "chase-sets-managed-postgres-ca";
 
+// Without explicit values, the key set also covers the components only this environment deploys,
+// so a key that no base component reads (the public app's Discord invite) is still written. A caller
+// that passes its own values owns the whole component set, unless it passes environmentComponents too.
 export function collectPlatformSecretKeys(values, options = {}) {
+  const environmentComponents =
+    options.environmentComponents ?? (values ? {} : platformEnvironmentComponents(options.deploymentEnvironment));
   values ??= buildPlatformHelmValues({ deploymentEnvironment: options.deploymentEnvironment });
+  const env = options.env ?? process.env;
   const keys = new Set();
+  const components = [
+    ...Object.values(values.components ?? {}),
+    ...Object.values(environmentComponents).filter((component) => component.enabled !== false),
+  ];
 
-  for (const component of Object.values(values.components ?? {})) {
+  for (const component of components) {
     for (const entry of component.env ?? []) {
-      // An optional key is installed by its own field manager (the staging evidence
-      // window), so the deploy neither supplies nor claims it.
-      if (entry.secret && !entry.optional) {
-        keys.add(entry.secretKey ?? entry.name);
+      if (!entry.secret) continue;
+      const key = entry.secretKey ?? entry.name;
+      // The production deploy owns the Payments overlap key only while rotating.
+      // Other optional keys (e.g. the staging evidence window) have their own field manager.
+      if (
+        !entry.optional ||
+        (key === "STRIPE_WEBHOOK_SECRET_PREVIOUS" && options.deploymentEnvironment === "production" && env[key]?.trim())
+      ) {
+        keys.add(key);
       }
     }
   }
@@ -94,7 +121,7 @@ export function buildManagedPostgresDatabaseEnv(options) {
     if (!database?.name || !user?.name || !user?.password) {
       throw new Error(`${capitalize(environment)} Terraform state is missing database/user data for '${contextName}'.`);
     }
-    return postgresManagedUrl({
+    return managedPostgresPodUrl({
       username: user.name,
       password: user.password,
       host: clusterAttrs.host,
@@ -117,7 +144,7 @@ export function buildManagedPostgresDatabaseEnv(options) {
     ) {
       throw new Error(`${capitalize(environment)} Terraform state is missing a transaction pool for '${contextName}'.`);
     }
-    return postgresManagedUrl({
+    return managedPostgresPodUrl({
       username,
       password,
       host: pool.host,
@@ -188,6 +215,11 @@ export function exportManagedPostgresDatabaseEnv(options) {
   return { keyCount: lines.length, keys: Object.keys(databaseEnv) };
 }
 
+function environmentComponentsFor(options, deploymentEnvironment) {
+  if (options.environmentComponents) return options.environmentComponents;
+  return options.values ? {} : platformEnvironmentComponents(deploymentEnvironment, { repoRoot: options.repoRoot });
+}
+
 export function buildPlatformSecretManifest(options = {}) {
   return buildPlatformSecretBundle(options).runtimeSecret;
 }
@@ -197,11 +229,13 @@ export function buildPlatformSecretBundle(options = {}) {
   const deploymentEnvironment =
     options.deploymentEnvironment ?? options.env?.DEPLOYMENT_ENVIRONMENT ?? process.env.DEPLOYMENT_ENVIRONMENT;
   const values = options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot, deploymentEnvironment });
+  const environmentComponents = environmentComponentsFor(options, deploymentEnvironment);
   const secretName = options.secretName ?? values.global?.existingSecretName;
   const namespace = options.namespace;
   const observabilityEnabled = options.observabilityEnabled ?? env.OBSERVABILITY_ENABLED ?? true;
   const secretKeys =
-    options.secretKeys ?? collectPlatformSecretKeys(values, { deploymentEnvironment, observabilityEnabled });
+    options.secretKeys ??
+    collectPlatformSecretKeys(values, { deploymentEnvironment, observabilityEnabled, env, environmentComponents });
   const previewPostgres = buildPreviewPostgresSecretMaterial({ ...options, values, env, secretKeys });
   const collectorTokenKey = values.observability?.exporter?.secretKey;
   const collectorRuntimeEnv =
@@ -535,16 +569,18 @@ function previewDatabaseUser(contextName) {
 }
 
 function postgresUrl({ username, password, host, port, database }) {
-  // The disposable in-cluster preview Postgres does not serve SSL, and the
-  // shared pool factory force-upgrades URLs without an explicit sslmode to
-  // verified SSL for non-local hosts. Preview URLs must therefore state
-  // sslmode=disable; staging/production URLs are never synthesized here and
-  // keep their managed-cluster sslmode=require shape.
+  // The disposable in-cluster preview Postgres does not serve SSL. The runtime
+  // pool admits sslmode=disable only for this release's preview Service, which
+  // the chart also renders into each pod, under DEPLOYMENT_ENVIRONMENT=preview,
+  // and refuses a missing mode for non-loopback hosts.
   return `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}?sslmode=disable`;
 }
 
-function postgresManagedUrl({ username, password, host, port, database }) {
-  return `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}?sslmode=require`;
+function managedPostgresPodUrl({ username, password, host, port, database }) {
+  return managedPostgresConnectionUrl(
+    `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}`,
+    managedPostgresPodCaPath,
+  );
 }
 
 function capitalize(value) {
@@ -583,9 +619,16 @@ async function applyManifest(options) {
 export function summarizePlatformSecret(options = {}) {
   const deploymentEnvironment = options.deploymentEnvironment ?? options.env?.DEPLOYMENT_ENVIRONMENT;
   const values = options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot, deploymentEnvironment });
+  const environmentComponents = environmentComponentsFor(options, deploymentEnvironment);
   const observabilityEnabled = options.observabilityEnabled ?? options.env?.OBSERVABILITY_ENABLED ?? true;
   const secretKeys =
-    options.secretKeys ?? collectPlatformSecretKeys(values, { deploymentEnvironment, observabilityEnabled });
+    options.secretKeys ??
+    collectPlatformSecretKeys(values, {
+      deploymentEnvironment,
+      observabilityEnabled,
+      env: options.env,
+      environmentComponents,
+    });
   const previewPostgres = buildPreviewPostgresSecretMaterial({
     ...options,
     values,

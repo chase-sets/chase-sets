@@ -5,11 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { enumerateGuardImportCandidates } from "./check-structure/module-resolution.mjs";
+import { enumerateGuardImportCandidates, loadModuleResolutionContext } from "./check-structure/module-resolution.mjs";
 import { deriveGuardCandidateProvenance } from "./check-structure/guard-candidate-provenance.mjs";
-import { listNonTestTypeScriptModules } from "./check-structure/sql-execution-surface.mjs";
+import { classifySqlExecutionSurface, listNonTestTypeScriptModules } from "./check-structure/sql-execution-surface.mjs";
 import { enumerateTrackedRoots } from "./check-structure/authoritative-stream-read-classification.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { buildReviewedSurfaceInventory } from "./release-qualification-scope-inventory.mjs";
+import { evaluateReleaseQualificationApplicability } from "./release-qualification-scope-applicability.mjs";
 import {
   RELEASE_QUALIFICATION_APPLICABILITY_KINDS,
   RELEASE_QUALIFICATION_APPLICABILITY_BINDINGS,
@@ -29,6 +31,15 @@ const classifierPath = path.join(repoRoot, "scripts", "release-qualification-sco
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 it("registers the production lock monitor as advisory, not release selection or deployment", () => {
   expect(releaseQualificationScopeRegistry.workflows["platform-production-lock-monitor.yml"]).toBe("ci");
+});
+it("applies persistent release qualification to changes in reusable preview teardown", () => {
+  const filePath = ".github/workflows/platform-preview-cleanup-worker.yml";
+  const record = runFixture({
+    files: [{ path: filePath, status: "M", content: readFileSync(path.join(repoRoot, filePath), "utf8") }],
+  });
+  expect(record.class).toBe("persistent_required");
+  expect(record.reasonCodes).toContain("deployment_release_workflow");
+  expect(record.failClosed).toBeNull();
 });
 const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
 const git = (args) => execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
@@ -983,14 +994,64 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
 
   it("classifies every discovered caller persistent_required unless a reviewed ruling covers it", () => {
     expect(discovered.length).toBeGreaterThanOrEqual(40);
-    const misses = [];
-    let persistentCount = 0;
-    let ruledCount = 0;
-    for (const filePath of discovered) {
-      const ruling = releaseQualificationScopeRegistry.reviewedNonPersistentSurfaces.find((entry) =>
-        entry.pattern.test(filePath),
-      );
-      const expected = ruling?.expectedClass ?? "persistent_required";
+    const inventory = buildReviewedSurfaceInventory({
+      paths: discovered,
+      readFileAt: realReadFileAt,
+      registry: releaseQualificationScopeRegistry,
+      classify: classifyReleaseQualificationScope,
+      evaluateApplicability: (input) =>
+        evaluateReleaseQualificationApplicability({
+          ...input,
+          repoRoot,
+          readFile: (file) => realReadFileAt("candidate", file),
+          resolutionContext: loadModuleResolutionContext(repoRoot),
+          sqlClassifier: classifySqlExecutionSurface,
+        }),
+      releaseWorkflowScriptReferences,
+      base: DUMMY_BASE,
+      candidate: DUMMY_CANDIDATE,
+      now: () => 1753100000000,
+    });
+    const { persistentRequired: persistentCount, ruled: ruledCount } = inventory.counts;
+    // eslint-disable-next-line no-console
+    console.log(
+      `caller inventory: discovered ${discovered.length} entry points; ${persistentCount} persistent_required, ${ruledCount} covered by reviewed rulings`,
+    );
+    for (const record of inventory.records.filter((entry) => entry.matchedPattern !== null)) {
+      emit("CALLER_INVENTORY_REVIEWED_PATH", {
+        path: record.path,
+        pattern: record.matchedPattern,
+        kind: record.applicabilityKind,
+      });
+    }
+    expect(inventory.registryStatus).toBe("valid");
+    expect(inventory.misses).toEqual([]);
+    expect(discovered).toContain("bounded-contexts/identity/support/seed-support/account-management-browser.ts");
+    expect(discovered).toContain(
+      "bounded-contexts/pricing/features/pricing-health/read-model/pricing-health-browser-seed.ts",
+    );
+    expect(discovered).toContain(
+      "bounded-contexts/catalog/features/source-observations/api/seeding/representative-catalog-asset-preparation.ts",
+    );
+    expect(discovered).toContain(
+      "bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/reconcile.ts",
+    );
+    expect({ discovered: discovered.length, persistentCount, ruledCount }).toEqual({
+      // The Corten marketplace's browser specs carry their own copy of the e2e seed contract, which the
+      // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
+      // browser seed left with that deployable.
+      discovered: 171,
+      persistentCount: 166,
+      ruledCount: 5,
+    });
+  });
+
+  it("classifies the Inventory browser seed caller and feature seed IDs as persistence-sensitive", () => {
+    for (const filePath of [
+      "bounded-contexts/inventory/support/seed-support/restock-recovery-browser.ts",
+      "bounded-contexts/inventory/features/restock-decisions/integrations/seed/ids.ts",
+    ]) {
+      expect(discovered).toContain(filePath);
       const record = classifyReleaseQualificationScope({
         base: DUMMY_BASE,
         candidate: DUMMY_CANDIDATE,
@@ -999,45 +1060,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
         releaseWorkflowScriptReferences,
         now: () => 1753100000000,
       });
-      // The fail-closed direction is always acceptable: a reviewed ruling
-      // documents that a surface MAY classify below persistent_required, but a
-      // stronger (persistent) result is never a miss. Only a surface drifting
-      // BELOW its expectation — the false-isolated trip-wire — fails.
-      if (record.class !== expected && record.class !== "persistent_required") {
-        misses.push(`${filePath}: expected ${expected}, got ${record.class} (${record.reasonCodes.join(", ")})`);
-      } else if (record.class === "persistent_required") {
-        persistentCount += 1;
-      } else {
-        ruledCount += 1;
-      }
+      expect(record.class, filePath).toBe("persistent_required");
+      expect(record.reasonCodes, filePath).toContain("seed_bootstrap_import_reconciliation");
     }
-    // eslint-disable-next-line no-console
-    console.log(
-      `caller inventory: discovered ${discovered.length} entry points; ${persistentCount} persistent_required, ${ruledCount} covered by reviewed rulings`,
-    );
-    expect(misses).toEqual([]);
-    expect(discovered).toContain("bounded-contexts/identity/support/seed-support/account-management-browser.ts");
-    expect(discovered).toContain("bounded-contexts/pricing/support/runtime-support/pricing-health-browser-seed.ts");
-    expect({ discovered: discovered.length, persistentCount, ruledCount }).toEqual({
-      discovered: 168,
-      persistentCount: 163,
-      ruledCount: 5,
-    });
-  });
-
-  it("classifies the Inventory restock browser seed-support caller as persistence-sensitive", () => {
-    const filePath = "bounded-contexts/inventory/support/seed-support/restock-recovery-browser.ts";
-    expect(discovered).toContain(filePath);
-    const record = classifyReleaseQualificationScope({
-      base: DUMMY_BASE,
-      candidate: DUMMY_CANDIDATE,
-      changedFiles: [{ path: filePath, status: "modified" }],
-      readFileAt: realReadFileAt,
-      releaseWorkflowScriptReferences,
-      now: () => 1753100000000,
-    });
-    expect(record.class).toBe("persistent_required");
-    expect(record.reasonCodes).toContain("seed_bootstrap_import_reconciliation");
   });
 
   it("pins both browser bootstrap callers and discriminates the exact inventory ruling", () => {
@@ -1254,9 +1279,8 @@ describe("registration contract drift (fail-closed registration)", () => {
     expect(releaseQualificationScopeRegistry.contracts["google-shopping-export"]).toBe("live-provider");
   });
 
-  it("registers the extracted theme contract and appearance adapter as runtime libraries", () => {
+  it("registers the neutral theme contract as a runtime library", () => {
     expect(releaseQualificationScopeRegistry.contracts["embedded-surface-theme"]).toBe("runtime-library");
-    expect(releaseQualificationScopeRegistry.infrastructure["stripe-appearance"]).toBe("runtime-library");
   });
 
   it("classifies the managed Postgres authority action and a real consumer as persistent release surfaces", () => {

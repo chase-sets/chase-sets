@@ -39,14 +39,19 @@ const scanRoots = [
   "bounded-contexts/catalog/features/source-observations/ui",
   "bounded-contexts/catalog/routes/admin",
   "bounded-contexts/catalog/tests",
-  "contracts/localization/locales/en/catalog.ts",
-  "contracts/localization/locales/en/catalog",
   "deployables/admin-web/e2e",
+  "deployables/corten-pilot/e2e/admin",
   "packages/design-system/DENSE_ADMIN_WORKBENCH.md",
   "packages/design-system/SECTION_NAVIGATION.md",
   "scripts/e2e-suites.mjs",
   "scripts/tcgplayer-integration-hardening.test.mjs",
 ];
+
+const context = JSON.parse(readFileSync(resolve(repoRoot, "bounded-contexts/catalog/context.json"), "utf8")) as {
+  deployableContributions: Array<{ routes: Array<{ routeId: string; routePath: string; fileExport: string }> }>;
+  shellContributions: Array<{ key: string; href: string }>;
+  localeCatalogs: string[];
+};
 
 describe("Catalog retired admin page guard", () => {
   it("removes retired page modules and the standalone list route contribution", () => {
@@ -54,10 +59,6 @@ describe("Catalog retired admin page guard", () => {
       expect(existsSync(file), file).toBe(false);
     }
 
-    const context = JSON.parse(readFileSync(resolve(repoRoot, "bounded-contexts/catalog/context.json"), "utf8")) as {
-      deployableContributions: Array<{ routes: Array<{ routeId: string; routePath: string; fileExport: string }> }>;
-      shellContributions: Array<{ key: string; href: string }>;
-    };
     const routes = context.deployableContributions.flatMap((contribution) => contribution.routes);
     const sourceObservationRouteId = ["source", "observations"].join("-");
 
@@ -70,7 +71,7 @@ describe("Catalog retired admin page guard", () => {
   it("keeps rebuilt launch surfaces free of retired page anchors", () => {
     const offenders: string[] = [];
 
-    for (const file of scanFiles(scanRoots)) {
+    for (const file of [...scanFiles(scanRoots), ...context.localeCatalogs.map((file) => resolve(repoRoot, file))]) {
       const source = readFileSync(file, "utf8");
       for (const literal of retiredLiterals) {
         if (source.includes(literal)) {

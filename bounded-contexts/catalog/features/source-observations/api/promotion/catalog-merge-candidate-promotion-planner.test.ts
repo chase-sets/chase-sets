@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { BlueprintId, CatalogItemId, CategoryId, FieldId, ReferenceRecordId } from "../../../../ids";
 import type { CatalogMergeCandidateReviewSnapshot } from "../../domain/catalog-merge-candidate";
+import { scrydexScryfallCardProviderProfile } from "../provider-integration-profiles";
 import {
   planCatalogMergeCandidatePromotionCommands,
   type CatalogMergeCandidatePromotionCatalogMapping,
@@ -30,6 +31,57 @@ function planPromotion(
 }
 
 describe("Catalog Merge Candidate promotion planner", () => {
+  it.each(["create", "refresh", "operator-fallback", "link-existing"] as const)(
+    "plans the fallback for a Magic merge candidate in %s",
+    async (scenario) => {
+      const catalog = {
+        ...catalogMapping(),
+        blueprintKey: scrydexScryfallCardProviderProfile.catalogFieldMapping.blueprintKey,
+      };
+      const create = scenario === "create";
+      const target = syntheticCurrentCatalogItem({
+        catalog_item_id: "cat_existing",
+        image_fallback:
+          scenario === "operator-fallback"
+            ? { url: "/operator.png", alt: "Operator image", usage: "permanent", variants: {} }
+            : null,
+      });
+      const result = await planPromotion(
+        {
+          candidate: {
+            candidateId: "cand_magic",
+            status: "ready",
+            snapshot: create
+              ? candidateSnapshot()
+              : candidateSnapshot({
+                  matches: { catalogItemId: target.catalog_item_id, productIds: [] },
+                  promotionIntent: scenario === "link-existing" ? "link-existing-catalog-item" : "update-catalog-item",
+                }),
+          },
+          catalog,
+          createCatalogItemId: create ? ("cat_magic" as CatalogItemId) : null,
+        },
+        { currentItems: [target] },
+      );
+
+      expect(result.status).toBe("planned");
+      const fallbacks = result.plan?.commands.filter((command) => command.type === "SetCatalogItemImageFallback");
+      expect(fallbacks).toEqual(
+        scenario === "create" || scenario === "refresh"
+          ? [
+              {
+                type: "SetCatalogItemImageFallback",
+                imageFallback: expect.objectContaining({
+                  url: "/fake-cdn/assets/magic-card-back.svg",
+                  usage: "permanent",
+                }),
+              },
+            ]
+          : [],
+      );
+    },
+  );
+
   it("plans a previewable Catalog Item create with field provenance and separated external references", async () => {
     const result = await planPromotion({
       candidate: {
@@ -223,6 +275,248 @@ describe("Catalog Merge Candidate promotion planner", () => {
         expect.objectContaining({ code: "external-product-reference-missing-selected-options" }),
       ]),
     });
+  });
+
+  it.each([
+    ["Ultra Rare", true],
+    ["Double Rare", true],
+    ["Ultra Rare", false],
+  ] as const)(
+    "writes the chosen conflict value %s, not the proposal (retained conflict: %s)",
+    async (chosenValue, retainedConflict) => {
+      const resolution = {
+        conflictCode: "rarity-mismatch",
+        fieldPath: "catalogItem.rarity",
+        chosenValue,
+        reason: "Use the reviewed rarity.",
+        observationIds: ["obs_tcgdex_054"],
+      };
+      const result = await planPromotion({
+        candidate: {
+          candidateId: "cand_charizard",
+          status: "promoted",
+          snapshot: candidateSnapshot({
+            matches: { catalogItemId: "cat_existing", productIds: [] },
+            promotionIntent: "update-catalog-item",
+            conflicts: retainedConflict
+              ? [
+                  {
+                    code: resolution.conflictCode,
+                    fieldPath: resolution.fieldPath,
+                    severity: "blocking",
+                    message: "Rarity differs.",
+                    observationIds: resolution.observationIds,
+                    existingValue: "Ultra Rare",
+                    proposedValue: "Double Rare",
+                  },
+                ]
+              : [],
+            fieldProvenance: [
+              {
+                fieldPath: resolution.fieldPath,
+                value: "Double Rare",
+                observationId: "obs_tcgdex_054",
+                providerKey: "tcgdex",
+                sourceProfileKey: "tcgdex-pokemon",
+                sourceProfileVersion: "2026.06.24",
+                confidence: "exact",
+                evidence: {},
+              },
+            ],
+          }),
+        },
+        catalog: catalogMapping(),
+        resolvedConflicts: [resolution],
+      });
+
+      expect(result.status).toBe("planned");
+      if (result.status !== "planned") throw new Error("Expected a resolved promotion plan.");
+      expect(result.plan.commands).toContainEqual({
+        type: "SetCatalogItemFieldValue",
+        fieldId: "field_rarity",
+        value: chosenValue,
+      });
+      expect(result.plan.promotableChange.catalogItemFacts.rarity).toBe(chosenValue);
+      expect(result.plan.promotableChange.sourceProvenance.resolvedConflicts).toEqual([resolution]);
+      expect(result.plan.promotableChange.fieldChanges).toContainEqual(
+        expect.objectContaining({
+          fieldPath: resolution.fieldPath,
+          value: chosenValue,
+          provenance: [expect.objectContaining({ value: chosenValue, confidence: "manual" })],
+        }),
+      );
+    },
+  );
+
+  it.each([null, 0, false, [null], [0], [false]].map((chosenValue) => ({ chosenValue })))(
+    "preserves an explicit raw resolution of $chosenValue",
+    async ({ chosenValue }) => {
+      const result = await planPromotion({
+        candidate: {
+          candidateId: "cand_charizard",
+          status: "promoted",
+          snapshot: candidateSnapshot({
+            matches: { catalogItemId: "cat_existing", productIds: [] },
+            promotionIntent: "update-catalog-item",
+          }),
+        },
+        catalog: catalogMapping(),
+        resolvedConflicts: [
+          {
+            conflictCode: "rarity-mismatch",
+            fieldPath: "catalogItem.rarity",
+            chosenValue,
+            reason: "Reviewed value.",
+            observationIds: [],
+          },
+        ],
+      });
+      expect(result.status).toBe("planned");
+      expect(result.plan?.commands).toContainEqual({
+        type: "SetCatalogItemFieldValue",
+        fieldId: "field_rarity",
+        value: Array.isArray(chosenValue) ? chosenValue[0] : chosenValue,
+      });
+    },
+  );
+
+  it("applies multiple choices to localized metadata and mapped fields without mutating source evidence", async () => {
+    const snapshot = candidateSnapshot();
+    const original = structuredClone(snapshot);
+    const result = await planPromotion({
+      candidate: { candidateId: "cand_charizard", status: "ready", snapshot },
+      createCatalogItemId: "cat_charizard" as CatalogItemId,
+      catalog: catalogMapping(),
+      resolvedConflicts: [
+        {
+          conflictCode: "name-mismatch",
+          fieldPath: "catalogItem.name",
+          chosenValue: "Kept name",
+          reason: "Reviewed name.",
+          observationIds: [],
+        },
+        {
+          conflictCode: "rarity-mismatch",
+          fieldPath: "catalogItem.rarity",
+          chosenValue: "Ultra Rare",
+          reason: "Reviewed rarity.",
+          observationIds: [],
+        },
+      ],
+    });
+    expect(result.status).toBe("planned");
+    expect(result.plan?.commands).toContainEqual(
+      expect.objectContaining({
+        type: "CreateCatalogItem",
+        title: { defaultLocale: "en", values: { en: "Kept name" } },
+      }),
+    );
+    expect(result.plan?.commands).toContainEqual({
+      type: "SetCatalogItemFieldValue",
+      fieldId: "field_card_name",
+      value: { defaultLocale: "en", values: { en: "Kept name" } },
+    });
+    expect(result.plan?.commands).toContainEqual({
+      type: "SetCatalogItemFieldValue",
+      fieldId: "field_rarity",
+      value: "Ultra Rare",
+    });
+    expect(result.plan?.promotableChange.sourceProvenance.fieldProvenance).toContainEqual(
+      expect.objectContaining({ fieldPath: "catalogItem.rarity", value: "Ultra Rare", confidence: "manual" }),
+    );
+    expect(snapshot).toEqual(original);
+  });
+
+  it.each(["Paldea Evolved", "Previous expansion", ["Previous expansion"]].map((chosenValue) => ({ chosenValue })))(
+    "honors the reference field choice $chosenValue",
+    async ({ chosenValue }) => {
+      const result = await planPromotion({
+        candidate: {
+          candidateId: "cand_charizard",
+          status: "promoted",
+          snapshot: candidateSnapshot({
+            matches: { catalogItemId: "cat_existing", productIds: [] },
+            promotionIntent: "update-catalog-item",
+            conflicts: [
+              {
+                code: "expansionName-mismatch",
+                fieldPath: "catalogItem.expansionName",
+                severity: "blocking",
+                message: "Expansion differs.",
+                observationIds: [],
+                existingValue: ["Previous expansion", "Another expansion"],
+                proposedValue: "Paldea Evolved",
+              },
+            ],
+          }),
+        },
+        catalog: catalogMapping(),
+        resolvedConflicts: [
+          {
+            conflictCode: "expansionName-mismatch",
+            fieldPath: "catalogItem.expansionName",
+            chosenValue,
+            reason: "Reviewed expansion.",
+            observationIds: [],
+          },
+        ],
+      });
+      expect(result.status).toBe("planned");
+      expect(
+        result.plan?.commands.filter(
+          (command) =>
+            command.type === "SetCatalogItemFieldValue" && command.fieldId === ("field_expansion" as FieldId),
+        ),
+      ).toEqual(
+        chosenValue !== "Paldea Evolved"
+          ? []
+          : [
+              {
+                type: "SetCatalogItemFieldValue",
+                fieldId: "field_expansion",
+                value: { referenceId: "ref_expansion_pal" },
+              },
+            ],
+      );
+      expect(result.plan?.promotableChange.referenceRecordLinks).toHaveLength(chosenValue !== "Paldea Evolved" ? 0 : 1);
+    },
+  );
+
+  it("does not resolve a blocking conflict using a choice for another field", async () => {
+    const result = await planPromotion({
+      candidate: {
+        candidateId: "cand_charizard",
+        status: "promoted",
+        snapshot: candidateSnapshot({
+          conflicts: [
+            {
+              code: "rarity-mismatch",
+              fieldPath: "catalogItem.rarity",
+              severity: "blocking",
+              message: "Rarity differs.",
+              observationIds: [],
+              existingValue: "Ultra Rare",
+              proposedValue: "Double Rare",
+            },
+          ],
+        }),
+      },
+      createCatalogItemId: "cat_charizard" as CatalogItemId,
+      catalog: catalogMapping(),
+      resolvedConflicts: [
+        {
+          conflictCode: "rarity-mismatch",
+          fieldPath: "catalogItem.name",
+          chosenValue: "Wrong field",
+          reason: "Mismatched choice.",
+          observationIds: [],
+        },
+      ],
+    });
+    expect(result.status).toBe("blocked");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "candidate-has-blocking-conflicts", path: "catalogItem.rarity" }),
+    );
   });
 
   it("blocks when the same provider key is proposed at Catalog Item and Product reference levels", async () => {

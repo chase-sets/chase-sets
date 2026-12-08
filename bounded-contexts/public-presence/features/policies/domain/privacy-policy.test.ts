@@ -19,7 +19,9 @@ import {
   privacyExternalClientPackageClassifications,
   privacyFactFamilies,
   privacyNoticeBoundaries,
+  privacyPilotEvidencedFacts,
   privacyProductTruthBindings,
+  type PrivacyPilotEvidencedFact,
   type PrivacyProductTruthBinding,
 } from "./privacy-policy-product-truth";
 import { privacyPolicyArtifact, requiredPrivacyPolicySubjectIds } from "./privacy-policy";
@@ -36,11 +38,25 @@ const inventory = collectPrivacyProductTruthInventory({
   externalPackageClassifications: privacyExternalClientPackageClassifications,
 });
 
+const readCitedSource = (ref: string) => readCitedSourceSlice(repoRoot, ref);
+
 function evaluate(
   artifact: PublicPolicyArtifact = privacyPolicyArtifact,
   bindings: readonly PrivacyProductTruthBinding[] = privacyProductTruthBindings,
+  pilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = privacyPilotEvidencedFacts,
 ): readonly string[] {
-  return evaluatePrivacyProductTruthBindings({ inventory, artifact, bindings });
+  return evaluatePrivacyProductTruthBindings({ inventory, artifact, bindings, pilotEvidencedFacts, readCitedSource });
+}
+
+function withPilotEvidence(
+  factId: string,
+  mutate: (fact: PrivacyPilotEvidencedFact) => PrivacyPilotEvidencedFact,
+): readonly PrivacyPilotEvidencedFact[] {
+  expect(
+    privacyPilotEvidencedFacts.some((fact) => fact.factId === factId),
+    factId,
+  ).toBe(true);
+  return privacyPilotEvidencedFacts.map((fact) => (fact.factId === factId ? mutate(fact) : fact));
 }
 
 function sectionText(artifact: PublicPolicyArtifact, sectionId: string): string {
@@ -144,8 +160,8 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("runtime.ts:3005-3046");
-    expect(capture.evidenceRef).toContain("domain.ts:957-994");
+    expect(capture.evidenceRef).toContain("runtime.ts:3293-3337");
+    expect(capture.evidenceRef).toContain("domain.ts:954-993");
     expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
     expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
     expect(onboarding.assertion).toContain("seller onboarding uses Stripe embedded components");
@@ -154,9 +170,9 @@ describe("Privacy Policy candidate", () => {
     expect(section.reviewStatus).toBe("counsel-required");
   });
 
-  it("carries one classification binding per derived fact, with closed families and boundaries", () => {
+  it("carries one classification binding per derived or pilot-evidenced fact, with closed families and boundaries", () => {
     expect(evaluate()).toEqual([]);
-    expect(privacyProductTruthBindings).toHaveLength(inventory.facts.length);
+    expect(privacyProductTruthBindings).toHaveLength(inventory.facts.length + privacyPilotEvidencedFacts.length);
     for (const binding of privacyProductTruthBindings) {
       expect(privacyNoticeBoundaries, binding.factId).toContain(binding.classification.noticeBoundary);
       expect(privacyFactFamilies, binding.factId).toContain(binding.classification.factFamily);
@@ -164,6 +180,30 @@ describe("Privacy Policy candidate", () => {
     }
     expect(new Set(privacyProductTruthBindings.map((binding) => binding.factId)).size).toBe(
       privacyProductTruthBindings.length,
+    );
+  });
+
+  it("lists exactly the consumer facts the Corten marketplace now evidences", () => {
+    expect(privacyPilotEvidencedFacts.map((fact) => fact.factId).sort()).toEqual([
+      "cache-storage-marketplace-pwa",
+      "provider-loader-connect-js-notification-banner",
+      "provider-loader-connect-js-payout-setup-page",
+      "provider-loader-stripe-js-confirmation-card",
+      "provider-loader-stripe-js-deferred-payment",
+      "provider-loader-stripe-js-setup-card",
+    ]);
+    for (const fact of privacyPilotEvidencedFacts) {
+      for (const { ref, token } of fact.evidence) {
+        expect(ref, fact.factId).toMatch(/^deployables\/corten-pilot\//);
+        const slice = readCitedSourceSlice(repoRoot, ref);
+        expect(slice.error, `${fact.factId} -> ${ref}`).toBeUndefined();
+        expect(slice.text, `${fact.factId} -> ${ref}`).toContain(token);
+      }
+    }
+    // The operative copy still names marketplace-web's retired cache; the
+    // wording is Todd's to change, and the issue carries it.
+    expect(privacyPilotEvidencedFacts.find((fact) => fact.factId === "cache-storage-marketplace-pwa")?.followUp).toBe(
+      "https://github.com/chase-sets/chase-sets/issues/12095",
     );
   });
 
@@ -293,13 +333,13 @@ describe(
         (text) => text.slice(0, providerParagraphStart) + text.slice(providerParagraphEnd),
       );
 
-      // Six required route tokens across the four provider surfaces.
+      // Six required route tokens across the five provider surfaces.
       const violations = evaluate(mutant);
       expect(violations).toHaveLength(6);
       for (const violation of violations) {
         expect(violation).toMatch(/required by binding 'provider-loader-/);
       }
-      expect(new Set(violations.map((violation) => /binding '([^']+)'/.exec(violation)?.[1])).size).toBe(4);
+      expect(new Set(violations.map((violation) => /binding '([^']+)'/.exec(violation)?.[1])).size).toBe(5);
       // Frozen families: no cookie, Web Storage, CacheStorage, or social-provider
       // binding turns red through this mutant.
       for (const family of ["cookie-", "web-storage-", "cache-storage-", "social-provider-"]) {
@@ -313,7 +353,7 @@ describe(
       );
       expectSoleViolation(
         evaluate(privacyPolicyArtifact, mutantBindings),
-        /missing binding: the inventory derives cache-storage subject 'chase-sets-marketplace-pwa-v1' with no classification binding\./,
+        /pilot-evidenced fact 'cache-storage-marketplace-pwa' has no binding\./,
       );
     });
 
@@ -392,6 +432,21 @@ describe(
 
     it("entailment control: a disclosure token the evidence does not entail is rejected", () => {
       const mutantBindings = privacyProductTruthBindings.map((binding) =>
+        binding.factId === "social-provider-facebook"
+          ? {
+              ...binding,
+              disclosures: [{ sectionId: "data-categories-and-sources", requiredTokens: ["hostedDomain"] }],
+            }
+          : binding,
+      );
+      expectSoleViolation(
+        evaluate(privacyPolicyArtifact, mutantBindings),
+        /binding 'social-provider-facebook' requires disclosure token 'hostedDomain', which its derived evidence does not entail\./,
+      );
+    });
+
+    it("pilot entailment control: a disclosure token the pilot's cited lines do not carry is rejected", () => {
+      const mutantBindings = privacyProductTruthBindings.map((binding) =>
         binding.factId === "provider-loader-stripe-js-setup-card"
           ? {
               ...binding,
@@ -401,7 +456,75 @@ describe(
       );
       expectSoleViolation(
         evaluate(privacyPolicyArtifact, mutantBindings),
-        /binding 'provider-loader-stripe-js-setup-card' requires disclosure token '__stripe_mid', which its derived evidence does not entail\./,
+        /binding 'provider-loader-stripe-js-setup-card' requires disclosure token '__stripe_mid', which its pilot evidence does not entail\./,
+      );
+    });
+
+    it("pilot content control: a cited pilot line that no longer carries its token fails", () => {
+      const mutant = withPilotEvidence("cache-storage-marketplace-pwa", (fact) => ({
+        ...fact,
+        evidence: fact.evidence.map((entry) =>
+          entry.token === ".pwa(pwa())" ? { ...entry, token: ".pwa(retired_pwa())" } : entry,
+        ),
+      }));
+      expectSoleViolation(
+        evaluate(privacyPolicyArtifact, privacyProductTruthBindings, mutant),
+        /pilot evidence 'deployables\/corten-pilot\/marketplace\/src\/app\.rs:1996' for binding 'cache-storage-marketplace-pwa' no longer carries '\.pwa\(retired_pwa\(\)\)'\./,
+      );
+    });
+
+    it("pilot moved-file control: a pilot ref to a file that is gone fails, and so does the stale binding", () => {
+      const moved = "deployables/corten-pilot/marketplace/src/views/payment_setup_retired.js:84";
+      const mutantFacts = withPilotEvidence("provider-loader-stripe-js-setup-card", (fact) => ({
+        ...fact,
+        evidence: fact.evidence.map((entry) =>
+          entry.token === "await loadStripe()" ? { ...entry, ref: moved } : entry,
+        ),
+      }));
+      const violations = evaluate(privacyPolicyArtifact, privacyProductTruthBindings, mutantFacts);
+      expect(violations).toHaveLength(2);
+      expect(violations).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(
+            /^pilot evidence '.*payment_setup_retired\.js:84' for binding 'provider-loader-stripe-js-setup-card' does not resolve/,
+          ),
+          expect.stringMatching(
+            /^stale evidence on binding 'provider-loader-stripe-js-setup-card': .* but its pilot evidence lists/,
+          ),
+        ]),
+      );
+    });
+
+    it("pilot evaluation fails closed without a cited-source reader", () => {
+      const violations = evaluatePrivacyProductTruthBindings({ inventory, artifact: privacyPolicyArtifact });
+      expect(violations).toHaveLength(privacyPilotEvidencedFacts.length);
+      for (const violation of violations)
+        expect(violation).toMatch(/cannot be checked without a cited-source reader\./);
+    });
+
+    it("pilot re-derivation control: a pilot-evidenced fact the inventory derives again must leave the list", () => {
+      const setup = privacyProductTruthBindings.find(
+        (binding) => binding.factId === "provider-loader-stripe-js-setup-card",
+      )!;
+      const violations = evaluatePrivacyProductTruthBindings({
+        inventory: {
+          ...inventory,
+          facts: [
+            ...inventory.facts,
+            {
+              factFamily: setup.classification.factFamily,
+              subject: setup.inventorySubject,
+              evidenceRefs: setup.evidenceRefs,
+              detail: { consumerRoutes: ["/account/payment-methods"] },
+            },
+          ],
+        },
+        artifact: privacyPolicyArtifact,
+        readCitedSource,
+      });
+      expectSoleViolation(
+        violations,
+        /pilot-evidenced binding 'provider-loader-stripe-js-setup-card' is derived by the inventory again/,
       );
     });
 
@@ -471,6 +594,7 @@ describe(
           indeterminate: [{ factFamily: "cache-storage", reason: "synthetic unresolved derivation" }],
         },
         artifact: privacyPolicyArtifact,
+        readCitedSource,
       });
       expect(violations).toEqual([
         "unresolved product-truth derivation [cache-storage]: synthetic unresolved derivation",
@@ -555,23 +679,6 @@ function rolloutScopeErrors(artifact: PublicPolicyArtifact): readonly string[] {
   return errors;
 }
 
-/** Every Privacy manifest statement about [NOTICE-EMAIL] must carry the Terms' #5677 status and provenance. */
-function noticeEmailOwnershipErrors(artifact: PublicPolicyArtifact): readonly string[] {
-  const errors: string[] = [];
-  const statements = manifestTexts(artifact).filter((text) => /\[NOTICE-EMAIL\]|notice email/i.test(text));
-  if (statements.length < 2) errors.push(`expected the scope and rights statements, found ${statements.length}`);
-  for (const statement of statements) {
-    const label = statement.slice(0, 40);
-    for (const fragment of ["#5677", "did not supply a dedicated", "placeholder pending that operator-supplied fact"]) {
-      if (!statement.includes(fragment)) errors.push(`'${label}' lacks '${fragment}'`);
-    }
-    if (/counsel-owned|counsel's selection|counsel selection/i.test(statement)) {
-      errors.push(`'${label}' calls [NOTICE-EMAIL] counsel-owned`);
-    }
-  }
-  return errors;
-}
-
 /** The scope subject's draft text, byte-identical to its text before the Connector Pairing question was added. */
 const privacyScopeDraftFixture =
   "This privacy notice describes how Chase Sets Limited (“Chase Sets”) collects, uses, shares, and retains personal information when you visit the Chase Sets website, join the waitlist, create an Account, buy or sell trading cards and related collectibles, set up payouts, or contact support. It applies to the Chase Sets marketplace and its account, developer, and support surfaces. It does not replace the Terms of Service or the other policies that govern your use of the marketplace, and it does not cover the independent practices of other users or of providers acting under their own notices, such as the payment processing described in the Stripe-managed processing section below.";
@@ -626,30 +733,30 @@ describe("Privacy reconciliation with ratified decisions and sibling artifacts",
     expect(rolloutScopeErrors(populated)).toEqual(["publication metadata populated"]);
   });
 
-  it("notice email ownership is consistent across legal artifacts", () => {
-    expect(sectionText(privacyPolicyArtifact, "privacy-rights-and-requests")).toContain("[NOTICE-EMAIL]");
-    expect(noticeEmailOwnershipErrors(privacyPolicyArtifact)).toEqual([]);
-    const termsNoticeQuestion = termsOfServicePolicyArtifact.sections
-      .find(({ id }) => id === "governing-law-and-forum")!
-      .reviewManifest.openQuestions.find((question) => question.includes("[NOTICE-EMAIL]"));
-    expect(termsNoticeQuestion).toContain("#5677 recorded the entity, state, and mailing notice address");
-    expect(termsNoticeQuestion).toContain("did not supply a dedicated legal-notice email");
-    expect(termsNoticeQuestion).toContain("[NOTICE-EMAIL] is an explicit placeholder pending that fact");
-
-    const counselOwnedStatement = "The notice email ([NOTICE-EMAIL]) remains a counsel-owned selection per #5677.";
-    const counselOwned = withPrivacySection("privacy-rights-and-requests", (section) => ({
-      ...section,
-      reviewManifest: {
-        ...section.reviewManifest,
-        openQuestions: [...section.reviewManifest.openQuestions, counselOwnedStatement],
-      },
-    }));
-    const label = counselOwnedStatement.slice(0, 40);
-    expect(noticeEmailOwnershipErrors(counselOwned)).toEqual([
-      `'${label}' lacks 'did not supply a dedicated'`,
-      `'${label}' lacks 'placeholder pending that operator-supplied fact'`,
-      `'${label}' calls [NOTICE-EMAIL] counsel-owned`,
-    ]);
+  it("records the ratified privacy-request email and its operator authority in both manifests", () => {
+    expect(sectionText(privacyPolicyArtifact, "privacy-rights-and-requests")).toContain(
+      "US, or to legal@chasesets.com.",
+    );
+    for (const id of ["privacy-notice-scope", "privacy-rights-and-requests"]) {
+      const section = privacySection(privacyPolicyArtifact, id);
+      expect(section.reviewManifest.decisionRefs).toEqual(expect.arrayContaining([5677, 8668, 10299]));
+      expect(section.reviewManifest.productTruthRefs).toContain(
+        "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+      );
+      expect(section.reviewManifest.productTruthRefs).toContain(
+        "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
+      );
+      expect(JSON.stringify(section.reviewManifest)).not.toContain("[NOTICE-EMAIL]");
+      const emailStatements = [section.reviewManifest.scopeNote, ...section.reviewManifest.openQuestions].filter(
+        (statement) => /notice.{0,20}email|legal@chasesets.com/i.test(statement),
+      );
+      expect(emailStatements.length).toBeGreaterThan(0);
+      for (const statement of emailStatements) expect(statement).not.toMatch(/pending|missing|counsel-owned/);
+      expect(section.reviewStatus).toBe("counsel-required");
+    }
+    expect(
+      privacySection(privacyPolicyArtifact, "privacy-rights-and-requests").reviewManifest.openQuestions.join(" "),
+    ).toContain("are counsel judgments");
   });
 
   it("connector pairing privacy manifest question is draft-preserving", () => {

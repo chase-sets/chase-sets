@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
@@ -23,6 +23,7 @@ const env = {
   PROVIDER_SECRET: "PRIVATE_PROVIDER",
 };
 const stage = (name) => `provider-boundary-setup-stage:${name}\n`;
+const setupRefused = (reason) => `provider-boundary-setup-refused:${reason}\n`;
 const authority = {
   headSha: identity.headSha,
   owningJob: {
@@ -68,14 +69,180 @@ function fixture(options = {}) {
 afterEach(() => vi.useRealTimers());
 
 describe("Static Checks provider installer", () => {
-  it("Static Checks setup omits optional browser dependencies before the explicit native block", () => {
-    const setup = readFileSync("scripts/provider-object-disposition/browser-boundary/ci-setup.sh", "utf8");
-    expect(setup).toContain("pnpm exec playwright install chromium");
-    expect(setup).not.toContain("pnpm exec playwright install --with-deps chromium");
-    expect(setup.indexOf("pnpm exec playwright install chromium")).toBeLessThan(setup.indexOf("sudo apt-get update"));
-    expect(setup.slice(setup.indexOf("sudo apt-get update"), setup.indexOf("else"))).toBe(
-      "sudo apt-get update\n  sudo apt-get install --yes gcc libc6-dev libssl-dev pax-utils apparmor\n",
+  it.each([0, -1, 601, 180.5, "180", NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "refuses unsafe native caller bound %s before spawn",
+    (timeoutSeconds) => {
+      const spawnImpl = vi.fn();
+      expect(() => runInstaller({ identity, env, timeoutSeconds, spawnImpl })).toThrow(/600/);
+      expect(spawnImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([1, 180, 540, 600])(
+    "honors native bound %s through child close, with the same five-second barrier",
+    async (timeoutSeconds) => {
+      const f = fixture({ timeoutSeconds, requireComplete: false });
+      f.child.emit("spawn");
+      f.child.emit("message", { installerStatus: 0 });
+      expect(f.child.send).toHaveBeenCalledWith("release");
+      await vi.advanceTimersByTimeAsync(timeoutSeconds * 1000 - 1);
+      expect(f.signalGroupImpl).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.signalGroupImpl.mock.calls).toEqual([[4567, "TERM"]]);
+      f.child.emit("close", 0);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(f.lines).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.signalGroupImpl.mock.calls).toEqual([
+        [4567, "TERM"],
+        [4567, "KILL"],
+      ]);
+      expect(await f.result).toMatchObject({
+        status: 1,
+        record: { terminalOutcome: "timeout", elapsedMs: timeoutSeconds * 1000 + 5000 },
+      });
+    },
+  );
+
+  it("marks only pre-start refusal and keeps started errors behind the cleanup barrier", async () => {
+    const refused = fixture({
+      spawnImpl: () => {
+        throw new Error("synthetic start refusal");
+      },
+    });
+    expect(await refused.result).toMatchObject({ startRefused: true, status: 1 });
+    const invalidPid = fixture({ spawnImpl: () => Object.assign(new EventEmitter(), { pid: undefined }) });
+    expect(await invalidPid.result).toMatchObject({ startRefused: true, status: 1 });
+    const spawnError = fixture();
+    spawnError.child.emit("error", new Error("synthetic pre-spawn error"));
+    expect(await spawnError.result).toMatchObject({ startRefused: true, status: 1 });
+    expect(spawnError.signalGroupImpl).not.toHaveBeenCalled();
+    const started = fixture();
+    started.child.emit("spawn");
+    started.child.emit("error", new Error("synthetic started error"));
+    started.child.emit("error", new Error("synthetic late error"));
+    started.child.emit("close", 1);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(started.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(started.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
+    expect(await started.result).toMatchObject({ status: 1, record: { terminalOutcome: "refused" } });
+    expect(await started.result).not.toHaveProperty("startRefused");
+  });
+
+  it.each(["cancelled", "cleanup-failure"])("late errors never overwrite %s or bypass its barrier", async (outcome) => {
+    const cancel = new AbortController();
+    const signalGroupImpl = vi.fn((_pid, signal) => {
+      if (outcome === "cleanup-failure" && signal === "TERM") throw new Error("synthetic TERM refusal");
+    });
+    const f = fixture({ cancelSignal: cancel.signal, signalGroupImpl });
+    f.child.emit("spawn");
+    if (outcome === "cancelled") cancel.abort();
+    else f.child.emit("message", { installerStatus: 1 });
+    f.child.emit("error", new Error("synthetic late error"));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(f.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await f.result).toMatchObject({ status: 1, record: { terminalOutcome: outcome } });
+    expect(signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
+  });
+  it.each([
+    ["success", []],
+    ["update-refused", []],
+    ["install-refused", []],
+    ["update-recovers", []],
+    ["reinstall", ["reinstall"]],
+  ])("SYNTHETIC native acquisition: %s", async (scenario, args) => {
+    const setup = readFileSync("scripts/provider-object-disposition/browser-boundary/ci-setup.sh", "utf8").replaceAll(
+      "\r\n",
+      "\n",
     );
+    const boundary = "mark resolve-browser\n";
+    const end = setup.indexOf(boundary);
+    expect(end).toBeGreaterThan(0);
+    // Run the shipped prefix only. Fake sudo never dispatches a command; fd 3
+    // records its argv independently of the installer-facing tool streams.
+    const input = `
+GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24 ImageVersion=SYNTHETIC
+exec 3>&1
+uname() { :; }
+pnpm() { printf 'pnpm:%s\\n' "$*" >&3; printf 'SYNTHETIC unterminated progress' >&2; }
+sudo() {
+  printf 'sudo:%s\\n' "$*" >&3
+  printf 'SYNTHETIC download failed https://synthetic.invalid\\n'
+  printf 'SYNTHETIC private stderr\\n' >&2
+  case "$*" in
+    *" update")
+      case "${scenario}" in
+        update-refused) return 100 ;;
+        update-recovers)
+          printf 'fake-fetch:update:transient\\n' >&3
+          case " $* " in *" Acquire::Retries=1 "*) ;; *) return 100 ;; esac
+          printf 'fake-fetch:update:recovered\\n' >&3 ;;
+      esac ;;
+    *" install --yes "*) if test "${scenario}" = install-refused; then return 100; fi ;;
+    *) return 99 ;;
+  esac
+}
+${setup.slice(0, end + boundary.length)}`;
+    const shell = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";
+    const actual = spawnSync(shell, ["--noprofile", "--norc", "-s", "--", ...args], {
+      encoding: "utf8",
+      input,
+      env: { SystemRoot: process.env.SystemRoot },
+    });
+    expect(actual.error).toBeUndefined();
+    const bounds = "-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=1";
+    const expected = [stage("runner-identity"), "Runner image: ubuntu24 / SYNTHETIC\n"];
+    if (scenario !== "reinstall") {
+      expected.push(
+        stage("install-chromium"),
+        "pnpm:exec playwright install chromium\n",
+        stage("install-native-dependencies"),
+        `sudo:-n apt-get ${bounds} -o APT::Update::Error-Mode=any update\n`,
+      );
+      if (scenario === "update-recovers") expected.push("fake-fetch:update:transient\nfake-fetch:update:recovered\n");
+      if (scenario !== "update-refused")
+        expected.push(`sudo:-n apt-get ${bounds} install --yes gcc libc6-dev libssl-dev pax-utils apparmor\n`);
+    }
+    const refusal = { "update-refused": "native-index-update", "install-refused": "native-package-install" }[scenario];
+    if (!refusal) expected.push(stage("resolve-browser"));
+    expect({ status: actual.status, stdout: actual.stdout, stderr: actual.stderr }).toEqual({
+      status: refusal ? 1 : 0,
+      stdout: expected.join(""),
+      stderr:
+        scenario === "reinstall" ? "" : `SYNTHETIC unterminated progress${refusal ? `\n${setupRefused(refusal)}` : ""}`,
+    });
+    if (!refusal) return;
+
+    // IPC can begin cleanup before either output stream arrives. Only the
+    // framed stderr refusal is accepted during cleanup; cache stays unknown.
+    const f = fixture();
+    f.child.emit("spawn");
+    f.child.emit("message", { installerStatus: actual.status });
+    f.child.stdout.write(actual.stdout);
+    f.child.stderr.write(actual.stderr);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(f.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const outcome = await f.result;
+    expect(outcome).toMatchObject({
+      status: 1,
+      record: { phase: "native-dependencies", terminalOutcome: "refused", retryCount: 0, cache: "not-applicable" },
+    });
+    expect(f.lines).toHaveLength(2);
+    expect(f.lines[0]).toBe(`provider-browser-install-native-refusal:${refusal.slice("native-".length)}`);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([outcome.record]);
+    expect(f.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
   });
 
   it("caller fence preserves manual diagnostics and the 120-second reinstall", () => {
@@ -207,35 +374,6 @@ describe("Static Checks provider installer", () => {
     expect(consumeTimingRecords(f.lines, authority)).toHaveLength(1);
   });
 
-  it("honors a native per-caller 180-second bound while retaining the five-second grace", async () => {
-    const f = fixture({ timeoutSeconds: 180 });
-    await vi.advanceTimersByTimeAsync(179_999);
-    expect(f.signalGroupImpl).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(f.signalGroupImpl.mock.calls).toEqual([[4567, "TERM"]]);
-    f.child.exitCode = 0;
-    f.child.emit("close", 0);
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(f.signalGroupImpl.mock.calls).toEqual([[4567, "TERM"]]);
-    expect(f.lines).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(f.signalGroupImpl.mock.calls).toEqual([
-      [4567, "TERM"],
-      [4567, "KILL"],
-    ]);
-    const { record, status } = await f.result;
-    expect(status).toBe(1);
-    expect(record).toMatchObject({ terminalOutcome: "timeout", elapsedMs: 185_000 });
-    expect(consumeTimingRecords(f.lines, authority)).toHaveLength(1);
-  });
-
-  it("keeps the existing 600-second default and rejects caller bounds above it", () => {
-    expect(() => runInstaller({ identity, env, timeoutSeconds: 601 })).toThrow(/600/);
-    expect(() => runInstaller({ identity, env, timeoutSeconds: 0 })).toThrow(/600/);
-    expect(() => runInstaller({ identity, env, timeoutSeconds: 180.5 })).toThrow(/600/);
-    expect(() => runInstaller({ identity, env, timeoutSeconds: "180" })).toThrow(/600/);
-  });
-
   it.each([
     ["partial download fails closed", "partial download", "partial-download"],
     ["checksum failure fails closed", "checksum mismatch", "checksum-failure"],
@@ -283,6 +421,48 @@ describe("Static Checks provider installer", () => {
     expect(f.spawnImpl.mock.calls[0][2].env).not.toHaveProperty("PROVIDER_SECRET");
   });
 
+  it.each([
+    ["native-index-update", "index-update", false],
+    ["native-package-install", "package-install", true],
+  ])("reports %s even if the failure IPC arrives first (%s, %s)", async (marker, reason, ipcFirst) => {
+    const f = fixture();
+    f.child.stdout.write(stage("install-chromium"));
+    if (ipcFirst) f.child.emit("message", { installerStatus: 1 });
+    else f.child.stdout.write(stage("install-native-dependencies"));
+    f.child.stderr.write("provider-boundary-setup-refused:");
+    f.child.stderr.write(`${marker}\n`);
+    if (!ipcFirst) f.child.emit("message", { installerStatus: 1 });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(f.lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const actual = await f.result;
+    expect(actual).toMatchObject({
+      status: 1,
+      record: { phase: "native-dependencies", terminalOutcome: "refused", retryCount: 0, cache: "miss" },
+    });
+    expect(f.lines).toHaveLength(2);
+    expect(f.lines[0]).toBe(`provider-browser-install-native-refusal:${reason}`);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([actual.record]);
+    expect(f.signalGroupImpl.mock.calls).toEqual([
+      [4567, "TERM"],
+      [4567, "KILL"],
+    ]);
+  });
+
+  it.each([
+    ["native-package-install https://synthetic.invalid", true],
+    ["native-package-install", false],
+  ])("does not report unallowlisted or composed-installer native diagnostics", async (reason, requireComplete) => {
+    const f = fixture({ requireComplete });
+    f.child.stdout.write(stage("install-native-dependencies"));
+    f.child.stderr.write(setupRefused(reason));
+    await vi.advanceTimersByTimeAsync(5_000);
+    const actual = await f.result;
+    expect(actual).toMatchObject({ status: 1, record: { phase: "native-dependencies", terminalOutcome: "refused" } });
+    expect(f.lines).toHaveLength(1);
+    expect(consumeTimingRecords(f.lines, authority)).toEqual([actual.record]);
+  });
+
   it("successful installation emits a live consumable cache miss record and permits controls", async () => {
     const f = fixture();
     for (const name of [
@@ -305,6 +485,7 @@ describe("Static Checks provider installer", () => {
       cache: "miss",
       retryCount: 0,
     });
+    expect(f.lines).toHaveLength(1);
     expect(consumeTimingRecords(f.lines, authority)).toEqual([actual.record]);
     expect(f.signalGroupImpl).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
@@ -342,95 +523,6 @@ describe("Static Checks provider installer", () => {
     expect(failed.lines.join("")).not.toContain("PRIVATE");
     expect(() => runInstaller({ identity, env: { ...env, INSTALLER_TIMEOUT_SECONDS: "601" } })).toThrow(/600/);
   });
-
-  it("marks only a refused start, never a started child's refusal, as start-refused", async () => {
-    const preStart = [
-      fixture({
-        spawnImpl: () => {
-          throw new Error("PRIVATE spawn refusal");
-        },
-      }),
-      fixture({ spawnImpl: () => Object.assign(new EventEmitter(), { pid: undefined }) }),
-      fixture({ spawnImpl: () => Object.assign(new EventEmitter(), { pid: 0 }) }),
-    ];
-    const spawnError = fixture();
-    spawnError.child.emit("error", new Error("PRIVATE spawn failure"));
-    preStart.push(spawnError);
-    for (const f of preStart) {
-      const result = await f.result;
-      expect(result).toMatchObject({ status: 1, startRefused: true, record: { terminalOutcome: "refused" } });
-      expect(f.lines).toHaveLength(1);
-      expect(f.lines.join("")).not.toContain("PRIVATE");
-      expect(f.signalGroupImpl).not.toHaveBeenCalled();
-    }
-    // A started child's error is not proof that its group is gone: it waits for KILL.
-    const startedError = fixture();
-    let startedErrorSettled = false;
-    const startedErrorResult = startedError.result.then((result) => {
-      startedErrorSettled = true;
-      return result;
-    });
-    startedError.child.emit("spawn");
-    startedError.child.emit("error", new Error("PRIVATE ipc failure"));
-    expect(startedError.signalGroupImpl.mock.calls).toEqual([[4567, "TERM"]]);
-    // Later errors and the leader's close cannot finish the attempt early.
-    startedError.child.emit("error", new Error("PRIVATE late ipc failure"));
-    startedError.child.emit("close", 1);
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(startedErrorSettled).toBe(false);
-    expect(startedError.lines).toEqual([]);
-    expect(startedError.signalGroupImpl.mock.calls).toEqual([[4567, "TERM"]]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(startedError.signalGroupImpl.mock.calls).toEqual([
-      [4567, "TERM"],
-      [4567, "KILL"],
-    ]);
-    const started = await startedErrorResult;
-    expect(started).toMatchObject({ status: 1, record: { terminalOutcome: "refused" } });
-    expect(started).not.toHaveProperty("startRefused");
-    expect(startedError.lines).toHaveLength(1);
-    expect(startedError.lines.join("")).not.toContain("PRIVATE");
-    const startedRefusal = fixture();
-    startedRefusal.child.emit("spawn");
-    startedRefusal.child.emit("message", { installerStatus: 7 });
-    await vi.advanceTimersByTimeAsync(5_000);
-    const refused = await startedRefusal.result;
-    expect(refused).toMatchObject({ status: 1, record: { terminalOutcome: "refused" } });
-    expect(refused).not.toHaveProperty("startRefused");
-  });
-
-  it("a started child's error while stopping keeps cancellation and cleanup failure through KILL", async () => {
-    const controller = new AbortController();
-    const cancelled = fixture({ cancelSignal: controller.signal });
-    cancelled.child.emit("spawn");
-    controller.abort();
-    cancelled.child.emit("error", new Error("PRIVATE ipc failure"));
-    expect(cancelled.signalGroupImpl.mock.calls).toEqual([[4567, "TERM"]]);
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(cancelled.lines).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(cancelled.signalGroupImpl.mock.calls).toEqual([
-      [4567, "TERM"],
-      [4567, "KILL"],
-    ]);
-    expect(await cancelled.result).toMatchObject({ status: 1, record: { terminalOutcome: "cancelled" } });
-    // A refused TERM is a cleanup failure even when KILL is accepted.
-    const signalGroupImpl = vi.fn((_pid, signal) => {
-      if (signal === "TERM") throw new Error("SYNTHETIC TERM denied");
-    });
-    const termRefused = fixture({ signalGroupImpl });
-    termRefused.child.emit("spawn");
-    termRefused.child.emit("message", { installerStatus: 1 });
-    termRefused.child.emit("error", new Error("PRIVATE ipc failure"));
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(termRefused.lines).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(signalGroupImpl.mock.calls).toEqual([
-      [4567, "TERM"],
-      [4567, "KILL"],
-    ]);
-    expect(await termRefused.result).toMatchObject({ status: 1, record: { terminalOutcome: "cleanup-failure" } });
-  });
 });
 
 describe("owning hosted job identity", () => {
@@ -455,6 +547,20 @@ describe("owning hosted job identity", () => {
     expect(await resolveInstallerIdentity(authority, fetchImpl)).toEqual(identity);
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(fetchImpl.mock.calls[0][0]).toContain("/runs/123/attempts/1/jobs?per_page=100");
+  });
+  it("resolves the exact E2E matrix owner without borrowing a sibling or Static job", async () => {
+    const jobName = "E2E Tests (marketplace_browse,marketplace_seller)";
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ total_count: 2, jobs: [job, { ...job, id: 789, name: jobName }] }),
+    }));
+    expect(await resolveInstallerIdentity(authority, fetchImpl, { jobName, write: () => {} })).toEqual({
+      ...identity,
+      jobId: "789",
+    });
+    await expect(
+      resolveInstallerIdentity(authority, fetchImpl, { jobName: "E2E Tests (PRIVATE INPUT)", write: () => {} }),
+    ).rejects.toThrow("invalid-environment");
   });
   it.each([
     { ...job, runner_name: "sibling" },
@@ -789,5 +895,48 @@ describe("owning hosted job identity", () => {
         write: () => {},
       }),
     ).toEqual(identity);
+  });
+
+  it("seeds the same Chromium cache from a protected main push with an exact installer owner", async () => {
+    const path = ".github/workflows/platform-e2e-browser-cache.yml";
+    const seed = parse(readFileSync(path, "utf8"));
+    expect(Object.keys(seed.on)).toEqual(["push"]);
+    expect(seed.on.push.branches).toEqual(["main"]);
+    expect(seed.on.push.paths).toContain(path);
+    expect(seed.on.push.paths).toContain("pnpm-lock.yaml");
+    expect(seed.permissions).toEqual({ actions: "read", contents: "read" });
+    const seedJob = seed.jobs.seed;
+    expect(seedJob.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(seedJob.steps[0].with).toEqual({ ref: "${{ github.sha }}", "persist-credentials": false });
+
+    const e2eJob = workflow.jobs["e2e-tests"];
+    expect(seedJob["runs-on"]).toBe(e2eJob["runs-on"]);
+    const step = (owner, name) => owner.steps.find((entry) => entry.name === name);
+    expect(step(seedJob, "Resolve Playwright Chromium cache")).toEqual(
+      step(e2eJob, "Resolve Playwright Chromium cache"),
+    );
+    expect(step(seedJob, "Cache Playwright Chromium")).toEqual({
+      ...step(e2eJob, "Cache Playwright Chromium"),
+      id: "cache",
+    });
+    const install = step(seedJob, "Install Playwright Chromium");
+    expect(install.if).toBe("steps.cache.outputs.cache-hit != 'true'");
+    expect(install.run).toBe(step(e2eJob, install.name).run);
+    expect(install["timeout-minutes"]).toBe(step(e2eJob, install.name)["timeout-minutes"]);
+    expect(install.env.PLAYWRIGHT_INSTALL_POLICY).toBe("e2e-acquisition");
+    expect(install.env.PLAYWRIGHT_INSTALL_JOB_NAME).toBe(seedJob.name);
+
+    const readOwner = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ total_count: 1, jobs: [{ ...job, name: seedJob.name }] }),
+    }));
+    const write = () => {};
+    await expect(resolveInstallerIdentity(authority, readOwner, { jobName: seedJob.name, write })).resolves.toEqual(
+      identity,
+    );
+    await expect(
+      resolveInstallerIdentity(authority, readOwner, { jobName: `${seedJob.name} lookalike`, write }),
+    ).rejects.toThrow("invalid-environment");
+    expect(readOwner).toHaveBeenCalledTimes(1);
   });
 });

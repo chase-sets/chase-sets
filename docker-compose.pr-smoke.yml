@@ -22,11 +22,18 @@ name: chase-sets-compose-smoke
 
 services:
   postgres:
-    image: ghcr.io/chase-sets/ci-mirror-pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+    image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: chase_sets
+    # Components reach Postgres by the canonical preview service host that
+    # scripts/platform-compose-smoke.mjs renders (composeSmokePostgresHost);
+    # the runtime pool admits plaintext only for that host under preview.
+    networks:
+      default:
+        aliases:
+          - chase-sets-platform-chase-sets-platform-preview-postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d chase_sets"]
       interval: 5s
@@ -81,50 +88,6 @@ services:
         condition: service_healthy
       platform-bootstrap:
         condition: service_completed_successfully
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://localhost:8080/health/live').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 15s
-
-  public-web:
-    image: ${CHASE_SETS_COMPOSE_SMOKE_IMAGE:?CHASE_SETS_COMPOSE_SMOKE_IMAGE is required}
-    env_file: ${CHASE_SETS_COMPOSE_SMOKE_ENV_DIR:-artifacts/compose-smoke/env}/public-web.env
-    command: ["pnpm", "--filter", "@chase-sets/app-public-web", "run", "start"]
-    ports:
-      - "${PUBLIC_WEB_HOST_PORT:-18192}:8080"
-    depends_on:
-      platform-api:
-        condition: service_healthy
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://localhost:8080/health/live').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 15s
-
-  marketplace:
-    image: ${CHASE_SETS_COMPOSE_SMOKE_IMAGE:?CHASE_SETS_COMPOSE_SMOKE_IMAGE is required}
-    env_file: ${CHASE_SETS_COMPOSE_SMOKE_ENV_DIR:-artifacts/compose-smoke/env}/marketplace.env
-    command: ["pnpm", "--filter", "@chase-sets/app-marketplace-web", "run", "start"]
-    ports:
-      - "${MARKETPLACE_HOST_PORT:-18193}:8080"
-    depends_on:
-      platform-api:
-        condition: service_healthy
     healthcheck:
       test:
         [

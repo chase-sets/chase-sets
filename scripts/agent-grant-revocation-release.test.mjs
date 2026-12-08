@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,12 +14,35 @@ import {
   main,
   proofDigest,
   refusalCode,
+  SESSION_GENERATION_CAPABILITY_FLOOR,
+  SESSION_GENERATION_FLOOR_ACTION,
+  SESSION_GENERATION_REPORT_SCHEMA,
+  SESSION_GENERATION_SCHEMA_MIGRATION_ID,
   sqlstateClass,
   summarizeRuntimeLog,
 } from "./agent-grant-revocation-release.mjs";
+import {
+  SESSION_GENERATION_CAPABILITY_VERSION,
+  SESSION_GENERATION_SCHEMA_MIGRATION_ID as AUTH_SESSION_GENERATION_SCHEMA_MIGRATION_ID,
+  sessionGenerationCapabilityReport,
+} from "../bounded-contexts/auth/features/sessions/domain/session-generation.ts";
 import { classifyDeploymentRootCause, DEPLOY_ROOT_CAUSE_CODES } from "./platform-deploy-incident.mjs";
+import { module as authModule } from "../bounded-contexts/auth/index.ts";
+import { SESSION_GENERATION_CAPABILITY_VERSION as COMPILED_SESSION_GENERATION_CAPABILITY_VERSION } from "../bounded-contexts/auth/server.ts";
+import { readSessionGenerationCapability } from "../deployables/platform-api/scripts/report-session-generation-capability.mts";
 
 const secretMarker = "synthetic-secret-marker-7f3c";
+const syntheticRow = "revocation_synthetic_row_value";
+const permissionDenied = "revocation_status_database_permission_denied";
+const pnpmStdout = (response) =>
+  [
+    "Scope: all 78 workspace projects",
+    "[WARN] There are cyclic workspace dependencies: /app/bounded-contexts/auth, /app/bounded-contexts/payments",
+    "Lockfile is up to date, resolution step is skipped",
+    "Done in 4s using pnpm v11.0.9",
+    response,
+    "",
+  ].join("\n");
 
 describe("revocation release CLI decisions", () => {
   const minimumCommit = "a".repeat(40);
@@ -66,6 +89,7 @@ describe("revocation release CLI decisions", () => {
   function fixture({
     absent = false,
     statuses = [activated],
+    supportStdout = JSON.stringify({ supportVersion: 1 }),
     ancestor = true,
     supported = true,
     protocol = "revalidate",
@@ -119,14 +143,14 @@ describe("revocation release CLI decisions", () => {
         return supported ? "AGENT_GRANT_REVOCATION_SUPPORT_VERSION = 1;" : "synthetic pre-support source";
       if (file !== "kubectl") throw new Error(`Unexpected synthetic command: ${file}`);
       if (command[0] === "get" && command[1] === "validatingadmissionpolicy") return floor ? JSON.stringify(floor) : "";
-      if (command[0] === "get" && command[1] === "pods") return JSON.stringify(pods);
+      if (command[0] === "get" && command[1] === "pods") return JSON.stringify(pods, null, 2);
       if (command[0] === "exec" && command.at(-1) === "--status") {
         const status = statuses[Math.min(statusIndex++, statuses.length - 1)];
         if (status instanceof Error) throw status;
-        return JSON.stringify(status);
+        return typeof status === "string" ? status : JSON.stringify(status);
       }
-      if (command[0] === "exec" && command.at(-1) === "--support") return JSON.stringify({ supportVersion: 1 });
-      if (command[0] === "logs") return logs;
+      if (command[0] === "exec" && command.at(-1) === "--support") return supportStdout;
+      if (command[0] === "logs") return typeof logs === "function" ? logs(command) : logs;
       if (command[0] === "apply") {
         const resource = JSON.parse(input);
         applied.push(resource);
@@ -229,7 +253,7 @@ describe("revocation release CLI decisions", () => {
   it.each(["prepare", "check-rollback"])(
     "%s preserves first support rollout when status is dormant or unavailable",
     async (action) => {
-      for (const status of [dormant, new Error("revocation_status_unavailable")]) {
+      for (const status of [dormant, new Error("synthetic unreadable status")]) {
         const f = fixture({ absent: true, statuses: [status] });
         await main(args(action), f);
         expect(f.calls.some((call) => call.at(-1) === "--status")).toBe(true);
@@ -282,8 +306,8 @@ describe("revocation release CLI decisions", () => {
   it.each(["prepare", "check-rollback"])(
     "%s retains an existing fence when activation status is unavailable",
     async (action) => {
-      const f = fixture({ statuses: [new Error("revocation_status_unavailable")] });
-      await expect(main(args(action), f)).rejects.toThrow("revocation_status_unavailable");
+      const f = fixture({ statuses: [new Error("synthetic unreadable status")] });
+      await expect(main(args(action), f)).rejects.toThrow("revocation_status_exec_failed");
       expect(f.deleted).toEqual([]);
       expect(f.applied).toEqual([]);
     },
@@ -365,7 +389,9 @@ describe("revocation release CLI decisions", () => {
   });
   it("activate replay unfreezes the same release and records the replay artifact", async () => {
     const replayProof = { releaseCommit, imageDigest };
-    const f = fixture({ statuses: [{ state: "activated", proof: replayProof }] });
+    const f = fixture({
+      statuses: [`${pnpmStdout(JSON.stringify({ state: "activated", proof: replayProof }))}trailing pnpm output\n`],
+    });
     await main(args("activate"), f);
     expect(policies(f)).toHaveLength(1);
     expect(policies(f)[0].spec.validations[0].expression).not.toBe("false");
@@ -379,9 +405,24 @@ describe("revocation release CLI decisions", () => {
     expect(f.applied).toEqual([]);
     expect(f.spawn).not.toHaveBeenCalled();
   });
+  it("activate refuses an invalid support response before fencing or spawning", async () => {
+    const f = fixture({ statuses: [dormant], supportStdout: pnpmStdout('{"supportVersion":1}\n{}') });
+    await expect(main(args("activate"), f)).rejects.toThrow("revocation_census_unsupported_member");
+    expect(f.applied).toEqual([]);
+    expect(f.spawn).not.toHaveBeenCalled();
+  });
   it("activate responds to revalidate with a fresh capture before accepting the receipt", async () => {
-    const f = fixture({ statuses: [dormant] });
+    const f = fixture({ statuses: [dormant], supportStdout: pnpmStdout('{"supportVersion":1}') });
     await main(args("activate"), f);
+    const podExecs = [f.spawn.mock.calls[0][1], ...f.calls.filter((call) => call[1] === "exec")];
+    for (const call of podExecs) {
+      expect(call.slice(call.indexOf("--") + 1).slice(0, 4)).toEqual([
+        "env",
+        "pnpm_config_reporter=silent",
+        "pnpm",
+        "--silent",
+      ]);
+    }
     expect(f.writes).toHaveLength(2);
     expect(f.writes[1]).toMatchObject({
       expectedReplicas: ["synthetic-platform-api", "synthetic-platform-worker"],
@@ -457,13 +498,219 @@ describe("revocation release CLI decisions", () => {
     expect(JSON.stringify(record)).not.toContain(secretMarker);
   });
   it("records an unreadable section as unknown rather than a pass", async () => {
-    const f = fixture({ absent: true, statuses: [new Error("revocation_status_unavailable")] });
+    const f = fixture({ absent: true, statuses: [new Error("synthetic unreadable status")] });
     await main(args("prepare"), f);
     expect(status()).toMatchObject({
       result: "prepared",
       floor: { state: "absent" },
-      identity: { state: "unknown", code: "revocation_status_unavailable" },
+      identity: { state: "unknown", code: "revocation_status_exec_failed" },
     });
+  });
+  it("records a dormant status despite the pnpm install prelude", async () => {
+    const f = fixture({
+      absent: true,
+      statuses: [
+        pnpmStdout(
+          '{"state":"dormant","proof":null,"activation":null,"nonterminal":{"count":0,"oldestAgeMs":null,"oldestSource":null}}',
+        ),
+      ],
+    });
+    await main(args("prepare", releaseCommit, "staging"), f);
+    expect(status()).toMatchObject({
+      result: "prepared",
+      floor: { state: "absent" },
+      identity: { state: "dormant", proof: null, activation: null, nonterminal: { count: 0 } },
+    });
+  });
+  it("refuses activation without emitting a code-shaped synthetic row from status stderr", async () => {
+    const unreadable = Object.assign(new Error("synthetic status exec failed"), { stderr: `${syntheticRow}\n` });
+    const f = fixture({ absent: true, statuses: [unreadable] });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    let failure;
+    let output;
+    try {
+      failure = await main(args("activate"), f).catch((error) => error);
+      output = [...stdout.mock.calls, ...stderr.mock.calls].map(([chunk]) => String(chunk)).join("");
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+    expect(output).not.toContain(syntheticRow);
+    expect(readFileSync(statusOut, "utf8")).not.toContain(syntheticRow);
+    expect(refusalCode(failure)).toBe("revocation_status_exec_failed");
+    expect(JSON.parse(output)).toMatchObject({ code: "revocation_status_exec_failed" });
+    expect(status()).toMatchObject({ result: "refused", refusal: "revocation_status_exec_failed" });
+    expect(f.spawn).not.toHaveBeenCalled();
+    expect(f.applied).toEqual([]);
+    expect(f.deleted).toEqual([]);
+    expect(existsSync(out)).toBe(false);
+  });
+  it("preserves the permission-denied code and SQLSTATE class when activation refuses unreadable status", async () => {
+    const diagnostic = {
+      schemaVersion: "agent-grant-revocation-diagnostic/v1",
+      code: permissionDenied,
+      identity: { state: "unknown" },
+      sqlstateClass: "42",
+      failureCategory: "schema_permission",
+    };
+    const unreadable = Object.assign(new Error(secretMarker), {
+      stderr: `${permissionDenied}\n${JSON.stringify(diagnostic)}\ncommand terminated with exit code 1\n`,
+    });
+    const f = fixture({ absent: true, statuses: [unreadable] });
+    let output;
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output = JSON.parse(String(chunk));
+      return true;
+    });
+    try {
+      await expect(main(args("activate"), f)).rejects.toThrow(permissionDenied);
+    } finally {
+      stdout.mockRestore();
+    }
+    expect(output).toMatchObject(diagnostic);
+    expect(status()).toMatchObject({ result: "refused", refusal: permissionDenied, diagnostic });
+    expect(f.spawn).not.toHaveBeenCalled();
+    expect(f.applied).toEqual([]);
+    expect(existsSync(out)).toBe(false);
+  });
+  it("keeps the absent-floor prepare decision unknown when a later status could report activation", async () => {
+    const unreadable = Object.assign(new Error(secretMarker), { stderr: `${permissionDenied}\n` });
+    const f = fixture({
+      absent: true,
+      statuses: [unreadable, { state: "activated", proof: { releaseCommit, imageDigest } }],
+    });
+    await main(args("prepare"), f);
+    expect(status()).toMatchObject({
+      result: "prepared",
+      refusal: null,
+      floor: { state: "absent" },
+      identity: { state: "unknown", code: permissionDenied },
+    });
+    expect(f.calls.filter((call) => call.at(-1) === "--status")).toHaveLength(1);
+    expect(f.applied).toEqual([]);
+    expect(f.deleted).toEqual([]);
+  });
+  it.each([
+    [
+      Object.assign(new Error(secretMarker), { stderr: `Error from server (Forbidden): ${secretMarker}\n` }),
+      "revocation_status_exec_forbidden",
+    ],
+    [Object.assign(new Error(secretMarker), { code: "ETIMEDOUT" }), "revocation_status_exec_timeout"],
+    [new Error(secretMarker), "revocation_status_exec_failed"],
+    [pnpmStdout(`not JSON: ${secretMarker}`), "revocation_status_response_invalid"],
+    [pnpmStdout('{"state":"dormant"}\n{"state":"unknown"}'), "revocation_status_response_invalid"],
+    ["", "revocation_status_response_invalid"],
+    [null, "revocation_status_response_invalid"],
+    [{ state: "unknown" }, "revocation_status_response_invalid"],
+    [
+      Object.assign(new Error(secretMarker), {
+        stderr: `revocation_status_database_schema_missing\ncommand terminated with exit code 1\n${secretMarker}\n`,
+      }),
+      "revocation_status_database_schema_missing",
+    ],
+  ])("preserves the safe cause of an unknown status (%#)", async (unreadable, code) => {
+    const f = fixture({ absent: true, statuses: [unreadable] });
+    await main(args("prepare"), f);
+    expect(status()).toMatchObject({ result: "prepared", identity: { state: "unknown", code } });
+    expect(readFileSync(statusOut, "utf8")).not.toContain(secretMarker);
+    expect(f.applied).toEqual([]);
+    expect(f.deleted).toEqual([]);
+    await expect(main(args("activate"), f)).rejects.toThrow(code);
+    expect(status()).toMatchObject({ result: "refused", refusal: code, identity: { state: "unknown", code } });
+    expect(f.spawn).not.toHaveBeenCalled();
+  });
+  it("captures recovery evidence before the 200-line tail without retaining raw lines", async () => {
+    const timestamp = "2026-10-19T23:57:01.000Z";
+    const recent = Array(200)
+      .fill(JSON.stringify({ level: "info", message: secretMarker }))
+      .join("\n");
+    const recovery = JSON.stringify({
+      timestamp,
+      type: "worker.runner.completed",
+      runnerName: "auth.agent-grant-revocation-recovery",
+    });
+    const f = fixture({
+      absent: true,
+      statuses: [dormant],
+      logs: (command) =>
+        !command.includes("platform-worker") ? "" : command.includes("--tail=200") ? recent : `${recovery}\n${recent}`,
+    });
+    await main(args("prepare"), f);
+    expect(status().logs).toMatchObject({
+      complete: true,
+      overflowTail: 8000,
+      pods: expect.arrayContaining([
+        expect.objectContaining({
+          role: "platform-worker",
+          lines: 201,
+          truncated: false,
+          recovery: { completed: 1, failed: 0, firstAt: timestamp, lastAt: timestamp },
+        }),
+      ]),
+    });
+    expect(f.calls.filter((call) => call[1] === "logs").map((call) => call.at(-1))).toEqual([
+      "--tail=200",
+      "--tail=200",
+      "--tail=8000",
+    ]);
+    expect(readFileSync(statusOut, "utf8")).not.toContain(secretMarker);
+  });
+  it.each(["rotated", "reordered", "shrunk"])(
+    "keeps the first summary when the overflow log window is %s",
+    async (mode) => {
+      const first = [
+        JSON.stringify({ type: "worker.runner.completed", runnerName: "auth.agent-grant-revocation-recovery" }),
+        ...Array(2).fill(
+          JSON.stringify({
+            level: "error",
+            type: "platform-worker.runner.failed",
+            runner: "auth.agent-grant-revocation-recovery",
+            message: secretMarker,
+          }),
+        ),
+        ...Array.from({ length: 197 }, (_, index) => JSON.stringify({ level: "info", index })),
+      ];
+      const unrelated = JSON.stringify({ level: "info", message: "synthetic replacement log file" });
+      const overflow =
+        mode === "rotated"
+          ? Array(201).fill(unrelated)
+          : mode === "reordered"
+            ? [unrelated, ...first.toReversed()]
+            : first.slice(1);
+      const f = fixture({
+        absent: true,
+        statuses: [dormant],
+        logs: (command) =>
+          !command.includes("platform-worker") ? "" : (command.includes("--tail=200") ? first : overflow).join("\n"),
+      });
+      await main(args("prepare"), f);
+      const logs = status().logs;
+      expect(logs.complete).toBe(false);
+      expect(logs.pods.find((pod) => pod.role === "platform-worker")).toMatchObject({
+        lines: 200,
+        truncated: true,
+        overflowCode: "revocation_status_log_window_changed",
+        recovery: { completed: 1, failed: 2 },
+      });
+      expect(readFileSync(statusOut, "utf8")).not.toContain(secretMarker);
+    },
+  );
+  it.each(["exhausted", "ENOBUFS"])("keeps the log evidence incomplete when the overflow read is %s", async (mode) => {
+    const lines = (count) => Array(count).fill("{}").join("\n");
+    const f = fixture({
+      absent: true,
+      statuses: [dormant],
+      logs: (command) => {
+        if (command.includes("--tail=200")) return lines(200);
+        if (mode === "ENOBUFS") throw Object.assign(new Error(secretMarker), { code: "ENOBUFS" });
+        return lines(8000);
+      },
+    });
+    await main(args("prepare"), f);
+    expect(status().logs.complete).toBe(false);
+    expect(status().logs.pods.every((pod) => pod.truncated)).toBe(true);
+    expect(readFileSync(statusOut, "utf8")).not.toContain(secretMarker);
   });
   it.each([
     ["prepare", "exec"],
@@ -477,12 +724,13 @@ describe("revocation release CLI decisions", () => {
       (error) => error,
     );
     expect(failure).toBeInstanceOf(Error);
-    expect(refusalCode(failure)).toBe("revocation_release_refused");
+    const code = verb === "exec" ? "revocation_status_exec_forbidden" : "revocation_release_refused";
+    expect(refusalCode(failure)).toBe(code);
     expect(f.applied).toEqual([]);
     expect(f.deleted).toEqual([]);
     expect(f.spawn).not.toHaveBeenCalled();
     if (action !== "check-rollback") {
-      expect(status()).toMatchObject({ result: "refused", refusal: "revocation_release_refused" });
+      expect(status()).toMatchObject({ result: "refused", refusal: code });
       expect(readFileSync(statusOut, "utf8")).not.toContain(secretMarker);
     }
   });
@@ -527,6 +775,7 @@ describe("revocation CLI refusal boundary", () => {
     ["a raw connection error", new Error(`postgres://user:${secretMarker}@db`), "revocation_release_refused"],
     ["an unbounded code", new Error(`revocation_${"a".repeat(65)}`), "revocation_release_refused"],
     ["an uppercase code", new Error("revocation_Membership"), "revocation_release_refused"],
+    ["a code-shaped synthetic row", new Error(syntheticRow), "revocation_release_refused"],
     ["a non-error", `revocation_${secretMarker}`, "revocation_release_refused"],
   ])("maps %s to a bounded code", (_name, error, code) => {
     expect(refusalCode(error)).toBe(code);
@@ -666,6 +915,305 @@ describe("revocation-floor serving membership and admission", () => {
     expect(permanent.spec.validations[0].expression).toContain(imageDigest);
     expect(permanent.spec.validations[0].expression).toContain("c.image.endsWith('@' + d)");
     expect(permanent.metadata.annotations["chase-sets.com/revocation-minimum-commit"]).toBe(input.minimumCommit);
+  });
+});
+
+describe("pod Session Generation capability reporter", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const reporter = "deployables/platform-api/scripts/report-session-generation-capability.mts";
+  const identity = {
+    CHASE_SETS_IMPLEMENTATION_SHA: "f".repeat(40),
+    CHASE_SETS_DEPLOYMENT_INSTANCE: "synthetic-session-generation-reporter-release",
+  };
+  const schemaLedger = authModule.schemaMigrations.map((migration) => migration.migrationId);
+  const expected = {
+    schemaVersion: "auth-session-generation-capability/v1",
+    capabilityVersion: COMPILED_SESSION_GENERATION_CAPABILITY_VERSION,
+    commit: identity.CHASE_SETS_IMPLEMENTATION_SHA,
+    release: identity.CHASE_SETS_DEPLOYMENT_INSTANCE,
+    schemaLedger,
+  };
+
+  it("reports synthetic identity with Auth's real compiled capability and complete ordered migration ledger", () => {
+    expect(schemaLedger).toContain(AUTH_SESSION_GENERATION_SCHEMA_MIGRATION_ID);
+    expect(readSessionGenerationCapability(identity)).toEqual(expected);
+  });
+
+  it.each([
+    ["missing", {}],
+    ["undefined", { CHASE_SETS_IMPLEMENTATION_SHA: undefined, CHASE_SETS_DEPLOYMENT_INSTANCE: undefined }],
+    ["empty", { CHASE_SETS_IMPLEMENTATION_SHA: "", CHASE_SETS_DEPLOYMENT_INSTANCE: "" }],
+  ])("reports null identity for %s values without losing Auth metadata", (_name, env) => {
+    expect(readSessionGenerationCapability(env)).toEqual({ ...expected, commit: null, release: null });
+  });
+
+  function runReporter(args = []) {
+    const necessities = Object.fromEntries(
+      ["SystemRoot", "WINDIR", "TEMP", "TMP"].flatMap((key) =>
+        process.env[key] === undefined ? [] : [[key, process.env[key]]],
+      ),
+    );
+    return spawnSync(process.execPath, ["--import", "tsx", reporter, ...args], {
+      cwd: root,
+      env: { ...necessities, TSX_DISABLE_CACHE: "1", ...identity },
+      encoding: "utf8",
+    });
+  }
+
+  it("runs the real tsx CLI and emits exactly one newline-terminated JSON record", () => {
+    const child = runReporter();
+    expect(child.error).toBeUndefined();
+    expect(child.signal).toBeNull();
+    expect(child.status).toBe(0);
+    expect(child.stderr).toBe("");
+    expect(child.stdout).toBe(`${JSON.stringify(expected)}\n`);
+  });
+
+  it("refuses an extra CLI argument without emitting a report", () => {
+    const child = runReporter(["synthetic-unexpected-argument"]);
+    expect(child.error).toBeUndefined();
+    expect(child.signal).toBeNull();
+    expect(child.status).toBe(1);
+    expect(child.stdout).toBe("");
+    expect(child.stderr).toBe("revocation_activation_arguments_invalid\n");
+  });
+});
+
+describe("session-generation-floor-receipt", () => {
+  const imageDigest = `sha256:${"c".repeat(64)}`;
+  const releaseCommit = "d".repeat(40);
+  const release = '["support-deployment-instance/v1","synthetic","synthetic-release"]';
+  const options = {
+    environment: "staging",
+    namespace: "synthetic",
+    releaseCommit,
+    imageDigest,
+    evidenceId: "7422/1",
+    fenceId: SESSION_GENERATION_FLOOR_ACTION,
+    now: new Date("2026-11-02T00:00:00.000Z"),
+  };
+  const member = (name, role) => ({
+    metadata: { name, namespace: "synthetic", uid: `uid-${name}` },
+    spec: { containers: [{ name: role, image: `registry.example/platform@${imageDigest}` }] },
+    status: {
+      phase: "Running",
+      containerStatuses: [
+        { name: role, ready: true, state: { running: {} }, imageID: `registry.example/platform@${imageDigest}` },
+      ],
+    },
+  });
+  const pods = () => ({
+    metadata: {},
+    items: [
+      member("platform-api-a", "platform-api"),
+      member("platform-api-b", "platform-api"),
+      member("platform-worker-a", "platform-worker"),
+    ],
+  });
+  const report = (overrides = {}) => ({
+    schemaVersion: SESSION_GENERATION_REPORT_SCHEMA,
+    capabilityVersion: SESSION_GENERATION_CAPABILITY_FLOOR,
+    commit: releaseCommit,
+    release,
+    schemaLedger: ["20260710_auth_unlogged_projections", SESSION_GENERATION_SCHEMA_MIGRATION_ID],
+    ...overrides,
+  });
+  const reports = () => new Map(pods().items.map((pod) => [pod.metadata.uid, report()]));
+
+  it("merges every serving member's own capability report into one floor receipt", () => {
+    const receipt = captureServingSet({ ...options, pods: pods(), sessionGeneration: reports() });
+
+    expect(receipt).toMatchObject({
+      releaseCommit,
+      imageDigest,
+      expectedReplicas: ["platform-api-a", "platform-api-b", "platform-worker-a"],
+      sessionGenerationFloor: {
+        capabilityVersion: 1,
+        schemaMigrationId: SESSION_GENERATION_SCHEMA_MIGRATION_ID,
+        release,
+      },
+    });
+    for (const replica of receipt.replicas) {
+      expect(replica).toEqual({
+        id: replica.id,
+        uid: `uid-${replica.id}`,
+        role: replica.id.replace(/-[ab]$/, ""),
+        commit: releaseCommit,
+        digest: imageDigest,
+        release,
+        schemaLedger: report().schemaLedger,
+        sessionGenerationCapability: 1,
+      });
+    }
+    // The revocation census is unchanged when no generation reports are supplied.
+    const support = new Map(pods().items.map((pod) => [pod.metadata.uid, 1]));
+    const census = captureServingSet({ ...options, pods: pods(), support });
+    expect(census).not.toHaveProperty("sessionGenerationFloor");
+    expect(census.replicas.every((replica) => replica.supportVersion === 1 && !("release" in replica))).toBe(true);
+  });
+
+  it.each([
+    "one-replica",
+    "missing-report",
+    "revocation-support-only",
+    "wrong-commit",
+    "pre-floor-capability",
+    "unknown-schema",
+    "missing-ledger-migration",
+    "malformed-ledger",
+    "missing-release",
+    "mismatched-release",
+    "changed-digest",
+  ])("refuses %s instead of extrapolating the floor", (poison) => {
+    const census = pods();
+    const generation = reports();
+    const support = new Map(census.items.map((pod) => [pod.metadata.uid, 1]));
+    const worker = "uid-platform-worker-a";
+    if (poison === "one-replica") census.items = [census.items[0]];
+    if (poison === "missing-report" || poison === "revocation-support-only") generation.delete("uid-platform-api-b");
+    if (poison === "wrong-commit") generation.set(worker, report({ commit: "e".repeat(40) }));
+    if (poison === "pre-floor-capability") generation.set(worker, report({ capabilityVersion: 0 }));
+    if (poison === "unknown-schema") generation.set(worker, report({ schemaVersion: "auth-session-generation/v0" }));
+    if (poison === "missing-ledger-migration")
+      generation.set(worker, report({ schemaLedger: ["20260710_auth_unlogged_projections"] }));
+    if (poison === "malformed-ledger")
+      generation.set(worker, report({ schemaLedger: SESSION_GENERATION_SCHEMA_MIGRATION_ID }));
+    if (poison === "missing-release") generation.set(worker, report({ release: null }));
+    if (poison === "mismatched-release") generation.set(worker, report({ release: `${release}-previous` }));
+    if (poison === "changed-digest")
+      census.items[2].status.containerStatuses[0].imageID = "registry.example/platform@sha256:previous";
+
+    expect(() => captureServingSet({ ...options, pods: census, support, sessionGeneration: generation })).toThrow(
+      /^revocation_census_(incomplete|unsupported_member)$/,
+    );
+  });
+
+  it("pins the floor to Auth's compiled capability, migration, and report schema", () => {
+    expect(SESSION_GENERATION_CAPABILITY_FLOOR).toBe(SESSION_GENERATION_CAPABILITY_VERSION);
+    expect(SESSION_GENERATION_SCHEMA_MIGRATION_ID).toBe(AUTH_SESSION_GENERATION_SCHEMA_MIGRATION_ID);
+    expect(
+      sessionGenerationCapabilityReport({
+        implementationSha: releaseCommit,
+        deploymentInstance: release,
+        schemaMigrationIds: [],
+      }).schemaVersion,
+    ).toBe(SESSION_GENERATION_REPORT_SCHEMA);
+    const reporter = readFileSync(
+      resolve(
+        fileURLToPath(new URL("..", import.meta.url)),
+        "deployables/platform-api/scripts/report-session-generation-capability.mts",
+      ),
+      "utf8",
+    );
+    expect(reporter).toContain('import { module as authModule } from "@chase-sets/auth";');
+    expect(reporter).toContain("sessionGenerationCapabilityReport({");
+    expect(reporter).not.toMatch(/supportVersion|SUPPORT_VERSION|replicas|createPgPool|DATABASE_URL/);
+  });
+
+  describe(`${SESSION_GENERATION_FLOOR_ACTION} CLI`, () => {
+    let directory;
+    let out;
+    beforeEach(() => {
+      directory = mkdtempSync(join(tmpdir(), "synthetic-session-generation-floor-"));
+      out = join(directory, "receipt.json");
+      vi.stubEnv("GITHUB_RUN_ID", "7422");
+      vi.stubEnv("GITHUB_RUN_ATTEMPT", "1");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    });
+    const args = (extra = []) => [
+      SESSION_GENERATION_FLOOR_ACTION,
+      "--environment",
+      "staging",
+      "--namespace",
+      "synthetic",
+      "--release-commit",
+      releaseCommit,
+      "--image-digest",
+      imageDigest,
+      "--out",
+      out,
+      ...extra,
+    ];
+    function cluster(reads) {
+      const calls = [];
+      let podReads = 0;
+      const run = vi.fn((file, commandArgs) => {
+        calls.push([file, ...commandArgs]);
+        if (file === "kubectl" && commandArgs[0] === "get" && commandArgs[1] === "pods")
+          return JSON.stringify(reads[Math.min(podReads++, reads.length - 1)]);
+        if (file === "kubectl" && commandArgs[0] === "exec") return pnpmStdout(JSON.stringify(report()));
+        throw new Error(`unexpected command ${file} ${commandArgs.join(" ")}`);
+      });
+      return { run, calls };
+    }
+
+    it("asks each serving pod's own reporter and writes the receipt", async () => {
+      const f = cluster([pods(), pods()]);
+
+      await main(args(), { run: f.run, now: () => options.now });
+
+      const receipt = JSON.parse(readFileSync(out, "utf8"));
+      expect(receipt).toMatchObject({
+        evidenceId: "7422/1",
+        fenceId: SESSION_GENERATION_FLOOR_ACTION,
+        expectedReplicas: ["platform-api-a", "platform-api-b", "platform-worker-a"],
+        sessionGenerationFloor: { release },
+      });
+      expect(f.calls.filter(([, verb]) => verb === "exec")).toEqual(
+        pods().items.map((pod) => [
+          "kubectl",
+          "exec",
+          "-n",
+          "synthetic",
+          pod.metadata.name,
+          "-c",
+          pod.spec.containers[0].name,
+          "--",
+          "env",
+          "pnpm_config_reporter=silent",
+          "pnpm",
+          "--silent",
+          "--filter",
+          "@chase-sets/app-platform-api",
+          "exec",
+          "tsx",
+          "scripts/report-session-generation-capability.mts",
+        ]),
+      );
+      expect(
+        existsSync(
+          resolve(
+            fileURLToPath(new URL("..", import.meta.url)),
+            "deployables/platform-api/scripts/report-session-generation-capability.mts",
+          ),
+        ),
+      ).toBe(true);
+    });
+
+    it("refuses a membership change between the reports and the census", async () => {
+      const grown = pods();
+      grown.items.push(member("platform-api-c", "platform-api"));
+      const f = cluster([pods(), grown]);
+
+      await expect(main(args(), { run: f.run, now: () => options.now })).rejects.toThrow(
+        "revocation_membership_changed",
+      );
+      expect(existsSync(out)).toBe(false);
+    });
+
+    it.each([
+      ["missing out", (input) => input.slice(0, -2)],
+      ["revocation status flag", (input) => [...input, "--status-out", "status.json"]],
+    ])("refuses %s before any cluster read", async (_label, mutate) => {
+      const f = cluster([pods()]);
+      await expect(main(mutate(args()), { run: f.run, now: () => options.now })).rejects.toThrow(
+        "revocation_activation_arguments_invalid",
+      );
+      expect(f.run).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -976,13 +1524,32 @@ function executeStep(step, env = {}) {
     trace() { printf '%s\\n' "$*" >> "$TRACE"; }
     node() { trace node "$@"; [[ -z "\${FAIL_ON:-}" || "$*" != *"$FAIL_ON"* ]] || { echo revocation_membership_changed >&2; return 1; }; }
     pnpm() { trace pnpm "$@"; }
-    git() { trace git "$@"; [[ "$1" != rev-parse ]] || printf '%s\\n' "$LATEST_MAIN"; }
+    git() {
+      trace git "$@"
+      case "$1" in
+        fetch) return "\${FETCH_STATUS:-0}" ;;
+        rev-parse) printf '%s\\n' "$LATEST_MAIN" ;;
+        merge-base) return "\${ANCESTRY_STATUS:-0}" ;;
+      esac
+    }
     terraform() { printf 'synthetic\\n'; }
+    kubectl() {
+      trace kubectl "$@"
+      case "$*" in
+        '-n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json')
+          printf '%s\\n' '{"items":[{"status":{"phase":"Running"},"spec":{"nodeName":"synthetic-ingress-node"}}]}' ;;
+        'get nodes -o json')
+          printf '%s\\n' '{"items":[{"metadata":{"name":"synthetic-ingress-node","annotations":{"network.cilium.io/ipv4-pod-cidr":"192.0.2.0/24"}},"spec":{}}]}' ;;
+        *) echo 'unexpected synthetic kubectl command' >&2; return 1 ;;
+      esac
+    }
     ${drainingJqStub}
   `;
   try {
     const run = step.run.replace(/\$\{\{[^}]*\}\}/g, "synthetic");
-    const result = spawnSync(gitBash, ["-c", `${stubs}\n${run}`], {
+    // Pass the full step without depending on the host's command-line length.
+    writeFileSync(join(directory, "step.sh"), `${stubs}\n${run}`);
+    const result = spawnSync(gitBash, ["./step.sh"], {
       cwd: directory,
       encoding: "utf8",
       env: {
@@ -992,19 +1559,30 @@ function executeStep(step, env = {}) {
         CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT: "1m",
         ARGO_ROLLOUTS_ENABLED: "false",
         PLATFORM_IMAGE_REF: "registry.example/synthetic@sha256:synthetic",
+        CORTEN_ADMIN_IMAGE: `registry.example/synthetic-corten@sha256:${"c".repeat(64)}`,
+        CORTEN_MARKETPLACE_IMAGE: `registry.example/synthetic-corten-marketplace@sha256:${"d".repeat(64)}`,
+        CORTEN_PUBLIC_IMAGE: `registry.example/synthetic-corten-public@sha256:${"e".repeat(64)}`,
         ADMISSION_RETRY_READINESS_RESULT: "success",
         ADMISSION_RETRY_ROLLBACK_COMMIT: "a".repeat(40),
         RELEASE_COMMIT: "a".repeat(40),
         RELEASE_IMAGE_DIGEST: `sha256:${"b".repeat(64)}`,
+        STAGING_RECOVERY_ONLY: "false",
         GITHUB_OUTPUT: join(directory, "output"),
         GITHUB_ENV: join(directory, "env"),
+        GITHUB_STEP_SUMMARY: join(directory, "summary"),
         TRACE: join(directory, "trace"),
         ...env,
       },
     });
     if (result.error) throw result.error;
     const read = (name) => (existsSync(join(directory, name)) ? readFileSync(join(directory, name), "utf8") : "");
-    return { status: result.status, stderr: result.stderr, trace: read("trace").trim().split("\n"), env: read("env") };
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      trace: read("trace").trim().split("\n"),
+      env: read("env"),
+      outputs: read("output"),
+    };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -1026,6 +1604,7 @@ function eligibilityViolations(document) {
       AGENT_GRANT_REVOCATION_ACTIVATION: selection,
       AUTOMATIC_RELEASE: "true",
       LATEST_MAIN: "c".repeat(40),
+      ANCESTRY_STATUS: "1",
     });
     const skipped = coalesced.env.includes("SHOULD_DEPLOY=false");
     if (selection === "none" ? !skipped || coalesced.status !== 0 : skipped || coalesced.status === 0)
@@ -1046,6 +1625,71 @@ function eligibilityViolations(document) {
 }
 
 describe("revocation-caller-partition workflow caller", () => {
+  it.each(selections)("activates an automatic ancestor even while main keeps advancing (%s)", (selection) => {
+    const step = stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation");
+    for (const latest of ["a", "c", "d", "e"]) {
+      const result = executeStep(step, {
+        AUTOMATIC_RELEASE: "true",
+        AGENT_GRANT_REVOCATION_ACTIVATION: selection,
+        LATEST_MAIN: latest.repeat(40),
+      });
+      expect(result.status).toBe(0);
+      expect(result.env).not.toContain("SHOULD_DEPLOY=false");
+      expect(result.outputs).toContain("superseded=false");
+      expect(result.outputs).toContain(`active_release_commit=${"a".repeat(40)}`);
+      expect(result.outputs).toContain(`active_image_digest=sha256:${"b".repeat(64)}`);
+      if (latest !== "a")
+        expect(result.trace).toContain(`git merge-base --is-ancestor ${"a".repeat(40)} ${latest.repeat(40)}`);
+    }
+  });
+
+  it("records a removed-lineage automatic candidate as superseded without activating it", () => {
+    const result = executeStep(
+      stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation"),
+      {
+        AUTOMATIC_RELEASE: "true",
+        AGENT_GRANT_REVOCATION_ACTIVATION: "none",
+        LATEST_MAIN: "c".repeat(40),
+        ANCESTRY_STATUS: "1",
+      },
+    );
+    expect(result.status).toBe(0);
+    expect(result.env).toContain("SHOULD_DEPLOY=false");
+    expect(result.outputs).toContain("superseded=true");
+    expect(result.outputs).toContain(`latest_main=${"c".repeat(40)}`);
+    expect(result.outputs).not.toContain("active_release_commit=");
+  });
+
+  it("keeps manual activation independent of main freshness", () => {
+    const result = executeStep(
+      stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation"),
+      { AUTOMATIC_RELEASE: "false", AGENT_GRANT_REVOCATION_ACTIVATION: "staging" },
+    );
+    expect(result.status).toBe(0);
+    expect(result.trace.some((line) => line.startsWith("git "))).toBe(false);
+    expect(result.outputs).toContain(`active_release_commit=${"a".repeat(40)}`);
+  });
+
+  it("refuses activation on invalid digest or unavailable ancestry instead of reporting a no-op", () => {
+    const step = stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation");
+    for (const overrides of [
+      { RELEASE_IMAGE_DIGEST: "mutable-tag" },
+      { FETCH_STATUS: "128" },
+      { ANCESTRY_STATUS: "128" },
+    ]) {
+      const result = executeStep(step, {
+        AUTOMATIC_RELEASE: "true",
+        AGENT_GRANT_REVOCATION_ACTIVATION: "none",
+        LATEST_MAIN: "c".repeat(40),
+        ...overrides,
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.env).not.toContain("SHOULD_DEPLOY=false");
+      expect(result.outputs).not.toContain("active_release_commit=");
+      expect(result.outputs).not.toContain("superseded=true");
+    }
+  });
+
   it("proves the jq seam drains piped Terraform output under pipefail", () => {
     expect(runPipeSafetyControl(nonConsumingJqStub).status).toBe(141);
     expect(runPipeSafetyControl(drainingJqStub).status).toBe(0);
@@ -1156,8 +1800,8 @@ describe("revocation-caller-partition workflow caller", () => {
       ["deploy-production", "production"],
     ]) {
       const step = stepNamed(productionWorkflow, jobId, `Deploy ${environment} Kubernetes release`);
-      const { status, trace } = executeStep(step);
-      expect(status).toBe(0);
+      const { status, stderr, trace } = executeStep(step);
+      expect(status, `${environment}: ${stderr}`).toBe(0);
       const prepare = trace.findIndex((line) => line.includes(`${releaseCli} prepare`));
       const deploy = trace.findIndex((line) => line.includes("platform:kubernetes-deployment -- deploy"));
       expect(prepare).toBeGreaterThanOrEqual(0);

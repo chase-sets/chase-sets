@@ -47,10 +47,17 @@ const adminEmail = getSmokeEnv("PLATFORM_ADMIN_EMAIL");
 const adminPassword = getSmokeEnv("PLATFORM_ADMIN_PASSWORD");
 const writeWaitlist = (getSmokeEnv("SMOKE_WRITE_WAITLIST") || "true").toLowerCase() !== "false";
 const requireLanding = readBooleanEnv("SMOKE_REQUIRE_LANDING", true);
+// Previews and Compose Boot Smoke route only the platform API on the landing host, so their workflows say there is
+// no landing web app with SMOKE_LANDING_WEB=absent. That skips only the landing home page and the public route walk.
+const landingWebPresent = readLandingWebPresence();
 const requireAdmin = readBooleanEnv("SMOKE_REQUIRE_ADMIN", false);
+// The admin home and the platform API through it are checked unless a caller that smokes only another origin
+// turns them off, so an admin outage does not fail that smoke.
+const checkAdminSurface = readBooleanEnv("SMOKE_CHECK_ADMIN_SURFACE", true);
 const requireAdminGoogleWorkspaceSso = readBooleanEnv("SMOKE_REQUIRE_ADMIN_GOOGLE_WORKSPACE_SSO", false);
 const requireMarketplace = readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE", false);
 const requireMarketplaceRoot = readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_ROOT", false);
+const requireMarketplaceSignedIn = readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN", false);
 const requireLegacyRedirect = readBooleanEnv("SMOKE_REQUIRE_LEGACY_REDIRECT", false);
 const requireSocialLogin = readBooleanEnv("SMOKE_REQUIRE_SOCIAL_LOGIN", false);
 const requireNativeMcp = readBooleanEnv("SMOKE_REQUIRE_NATIVE_MCP", true);
@@ -80,6 +87,14 @@ function readBooleanEnv(name, defaultValue) {
   }
 
   return ["1", "true", "yes", "on"].includes(value);
+}
+
+// Any set value other than "absent" is refused, so a typo can never skip the landing page or the route walk.
+function readLandingWebPresence() {
+  const value = getSmokeEnv("SMOKE_LANDING_WEB");
+  if (!value) return true;
+  if (value === "absent") return false;
+  throw new Error(`SMOKE_LANDING_WEB must be "absent" or unset, got ${JSON.stringify(value)}.`);
 }
 
 function readPositiveIntegerEnv(name, defaultValue) {
@@ -502,6 +517,35 @@ async function expectMarketplaceSurface(label, origin) {
   await expectUcpEndpoints(origin);
 }
 
+// Signs in on the marketplace host and opens the account page with that session, so a signed-in marketplace
+// page is smoked on whichever app serves the host.
+async function expectMarketplaceSignedInPage(marketplaceOrigin, email, password) {
+  const authResponse = await expectOk(
+    "marketplace password sign-in",
+    `${marketplaceOrigin}/api/auth/password-sign-in`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    },
+  );
+  const authBody = await authResponse.json();
+  if (authBody.type !== "session-started" || !authBody.sessionToken) {
+    throw new Error("Marketplace sign-in did not return a session token.");
+  }
+  const response = await expectOk("marketplace signed-in page /account", `${marketplaceOrigin}/account`, {
+    headers: { Authorization: `Bearer ${authBody.sessionToken}` },
+  });
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/html")) {
+    throw new Error(`Marketplace signed-in page /account returned '${contentType}' instead of HTML.`);
+  }
+  const text = await response.text();
+  if (!text.includes("Account | Marketplace")) {
+    throw new Error("Marketplace signed-in page /account did not include expected text: Account | Marketplace.");
+  }
+}
+
 async function expectAdminCommercialTermsPages(adminOrigin, sessionToken) {
   for (const { path, expectedText } of [
     { path: "/commerce/terms/schedules", expectedText: ["Commercial Terms", "Active and scheduled terms"] },
@@ -566,6 +610,11 @@ async function main() {
   if (requireMarketplace && !marketplaceUrl) {
     throw new Error("Marketplace URL is required when SMOKE_REQUIRE_MARKETPLACE=true.");
   }
+  if (requireMarketplaceSignedIn && (!marketplaceUrl || !adminEmail || !adminPassword)) {
+    throw new Error(
+      "A marketplace URL, PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD are required when SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN=true.",
+    );
+  }
   if (requireMarketplaceRoot && !marketplaceRootUrl) {
     throw new Error("Marketplace root URL is required when SMOKE_REQUIRE_MARKETPLACE_ROOT=true.");
   }
@@ -575,14 +624,25 @@ async function main() {
   if (requireAdmin && (!adminEmail || !adminPassword)) {
     throw new Error("PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD are required when SMOKE_REQUIRE_ADMIN=true.");
   }
+  if (!checkAdminSurface && (requireAdmin || requireAdminGoogleWorkspaceSso || adminEmail || adminPassword)) {
+    throw new Error(
+      "SMOKE_CHECK_ADMIN_SURFACE=false cannot be combined with an admin sign-in, SMOKE_REQUIRE_ADMIN or admin SSO.",
+    );
+  }
 
   if (requireLanding) {
-    await expectOk("landing home", `${landingUrl}/`);
+    if (landingWebPresent) {
+      await expectOk("landing home", `${landingUrl}/`);
+    }
     await expectOk("platform API health through landing", `${landingUrl}/api/health/ready`);
-    await smokePublicWebRoutes({
-      baseUrl: landingUrl,
-      mode: "healthy",
-    });
+    if (landingWebPresent) {
+      await smokePublicWebRoutes({
+        baseUrl: landingUrl,
+        mode: "healthy",
+      });
+    } else {
+      console.warn("Skipping the landing home page and the public route walk; SMOKE_LANDING_WEB is absent.");
+    }
   } else {
     console.warn("Skipping landing smoke; SMOKE_REQUIRE_LANDING is not true.");
   }
@@ -593,8 +653,12 @@ async function main() {
   } else {
     console.warn("Skipping native MCP smoke; SMOKE_REQUIRE_NATIVE_MCP is not true.");
   }
-  await expectOk("admin home", `${adminUrl}/`);
-  await expectOk("platform API health through admin", `${adminUrl}/api/health/ready`);
+  if (checkAdminSurface) {
+    await expectOk("admin home", `${adminUrl}/`);
+    await expectOk("platform API health through admin", `${adminUrl}/api/health/ready`);
+  } else {
+    console.warn("Skipping the admin home and API health; SMOKE_CHECK_ADMIN_SURFACE is false.");
+  }
   if (requireAdminGoogleWorkspaceSso) {
     await expectAdminGoogleWorkspaceSsoStart(adminUrl);
   }
@@ -614,6 +678,9 @@ async function main() {
       ]);
     } else {
       console.warn("Skipping social login smoke; SMOKE_REQUIRE_SOCIAL_LOGIN is not true.");
+    }
+    if (requireMarketplaceSignedIn) {
+      await expectMarketplaceSignedInPage(marketplaceUrl, adminEmail, adminPassword);
     }
   }
 

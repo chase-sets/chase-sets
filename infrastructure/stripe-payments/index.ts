@@ -1,5 +1,9 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { parseProcessorSetupSessionCancellationResult } from "@chase-sets/payment-processing";
+import {
+  DeferredPaymentNotSent,
+  isPaymentConfirmationTokenId,
+  parseProcessorSetupSessionCancellationResult,
+} from "@chase-sets/payment-processing";
 import type {
   CreatedProcessorPayment,
   CreatedProcessorRefund,
@@ -33,12 +37,15 @@ import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/p
 import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
 import {
   executeGovernedProviderWrite,
+  PaymentCreateRejected,
   type GovernedProviderWriteOptions,
 } from "@chase-sets/platform-runtime/evidence-window-provider-write-executor";
 import {
   ProviderWriteRefused,
+  isPaymentCreateWriter,
   GOVERNED_RETURN_ORIGIN,
   GOVERNED_SETUP_PATH,
+  type PaymentCreateRejection,
   type ProviderWriteBinding,
   type ProviderWriteWindow,
   type ProviderCancelGovernance,
@@ -436,6 +443,7 @@ function mapPaymentIntentReconciliationResult(
     processorPaymentReference,
     processorStatus,
     outcome,
+    processorRedirectUrl: paymentIntentAuthenticationUrl(intent),
     occurredAt: new Date().toISOString(),
     internalPaymentId: normalizeOptionalText(
       intent.metadata?.payment_id ?? null,
@@ -518,6 +526,7 @@ function liabilityStatusFromThreeDSecureResult(result: string | null): Processor
       return "authentication-failed";
     case "not_supported":
     case "processing_error":
+    case "data_share_only":
       return "not-shifted";
     default:
       return null;
@@ -717,10 +726,51 @@ function mapSavedPaymentMethod(method: StripePaymentMethodResponse): ProcessorSa
   };
 }
 
-async function parseStripeResponse<T>(response: Response): Promise<T> {
+export { PaymentCreateRejected };
+
+export function classifyPaymentCreateRejection(status: number, body: unknown): PaymentCreateRejection | null {
+  if (status !== 402 || typeof body !== "object" || body === null || !("error" in body)) return null;
+  const error = body.error;
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("type" in error) ||
+    error.type !== "card_error" ||
+    !("payment_intent" in error)
+  )
+    return null;
+  const intent = error.payment_intent;
+  if (
+    typeof intent !== "object" ||
+    intent === null ||
+    !("id" in intent) ||
+    typeof intent.id !== "string" ||
+    !/^pi_[A-Za-z0-9]{1,253}$/.test(intent.id) ||
+    !("status" in intent) ||
+    intent.status !== "requires_payment_method"
+  )
+    return null;
+  const code = "code" in error ? error.code : null;
+  return {
+    status,
+    type: error.type,
+    code: typeof code === "string" && /^[a-z][a-z0-9_]{0,127}$/.test(code) ? code : null,
+    paymentIntentId: intent.id,
+    paymentIntentStatus: intent.status,
+  };
+}
+
+async function parseStripeResponse<T>(response: Response, paymentCreate: boolean): Promise<T> {
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 400 && body?.error?.code === "dispute_evidence_page_limit_exceeded") {
+      throw new ProviderAdapterError(
+        "provider_declined",
+        "dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence.",
+        response.status,
+      );
+    }
     const message =
       typeof body === "object" &&
       body !== null &&
@@ -729,11 +779,10 @@ async function parseStripeResponse<T>(response: Response): Promise<T> {
         ? (body as { error: { message: string } }).error.message
         : `Stripe request failed with status ${response.status}.`;
 
-    throw new ProviderAdapterError(
-      providerFailureCategoryFromText(message, providerFailureCategoryFromHttpStatus(response.status)),
-      message,
-      response.status,
-    );
+    const category = providerFailureCategoryFromText(message, providerFailureCategoryFromHttpStatus(response.status));
+    const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
+    if (rejection) throw new PaymentCreateRejected(rejection, message, category);
+    throw new ProviderAdapterError(category, message, response.status);
   }
 
   return body as T;
@@ -1080,6 +1129,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         failureCode: null,
         failureMessage: null,
         occurredAt,
+        ...(savedPaymentConsentId ? { savedPaymentConsentId, savedPaymentConsentText } : {}),
       };
     case "payment_intent.canceled":
       return {
@@ -1264,7 +1314,7 @@ export function createStripePaymentProcessorGateway(
   async function rawStripeRequest<T>(
     path: string,
     init: RequestInit,
-    options: Readonly<{ idempotencyKey?: string | null }> = {},
+    options: Readonly<{ idempotencyKey?: string | null; paymentCreate?: boolean }> = {},
   ) {
     const headers = new Headers(init.headers);
     headers.set("Authorization", authorization);
@@ -1278,7 +1328,7 @@ export function createStripePaymentProcessorGateway(
       ...init,
       headers,
     });
-    return parseStripeResponse<T>(response);
+    return parseStripeResponse<T>(response, options.paymentCreate ?? false);
   }
 
   async function stripeRequest<T>(
@@ -1301,8 +1351,10 @@ export function createStripePaymentProcessorGateway(
         path,
       );
     if (!covered) return rawStripeRequest<T>(path, init, requestOptions);
+    const paymentCreate =
+      requestOptions.write !== undefined && isPaymentCreateWriter(requestOptions.write.binding.writerKind);
     const window = await resolveWriteWindow(requestOptions.write?.window);
-    if (!window) return rawStripeRequest<T>(path, init, requestOptions);
+    if (!window) return rawStripeRequest<T>(path, init, { ...requestOptions, paymentCreate });
     if (!requestOptions.write) throw new ProviderWriteRefused("invalid-identity");
     const target = path.endsWith("/cancel") ? path.split("/").at(-2)! : null;
     return executeGovernedProviderWrite(options, {
@@ -1326,7 +1378,7 @@ export function createStripePaymentProcessorGateway(
             method: envelope.method,
             ...(envelope.bodyKind === "form" ? { body: envelope.bodyText! } : {}),
           },
-          { idempotencyKey },
+          { idempotencyKey, paymentCreate },
         ),
       retrieve: (reference) =>
         rawStripeRequest<T>(
@@ -1611,7 +1663,10 @@ export function createStripePaymentProcessorGateway(
       };
     },
     retrieveSavedPaymentMethod: retrievePaymentMethod,
-    async detachSavedPaymentMethod(providerReference: string): Promise<ProcessorSavedPaymentMethod | null> {
+    async detachSavedPaymentMethod(
+      providerReference: string,
+      idempotencyKey?: string,
+    ): Promise<ProcessorSavedPaymentMethod | null> {
       const reference = normalizeOptionalText(providerReference);
       if (!reference) {
         return null;
@@ -1619,6 +1674,7 @@ export function createStripePaymentProcessorGateway(
       const method = await stripeRequest<StripePaymentMethodResponse>(
         `/v1/payment_methods/${encodeURIComponent(reference)}/detach`,
         { method: "POST", body: toFormBody({}) },
+        idempotencyKey === undefined ? undefined : { idempotencyKey },
       );
       return mapSavedPaymentMethod(method);
     },
@@ -1643,7 +1699,7 @@ export function createStripePaymentProcessorGateway(
             body: toFormBody({
               amount: String(amount),
               currency: input.currencyCode,
-              "payment_method_types[0]": "card",
+              "allowed_payment_method_types[0]": "card",
               description: input.description,
               ...stripeCustomerEntry(
                 input.savedCheckoutInstrument?.providerCustomerReference ?? input.providerCustomerReference,
@@ -1724,6 +1780,68 @@ export function createStripePaymentProcessorGateway(
         };
       }
 
+      if (input.confirmationTokenId) {
+        const returnUrl = normalizeOptionalText(input.returnUrl);
+        if (!returnUrl || !isPaymentConfirmationTokenId(input.confirmationTokenId) || window) {
+          throw new DeferredPaymentNotSent("New card confirmation is unavailable.");
+        }
+        // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
+        // Stripe account enables unrelated methods for another integration.
+        const token = await stripeRequest<{
+          payment_method_preview?: { type?: string };
+          setup_future_usage?: string | null;
+        }>(`/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`, { method: "GET" }).catch(
+          () => null,
+        );
+        const method = token?.payment_method_preview?.type;
+        if ((method !== "card" && method !== "link") || (token?.setup_future_usage && !input.savePaymentMethod)) {
+          throw new DeferredPaymentNotSent("Check your payment details and try a new Pay submission.");
+        }
+        const intent = await stripeRequest<StripePaymentIntentResponse>(
+          "/v1/payment_intents",
+          {
+            method: "POST",
+            body: toFormBody({
+              amount: String(amount),
+              currency: input.currencyCode,
+              capture_method: "automatic",
+              confirm: "true",
+              confirmation_token: input.confirmationTokenId,
+              // Override the token's SDK default so Checkout can follow a hosted 3DS challenge.
+              use_stripe_sdk: "false",
+              return_url: returnUrl,
+              description: input.description,
+              statement_descriptor_suffix: statementDescriptorSuffix,
+              transfer_group: `payment:${input.paymentId}`,
+              ...stripeCustomerEntry(
+                input.providerCustomerReference ?? input.savePaymentMethod?.providerCustomerReference,
+              ),
+              ...cardAuthenticationEntries(input),
+              ...paymentMetadataEntries(input, { funds_strategy: "platform-held" }),
+              ...cardAuthenticationMetadataEntries(input),
+              ...marketplaceRiskMetadataEntries(input),
+              ...(input.savePaymentMethod
+                ? {
+                    setup_future_usage: "off_session",
+                    "metadata[saved_payment_consent_id]": input.savePaymentMethod.consentId,
+                    "metadata[saved_payment_consent_text]": input.savePaymentMethod.consentText,
+                  }
+                : {}),
+            }),
+          },
+          { idempotencyKey: input.idempotencyKey ?? `payments:payment:${input.paymentId}:create` },
+        );
+        if (!intent.id?.trim()) throw new Error("Stripe did not return a payment intent id.");
+        return {
+          processorName: "stripe",
+          processorPaymentKind: "payment-intent",
+          processorPaymentReference: intent.id,
+          processorClientSecret: null,
+          processorRedirectUrl: paymentIntentAuthenticationUrl(intent),
+          processorStatus: intent.status?.trim() ?? "unknown",
+        };
+      }
+
       const paymentReturnUrl = normalizeOptionalText(input.returnUrl) ?? "http://localhost/account/payments";
       const paymentMethodTypes =
         input.paymentMethodCategory === "bank-account" ? ["us_bank_account"] : ["card", "link"];
@@ -1737,7 +1855,7 @@ export function createStripePaymentProcessorGateway(
             return_url: paymentReturnUrl,
             ...Object.fromEntries(
               paymentMethodTypes.map((paymentMethodType, index) => [
-                `payment_method_types[${index}]`,
+                `allowed_payment_method_types[${index}]`,
                 paymentMethodType,
               ]),
             ),

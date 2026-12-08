@@ -13,6 +13,7 @@ import { repoRoot } from "./lib/repo.mjs";
 // swallowing a surviving namespace. This file is that pin.
 
 const workflowPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml");
+const workerPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup-worker.yml");
 
 function readWorkflow() {
   return readFileSync(workflowPath, "utf8");
@@ -22,7 +23,7 @@ function extractStep(workflow, stepName) {
   const marker = `      - name: ${stepName}\n`;
   const start = workflow.indexOf(marker);
   if (start === -1) {
-    throw new Error(`Step "${stepName}" was not found in .github/workflows/platform-preview-cleanup.yml.`);
+    throw new Error(`Step "${stepName}" was not found in the preview cleanup workflow.`);
   }
   const afterMarker = start + marker.length;
   const nextStepIndex = workflow.indexOf("\n      - ", afterMarker);
@@ -31,7 +32,7 @@ function extractStep(workflow, stepName) {
 
 describe("platform preview cleanup namespace teardown guard", () => {
   it("keeps a required, unconditionally-failing namespace-deletion step in the per-merge cleanup job", () => {
-    const workflow = readWorkflow();
+    const workflow = readFileSync(workerPath, "utf8");
     const step = extractStep(workflow, "Delete preview Kubernetes namespace");
 
     expect(step).toContain("platform:kubernetes-deployment -- teardown");
@@ -49,7 +50,7 @@ describe("platform preview cleanup namespace teardown guard", () => {
   });
 
   it("configures Kubernetes cluster access before the namespace-deletion step runs", () => {
-    const workflow = readWorkflow();
+    const workflow = readFileSync(workerPath, "utf8");
     const contextStep = extractStep(workflow, "Configure preview Kubernetes context");
 
     expect(contextStep).toContain("doks/staging.tfstate");
@@ -167,7 +168,16 @@ function assertIdleDraftRetirementWorkflow(source) {
     /gh workflow run platform-preview-cleanup\.yml [^\n]*--ref main\s*\\\n\s*-f pr_number="\$\{pr_number\}" -f idle_draft_recheck=true/.test(
       dispatch?.run ?? "",
     ),
-    "each dispatch must target main and set idle_draft_recheck=true",
+    "each idle draft dispatch must target main and set idle_draft_recheck=true",
+  );
+  const closedDispatch = steps.find((step) => step.name === "Dispatch confirmed closed preview retirements");
+  check(
+    closedDispatch?.if ===
+      "${{ !cancelled() && steps.idle-drafts.outcome == 'success' && github.event.schedule == '47 */3 * * *' }}" &&
+      closedDispatch.env?.DEFAULT_BRANCH === "${{ github.event.repository.default_branch }}" &&
+      closedDispatch.run?.includes('--ref "$DEFAULT_BRANCH"') &&
+      closedDispatch.run?.includes('-f pr_number="$pr_number" -f closed_pr_recheck=true'),
+    "closed dispatch must run after scheduled inventory and set closed_pr_recheck=true on the default branch",
   );
   const upload = steps.find((step) => step.name === "Upload idle draft retirement record");
   check(
@@ -186,8 +196,10 @@ function assertIdleDraftRetirementWorkflow(source) {
     }
   }
   check(
-    source.split("gh workflow run").length === 2,
-    "the retirement job's dispatch step must be the workflow's only gh workflow run",
+    source.split("gh workflow run").length === 3 &&
+      dispatch?.run?.split("gh workflow run").length === 2 &&
+      closedDispatch?.run?.split("gh workflow run").length === 2,
+    "only the two retirement steps may dispatch preview cleanup",
   );
 
   // Re-check path: the dispatched run reuses the discover job and never
@@ -253,7 +265,12 @@ describe("idle draft preview retirement workflow (#9964)", () => {
     [
       "the dispatched run destroys without a re-check",
       (source) => source.replace(" -f idle_draft_recheck=true", ""),
-      "each dispatch must target main and set idle_draft_recheck=true",
+      "each idle draft dispatch must target main and set idle_draft_recheck=true",
+    ],
+    [
+      "the scheduled closed dispatch loses the final re-check",
+      (source) => source.replace(" -f closed_pr_recheck=true", ""),
+      "closed dispatch must run after scheduled inventory and set closed_pr_recheck=true on the default branch",
     ],
     [
       "dispatched runs can dispatch again",
@@ -331,8 +348,7 @@ describe("idle draft preview retirement workflow (#9964)", () => {
     ],
     [
       "the reporter stops observing the retirement job",
-      (source) =>
-        source.replace("      - retire-idle-draft-previews\n    if: ${{ always() }}", "    if: ${{ always() }}"),
+      (source) => source.replace("      - retire-idle-draft-previews\n", ""),
       "the failure reporter must observe the retirement job",
     ],
   ])("bypass mutant: rejects a workflow where %s", (_label, mutate, expectedProblem) => {

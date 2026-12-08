@@ -22,8 +22,12 @@ const {
   mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   mockSubmitPurchaseIntentThroughMarketplace,
   mockReleaseCheckoutInventoryReservations,
+  mockReadGuestContactAuthority,
+  mockRequiresBoundGuestContact,
 } = vi.hoisted(() => ({
   mockReleaseCheckoutInventoryReservations: vi.fn(),
+  mockReadGuestContactAuthority: vi.fn(),
+  mockRequiresBoundGuestContact: vi.fn(),
   mockCreateCheckoutInventoryReservations: vi.fn(),
   mockCreateCheckoutOrdersThroughOrdering: vi.fn(),
   mockCreateCheckoutPaymentThroughPayments: vi.fn(),
@@ -32,7 +36,8 @@ const {
   mockSubmitPurchaseIntentThroughMarketplace: vi.fn(),
 }));
 
-vi.mock("../../../support/request-support/checkout-confirmation", () => ({
+vi.mock("../../../support/request-support/checkout-confirmation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../support/request-support/checkout-confirmation")>()),
   createCheckoutInventoryReservations: mockCreateCheckoutInventoryReservations,
   createCheckoutOrdersThroughOrdering: mockCreateCheckoutOrdersThroughOrdering,
   createCheckoutPaymentThroughPayments: mockCreateCheckoutPaymentThroughPayments,
@@ -40,11 +45,24 @@ vi.mock("../../../support/request-support/checkout-confirmation", () => ({
   previewBuyNowCheckoutSupplyThroughOrdering: mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   submitPurchaseIntentThroughMarketplace: mockSubmitPurchaseIntentThroughMarketplace,
   releaseCheckoutInventoryReservations: mockReleaseCheckoutInventoryReservations,
+  readGuestContactAuthorityThroughAuth: mockReadGuestContactAuthority,
+  requiresBoundGuestContact: mockRequiresBoundGuestContact,
   normalizeRequestedBalanceCreditAmount: (value: unknown) =>
     value === null || value === undefined ? null : String(value),
 }));
 
 import { createAccountCheckoutSessionRoutes } from "./route";
+
+const BOUND_GUEST_CONTACT = { state: "bound", contactEmail: "guest@example.com", contactName: "Guest Buyer" } as const;
+
+// Every case runs with the real guest predicate and a bound guest contact unless it says otherwise.
+beforeEach(async () => {
+  const actual = await vi.importActual<typeof import("../../../support/request-support/checkout-confirmation")>(
+    "../../../support/request-support/checkout-confirmation",
+  );
+  mockRequiresBoundGuestContact.mockReset().mockImplementation(actual.requiresBoundGuestContact);
+  mockReadGuestContactAuthority.mockReset().mockResolvedValue(BOUND_GUEST_CONTACT);
+});
 import { createAccountCartRoutes } from "../../cart/api/route";
 import { action as checkoutStartAction } from "../../../support/route-support/buy-checkout-readiness/checkout-start-action";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
@@ -164,6 +182,13 @@ function createBuyerActor(overrides: TestActorOverrides = {}): NonNullable<Check
   }) as NonNullable<CheckoutApiEnv["Variables"]["actor"]>;
 }
 
+/** What Auth says it withheld from a buyer refused for `code`: orders.manage, for an unverified email. */
+function withheldFor(code: string) {
+  return code === "email_verification_required"
+    ? { withheldPermissions: [{ permission: "orders.manage", reason: "email_verification_required" as const }] }
+    : {};
+}
+
 function buildApp(
   services: CheckoutSessionServices,
   actor: CheckoutApiEnv["Variables"]["actor"] = createBuyerActor(),
@@ -269,6 +294,7 @@ function createServices(overrides: Partial<CheckoutSessionServices> = {}): Check
     selectOptimizationGoal: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
     recordFulfillmentPreview: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
     selectShippingOption: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
+    firstPreviewShippingAddress: vi.fn(async () => null),
     verifyShippingAddress: vi.fn(async (address) => ({ status: "accepted", shippingAddress: address }) as const),
     setShippingAddress: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
     selectAuthenticityCheckOptIn: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
@@ -326,6 +352,76 @@ describe("checkout session routes", () => {
     mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
+  });
+
+  it("returns the owner's payment summary and hides it from another account", async () => {
+    const summary = { payment_id: "pay_1", amount: "27.29", currency_code: "usd", status: "pending-confirmation" };
+    mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
+      orderIds: ["ord_1"],
+      readyLineKeys: ["cli_1"],
+      writeResult: orderingApiWriteResult,
+    });
+    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult(summary.payment_id));
+    const getPaymentSummary = vi.fn<CheckoutSessionServices["getPaymentSummary"]>(async (paymentId, accountId) =>
+      paymentId === summary.payment_id && accountId === "acc_buyer" ? summary : null,
+    );
+    const services = createServices({ getPaymentSummary });
+    const owner = buildApp(services);
+    const started = await owner.fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+      }),
+    );
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ payment_id: summary.payment_id });
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
+
+    const path = `http://checkout.test/account/checkout-payment-summaries/${summary.payment_id}`;
+    const owned = await owner.fetch(new Request(path));
+    expect(owned.status).toBe(200);
+    expect(await owned.json()).toEqual(summary);
+    expect(getPaymentSummary).toHaveBeenLastCalledWith(summary.payment_id, "acc_buyer");
+
+    const other = buildApp(services, createBuyerActor({ accountId: "acc_other" }));
+    const foreign = await other.fetch(new Request(`${path}?accountId=acc_buyer&buyer_account_id=acc_buyer`));
+    expect(foreign.status).toBe(404);
+    expect(await foreign.json()).toEqual({ error: { code: "not_found", message: "Payment summary not found." } });
+    expect(getPaymentSummary).toHaveBeenLastCalledWith(summary.payment_id, "acc_other");
+  });
+
+  it("hides foreign, unowned and missing payment summaries identically", async () => {
+    const buyers = new Map<string, string | null>([
+      ["pay_foreign", "acc_other"],
+      ["pay_unowned", null],
+    ]);
+    const getPaymentSummary = vi.fn<CheckoutSessionServices["getPaymentSummary"]>(async (paymentId, accountId) =>
+      buyers.get(paymentId) === accountId
+        ? { payment_id: paymentId, amount: "27.29", currency_code: "usd", status: "captured" }
+        : null,
+    );
+    const app = buildApp(createServices({ getPaymentSummary }));
+    for (const paymentId of ["pay_foreign", "pay_unowned", "pay_missing"]) {
+      const response = await app.fetch(
+        new Request(`http://checkout.test/account/checkout-payment-summaries/${paymentId}`),
+      );
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: { code: "not_found", message: "Payment summary not found." } });
+      expect(getPaymentSummary).toHaveBeenLastCalledWith(paymentId, "acc_buyer");
+    }
+  });
+
+  it("requires authentication before reading a payment summary", async () => {
+    const services = createServices();
+    const response = await buildApp(services, null).fetch(
+      new Request("http://checkout.test/account/checkout-payment-summaries/pay_1"),
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({
+      error: { code: "authentication_required", message: "Authentication required." },
+    });
+    expect(services.getPaymentSummary).not.toHaveBeenCalled();
   });
 
   it("loads inline payment confirmation through the buyer-owned checkout composite", async () => {
@@ -1730,14 +1826,20 @@ describe("checkout session routes", () => {
     });
   });
 
-  it("confirms a new checkout session by recording orders and payment", async () => {
+  const confirmNewCheckout = it.each([null, "ctoken_fixture"]);
+  confirmNewCheckout("records new checkout orders and payment (%s)", async (confirmationTokenId) => {
     const checkoutObservabilityTelemetry = { recordCheckoutEvent: vi.fn() };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
       readyLineKeys: ["cli_1"],
       writeResult: orderingApiWriteResult,
     });
-    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
+    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue({
+      ...createPaymentResult("pay_1"),
+      ...(confirmationTokenId
+        ? { processor_status: "requires_action", processor_redirect_url: "https://hooks.stripe.test/auth" }
+        : {}),
+    });
     const services = createServices({
       getSession: vi.fn(async () => createSession()),
       recordPaymentStarted: vi.fn(async ({ sessionId }) => ({
@@ -1760,7 +1862,11 @@ describe("checkout session routes", () => {
       new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+        body: JSON.stringify({
+          shippingAddress,
+          marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
+          confirmationTokenId,
+        }),
       }),
     );
 
@@ -1769,6 +1875,7 @@ describe("checkout session routes", () => {
     expect(body).toMatchObject({
       payment_id: "pay_1",
       order_ids: ["ord_1"],
+      ...(confirmationTokenId ? { payment_authentication_url: "https://hooks.stripe.test/auth" } : {}),
     });
     expect(body).toMatchObject({
       commitPosition: "91",
@@ -1817,6 +1924,7 @@ describe("checkout session routes", () => {
           commitPositions: orderingApiWriteResult.commitPositions,
         },
       },
+      ...(confirmationTokenId ? [{ confirmationTokenId }] : []),
     );
     expect(services.recordPaymentStarted).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "chk_1", paymentId: "pay_1" }),
@@ -1841,6 +1949,35 @@ describe("checkout session routes", () => {
     expect(emitted).not.toContain("acc_buyer");
     expect(emitted).not.toContain("ord_1");
     expect(emitted).not.toContain("pay_1");
+    expect(emitted).not.toContain("ctoken_");
+  });
+
+  it("passes a deferred decline through as a retryable 400 without recording a payment", async () => {
+    const error = { code: "payment_declined", message: "Your card was declined." };
+    mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
+      orderIds: ["ord_1"],
+      readyLineKeys: ["cli_1"],
+      writeResult: orderingApiWriteResult,
+    });
+    mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
+      Object.assign(new Error(error.message), { status: 400, body: { error } }),
+    );
+    const services = createServices();
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shippingAddress,
+          marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
+          confirmationTokenId: "ctoken_fixture",
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error });
+    expect(services.recordPaymentStarted).not.toHaveBeenCalled();
   });
 
   it("records successful checkout holds before returning line-level reservation failures", async () => {
@@ -2614,6 +2751,184 @@ describe("checkout session routes", () => {
       expect.any(Object),
     );
     expect(services.recordPaymentStarted).not.toHaveBeenCalled();
+  });
+
+  // #10785: Payments starts a payment only for orders.manage or guest-checkout.manage, so confirm
+  // refuses before it reserves stock or creates orders the buyer could not pay for.
+  it.each([
+    ["an owner whose email is unverified", "owner", "email_verification_required", "Verify your email before you pay."],
+    ["a role without order management", "viewer", "authorization_forbidden", "This account cannot pay for purchases."],
+  ])("refuses Pay now for %s before any reservation or order", async (_label, roleKey, code, message) => {
+    const services = createServices({ getSession: vi.fn(async () => createSession()) });
+    const app = buildApp(services, createBuyerActor({ roleKey, permissions: ["orders.view"], ...withheldFor(code) }));
+
+    const response = await app.fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentMethodCategory: "card",
+          shippingAddress,
+          marketplaceCheckoutFeeQuoteFingerprint: "marketplace-checkout-fee-v1|card|6.81|0.00|6.81|0.52|7.33|7.33",
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: { code, message: expect.stringContaining(message) },
+    });
+    expect(services.setShippingAddress).not.toHaveBeenCalled();
+    expect(mockCreateCheckoutInventoryReservations).not.toHaveBeenCalled();
+    expect(mockCreateCheckoutOrdersThroughOrdering).not.toHaveBeenCalled();
+    expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
+  });
+
+  it("answers a repeat Pay now on orders the buyer cannot pay for with the reason, not a 400", async () => {
+    const services = createServices({
+      getSession: vi.fn(async () => createSession({ order_ids: ["ord_1"] })),
+      resumeOrderCartCleanup: vi.fn(async ({ sessionId }) => ({
+        sessionId,
+        session: createSession({ order_ids: ["ord_1"] }),
+      })),
+    });
+    const app = buildApp(
+      services,
+      createBuyerActor({
+        roleKey: "owner",
+        permissions: ["orders.view"],
+        ...withheldFor("email_verification_required"),
+      }),
+    );
+
+    const response = await app.fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentMethodCategory: "card",
+          shippingAddress,
+          marketplaceCheckoutFeeQuoteFingerprint: "marketplace-checkout-fee-v1|card|6.81|0.00|6.81|0.52|7.33|7.33",
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "email_verification_required" } });
+    expect(services.resumeOrderCartCleanup).not.toHaveBeenCalled();
+    expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
+  });
+
+  /** The route wired to the real retained cart cleanup, counting its cart attempts and its completion write. */
+  async function retainedCleanupRoute(actor: ReturnType<typeof createBuyerActor>) {
+    const { createCheckoutSessionCleanupService } = await import("./session-cleanup");
+    const { eventStore } = createInMemoryEventStore();
+    const row = createSession({ order_ids: ["ord_1"] });
+    let state = {
+      ...initialCheckoutSessionState,
+      sessionId: "chk_1",
+      buyerAccountId: "acc_buyer",
+      sourceType: "cart",
+      orderIds: ["ord_1"],
+      lines: row.lines,
+      orderCartCleanup: {
+        status: "pending",
+        plan: { buyerAccountId: "acc_buyer", sourceOwnerKeys: ["acc_buyer"], lineIds: ["cli_1"] },
+      },
+    };
+    const cartAttempts = vi.fn(async () => ({
+      result: { ownerStatus: "committed", vector: [{ outcome: "succeeded" }] },
+    }));
+    const cleanupCompletions = vi.fn(async () => {
+      state = { ...state, orderCartCleanup: { ...state.orderCartCleanup, status: "complete" } };
+      return { sessionId: "chk_1", session: row };
+    });
+    const cleanup = createCheckoutSessionCleanupService({
+      eventStore,
+      cart: { listClaimedOwnerKeys: async () => [], executeCartAttempt: cartAttempts },
+      repository: { load: async () => ({ state }) },
+      loadSessionStateForBuyer: async () => state,
+      applySessionCommandForBuyer: cleanupCompletions,
+      stateToCheckoutSessionRow: () => row,
+    } as never);
+    const services = createServices({
+      getSession: vi.fn(async () => row),
+      resumeOrderCartCleanup: cleanup.resumeOrderCartCleanup,
+    });
+    const response = await buildApp(services, actor).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentMethodCategory: "card",
+          shippingAddress,
+          marketplaceCheckoutFeeQuoteFingerprint: "marketplace-checkout-fee-v1|card|6.81|0.00|6.81|0.52|7.33|7.33",
+        }),
+      }),
+    );
+    return { response, cartAttempts, cleanupCompletions };
+  }
+
+  it.each([
+    ["an owner whose email is unverified", "owner", "email_verification_required"],
+    ["a role without order management", "viewer", "authorization_forbidden"],
+  ])(
+    "refuses a repeat Pay now for %s before the committed orders' retained cart cleanup",
+    async (_label, roleKey, code) => {
+      const { response, cartAttempts, cleanupCompletions } = await retainedCleanupRoute(
+        createBuyerActor({ roleKey, permissions: ["orders.view"], ...withheldFor(code) }),
+      );
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ error: { code } });
+      expect(cartAttempts).not.toHaveBeenCalled();
+      expect(cleanupCompletions).not.toHaveBeenCalled();
+      expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
+    },
+  );
+
+  it("finishes the retained cart cleanup once and resumes payment for a buyer who may pay", async () => {
+    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_1"));
+    const { response, cartAttempts, cleanupCompletions } = await retainedCleanupRoute(
+      createBuyerActor({ roleKey: "owner", permissions: ["orders.view", "orders.manage"] }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(cartAttempts).toHaveBeenCalledTimes(1);
+    expect(cleanupCompletions).toHaveBeenCalledTimes(1);
+    expect(mockCreateCheckoutOrdersThroughOrdering).not.toHaveBeenCalled();
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
+  });
+
+  it("still lets a guest buyer pay", async () => {
+    mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
+      orderIds: ["ord_1"],
+      readyLineKeys: ["cli_1"],
+      writeResult: orderingWriteResult,
+    });
+    const services = createServices({
+      getSession: vi.fn(async () => createSession({ buyer_account_id: "acc_guest" })),
+      recordOrdersCreated: vi.fn(async ({ sessionId }) => ({
+        sessionId,
+        session: createSession({ buyer_account_id: "acc_guest", order_ids: ["ord_1"] }),
+      })),
+    });
+    const app = buildApp(services, createGuestBuyerActor());
+
+    const response = await app.fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentMethodCategory: "card",
+          shippingAddress,
+          marketplaceCheckoutFeeQuoteFingerprint: "marketplace-checkout-fee-v1|card|6.81|0.00|6.81|0.52|7.33|7.33",
+        }),
+      }),
+    );
+
+    expect(response.status).not.toBe(403);
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
   });
 
   it("asks checkout review to retry when Payments has not observed newly created orders", async () => {
@@ -3467,7 +3782,7 @@ const productMeasureSnapshot = {
   unitWidthInches: 2.5,
   unitHeightInches: 0.02,
   unitWeightOunces: 0.08,
-  physicalFlags: ["raw-card"],
+  physicalFlags: ["bendable"],
   stackBehavior: "stackable-thickness",
   source: "profile",
   confidence: "measured",
@@ -3539,7 +3854,15 @@ async function unionCleanupHarness() {
   const db = {
     query: vi.fn(async (sql: string) => ({
       rows: sql.includes("checkout_catalog_items")
-        ? [{ catalog_item_id: "cat_1", status: "active", product_schema: null, language_code: "en" }]
+        ? [
+            {
+              catalog_item_id: "cat_1",
+              title: "Charizard",
+              status: "active",
+              product_schema: null,
+              language_code: "en",
+            },
+          ]
         : sql.includes("checkout_session_pages") && projected
           ? [projected]
           : [],
@@ -4408,6 +4731,106 @@ describe("confirmation bound-hash conflict", () => {
     expect(paid.recordPaymentStarted).not.toHaveBeenCalled();
   });
 
+  /**
+   * chase-sets/chase-sets#10785: the first confirm bound its orders to a preview revision, then its own address
+   * write cleared it. The orders keep that revision, which the page posts back to resume their payment.
+   */
+  async function ordersBoundToRevision(acknowledgedMaterialChanges = false) {
+    const first = createServices();
+    expect(
+      (await confirm(first, { ...confirmBody, fulfillmentPreviewRevision: "rev_1", acknowledgedMaterialChanges }))
+        .status,
+    ).toBe(200);
+    const recorded = vi.mocked(first.recordOrdersCreated).mock.calls[0]?.[0];
+    for (const mock of [
+      mockCreateCheckoutInventoryReservations,
+      mockCreateCheckoutOrdersThroughOrdering,
+      mockCreateCheckoutPaymentThroughPayments,
+    ]) {
+      mock.mockClear();
+    }
+    return {
+      orderHash: recorded?.orderHash ?? null,
+      keptRevision: recorded?.fulfillmentPreviewRevision ?? null,
+      keptAcknowledgement: recorded?.acknowledgedMaterialChanges ?? null,
+    };
+  }
+
+  it.each([false, true])(
+    "confirmation bound-hash conflict: a repeat confirm after orders resumes their payment with the revision and acknowledgement %s they kept",
+    async (acknowledged) => {
+      const { orderHash, keptRevision, keptAcknowledgement } = await ordersBoundToRevision(acknowledged);
+      expect(keptRevision).toBe("rev_1");
+      expect(keptAcknowledgement).toBe(acknowledged);
+      const services = createServices({
+        getSession: vi.fn(async () =>
+          createSession({
+            order_ids: ["ord_1"],
+            fulfillment_preview_revision: keptRevision,
+            order_acknowledged_material_changes: keptAcknowledgement,
+          }),
+        ),
+        getConfirmationBinding: vi.fn(async () => ({ orderHash, paymentHash: null })),
+      });
+
+      const response = await confirm(services, {
+        ...confirmBody,
+        fulfillmentPreviewRevision: keptRevision,
+        acknowledgedMaterialChanges: keptAcknowledgement,
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ payment_id: "pay_1", order_ids: ["ord_1"] });
+      expect(mockCreateCheckoutOrdersThroughOrdering).not.toHaveBeenCalled();
+      expect(services.recordOrdersCreated).not.toHaveBeenCalled();
+      expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("confirmation bound-hash conflict: a Session whose orders kept no revision is refused as before", async () => {
+    const { orderHash } = await ordersBoundToRevision();
+    const ordered = createSession({ order_ids: ["ord_1"], fulfillment_preview_revision: null });
+    const services = createServices({
+      getSession: vi.fn(async () => ordered),
+      getConfirmationBinding: vi.fn(async () => ({ orderHash, paymentHash: null })),
+    });
+
+    // The page has no revision to post for it, as before the orders kept one.
+    const response = await confirm(services, confirmBody);
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "checkout_confirmation_changed" } });
+    expectZeroOwnerCalls(services);
+  });
+
+  it.each([
+    ["revision", { fulfillmentPreviewRevision: "rev_2" }],
+    ["acknowledgement", { fulfillmentPreviewRevision: "rev_1", acknowledgedMaterialChanges: true }],
+    [
+      "shipping address",
+      { fulfillmentPreviewRevision: "rev_1", shippingAddress: { ...shippingAddress, line1: "200 Changed Street" } },
+    ],
+  ])(
+    "confirmation bound-hash conflict: a changed %s after orders that kept their revision is still refused",
+    async (_part, change) => {
+      const { orderHash, keptRevision } = await ordersBoundToRevision();
+      const ordered = createSession({ order_ids: ["ord_1"], fulfillment_preview_revision: keptRevision });
+      const services = createServices({
+        getSession: vi.fn(async () => ordered),
+        getConfirmationBinding: vi.fn(async () => ({ orderHash, paymentHash: null })),
+      });
+
+      const response = await confirm(services, { ...confirmBody, ...change });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "checkout_confirmation_changed", message: expect.any(String) },
+        session: ordered,
+      });
+      expectZeroOwnerCalls(services);
+    },
+  );
+
   it("confirmation bound-hash conflict: a part no recorded side effect binds still proceeds", async () => {
     const bound = await boundByFirstConfirm();
     const services = createServices({
@@ -4661,5 +5084,322 @@ describe("cancel checkout", () => {
     expect(retried.status).toBe(200);
     expect(inventory.available()).toEqual({ inv_a: 3, inv_b: 1 });
     expect(cancelledEvents()).toHaveLength(1);
+  });
+});
+
+// #10798: Pay now sends the address the page preselects, and Ordering recomputes the preview for it,
+// so a session's first preview must already be computed for that address.
+describe("a session's first preview is computed for the buyer's saved address", () => {
+  const savedAddress = {
+    shippingAddressId: "adr_home" as never,
+    name: "Demo Collector",
+    company: null,
+    line1: "42 Binder Lane",
+    line2: null,
+    city: "Evanston",
+    state: "IL",
+    postalCode: "60201",
+    country: "US",
+    phone: null,
+    email: "collector@chasesets.test",
+  };
+
+  beforeEach(() => {
+    mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
+  });
+
+  function start(services: CheckoutSessionServices, source: Record<string, unknown>) {
+    return buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entryAttemptKey: ENTRY_ATTEMPT_KEY, source }),
+      }),
+    );
+  }
+
+  const buyNow = {
+    type: "buy-now",
+    listingId: "lst_1",
+    catalogItemId: "cat_1",
+    productId: "cat_1::form:raw",
+    itemTitle: "Charizard",
+    itemSubtitle: null,
+    selectedOptions: [{ dimensionId: "form", optionId: "raw" }],
+    productSummary: "Raw",
+    quantity: 1,
+  };
+
+  it("previews a buy now for the buyer's saved address", async () => {
+    const services = createServices({ firstPreviewShippingAddress: vi.fn(async () => savedAddress) });
+
+    expect((await start(services, buyNow)).status).toBe(201);
+
+    expect(services.firstPreviewShippingAddress).toHaveBeenCalledWith("acc_buyer");
+    expect(mockPreviewBuyNowCheckoutSupplyThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.objectContaining({ shippingAddress: savedAddress }),
+    );
+  });
+
+  it("previews a buy now without a destination when the buyer has no saved address", async () => {
+    const services = createServices();
+
+    expect((await start(services, buyNow)).status).toBe(201);
+
+    expect(mockPreviewBuyNowCheckoutSupplyThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.objectContaining({ shippingAddress: null }),
+    );
+  });
+
+  it("records a cart session's first preview for the buyer's saved address when the session has none", async () => {
+    const services = createServices({
+      getSession: vi.fn(async () => createSession({ session_id: "chk_cart", shipping_address: null })),
+      firstPreviewShippingAddress: vi.fn(async () => savedAddress),
+    });
+
+    expect(
+      (await start(services, { type: "cart", readinessSnapshotId: "cr_1", readinessSourceRevision: "rev_1" })).status,
+    ).toBe(201);
+
+    expect(mockPreviewCheckoutFulfillmentThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.objectContaining({ session_id: "chk_cart" }),
+      expect.objectContaining({ shippingAddress: savedAddress }),
+    );
+    expect(services.recordFulfillmentPreview).toHaveBeenCalled();
+  });
+
+  it("keeps a cart session's own address for its first preview", async () => {
+    const own = { ...savedAddress, shippingAddressId: "adr_session" as never, line1: "7 Session Street" };
+    const services = createServices({
+      getSession: vi.fn(async () => createSession({ session_id: "chk_cart", shipping_address: own })),
+      firstPreviewShippingAddress: vi.fn(async () => savedAddress),
+    });
+
+    expect(
+      (await start(services, { type: "cart", readinessSnapshotId: "cr_1", readinessSourceRevision: "rev_1" })).status,
+    ).toBe(201);
+
+    expect(services.firstPreviewShippingAddress).not.toHaveBeenCalled();
+    expect(mockPreviewCheckoutFulfillmentThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.objectContaining({ session_id: "chk_cart" }),
+      expect.objectContaining({ shippingAddress: own }),
+    );
+  });
+});
+
+describe("guest contact confirm guard", () => {
+  const confirmBody = JSON.stringify({
+    paymentMethodCategory: "card",
+    shippingAddress,
+    marketplaceCheckoutFeeQuoteFingerprint: "marketplace-checkout-fee-v1|card|6.81|0.00|6.81|0.52|7.33|7.33",
+  });
+
+  const choices = {
+    shippingOption: "expedited",
+    authenticityCheckOptIn: { selected: true, quoteFingerprint: "authenticity_quote_1" },
+  };
+
+  function confirmRequest(body: string = confirmBody) {
+    return new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  }
+
+  function confirmRequestWithChoices() {
+    return confirmRequest(JSON.stringify({ ...JSON.parse(confirmBody), ...choices }));
+  }
+
+  function guestServices() {
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
+    mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
+      orderIds: ["ord_1"],
+      readyLineKeys: ["cli_1"],
+      writeResult: orderingWriteResult,
+    });
+    return createServices({
+      getSession: vi.fn(async () => createSession({ buyer_account_id: "acc_guest" })),
+      recordOrdersCreated: vi.fn(async ({ sessionId }) => ({
+        sessionId,
+        session: createSession({ buyer_account_id: "acc_guest", order_ids: ["ord_1"] }),
+      })),
+    });
+  }
+
+  function expectNoCheckoutEffect(services: CheckoutSessionServices) {
+    expect(services.getSession).toHaveBeenCalledTimes(0);
+    expect(services.resumeOrderCartCleanup).toHaveBeenCalledTimes(0);
+    expect(services.setShippingAddress).toHaveBeenCalledTimes(0);
+    expect(services.recordCheckoutReservations).toHaveBeenCalledTimes(0);
+    expect(services.recordOrdersCreated).toHaveBeenCalledTimes(0);
+    expect(services.recordPaymentStarted).toHaveBeenCalledTimes(0);
+    expect(mockCreateCheckoutInventoryReservations).toHaveBeenCalledTimes(0);
+    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledTimes(0);
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(0);
+  }
+
+  useMockReset(
+    mockCreateCheckoutInventoryReservations,
+    mockCreateCheckoutOrdersThroughOrdering,
+    mockCreateCheckoutPaymentThroughPayments,
+    mockPreviewBuyNowCheckoutSupplyThroughOrdering,
+    mockPreviewCheckoutFulfillmentThroughOrdering,
+  );
+
+  it("refuses guest confirm with unbound contact before every side effect", async () => {
+    mockReadGuestContactAuthority.mockResolvedValue({ state: "unbound" });
+    const services = guestServices();
+
+    const response = await buildApp(services, createGuestBuyerActor()).fetch(confirmRequest());
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: {
+        code: "guest_contact_required",
+        message: "Add your name and email for this checkout before you pay. Nothing was reserved or ordered.",
+      },
+    });
+    expect(mockReadGuestContactAuthority).toHaveBeenCalledTimes(1);
+    expectNoCheckoutEffect(services);
+  });
+
+  it.each([["rate-limited"], ["unreadable"]] as const)(
+    "refuses guest confirm when the contact authority is indeterminate (%s)",
+    async (reason) => {
+      mockReadGuestContactAuthority.mockResolvedValue({ state: "indeterminate", reason });
+      const services = guestServices();
+
+      const response = await buildApp(services, createGuestBuyerActor()).fetch(confirmRequest());
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "guest_contact_required" } });
+      expectNoCheckoutEffect(services);
+    },
+  );
+
+  it.each([[null], [{}], [{ contactEmail: "guest@example.com" }], [{ contactName: "Guest Buyer" }]])(
+    "refuses guest confirm on an Auth 200 without both contact fields before every side effect (%o)",
+    async (ownContact) => {
+      const actual = await vi.importActual<typeof import("../../../support/request-support/checkout-confirmation")>(
+        "../../../support/request-support/checkout-confirmation",
+      );
+      mockReadGuestContactAuthority.mockImplementation(async () =>
+        actual.guestContactAuthorityFromOwnContact(ownContact),
+      );
+      const services = guestServices();
+
+      const response = await buildApp(services, createGuestBuyerActor()).fetch(confirmRequestWithChoices());
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "guest_contact_required" } });
+      expectNoCheckoutEffect(services);
+      expect(services.selectShippingOption).toHaveBeenCalledTimes(0);
+      expect(services.selectAuthenticityCheckOptIn).toHaveBeenCalledTimes(0);
+    },
+  );
+
+  it.each([
+    ["unbound", { state: "unbound" }],
+    ["rate-limited", { state: "indeterminate", reason: "rate-limited" }],
+    ["unreadable", { state: "indeterminate", reason: "unreadable" }],
+  ] as const)("writes none of the choices sent with a refused %s guest confirm", async (_name, authority) => {
+    mockReadGuestContactAuthority.mockResolvedValue(authority);
+    const services = guestServices();
+
+    const response = await buildApp(services, createGuestBuyerActor()).fetch(confirmRequestWithChoices());
+
+    expect(response.status).toBe(409);
+    expectNoCheckoutEffect(services);
+    expect(services.selectShippingOption).toHaveBeenCalledTimes(0);
+    expect(services.selectAuthenticityCheckOptIn).toHaveBeenCalledTimes(0);
+  });
+
+  it("writes the choices sent with a bound guest confirm past the guard, then reaches payment", async () => {
+    const services = guestServices();
+    const guestSession = () => ({ sessionId: "chk_1", session: createSession({ buyer_account_id: "acc_guest" }) });
+    vi.mocked(services.selectShippingOption).mockImplementation(async () => guestSession());
+    vi.mocked(services.selectAuthenticityCheckOptIn).mockImplementation(async () => guestSession());
+
+    const response = await buildApp(services, createGuestBuyerActor()).fetch(confirmRequestWithChoices());
+
+    expect(response.status).not.toBe(409);
+    expect(services.selectShippingOption).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionId: "chk_1", accountId: "acc_guest", shippingOption: "expedited" }),
+      expect.anything(),
+    );
+    expect(services.selectAuthenticityCheckOptIn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionId: "chk_1", selected: true, quoteFingerprint: "authenticity_quote_1" }),
+      expect.anything(),
+    );
+    expect(mockReadGuestContactAuthority.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(services.selectShippingOption).mock.invocationCallOrder[0]!,
+    );
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the authenticity choice out of an offer-intent confirm", async () => {
+    const services = guestServices();
+    const offerSession = () => ({
+      sessionId: "chk_1",
+      session: createSession({ buyer_account_id: "acc_guest", source_type: "offer-intent" }),
+    });
+    vi.mocked(services.getSession).mockImplementation(async () => offerSession().session);
+    vi.mocked(services.selectShippingOption).mockImplementation(async () => offerSession());
+
+    await buildApp(services, createGuestBuyerActor()).fetch(confirmRequestWithChoices());
+
+    expect(services.selectShippingOption).toHaveBeenCalledTimes(1);
+    expect(services.selectAuthenticityCheckOptIn).toHaveBeenCalledTimes(0);
+  });
+
+  it("bound guest confirm still reaches payment", async () => {
+    const services = guestServices();
+
+    const response = await buildApp(services, createGuestBuyerActor()).fetch(confirmRequest());
+
+    expect(response.status).not.toBe(409);
+    expect(services.getSession).toHaveBeenCalled();
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
+  });
+
+  it("signed-in confirm is not contact-guarded", async () => {
+    mockReadGuestContactAuthority.mockResolvedValue({ state: "unbound" });
+    const services = guestServices();
+
+    const response = await buildApp(services, createBuyerActor()).fetch(confirmRequest());
+
+    expect(response.status).not.toBe(409);
+    expect(mockReadGuestContactAuthority).toHaveBeenCalledTimes(0);
+    expect(services.getSession).toHaveBeenCalled();
+  });
+
+  it("mutant: a guard that admits guests reaches the effects the unbound case counts as zero", async () => {
+    mockRequiresBoundGuestContact.mockReturnValue(false);
+    mockReadGuestContactAuthority.mockResolvedValue({ state: "unbound" });
+    const services = guestServices();
+
+    await buildApp(services, createGuestBuyerActor()).fetch(confirmRequest());
+
+    expect(services.getSession).toHaveBeenCalled();
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
+  });
+
+  it("mutant: a guard widened to every actor refuses a signed-in confirm", async () => {
+    mockRequiresBoundGuestContact.mockReturnValue(true);
+    mockReadGuestContactAuthority.mockResolvedValue({ state: "unbound" });
+    const services = guestServices();
+
+    const response = await buildApp(services, createBuyerActor()).fetch(confirmRequest());
+
+    expect(response.status).toBe(409);
+    expect(services.getSession).toHaveBeenCalledTimes(0);
   });
 });

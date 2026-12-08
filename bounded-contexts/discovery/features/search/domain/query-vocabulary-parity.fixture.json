@@ -1,0 +1,18 @@
+[
+  { "document": { "expansions": {} }, "expected": {} },
+  {
+    "document": { "expansions": { "sq": "\uFEFFSquirtle  ", "リザードン": "Charizard" } },
+    "expected": { "sq": "Squirtle", "リザードン": "Charizard" }
+  },
+  { "document": { "expansions": { "𞛀": "charizard" } }, "expected": { "𞛀": "charizard" } },
+  { "document": null, "expected": null },
+  { "document": {}, "expected": null },
+  { "document": [{}], "expected": null },
+  { "document": { "expansions": [] }, "expected": null },
+  { "document": { "expansions": {}, "other": false }, "expected": null },
+  { "document": { "expansions": { "bb": true } }, "expected": null },
+  { "document": { "expansions": { "bb": " BB!!" } }, "expected": null },
+  { "document": { "expansions": { "sv1": "scarlet violet" } }, "expected": null },
+  { "document": { "expansions": { "étb": "elite trainer box" } }, "expected": null },
+  { "document": { "expansions": { "bb": "one-two-three four five six seven" } }, "expected": null }
+]

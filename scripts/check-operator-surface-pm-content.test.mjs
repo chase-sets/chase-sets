@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 const UI_FILE = "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/read-model.ts";
-const LOCALE_FILE = "contracts/localization/locales/en/catalog/source-observations-control-plane.ts";
+const LOCALE_FILE = "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/control-plane.ts";
 
 describe("check-operator-surface-pm-content", () => {
   it("flags a GitHub issue reference planted in a read model", async () => {

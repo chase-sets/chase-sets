@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { browserE2eLifecyclePathEnv } from "./browser-e2e-evidence.mjs";
+import { buildSandboxEnv, resolveWorktreeSandbox } from "./lib/sandbox.mjs";
 import {
   acquireDevSystemHeavySlot,
   applyCurrentPlatformBootstrapSelectors,
@@ -16,10 +17,17 @@ import {
   browserE2eProductionTarget,
   browserE2eRateLimitEnv,
   browserE2eReadConsistencyEnv,
+  buildPlatformBootstrapEnvironment,
   buildPlatformChildEnvironment,
   buildRepresentativeSnapshotCommandEnvironment,
   createBrowserE2eProductionIngressDefinitions,
   createMarketplaceDevProcessDefinition,
+  browserE2eCortenAdminTarget,
+  browserE2eCortenMarketplaceTarget,
+  browserE2eCortenPublicTarget,
+  cortenAdminBinaryPath,
+  cortenPublicBinaryPath,
+  cortenMarketplaceBinaryPath,
   isBrowserE2eTarget,
   resolveBrowserE2eSystemTarget,
 } from "./dev-system-config.mjs";
@@ -34,9 +42,11 @@ const marketplaceSandbox = {
 function expectMarketplaceCliBinding(source) {
   expect(source).toContain("createMarketplaceDevProcessDefinition,");
   expect(source).toContain("createMarketplaceDevProcessDefinition(sandbox, sandboxEnv),");
-  expect(source).toContain('"browser-e2e": ["platform-api", "platform-worker", "admin-web", "marketplace"]');
-  expect(source).toContain('marketplace: ["marketplace"]');
-  expect(source).toContain("all: processes.map(({ name }) => name)");
+  expect(source).toContain('[browserE2eCortenMarketplaceTarget]: ["platform-api", "platform-worker", "marketplace"]');
+  expect(source).toContain('"browser-e2e": ["platform-api", "platform-worker", "admin-web"]');
+  expect(source).toContain(
+    'all: processes.filter(({ name }) => !["marketplace", "public-web"].includes(name)).map(({ name }) => name)',
+  );
   expect(source).toContain("applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName))");
   expect(source).toContain("env: buildPlatformChildEnvironment(process.env, definition.env)");
 }
@@ -46,7 +56,7 @@ function expectMarketplaceOrigin(environment) {
 }
 
 describe("marketplace dev sandbox origin", () => {
-  it("binds the shared definition into the CLI process table and all three targets", () => {
+  it("binds the shared definition into the CLI process table and only the Corten marketplace target", () => {
     const source = readFileSync(new URL("./dev-system.mjs", import.meta.url), "utf8");
     expectMarketplaceCliBinding(source);
     expect(() =>
@@ -54,14 +64,16 @@ describe("marketplace dev sandbox origin", () => {
     ).toThrow();
   });
 
-  it.each(["browser-e2e", "marketplace", "all"])(
-    "resolves the sandbox API origin in the sanitized %s child",
-    (target) => {
+  it.each([[false], [true]])(
+    "resolves the sandbox API origin in the sanitized base definition, which names no workspace (ci %s)",
+    (ci) => {
       const definition = createMarketplaceDevProcessDefinition(marketplaceSandbox, {
         CHASE_SETS_SANDBOX_ID: "synthetic-marketplace-test",
         CHASE_SETS_INTERNAL_API_ORIGIN: "https://synthetic-inherited-api.invalid",
       });
-      const [resolved] = applyDevTargetEnvOverrides(target, [definition]);
+      const [resolved] = applyDevTargetEnvOverrides("browser-e2e", [definition], { ci });
+      expect(resolved).toBe(definition);
+      expect(resolved).not.toHaveProperty("workspace");
       const environment = buildPlatformChildEnvironment(
         {
           PATH: "C:\\tools",
@@ -74,7 +86,6 @@ describe("marketplace dev sandbox origin", () => {
       expectMarketplaceOrigin(environment);
       expect(resolved).toMatchObject({
         name: "marketplace",
-        workspace: "@chase-sets/app-marketplace-web",
         port: marketplaceSandbox.ports.marketplaceWeb,
         env: {
           CHASE_SETS_SANDBOX_ID: "synthetic-marketplace-test",
@@ -122,7 +133,7 @@ describe("dev system target env overrides", () => {
       { name: "marketplace", env: { PORT: "6173" } },
     ];
 
-    expect(applyDevTargetEnvOverrides("marketplace-full", processes, { ci: true })).toBe(processes);
+    expect(applyDevTargetEnvOverrides("public-web", processes, { ci: true })).toBe(processes);
 
     const browserE2eProcesses = applyDevTargetEnvOverrides("browser-e2e", processes, { ci: true });
     expect(browserE2eProcesses).not.toBe(processes);
@@ -209,9 +220,7 @@ describe("dev system target env overrides", () => {
       [browserE2eLifecyclePathEnv]: path.join(attemptDirectory, "lifecycle.json"),
     };
 
-    expect(applyDevTargetEnvOverrides("marketplace-full", [worker], { environment: evidenceEnvironment })).toEqual([
-      worker,
-    ]);
+    expect(applyDevTargetEnvOverrides("public-web", [worker], { environment: evidenceEnvironment })).toEqual([worker]);
     expect(applyDevTargetEnvOverrides("browser-e2e", [worker], { ci: false, environment: {} })[0].env).toEqual({
       PORT: "6183",
       ...browserE2ePlatformWorkerEnv,
@@ -248,8 +257,246 @@ describe("dev system target env overrides", () => {
       browserE2eProductionTarget,
     );
     expect(() => resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "preview" })).toThrow(
-      /must be "development" or "production"/,
+      /must be "development", "production", "corten-marketplace", "corten-admin" or "corten-public"/,
     );
+  });
+
+  it("serves admin from the Corten pilot's admin binary behind an ingress on the admin port, with the API's internal capability", () => {
+    expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin" })).toBe(
+      browserE2eCortenAdminTarget,
+    );
+    expect(isBrowserE2eTarget(browserE2eCortenAdminTarget)).toBe(true);
+    const processes = [
+      { name: "platform-api", env: { PORT: "6182" }, port: 6182 },
+      {
+        name: "admin-web",
+        workspace: "@chase-sets/app-admin-web",
+        env: {
+          PORT: "6172",
+          PLATFORM_API_URL: "http://localhost:6182",
+          VITE_PLATFORM_API_URL: "http://localhost:6182",
+        },
+        port: 6172,
+      },
+    ];
+    const [api, admin] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, {
+      ci: true,
+      environment: {},
+      platform: "linux",
+    });
+    expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toBe(admin.env.PLATFORM_INTERNAL_AUTH_SECRET);
+    expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toMatch(/\S/);
+    expect(api.env.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("true");
+    expect(admin).toEqual({
+      name: "admin-web",
+      command: cortenAdminBinaryPath({}, "linux"),
+      args: [],
+      env: expect.objectContaining({
+        CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
+        ADMIN_WEB_ORIGIN: "http://localhost:6172",
+        HOST: "127.0.0.1",
+        PORT: "6176",
+      }),
+      port: 6176,
+      publicPort: 6172,
+    });
+    expect(admin).not.toHaveProperty("workspace");
+    expect(
+      createBrowserE2eProductionIngressDefinitions([api, admin], {
+        apiUrl: "http://localhost:6182",
+        ingressScriptPath: "/repo/scripts/platform-compose-ingress.mjs",
+      }),
+    ).toEqual([
+      {
+        name: "admin-web-ingress",
+        command: "node",
+        args: [
+          "/repo/scripts/platform-compose-ingress.mjs",
+          "--port",
+          "6172",
+          "--label",
+          "admin-web",
+          "--web-target",
+          "http://127.0.0.1:6176",
+          "--api-target",
+          "http://localhost:6182",
+        ],
+        env: {},
+        port: 6172,
+      },
+    ]);
+    expect(cortenAdminBinaryPath({}, "linux")).toMatch(
+      /deployables[\\/]corten-pilot[\\/]target[\\/]debug[\\/]corten-pilot-admin$/,
+    );
+    expect(cortenAdminBinaryPath({ CORTEN_ADMIN_BINARY: "/opt/admin" }, "linux")).toBe("/opt/admin");
+    // The Corten marketplace target keeps admin-web as it is.
+    const [, marketplaceTargetAdmin] = applyDevTargetEnvOverrides(browserE2eCortenMarketplaceTarget, processes, {
+      ci: true,
+      environment: {},
+      platform: "linux",
+    });
+    expect(marketplaceTargetAdmin).toBe(processes[1]);
+  });
+
+  it("serves public-web from the Corten pilot's public binary behind an ingress on the public port, with the API's internal capability", () => {
+    expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-public" })).toBe(
+      browserE2eCortenPublicTarget,
+    );
+    expect(isBrowserE2eTarget(browserE2eCortenPublicTarget)).toBe(true);
+    const processes = [
+      { name: "platform-api", env: { PORT: "6182" }, port: 6182 },
+      {
+        name: "public-web",
+        workspace: "@chase-sets/app-public-web",
+        env: {
+          PORT: "6174",
+          PLATFORM_API_URL: "http://localhost:6182",
+          CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
+          CHASE_SETS_MARKETPLACE_ORIGIN: "http://localhost:6173",
+        },
+        port: 6174,
+      },
+    ];
+    const [api, site] = applyDevTargetEnvOverrides(browserE2eCortenPublicTarget, processes, {
+      ci: true,
+      environment: {},
+      platform: "linux",
+    });
+    expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toBe(site.env.PLATFORM_INTERNAL_AUTH_SECRET);
+    expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toMatch(/\S/);
+    expect(api.env.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("true");
+    expect(site).toEqual({
+      name: "public-web",
+      command: cortenPublicBinaryPath({}, "linux"),
+      args: [],
+      env: expect.objectContaining({
+        CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
+        CHASE_SETS_MARKETPLACE_ORIGIN: "http://localhost:6173",
+        CHASE_SETS_PUBLIC_ORIGIN: "http://localhost:6174",
+        PUBLIC_WEB_ORIGIN: "http://localhost:6174",
+        HOST: "127.0.0.1",
+        PORT: "6178",
+      }),
+      port: 6178,
+      publicPort: 6174,
+    });
+    expect(site).not.toHaveProperty("workspace");
+    expect(
+      createBrowserE2eProductionIngressDefinitions([api, site], {
+        apiUrl: "http://localhost:6182",
+        ingressScriptPath: "/repo/scripts/platform-compose-ingress.mjs",
+      }),
+    ).toEqual([
+      {
+        name: "public-web-ingress",
+        command: "node",
+        args: [
+          "/repo/scripts/platform-compose-ingress.mjs",
+          "--port",
+          "6174",
+          "--label",
+          "public-web",
+          "--web-target",
+          "http://127.0.0.1:6178",
+          "--api-target",
+          "http://localhost:6182",
+        ],
+        env: {},
+        port: 6174,
+      },
+    ]);
+    // Without the Corten public target, public-web keeps no ingress: no other target serves it behind one.
+    expect(
+      createBrowserE2eProductionIngressDefinitions([api, processes[1]], {
+        apiUrl: "http://localhost:6182",
+        ingressScriptPath: "/repo/scripts/platform-compose-ingress.mjs",
+      }),
+    ).toEqual([]);
+    expect(cortenPublicBinaryPath({}, "linux")).toMatch(
+      /deployables[\\/]corten-pilot[\\/]target[\\/]debug[\\/]corten-pilot-public$/,
+    );
+    expect(cortenPublicBinaryPath({ CORTEN_PUBLIC_BINARY: "/opt/public" }, "linux")).toBe("/opt/public");
+    // The Corten admin target keeps public-web as it is.
+    const [, adminTargetSite] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, {
+      ci: true,
+      environment: {},
+      platform: "linux",
+    });
+    expect(adminTargetSite).toBe(processes[1]);
+  });
+
+  it("serves the marketplace from the Corten pilot binary behind an ingress on the marketplace port, with the API's internal capability", () => {
+    expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-marketplace" })).toBe(
+      browserE2eCortenMarketplaceTarget,
+    );
+    expect(isBrowserE2eTarget(browserE2eCortenMarketplaceTarget)).toBe(true);
+    const processes = [
+      { name: "platform-api", env: { PORT: "6182" }, port: 6182 },
+      {
+        name: "marketplace",
+        env: {
+          PORT: "6173",
+          PLATFORM_API_URL: "http://localhost:6182",
+          CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
+        },
+        port: 6173,
+      },
+    ];
+    const [api, marketplace] = applyDevTargetEnvOverrides(browserE2eCortenMarketplaceTarget, processes, {
+      ci: true,
+      environment: {},
+      platform: "linux",
+    });
+    expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toBe(marketplace.env.PLATFORM_INTERNAL_AUTH_SECRET);
+    expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toMatch(/\S/);
+    expect(api.env.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("true");
+    expect(marketplace).toEqual({
+      name: "marketplace",
+      command: cortenMarketplaceBinaryPath({}, "linux"),
+      args: [],
+      env: expect.objectContaining({
+        CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
+        MARKETPLACE_WEB_ORIGIN: "http://localhost:6173",
+        HOST: "127.0.0.1",
+        PORT: "6177",
+        CHASE_SETS_MARKETPLACE_INDEXING: "off",
+      }),
+      port: 6177,
+      publicPort: 6173,
+    });
+    expect(marketplace).not.toHaveProperty("workspace");
+    expect(
+      createBrowserE2eProductionIngressDefinitions([api, marketplace], {
+        apiUrl: "http://localhost:6182",
+        ingressScriptPath: "/repo/scripts/platform-compose-ingress.mjs",
+      }),
+    ).toEqual([
+      {
+        name: "marketplace-ingress",
+        command: "node",
+        args: [
+          "/repo/scripts/platform-compose-ingress.mjs",
+          "--port",
+          "6173",
+          "--label",
+          "marketplace",
+          "--web-target",
+          "http://127.0.0.1:6177",
+          "--api-target",
+          "http://localhost:6182",
+        ],
+        env: {},
+        port: 6173,
+      },
+    ]);
+    expect(cortenMarketplaceBinaryPath({}, "linux")).toMatch(
+      /deployables[\\/]corten-pilot[\\/]target[\\/]debug[\\/]corten-pilot-marketplace$/,
+    );
+    expect(cortenMarketplaceBinaryPath({ CORTEN_MARKETPLACE_BINARY: "/opt/pilot" }, "linux")).toBe("/opt/pilot");
+    // Any other target leaves the definition as it is, and the API keeps its own default capability.
+    const [devApi, devMarketplace] = applyDevTargetEnvOverrides("browser-e2e", processes, { ci: true });
+    expect(devApi.env).not.toHaveProperty("PLATFORM_INTERNAL_AUTH_SECRET");
+    expect(devMarketplace).toBe(processes[1]);
   });
 
   it("starts every production browser e2e component without a watch wrapper", () => {
@@ -261,11 +508,6 @@ describe("dev system target env overrides", () => {
         env: { PORT: "6174", PLATFORM_API_URL: "http://localhost:6182" },
         port: 6174,
       },
-      {
-        name: "marketplace",
-        env: { PORT: "6173", PLATFORM_API_URL: "http://localhost:6182" },
-        port: 6173,
-      },
     ];
 
     const productionProcesses = applyDevTargetEnvOverrides(browserE2eProductionTarget, processes, {
@@ -276,12 +518,7 @@ describe("dev system target env overrides", () => {
       ci: true,
       platform: "win32",
     });
-    const workspaces = [
-      "@chase-sets/app-platform-api",
-      "@chase-sets/app-platform-worker",
-      "@chase-sets/app-admin-web",
-      "@chase-sets/app-marketplace-web",
-    ];
+    const workspaces = ["@chase-sets/app-platform-api", "@chase-sets/app-platform-worker", "@chase-sets/app-admin-web"];
 
     productionProcesses.forEach((processDefinition, index) => {
       expect(processDefinition).toMatchObject({
@@ -308,25 +545,16 @@ describe("dev system target env overrides", () => {
         PORT: "6178",
       },
     });
-    expect(productionProcesses[3]).toMatchObject({
-      port: 6177,
-      publicPort: 6173,
-      env: {
-        ...browserE2eProductionIngressEnv,
-        CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6182",
-        PORT: "6177",
-      },
-    });
-    expect(browserE2eProductionBuilds).toEqual([
-      { name: "admin-web", workspace: "@chase-sets/app-admin-web" },
-      { name: "marketplace", workspace: "@chase-sets/app-marketplace-web" },
-    ]);
+    expect(productionProcesses).toHaveLength(3);
+    expect(browserE2eProductionBuilds).toEqual([{ name: "admin-web", workspace: "@chase-sets/app-admin-web" }]);
   });
 
-  it("recognizes both browser e2e boot targets", () => {
+  it("recognizes the browser e2e boot targets", () => {
     expect(isBrowserE2eTarget("browser-e2e")).toBe(true);
     expect(isBrowserE2eTarget(browserE2eProductionTarget)).toBe(true);
-    expect(isBrowserE2eTarget("marketplace-full")).toBe(false);
+    expect(isBrowserE2eTarget(browserE2eCortenMarketplaceTarget)).toBe(true);
+    expect(isBrowserE2eTarget(browserE2eCortenAdminTarget)).toBe(true);
+    expect(isBrowserE2eTarget("public-web")).toBe(false);
   });
 
   it.each(["browser-e2e", browserE2eProductionTarget])(
@@ -347,7 +575,7 @@ describe("dev system target env overrides", () => {
     const acquisitions = [];
 
     expect(
-      acquireDevSystemHeavySlot("dev", "marketplace-full", (kind) => {
+      acquireDevSystemHeavySlot("dev", "public-web", (kind) => {
         acquisitions.push(kind);
         return true;
       }),
@@ -408,9 +636,9 @@ describe("dev system target env overrides", () => {
   it("fails before boot when a production web lacks its deployed internal API origin", () => {
     expect(() =>
       applyDevTargetEnvOverrides(browserE2eProductionTarget, [
-        { name: "marketplace", env: { PORT: "6173" }, port: 6173 },
+        { name: "admin-web", env: { PORT: "6174" }, port: 6174 },
       ]),
-    ).toThrow(/marketplace requires PLATFORM_API_URL/);
+    ).toThrow(/admin-web requires PLATFORM_API_URL/);
   });
 
   it("scrubs ambient database selectors and every Space credential from platform children", () => {
@@ -450,6 +678,27 @@ describe("dev system target env overrides", () => {
       PATH: "C:\\tools",
       POSTGRES_DEV_DATABASE_URL: "postgresql://localhost:6520/canonical",
     });
+  });
+
+  it.each([
+    ["@chase-sets/app-platform-api", true, "6520"],
+    ["@chase-sets/app-platform-api", false, undefined],
+    ["@chase-sets/app-platform-worker", true, undefined],
+  ])("hands off only the canonical explicit replay port to %s (replay=%s)", (workspace, replay, expectedPort) => {
+    const sandbox = resolveWorktreeSandbox({
+      env: { CHASE_SETS_SANDBOX_ID: "synthetic-replay", CHASE_SETS_SANDBOX_BASE_PORT: "6500" },
+      contextNames: ["catalog"],
+    });
+    const environment = buildPlatformBootstrapEnvironment(
+      workspace,
+      { POSTGRES_DEV_HOST_PORT: "9999", PGHOSTADDR: "203.0.113.42" },
+      { ...buildSandboxEnv(sandbox), POSTGRES_DEV_HOST_PORT: "8888", POSTGRES_DB: "hostile" },
+      { sandbox, disposableRepresentativeCatalogReplay: replay },
+    );
+    expect(environment.POSTGRES_DEV_HOST_PORT).toBe(expectedPort);
+    expect(environment.DATABASE_URL_CATALOG).toBe(sandbox.contextDatabaseUrls.catalog);
+    expect(environment).not.toHaveProperty("PGHOSTADDR");
+    expect(environment).not.toHaveProperty("POSTGRES_DB");
   });
 
   it("threads representative refresh selectors set after process definitions were composed", () => {

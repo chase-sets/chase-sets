@@ -11,10 +11,13 @@ import { primeBrowserE2eProjectionWakeRelayCursors } from "./browser-e2e-readine
 import {
   acquireDevSystemHeavySlot,
   assertSandboxPostgresSettings,
-  applyCurrentPlatformBootstrapSelectors,
   applyDevTargetEnvOverrides,
   browserE2eProductionBuilds,
+  browserE2eCortenAdminTarget,
+  browserE2eCortenMarketplaceTarget,
+  browserE2eCortenPublicTarget,
   browserE2eProductionTarget,
+  buildPlatformBootstrapEnvironment,
   buildPlatformChildEnvironment,
   buildRepresentativeSnapshotCommandEnvironment,
   createBrowserE2eProductionIngressDefinitions,
@@ -24,7 +27,11 @@ import {
   readSandboxPostgresSettings,
 } from "./dev-system-config.mjs";
 import { readEnvFile } from "./lib/env.mjs";
-import { completeDevSystemStartupFailure, createDevSystemLauncher } from "./dev-system-launch.mjs";
+import {
+  buildPlatformBootstrapArguments,
+  completeDevSystemStartupFailure,
+  createDevSystemLauncher,
+} from "./dev-system-launch.mjs";
 import { acquireHeavySlot } from "./lib/heavy-slot.mjs";
 import { stopComposePostgresCleanly } from "./lib/postgres-compose-lifecycle.mjs";
 import { buildPackageManagerInvocation, runCommand, terminateProcessTree } from "./lib/process.mjs";
@@ -41,6 +48,9 @@ const mode = process.argv[2] ?? "dev";
 const modeArguments = process.argv.slice(3);
 const representativeRefresh = modeArguments.includes("--representative");
 const replayRepresentativeRefresh = modeArguments.includes("--replay");
+if (replayRepresentativeRefresh && (mode !== "refresh" || !representativeRefresh)) {
+  throw new Error("--replay requires --representative and refresh mode.");
+}
 const target = modeArguments.find((argument) => !argument.startsWith("--")) ?? "all";
 acquireDevSystemHeavySlot(mode, target, acquireHeavySlot);
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
@@ -231,16 +241,18 @@ const processes = [
   createPublicWebDevProcessDefinition(sandbox, sandboxEnv),
 ];
 
+// The marketplace and public-web definitions have no workspace of their own; only the Corten marketplace and
+// public targets run them.
 const devTargets = {
-  all: processes.map(({ name }) => name),
+  all: processes.filter(({ name }) => !["marketplace", "public-web"].includes(name)).map(({ name }) => name),
   "platform-api": ["platform-api"],
   "platform-worker": ["platform-worker"],
   "admin-web": ["platform-api", "platform-worker", "admin-web"],
-  "browser-e2e": ["platform-api", "platform-worker", "admin-web", "marketplace"],
-  [browserE2eProductionTarget]: ["platform-api", "platform-worker", "admin-web", "marketplace"],
-  marketplace: ["marketplace"],
-  "marketplace-full": ["platform-api", "platform-worker", "marketplace"],
-  "public-web": ["platform-api", "platform-worker", "public-web"],
+  "browser-e2e": ["platform-api", "platform-worker", "admin-web"],
+  [browserE2eProductionTarget]: ["platform-api", "platform-worker", "admin-web"],
+  [browserE2eCortenMarketplaceTarget]: ["platform-api", "platform-worker", "marketplace"],
+  [browserE2eCortenAdminTarget]: ["platform-api", "platform-worker", "admin-web"],
+  [browserE2eCortenPublicTarget]: ["platform-api", "platform-worker", "public-web"],
 };
 
 function resolveProcessesForTarget(targetName) {
@@ -483,7 +495,11 @@ async function ensureDevDatabase() {
   await preparePlatformDatabase();
 }
 
-async function runBootstrap(targetName = "all", lifecycleRecorder = null) {
+async function runBootstrap(
+  targetName = "all",
+  lifecycleRecorder = null,
+  disposableRepresentativeCatalogReplay = false,
+) {
   if (isolatedBrowserE2eProbe) {
     prefixedConsole("env", "Skipping local secret-file sync for the isolated browser-e2e probe.");
   } else {
@@ -498,12 +514,13 @@ async function runBootstrap(targetName = "all", lifecycleRecorder = null) {
   for (const workspace of bootstrapWorkspaces) {
     prefixedConsole("bootstrap", `Running ${workspace} bootstrap...`);
     const processDefinition = bootstrapProcesses.find((definition) => definition.workspace === workspace);
-    const invocation = buildPackageManagerInvocation(["--filter", workspace, "run", "bootstrap"]);
-    const environment = buildPlatformChildEnvironment(
-      process.env,
-      applyCurrentPlatformBootstrapSelectors(processDefinition?.env ?? {}, process.env),
-      { minimalBase: true },
+    const invocation = buildPackageManagerInvocation(
+      buildPlatformBootstrapArguments(workspace, { disposableRepresentativeCatalogReplay }),
     );
+    const environment = buildPlatformBootstrapEnvironment(workspace, process.env, processDefinition?.env ?? {}, {
+      sandbox,
+      disposableRepresentativeCatalogReplay,
+    });
     if (lifecycleRecorder) {
       await runObservedBrowserE2eBootstrap(invocation.command, invocation.args, {
         name: `bootstrap-${workspace.replace("@chase-sets/", "")}`,
@@ -566,7 +583,14 @@ async function runDev(targetName = "all") {
         prefix: build.name,
       });
     }
+  }
 
+  if (
+    targetName === browserE2eProductionTarget ||
+    targetName === browserE2eCortenMarketplaceTarget ||
+    targetName === browserE2eCortenAdminTarget ||
+    targetName === browserE2eCortenPublicTarget
+  ) {
     selectedProcesses.push(
       ...createBrowserE2eProductionIngressDefinitions(selectedProcesses, {
         apiUrl: sandbox.urls.platformApi,
@@ -736,9 +760,6 @@ async function runDown() {
 }
 
 async function runRefresh(targetName = "all") {
-  if (replayRepresentativeRefresh && !representativeRefresh) {
-    throw new Error("--replay requires --representative.");
-  }
   prefixedConsole("dev", `Destroying sandbox ${sandbox.id} Postgres data...`);
   await runCommand(dockerComposeInvocation.command, [...dockerComposeInvocation.args, "down", "-v"], {
     env: sandboxEnv,
@@ -748,7 +769,7 @@ async function runRefresh(targetName = "all") {
   if (representativeRefresh) {
     if (replayRepresentativeRefresh) {
       process.env.PLATFORM_DATA_PROFILES = "critical-bootstrap,catalog-integration-bootstrap,representative-catalog";
-      await runBootstrap(targetName);
+      await runBootstrap(targetName, null, true);
       return;
     }
 

@@ -6,19 +6,40 @@
   "streamPrefix": "checkout.",
   "apiBasePath": "/api/marketplace",
   "slices": ["cart", "command-attempts", "sell-list", "sessions", "support-lookup"],
-  "allowedSupportDirectories": ["request-support", "route-support", "runtime-support", "seed-support", "ucp-support"],
-  "publicExports": [".", "./context", "./routes/*", "./seed-support/*", "./server"],
+  "allowedSupportDirectories": [
+    "request-support",
+    "route-support",
+    "runtime-support",
+    "seed-support",
+    "ucp-support",
+    "ui-support"
+  ],
+  "publicExports": [".", "./context", "./seed-support/*", "./server", "./web"],
   "allowedContextDependencies": [
     "@chase-sets/auth",
     "@chase-sets/commercial-terms",
+    "@chase-sets/fulfillment",
     "@chase-sets/identity",
     "@chase-sets/inventory",
     "@chase-sets/marketplace",
     "@chase-sets/ordering",
-    "@chase-sets/payments"
+    "@chase-sets/payments",
+    "@chase-sets/settlement"
   ],
   "seedRequirements": ["catalog", "commercial-terms", "identity", "inventory", "marketplace"],
   "eventSubscriptions": [
+    {
+      "sourceContextName": "marketplace",
+      "projectionName": "checkout.offer-standing-projection",
+      "subscriptionName": "checkout.offer-standing-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.seller-listing-availability.offers-disabled",
+        "marketplace.seller-listing-availability.offers-enabled"
+      ],
+      "projectionHandlerSetNames": ["checkout.offer-standing-projection"]
+    },
     {
       "sourceContextName": "catalog",
       "projectionName": "checkout-catalog-item-projection",
@@ -213,6 +234,13 @@
   ],
   "projectionGroups": [
     {
+      "projectionName": "checkout.offer-standing-projection",
+      "sourceContextNames": ["marketplace"],
+      "ownedTables": ["checkout_buyer_offer_standing"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
+    },
+    {
       "projectionName": "checkout.cart-projection",
       "sourceContextNames": ["checkout"],
       "ownedTables": ["checkout_cart_line_pages", "checkout_cart_claims"],
@@ -289,6 +317,21 @@
     }
   ],
   "hostPorts": [
+    {
+      "portName": "sellerCheckoutOwners",
+      "providedBy": "platform-api",
+      "purpose": "Bind seller checkout risk, shipping readiness, origin resolution and anonymous invalidation to their authoritative owner stores."
+    },
+    {
+      "portName": "commercialTermsResolver",
+      "providedBy": "commercial-terms",
+      "purpose": "Resolve Sell List terms through Commercial Terms without Checkout querying Commercial Terms storage."
+    },
+    {
+      "portName": "offerAcceptanceTermsSource",
+      "providedBy": "marketplace",
+      "purpose": "Read Marketplace's Offer acceptance terms for Sell List review so seller checkout confirms the fee quote fingerprint Marketplace checks, including a managed Offer's exact Offer and Listing versions."
+    },
     {
       "portName": "checkoutObservabilityTelemetry",
       "providedBy": "platform-api",
@@ -429,8 +472,8 @@
     ],
     "resources": [
       { "uriTemplate": "chase-sets://checkout/{accountId}/cart", "ownerSlice": "cart" },
-      { "uriTemplate": "ui://chase-sets/cart-review/v1.html", "ownerSlice": "cart" },
-      { "uriTemplate": "ui://chase-sets/checkout-handoff/v1.html", "ownerSlice": "sessions" }
+      { "uriTemplate": "ui://chase-sets/cart-review/v2.html", "ownerSlice": "cart" },
+      { "uriTemplate": "ui://chase-sets/checkout-handoff/v2.html", "ownerSlice": "sessions" }
     ]
   },
   "readAfterWriteRouteInventory": [
@@ -815,8 +858,7 @@
       "strategy": "optimistic-with-correction",
       "surfaces": [
         "fetcher-submit:bounded-contexts/checkout/features/cart/ui/optimistic-correction.ts:H7f1ccc11975d#1",
-        "fetcher-submit:bounded-contexts/checkout/features/cart/ui/optimistic-correction.ts:H40318e7a1ffd#1",
-        "route-action:bounded-contexts/checkout/routes/account-cart.tsx"
+        "fetcher-submit:bounded-contexts/checkout/features/cart/ui/optimistic-correction.ts:H40318e7a1ffd#1"
       ],
       "commandAttempt": {
         "writes": [{ "surface": "route-action:account-cart", "kind": "cart.commands", "target": "cart" }],
@@ -832,9 +874,7 @@
         "correction": "The cart page uses one cart-level optimistic mutation controller that submits absolute quantity targets, remove, and preferred-listing lock writes with optimisticStrategy=optimistic-with-correction and correctionSource=fresh-read:loader-revalidation; quantity writes are serialized and coalesced per line group, stale loader data cannot replace newer optimistic cart state, fresh loader truth clears the optimistic override, and route-owned errors roll back to loader truth.",
         "tests": [
           "bounded-contexts/checkout/features/cart/ui/optimistic-correction.test.tsx",
-          "bounded-contexts/checkout/features/cart/ui/cart-page.test.tsx",
-          "bounded-contexts/checkout/routes/account-cart-route.test.ts",
-          "bounded-contexts/checkout/routes/account-cart-recovery.test.tsx"
+          "bounded-contexts/checkout/features/cart/ui/cart-page.test.tsx"
         ]
       }
     },
@@ -885,7 +925,6 @@
         "tests": [
           "bounded-contexts/checkout/features/cart/api/route.test.ts",
           "bounded-contexts/checkout/features/cart/domain/readiness.test.ts",
-          "bounded-contexts/checkout/routes/account-cart-route.test.ts",
           "bounded-contexts/checkout/features/command-attempts/api/cart-attempt.db.test.ts",
           "bounded-contexts/checkout/features/command-attempts/api/lookup.test.ts",
           "bounded-contexts/checkout/features/command-attempts/api/attempt-caller-inventory.test.ts"
@@ -902,8 +941,22 @@
         "api-route:bounded-contexts/checkout/features/sell-list/api/route.ts:POST /sell-list/:lineId/remove",
         "api-route:bounded-contexts/checkout/features/sell-list/api/route.ts:POST /sell-list/confirm",
         "api-route:bounded-contexts/checkout/features/sell-list/api/route.ts:POST /sell-list/merge-to-account",
-        "api-route:bounded-contexts/checkout/features/sell-list/api/route.ts:POST /sell-list/readiness"
+        "api-route:bounded-contexts/checkout/features/sell-list/api/route.ts:POST /sell-list/readiness",
+        "api-route:bounded-contexts/checkout/features/sell-list/api/route.ts:POST /sell-list/commands"
       ],
+      "commandAttempt": {
+        "writes": [
+          { "surface": "POST /account|/guest/sell-list", "kind": "sell-list-line", "target": "sell-list" },
+          { "surface": "POST /account|/guest/sell-list/:lineId/remove", "kind": "sell-list-line", "target": "lineId" },
+          { "surface": "decline-sell-list-offers; POST /sell-list/commands", "kind": "sell-list-batch", "target": "sell-list" },
+          { "surface": "POST /sell-list/confirm", "kind": "confirmationIdForSession", "target": "confirmationId" },
+          { "surface": "POST /sell-list/readiness with entryReadinessSnapshotId", "kind": "sell-list-handoff-prepared", "target": "confirmationIdForSession" }
+        ],
+        "exempt": [{ "surface": "POST /sell-list/merge-to-account", "reason": "Shipped idempotent merge by line id; owner-read-lifecycle.db.test.ts covers restart." }],
+        "stream": "Line/batch: checkout.command-attempt-v1-<fingerprint> atomically with checkout.sell-list-<owner>; confirmation: checkout.sell-list-<seller> at expected version; handoff preparation: checkout.sell-list-handoff-v1-<seller-confirmation-sha256> with seller-stream version guard",
+        "lookup": "GET /account|/guest/command-attempts/:attemptId?kind=&target=&requestHash=; GET /sell-list/confirmations/:confirmationId reads seller stream",
+        "replay": "Exact line/batch retry returns the first closed vector and receipt, zero appends; changed hash conflicts. Confirm uses the Session-derived confirmation id and canonical request hash on the stream; exact replay returns the first snapshot, changed payload is 409 checkout_confirmation_changed, zero writes. Readiness replays the retained server-owned commercial basis across Offer consumption while rechecking live seller owners and Listing evidence; changed plan, choices or seller revision refuses. Offer completion requires the exact Marketplace acceptance attempt's actor, target, key fingerprint and canonical request hash, never a generic success or receipt."
+      },
       "visibleDestination": {
         "description": "Sell List API commands return Checkout-owned command snapshots: line id/version/status for line commands, merge counts for account adoption, checkout.sell-list-readiness.v1 for readiness, and the persisted confirmation snapshot for seller checkout confirmation."
       },
@@ -911,8 +964,7 @@
         "authoritativeResponse": "The Sell List API responds from command results without waiting for list projections; confirmation returns the command-owned confirmation snapshot and idempotent duplicate posts return the existing confirmation snapshot without replaying marketplace handoff.",
         "tests": [
           "bounded-contexts/checkout/features/sell-list/api/route.test.ts",
-          "bounded-contexts/checkout/features/sell-list/api/runtime.test.ts",
-          "bounded-contexts/checkout/routes/sell-checkout-session-route.test.ts"
+          "bounded-contexts/checkout/features/sell-list/api/runtime.test.ts"
         ]
       }
     },
@@ -922,12 +974,12 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
+        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-attempt-boundary.tsx:H1abed2c1c746#1",
         "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#3",
         "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-page.tsx:H3e14b6cf2e85#1",
-        "route-action:bounded-contexts/checkout/routes/account-sell-list.tsx"
+        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-page.tsx:H3e14b6cf2e85#1"
       ],
       "visibleDestination": {
         "routeId": "account-sell-list",
@@ -941,9 +993,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/checkout/features/sell-list/ui/sell-list-page.test.tsx",
-          "bounded-contexts/checkout/routes/account-sell-list-route.test.ts",
-          "bounded-contexts/checkout/routes/sell-checkout-session-route.test.ts"
+          "bounded-contexts/checkout/features/sell-list/ui/sell-list-page.test.tsx"
         ]
       }
     },
@@ -996,12 +1046,7 @@
           "bounded-contexts/checkout/features/sessions/api/route.test.ts",
           "bounded-contexts/checkout/features/sessions/api/entry-attempt.db.test.ts",
           "bounded-contexts/checkout/features/command-attempts/api/attempt-caller-inventory.test.ts",
-          "bounded-contexts/checkout/tests/checkout-confirmation-support.test.ts",
-          "bounded-contexts/checkout/routes/checkout-session-recovery.test.tsx",
-          "bounded-contexts/checkout/routes/checkout-start-route.test.ts",
-          "bounded-contexts/checkout/routes/checkout-session-action.test.ts",
-          "bounded-contexts/checkout/routes/checkout-session-loader.test.ts",
-          "bounded-contexts/checkout/routes/buy-checkout-confirmation-route.test.tsx"
+          "bounded-contexts/checkout/tests/checkout-confirmation-support.test.ts"
         ]
       }
     },
@@ -1027,10 +1072,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/checkout/routes/checkout-start-route.test.ts",
-          "bounded-contexts/checkout/routes/guest-checkout-handoff.test.ts",
-          "bounded-contexts/checkout/routes/signed-in-buy-checkout.test.ts",
-          "bounded-contexts/checkout/routes/checkout-session-loader.test.ts"
+          "bounded-contexts/checkout/features/cart/ui/cart-page.test.tsx"
         ]
       }
     },
@@ -1040,8 +1082,7 @@
       "risk": "critical",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/checkout/features/sessions/ui/checkout-page.tsx:H71185e66c09e#1",
-        "route-action:bounded-contexts/checkout/routes/checkout-session.tsx"
+        "post-form:bounded-contexts/checkout/features/sessions/ui/checkout-page.tsx:H71185e66c09e#1"
       ],
       "visibleDestination": {
         "routeId": "buy-checkout-session",
@@ -1055,10 +1096,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/checkout/features/sessions/ui/checkout-page.test.tsx",
-          "bounded-contexts/checkout/routes/checkout-session-action.test.ts",
-          "bounded-contexts/checkout/routes/checkout-session-loader.test.ts",
-          "bounded-contexts/checkout/routes/buy-checkout-confirmation-route.test.tsx"
+          "bounded-contexts/checkout/features/sessions/ui/checkout-page.test.tsx"
         ]
       }
     },
@@ -1085,9 +1123,7 @@
       "proof": {
         "tests": [
           "bounded-contexts/checkout/features/sell-list/ui/guest-sell-checkout-page.test.tsx",
-          "bounded-contexts/checkout/features/sell-list/ui/signed-in-sell-checkout-page.test.tsx",
-          "bounded-contexts/checkout/routes/sell-checkout-session-route.test.ts",
-          "bounded-contexts/checkout/routes/sell-checkout-confirmation-route.test.tsx"
+          "bounded-contexts/checkout/features/sell-list/ui/signed-in-sell-checkout-page.test.tsx"
         ]
       }
     }
@@ -1099,7 +1135,6 @@
         {
           "routeId": "account-cart",
           "routePath": "account/cart",
-          "fileExport": "./routes/account-cart",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1115,7 +1150,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1125,7 +1159,6 @@
         {
           "routeId": "account-sell-list",
           "routePath": "account/sell-list",
-          "fileExport": "./routes/account-sell-list",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1141,7 +1174,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1151,7 +1183,6 @@
         {
           "routeId": "account-desk-offers",
           "routePath": "account/desk/offers",
-          "fileExport": "./routes/account-desk-offers",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1167,7 +1198,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1177,7 +1207,6 @@
         {
           "routeId": "sell-checkout-session",
           "routePath": "checkout/sell/session/:sessionId",
-          "fileExport": "./routes/sell-checkout-session",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1192,7 +1221,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1202,7 +1230,6 @@
         {
           "routeId": "sell-checkout-confirmation",
           "routePath": "checkout/sell/session/:sessionId/confirmation",
-          "fileExport": "./routes/sell-checkout-confirmation",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1217,7 +1244,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1227,7 +1253,6 @@
         {
           "routeId": "buy-checkout-readiness",
           "routePath": "checkout/buy/readiness",
-          "fileExport": "./routes/checkout-start",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1242,7 +1267,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1252,7 +1276,6 @@
         {
           "routeId": "buy-checkout-session",
           "routePath": "checkout/buy/session/:sessionId",
-          "fileExport": "./routes/checkout-session",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1267,7 +1290,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1277,7 +1299,6 @@
         {
           "routeId": "buy-checkout-confirmation",
           "routePath": "checkout/buy/session/:sessionId/confirmation",
-          "fileExport": "./routes/buy-checkout-confirmation",
           "routeType": "route",
           "sourceContext": "checkout",
           "delivery": "server-only",
@@ -1292,7 +1313,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "checkout",
             "followUp": "#5238",
@@ -1392,7 +1412,7 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide checkout route loader/action modules for buy checkout and sell checkout route adapters.",
-      "expectedConsumers": ["sessions"]
+      "expectedConsumers": ["sell-list", "sessions"]
     },
     "runtime-support": {
       "classification": "support",
@@ -1408,6 +1428,11 @@
       "classification": "support",
       "purpose": "Provide Checkout-owned UCP adapters for AI-agent checkout operations without moving buyer authorization or session lifecycle rules into deployables.",
       "expectedConsumers": ["platform-api UCP composition"]
+    },
+    "ui-support": {
+      "classification": "support",
+      "purpose": "Share checkout result presentation helpers between Cart Review and Checkout Handoff, and publish both views through the web surface for MCP Apps widgets.",
+      "expectedConsumers": ["cart", "sessions"]
     },
     "routes": {
       "classification": "routes",

@@ -7,17 +7,17 @@
 //! |---|---|
 //! | `GET /catalog/blueprints?search&status&has_components&has_field_rules&has_dimension_rules&page` | the list; `POST` creates |
 //! | `GET /catalog/blueprints/live?...` | the list's rows, again on each change (`<corten-live>`) |
-//! | `POST /catalog/blueprints/bulk?...`, `.../bulk/confirm?...` | a bulk change's preview; starts it |
+//! | `GET /catalog/blueprints/bulk?...`, `POST .../bulk/confirm?...` | a bulk change's preview; starts it |
 //! | `GET /catalog/blueprints/{id}`, `POST .../edit`, `.../lifecycle` | the blueprint; revise it; its status |
 //! | `POST /catalog/blueprints/{id}/components`, `.../components/{component_id}/detach` | attach or detach a component |
 //! | `GET /catalog/blueprints/{id}/field-rules`, `.../dimension-rules`, `.../product-resolution-rules` | a Set dialog (drawn when opened); `POST` sets |
 //!
-//! A Set replaces every rule of its kind with the rows it sends. Its dialog starts from the rules
-//! the list has (the blueprint's own table), read when it is opened, not from the page's read,
-//! which can miss a change (chase-sets/chase-sets#10823): a rule it missed would be deleted, as
-//! a component's edit did (chase-sets/chase-sets#10824). Opening it carries the page's receipt,
-//! so the rules it starts from include the write the page shows.
-use corten::{LiveResponse, LiveSince, axum::http::HeaderMap, prelude::*};
+//! A Set replaces every rule of its kind with the rows it sends. Its dialog starts from the
+//! blueprint's detail, read when it is opened, as admin-web's starts from the page's: the detail
+//! holds a change until the blueprint's own table has it (chase-sets/chase-sets#10823), so it
+//! shows every rule the Set would replace. Opening it carries the page's receipt, so the rules it
+//! starts from include the write the page shows.
+use corten::{LiveResponse, LiveSince, http::HeaderMap, prelude::*};
 use platform::receipt::Receipt;
 use serde_json::Value;
 
@@ -26,13 +26,13 @@ use super::{
     api::{Blueprint, BlueprintDetail, BlueprintRules, Catalog as _, Kind, Written, under},
     bulk, command, confirm, filter_query, follow,
     form::{ActionInput, AttachInput, BlueprintInput, BulkInput, DimensionRulesInput, FieldRulesInput, OrderInput},
-    list_query, listed, manages, not_offered, preview, receipt, screen,
+    list_query, manages, not_offered, preview, receipt, screen,
     views::{self, BlueprintForms, Draft, Previewed, Set, SetRules, ids},
 };
 use crate::{
-    api::{ApiError, Caller, Method},
+    api::Method,
     app::{Shared, live_rows, read_failed},
-    auth::{CatalogAccess, Staff, Viewer},
+    auth::{CatalogAccess, CatalogManage, Staff, Viewer},
     text::{Cat, Pilot},
 };
 
@@ -58,13 +58,12 @@ fn api_query(query: &url::BlueprintQuery, page: u32) -> String {
 #[corten::routes(state = crate::app::Shared, area = crate::catalog::url::Catalog, caller = crate::auth::Staff<crate::auth::CatalogAccess>)]
 pub mod url {
     use corten::{Fields, Route};
-    use serde::Deserialize;
 
     pub use crate::catalog::url::ListNotice;
 
     /// The list's filters (the filter form's fields) and page (from 1); the `has_` filters are
     /// `true` or `false`.
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct BlueprintQuery {
         pub search: Option<String>,
@@ -83,9 +82,10 @@ pub mod url {
     }
 
     /// What opening a Set dialog carries: the receipt of the write the page shows.
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct Opened {
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }
 
@@ -112,12 +112,7 @@ pub mod url {
         pub query: BlueprintQuery,
     }
 
-    /// A bulk change's preview.
-    #[route("/catalog/blueprints/bulk", post = preview_bulk)]
-    pub struct BlueprintsBulk {
-        #[route(query)]
-        pub query: BlueprintQuery,
-    }
+    pub use crate::catalog::previews::url::BlueprintsBulk;
 
     /// The preview's confirm: it starts the change.
     #[route("/catalog/blueprints/bulk/confirm", post = confirm_bulk)]
@@ -130,6 +125,7 @@ pub mod url {
     #[route("/catalog/blueprints/{id}", get = blueprint)]
     pub struct Blueprint<'a> {
         pub id: &'a str,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
         pub done: Option<crate::catalog::Done>,
     }
@@ -242,9 +238,9 @@ async fn page_list(
     req.screen(
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_blueprints()} head="">
+            <crate::views::OwnToastLayout req={req} viewer={Some(viewer)} title={t.route_blueprints()} head="">
                 {view}
-            </crate::views::Layout>
+            </crate::views::OwnToastLayout>
         },
     )
 }
@@ -345,9 +341,9 @@ async fn blueprint_page(
     req.screen(
         &blueprint,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_blueprint()} head="">
+            <crate::views::OwnToastLayout req={req} viewer={Some(viewer)} title={t.route_blueprint()} head="">
                 {view}
-            </crate::views::Layout>
+            </crate::views::OwnToastLayout>
         },
     )
 }
@@ -383,8 +379,8 @@ async fn redraw(
     form: impl Patch,
     forms: BlueprintForms,
 ) -> HtmlResult {
-    if req.mode == Mode::Action {
-        return req.patch(form);
+    if let Some(script) = req.action() {
+        return script.patch(form);
     }
     blueprint_page(req, viewer, config, headers, id, &After::default(), forms).await
 }
@@ -502,13 +498,7 @@ async fn detach(
 
 // The Set dialogs.
 
-/// The blueprint's rules as the list has them (its own table), page by page until its row; none
-/// when the list does not have it.
-async fn current_rules(caller: &Caller<'_>, id: &str) -> Result<Option<BlueprintRules>, ApiError> {
-    listed(caller, Kind::Blueprints, id, |row: &BlueprintRules| row.blueprint_id.as_str()).await
-}
-
-/// A Set dialog opened: drawn from the rules the list has, with the receipt the page carried.
+/// A Set dialog opened: drawn from the blueprint's detail, with the receipt the page carried.
 async fn open_set(
     req: &Req,
     viewer: &Viewer,
@@ -520,24 +510,21 @@ async fn open_set(
 ) -> HtmlResult {
     let receipt = Receipt::from_param(opened.after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
-    let set = match current_rules(&caller, id).await {
-        Ok(Some(rules)) => match which {
-            Set::Fields => SetRules::Fields(Draft::new(FieldRulesInput::of(&rules.field_rules))),
-            Set::Dimensions => SetRules::Dimensions(Draft::new(DimensionRulesInput::of(&rules.dimension_rules))),
-            Set::Order => SetRules::Order(Draft::new(OrderInput::of(&rules.canonical_dimension_order))),
-        },
-        Ok(None) => SetRules::Unread(which),
+    let rules = match caller.get::<BlueprintDetail>(Kind::Blueprints, id).await {
+        Ok(blueprint) => BlueprintRules::from(&blueprint),
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    if req.mode == Mode::Action {
+    let set = match which {
+        Set::Fields => SetRules::Fields(Draft::new(FieldRulesInput::of(&rules.field_rules))),
+        Set::Dimensions => SetRules::Dimensions(Draft::new(DimensionRulesInput::of(&rules.dimension_rules))),
+        Set::Order => SetRules::Order(Draft::new(OrderInput::of(&rules.canonical_dimension_order))),
+    };
+    if let Some(script) = req.action() {
         let (t, p) = (req.t(), req.t());
         return match &set {
-            SetRules::Fields(form) => req.patch(views::FieldRulesDialog { t, p, id, form: Some(form) }),
-            SetRules::Dimensions(form) => req.patch(views::DimensionRulesDialog { t, p, id, form: Some(form) }),
-            SetRules::Order(form) => req.patch(views::OrderDialog { t, p, id, form: Some(form) }),
-            SetRules::Unread(Set::Fields) => req.patch(views::FieldRulesDialog { t, p, id, form: None }),
-            SetRules::Unread(Set::Dimensions) => req.patch(views::DimensionRulesDialog { t, p, id, form: None }),
-            SetRules::Unread(Set::Order) => req.patch(views::OrderDialog { t, p, id, form: None }),
+            SetRules::Fields(form) => script.patch(views::FieldRulesDialog { t, p, id, form }),
+            SetRules::Dimensions(form) => script.patch(views::DimensionRulesDialog { t, p, id, form }),
+            SetRules::Order(form) => script.patch(views::OrderDialog { t, p, id, form }),
         };
     }
     let forms = BlueprintForms { set: Some(set), ..Default::default() };
@@ -665,9 +652,9 @@ fn selection_filter(query: &url::BlueprintQuery) -> Value {
     filter_query(&filters(query))
 }
 
-async fn preview_bulk(
+pub(crate) async fn preview_bulk(
     req: Req,
-    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    corten::Caller(staff): corten::Caller<Staff<CatalogManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<crate::catalog::blueprints::url::BlueprintsBulk>,

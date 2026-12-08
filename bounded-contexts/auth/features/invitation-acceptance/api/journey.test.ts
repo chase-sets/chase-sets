@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdentityAuthMutationClient } from "@chase-sets/identity/server";
-import type { AuthServices } from "../../../support/runtime-support/services";
+import type { AuthServices, RegistrationAdmissionHostConfig } from "../../../support/runtime-support/services";
+import { createAuthSessionEpochsFake } from "../../../support/auth-support/test-support";
 import {
   createInternalSystemTestActor,
   createTestEventStoreContext,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { createInMemoryEventStore as createSessionEventStore } from "@chase-sets/event-core/test-support";
 import { createInMemoryEventStore } from "../../../../identity/tests/in-memory-event-store";
+import { createSessionRuntime } from "../../sessions/api/runtime";
+import { toSessionStreamId } from "../../sessions/domain/auth-flow";
+import {
+  SESSION_GENERATION_ADVANCED_EVENT_TYPE,
+  toUserSessionAuthorityStreamId,
+} from "../../sessions/domain/session-generation";
 import { ATTEMPT_STAGES } from "../domain/attempt";
 import { acceptInvitationAttempt, lookupInvitationAttempt } from "./journey";
 import { readAttempt } from "./attempt-store";
@@ -37,7 +45,20 @@ const context = createTestEventStoreContext(createInternalSystemTestActor());
 const attemptId = "01c9f50d-cb3e-42ac-a0a8-8b5f887a01ea";
 const request = new Request("https://marketplace.test/invite/ivt_invited");
 
-function fixture(kind: "password" | "passkey", existing: boolean, storedPassword = false) {
+const admittedSignup = { signup_id: "wls_admitted", beta_invitation_id: "bin_admitted", admitted_wave: 1 };
+function admission(
+  mode: RegistrationAdmissionHostConfig["mode"],
+  findAdmittedWaitlistSignupByEmail: NonNullable<RegistrationAdmissionHostConfig["findAdmittedWaitlistSignupByEmail"]>,
+): RegistrationAdmissionHostConfig {
+  return { mode, disposableEmailMode: "log-only", disposableEmailDomains: [], findAdmittedWaitlistSignupByEmail };
+}
+
+function fixture(
+  kind: "password" | "passkey",
+  existing: boolean,
+  storedPassword = false,
+  registrationAdmission?: RegistrationAdmissionHostConfig,
+) {
   const store = createInMemoryEventStore();
   const counts = { registration: 0, acceptance: 0, email: 0, credential: 0, session: 0, token: 0, store: 0 };
   let userId: string | null = existing ? "usr_existing" : null;
@@ -81,9 +102,12 @@ function fixture(kind: "password" | "passkey", existing: boolean, storedPassword
     auth: {
       hashSecret: (value: string) => `synthetic-hash:${value}`,
       hashPassword: async (value: string) => `synthetic-password:${value}`,
-      verifyPassword: async (value: string, hash: string) => ({ valid: hash === `synthetic-password:${value}` }),
+      verifyPassword: vi.fn<AuthServices["auth"]["verifyPassword"]>(async (value, hash) => ({
+        valid: hash === `synthetic-password:${value}`,
+      })),
     },
     sessions: { getSessionState: async (id: string) => sessions.get(id) ?? null },
+    registrationAdmission,
   } as unknown as AuthServices;
   const identity = {
     readInvitationAcceptanceAuthority: vi.fn(
@@ -172,8 +196,9 @@ beforeEach(() => {
   start.mockReset();
 });
 describe("invitation-acceptance-stage-recovery", () => {
-  it("F1 replays the registration-started instant for the new User Founders Window", async () => {
-    const f = fixture("password", false);
+  it("F1 replays the registration-started instant for an admitted wave member's Founders Window", async () => {
+    const lookup = vi.fn(async () => admittedSignup);
+    const f = fixture("password", false, false, admission("invitation", lookup));
     const create = f.identity.createPersonalIdentity;
     vi.mocked(create).mockRejectedValueOnce(new Error("synthetic registration fault"));
     await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).rejects.toThrow();
@@ -182,6 +207,40 @@ describe("invitation-acceptance-stage-recovery", () => {
     expect(vi.mocked(create).mock.calls.at(-1)?.[0].foundersBetaAccessStartedAt).toBe(at);
     await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
     expect(vi.mocked(create).mock.calls.at(-1)?.[0].foundersBetaAccessStartedAt).toBe(at);
+    expect(lookup).toHaveBeenCalledWith("recipient@example.com");
+  });
+  it.each([
+    ["no admitted Waitlist Signup", admission("invitation", async () => null)],
+    ["open registration, even with an admitted Waitlist Signup", admission("open", async () => admittedSignup)],
+  ])("F1 opens no Founders Window for a new User with %s, on the first try or a replay", async (_label, config) => {
+    const f = fixture("password", false, false, config);
+    const create = f.identity.createPersonalIdentity;
+    vi.mocked(create).mockRejectedValueOnce(new Error("synthetic registration fault"));
+    await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).rejects.toThrow();
+    expect(vi.mocked(create).mock.calls.at(-1)?.[0]).not.toHaveProperty("foundersBetaAccessStartedAt");
+    await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
+    expect(vi.mocked(create)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(create).mock.calls.at(-1)?.[0]).not.toHaveProperty("foundersBetaAccessStartedAt");
+  });
+  it("F1 fails the attempt without registering when the wave lookup fails, and stays resumable", async () => {
+    const lookup = vi.fn<() => Promise<typeof admittedSignup | null>>(async () => {
+      throw new Error("synthetic wave lookup fault");
+    });
+    const f = fixture("password", false, false, admission("invitation", lookup));
+    await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).rejects.toThrow(
+      "synthetic wave lookup fault",
+    );
+    expect(f.identity.createPersonalIdentity).not.toHaveBeenCalled();
+    lookup.mockResolvedValue(null);
+    await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
+    expect(f.counts.registration).toBe(1);
+  });
+  it("F1 never reads the wave for an existing User", async () => {
+    const lookup = vi.fn(async () => admittedSignup);
+    const f = fixture("password", true, false, admission("invitation", lookup));
+    await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(f.identity.createPersonalIdentity).not.toHaveBeenCalled();
   });
   it("F6 carries this request's acceptance snapshots and excludes them from replay and lookup", async () => {
     const f = fixture("password", true);
@@ -570,5 +629,81 @@ describe("invitation-acceptance-response-loss", () => {
     await expect(
       acceptInvitationAttempt(f.services, f.identity, { ...f.input, invitationId: "ivt_other" }, request, context),
     ).rejects.toThrow();
+  });
+});
+
+describe("invitation-acceptance-session-generation-guard", () => {
+  it("a guard-conflicted Session start leaves no Session or token and the replay starts one guarded Session", async () => {
+    const f = fixture("password", true);
+    const actual = await vi.importActual<typeof import("../../../support/runtime-support/services")>(
+      "../../../support/runtime-support/services",
+    );
+    start.mockImplementation(actual.startInteractiveAuth);
+    const sessionStore = createSessionEventStore();
+    const authorityStreamId = toUserSessionAuthorityStreamId("usr_existing");
+    let contending = true;
+    let generation = 0;
+    const sessions = createSessionRuntime({
+      eventStore: {
+        ...sessionStore.eventStore,
+        readStream: async (input) => {
+          const page = await sessionStore.eventStore.readStream(input);
+          if (contending && input.streamId === authorityStreamId) {
+            // A concurrent advance commits between this start's authority read and its guarded append.
+            await sessionStore.eventStore.appendToStream({
+              streamId: authorityStreamId,
+              expectedVersion: generation === 0 ? "no_stream" : generation,
+              context,
+              events: [
+                {
+                  eventType: SESSION_GENERATION_ADVANCED_EVENT_TYPE,
+                  payload: { userId: "usr_existing", sessionGeneration: (generation += 1) },
+                },
+              ],
+            });
+          }
+          return page;
+        },
+      },
+      checkpointStore: {} as never,
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+    });
+    const baseQuery = (f.services.db as unknown as { query: (sql: string, values?: unknown[]) => Promise<unknown> })
+      .query;
+    const tokenWrites: unknown[][] = [];
+    const query = vi.fn(async (sql: string, values: unknown[] = []) => {
+      if (sql.includes("FROM auth_identity_accounts")) return { rows: [{ account_id: "acc_invited" }] };
+      if (sql.includes("INSERT INTO identity_session_tokens")) tokenWrites.push(values);
+      return baseQuery(sql, values);
+    });
+    const services = {
+      ...f.services,
+      db: { query },
+      sessionEpochs: createAuthSessionEpochsFake({ query } as AuthServices["db"]),
+      auth: { ...f.services.auth, issueOpaqueToken: () => "synthetic-guarded-session-secret" },
+      sessions,
+    } as unknown as AuthServices;
+
+    await expect(acceptInvitationAttempt(services, f.identity, f.input, request, context)).rejects.toMatchObject({
+      code: "concurrency_conflict",
+    });
+    const attempted = (await readAttempt(f.store, attemptId, context))!;
+    expect(attempted.stage).not.toBe("completed");
+    expect(await sessions.getSessionState(attempted.binding.sessionId)).toBeNull();
+    expect(sessionStore.streams.get(toSessionStreamId(attempted.binding.sessionId)) ?? []).toEqual([]);
+    expect(tokenWrites).toEqual([]);
+
+    contending = false;
+    const replayed = await acceptInvitationAttempt(services, f.identity, f.input, request, context);
+
+    expect(replayed.type).toBe("session-started");
+    expect(await sessions.getSessionState(attempted.binding.sessionId)).toMatchObject({
+      status: "active",
+      sessionGeneration: generation,
+    });
+    expect(generation).toBeGreaterThan(0);
+    expect(tokenWrites).toHaveLength(1);
+    expect(tokenWrites[0]?.[0]).toBe(attempted.binding.sessionId);
+    expect((await readAttempt(f.store, attemptId, context))?.stage).toBe("completed");
   });
 });

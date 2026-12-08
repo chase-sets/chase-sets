@@ -1,9 +1,10 @@
 import { inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "@chase-sets/localization";
-import { action as listingsAction } from "../routes/account-listings";
-import { action as listingsNewAction } from "../routes/account-listings-new";
 import { createMarketplaceApiClient, MarketplaceApiError } from "../client";
+import { listingPreparationResponse } from "../features/listings/tests/listing-attempt-test-support";
+import { listingRecoveryResult } from "../features/listings/api/listing-recovery";
+import { listingRecoveryReferenceSchema, type ListingRecoveryOutcome } from "../features/listings/ui/contracts";
 
 const actor = {
   sessionId: "ses_1",
@@ -17,11 +18,27 @@ const actor = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
+function recoveryResponse(
+  input: string | URL | Request,
+  init?: RequestInit,
+  outcome: ListingRecoveryOutcome = "ambiguous",
+) {
+  const url = new URL(String(input), "http://localhost");
+  if (url.pathname.endsWith("/listings/batch/prepare")) return listingPreparationResponse(init, actor.accountId);
+  if (!url.pathname.includes("/listings/batch/") || init?.method === "POST") return null;
+  const reference = listingRecoveryReferenceSchema.parse({
+    batchId: url.pathname.split("/").at(-1),
+    mutationKind: url.searchParams.get("family"),
+    bulk: url.searchParams.get("bulk") === "true",
+  });
+  return json(listingRecoveryResult(reference, [{ targetId: reference.bulk ? "lst_1" : actor.accountId, outcome }]));
+}
 function actionArgs(intent: string) {
   return {
     request: new Request("http://localhost/account/listings", {
       method: "POST",
       body: new URLSearchParams({
+        idempotencyKey: "feedback_form_attempt_0001",
         intent,
         listingIds: "lst_1",
         inventoryItemId: "inv_1",
@@ -40,99 +57,6 @@ afterEach(() => {
 });
 
 describe("presents only allowlisted Listing feedback", () => {
-  it.each([
-    new Error("postgres password=secret"),
-    { body: { nested: "nested-secret-body" } },
-    json({ secret: "nested-secret-body" }, 500),
-  ])("redacts unknown action rejections before the root boundary: %s", async (failure) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        if (String(input).includes("/api/auth/session")) return json({ actor });
-        throw failure;
-      }),
-    );
-    let result: unknown;
-    try {
-      await listingsAction(actionArgs("set-order-capacity"));
-    } catch (error) {
-      result = error;
-    }
-    expect(result).toBeInstanceOf(Response);
-    expect((result as Response).status).toBe(500);
-    expect(await (result as Response).text()).not.toMatch(/password=secret|nested-secret-body/);
-  });
-  it.each([
-    [listingsAction, "set-order-capacity", "order_capacity_invalid", "orderCapacityInvalid"],
-    [listingsNewAction, "create-listing", "listing_command_rejected", "commandRejected"],
-  ] as const)("presents only allowlisted Listing feedback for %s %s", async (action, intent, code, copy) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) =>
-        String(input).includes("/api/auth/session")
-          ? json({ actor })
-          : json({ error: { code, message: "untrusted-copy-secret" } }, 400),
-      ),
-    );
-    const result = await action(actionArgs(intent));
-    expect(result).toMatchObject({ error: t(`marketplace.features.listings.api.route.error.${copy}`) });
-    expect(inspect(result)).not.toContain("untrusted-copy-secret");
-  });
-
-  it.each([
-    [listingsAction, "set-order-capacity"],
-    [listingsAction, "bulk-pause-listings"],
-    [listingsAction, "bulk-withdraw-listings"],
-    [listingsNewAction, "create-listing"],
-    [listingsNewAction, "create-and-publish-listing"],
-    [listingsNewAction, "preview-listing"],
-  ] as const)("sends unknown 5xx to the existing boundary, never seller action data: %s %s", async (action, intent) => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) =>
-        String(input).includes("/api/auth/session")
-          ? json({ actor })
-          : json(
-              {
-                error: {
-                  code: "internal_error",
-                  message: "postgres password=secret",
-                  nested: { body: "nested-secret-body" },
-                },
-              },
-              500,
-            ),
-      ),
-    );
-    let failure: unknown;
-    try {
-      await action(actionArgs(intent));
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(Response);
-    const response = failure as Response;
-    expect(response.status).toBe(500);
-    expect([await response.text(), inspect(log.mock.calls, { depth: null })].join()).not.toMatch(
-      /password=secret|nested-secret-body/,
-    );
-  });
-
-  it("keeps a non-admitted bulk 4xx as a redacted per-row outcome", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) =>
-        String(input).includes("/api/auth/session")
-          ? json({ actor })
-          : json({ error: { code: "validation_failed", message: "postgres password=secret" } }, 400),
-      ),
-    );
-    const result = await listingsAction(actionArgs("bulk-pause-listings"));
-    expect(result).toMatchObject({ bulkActionOutcomes: [{ listingId: "lst_1", outcome: "error" }] });
-    expect(inspect(result, { depth: null })).not.toContain("password=secret");
-  });
-
   it("preserves the client status and code for safe Listing feedback", async () => {
     const client = createMarketplaceApiClient({
       baseUrl: "http://localhost/api/marketplace",
@@ -148,12 +72,14 @@ describe("presents only allowlisted Listing feedback", () => {
         ),
       ),
     });
-    await expect(client.pauseListing("lst_1")).rejects.toMatchObject({
+    await expect(client.pauseListing("lst_1", { idempotencyKey: "client_pause_attempt_0001" })).rejects.toMatchObject({
       status: 400,
       body: { error: { code: "listing_command_rejected" } },
       message: t("marketplace.features.listings.api.route.error.commandRejected"),
     });
-    await expect(client.pauseListing("lst_1")).rejects.toBeInstanceOf(MarketplaceApiError);
+    await expect(client.pauseListing("lst_1", { idempotencyKey: "client_pause_attempt_0002" })).rejects.toBeInstanceOf(
+      MarketplaceApiError,
+    );
   });
 
   it("stamps attempt identities on quantity-cap, purchase-limit, and bulk Listing edits", async () => {
@@ -168,9 +94,10 @@ describe("presents only allowlisted Listing feedback", () => {
     });
     const client = createMarketplaceApiClient({ baseUrl: "http://localhost/api/marketplace", fetch });
 
-    await client.updateListingQuantityCap("lst_1", { quantityCap: 2 });
-    await client.updateListingPurchaseLimits("lst_1", { maxPerBuyer: 3 });
+    await client.updateListingQuantityCap("lst_1", { quantityCap: 2, idempotencyKey: "client_quantity_attempt_0001" });
+    await client.updateListingPurchaseLimits("lst_1", { maxPerBuyer: 3, idempotencyKey: "client_limits_attempt_0001" });
     await client.applyBulkListingPriceUpdates({
+      batchId: "client_bulk_attempt_0001",
       updates: [{ listingId: "lst_1", priceAmount: "10.00", priceCurrencyCode: "USD" }],
     });
 

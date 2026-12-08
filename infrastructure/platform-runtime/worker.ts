@@ -1,3 +1,4 @@
+import type { WorkerRunner as CanonicalWorkerRunner } from "@chase-sets/bounded-context-module";
 import {
   compactRuntimeSubscriptionLedgers,
   createProjectionAwarePool,
@@ -30,6 +31,23 @@ import { randomUUID } from "node:crypto";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
+import {
+  createProjectionGroupRunnerLeaseName,
+  createProjectionGroupRunnerName,
+  createWorkerRunnerLeaseName,
+  DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+  tryRunWithRenewedLease,
+  type RunWithRenewedLeaseInput,
+} from "./worker-lease";
+
+export {
+  createProjectionGroupRunnerLeaseName,
+  createProjectionGroupRunnerName,
+  createWorkerRunnerLeaseName,
+  DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+  tryRunWithRenewedLease,
+  type RunWithRenewedLeaseInput,
+} from "./worker-lease";
 
 export type WorkerHostName = "platform-worker";
 export type WorkerHostRuntimeProfile = "landing" | "proof" | "public";
@@ -61,49 +79,24 @@ export type WorkerHostRuntime = Readonly<{
   subscriptionRunners: ReturnType<typeof resolveModuleSubscriptions>;
 }>;
 
-export type WorkerRunner = Readonly<{
-  name: string;
-  kind: "projector" | "projection-group" | "subscription" | "job";
-  /**
-   * Overrides the single-flight lease identity for this runner. Defaults to
-   * `${kind}:${name}`. Use this when two runners that share a `name` (for
-   * stable observability/metrics) must NOT share one platform-wide lease
-   * because they cover different work scopes. The projection wake lane runners
-   * set this to their hosted-context cohort so a lane held by a worker that
-   * does not host a given target context can never starve that context's
-   * intents platform-wide (see `createProjectionWakeSchedulerRunners`).
-   */
-  leaseName?: string;
-  runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
-  priority?: () => bigint | number;
-  rescheduleOnCompletion?: (result: ProjectorRunResult) => boolean;
-  /**
-   * Reserved-capacity runners belong to the loop's critical class: only they
-   * may occupy the loop's reserved slots (`reservedRunnerSlots`), which fill
-   * before the shared slots on every scheduling pass. Beyond the reservation
-   * they compete fairly in the shared rotation. Hot-lane wake runners use
-   * this so critical read-after-write wakes are not starved by standard/bulk
-   * passes.
-   */
-  reservedCapacity?: boolean;
-  /**
-   * Refreshes this runner's cached backlog so a subsequent `priority()` call
-   * reflects the live source head. The loop invokes this on idle runners whose
-   * cached `priority()` reads 0 so a group that fell behind WITHOUT running
-   * (e.g. backlog appended during a wake-relay outage, which leaves no wake
-   * intent and no runner pass to update the cache) surfaces a positive
-   * priority and re-enters the fair rotation instead of starving behind an
-   * always-positive high-backlog group (the discovery cascade). Read-only: it
-   * must never process events, acquire the run lease, or advance a checkpoint,
-   * so exactly-once and the idle-lease yield stay intact.
-   */
-  refreshPriority?: () => Promise<void>;
-  projectionStatusSnapshot?: () => ContextProjectionGroupStatus;
-}>;
+export type WorkerRunner = CanonicalWorkerRunner<ContextProjectionGroupStatus>;
+
+type ProjectionWakeGeneration = Readonly<{ wakeIntentId: string; requiredPosition: bigint }>;
 
 export type WorkerRunnerLoop = Readonly<{
   start: () => void;
   nudge: () => void;
+  /**
+   * Give verified pending hot demand precedence over new scheduled acquisitions,
+   * and yield any productive holder at a successful pass boundary.
+   */
+  requestProjectionWakeLeaseHandoff: (runnerName: string, wake: ProjectionWakeGeneration, expiresAt: number) => void;
+  /**
+   * Completes a projection-group handoff after the matching hot wake reaches
+   * an existing terminal signal. The lease-TTL fallback remains authoritative
+   * when the signal is observed by another worker.
+   */
+  completeProjectionWakeLeaseHandoff: (runnerName: string, wake: ProjectionWakeGeneration) => void;
   stop: () => Promise<void>;
   status: () => Readonly<{
     workerId: string;
@@ -196,7 +189,6 @@ type WorkerHostPools = Readonly<
   Record<string, PgTransactionalPool | Readonly<Record<string, PgTransactionalPool>> | undefined>
 >;
 
-export const DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS = 15_000;
 const DEFAULT_WORKER_STATUS_HEARTBEAT_INTERVAL_MS = 60_000;
 export const DEFAULT_PROJECTION_OPERATION_TIMEOUT_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS = 7_200_000;
@@ -237,13 +229,7 @@ export class ProjectionOperationTimedOutError extends Error {
   }
 }
 
-export type DurableJobLaneRunContext = Readonly<{
-  workflowName: string;
-  laneName: string;
-  laneIndex: number;
-  laneCount: number;
-  runnerContext?: ProjectionRunContext;
-}>;
+export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
 
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
@@ -314,6 +300,7 @@ type HeldRunnerLease = {
   renewalInFlight: boolean;
   renewalTimer: ReturnType<typeof setInterval> | null;
   activeRunCount: number;
+  lastPassSucceeded: boolean;
   releaseAfterActiveRun: boolean;
   leaseIntervalId: string;
   acquiredAtMonotonicMs: number;
@@ -322,31 +309,10 @@ type HeldRunnerLease = {
   releasePromise?: Promise<void>;
 };
 
-export function createDurableJobLaneRunners(input: {
-  workflowName: string;
-  laneCount: number;
-  runLane: (context: DurableJobLaneRunContext) => Promise<ProjectorRunResult>;
-  priority?: () => bigint | number;
-}): readonly WorkerRunner[] {
-  const laneCount = Math.max(1, Math.floor(input.laneCount));
-  return Array.from({ length: laneCount }, (_, index): WorkerRunner => {
-    const laneIndex = index + 1;
-    const laneName = `job:${input.workflowName}.lane-${laneIndex}`;
-    return {
-      name: laneName,
-      kind: "job",
-      priority: input.priority,
-      runOnce: (runnerContext) =>
-        input.runLane({
-          workflowName: input.workflowName,
-          laneName,
-          laneIndex,
-          laneCount,
-          runnerContext,
-        }),
-    };
-  });
-}
+type ProjectionWakePark = {
+  parkUntil: number;
+  wakes: Map<string, { requiredPosition: bigint; blockedUntil: number }>;
+};
 
 export function getWorkerHostEntries<TRegistry extends WorkerContextRegistry>(
   registry: TRegistry,
@@ -555,6 +521,11 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
   let scheduleQueued = false;
   let scheduling = false;
   let scheduleAgainAfterCurrentPass = false;
+  const requestedLeaseYields = new Set<string>();
+  const projectionRunnerNames = new Set(
+    options.runners.filter((runner) => runner.kind === "projection-group").map((runner) => runner.name),
+  );
+  const pendingProjectionWakes = new Map<string, ProjectionWakePark>();
   const heldRunnerLeases = new Map<string, HeldRunnerLease>();
   const retainedProjectionLeases = new Set<HeldRunnerLease>();
   const failureBackoffBaseMs = Math.max(0, Math.floor(options.failureBackoffBaseMs ?? options.pollIntervalMs * 5));
@@ -649,6 +620,30 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     }
   };
 
+  const pendingWakeParkFor = (runnerName: string, now: number) => {
+    const park = pendingProjectionWakes.get(runnerName);
+    if (!park) return undefined;
+    for (const [wakeIntentId, wake] of park.wakes) {
+      if (wake.blockedUntil <= now) park.wakes.delete(wakeIntentId);
+    }
+    if (park.wakes.size > 0) return park;
+    pendingProjectionWakes.delete(runnerName);
+    requestedLeaseYields.delete(runnerName);
+    return undefined;
+  };
+
+  const leaseYieldRequested = (runnerName: string) =>
+    requestedLeaseYields.has(runnerName) && pendingWakeParkFor(runnerName, Date.now()) !== undefined;
+
+  const blocksNewProjectionAcquisition = (runner: WorkerRunner, now: number) => {
+    const park = pendingWakeParkFor(runner.name, now);
+    return (
+      park !== undefined &&
+      now < park.parkUntil &&
+      !heldRunnerLeases.get(createWorkerRunnerLeaseName(runner))?.leaseActive
+    );
+  };
+
   const dropHeldRunnerLeaseAfterRenewalFailure = (heldLease: HeldRunnerLease, error?: unknown): void => {
     if (!heldLease.leaseActive) {
       return;
@@ -709,6 +704,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       await releaseHeldRunnerLease(existingLease, false, "renewal-loss");
     }
 
+    if (blocksNewProjectionAcquisition(runner, Date.now())) return null;
+
     const lease = await options.controlPlane.acquireLease({
       leaseName,
       ownerId: options.workerId,
@@ -736,6 +733,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       renewalTimer: null,
       activeRunCount: 0,
       releaseAfterActiveRun: false,
+      lastPassSucceeded: true,
       leaseIntervalId: runner.kind === "projection-group" ? randomUUID() : "",
       acquiredAtMonotonicMs: performance.now(),
       nextPassSeq: 0,
@@ -761,23 +759,36 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     let leaseAcquired = false;
     let acquiredLease: HeldRunnerLease | null = null;
     const promise = acquireHeldRunnerLease(runner)
-      .then((heldLease) => {
-        acquiredLease = heldLease ?? null;
-        return heldLease
-          ? runLeasedRunner(
-              options,
-              runner,
-              heldLease,
-              releaseHeldRunnerLease,
-              runAbortController.signal,
-              statusPublishState,
-              notifyHolderLifecycle,
-            )
-          : ({ leaseAcquired: false } satisfies LeasedRunnerOutcome);
+      .then<LeasedRunnerOutcome | void>((heldLease) => {
+        if (!heldLease) return { leaseAcquired: false };
+        const now = Date.now();
+        const park = pendingWakeParkFor(runner.name, now);
+        if (park) {
+          // A wake may arrive while the fresh acquisition is in flight.
+          if (now < park.parkUntil && heldLease.nextPassSeq === 0) {
+            return releaseHeldRunnerLease(heldLease, false, "idle");
+          }
+          if (now >= park.parkUntil) {
+            requestedLeaseYields.add(runner.name);
+          }
+        }
+        acquiredLease = heldLease;
+        return runLeasedRunner(
+          options,
+          runner,
+          heldLease,
+          releaseHeldRunnerLease,
+          runAbortController.signal,
+          statusPublishState,
+          notifyHolderLifecycle,
+          () => leaseYieldRequested(runner.name),
+        );
       })
       .then((outcome) => {
+        if (!outcome) return;
         if (!outcome.leaseAcquired) {
           leaseMissCount += 1;
+          requestedLeaseYields.delete(runner.name);
           return;
         }
         leaseAcquired = true;
@@ -785,6 +796,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
         failedRunnerBackoffs.delete(runner.name);
       })
       .catch((error) => {
+        requestedLeaseYields.delete(runner.name);
         const previous = failedRunnerBackoffs.get(runner.name);
         const attempt = (previous?.attempt ?? 0) + 1;
         const backoffMs =
@@ -807,6 +819,9 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           activeSharedSlotCount -= 1;
         }
         if (leaseAcquired) {
+          const now = Date.now();
+          const park = requestedLeaseYields.has(runner.name) ? pendingWakeParkFor(runner.name, now) : undefined;
+          const yieldRequested = park !== undefined;
           // A projection-group runner that finished an idle pass (processed
           // nothing) must not keep holding the shared `projection-group:<name>`
           // lease. Two consumer classes acquire that exact lease, frequently
@@ -825,18 +840,29 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           //   during post-rollout replay.
           // Productive continuations reuse the lease; schedule releases a
           // retained holder only after selection leaves it inactive.
-          if (acquiredLease && shouldYieldIdleProjectionGroupLease(runner, completedResult)) {
+          if (
+            acquiredLease &&
+            (shouldYieldIdleProjectionGroupLease(runner, completedResult) ||
+              (yieldRequested && acquiredLease.lastPassSucceeded))
+          ) {
+            // A pass at the cap gives surviving wakes a new turn from the release boundary,
+            // even if the pass itself took longer than the park cap.
+            if (park && now >= park.parkUntil) park.parkUntil = now + options.leaseTtlMs;
             // Release without an immediate reschedule: the group runner has no
             // work of its own, so let the normal poll tick re-run it while the
             // freed lease stays available for queued wakes and operations.
             void releaseHeldRunnerLease(acquiredLease, false, "idle").catch((error: unknown) => {
               options.onError?.(error, runner);
             });
+            requestedLeaseYields.delete(runner.name);
           } else if (acquiredLease && runner.kind === "projection-group" && (completedResult?.processed ?? 0) > 0) {
             retainedProjectionLeases.add(acquiredLease);
+            requestedLeaseYields.delete(runner.name);
+          } else {
+            requestedLeaseYields.delete(runner.name);
           }
           try {
-            if (shouldRescheduleAfterCompletion(runner, completedResult)) {
+            if (!yieldRequested && shouldRescheduleAfterCompletion(runner, completedResult)) {
               queueImmediateSchedule();
             }
           } catch (error) {
@@ -939,6 +965,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           reservedRunners,
           activeRunnerNames,
           failedRunnerBackoffs,
+          blocksNewProjectionAcquisition,
           nextReservedRunnerIndex,
           now,
         );
@@ -961,6 +988,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           options.runners,
           activeRunnerNames,
           failedRunnerBackoffs,
+          blocksNewProjectionAcquisition,
           nextRunnerIndex,
           now,
         );
@@ -1008,7 +1036,43 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       startPriorityRefreshTimer();
       schedule();
     },
-    nudge: () => queueImmediateSchedule(),
+    nudge: queueImmediateSchedule,
+    requestProjectionWakeLeaseHandoff: (runnerName, wake, expiresAt) => {
+      const now = Date.now();
+      if (stopped || !projectionRunnerNames.has(runnerName) || !Number.isFinite(expiresAt) || expiresAt <= now) return;
+
+      const park = pendingWakeParkFor(runnerName, now) ?? { parkUntil: now + options.leaseTtlMs, wakes: new Map() };
+      const existing = park.wakes.get(wake.wakeIntentId);
+      if (existing && existing.requiredPosition >= wake.requiredPosition) return;
+      park.wakes.set(wake.wakeIntentId, {
+        requiredPosition: wake.requiredPosition,
+        blockedUntil: Math.min(expiresAt, now + options.leaseTtlMs),
+      });
+      pendingProjectionWakes.set(runnerName, park);
+
+      const heldLease = [...heldRunnerLeases.values()].find(
+        (candidate) => candidate.runner.name === runnerName && candidate.leaseActive,
+      );
+      if (activeRunnerNames.has(runnerName)) {
+        requestedLeaseYields.add(runnerName);
+      } else if (heldLease && heldLease.activeRunCount === 0 && heldLease.lastPassSucceeded) {
+        retainedProjectionLeases.delete(heldLease);
+        void releaseHeldRunnerLease(heldLease, false, "idle").catch((error: unknown) => {
+          options.onError?.(error, heldLease.runner);
+        });
+      }
+    },
+    completeProjectionWakeLeaseHandoff: (runnerName, wake) => {
+      const wakes = pendingWakeParkFor(runnerName, Date.now())?.wakes;
+      if (wakes?.get(wake.wakeIntentId)?.requiredPosition === wake.requiredPosition) {
+        wakes.delete(wake.wakeIntentId);
+        if (wakes.size === 0) {
+          pendingProjectionWakes.delete(runnerName);
+          requestedLeaseYields.delete(runnerName);
+          queueImmediateSchedule();
+        }
+      }
+    },
     stop: async () => {
       stopped = true;
       if (timer) {
@@ -1074,6 +1138,7 @@ function selectNextRunner(
   runners: readonly WorkerRunner[],
   activeRunnerNames: ReadonlySet<string>,
   failedRunnerBackoffs: ReadonlyMap<string, Readonly<{ eligibleAt: number }>>,
+  blocksNewProjectionAcquisition: (runner: WorkerRunner, now: number) => boolean,
   startIndex: number,
   now: number,
 ): Readonly<{ runner: WorkerRunner; index: number }> | null {
@@ -1082,7 +1147,7 @@ function selectNextRunner(
   for (let offset = 0; offset < runners.length; offset += 1) {
     const index = (startIndex + offset) % runners.length;
     const runner = runners[index];
-    if (activeRunnerNames.has(runner.name)) {
+    if (activeRunnerNames.has(runner.name) || blocksNewProjectionAcquisition(runner, now)) {
       continue;
     }
     const failedBackoff = failedRunnerBackoffs.get(runner.name);
@@ -1211,6 +1276,7 @@ async function runLeasedRunner(
   runSignal?: AbortSignal,
   statusPublishState?: WorkerStatusPublishState,
   notifyHolderLifecycle?: (runner: WorkerRunner, event: WorkerHolderLifecycleEvent) => void,
+  leaseYieldRequested?: () => boolean,
 ): Promise<LeasedRunnerOutcome> {
   if (runSignal?.aborted) {
     return { leaseAcquired: true };
@@ -1366,6 +1432,7 @@ async function runLeasedRunner(
     }
     throw error;
   } finally {
+    heldLease.lastPassSucceeded = passSucceeded;
     notifyHolderLifecycle?.(
       runner,
       holderLifecycleEvent(heldLease, {
@@ -1374,7 +1441,9 @@ async function runLeasedRunner(
         outcome: observedOutcome(passSucceeded),
         disposition: heldLeaseLost()
           ? "lost"
-          : stoppedCooperatively() || (passSucceeded && shouldYieldIdleProjectionGroupLease(runner, result))
+          : stoppedCooperatively() ||
+              (passSucceeded &&
+                (shouldYieldIdleProjectionGroupLease(runner, result) || leaseYieldRequested?.() === true))
             ? "release-pending"
             : "retained",
         ...(result === undefined ? {} : { processed: result.processed }),
@@ -1389,25 +1458,6 @@ async function runLeasedRunner(
   }
 
   return { leaseAcquired: true };
-}
-
-export function createWorkerRunnerLeaseName(runner: Pick<WorkerRunner, "kind" | "name" | "leaseName">): string {
-  return runner.leaseName ?? `${runner.kind}:${runner.name}`;
-}
-
-export function createProjectionGroupRunnerName(
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
-) {
-  return `${group.targetContextName}.${group.projectionName}`;
-}
-
-export function createProjectionGroupRunnerLeaseName(
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
-): string {
-  return createWorkerRunnerLeaseName({
-    kind: "projection-group",
-    name: createProjectionGroupRunnerName(group),
-  });
 }
 
 export class ProjectionGroupRevisionStaleError extends Error {
@@ -1463,7 +1513,6 @@ export function createProjectionGroupWorkerRunner(
   const revisionStaleBehavior = options.revisionStaleBehavior ?? "reset";
   const idleInTransactionSessionTimeoutMs =
     options.idleInTransactionSessionTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS;
-  let rebuildingRevision: number | null = null;
   let revisionSyncToken: Parameters<ContextProjectionGroup["markRevisionSynced"]>[0];
   let hasRevisionSyncToken = false;
 
@@ -1495,14 +1544,21 @@ export function createProjectionGroupWorkerRunner(
           revisionSyncToken = refreshedStatus.revisionSyncToken;
           hasRevisionSyncToken = true;
         }
-        const status = { ...refreshedStatus, recoveryRequired: group.getStatus().recoveryRequired };
+        const status = {
+          ...refreshedStatus,
+          recoveryRequired: refreshedStatus.recoveryRequired || group.getStatus().recoveryRequired,
+        };
         if (status.revisionStale && revisionStaleBehavior === "reject") {
           throw new ProjectionGroupRevisionStaleError(group);
         }
-        if (status.recoveryRequired || (status.revisionStale && rebuildingRevision !== group.projectionRevision)) {
+        const resumableRebuild =
+          refreshedStatus.rebuildingProjectionRevision === group.projectionRevision &&
+          refreshedStatus.revisionSyncToken != null &&
+          "generation" in refreshedStatus.revisionSyncToken;
+        const rebuildRequired = status.revisionStale || refreshedStatus.rebuildingProjectionRevision !== undefined;
+        if (status.recoveryRequired || (rebuildRequired && !resumableRebuild)) {
           runContext.throwIfLeaseLost?.();
           revisionSyncToken = await resetProjectionGroup(group, runContext);
-          rebuildingRevision = group.projectionRevision;
           if (options.onCheckpointsReset) {
             try {
               await options.onCheckpointsReset(group.subscriptionRunners.map((runner) => runner.checkpointKey));
@@ -1528,7 +1584,6 @@ export function createProjectionGroupWorkerRunner(
         if (processed === 0 && blockedStreams === 0) {
           runContext.throwIfLeaseLost?.();
           await group.markRevisionSynced(revisionSyncToken, runContext);
-          rebuildingRevision = null;
           revisionSyncToken = undefined;
           hasRevisionSyncToken = false;
         }
@@ -1549,7 +1604,6 @@ export function createProjectionGroupWorkerRunner(
           poisonEvents,
         };
       } catch (error) {
-        rebuildingRevision = null;
         revisionSyncToken = undefined;
         hasRevisionSyncToken = false;
         throw error;
@@ -2020,34 +2074,6 @@ function requireProjectionOperationField(
   return value;
 }
 
-export type RunWithRenewedLeaseInput = Readonly<{
-  leaseName: string;
-  ownerId: string;
-  ttlMs: number;
-  renewIntervalMs: number;
-  /**
-   * How long to keep retrying lease acquisition before giving up. The
-   * scheduled projection-group runner yields its lease between idle passes,
-   * so a short acquisition window lets a queued operation win the lease
-   * instead of failing instantly on momentary contention. Defaults to a
-   * single attempt.
-   */
-  acquireTimeoutMs?: number;
-  acquireRetryIntervalMs?: number;
-  idleInTransactionSessionTimeoutMs?: number;
-  statementTimeoutMs?: number;
-  /**
-   * Upstream abort signal (e.g. the operation execution deadline). When it
-   * fires the held lease stops renewing immediately instead of waiting for the
-   * next `shouldAbort` poll, so a timed-out operation cannot keep the shared
-   * projection-group lease alive against the scheduled runner.
-   */
-  signal?: AbortSignal;
-  shouldAbort?: () => Promise<boolean>;
-  abortPollIntervalMs?: number;
-  metadata?: Record<string, unknown>;
-}>;
-
 async function runWithRenewedLease<T>(
   controlPlane: PlatformControlPlane,
   input: RunWithRenewedLeaseInput,
@@ -2059,137 +2085,6 @@ async function runWithRenewedLease<T>(
   }
 
   return outcome.result;
-}
-
-export async function tryRunWithRenewedLease<T>(
-  controlPlane: PlatformControlPlane,
-  input: RunWithRenewedLeaseInput,
-  work: (context: ProjectionRunContext) => Promise<T>,
-): Promise<Readonly<{ acquired: true; result: T }> | Readonly<{ acquired: false }>> {
-  const lease = await acquireLeaseWithinTimeout(controlPlane, input);
-  if (!lease) {
-    return { acquired: false };
-  }
-
-  let leaseActive = true;
-  const abortController = new AbortController();
-  // Chain the held lease off any upstream signal (the operation execution
-  // deadline) so an in-flight abort stops lease renewal at once rather than up
-  // to one `shouldAbort` poll interval later. Without this a timed-out
-  // operation keeps renewing the shared `projection-group:<name>` lease while
-  // its leaked work settles, starving the scheduled group runner.
-  const abortFromUpstreamSignal = () => {
-    leaseActive = false;
-    abortController.abort();
-  };
-  if (input.signal?.aborted) {
-    abortFromUpstreamSignal();
-  } else {
-    input.signal?.addEventListener("abort", abortFromUpstreamSignal, { once: true });
-  }
-  const throwIfLeaseLost = () => {
-    if (!leaseActive || abortController.signal.aborted) {
-      throw new Error(`Lost lease '${lease.leaseName}'.`);
-    }
-  };
-  let renewalInFlight = false;
-  const renewalTimer = setInterval(() => {
-    if (renewalInFlight) {
-      return;
-    }
-    // Once the run is aborted (lease lost, cancellation, or operation
-    // timeout) the lease must lapse by TTL rather than being renewed forever:
-    // leaked work that ignores the abort signal must not pin the shared
-    // projection-group lease against the scheduled runner.
-    if (!leaseActive || abortController.signal.aborted) {
-      return;
-    }
-    renewalInFlight = true;
-    void controlPlane
-      .renewLease(lease, input.ttlMs)
-      .then((renewed) => {
-        leaseActive = leaseActive && renewed;
-        if (!renewed) {
-          abortController.abort();
-        }
-      })
-      .catch(() => {
-        leaseActive = false;
-        abortController.abort();
-      })
-      .finally(() => {
-        renewalInFlight = false;
-      });
-  }, input.renewIntervalMs);
-  renewalTimer.unref?.();
-  const abortPollTimer =
-    input.shouldAbort && input.abortPollIntervalMs && input.abortPollIntervalMs > 0
-      ? setInterval(() => {
-          void input
-            .shouldAbort?.()
-            .then((shouldAbort) => {
-              if (shouldAbort) {
-                leaseActive = false;
-                abortController.abort();
-              }
-            })
-            .catch(() => {
-              leaseActive = false;
-              abortController.abort();
-            });
-        }, input.abortPollIntervalMs)
-      : null;
-  abortPollTimer?.unref?.();
-
-  try {
-    const result = await work({
-      ownerId: lease.ownerId,
-      fencingToken: lease.fencingToken,
-      operationId: typeof input.metadata?.operationId === "string" ? (input.metadata.operationId as string) : undefined,
-      signal: abortController.signal,
-      idleInTransactionSessionTimeoutMs:
-        input.idleInTransactionSessionTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
-      statementTimeoutMs: input.statementTimeoutMs,
-      throwIfLeaseLost,
-    });
-    return { acquired: true, result };
-  } finally {
-    clearInterval(renewalTimer);
-    if (abortPollTimer) {
-      clearInterval(abortPollTimer);
-    }
-    input.signal?.removeEventListener("abort", abortFromUpstreamSignal);
-    await controlPlane.releaseLease(lease);
-  }
-}
-
-async function acquireLeaseWithinTimeout(
-  controlPlane: PlatformControlPlane,
-  input: RunWithRenewedLeaseInput,
-): Promise<PlatformLease | null> {
-  const acquireDeadline = Date.now() + Math.max(0, Math.floor(input.acquireTimeoutMs ?? 0));
-  const retryIntervalMs = Math.max(50, Math.floor(input.acquireRetryIntervalMs ?? 500));
-
-  for (;;) {
-    const lease = await controlPlane.acquireLease({
-      leaseName: input.leaseName,
-      ownerId: input.ownerId,
-      ttlMs: input.ttlMs,
-      metadata: input.metadata,
-    });
-    if (lease) {
-      return lease;
-    }
-
-    const remainingMs = acquireDeadline - Date.now();
-    if (remainingMs <= 0) {
-      return null;
-    }
-    if (input.shouldAbort && (await input.shouldAbort())) {
-      return null;
-    }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(retryIntervalMs, remainingMs)));
-  }
 }
 
 async function isProjectionOperationCancelRequested(
@@ -2321,7 +2216,9 @@ async function runSubscriptionRunnersByOrder(
     }
 
     context?.throwIfLeaseLost?.();
-    results.push(...(await Promise.all(sameOrderRunners.map((runner) => runner.runOnce(runContext)))));
+    const orderResults = await Promise.all(sameOrderRunners.map((runner) => runner.runOnce(runContext)));
+    results.push(...orderResults);
+    if (orderResults.some((result) => (result.blockedStreams ?? 0) > 0)) break;
   }
 
   return results;

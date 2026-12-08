@@ -44,7 +44,8 @@ describe("Identity API account enforcement client", () => {
       "bounded-contexts/identity/support/shell-support/ui/user-preferences-account-menu.ts:updateUserPreferences",
       "deployables/admin-web/app/admin-root-shell.tsx:useUserPreferencesAccountMenu",
       "deployables/admin-web/app/admin-section-layout.tsx:useUserPreferencesAccountMenu",
-      "deployables/marketplace/app/routes/layout.tsx:useUserPreferencesAccountMenu",
+      // marketplace-web's layout caller left with that deployable; the Corten marketplace only reads Identity
+      // preferences, so it adds no writer.
     ].sort();
     const inspect = (input: Map<string, string>) => {
       const found: string[] = [];
@@ -203,7 +204,7 @@ describe("Identity API account enforcement client", () => {
     const inventory = manifest.mutationConsistencyInventory;
     const entry = inventory.find((row: { id: string }) => row.id === "identity.user-preferences-api-command-snapshots");
     expect(entry.proof.authoritativeResponse).toContain("writeUserPreferences");
-    expect(readFileSync(path.join(root, "deployables/marketplace/e2e/critical-flows.spec.ts"), "utf8")).toMatch(
+    expect(readFileSync(path.join(root, "deployables/corten-pilot/e2e/critical-flows.spec.ts"), "utf8")).toMatch(
       /request\.put\("\/api\/identity\/preferences",\s*\{\s*headers: \{ "Idempotency-Key": crypto\.randomUUID\(\) \}/,
     );
     const fixtureRoot = mkdtempSync(path.join(tmpdir(), "cs-7164-census-"));

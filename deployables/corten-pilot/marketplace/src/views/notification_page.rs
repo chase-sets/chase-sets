@@ -8,6 +8,10 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::{
+    theme::gap_1,
+    ui::stack::{Gap, Stack as KitStack},
+};
 
 use crate::{
     api::{Feed, FeedItem, Preference, ProductAlert},
@@ -29,6 +33,9 @@ pub struct PreferenceId<'a>(pub &'a str);
 #[derive(Id)]
 pub struct ProductAlertsId;
 
+#[derive(Id)]
+struct NotificationTabId<'a>(&'a str);
+
 /// The page.
 #[component(css)]
 pub fn NotificationPage<'a>(t: NotificationsMsg, p: Pilot, screen: &'a Screen, notice: Option<&'a Notice>) -> impl Render {
@@ -45,11 +52,21 @@ pub fn NotificationPage<'a>(t: NotificationsMsg, p: Pilot, screen: &'a Screen, n
                 <h1 class={Title}>{t.page_heading()}</h1>
                 <p class={Muted}>{t.route_description()}</p>
             </header>
-            <nav class={Tabs} aria-label={t.page_heading()}>
-                <a class={if feed { Primary } else { Secondary }} href={&feed_href} aria-current={feed.then_some("page")}>
+            <nav class={Tabs} aria-label={t.page_heading()} data-keep-place>
+                <a
+                    id={NotificationTabId("feed")}
+                    class={if feed { Primary } else { Secondary }}
+                    href={&feed_href}
+                    aria-current={feed.then_some("page")}
+                >
                     {t.page_feed_label()}
                 </a>
-                <a class={if feed { Secondary } else { Primary }} href={&settings_href} aria-current={(!feed).then_some("page")}>
+                <a
+                    id={NotificationTabId("settings")}
+                    class={if feed { Secondary } else { Primary }}
+                    href={&settings_href}
+                    aria-current={(!feed).then_some("page")}
+                >
                     <span aria-hidden="true">"\u{2699}"</span>" "{t.page_settings_label()}
                 </a>
             </nav>
@@ -153,7 +170,7 @@ fn FeedCard<'a>(t: NotificationsMsg, item: &'a FeedItem) -> impl Render {
     html! {
         <article class={Card}>
             <div class={CardHead}>
-                <div class={Stack}>
+                <div class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <p class={Strong}>{&item.title}</p>
                     <p class={Muted}>{&item.body}</p>
                 </div>
@@ -210,7 +227,7 @@ pub fn PreferenceSwitch<'a>(t: NotificationsMsg, preference: &'a Preference) -> 
             data-patch
         >
             <input type="hidden" name={f.enabled} value={if preference.enabled { "false" } else { "true" }}>
-            <div class={Stack}>
+            <div class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                 <span id={&label_id} class={Strong}>{label}</span>
                 <span id={&description_id} class={Muted}>{description}</span>
             </div>
@@ -243,7 +260,7 @@ pub fn AlertsSection<'a>(t: NotificationsMsg, p: Pilot, alerts: &'a Alerts, noti
             }
             match alerts {
                 Alerts::CatchingUp => {
-                    <div class={Banner} role="status"><p>{p.notifications_pending()}</p></div>
+                    <div class={Banner} role="status"><p>{t.page_settings_product_alerts_pending()}</p></div>
                 }
                 Alerts::Unconfirmed => {
                     <div class={Banner} data-tone="warning" role="alert"><p>{p.notifications_unconfirmed()}</p></div>
@@ -288,7 +305,7 @@ fn AlertCard<'a>(t: NotificationsMsg, alert: &'a ProductAlert) -> impl Render {
     html! {
         <article class={Card}>
             <div class={CardHead}>
-                <div class={Stack}>
+                <div class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <p class={Strong}>{alert.product_summary.as_deref().unwrap_or(&alert.product_id)}</p>
                     <p class={Muted}>{&detail(t, alert)}</p>
                 </div>

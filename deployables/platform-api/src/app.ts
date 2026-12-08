@@ -1,153 +1,147 @@
-import { Hono, type Context, type Next } from "hono";
-import { createCheckoutClosedMiddleware } from "./middleware/checkout-closed";
-import { module as authModule } from "@chase-sets/auth";
-import type { ShipmentGroupAdmissionAuthority } from "@chase-sets/order-groups";
-import type { module as fulfillmentModule } from "@chase-sets/fulfillment";
+import { Hono } from "hono";
+import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import {
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
   createPostgresAgentWebhookOutbox,
   fenceAgentGrantActor,
-  createConnectorOAuthService,
+  createMountedConnectorOAuthService,
+  createRegistrationAdmissionHostPort,
+  readAuthBootstrapServices,
+  readAuthOperatorAuthority,
+  readAuthSessionAuthority,
+  readAuthUcpOAuthServices,
   UCP_OAUTH_SUPPORTED_SCOPES,
   type ReceiptLookupActorOptions,
+  type RegistrationAdmissionHostConfig,
+  type RevokeAgentGrantPaymentInstruments,
 } from "@chase-sets/auth/server";
 import {
-  createCheckoutUcpHandlers,
+  applyCheckoutClosedMcpPolicy,
+  createCheckoutClosedMiddleware,
+  createCheckoutUcpOrderFactsReader,
   createCheckoutInventoryReservationAuthority,
+  createMountedCheckoutUcpHandlers,
+  createSellerCheckoutOwners,
   lookupCheckoutSupportReference,
-  type CheckoutSupportLookupResult,
+  type CheckoutOfferAcceptanceTermsSource,
 } from "@chase-sets/checkout/server";
-import type { SavedListInventoryImportBatchCreator } from "@chase-sets/collections/server";
 import {
-  authenticityFeePolicy,
-  checkoutProcessingFeePolicy,
-  marketplaceSalesFeeSchedulePolicy,
+  createSavedListAnalyticsRecorder,
+  type CollectionsHostPorts,
+  type SavedListInventoryImportBatchCreator,
+} from "@chase-sets/collections/server";
+import type { TcgplayerMarketObservationRequestSource } from "@chase-sets/tcgplayer-market-observations";
+import {
+  createCommercialTermsPolicyConsoleSource,
   createAuthenticityFeePolicyResolver,
   createCheckoutProcessingFeePolicyResolver,
+  createCommercialTermsPublicPolicySources,
   createCommercialTermsResolver,
+  createIdentityCommercialTermsAccountSource,
   createStandardScheduleResolver,
-  type CommercialTermsAccountSource,
-  type CommercialTermsResolver,
 } from "@chase-sets/commercial-terms/server";
 import {
+  createDiscoveryPublicListingLookup,
   createDiscoveryUcpHandlers,
-  discoveryRealtimeManifest,
-  discoveryRealtimeTopicPolicyManifest,
+  createDiscoveryPolicyConsoleSource,
+  type DiscoveryServices,
 } from "@chase-sets/discovery/server";
 import {
-  catalogRealtimeManifest,
+  catalogApiPermissionMiddleware,
   createCatalogProviderConnectionsReadSource,
-  type CatalogServices,
-  catalogRealtimeTopicPolicyManifest,
-  resolveCatalogProductSelection,
+  createCatalogSavedListProductLookup,
+  readCatalogProviderReadiness,
+  type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
-import type { SavedListProductCatalog } from "@chase-sets/collections/server";
-import {
-  pricingRealtimeManifest,
-  createBuyerOfferPricing,
-  type ChannelConnectionIdentityReader,
-  type PricingHostPorts,
-} from "@chase-sets/pricing/server";
-import { isChannelsServices, connectorAuditMiddleware, type ChannelsServices } from "@chase-sets/channels/server";
+import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { isChannelsServices, connectorAuditMiddleware } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
-import { module as identityModule } from "@chase-sets/identity";
 import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
-  identityTermsOfServicePolicy,
+  createIdentityPolicyConsoleSource,
+  readIdentityAccounts,
+  readIdentityListingActivationAuthority,
+  readIdentityMountedAgentAuthorizations,
+  readIdentityOperatorMemberships,
+  type IdentityServices,
 } from "@chase-sets/identity/server";
-import type { WalletFundingEligibilityResolver } from "@chase-sets/payments/server";
-import { walletFundingLimitsPolicy } from "@chase-sets/payments/server";
 import {
   createInventoryExternalChannelSaleRecorderForPool,
+  createInventorySavedListImportBatchCreator,
+  createInventoryStockAuthorityForPool,
   createStorageLocationAuthority,
   createImportResolutionAttentionSourceFromReadModel,
   createInventoryHoldCleanupAuthorityForPool,
-  type RecordExternalChannelSale,
-  type InventoryDraftListingCreator,
-  type InventoryServices,
+  createInventoryItemGradedCardAuthority,
+  createInventoryCurrentItemAuthority,
 } from "@chase-sets/inventory/server";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
-  createOrderingUcpHandlers,
+  createOrderingInventoryCleanupAuthorityCapability,
+  createMountedOrderingApiBindings,
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
-  type OrderingInventoryCleanupAuthorityCapability,
-  type OrderingSupportLookupRow,
+  createOrderingPolicyConsoleSource,
 } from "@chase-sets/ordering/server";
 import {
   createShipByAttentionSourceFromReadModel,
+  createSellerShippingSetupServices,
+  createSellerCheckoutReadinessReader,
+  createFulfillmentShipmentGroupAdmissionAuthority,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
-  type FulfillmentSupportLookupRow,
 } from "@chase-sets/fulfillment/server";
-import { createPaymentsUcpHandoff, type PaymentsServices } from "@chase-sets/payments/server";
 import {
-  getLockedFeeListingCohortSummary,
-  marketplaceListingGatePolicy,
-  marketplaceRealtimeManifest,
-  marketplaceRealtimeTopicPolicyManifest,
-  marketplaceSellerBehavioralMetricsPolicy,
-} from "@chase-sets/marketplace/server";
+  createPaymentsPolicyConsoleSource,
+  createPaymentsUcpPublicHandoff,
+  preflightPaymentStart,
+  type PaymentsServices,
+  type WalletFundingEligibilityResolver,
+} from "@chase-sets/payments/server";
+import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
 import {
+  createOfferEconomicsCrossContext,
+  createOperationsAttentionRuntimeReads,
+  createPlatformOperationsPublicPolicySources,
+  createProviderConnectionsCrossContext,
   createRateLimitPolicyResolver,
+  createSupportReferenceLookupCrossContext,
   deriveProjectionTriage,
   deriveWakeAttentionItems,
-  normalizeProjectionOperationsSnapshot,
-  normalizeWakeStatusSnapshot,
-  type OfferEconomicsCrossContextPort,
-  rateLimitPolicy,
   type OpsMarketAnalyticsCrossContextPort,
   type PolicyConsoleCrossContextPort,
-  type PolicyConsoleWritePort,
-  type SupportReferenceLookupCrossContextPort,
-  type SupportReferenceLookupResult,
-  supportDeadlinePolicy,
+  readPolicyConsoleWritePort,
 } from "@chase-sets/platform-operations/server";
 import {
-  betaWavePolicy,
-  findAdmittedWaitlistSignupByEmail,
+  createPublicPresencePolicyConsoleSource,
+  createAdmittedWaitlistSignupLookup,
   type PublicPolicySource,
 } from "@chase-sets/public-presence/server";
 import {
-  getPlatformGmvSeries,
+  createPlatformMarketAnalyticsReads,
   getPlatformKpiSummary,
-  getPlatformLiquiditySummary,
   getSellerCohortGmvSummary,
   getSellerCohortWeeklyGmv,
-  getTopCatalogItemsByGmv,
-  marketAnalyticsDisplayPolicy,
-  marketEstimatePolicy,
-  demandCurvePolicy,
-  forecastLedgerPolicy,
-  marketStatHygienePolicy,
-  economicsPolicy,
-  priceSignalPolicy,
-  providerObservationPolicy,
-  repricingEnginePolicy,
-  repricingManagementPolicy,
+  createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
-  type PricingServices,
+  readListingPricingAuthority,
 } from "@chase-sets/pricing/server";
 import {
+  createSettlementPolicyConsoleSource,
   createBlockedPayoutAttentionSourceFromReadModel,
-  createSettlementBalanceCreditResolver,
-  createSettlementWalletSpendHoldPort,
+  createSellerCheckoutRiskReader,
+  createSettlementCheckoutBalanceCreditResolver,
+  createMountedSettlementPayoutReviewHoldPort,
+  createSettlementPublicPolicySources,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
   lookupPayoutBySupportReference,
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
-  settlementClearancePolicy,
-  stagingProofCreditPolicy,
-  type SettlementServices,
-  settlementPayoutBoundsPolicy,
-  settlementPayoutFeePolicy,
-  type SettlementSupportLookupRow,
-  type SettlementWalletAdjustmentSupportLookupRow,
 } from "@chase-sets/settlement/server";
+import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
   attachApiMountMiddleware,
   assertApiRouteTableHasNoCollisions,
@@ -160,12 +154,10 @@ import {
 import {
   createHonoObservabilityMiddleware,
   createLogger,
-  recordSavedListAnalytics,
+  getObservabilityRuntime,
+  lazyCounter,
   recordProjectionFreshnessAudit,
   recordProjectionInlineApplyOutcome,
-  savedListAnalyticsAttributes,
-  type Logger,
-  type SavedListAnalyticsSignal,
 } from "@chase-sets/observability";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
@@ -174,11 +166,8 @@ import {
   type ReadinessCheck,
 } from "@chase-sets/platform-runtime/health";
 import { createApiHost, resolveApiHostMounts, type ApiHostRuntime } from "@chase-sets/platform-runtime/api";
-import { createPlatformApiInventoryDraftListingConsumer } from "./inventory-draft-listing-consumer";
 import {
   createEvidenceWindowRegistrationRoutes,
-  createEvidenceWindowSourceAdmissionMiddleware,
-  createEvidenceWindowSourceRecoveryRoutes,
   type EvidenceWindowRoutesOptions,
   type EvidenceWindowSourceRecoveryRoutesOptions,
   type PlatformControlPlane,
@@ -206,7 +195,6 @@ import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/m
 import {
   createRealtimeStatusSnapshot,
   createRealtimeRoutes,
-  composeRealtimeTopicPolicyManifest,
   type RealtimeCursorSigningKeySet,
   type RealtimeObserver,
   type RealtimeResourceLimits,
@@ -222,72 +210,25 @@ import {
 } from "./middleware/auth-context";
 import type { PlatformApiRuntimeProfile } from "@chase-sets/platform-runtime/runtime-profiles";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
-import { authenticationRequiredResponse, forbiddenResponse } from "@chase-sets/http/responses";
-import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
-import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
-import { listActivePolicyDocuments } from "@chase-sets/platform-policy/queries";
-import type { JsonValue } from "@chase-sets/primitives/json";
-import { apiContextRegistry } from "./generated/api-context-registry";
+import { apiContextRegistry } from "./context-registry";
+import { bindRealtimeRouteStores, composePlatformApiRealtimeTopicPolicies } from "./realtime-composition";
 import {
   createChannelActionAttentionSourceFromReadModel,
   createChannelConnectionsOperatorReadSourceFromReadModel,
+  createChannelsApiExternalChannelSaleRecorder,
+  readChannelConnectionAuthority,
 } from "@chase-sets/channels/server";
-import type { ProviderConnectionsCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
+  bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
-  type MarketplaceChannelInboundClampCapability,
-  type MarketplaceChannelInboundClampPort,
-  type MarketplaceServices,
+  createMarketplaceOfferAcceptanceTermsSource,
+  readMarketplaceChannelInboundClampSource,
+  readMarketplaceInventoryDraftListingConsumer,
+  readMarketplaceOfferAcceptanceTerms,
 } from "@chase-sets/marketplace/server";
 
-export type PlatformIdentityServices = Readonly<{
-  auth: ReturnType<typeof authModule.createServices>;
-  identity: ReturnType<typeof identityModule.createServices>;
-}>;
-
-export function createPlatformApiMarketplaceChannelInboundClampBinding(
-  mounted: boolean,
-  getServices: () => Readonly<{ channelInboundClamp: MarketplaceChannelInboundClampPort }> | undefined,
-): MarketplaceChannelInboundClampCapability {
-  return createMarketplaceChannelInboundClampCapability(mounted, getServices);
-}
-
-export function createSavedListAnalyticsRecorder(
-  logger: Pick<Logger, "info" | "warn"> = createLogger(),
-  recordMetric: typeof recordSavedListAnalytics = recordSavedListAnalytics,
-) {
-  return {
-    record(event: SavedListAnalyticsSignal) {
-      try {
-        const attributes = savedListAnalyticsAttributes(event);
-        try {
-          recordMetric(event);
-        } catch {
-          try {
-            logger.warn("Collections Saved List analytics recorder failed.", {
-              failure: "counter",
-              type: "collections.saved_list.analytics_recorder_failure",
-            });
-          } catch {
-            // Failure reporting is best-effort and must not affect the Saved List response.
-          }
-        }
-        try {
-          logger.info("Collections Saved List analytics event captured.", {
-            ...attributes,
-            type: "collections.saved_list.analytics_event",
-          });
-        } catch {
-          // Structured logging is best-effort and must not affect the Saved List response.
-        }
-      } catch {
-        // Invalid event objects are ignored without exposing input or exception text.
-      }
-    },
-  };
-}
-
 export type BuildPlatformApiOptions = Readonly<{
+  widgetResources?: CreateMcpRoutesOptions["widgetResources"];
   runtimeProfile?: PlatformApiRuntimeProfile;
   getProjectionReplay?: () => HealthProjectionReplaySummary | Promise<HealthProjectionReplaySummary>;
   readinessChecks?: readonly ReadinessCheck[];
@@ -302,8 +243,8 @@ export type BuildPlatformApiOptions = Readonly<{
   realtimeWakeSignal?: Parameters<typeof createRealtimeRoutes>[0]["wakeSignal"];
   realtimeActiveConnectionCount?: () => number;
   isDraining?: () => boolean;
-  mcp?: CreateMcpRoutesOptions;
-  ucp?: CreateUcpRoutesOptions;
+  mcp?: Omit<CreateMcpRoutesOptions, "widgetResources">;
+  ucp?: Omit<CreateUcpRoutesOptions, "widgetResources">;
   agentGrantSpendPolicy?: AgentGrantSpendPolicy;
   agentGrantConsent?: AgentGrantConsentDirectory;
   agentGrantActivity?: AgentGrantActivityDirectory;
@@ -327,14 +268,16 @@ export type BuildPlatformApiOptions = Readonly<{
 export function createPlatformApiHost(
   options: Parameters<typeof createApiHost>[2] &
     Readonly<{
+      hostPorts?: Readonly<{ registrationAdmission?: Partial<RegistrationAdmissionHostConfig> }>;
       runtimeProfile?: PlatformApiRuntimeProfile;
       controlPlane?: PlatformControlPlane;
       workSignalStore?: ProjectionWakeStatusWorkSignalStore;
+      catalogMarketObservationRequests?: TcgplayerMarketObservationRequestSource;
     }>,
-): ApiHostRuntime {
+): ApiHostRuntime & Readonly<{ initializeListingAuthority: () => Promise<void> }> {
   let runtime: ApiHostRuntime | null = null;
-  const inventoryDraftListingConsumer = createPlatformApiInventoryDraftListingConsumer(
-    () => runtime?.services.marketplace as MarketplaceServices | undefined,
+  const inventoryDraftListingConsumer = bindInventoryDraftListingConsumer(() =>
+    readMarketplaceInventoryDraftListingConsumer(runtime?.services.marketplace),
   );
   const runtimeProfile = options.runtimeProfile ?? "public";
   const commercialTermsPool = getPlatformApiPool(options.pools["commercial-terms"]);
@@ -351,87 +294,79 @@ export function createPlatformApiHost(
   const pricingPool = getPlatformApiPool(options.pools.pricing);
   const publicPresencePool = getPlatformApiPool(options.pools["public-presence"]);
   const channelsPool = getPlatformApiPool(options.pools.channels);
+  const discoveryPool = getPlatformApiPool(options.pools.discovery);
+  const listingTargets =
+    runtimeProfile !== "landing" &&
+    marketplacePool &&
+    inventoryPool &&
+    identityPool &&
+    channelsPool &&
+    options.pools.auth
+      ? createPlatformListingTargetAuthority({
+          marketplace: marketplacePool,
+          inventory: inventoryPool,
+          pricing: () => readListingPricingAuthority(runtime?.services.pricing),
+          auth: () => readAuthSessionAuthority(runtime?.services.auth),
+          identity: () => readIdentityListingActivationAuthority(runtime?.services.identity),
+          channels: () => readChannelConnectionAuthority(runtime?.services.channels),
+        })
+      : undefined;
   const sellerAttentionSources = [
     ...(fulfillmentPool ? [createShipByAttentionSourceFromReadModel(fulfillmentPool)] : []),
     ...(inventoryPool ? [createImportResolutionAttentionSourceFromReadModel(inventoryPool)] : []),
     ...(settlementPool ? [createBlockedPayoutAttentionSourceFromReadModel(settlementPool)] : []),
     ...(channelsPool ? [createChannelActionAttentionSourceFromReadModel(channelsPool)] : []),
-    ...(pricingPool
-      ? [
-          // The halt item reads the same Repricing Halt aggregate as the Desk
-          // halt switch. Desk requests arrive only after the host is created.
-          createRepricingAttentionSourceFromReadModel(pricingPool, {
-            getHalt: (accountId) => {
-              const pricing = runtime?.services.pricing as PricingServices | undefined;
-              if (!pricing) throw new Error("Pricing services are not composed on this host.");
-              return pricing.repricingPolicies.getHalt(accountId);
-            },
-          }),
-        ]
-      : []),
+    ...(pricingPool ? [createRepricingAttentionSourceFromReadModel(pricingPool, () => runtime?.services.pricing)] : []),
   ];
-  const marketplaceChannelInboundClamp = createPlatformApiMarketplaceChannelInboundClampBinding(
-    Boolean(marketplacePool),
-    () => runtime?.services.marketplace as MarketplaceServices | undefined,
-  );
+  const payoutReviewHoldCrossContext: PayoutReviewHoldCrossContextPort | undefined = settlementPool
+    ? createMountedSettlementPayoutReviewHoldPort(() => runtime?.services.settlement)
+    : undefined;
   const opsMarketAnalyticsCrossContext: OpsMarketAnalyticsCrossContextPort | undefined = pricingPool
-    ? {
-        getPlatformGmvSeries: (params) => getPlatformGmvSeries(pricingPool, params),
-        getPlatformKpiSummary: (params) => getPlatformKpiSummary(pricingPool, params),
-        getPlatformLiquiditySummary: (params) => getPlatformLiquiditySummary(pricingPool, params),
-        getTopCatalogItemsByGmv: (params) => getTopCatalogItemsByGmv(pricingPool, params),
-      }
+    ? createPlatformMarketAnalyticsReads(pricingPool)
     : undefined;
   const commercialTermsResolver = commercialTermsPool
     ? createCommercialTermsResolver({
         db: commercialTermsPool,
-        accountSource: createIdentityCommercialTermsAccountSource(
-          () => runtime?.services.identity as ReturnType<typeof identityModule.createServices> | undefined,
+        accountSource: createIdentityCommercialTermsAccountSource(() =>
+          readIdentityAccounts(runtime?.services.identity),
         ),
       })
     : undefined;
-  const standardScheduleResolver = commercialTermsPool
-    ? createStandardScheduleResolver(commercialTermsPool)
-    : undefined;
-  // Offer-economics monitor: locked-fee cohort (marketplace) + cohort
-  // GMV/platform GMV (pricing) + published standard schedule (commercial
-  // terms) + protection reserve facts (settlement). Requires all four pools; degrades to the runtime's own
-  // all-zero fallback (see offer-economics-runtime.ts) if any is absent
-  // rather than partially wiring an inconsistent port.
-  const offerEconomicsCrossContext: OfferEconomicsCrossContextPort | undefined =
-    marketplacePool && pricingPool && settlementPool && standardScheduleResolver
+  if (checkoutPool && !commercialTermsResolver) {
+    throw new Error("Checkout requires a Commercial Terms resolver backed by the Commercial Terms database.");
+  }
+  const offerEconomicsCrossContext = createOfferEconomicsCrossContext({
+    marketplace: marketplacePool
+      ? { getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params) }
+      : undefined,
+    pricing: pricingPool
       ? {
-          getLockedFeeListingCohortSummary: (params) => getLockedFeeListingCohortSummary(marketplacePool, params),
           getSellerCohortGmvSummary: (params) => getSellerCohortGmvSummary(pricingPool, params),
           getSellerCohortWeeklyGmv: (params) => getSellerCohortWeeklyGmv(pricingPool, params),
-          getPlatformGmvSummary: async (params) => {
-            const summary = await getPlatformKpiSummary(pricingPool, params);
-            return { gmvAmount: summary.gmvAmount };
-          },
-          resolveStandardScheduleTerms: (params) => standardScheduleResolver.resolveStandardScheduleTerms(params),
-          getProtectionReserveSummary: (params) => getProtectionReserveSummary(settlementPool, params),
+          getPlatformKpiSummary: (params) => getPlatformKpiSummary(pricingPool, params),
         }
-      : undefined;
+      : undefined,
+    commercialTerms: commercialTermsPool ? createStandardScheduleResolver(commercialTermsPool) : undefined,
+    settlement: settlementPool
+      ? { getProtectionReserveSummary: (params) => getProtectionReserveSummary(settlementPool, params) }
+      : undefined,
+  });
   // Reads the Membership aggregate through the Identity services this host composes; Auth carries it on its
   // identity port and native MCP consumes it from there.
   const operatorAuthority = createIdentityOperatorAuthority({
-    getMembershipState: (membershipId) => {
-      const identity = runtime?.services.identity as ReturnType<typeof identityModule.createServices> | undefined;
-      if (!identity) throw new Error("Identity services are not composed on this host.");
-      return identity.memberships.getMembershipState(membershipId);
-    },
+    getMembershipState: (membershipId) =>
+      readIdentityOperatorMemberships(runtime?.services.identity).getMembershipState(membershipId),
   });
+  const catalogOperatorAuthority: CatalogOperatorAuthority = {
+    forActor: operatorAuthority,
+    forGrantCreator: operatorAuthority.forGrantCreator,
+  };
   const termsAcceptanceResolver = identityPool ? createIdentityTermsAcceptanceResolver(identityPool) : undefined;
   const walletFundingEligibilityResolver: WalletFundingEligibilityResolver | undefined = identityPool
     ? createIdentityWalletFundingEligibilityResolver(identityPool)
     : undefined;
   const balanceCreditResolver = settlementPool
-    ? createSettlementBalanceCreditResolver(settlementPool, {
-        termsAcceptanceResolver,
-        // Wallet write port so checkout reserves applied balance authoritatively
-        // and concurrent checkouts cannot double-spend wallet credit.
-        walletSpendHolds: createSettlementWalletSpendHoldPort(settlementPool),
-      })
+    ? createSettlementCheckoutBalanceCreditResolver(settlementPool, termsAcceptanceResolver)
     : undefined;
   const checkoutProcessingFeePolicyResolver = commercialTermsPool
     ? createCheckoutProcessingFeePolicyResolver(commercialTermsPool)
@@ -442,254 +377,79 @@ export function createPlatformApiHost(
   const rateLimitPolicyResolver = platformOperationsPool
     ? createRateLimitPolicyResolver(platformOperationsPool)
     : undefined;
-  const savedListProductCatalog: SavedListProductCatalog | undefined = catalogPool
-    ? {
-        resolveProduct: async (selection) => {
-          const resolved = await resolveCatalogProductSelection(catalogPool, selection);
-          return {
-            availability: resolved.availability,
-            product: resolved.product
-              ? {
-                  catalogItemId: resolved.product.catalogItemId,
-                  productId: resolved.product.productId,
-                  selectedOptions: resolved.product.selectedOptions,
-                }
-              : null,
-          };
-        },
-      }
+  const savedListProductCatalog: CollectionsHostPorts["savedListProductCatalog"] = catalogPool
+    ? createCatalogSavedListProductLookup(catalogPool)
     : undefined;
-  const configuredRegistrationAdmission = (options.hostPorts as Record<string, unknown> | undefined)
-    ?.registrationAdmission as Record<string, unknown> | undefined;
-  const registrationAdmission = {
-    ...(configuredRegistrationAdmission ?? {}),
-    ...(publicPresencePool
-      ? {
-          findAdmittedWaitlistSignupByEmail: (email: string) =>
-            findAdmittedWaitlistSignupByEmail(publicPresencePool, email),
-        }
-      : {}),
-  };
-  const policyConsoleCrossContextSources: PolicyConsoleCrossContextPort["sources"][number][] = [];
-  if (paymentsPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "payments",
-      db: paymentsPool,
-      definitions: [walletFundingLimitsPolicy],
-      write: lazyPolicyConsoleWritePort(() => runtime?.services.payments as PaymentsServices | undefined),
-    });
-  }
-  if (identityPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "identity",
-      db: identityPool,
-      definitions: [identityTermsOfServicePolicy] as unknown as readonly PolicyDefinition<JsonValue>[],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.identity as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (settlementPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "settlement",
-      db: settlementPool,
-      definitions: [
-        settlementClearancePolicy,
-        stagingProofCreditPolicy,
-        settlementPayoutBoundsPolicy,
-        settlementPayoutFeePolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
-      write: lazyPolicyConsoleWritePort(() => runtime?.services.settlement as SettlementServices | undefined),
-    });
-  }
-  if (commercialTermsPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "commercial-terms",
-      db: commercialTermsPool,
-      definitions: [
-        marketplaceSalesFeeSchedulePolicy,
-        checkoutProcessingFeePolicy,
-        authenticityFeePolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services["commercial-terms"] as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (marketplacePool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "marketplace",
-      db: marketplacePool,
-      definitions: [
-        marketplaceListingGatePolicy,
-        marketplaceSellerBehavioralMetricsPolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.marketplace as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (pricingPool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "pricing",
-      db: pricingPool,
-      definitions: [
-        marketStatHygienePolicy,
-        marketAnalyticsDisplayPolicy,
-        marketEstimatePolicy,
-        demandCurvePolicy,
-        economicsPolicy,
-        priceSignalPolicy,
-        providerObservationPolicy,
-        repricingEnginePolicy,
-        repricingManagementPolicy,
-        forecastLedgerPolicy,
-      ] as unknown as readonly PolicyDefinition<JsonValue>[],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services.pricing as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
-  if (publicPresencePool) {
-    policyConsoleCrossContextSources.push({
-      contextName: "public-presence",
-      db: publicPresencePool,
-      definitions: [betaWavePolicy] as unknown as readonly PolicyDefinition<JsonValue>[],
-      write: lazyPolicyConsoleWritePort(
-        () => runtime?.services["public-presence"] as { policies?: PolicyConsoleWritePort } | undefined,
-      ),
-    });
-  }
+  const registrationAdmission = createRegistrationAdmissionHostPort({
+    configured: options.hostPorts?.registrationAdmission,
+    admittedWaitlistLookup: publicPresencePool ? createAdmittedWaitlistSignupLookup(publicPresencePool) : undefined,
+  });
+  const policyConsoleCrossContextSources = [
+    createPaymentsPolicyConsoleSource(paymentsPool, () => readPolicyConsoleWritePort(runtime?.services.payments)),
+    createIdentityPolicyConsoleSource(identityPool, () => readPolicyConsoleWritePort(runtime?.services.identity)),
+    createSettlementPolicyConsoleSource(settlementPool, () => readPolicyConsoleWritePort(runtime?.services.settlement)),
+    createCommercialTermsPolicyConsoleSource(commercialTermsPool, () =>
+      readPolicyConsoleWritePort(runtime?.services["commercial-terms"]),
+    ),
+    createMarketplacePolicyConsoleSource(marketplacePool, () =>
+      readPolicyConsoleWritePort(runtime?.services.marketplace),
+    ),
+    createPricingPolicyConsoleSource(pricingPool, () => readPolicyConsoleWritePort(runtime?.services.pricing)),
+    createPublicPresencePolicyConsoleSource(publicPresencePool, () =>
+      readPolicyConsoleWritePort(runtime?.services["public-presence"]),
+    ),
+    createDiscoveryPolicyConsoleSource(discoveryPool, () => readPolicyConsoleWritePort(runtime?.services.discovery)),
+    createOrderingPolicyConsoleSource(orderingPool, () => readPolicyConsoleWritePort(runtime?.services.ordering)),
+  ].filter((source) => source !== undefined);
   const policyConsoleCrossContext: PolicyConsoleCrossContextPort | undefined =
     policyConsoleCrossContextSources.length > 0 ? { sources: policyConsoleCrossContextSources } : undefined;
-  const publicPolicySources: PublicPolicySource[] = [];
-  if (commercialTermsPool) {
-    publicPolicySources.push(
-      createPublicPolicySource(commercialTermsPool, marketplaceSalesFeeSchedulePolicy),
-      createPublicPolicySource(commercialTermsPool, checkoutProcessingFeePolicy),
-    );
-  }
-  if (settlementPool) {
-    publicPolicySources.push(
-      createPublicPolicySource(settlementPool, settlementClearancePolicy),
-      createPublicPolicySource(settlementPool, settlementPayoutBoundsPolicy),
-      createPublicPolicySource(settlementPool, settlementPayoutFeePolicy),
-    );
-  }
-  if (platformOperationsPool) {
-    publicPolicySources.push(
-      createPublicPolicySource(platformOperationsPool, rateLimitPolicy),
-      createPublicPolicySource(platformOperationsPool, supportDeadlinePolicy),
-    );
-  }
-  const supportReferenceLookupCrossContextSources: SupportReferenceLookupCrossContextPort["sources"][number][] = [];
-  if (orderingPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "ordering",
-      lookupByReference: async (reference) =>
-        adaptOrderingSupportLookup(await lookupOrderBySupportReference(orderingPool, reference)),
-      lookupById: async (id) => adaptOrderingSupportLookup(await lookupOrderBySupportId(orderingPool, id)),
-    });
-  }
-  if (fulfillmentPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "fulfillment",
-      lookupByReference: async (reference) =>
-        adaptFulfillmentSupportLookup(await lookupShipmentBySupportReference(fulfillmentPool, reference)),
-      lookupById: async (id) => adaptFulfillmentSupportLookup(await lookupShipmentBySupportId(fulfillmentPool, id)),
-    });
-  }
-  if (settlementPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "settlement",
-      // Both payouts (PYO-/pyo_) and Wallet Adjustments (WAD-/wad_) route to
-      // "settlement" -- the reference/id's own prefix disambiguates which
-      // owned entity to resolve, so this dispatches on prefix rather than
-      // needing two separate cross-context sources for one context name.
-      lookupByReference: async (reference) =>
-        reference.toUpperCase().startsWith("WAD-")
-          ? adaptSettlementWalletAdjustmentSupportLookup(
-              await lookupWalletAdjustmentBySupportReference(settlementPool, reference.toUpperCase()),
-            )
-          : adaptSettlementSupportLookup(await lookupPayoutBySupportReference(settlementPool, reference)),
-      lookupById: async (id) =>
-        id.toLowerCase().startsWith("wad_")
-          ? adaptSettlementWalletAdjustmentSupportLookup(await lookupWalletAdjustmentBySupportId(settlementPool, id))
-          : adaptSettlementSupportLookup(await lookupPayoutBySupportId(settlementPool, id)),
-    });
-  }
-  if (checkoutPool) {
-    supportReferenceLookupCrossContextSources.push({
-      contextName: "checkout",
-      // Checkout's own lookup already tries its buy-checkout and sell-list-confirmation
-      // read models in turn; no raw-id form exists for CSG-/CS-SL- references, so this
-      // source omits lookupById (the router only produces typed-id routes for ord_/shp_/pyo_).
-      lookupByReference: async (reference) =>
-        adaptCheckoutSupportLookup(await lookupCheckoutSupportReference(checkoutPool, reference)),
-    });
-  }
-  const supportReferenceLookupCrossContext: SupportReferenceLookupCrossContextPort | undefined =
-    supportReferenceLookupCrossContextSources.length > 0
-      ? { sources: supportReferenceLookupCrossContextSources }
-      : undefined;
-  const draftListingCreator: InventoryDraftListingCreator = async (params, context) => {
-    const marketplaceServices = runtime?.services.marketplace as MarketplaceServices | undefined;
-    const createDraft = marketplaceServices?.listings?.createBatchDraftListingFromInventorySnapshot;
-    if (!createDraft) {
-      throw new Error("Marketplace draft listing service is unavailable.");
-    }
-
-    return createDraft(params, context);
-  };
-  /**
-   * Ordering's required cleanup-authority capability.
-   *
-   * Inventory's own implementation is bound to Ordering's own port type with
-   * no cast and no placeholder, so a drift in either payload becomes a
-   * typecheck error. Both variants are explicit: profiles that mount
-   * Inventory get `available`; the source-only `landing` profile, where
-   * Ordering's services are still constructed but Inventory has no pool,
-   * states `not-mounted` rather than fabricating a stub.
-   */
-  const inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability = inventoryPool
-    ? { kind: "available", port: createInventoryHoldCleanupAuthorityForPool(inventoryPool) }
-    : { kind: "not-mounted" };
-  const channelSaleRecorder = inventoryPool ? createPlatformApiChannelSaleRecorder(inventoryPool) : undefined;
-  const admissionAuthority = (): ShipmentGroupAdmissionAuthority => {
-    const services = runtime?.services.fulfillment as ReturnType<typeof fulfillmentModule.createServices> | undefined;
-    if (!services) throw new Error("Shipment Group admission authority is unavailable.");
-    return services.shipments.shipmentGroupAdmissionAuthority;
-  };
-  const shipmentGroupAdmissionAuthority: ShipmentGroupAdmissionAuthority = {
-    reserve: (input, context) => admissionAuthority().reserve(input, context),
-    commit: (input, context) => admissionAuthority().commit(input, context),
-    abort: (input, context) => admissionAuthority().abort(input, context),
-  };
-  const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator = async (params, context) => {
-    const inventoryServices = runtime?.services.inventory as InventoryServices | undefined;
-    const createBatch = inventoryServices?.importBatches?.createSavedListImportBatch;
-    if (!createBatch) {
-      throw new Error("Inventory Saved List import service is unavailable.");
-    }
-
-    return createBatch(params, context);
-  };
-  const pricingHostPorts: PricingHostPorts | undefined = pricingPool
-    ? {
-        commercialTermsResolver: requirePricingCommercialTermsResolver(commercialTermsResolver),
-        channelConnectionIdentityReader: createChannelConnectionIdentityReader(() => {
-          const services = runtime?.services.channels;
-          return isChannelsServices(services) ? services : undefined;
-        }),
-      }
+  const publicPolicySources: readonly PublicPolicySource[] = [
+    ...createCommercialTermsPublicPolicySources(commercialTermsPool),
+    ...createSettlementPublicPolicySources(settlementPool),
+    ...createPlatformOperationsPublicPolicySources(platformOperationsPool),
+  ];
+  const supportReferenceLookupCrossContext = createSupportReferenceLookupCrossContext({
+    ordering: {
+      db: orderingPool,
+      lookupByReference: lookupOrderBySupportReference,
+      lookupById: lookupOrderBySupportId,
+    },
+    fulfillment: {
+      db: fulfillmentPool,
+      lookupByReference: lookupShipmentBySupportReference,
+      lookupById: lookupShipmentBySupportId,
+    },
+    settlement: {
+      db: settlementPool,
+      payouts: { lookupByReference: lookupPayoutBySupportReference, lookupById: lookupPayoutBySupportId },
+      walletAdjustments: {
+        lookupByReference: lookupWalletAdjustmentBySupportReference,
+        lookupById: lookupWalletAdjustmentBySupportId,
+      },
+    },
+    checkout: { db: checkoutPool, lookupByReference: lookupCheckoutSupportReference },
+  });
+  const inventoryCleanupAuthority = createOrderingInventoryCleanupAuthorityCapability(
+    inventoryPool ? createInventoryHoldCleanupAuthorityForPool(inventoryPool) : undefined,
+  );
+  const channelSaleRecorder = inventoryPool
+    ? createChannelsApiExternalChannelSaleRecorder((context) =>
+        createInventoryExternalChannelSaleRecorderForPool(inventoryPool, context, marketplacePool),
+      )
     : undefined;
-
-  const providerConnectionsCrossContext: ProviderConnectionsCrossContextPort = {
-    catalog: createCatalogProviderConnectionsReadSource(
-      () => (runtime?.services.catalog as CatalogServices | undefined)?.sourceObservations,
-    ),
-    ...(channelsPool ? { channels: createChannelConnectionsOperatorReadSourceFromReadModel(channelsPool) } : {}),
-  };
+  const shipmentGroupAdmissionAuthority = createFulfillmentShipmentGroupAdmissionAuthority(
+    () => runtime?.services.fulfillment,
+  );
+  const inventorySavedListImportBatchCreator: SavedListInventoryImportBatchCreator =
+    createInventorySavedListImportBatchCreator(() => runtime?.services.inventory);
+  const pricingHostPorts = createPricingHostPorts({
+    hasPricingPool: Boolean(pricingPool),
+    commercialTermsResolver,
+    getChannelConnections: () => {
+      const services = runtime?.services.channels;
+      return isChannelsServices(services) ? services.connections : undefined;
+    },
+  });
 
   runtime = createApiHost(apiContextRegistry, "platform-api", {
     ...options,
@@ -698,41 +458,85 @@ export function createPlatformApiHost(
       inventoryDraftListingConsumer,
       draftListingDelivery: inventoryDraftListingConsumer,
       ...options.hostPorts,
-      operationsAttentionRuntimeReads: {
-        loadBlockedProjections: async () => {
+      ...(marketplacePool ? { pricingPredicateConsumerPool: marketplacePool } : {}),
+      ...(listingTargets
+        ? {
+            listingTargetAuthority: listingTargets.authority,
+            identitySourceTopology: listingTargets.consumer.topology,
+            sessionConsumers: listingTargets.consumer.topology,
+            connectionConsumers: listingTargets.consumer.topology,
+            stockReservationConsumerPool: marketplacePool,
+            pricingEvaluationConsumers: listingTargets.consumer.topology,
+            ...(marketplacePool && inventoryPool && catalogPool
+              ? {
+                  pricingEvaluationOwners: {
+                    marketplace: marketplacePool,
+                    inventory: inventoryPool,
+                    catalog: catalogPool,
+                    captureInventoryStock: createInventoryStockAuthorityForPool(inventoryPool, marketplacePool).capture,
+                  },
+                }
+              : {}),
+          }
+        : {}),
+      operationsAttentionRuntimeReads: createOperationsAttentionRuntimeReads({
+        loadBlockedProjectionState: async () => {
           if (!runtime) {
             throw new Error("Platform API runtime is not initialized.");
           }
-          return normalizeProjectionOperationsSnapshot(await loadBlockedProjectionState(runtime, options.controlPlane))
-            .blockedProjections;
+          return loadBlockedProjectionState(runtime, options.controlPlane);
         },
         loadWakeStatus: async () => {
           if (!runtime) {
             throw new Error("Platform API runtime is not initialized.");
           }
-          const snapshot = normalizeWakeStatusSnapshot(await loadWakeStatus(options.workSignalStore));
-          return { generatedAt: snapshot.generatedAt, wakeStore: snapshot.wakeStore };
+          return loadWakeStatus(options.workSignalStore);
         },
-      },
+      }),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
       ...(commercialTermsResolver ? { commercialTermsResolver } : {}),
+      ...(fulfillmentPool && settlementPool
+        ? {
+            sellerCheckoutOwners: createSellerCheckoutOwners({
+              readRisk: createSellerCheckoutRiskReader(settlementPool),
+              readFulfillment: createSellerCheckoutReadinessReader(fulfillmentPool),
+              shipping: createSellerShippingSetupServices({ pool: fulfillmentPool }),
+            }),
+          }
+        : {}),
+      offerAcceptanceTermsSource: createMarketplaceOfferAcceptanceTermsSource(() =>
+        readMarketplaceOfferAcceptanceTerms(runtime?.services.marketplace),
+      ) satisfies CheckoutOfferAcceptanceTermsSource,
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
       ...(authenticityFeePolicyResolver ? { authenticityFeePolicyResolver } : {}),
       ...(rateLimitPolicyResolver ? { rateLimitPolicyResolver } : {}),
       ...(savedListProductCatalog ? { savedListProductCatalog } : {}),
-      savedListAnalyticsRecorder: createSavedListAnalyticsRecorder(),
+      ...({
+        savedListAnalyticsRecorder: createSavedListAnalyticsRecorder({
+          createCounter: lazyCounter,
+          logger: createLogger(),
+        }),
+      } satisfies Pick<CollectionsHostPorts, "savedListAnalyticsRecorder">),
       registrationAdmission,
       operatorAuthority,
+      catalogOperatorAuthority,
+      catalogMarketObservationRequests: options.catalogMarketObservationRequests,
       ...(policyConsoleCrossContext ? { policyConsoleCrossContext } : {}),
       ...(supportReferenceLookupCrossContext ? { supportReferenceLookupCrossContext } : {}),
       ...(opsMarketAnalyticsCrossContext ? { opsMarketAnalyticsCrossContext } : {}),
-      providerConnectionsCrossContext,
+      providerConnectionsCrossContext: createProviderConnectionsCrossContext({
+        catalog: createCatalogProviderConnectionsReadSource(() =>
+          readCatalogProviderReadiness(runtime?.services.catalog),
+        ),
+        channelsPool,
+        createChannelsReadSource: createChannelConnectionsOperatorReadSourceFromReadModel,
+      }),
       ...(offerEconomicsCrossContext ? { offerEconomicsCrossContext } : {}),
+      ...(payoutReviewHoldCrossContext ? { payoutReviewHoldCrossContext } : {}),
       sellerAttentionSources,
       publicPolicySources,
-      draftListingCreator,
       ...(checkoutPool
         ? { checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool) }
         : {}),
@@ -744,223 +548,41 @@ export function createPlatformApiHost(
           ? createStorageLocationAuthority(inventoryPool).resolveStorageLocationAuthority
           : async () => null,
       },
+      ...(inventoryPool
+        ? {
+            inventoryItemGradedCardAuthority: {
+              resolve: createInventoryItemGradedCardAuthority(inventoryPool).resolveInventoryItemGradedCard,
+            },
+            inventoryCurrentItemAuthority: {
+              resolve: createInventoryCurrentItemAuthority(inventoryPool).resolveInventoryCurrentItem,
+            },
+          }
+        : {}),
       inventorySavedListImportBatchCreator,
-      marketplaceChannelInboundClamp,
-      connectorOAuth: createConnectorOAuthService(
-        () => {
-          const auth = runtime?.services.auth as ReturnType<typeof authModule.createServices> | undefined;
-          if (!auth) throw new Error("Connector authentication is unavailable.");
-          return auth;
-        },
-        { connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI] },
+      marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
+        readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
-      ...(pricingHostPorts ?? {}),
+      readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
+      connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
+        connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
+      }),
+      ...(pricingHostPorts
+        ? {
+            commercialTermsResolver: pricingHostPorts.commercialTermsResolver,
+            channelConnectionIdentityReader: pricingHostPorts.channelConnectionIdentityReader,
+          }
+        : {}),
     },
   });
-  return runtime;
-}
-
-function createPublicPolicySource<Value>(
-  db: PgTransactionalPool,
-  definition: PolicyDefinition<Value>,
-): PublicPolicySource {
-  return {
-    policyKey: definition.policyKey,
-    read: async (at) => {
-      // A fresh resolver per public read prevents a long-lived SSR cache from
-      // outliving the documented CDN propagation window.
-      const current = await createPolicyResolver({ db }).resolvePolicy(definition, { at });
-      const candidates = await listActivePolicyDocuments(db, definition.policyKey);
-      return {
-        current: { value: current.value, effectiveFrom: current.effectiveFrom },
-        upcoming: candidates
-          .filter((candidate) => Date.parse(candidate.effective_from) > Date.parse(at))
-          .map((candidate) => ({
-            value: definition.decodeValue(candidate.value as JsonValue),
-            effectiveFrom: candidate.effective_from,
-            effectiveUntil: candidate.effective_until,
-          })),
-      };
+  return Object.assign(runtime, {
+    initializeListingAuthority: async () => {
+      await listingTargets?.consumer.initialize();
     },
-  };
+  });
 }
 
 function getPlatformApiPool(value: unknown): PgTransactionalPool | undefined {
   return value && typeof value === "object" && "query" in value ? (value as PgTransactionalPool) : undefined;
-}
-
-function createPlatformApiChannelSaleRecorder(pool: PgTransactionalPool): RecordExternalChannelSale {
-  return async (command) => {
-    const context: EventStoreContext = {
-      tenantId: "tnt_channels_api" as never,
-      audit: {
-        performedByUserId: "usr_channels_api" as never,
-        forAccountId: command.accountId as never,
-      },
-    };
-    return createInventoryExternalChannelSaleRecorderForPool(pool, context)(command);
-  };
-}
-
-/**
- * Lazily proxies to a cross-context policy console write port that only
- * exists once `createApiHost` has returned and `runtime.services` is
- * populated (host ports are needed before that point). Reusing the owning
- * context's own already-running `PolicyRuntime` -- rather than building a
- * second one bound to the same pool -- keeps the console's writes and that
- * context's own resolvers sharing one push-invalidated cache.
- */
-function lazyPolicyConsoleWritePort(
-  getServices: () => { policies?: PolicyConsoleWritePort } | undefined,
-): PolicyConsoleWritePort {
-  function requirePolicies(): PolicyConsoleWritePort {
-    const policies = getServices()?.policies;
-    if (!policies) {
-      throw new Error("Cross-context policy runtime is unavailable.");
-    }
-    return policies;
-  }
-
-  return {
-    createPolicyDocument: (definition, params, context) =>
-      requirePolicies().createPolicyDocument(definition, params, context),
-    revisePolicyDocument: (definition, documentId, params, context) =>
-      requirePolicies().revisePolicyDocument(definition, documentId, params, context),
-    resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
-  };
-}
-
-function createChannelConnectionIdentityReader(
-  getServices: () => ChannelsServices | undefined,
-): ChannelConnectionIdentityReader {
-  return {
-    resolve: async (input) => {
-      const connection = await getServices()?.connections.getConnection(input);
-      return connection
-        ? {
-            connectionId: connection.connectionId,
-            providerKey: connection.providerKey,
-            environment: connection.environment,
-          }
-        : null;
-    },
-  };
-}
-
-function requirePricingCommercialTermsResolver(resolver: CommercialTermsResolver | undefined): CommercialTermsResolver {
-  if (!resolver) {
-    throw new Error("Pricing cannot be mounted without the Commercial Terms resolver host port.");
-  }
-  return resolver;
-}
-
-/**
- * Adapts each context's own support-lookup row/result shape into the
- * unified support-reference lookup's generic, redacted
- * `SupportReferenceLookupResult`. Kept here -- not in Platform
- * Operations -- because only the composition root imports every source
- * context's domain types; Platform Operations' own `allowedContextDependencies`
- * stays empty.
- */
-function adaptOrderingSupportLookup(row: OrderingSupportLookupRow | null): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "ordering",
-    entityType: "order",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Order ${row.display_reference || row.order_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptFulfillmentSupportLookup(row: FulfillmentSupportLookupRow | null): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "fulfillment",
-    entityType: "shipment",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Shipment ${row.display_reference || row.shipment_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptSettlementSupportLookup(row: SettlementSupportLookupRow | null): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "settlement",
-    entityType: "payout",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Payout ${row.display_reference || row.payout_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptSettlementWalletAdjustmentSupportLookup(
-  row: SettlementWalletAdjustmentSupportLookupRow | null,
-): SupportReferenceLookupResult | null {
-  if (!row) {
-    return null;
-  }
-
-  return {
-    contextName: "settlement",
-    entityType: "wallet-adjustment",
-    displayReference: row.display_reference || null,
-    status: row.status,
-    summary: `Wallet adjustment ${row.display_reference || row.adjustment_id}`,
-    adminHref: null,
-  };
-}
-
-function adaptCheckoutSupportLookup(result: CheckoutSupportLookupResult | null): SupportReferenceLookupResult | null {
-  if (!result) {
-    return null;
-  }
-
-  return {
-    contextName: "checkout",
-    entityType: result.type,
-    displayReference: result.supportReference,
-    status: result.state,
-    summary:
-      result.type === "buy-checkout-session"
-        ? `Checkout session ${result.supportReference}`
-        : `Sell list confirmation ${result.supportReference}`,
-    adminHref: null,
-  };
-}
-
-function createIdentityCommercialTermsAccountSource(
-  getIdentityServices: () => ReturnType<typeof identityModule.createServices> | undefined,
-): CommercialTermsAccountSource {
-  return {
-    getAccount: async (accountId) => {
-      const account = await getIdentityServices()?.accounts.getAccountState(accountId);
-      if (!account?.id || !account.accountType) {
-        return null;
-      }
-
-      return {
-        account_id: String(account.id),
-        account_type: account.accountType,
-        status: account.status,
-        founders_window_started_at: account.foundersWindow?.startedAt ?? null,
-        founders_window_ends_at: account.foundersWindow?.endsAt ?? null,
-      };
-    },
-  };
 }
 
 export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatformApiOptions = {}) {
@@ -968,94 +590,41 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const runtimeProfile = options.runtimeProfile ?? "public";
   const marketplacePlatformRoutesEnabled = runtimeProfile !== "landing";
   const apiMounts = resolveApiHostMounts(runtime);
-  const realtimeStores = runtime.mountedContexts
-    .filter(
-      (entry) =>
-        entry.contextName === "catalog" ||
-        entry.contextName === "discovery" ||
-        entry.contextName === "marketplace" ||
-        entry.contextName === "pricing",
-    )
-    .map((entry) => ({
-      ...(entry.contextName === "catalog"
-        ? catalogRealtimeManifest
-        : entry.contextName === "discovery"
-          ? discoveryRealtimeManifest
-          : entry.contextName === "marketplace"
-            ? marketplaceRealtimeManifest
-            : pricingRealtimeManifest),
-      contextName: entry.contextName,
-      db: entry.pool,
-    }));
-  const realtimeTopicPolicyManifest = composeRealtimeTopicPolicyManifest([
-    catalogRealtimeTopicPolicyManifest,
-    discoveryRealtimeTopicPolicyManifest,
-    marketplaceRealtimeTopicPolicyManifest,
-  ]);
-  const identityServices = {
-    auth: runtime.services.auth as ReturnType<typeof authModule.createServices>,
-    identity: runtime.services.identity as ReturnType<typeof identityModule.createServices>,
-  } satisfies PlatformIdentityServices;
-  const discoveryServices = runtime.services.discovery as
-    | { items?: Parameters<typeof createDiscoveryUcpHandlers>[0] }
-    | undefined;
+  const realtimeStores = bindRealtimeRouteStores(runtime.mountedContexts);
+  const realtimeTopicPolicyManifest = composePlatformApiRealtimeTopicPolicies();
+  const authServices = runtime.services.auth;
+  const identityAgentAuthorizations = readIdentityMountedAgentAuthorizations(runtime.services.identity);
+  const {
+    discovery: discoveryServices,
+    payments: paymentsServices,
+  }: Readonly<{
+    discovery?: Pick<DiscoveryServices, "items">;
+    payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
+  }> = runtime.services;
+  const orderingBindings = createMountedOrderingApiBindings(
+    runtime.services.ordering,
+    options.evidenceWindowSourceRecovery,
+  );
   const discoveryUcpHandlers = discoveryServices?.items
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
-  const checkoutServices = runtime.services.checkout as Parameters<typeof createCheckoutUcpHandlers>[0] | undefined;
-  const orderingServices = runtime.services.ordering as Parameters<typeof createOrderingUcpHandlers>[0] | undefined;
-  const paymentsServices = runtime.services.payments as PaymentsServices | undefined;
-  const paymentHandoff = isPaymentProcessorPublicConfig(paymentsServices?.publicConfig)
-    ? createPaymentsUcpHandoff(paymentsServices.publicConfig)
-    : undefined;
-  const checkoutUcpHandlers = checkoutServices?.sessions
-    ? createCheckoutUcpHandlers(checkoutServices, {
-        checkoutClosed: options.checkoutClosed,
-        paymentHandoff,
-        getPublicListingById: (id) =>
-          discoveryServices?.items?.market?.getPublicListingById(id) ?? Promise.resolve(null),
-        getOrderFacts: orderingServices?.orders
-          ? async (orderIds, accountId) => {
-              const facts = await Promise.all(
-                orderIds.map((orderId) => orderingServices.orders!.getPurchase(orderId, accountId)),
-              );
-              return facts
-                .filter((fact): fact is NonNullable<typeof fact> => fact !== null)
-                .map((fact) => ({
-                  id: fact.order_id,
-                  status: fact.status,
-                  readyForFulfillmentAt: fact.ready_for_fulfillment_at,
-                  label: `${fact.display_reference}`,
-                  permalinkUrl: `/account/purchases/${fact.order_id}`,
-                  totals: {
-                    itemSubtotal: fact.item_subtotal_amount,
-                    shipping: fact.shipping_charge_amount,
-                    tax: fact.sales_tax_amount,
-                    total: fact.total_amount,
-                  },
-                  lines: fact.lines.map((line) => ({
-                    listingId: line.listing_id,
-                    unitPrice: line.unit_price_amount,
-                  })),
-                }));
-            }
-          : async () => [],
-      })
-    : undefined;
-  const orderingUcpHandlers = orderingServices?.orders ? createOrderingUcpHandlers(orderingServices) : undefined;
+  const paymentHandoff = createPaymentsUcpPublicHandoff(paymentsServices?.publicConfig);
+  const checkoutUcpHandlers = createMountedCheckoutUcpHandlers(runtime.services.checkout, () => ({
+    checkoutClosed: options.checkoutClosed,
+    paymentHandoff,
+    getPublicListingById: createDiscoveryPublicListingLookup(() => discoveryServices?.items?.market),
+    getOrderFacts: createCheckoutUcpOrderFactsReader(orderingBindings.getPurchase),
+  }));
+  const orderingUcpHandlers = orderingBindings.ucpHandlers;
   const moduleMcpHandlers = buildMcpHandlersFromModules(runtime.mountedModules);
-  const toolHandlers = {
-    ...moduleMcpHandlers.toolHandlers,
-    ...options.mcp?.toolHandlers,
-  };
-  if (options.checkoutClosed && toolHandlers["checkout.select-saved-address"]) {
-    toolHandlers["checkout.select-saved-address"] = async () => {
-      throw new Error("checkout_closed");
-    };
-  }
+  const toolHandlers = applyCheckoutClosedMcpPolicy(
+    { ...moduleMcpHandlers.toolHandlers, ...options.mcp?.toolHandlers },
+    options.checkoutClosed,
+  );
   const mcpOptions = {
     ...options.mcp,
-    operatorAuthority: options.mcp?.operatorAuthority ?? identityServices.auth?.identity?.operatorAuthority,
+    widgetResources: options.widgetResources,
+    operatorAuthority: options.mcp?.operatorAuthority ?? readAuthOperatorAuthority(authServices),
     agentGrantRateLimiter: options.mcp?.agentGrantRateLimiter ?? options.ucp?.agentGrantRateLimiter,
     toolHandlers,
     resourceHandlers: {
@@ -1087,7 +656,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       : options.ucp;
   const resolveActor = fenceAgentGrantActor(
     options.resolveActor ?? (async () => null),
-    identityServices.identity?.agentGrantRevocations,
+    identityAgentAuthorizations.grantActivity,
   );
   const anonymousRoutes = resolveAuthIdentityAnonymousRoutes(runtime);
   const platformActorAnonymousRoutes = resolvePlatformActorAnonymousRoutes(runtime);
@@ -1116,14 +685,8 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   if (options.evidenceWindowRegistration) {
     app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
   }
-  if (options.evidenceWindowSourceRecovery && orderingServices?.orders) {
-    app.route(
-      "/internal/evidence-windows",
-      createEvidenceWindowSourceRecoveryRoutes({
-        ...options.evidenceWindowSourceRecovery,
-        sources: orderingServices.orders.evidenceWindowSources,
-      }),
-    );
+  if (orderingBindings.evidenceWindowRecoveryRoutes) {
+    app.route("/internal/evidence-windows", orderingBindings.evidenceWindowRecoveryRoutes);
   }
   if (marketplacePlatformRoutesEnabled) {
     app.get("/internal/realtime/status", async (c) =>
@@ -1164,28 +727,31 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       createMcpOAuthProtectedResourceMetadataRoutes({ scopesSupported: UCP_OAUTH_SUPPORTED_SCOPES }),
     );
     app.use("/ucp/oauth/*", platformActorMiddleware);
+    const oauthAuth = readAuthUcpOAuthServices(authServices);
     app.route(
       "/ucp/oauth",
       createUcpOAuthRoutes({
-        auth: identityServices.auth,
-        linkedPlatformAuthorizations: identityServices.identity.linkedPlatformAuthorizations,
-        agentGrantRevocations: identityServices.identity.agentGrantRevocations,
+        auth: oauthAuth,
+        linkedPlatformAuthorizations: identityAgentAuthorizations.linkedPlatformAuthorizations,
+        agentGrantRevocations: identityAgentAuthorizations.agentGrantRevocations,
         resolveActor,
         agentGrantConsent: options.agentGrantConsent,
         agentGrantActivity: options.agentGrantActivity,
         agentWebhookOutbox: createPostgresAgentWebhookOutbox({
-          db: identityServices.auth.db,
-          withActiveGrants: identityServices.identity.agentGrantRevocations?.withActiveGrants,
+          db: oauthAuth.db,
+          get withActiveGrants() {
+            return identityAgentAuthorizations.withActiveGrants;
+          },
         }),
-        revokeStoredPaymentMethodsForAgentGrant:
-          paymentsServices?.payments?.revokeSavedCheckoutInstrumentsForAgentGrant,
+        revokeStoredPaymentMethodsForAgentGrant: paymentsServices?.payments
+          ?.revokeSavedCheckoutInstrumentsForAgentGrant satisfies RevokeAgentGrantPaymentInstruments | undefined,
       }),
     );
     app.use("/ucp/v1/*", platformActorMiddleware);
     app.use("/ucp/mcp", platformActorMiddleware);
     app.use("/ucp/mcp/*", platformActorMiddleware);
     app.route("/ucp/v1", createUcpRestRoutes(ucpOptions));
-    app.route("/ucp/mcp", createUcpMcpRoutes(ucpOptions));
+    app.route("/ucp/mcp", createUcpMcpRoutes({ ...ucpOptions, widgetResources: options.widgetResources }));
     app.route(
       "/api/realtime",
       createRealtimeRoutes({
@@ -1232,7 +798,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     apiMounts
       .filter((mount) => mount.contextName === "auth" || mount.contextName === "identity")
       .map((mount) => mount.mountPath),
-    createIdentityAuthMiddleware(identityServices, {
+    createIdentityAuthMiddleware(() => readAuthBootstrapServices(authServices), {
       internalAuthSecret: options.internalAuthSecret,
       anonymousRoutes,
       resolveActor,
@@ -1246,18 +812,22 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       .map((mount) => mount.mountPath),
     platformActorMiddleware,
   );
-  attachApiMountMiddleware(app, ["/api/marketplace"], createCheckoutClosedMiddleware(options.checkoutClosed ?? false));
+  attachApiMountMiddleware(
+    app,
+    ["/api/marketplace"],
+    createCheckoutClosedMiddleware(options.checkoutClosed ?? false, {
+      preflightPaymentStart,
+      logInfo: (message, fields) => getObservabilityRuntime().logger.info(message, fields),
+    }),
+  );
   attachApiMountMiddleware(
     app,
     apiMounts.filter((mount) => mount.contextName === "catalog" && mount.requiresAuth).map((mount) => mount.mountPath),
     catalogApiPermissionMiddleware,
   );
-  if (options.evidenceWindowSourceRecovery && orderingServices?.orders) {
-    const evidenceWindowSourceAdmission = createEvidenceWindowSourceAdmissionMiddleware(
-      options.evidenceWindowSourceRecovery,
-    );
+  if (orderingBindings.evidenceWindowSourceAdmission) {
     for (const mount of apiMounts.filter((entry) => entry.contextName === "ordering")) {
-      app.use(`${mount.mountPath}/account/purchases/checkout`, evidenceWindowSourceAdmission);
+      app.use(`${mount.mountPath}/account/purchases/checkout`, orderingBindings.evidenceWindowSourceAdmission);
     }
   }
 
@@ -1333,31 +903,6 @@ function resolveAuthIdentityAnonymousRoutes(runtime: ApiHostRuntime): readonly A
       const module = entry.module as Readonly<{ anonymousRoutes?: readonly AnonymousRouteDeclaration[] }>;
       return module.anonymousRoutes ?? [];
     });
-}
-
-async function catalogApiPermissionMiddleware(c: Context<TenantContextEnv>, next: Next): Promise<Response | void> {
-  const actor = c.get("actor");
-  if (!actor) {
-    return c.json(authenticationRequiredResponse(), 401);
-  }
-
-  const method = c.req.method.toUpperCase();
-  const requiredPermission =
-    method === "GET" || method === "HEAD" || method === "OPTIONS" ? "catalog.view" : "catalog.manage";
-  if (!actor.permissions.includes(requiredPermission)) {
-    return c.json(forbiddenResponse(), 403);
-  }
-
-  await next();
-}
-
-function isPaymentProcessorPublicConfig(value: unknown): value is Parameters<typeof createPaymentsUcpHandoff>[0] {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { processorName?: unknown }).processorName === "string" &&
-    (value as { confirmationExperience?: unknown }).confirmationExperience === "processor-managed-form"
-  );
 }
 
 export { createOfferLifecycleAdmission } from "./offer-lifecycle-admission";

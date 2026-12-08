@@ -9,6 +9,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
+import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createDiscoveryBrowseRuntime, type DiscoveryBrowseServices } from "../../features/browse/api/runtime";
 import { createDiscoveryCategoryRuntime, type DiscoveryCategoryServices } from "../../features/categories/api/runtime";
 import { createProductAlertRuntime, type ProductAlertServices } from "../../features/product-alerts/api/runtime";
@@ -20,13 +21,12 @@ import {
 import { createDiscoveryItemRuntime, type DiscoveryItemsServices } from "../item-support/runtime";
 import {
   DISCOVERY_SEARCH_EMBEDDINGS_ENV_VAR,
-  DISCOVERY_SEARCH_HYBRID_ENV_VAR,
   DISCOVERY_SEARCH_RESCUE_ENV_VAR,
   discoverySearchEmbeddingEnrichmentEnabled,
-  discoverySearchHybridEnabled,
   discoverySearchRescueEnabled,
 } from "../../features/search/domain/embedding-rollout";
 import { createQueryEmbeddingCache } from "../../features/search/domain/query-embedding-cache";
+import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
 import {
   createVoyageEmbeddingProvider,
   type DiscoveryEmbeddingProvider,
@@ -54,12 +54,12 @@ export type DiscoveryHostPorts = Readonly<{
     retryBackoffMaxMs?: number;
     rolloutValue?: string | null;
     rescueValue?: string | null;
-    hybridValue?: string | null;
     queryCacheMaxEntries?: number;
     queryCacheTtlMs?: number;
     queryTimeoutMs?: number;
   }>;
   searchEmbeddingProvider?: DiscoveryEmbeddingProvider;
+  suggestionReader?: DiscoverySearchRetrievalOptions["suggestionReader"];
   searchTelemetry?: Pick<
     DiscoverySearchRetrievalOptions,
     "recordSearchQuery" | "recordQueryEmbeddingLoad" | "recordSearchRetrievalFailure"
@@ -77,6 +77,7 @@ export type DiscoveryServices = Readonly<{
   searchEmbeddings?: DiscoverySearchEmbeddingEnrichment;
   notificationOutbox: NotificationOutbox;
   rateLimitPolicyResolver?: RateLimitRuleResolver;
+  policies: PolicyRuntime;
   projectors: readonly ProjectionHandlerSet[];
   db: PgQueryable;
   pool: PgTransactionalPool;
@@ -90,6 +91,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
   const checkpointStore = createPostgresProjectionStore({ db: pool });
   const db = pool as PgQueryable;
   const deps = { eventStore, checkpointStore, db, pool } as const;
+  const policies = createPolicyRuntime({ eventStore, db, commitSourceContextName: "discovery" });
   const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });
   const browse = createDiscoveryBrowseRuntime(deps);
   const categories = createDiscoveryCategoryRuntime(deps);
@@ -131,6 +133,8 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
       : undefined;
   const retrievalProvider = embeddingRolloutEnabled ? embeddingProvider : undefined;
   const items = createDiscoveryItemRuntime(deps, {
+    resolveQueryVocabulary: async () => (await policies.resolvePolicy(queryVocabularyPolicy)).value,
+    suggestionReader: ports.suggestionReader,
     provider: retrievalProvider,
     cache: retrievalProvider
       ? createQueryEmbeddingCache({
@@ -143,11 +147,6 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
       embeddingRolloutEnabled &&
       discoverySearchRescueEnabled({
         [DISCOVERY_SEARCH_RESCUE_ENV_VAR]: embeddingConfig?.rescueValue ?? undefined,
-      }),
-    hybridEnabled:
-      embeddingRolloutEnabled &&
-      discoverySearchHybridEnabled({
-        [DISCOVERY_SEARCH_HYBRID_ENV_VAR]: embeddingConfig?.hybridValue ?? undefined,
       }),
     recordSearchQuery: ports.searchTelemetry?.recordSearchQuery,
     recordQueryEmbeddingLoad: ports.searchTelemetry?.recordQueryEmbeddingLoad,
@@ -164,12 +163,14 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
     ...(searchEmbeddings ? { searchEmbeddings } : {}),
     notificationOutbox,
     rateLimitPolicyResolver: ports.rateLimitPolicyResolver,
+    policies,
     projectors: [
       ...items.projectors,
       ...googleShoppingProjectors,
       ...categories.projectors,
       ...productAlerts.projectors,
       ...savedListPickerProjectors,
+      ...policies.projectors,
     ],
     db,
     pool,

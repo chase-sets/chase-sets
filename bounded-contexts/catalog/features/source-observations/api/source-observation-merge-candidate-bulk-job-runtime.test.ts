@@ -9,6 +9,9 @@ import {
   type SourceObservationMergeCandidateBulkJobRuntimeDeps,
 } from "./source-observation-merge-candidate-bulk-job-runtime";
 import type { CatalogMergeCandidateAppliedMode } from "../domain/catalog-merge-candidate";
+import { CatalogMergeCandidateApplicationError } from "./promotion/catalog-merge-candidate-application";
+import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
+import { context } from "./seeding/runtime-test-harness";
 import type {
   CatalogMergeCandidateBulkJobStore,
   CatalogMergeCandidateBulkUnitResult,
@@ -196,6 +199,11 @@ describe("candidate promotion application versioning", () => {
       approvalVersion: null,
       planFingerprint: null,
     }) as unknown as CatalogMergeCandidateBulkUnitResult;
+  const displayIdentity = {
+    missingTokens: ["ink-color", "rarity"],
+    templateKey: null,
+    templateReason: "missing-required-fields",
+  } as const;
 
   it("serializes the version discriminator and keeps retained legacy bytes unchanged", () => {
     const legacy = record("merge-candidate-promote", {}, [legacyPromoted("cand_legacy")]);
@@ -221,6 +229,39 @@ describe("candidate promotion application versioning", () => {
   it.each([
     ["a promoted result without applied facts", [legacyPromoted("cand_malformed")]],
     ["a promoted result with an unknown mode", [{ ...promoted("cand_bad_mode", "cat_x"), appliedMode: "publish" }]],
+    [
+      "a promoted result with an unknown diagnostic code",
+      [{ ...promoted("cand_bad_diagnostic", "cat_x"), diagnosticCode: "unrecognized-synthetic-diagnostic" }],
+    ],
+    [
+      "a promoted result carrying a failure-only diagnostic",
+      [
+        {
+          ...promoted("cand_failed_diagnostic", "cat_x"),
+          failureDiagnosticCode: "promotion-reference-target-unresolved",
+        },
+      ],
+    ],
+    [
+      "a failed result carrying both diagnostic fields",
+      [
+        {
+          ...unapplied("cand_two_codes", "failed"),
+          diagnosticCode: "asset-processing-failed",
+          failureDiagnosticCode: "promotion-reference-target-unresolved",
+        },
+      ],
+    ],
+    [
+      "a failed result carrying display evidence for an unrelated code",
+      [
+        {
+          ...unapplied("cand_wrong_evidence", "failed"),
+          failureDiagnosticCode: "promotion-reference-target-unresolved",
+          displayIdentity,
+        },
+      ],
+    ],
     [
       "a failed result carrying an applied id",
       [{ ...promoted("cand_failed", "cat_x"), status: "failed" as const, appliedMode: null }],
@@ -273,13 +314,92 @@ describe("candidate promotion application versioning", () => {
   });
 
   it("keeps valid version-1 failed and skipped outcomes readable with null application facts", () => {
-    const outcomes = [unapplied("cand_failed", "failed"), unapplied("cand_skipped", "skipped-not-eligible")];
+    const outcomes = [
+      {
+        ...unapplied("cand_failed", "failed"),
+        failureDiagnosticCode: "promotion-plan-blocked:display-identity-unresolvable" as const,
+      },
+      unapplied("cand_skipped", "skipped-not-eligible"),
+    ];
     expect(
       toCatalogMergeCandidateBulkJob(
         record(catalogMergeCandidatePromotionApplicationJobKind, { promotionApplicationVersion: 1 }, outcomes),
       ).result,
     ).toEqual({ requested: 2, promoted: 0, deferred: 0, skippedNotEligible: 1, failed: 1, outcomes });
   });
+
+  it.each([
+    {
+      failure: new CatalogPromotionReferenceTargetUnresolvedError("Synthetic profile did not resolve its set."),
+      diagnosticCode: "promotion-reference-target-unresolved",
+    },
+    {
+      failure: new CatalogMergeCandidateApplicationError(
+        "promotion-plan-blocked:member-revision-missing",
+        "Synthetic member.",
+      ),
+      diagnosticCode: "promotion-plan-blocked:member-revision-missing",
+    },
+    {
+      failure: new CatalogMergeCandidateApplicationError(
+        "promotion-plan-blocked:display-identity-unresolvable",
+        "Targeted template is missing required fields.",
+        displayIdentity,
+      ),
+      diagnosticCode: "promotion-plan-blocked:display-identity-unresolvable",
+      evidence: displayIdentity,
+    },
+    { failure: new Error("Synthetic unexpected error."), diagnosticCode: "unexpected-promotion-error" },
+  ])(
+    "stores $diagnosticCode and round-trips it through the job reader",
+    async ({ failure, diagnosticCode, evidence }) => {
+      const candidateId = "cand_synthetic";
+      const jobKind = catalogMergeCandidatePromotionApplicationJobKind;
+      const payload = { promotionApplicationVersion: 1 };
+      const job = { ...record(jobKind, payload, []), eventContext: context, status: "running" };
+      const recordTerminal = vi
+        .fn<SourceObservationMergeCandidateBulkJobRuntimeDeps["workUnitStore"]["recordTerminal"]>()
+        .mockResolvedValue("recorded");
+      const runtime = createSourceObservationMergeCandidateBulkJobRuntime({
+        deps: { eventStore: { readStream: vi.fn().mockRejectedValue(failure) } },
+        workUnitStore: {
+          claimNext: async () => ({
+            claim: {
+              job,
+              unit: { unitId: candidateId, payload: { candidateId } },
+              claimOwnerId: "worker",
+              claimToken: "token",
+            },
+          }),
+          recordTerminal,
+        },
+        mergeCandidates: {},
+      } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
+
+      expect(
+        await runtime.processNextCatalogMergeCandidateBulkJob({ claimOwnerId: "worker", claimTtlMs: 60_000 }),
+      ).toBe(1);
+      const terminal = recordTerminal.mock.calls[0]?.[0];
+      expect(terminal).toMatchObject({
+        state: "failed",
+        unitResult: {
+          candidateId,
+          status: "failed",
+          appliedCatalogItemId: null,
+          failureDiagnosticCode: diagnosticCode,
+          reason: failure.message,
+        },
+      });
+      expect(terminal?.unitResult?.diagnosticCode).toBeUndefined();
+      expect(terminal?.unitResult?.displayIdentity).toEqual(evidence);
+      const retained = toCatalogMergeCandidateBulkJob(record(jobKind, payload, [terminal!.unitResult!])).result;
+      expect(retained).toMatchObject({
+        failed: 1,
+        outcomes: [{ failureDiagnosticCode: diagnosticCode, reason: failure.message }],
+      });
+      expect(retained?.outcomes[0]?.displayIdentity).toEqual(evidence);
+    },
+  );
 
   it("keeps reference-only skipped outcomes readable and counted as skipped, beside results that omit disposition", () => {
     const outcomes = [
@@ -291,6 +411,20 @@ describe("candidate promotion application versioning", () => {
         record(catalogMergeCandidatePromotionApplicationJobKind, { promotionApplicationVersion: 1 }, outcomes),
       ).result,
     ).toEqual({ requested: 2, promoted: 0, deferred: 0, skippedNotEligible: 2, failed: 0, outcomes });
+  });
+
+  it("counts a completed application with a picture diagnostic as promoted, not failed", () => {
+    const outcomes = [
+      {
+        ...promoted("cand_picture_failed", "cat_applied"),
+        diagnosticCode: "asset-processing-failed" as const,
+      },
+    ];
+    expect(
+      toCatalogMergeCandidateBulkJob(
+        record(catalogMergeCandidatePromotionApplicationJobKind, { promotionApplicationVersion: 1 }, outcomes),
+      ).result,
+    ).toEqual({ requested: 1, promoted: 1, deferred: 0, skippedNotEligible: 0, failed: 0, outcomes });
   });
 
   it("refuses a stored version-1 job with an unknown outcome status on get and completed-list readback", async () => {

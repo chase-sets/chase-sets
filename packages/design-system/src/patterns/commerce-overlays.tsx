@@ -1,63 +1,20 @@
-import { useState, type HTMLAttributes, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button, ButtonGroup, LinkButton, PageStepper, type PageStepperItem } from "../components/actions";
 import { Switch } from "../components/forms";
 import { useChaseMotion } from "../theme/provider";
 import { minWidthQuery } from "../theme/tokens";
 import { useMediaQuery } from "../hooks";
-import { cx } from "../utils/cx";
-import { Card } from "../components/data-display";
 import {
   Badge,
   BottomSheet,
   SideSheet,
   type BottomSheetHeight,
-  type BottomSheetProps,
   type PanelWidth,
   type SideSheetProps,
 } from "../components/feedback";
 import { Icon, type IconName } from "../icons";
 import { toMotionDomProps } from "../utils/motion-props";
-
-export interface CommerceActionBarProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  intentControl?: ReactNode;
-  summary?: ReactNode;
-  primaryAction: ReactNode;
-  secondaryAction?: ReactNode;
-  tertiaryAction?: ReactNode;
-}
-
-export type FormPanelVariant = "card" | "plain";
-
-export interface FormPanelProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  children?: ReactNode;
-  variant?: FormPanelVariant;
-  glow?: boolean;
-}
-
-export function FormPanel({ children, variant = "card", glow = false, ...rest }: FormPanelProps) {
-  if (variant === "plain") {
-    return <div {...rest}>{children}</div>;
-  }
-
-  return (
-    <Card {...rest} glow={glow} elevation="tinted">
-      {children}
-    </Card>
-  );
-}
-
-export interface CommerceBottomSheetProps extends Omit<BottomSheetProps, "children"> {
-  children?: ReactNode;
-}
-
-export function CommerceBottomSheet({ children, bodyClassName, footer, ...rest }: CommerceBottomSheetProps) {
-  return (
-    <BottomSheet {...rest} height="expanded" bodyLayout="edge" bodyClassName={bodyClassName} footer={footer}>
-      {children}
-    </BottomSheet>
-  );
-}
 
 export interface CommerceSheetProps extends Omit<SideSheetProps, "children" | "side" | "width"> {
   children?: ReactNode;
@@ -446,31 +403,6 @@ export function NotificationCenterSheet({
     <SideSheet {...rest} side="right" width="md" title={title} description={description} footer={footer}>
       {content}
     </SideSheet>
-  );
-}
-
-export function CommerceActionBar({
-  intentControl,
-  summary,
-  primaryAction,
-  secondaryAction,
-  tertiaryAction,
-  ...rest
-}: CommerceActionBarProps) {
-  const actionCount = [primaryAction, secondaryAction, tertiaryAction].filter(Boolean).length;
-
-  return (
-    <div {...rest} className="modern-surface rounded-tokenLg border border-muted p-3 shadow-overlay">
-      {intentControl ? <div className="mb-3">{intentControl}</div> : null}
-      <div className="flex items-center gap-3">
-        {summary ? <div className="min-w-0 flex-1 shrink text-xs font-medium text-secondary">{summary}</div> : null}
-        <div className={cx("flex shrink-0 items-center gap-2", actionCount === 1 && "flex-1")}>
-          {primaryAction}
-          {secondaryAction}
-          {tertiaryAction}
-        </div>
-      </div>
-    </div>
   );
 }
 

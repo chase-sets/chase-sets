@@ -1,18 +1,21 @@
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
+  ownerPredicateKey,
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
+import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
-import type { ListingPhotoStorage } from "./index";
+import type { InventoryCurrentItemAuthority, InventoryItemGradedCardAuthority, ListingPhotoStorage } from "./index";
 import { createMarketplaceCommercialTermsResolver, type CommercialTermsResolver } from "../../api";
 import { createMarketplaceListingRuntime } from "../../features/listings/api/runtime";
+import type { ListingTargetAuthority } from "../../features/listings/api/target-contracts";
 import {
   createInventoryDraftListingConsumer,
   type InventoryDraftListingConsumer,
@@ -29,6 +32,8 @@ import { createListingActionAttentionSourceFromReadModel } from "../../features/
 import { createOfferResponseAttentionSourceFromReadModel } from "../../features/offers/read-model/seller-attention-source";
 import { createMarketplaceChannelInboundClampRuntime } from "../../features/channel-inbound-clamp/api/runtime";
 import { createBuyerOfferPolicyRuntime } from "../../features/offer-policy/api/runtime";
+import { createOfferPaymentAuthorization } from "../../features/offer-payment-authorization/api/runtime";
+import { buyerInstrumentHandoff } from "../../features/offer-payment-authorization/integrations/payments/reconcile";
 import { createMarketplaceMutationLookup } from "../../features/mutation-recovery/api/lookup";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
 import type { MarketplaceOfferLifecycleAdmission } from "../../features/offers/api/lifecycle-admission";
@@ -37,6 +42,12 @@ import { buildManagedOfferProjectionHandlers } from "../../features/offers/read-
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 
 export type MarketplaceServiceOptions = Readonly<{
+  deploymentEnvironment?: DeploymentEnvironment;
+  listingTargetAuthority?: ListingTargetAuthority;
+  /** Absent keeps Listing creation from an Inventory snapshot closed. */
+  inventoryItemGradedCardAuthority?: InventoryItemGradedCardAuthority;
+  /** Absent keeps Listing creation from an Inventory snapshot through `POST /listings` closed. */
+  inventoryCurrentItemAuthority?: InventoryCurrentItemAuthority;
   managedOfferPricing?: ManagedOfferPricing;
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
   commercialTermsResolver?: CommercialTermsResolver;
@@ -55,12 +66,15 @@ export type MarketplaceServices = Readonly<{
   listings: ReturnType<typeof createMarketplaceListingRuntime>;
   offers: ReturnType<typeof createMarketplaceOfferRuntime>;
   buyerOfferPolicies: ReturnType<typeof createBuyerOfferPolicyRuntime>;
+  offerPaymentAuthorization: ReturnType<typeof createOfferPaymentAuthorization>;
+  recordBuyerInstrumentHandoff: ReturnType<typeof buyerInstrumentHandoff>;
   reports: ReturnType<typeof createMarketplaceReportRuntime>;
   reviews: ReturnType<typeof createReviewRuntime>;
   sellerMetrics: ReturnType<typeof createSellerMetricsRuntime>;
   listingEvidencePolicies: ReturnType<typeof createListingEvidencePolicyRuntime>;
-  /** The shared platform-policy runtime, mounted for this context's `definePolicy` documents (listing-gate, seller-behavioral-metrics policies). */
+  /** The shared platform-policy runtime for Marketplace's policy documents and consent activation. */
   policies: PolicyRuntime;
+  deploymentEnvironment?: DeploymentEnvironment;
   projectors: readonly ProjectionHandlerSet[];
   commercialTermsResolver: CommercialTermsResolver;
   rateLimitPolicyResolver?: RateLimitRuleResolver;
@@ -71,21 +85,69 @@ export type MarketplaceServices = Readonly<{
   channelInboundClamp: ReturnType<typeof createMarketplaceChannelInboundClampRuntime>;
 }>;
 
+export function readMarketplaceInventoryDraftListingConsumer(
+  services: unknown,
+): MarketplaceServices["inventoryDraftListingConsumer"] | undefined {
+  return (services as Pick<MarketplaceServices, "inventoryDraftListingConsumer"> | undefined)
+    ?.inventoryDraftListingConsumer;
+}
+
+type OfferAcceptanceTerms = Pick<MarketplaceServices["offers"], "previewOfferAcceptanceTerms">;
+
+export function readMarketplaceOfferAcceptanceTerms(services: unknown): OfferAcceptanceTerms | undefined {
+  return (services as MarketplaceServices | undefined)?.offers;
+}
+
+type ChannelInboundClampSource = Pick<MarketplaceServices, "channelInboundClamp">;
+
+export function readMarketplaceChannelInboundClampSource(services: unknown): ChannelInboundClampSource | undefined {
+  return services as ChannelInboundClampSource | undefined;
+}
+
+const listingPredicateEvents = new Set([
+  "marketplace.listing.created",
+  "marketplace.listing.price-updated",
+  "marketplace.listing.quantity-cap-updated",
+  "marketplace.listing.published",
+  "marketplace.listing.paused",
+  "marketplace.listing.auto-unlisted",
+  "marketplace.listing.operator-unlisted",
+  "marketplace.listing.withdrawn",
+  "marketplace.listing.channel-activated",
+]);
+
 export function createMarketplaceServices(
   pool: PgTransactionalPool,
   options: MarketplaceServiceOptions = {},
 ): MarketplaceServices {
   const eventStore = createPostgresEventStore({
     pool,
+    ownerPredicates: {
+      consumerPool: pool,
+      keys: (inputs) =>
+        inputs.flatMap(({ streamId, events }) =>
+          streamId.startsWith("marketplace.listing-") &&
+          events.some((event) => listingPredicateEvents.has(event.eventType))
+            ? [ownerPredicateKey("repricing-listing", streamId.slice("marketplace.listing-".length))]
+            : [],
+        ),
+    },
     wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "marketplace" }),
   });
   const checkpointStore = createPostgresProjectionStore({ db: pool });
   const db = pool as PgQueryable;
   const commercialTermsResolver = options.commercialTermsResolver ?? createMarketplaceCommercialTermsResolver(db);
   const notificationOutbox = options.notificationOutbox ?? createPostgresNotificationOutbox({ db });
-  const policies = createPolicyRuntime({ eventStore, db });
+  const policies = createPolicyRuntime({ eventStore, db, commitSourceContextName: "marketplace" });
   const listingEvidencePolicies = createListingEvidencePolicyRuntime({ db, policies });
   const deps = {
+    ...(options.listingTargetAuthority ? { listingTargetAuthority: options.listingTargetAuthority } : {}),
+    ...(options.inventoryItemGradedCardAuthority
+      ? { inventoryItemGradedCardAuthority: options.inventoryItemGradedCardAuthority }
+      : {}),
+    ...(options.inventoryCurrentItemAuthority
+      ? { inventoryCurrentItemAuthority: options.inventoryCurrentItemAuthority }
+      : {}),
     eventStore,
     checkpointStore,
     db,
@@ -116,6 +178,7 @@ export function createMarketplaceServices(
   const reports = createMarketplaceReportRuntime({
     eventStore,
     db,
+    policies,
   });
   const reviews = createReviewRuntime({
     eventStore,
@@ -141,12 +204,15 @@ export function createMarketplaceServices(
     listings,
     offers,
     buyerOfferPolicies,
+    offerPaymentAuthorization: createOfferPaymentAuthorization({ eventStore, db }),
+    recordBuyerInstrumentHandoff: buyerInstrumentHandoff(eventStore),
     reports,
     reviews,
     reviewOpportunityPublication: createReviewOpportunityPublication({ pool, eventStore }),
     sellerMetrics,
     listingEvidencePolicies,
     policies,
+    deploymentEnvironment: options.deploymentEnvironment,
     projectors: [
       createProjectionHandlerSet({
         projectionName: "marketplace-managed-offer-projection",

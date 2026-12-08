@@ -1,4 +1,9 @@
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isCatalogMergeCandidateApplicationDiagnosticCode } from "../../source-observations/api/promotion/catalog-merge-candidate-promotion-diagnostics";
+import {
+  sourceObservationImportFailureDiagnostic,
+  type SourceObservationImportFailureDiagnostic,
+} from "../../source-observations/api/source-observation-import-failure-diagnostic";
 import {
   candidateJobRowToCatalogMergeCandidateBulkJob,
   catalogMergeCandidatePromotionApplicationJobKind,
@@ -52,6 +57,18 @@ export type ProductionCatalogReportedFacts = Readonly<{
   nonTerminalIntegrationJobCount: number;
   publicationCountsByStatus: Readonly<Record<string, number>>;
   providerAgreement: ProviderAgreement;
+  failedImportUnits?: readonly FailedImportUnit[];
+}>;
+
+type FailedImportUnit = Readonly<{
+  scopeRecordId: string;
+  syncRunId: string;
+  providerKey: string;
+  unitKey: string;
+  integrationJobId: string;
+  // A terminal job failure may never have recorded an outcome.
+  outcomeStatus: "failed" | null;
+  reason: SourceObservationImportFailureDiagnostic;
 }>;
 
 export type ProductionCatalogDatabaseFacts = Readonly<{
@@ -126,23 +143,34 @@ export async function queryProductionCatalogCompletionFacts(
 
 type BatchUnitRow = Readonly<{ scope_record_id: string; plan: unknown; sync_run_id: string | null }>;
 
+export type CompletionUniverse = Pick<
+  ProductionCatalogCompletionManifest,
+  "frozenAt" | "launchCutoff" | "batch" | "providerUnits" | "scopes" | "expectedUnits" | "exclusions"
+>;
+
 type PlannedScope = Readonly<{
   scopeRecordId: string;
   profileVersions: readonly Readonly<{ providerKey: string; unitKey: string }>[];
   creditConsumingProviderKeys: readonly string[];
 }>;
 
-async function readProductionCatalogCompletionFacts(
+export async function readProductionCatalogCompletionFacts(
   tx: PgQueryable,
   input: Parameters<typeof queryProductionCatalogCompletionFacts>[1],
+  resolveUniverse?: (batch: {
+    batch: CompletionUniverse["batch"];
+    selection: unknown;
+    units: readonly BatchUnitRow[];
+  }) => Promise<CompletionUniverse>,
 ): Promise<ProductionCatalogDatabaseFacts> {
   const batchResult = await tx.query<{
     batch_id: string;
     plan_fingerprint: string;
     status: string;
     created_at: string | Date;
+    selection: unknown;
   }>(
-    `SELECT batch_id, plan_fingerprint, status, created_at
+    `SELECT batch_id, plan_fingerprint, status, created_at, selection
        FROM catalog_scope_sync_batches
       WHERE batch_id = $1`,
     [input.batchId],
@@ -192,12 +220,14 @@ async function readProductionCatalogCompletionFacts(
         expectedUnits: frozen.expectedUnits,
         exclusions: frozen.exclusions,
       }
-    : await derivePlannedUniverse(tx, {
-        plannedScopes,
-        frozenAt: input.observedAt,
-        launchCutoff: input.launchCutoff ?? batchStartedAt,
-        batch: liveBatch,
-      });
+    : resolveUniverse
+      ? await resolveUniverse({ batch: liveBatch, selection: batch.selection, units: unitResult.rows })
+      : await derivePlannedUniverse(tx, {
+          plannedScopes,
+          frozenAt: input.observedAt,
+          launchCutoff: input.launchCutoff ?? batchStartedAt,
+          batch: liveBatch,
+        });
 
   const scopeRecordIds = [
     ...new Set([
@@ -221,12 +251,14 @@ async function readProductionCatalogCompletionFacts(
     unknownFacts,
   });
   const providerUsage = await queryProviderUsage(tx, { syncRunIds, creditedProviderKeys, unknownFacts });
+  const failedImportUnits = await queryFailedImportUnits(tx, input.batchId);
   const reportedFacts: ProductionCatalogReportedFacts = {
     externalReferenceDuplicates: await queryExternalReferenceDuplicates(tx),
     legacyProfileMarkerCount: await queryLegacyProfileMarkerCount(tx),
     nonTerminalIntegrationJobCount: await queryNonTerminalIntegrationJobCount(tx),
     publicationCountsByStatus: catalogItemsByStatus,
     providerAgreement: await queryProviderAgreement(tx, scopeRecordIds),
+    ...(failedImportUnits.length > 0 ? { failedImportUnits } : {}),
   };
 
   const catalogItems: ManifestCatalogItemCounts = {
@@ -253,6 +285,52 @@ async function readProductionCatalogCompletionFacts(
   };
 }
 
+// The run's fanout links are authoritative even when an import child was
+// reused from another run. Do not attribute jobs by the latest scope state.
+async function queryFailedImportUnits(tx: PgQueryable, batchId: string): Promise<readonly FailedImportUnit[]> {
+  const result = await tx.query<{
+    scope_record_id: string;
+    sync_run_id: string;
+    provider_key: string;
+    unit_key: string;
+    integration_job_id: string;
+    outcome_status: FailedImportUnit["outcomeStatus"];
+    reason: string | null;
+  }>(
+    `SELECT unit.scope_record_id, unit.sync_run_id,
+            link->>'providerKey' AS provider_key, link->>'unitKey' AS unit_key,
+            job.job_id AS integration_job_id, failure.outcome->>'status' AS outcome_status,
+            CASE WHEN failure.outcome IS NULL THEN job.error_message ELSE failure.outcome->>'reason' END AS reason
+       FROM catalog_scope_sync_batch_units unit
+       JOIN catalog_source_observation_integration_durable_jobs run
+         ON run.job_id = unit.sync_run_id AND run.job_kind = 'catalog-sync-scope'
+       CROSS JOIN LATERAL jsonb_array_elements(
+         CASE WHEN jsonb_typeof(run.result->'childJobs') = 'array' THEN run.result->'childJobs' ELSE '[]'::jsonb END
+       ) AS link
+       JOIN catalog_source_observation_integration_durable_jobs job
+         ON job.job_id = link->>'childJobId' AND job.job_kind = 'import'
+       LEFT JOIN LATERAL (
+         SELECT outcome, ordinal
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(job.result->'outcomes') = 'array' THEN job.result->'outcomes' ELSE '[]'::jsonb END
+           ) WITH ORDINALITY AS outcomes(outcome, ordinal)
+          WHERE outcome->>'status' = 'failed'
+       ) AS failure ON true
+      WHERE unit.batch_id = $1 AND (failure.outcome IS NOT NULL OR job.status = 'failed')
+      ORDER BY unit.ordinal, unit.scope_record_id, job.job_id, failure.ordinal`,
+    [batchId],
+  );
+  return result.rows.map((row) => ({
+    scopeRecordId: row.scope_record_id,
+    syncRunId: row.sync_run_id,
+    providerKey: row.provider_key,
+    unitKey: row.unit_key,
+    integrationJobId: row.integration_job_id,
+    outcomeStatus: row.outcome_status,
+    reason: sourceObservationImportFailureDiagnostic(row.provider_key, row.reason),
+  }));
+}
+
 async function derivePlannedUniverse(
   tx: PgQueryable,
   input: Readonly<{
@@ -261,12 +339,7 @@ async function derivePlannedUniverse(
     launchCutoff: string;
     batch: ProductionCatalogCompletionManifest["batch"];
   }>,
-): Promise<
-  Pick<
-    ProductionCatalogCompletionManifest,
-    "frozenAt" | "launchCutoff" | "batch" | "providerUnits" | "scopes" | "expectedUnits" | "exclusions"
-  >
-> {
+): Promise<CompletionUniverse> {
   const expectedUnits: ManifestExpectedUnit[] = input.plannedScopes.flatMap((scope) =>
     scope.profileVersions.map((unit) => ({
       scopeRecordId: scope.scopeRecordId,
@@ -365,8 +438,8 @@ async function queryProviderUnits(
 // only through them reports as never-synced rather than borrowing a hashed key.
 // A NULL counter is one the sync job result never measured, and the counter
 // columns are their only persisted authority. Each such counter is named in
-// `unknownFacts` and the unit is withheld from the manifest rather than
-// reported with an invented zero.
+// `unknownFacts`. Failed units still carry a known outcome; other units with
+// unmeasured counters are withheld rather than reported with an invented zero.
 async function queryObservedUnits(
   tx: PgQueryable,
   input: Readonly<{ scopeRecordIds: readonly string[]; unknownFacts: string[] }>,
@@ -391,32 +464,31 @@ async function queryObservedUnits(
       ORDER BY scope_record_id, provider_key, unit_key, updated_at DESC`,
     [scopeRecordIds],
   );
-  return result.rows.flatMap((row) => {
+  return result.rows.flatMap((row): ManifestObservedUnit[] => {
     const counters = {
-      observedCount: row.observed_count,
-      changedCount: row.changed_count,
-      failedCount: row.failed_count,
+      observedCount: row.observed_count === null ? null : Number(row.observed_count),
+      changedCount: row.changed_count === null ? null : Number(row.changed_count),
+      failedCount: row.failed_count === null ? null : Number(row.failed_count),
     };
-    const unmeasured = Object.entries(counters).filter(([, value]) => value === null);
-    for (const [name] of unmeasured) {
-      input.unknownFacts.push(
-        `observed-unit-counter:${row.scope_record_id}/${row.provider_key}/${row.unit_key}/${name}`,
-      );
+    for (const [name, value] of Object.entries(counters)) {
+      if (value === null) {
+        input.unknownFacts.push(
+          `observed-unit-counter:${row.scope_record_id}/${row.provider_key}/${row.unit_key}/${name}`,
+        );
+      }
     }
-    if (unmeasured.length > 0) return [];
-    return [
-      {
-        scopeRecordId: row.scope_record_id,
-        providerKey: row.provider_key,
-        unitKey: row.unit_key,
-        state: normalizeUnitState(row.state),
-        lastCompletedAt: row.last_completed_at ? toIso(row.last_completed_at) : null,
-        syncRunId: row.last_sync_run_id,
-        observedCount: Number(counters.observedCount),
-        changedCount: Number(counters.changedCount),
-        failedCount: Number(counters.failedCount),
-      },
-    ];
+    const state = normalizeUnitState(row.state);
+    const unit = {
+      scopeRecordId: row.scope_record_id,
+      providerKey: row.provider_key,
+      unitKey: row.unit_key,
+      lastCompletedAt: row.last_completed_at ? toIso(row.last_completed_at) : null,
+      syncRunId: row.last_sync_run_id,
+    };
+    if (state === "failed") return [{ ...unit, state, ...counters }];
+    const { observedCount, changedCount, failedCount } = counters;
+    if (observedCount === null || changedCount === null || failedCount === null) return [];
+    return [{ ...unit, state, observedCount, changedCount, failedCount }];
   });
 }
 
@@ -660,8 +732,8 @@ async function querySourceObservationCounts(
 // Failed promotion units since the batch started, in the batch's scope: a
 // scope candidate job for one of its scopes, or an observation promotion whose
 // observation came from one of its sync runs or belongs to one of its scopes'
-// candidates. `asset-processing-failed` units are counted; a failed unit with
-// no diagnostic code cannot be classified and is listed as unknown.
+// candidates. `asset-processing-failed` units are counted. Missing, unknown or
+// generic diagnostics cannot rule out an asset failure and stay unknown.
 async function queryAssetProcessing(
   tx: PgQueryable,
   input: Readonly<{
@@ -672,7 +744,8 @@ async function queryAssetProcessing(
   }>,
 ): Promise<ManifestAssetProcessing> {
   const result = await tx.query<{ job_id: string; unit_id: string; diagnostic_code: string | null }>(
-    `SELECT unit.job_id, unit.unit_id, unit.result->>'diagnosticCode' AS diagnostic_code
+    `SELECT unit.job_id, unit.unit_id,
+            COALESCE(unit.result->>'diagnosticCode', unit.result->>'failureDiagnosticCode') AS diagnostic_code
        FROM catalog_source_observation_bulk_review_work_units unit
        JOIN catalog_source_observation_bulk_review_jobs job ON job.job_id = unit.job_id
       WHERE unit.state = 'failed'
@@ -710,7 +783,10 @@ async function queryAssetProcessing(
   for (const row of result.rows) {
     if (row.diagnostic_code === "asset-processing-failed") {
       approvedFailures += 1;
-    } else if (!row.diagnostic_code) {
+    } else if (
+      !isCatalogMergeCandidateApplicationDiagnosticCode(row.diagnostic_code) ||
+      row.diagnostic_code === "unexpected-promotion-error"
+    ) {
       input.unknownFacts.push(`promotion-outcome-diagnostic-code:${row.job_id}/${row.unit_id}`);
     }
   }

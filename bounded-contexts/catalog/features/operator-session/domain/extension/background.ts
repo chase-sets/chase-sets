@@ -6,11 +6,14 @@ import {
   operatorOrigins,
   type OperatorCommand,
   type OperatorEnvironment,
+  type OperatorObservationRequest,
   type OperatorStatus,
 } from "./protocol";
 import { emptyOperatorRecord, isOperatorRecord, operatorRecordKey, type OperatorRecord } from "./record";
 import { createOperatorTransport } from "./transport";
 import { isSetNamesRequestResult, type SetNamesRequestResult } from "./set-names/probe";
+import type { SealedFetch } from "./sealed-products/collector";
+import { createSealedObservationDispatcher } from "./sealed-products/request";
 
 export type OperatorAdapters = {
   storage: {
@@ -20,17 +23,24 @@ export type OperatorAdapters = {
   };
   badge(required: boolean): Promise<void>;
   fetch: typeof fetch;
+  dispatchObservationRequest?: (
+    environment: OperatorEnvironment,
+    request: OperatorObservationRequest,
+    postSetNameAnswer: (body: string) => Promise<void>,
+  ) => Promise<void>;
   setNames?: (productLineId: string) => Promise<SetNamesRequestResult>;
+  sealedProducts?: SealedFetch;
 };
 
-type Slot = { record: OperatorRecord; blocked: boolean; queue: Promise<unknown> };
+type Slot = { record: OperatorRecord; blocked: boolean; polling: boolean; queue: Promise<unknown> };
 
 export function createOperatorBackground(adapters: OperatorAdapters) {
   const transport = createOperatorTransport(adapters.fetch);
+  const dispatchSealed = adapters.sealedProducts && createSealedObservationDispatcher(adapters.sealedProducts);
   const slots = new Map<OperatorEnvironment, Slot>(
     operatorEnvironments.map((environment) => [
       environment,
-      { record: emptyOperatorRecord(environment), blocked: false, queue: Promise.resolve() },
+      { record: emptyOperatorRecord(environment), blocked: false, polling: false, queue: Promise.resolve() },
     ]),
   );
   const slot = (environment: OperatorEnvironment) => slots.get(environment)!;
@@ -40,7 +50,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
       paired: !current.blocked && current.record.grant !== null,
       state: current.blocked ? "upgrade-required" : current.record.state,
       lastOutcome: current.record.lastOutcome,
-      lastPushedAt: null,
+      lastPushedAt: current.record.lastPushedAt,
       serverRevision: current.record.lastRevision,
     };
   };
@@ -81,8 +91,99 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
   async function badge() {
     await adapters.badge([...slots.values()].some((current) => current.record.state === "re-pair-required"));
   }
+  async function poll(environment: OperatorEnvironment) {
+    const current = slot(environment);
+    if (current.polling) return;
+    current.polling = true;
+    try {
+      const pairing = await serial(environment, async ({ record, blocked }) =>
+        blocked || !record.grant || Date.now() < record.nextAttemptAt
+          ? null
+          : { grant: record.grant, profileRevision: record.profileRevision },
+      );
+      if (!pairing) return;
+      const result = await transport.poll(environment, pairing.grant);
+      const matches = ({ blocked, record }: Slot) =>
+        !blocked && record.profileRevision === pairing.profileRevision && record.grant === pairing.grant;
+      const clearGrant = async (current: Slot) => {
+        await write(current, {
+          ...current.record,
+          grant: null,
+          state: "re-pair-required",
+          dirty: false,
+          nextAttemptAt: 0,
+          lastOutcome: "grant-invalid",
+        });
+        await badge();
+      };
+      const postAnswer = async (body: string, partIndex?: number): Promise<boolean> => {
+        if (result.outcome !== "polled" || !result.request || result.request.kind === "market-observations")
+          return false;
+        const { requestId, expiresAt, kind } = result.request;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const flight = await serial(environment, async (current) => {
+            if (!matches(current) || Date.parse(expiresAt) <= Date.now()) return undefined;
+            return { answer: transport.postAnswer(environment, pairing.grant, kind, requestId, body, partIndex) };
+          });
+          if (!flight) return false;
+          const answer = await flight.answer;
+          if (answer.outcome === "grant-invalid") {
+            await serial(environment, async (current) => {
+              if (matches(current)) await clearGrant(current);
+            });
+            return false;
+          }
+          if (answer.outcome !== "unavailable") {
+            if (answer.outcome === "recorded" && kind === "sealed-products" && partIndex === undefined)
+              await serial(environment, async (current) => {
+                if (matches(current))
+                  await write(current, { ...current.record, lastPushedAt: new Date().toISOString() });
+              });
+            return answer.outcome === "recorded";
+          }
+          const delay = Math.max(250, answer.retryAt - Date.now());
+          if (attempt > 0 || delay > 2_000 || Date.now() + delay >= Date.parse(expiresAt)) {
+            if (answer.retryAt > Date.now())
+              await serial(environment, async (current) => {
+                if (matches(current)) await write(current, { ...current.record, nextAttemptAt: answer.retryAt });
+              });
+            return false;
+          }
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+        return false;
+      };
+      const dispatch = await serial(environment, async (current) => {
+        const record = current.record;
+        if (!matches(current)) return;
+        if (result.outcome === "grant-invalid") {
+          await clearGrant(current);
+        } else if (result.outcome === "unavailable" && result.retryAt > Date.now()) {
+          await write(current, { ...record, nextAttemptAt: result.retryAt });
+        } else if (result.outcome === "polled" && result.request && Date.parse(result.request.expiresAt) > Date.now()) {
+          const request = result.request;
+          return {
+            finished:
+              request.kind === "sealed-products" && dispatchSealed
+                ? dispatchSealed(request, postAnswer, () => matches(current))
+                : adapters.dispatchObservationRequest?.(environment, request, async (body) => {
+                    await postAnswer(body);
+                  }),
+          };
+        }
+      });
+      await dispatch?.finished;
+    } finally {
+      current.polling = false;
+    }
+  }
   async function command(command: OperatorCommand): Promise<OperatorStatus> {
     const environment = command.environment;
+    if (command.action === "poll-now") {
+      void poll(environment).catch(() => undefined);
+      await ready;
+      return status(environment);
+    }
     if (command.action === "status" || command.action === "recover") {
       await serial(environment, async () => undefined);
       return status(environment);
@@ -112,6 +213,9 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
     return status(environment);
   }
   return {
+    async pollObservations() {
+      await Promise.allSettled(operatorEnvironments.map(poll));
+    },
     async receiveSetNames(
       value: unknown,
       sender: { id?: string; url?: string; origin?: string; hasTab: boolean },

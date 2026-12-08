@@ -29,8 +29,8 @@ export type PaymentDetailRow = Readonly<{
   }[];
   currency_code: string;
   processor_name: string;
-  processor_payment_kind: "checkout-session" | "payment-intent" | "balance-credit";
-  processor_payment_reference: string;
+  processor_payment_kind: "checkout-session" | "payment-intent" | "balance-credit" | null;
+  processor_payment_reference: string | null;
   processor_client_secret: string | null;
   processor_redirect_url: string | null;
   processor_status: string;
@@ -289,7 +289,7 @@ export async function getPaymentAccountRiskSource(
   const result = await db.query<PaymentAccountRiskSourceRow>(
     `SELECT
        account_id,
-       manual_payout_review,
+       payout_review_hold AS manual_payout_review,
        stripe_fraud_flag,
        stripe_fraud_flagged_at,
        stripe_fraud_signal_count,
@@ -330,6 +330,26 @@ export async function getPaymentById(db: PgQueryable, paymentId: string): Promis
   return row ? mapPaymentRow(row) : null;
 }
 
+export async function listActivePaymentIdsForOrder(
+  db: PgQueryable,
+  orderId: string,
+  buyerAccountId: string,
+): Promise<string[]> {
+  const result = await db.query<{ payment_id: string }>(
+    `SELECT payment_id
+     FROM payments_payment_creation_reservations
+     WHERE status = 'active' AND buyer_account_id = $2 AND order_ids ? $1
+     UNION
+     SELECT payment.payment_id
+     FROM payments_payment_orders AS link
+     JOIN payments_payment_pages AS payment ON payment.payment_id = link.payment_id
+     WHERE link.order_id = $1 AND payment.buyer_account_id = $2
+       AND payment.status = ANY($3::text[])`,
+    [orderId, buyerAccountId, activePaymentStatuses],
+  );
+  return result.rows.map((row) => row.payment_id);
+}
+
 export async function getCapturedPaymentByOrderId(db: PgQueryable, orderId: string): Promise<PaymentDetailRow | null> {
   const result = await db.query<PaymentPageRow>(
     `${paymentSelect}
@@ -362,20 +382,19 @@ export async function getOrderPaymentInput(
   return result.rows[0] ?? null;
 }
 
-export async function getPaymentByProcessorReference(
+export async function findPaymentIdByProcessorReference(
   db: PgQueryable,
   processorName: string,
   processorPaymentReference: string,
-): Promise<PaymentDetailRow | null> {
-  const result = await db.query<PaymentPageRow>(
-    `${paymentSelect}
+): Promise<string | null> {
+  const result = await db.query<{ payment_id: string }>(
+    `SELECT payment_id FROM payments_payment_pages
      WHERE processor_name = $1
        AND processor_payment_reference = $2`,
     [processorName, processorPaymentReference],
   );
 
-  const row = result.rows[0];
-  return row ? mapPaymentRow(row) : null;
+  return result.rows[0]?.payment_id ?? null;
 }
 
 export async function getPaymentBySource(
@@ -396,12 +415,19 @@ export async function getPaymentBySource(
   return row ? mapPaymentRow(row) : null;
 }
 
-const activePaymentStatuses = ["pending-confirmation", "captured", "partially-refunded", "refunded", "disputed"];
+export const activePaymentStatuses: readonly string[] = [
+  "pending-confirmation",
+  "captured",
+  "partially-refunded",
+  "refunded",
+  "disputed",
+];
 
 export async function getActivePaymentByOrderSet(
   db: PgQueryable,
   orderIds: readonly string[],
   buyerAccountId: string,
+  excludedPaymentIds: readonly string[] = [],
 ): Promise<PaymentDetailRow | null> {
   const result = await db.query<PaymentPageRow>(
     `WITH requested_order_ids AS (
@@ -418,17 +444,18 @@ export async function getActivePaymentByOrderSet(
      ${paymentSelect}
      WHERE buyer_account_id = $2
        AND status = ANY($3::text[])
+       AND payment_id <> ALL($4::text[])
        AND payment_id IN (SELECT payment_id FROM exact_payment_order_sets)
      ORDER BY created_at ASC, payment_id ASC
      LIMIT 1`,
-    [JSON.stringify([...new Set(orderIds)]), buyerAccountId, activePaymentStatuses],
+    [JSON.stringify([...new Set(orderIds)]), buyerAccountId, activePaymentStatuses, excludedPaymentIds],
   );
 
   const row = result.rows[0];
   return row ? mapPaymentRow(row) : null;
 }
 
-async function getActivePaymentCreationReservationBySource(
+export async function getActivePaymentCreationReservationBySource(
   db: PgQueryable,
   sourceContext: string,
   sourceReferenceId: string,
@@ -457,7 +484,7 @@ async function getActivePaymentCreationReservationBySource(
   return row ? mapPaymentCreationReservationRow(row) : null;
 }
 
-async function getActivePaymentCreationReservationByOrderSet(
+export async function getActivePaymentCreationReservationByOrderSet(
   db: PgQueryable,
   buyerAccountId: string,
   orderSetKey: string,
@@ -577,6 +604,94 @@ export async function markPaymentCreationReservationInactive(
        AND status = 'active'`,
     [params.paymentId, params.status, params.updatedAt ?? new Date().toISOString()],
   );
+}
+
+export async function listPaymentCreationReservationsForSweep(
+  db: PgQueryable,
+  params: Readonly<{ staleBefore: string; limit?: number }>,
+): Promise<string[]> {
+  const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
+  const hasNoPaymentStream = `NOT EXISTS (
+    SELECT 1 FROM event_store_streams AS stream
+    WHERE stream.stream_id = 'payments.payment-' || reservation.payment_id AND stream.current_version > 0
+  )`;
+  const result = await db.query<{ payment_id: string }>(
+    `SELECT payment_id FROM (
+       (SELECT reservation.payment_id, reservation.created_at AS eligible_at
+        FROM payments_payment_creation_reservations AS reservation
+        WHERE creation_protocol IS NOT NULL AND status = 'active' AND created_at < $1
+          AND ${hasNoPaymentStream}
+        ORDER BY created_at, payment_id LIMIT $2)
+       UNION ALL
+       (SELECT reservation.payment_id, reservation.updated_at AS eligible_at
+        FROM payments_payment_creation_reservations AS reservation
+        WHERE creation_protocol IS NOT NULL AND status = 'failed' AND release_pending IS TRUE
+          AND ${hasNoPaymentStream}
+        ORDER BY updated_at, payment_id LIMIT $2)
+     ) AS candidates
+     ORDER BY eligible_at, payment_id LIMIT $2`,
+    [params.staleBefore, limit],
+  );
+  return result.rows.map((row) => row.payment_id);
+}
+
+/** Call inside the same transaction as the marked creation or sweep decision. */
+export async function lockMarkedPaymentCreationReservation(db: PgQueryable, paymentId: string) {
+  const result = await db.query<
+    Pick<PaymentCreationReservationRow, "status" | "buyer_account_id" | "created_at"> & {
+      release_pending: boolean | null;
+    }
+  >(
+    `SELECT status, buyer_account_id, created_at, release_pending
+     FROM payments_payment_creation_reservations
+     WHERE payment_id = $1 AND creation_protocol IS NOT NULL
+     FOR UPDATE`,
+    [paymentId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function recordReservationHoldIntent(
+  db: PgQueryable,
+  params: Readonly<{ paymentId: string; intendedAt?: string }>,
+): Promise<boolean> {
+  // UPDATE takes the same row lock and rechecks active status after any concurrent sweep commits.
+  const result = await db.query(
+    `UPDATE payments_payment_creation_reservations
+     SET hold_intent_at = COALESCE(hold_intent_at, $2)
+     WHERE payment_id = $1 AND status = 'active' AND creation_protocol IS NOT NULL
+     RETURNING payment_id`,
+    [params.paymentId, params.intendedAt ?? new Date().toISOString()],
+  );
+  return result.rows.length > 0;
+}
+
+/** The caller holds the reservation lock and has verified that the Payment stream is empty. */
+export async function failMarkedPaymentCreationReservation(db: PgQueryable, paymentId: string) {
+  const result = await db.query<{ release_pending: boolean | null }>(
+    `UPDATE payments_payment_creation_reservations
+     SET status = 'failed', release_pending = CASE WHEN hold_intent_at IS NOT NULL THEN TRUE END, updated_at = now()
+     WHERE payment_id = $1 AND status = 'active' AND creation_protocol IS NOT NULL
+     RETURNING release_pending`,
+    [paymentId],
+  );
+  return result.rows[0]?.release_pending === true;
+}
+
+export async function recordReservationHoldCleanup(
+  db: PgQueryable,
+  params: Readonly<{ paymentId: string; acknowledged: boolean }>,
+): Promise<number | null> {
+  const result = await db.query<{ release_failures: number }>(
+    `UPDATE payments_payment_creation_reservations
+     SET release_pending = CASE WHEN $2 THEN NULL ELSE TRUE END,
+         release_failures = CASE WHEN $2 THEN release_failures ELSE LEAST(release_failures + 1, 3) END,
+         updated_at = now()
+     WHERE payment_id = $1 AND status = 'failed' AND creation_protocol IS NOT NULL AND release_pending IS TRUE
+     RETURNING release_failures`,
+    [params.paymentId, params.acknowledged],
+  );
+  return result.rows[0]?.release_failures ?? null;
 }
 
 export async function listSavedCheckoutInstruments(
@@ -1133,7 +1248,7 @@ export async function listPaymentProviderEvents(
   db: PgQueryable,
   params: Readonly<{
     providerName: string;
-    providerObjectReference: string;
+    providerObjectReference: string | null;
     internalPaymentId?: string | null;
     limit?: number;
   }>,
@@ -1249,6 +1364,37 @@ export async function recordPaymentProviderOperationPending(
   );
 }
 
+export const webhookProviderOperationKinds = ["early-fraud-refund", "revoked-grant-detach"] as const;
+
+export async function enqueueWebhookProviderOperation(
+  db: PgQueryable,
+  operation: Readonly<{
+    key: string;
+    kind: (typeof webhookProviderOperationKinds)[number];
+    providerName: string;
+    accountId: string;
+    paymentId?: string;
+    targetReference: string;
+  }>,
+) {
+  await db.query(
+    `INSERT INTO payments_provider_operations (
+       operation_key, provider_name, operation_kind, account_id, payment_id, idempotency_key,
+       provider_object_reference, status, created_at, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $1, $6, 'pending', now(), now())
+     ON CONFLICT (operation_key) DO NOTHING`,
+    [
+      operation.key,
+      operation.providerName,
+      operation.kind,
+      operation.accountId,
+      operation.paymentId ?? null,
+      operation.targetReference,
+    ],
+  );
+  return operation.key;
+}
+
 export async function recordPaymentProviderOperationSucceeded(
   db: PgQueryable,
   operation: Readonly<{
@@ -1315,16 +1461,26 @@ export async function getPaymentProviderIdempotencyKey(
 
 export async function listPaymentProviderOperationsNeedingReconciliation(
   db: PgQueryable,
-  params: Readonly<{ limit?: number; claimOwnerId?: string; claimTtlMs?: number }> = {},
+  params: Readonly<{ limit?: number; claimOwnerId?: string; claimTtlMs?: number; webhookOperationKey?: string }> = {},
 ): Promise<PaymentProviderOperationRow[]> {
   const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
   if (params.claimOwnerId) {
     const result = await db.query<PaymentProviderOperationRow>(
       `WITH candidates AS (
-         SELECT operation_key
-         FROM payments_provider_operations
+         SELECT operation_key,
+                CASE WHEN operation_kind = ANY($5::text[]) THEN 'payment-webhook-effect'
+                     ELSE 'payment-provider-operation-reconciliation' END AS work_kind
+         FROM payments_provider_operations AS operation
          WHERE status = 'pending'
-           AND updated_at < NOW() - INTERVAL '15 minutes'
+           AND ($4::text IS NULL OR (operation_key = $4 AND operation_kind = ANY($5::text[])))
+           AND (
+             (operation_kind <> ALL($5::text[]) AND updated_at < now() - INTERVAL '15 minutes')
+             OR (operation_kind = ANY($5::text[]) AND NOT EXISTS (
+               SELECT 1 FROM payments_work_claims AS claim
+               WHERE claim.work_kind = 'payment-webhook-effect' AND claim.entity_id = operation.operation_key
+                 AND claim.claim_expires_at > now()
+             ))
+           )
          ORDER BY updated_at ASC, operation_key ASC
          LIMIT $1
        ),
@@ -1338,7 +1494,7 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
            updated_at
          )
          SELECT
-           'payment-provider-operation-reconciliation',
+           work_kind,
            operation_key,
            $2,
            now() + ($3::text || ' milliseconds')::interval,
@@ -1352,7 +1508,8 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
            attempts = payments_work_claims.attempts + 1,
            updated_at = EXCLUDED.updated_at
          WHERE payments_work_claims.claim_expires_at <= now()
-            OR payments_work_claims.owner_id = EXCLUDED.owner_id
+            OR (payments_work_claims.work_kind <> 'payment-webhook-effect'
+                AND payments_work_claims.owner_id = EXCLUDED.owner_id)
          RETURNING entity_id
        )
        SELECT
@@ -1371,7 +1528,13 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
        FROM payments_provider_operations
        WHERE operation_key IN (SELECT entity_id FROM claimed)
        ORDER BY updated_at ASC, operation_key ASC`,
-      [limit, params.claimOwnerId, params.claimTtlMs ?? 120_000],
+      [
+        limit,
+        params.claimOwnerId,
+        params.claimTtlMs ?? 120_000,
+        params.webhookOperationKey ?? null,
+        webhookProviderOperationKinds,
+      ],
     );
 
     return result.rows;
@@ -1393,10 +1556,11 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
        completed_at
      FROM payments_provider_operations
      WHERE status = 'pending'
+       AND operation_kind <> ALL($2::text[])
        AND updated_at < NOW() - INTERVAL '15 minutes'
      ORDER BY updated_at ASC, operation_key ASC
      LIMIT $1`,
-    [limit],
+    [limit, webhookProviderOperationKinds],
   );
 
   return result.rows;

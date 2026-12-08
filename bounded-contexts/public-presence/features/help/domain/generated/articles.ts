@@ -1667,18 +1667,24 @@ export const helpArticles = [
       {
         claim: "Marketplace checkout is not open during prelaunch.",
         issues: ["#4352"],
-        tests: ["bounded-contexts/public-presence/features/waitlist/ui/public-pages.test.tsx"],
+        tests: [
+          "bounded-contexts/auth/support/api-support/register-routes.test.ts",
+          "scripts/digitalocean-platform-config.test.mjs",
+        ],
       },
       {
         claim: "Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.",
         issues: ["#8371"],
-        tests: ["bounded-contexts/public-presence/features/waitlist/ui/public-pages.test.tsx"],
+        tests: [
+          "bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts",
+          "bounded-contexts/auth/support/api-support/register-routes.test.ts",
+        ],
       },
       {
         claim: "Published fees, checkout, and shipping promises reflect tested marketplace behavior.",
         issues: ["#4352"],
         tests: [
-          "bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx",
+          "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts",
           "bounded-contexts/payments/features/payments/api/runtime.test.ts",
           "bounded-contexts/fulfillment/features/shipments/api/runtime.test.ts",
         ],
@@ -2212,9 +2218,12 @@ export const helpArticles = [
       },
       {
         claim:
-          "A graded listing records the grading company, grade, and certification number, and the certification number is validated against the grading company's format.",
-        issues: ["#4358"],
-        tests: ["bounded-contexts/marketplace/features/listings/domain/domain.test.ts"],
+          "A graded listing records the grading company, grade, and certification number. The certification number is required, and it is checked against the grading company's format where the active listing-evidence policy sets one.",
+        issues: ["#4358", "#11938"],
+        tests: [
+          "bounded-contexts/marketplace/features/listings/domain/domain.test.ts",
+          "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
+        ],
       },
     ],
     href: "/help/selling/condition-and-photo-standards",
@@ -2520,39 +2529,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " — the service that graded the card. Supported companies with validated certificate formats are ",
-            },
-            {
-              type: "strong",
-              value: "PSA",
-            },
-            {
-              type: "text",
-              value: ", ",
-            },
-            {
-              type: "strong",
-              value: "BGS",
-            },
-            {
-              type: "text",
-              value: " (Beckett), ",
-            },
-            {
-              type: "strong",
-              value: "CGC",
-            },
-            {
-              type: "text",
-              value: ", and ",
-            },
-            {
-              type: "strong",
-              value: "SGC",
-            },
-            {
-              type: "text",
-              value: ".",
+              value:
+                " — the service that graded the card. Choose it from the grading companies the catalog offers for your card.",
             },
           ],
           [
@@ -2562,47 +2540,24 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " — the numeric grade on the label, from ",
+              value:
+                " — the grade on the slab label, chosen from the grades the catalog offers for that company (for example ",
             },
             {
               type: "code",
-              value: "1",
+              value: "Gem Mint 10",
             },
             {
               type: "text",
-              value: " to ",
+              value: " or ",
             },
             {
               type: "code",
-              value: "10",
+              value: "Mint 9",
             },
             {
               type: "text",
-              value: " in half-point steps (for example ",
-            },
-            {
-              type: "code",
-              value: "9",
-            },
-            {
-              type: "text",
-              value: ", ",
-            },
-            {
-              type: "code",
-              value: "9.5",
-            },
-            {
-              type: "text",
-              value: ", ",
-            },
-            {
-              type: "code",
-              value: "10",
-            },
-            {
-              type: "text",
-              value: ").",
+              value: "). Your listing shows the grade exactly as the catalog names it.",
             },
           ],
           [
@@ -2613,7 +2568,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                " — the number printed on the slab label. Each company uses its own length, so enter the exact digits from the label; the composer checks the number against that company's format.",
+                " — the number printed on the slab label. It is required for every graded listing. Enter the exact digits from the label: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
             },
           ],
         ],
@@ -4259,7 +4214,7 @@ export const helpArticles = [
           "Every listing is created from an inventory item that references one Chase Sets catalog entry, and there is no free-text listing path.",
         issues: ["#5693"],
         tests: [
-          "bounded-contexts/inventory/tests/account-inventory-routes.test.ts",
+          "bounded-contexts/inventory/features/inventory-items/api/route.test.ts",
           "bounded-contexts/marketplace/features/listings/api/runtime.test.ts",
         ],
       },
@@ -6192,12 +6147,18 @@ export const helpArticles = [
       {
         claim: "Published fee figures resolve from the current ratified policy documents.",
         issues: ["#4353"],
-        tests: ["bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx"],
+        tests: [
+          "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts",
+          "bounded-contexts/public-presence/features/help/domain/resolve-article-policy-values.test.ts",
+        ],
       },
       {
         claim: "Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.",
         issues: ["#8371"],
-        tests: ["bounded-contexts/public-presence/features/waitlist/ui/public-pages.test.tsx"],
+        tests: [
+          "bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts",
+          "bounded-contexts/auth/support/api-support/register-routes.test.ts",
+        ],
       },
       {
         claim: "Every order includes a 1% Order Protection reserve contribution without a separate buyer fee line.",
@@ -6551,7 +6512,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Beta supports graded-card listings — PSA, BGS, CGC, and SGC certification numbers, validated, with slab photos required.",
+              "Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company.",
           },
         ],
       },
@@ -6673,13 +6634,16 @@ export const helpArticles = [
       {
         claim: "Published fee figures resolve from the current ratified policy documents.",
         issues: ["#4353"],
-        tests: ["bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx"],
+        tests: [
+          "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts",
+          "bounded-contexts/public-presence/features/help/domain/resolve-article-policy-values.test.ts",
+        ],
       },
       {
         claim: "Published payout-fee figures resolve from the current Settlement payout-fee policy document.",
         issues: ["#7819"],
         tests: [
-          "bounded-contexts/public-presence/tests/help-route.test.tsx",
+          "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts",
           "deployables/platform-api/__tests__/bootstrap-production-reconciliation.db.test.ts",
         ],
       },
@@ -6712,10 +6676,7 @@ export const helpArticles = [
         claim:
           "Beta access uses three numbered invite waves with ratified capacities and explicit wave-one qualification.",
         issues: ["#3955"],
-        tests: [
-          "bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx",
-          "bounded-contexts/public-presence/features/waitlist/ui/public-pages.test.tsx",
-        ],
+        tests: ["bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts"],
       },
     ],
     href: "/sales-fees",

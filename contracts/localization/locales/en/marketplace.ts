@@ -1,4 +1,20 @@
 export const marketplaceEnglishTranslations = {
+  "marketplace.offerPaymentConsent.automaticChargeV1":
+    "I authorize Chase Sets to charge my Wallet balance, card, or bank account for my Offers when they are accepted. Market-following Offer policies no longer have a separate lifetime spending cap.",
+  "marketplace.reviewRecovery.submitting": "Submitting",
+  "marketplace.reviewRecovery.confirming": "Confirming the first result",
+  "marketplace.reviewRecovery.succeeded": "Submitted",
+  "marketplace.reviewRecovery.failedSafe": "Not submitted",
+  "marketplace.reviewRecovery.ambiguous": "Result not confirmed. Do not submit again.",
+  "marketplace.reviewRecovery.conflict": "This attempt conflicts with the first request.",
+  "marketplace.reviewRecovery.notSent": "The request was not sent. Reload the form before submitting.",
+  "marketplace.reviewRecovery.notObserved": "No committed result was found. Your work is still here.",
+  "marketplace.reviewRecovery.unconfirmed": "The first result could not be confirmed. Do not submit again.",
+  "marketplace.reviewRecovery.changedRequest": "This attempt was used for a different request.",
+  "marketplace.reviewRecovery.reportNotSent": "The report was not sent. Reload the form before submitting.",
+  "marketplace.reviewRecovery.reportFailed": "The report could not be submitted.",
+  "marketplace.reviewRecovery.reportLimited":
+    "You have sent several reports in a short time. Try again in a few minutes.",
   "marketplace.recovery.receiptMismatch": "Attempt receipt does not match the first result.",
   "marketplace.recovery.acceptanceBindingInvalid": "Invalid Offer acceptance binding.",
   "marketplace.recovery.acceptanceBindingUnexpected": "Unexpected acceptance binding.",
@@ -9,7 +25,20 @@ export const marketplaceEnglishTranslations = {
   "marketplace.recovery.ambiguous":
     "We could not confirm the result. This action is disabled to avoid duplicating your work.",
   "marketplace.listingRecovery.submitting": "Sending your Listing change...",
-  "marketplace.listingRecovery.confirming": "Confirming your first result. Do not submit this change again.",
+  "marketplace.listingRecovery.loading": "Checking the recorded Listing results...",
+  "marketplace.listingRecovery.conflict":
+    "This Listing change conflicts with its recorded result. It was not sent again.",
+  "marketplace.listingRecovery.target": "{target}: {outcome}",
+  "marketplace.listingRecovery.outcome.succeeded": "succeeded, will not send again",
+  "marketplace.listingRecovery.outcome.conflict": "conflict, will not send again",
+  "marketplace.listingRecovery.outcome.error": "failed safely, will not send again",
+  "marketplace.listingRecovery.outcome.unknown": "unknown, available for explicit retry",
+  "marketplace.listingRecovery.outcome.ambiguous": "unconfirmed, changes disabled",
+  "marketplace.listingRecovery.reenter":
+    "No result is recorded. Re-enter the same details to retry this attempt; changed details will not be sent.",
+  "marketplace.listingRecovery.continue": "Start another change",
+  "marketplace.listingRecovery.checkAgain": "Check the recorded result again",
+  "marketplace.listingRecovery.confirming": "Confirming the result of your Listing change.",
   "marketplace.listingRecovery.succeeded": "Your Listing change is confirmed.",
   "marketplace.listingRecovery.failedSafe": "The change was not sent. Review your inputs before trying again.",
   "marketplace.listingRecovery.ambiguous":
@@ -108,11 +137,22 @@ export const marketplaceEnglishTranslations = {
     "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
   "marketplace.features.listings.api.route.error.inventoryItemNotFound": "Inventory item not found.",
+  "marketplace.features.listings.api.route.error.shippingMeasureMissing":
+    "This product has no shipping measure yet, so it cannot be listed. Try again later.",
+  "marketplace.features.listings.api.route.error.certificationNumberRequired":
+    "Add a certification number before publishing this Listing.",
+  "marketplace.features.listings.api.route.error.certificationNumberInvalid":
+    "Enter a certification number in the format Chase Sets accepts for this grading company.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
     "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
+  "marketplace.features.listings.api.listingBatch.target.recorded":
+    "The batch already recorded this target as {outcome}.",
+  "marketplace.features.listings.api.listingBatch.target.unknown": "The target's outcome is unknown; retry the batch.",
+  "marketplace.features.listings.api.listingBatch.target.changed":
+    "The batch already recorded a different request for this target.",
   "marketplace.features.listings.api.listingGatePolicyRoute.error.invalid":
     "Check the listing policy settings and try again.",
   "marketplace.features.listings.api.route.error.evidenceIncomplete":
@@ -300,6 +340,10 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.evidence.unclassified": "Not assigned to a required view",
   "marketplace.features.listings.ui.evidence.upload": "Upload evidence",
   "marketplace.features.listings.ui.evidence.view.ready": "This required view is ready.",
+  "marketplace.features.listings.ui.listingDetailPage.certification.number": "Certification number",
+  "marketplace.features.listings.ui.listingDetailPage.grading.company": "Grading company",
+  "marketplace.features.listings.ui.listingDetailPage.grade": "Grade",
+  "marketplace.features.listings.ui.listingDetailPage.save.certification.number": "Save certification number",
   "marketplace.features.listings.ui.listingDetailPage.listing.overview": "Listing Overview",
   "marketplace.features.listings.ui.listingDetailPage.manage.seller.listing.pricing.quantity.caps":
     "Manage seller listing pricing, quantity caps, and publication state.",
@@ -365,15 +409,28 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.availability.unavailable.description":
     "Active listings are hidden from buyer flows. Reason: {reason}. Planned return: {date}.",
   "marketplace.features.listings.ui.listingListPage.available.again.on": "Available again on",
+  "marketplace.features.listings.ui.listingListPage.away.end": "End Away",
+  "marketplace.features.listings.ui.listingListPage.away.offers.available": "Offers visible",
+  "marketplace.features.listings.ui.listingListPage.away.offers.keep.date":
+    "Leave blank to keep your Offers' current return date.",
+  "marketplace.features.listings.ui.listingListPage.away.offers.preview":
+    "Your submitted Offers will be hidden from sellers. Your Listings stay visible.",
+  "marketplace.features.listings.ui.listingListPage.away.offers.reason.with.return.date": "{reason} · {date}",
+  "marketplace.features.listings.ui.listingListPage.away.offers.unavailable": "Offers away",
+  "marketplace.features.listings.ui.listingListPage.away.scope.both": "Listings and Offers",
+  "marketplace.features.listings.ui.listingListPage.away.scope.label": "What does Away cover?",
+  "marketplace.features.listings.ui.listingListPage.away.scope.listings": "Listings",
+  "marketplace.features.listings.ui.listingListPage.away.scope.offers": "Offers",
+  "marketplace.features.listings.ui.listingListPage.away.start": "Go Away",
   "marketplace.features.listings.ui.listingListPage.away.window": "Away window",
   "marketplace.features.listings.ui.listingListPage.away.window.description":
-    "Book time off in advance. Listings turn off automatically when the window starts and back on when it ends.",
+    "Book time off in advance. The selected Listings or Offers will be hidden at the start and shown again at the end.",
   "marketplace.features.listings.ui.listingListPage.away.window.ends.on": "Ends on",
   "marketplace.features.listings.ui.listingListPage.away.window.scheduled.description":
     "Scheduled away for {reason} starting {startDate}. Returning {endDate}.",
   "marketplace.features.listings.ui.listingListPage.away.window.starts.on": "Starts on",
   "marketplace.features.listings.ui.listingListPage.away.window.unavailable.while.away":
-    "Scheduling a new away window requires listings to currently be available. Update your away settings above instead.",
+    "End Away before scheduling a new window, or update your current Away settings above.",
   "marketplace.features.listings.ui.listingListPage.cancel.away.window": "Cancel scheduled away window",
   "marketplace.features.listings.ui.listingListPage.schedule.away.window": "Schedule away window",
   "marketplace.features.listings.ui.listingListPage.agreement.override": "Agreement override: ",
@@ -480,7 +537,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.dispute.rate": "Dispute rate",
   "marketplace.features.listings.ui.listingListPage.dispute.rate.detail": "{count} orders, resolved against you",
   "marketplace.features.listings.ui.listingListPage.open": "Open",
-  "marketplace.features.listings.ui.listingListPage.paused.listings.detail": "{count} paused {label}",
+  "marketplace.features.listings.ui.listingListPage.paused.listings.detail": "Hidden from buyers until resumed",
   "marketplace.features.listings.ui.listingListPage.photo.count": "{count} photos",
   "marketplace.features.listings.ui.listingListPage.preview.fees.before.publishing": "Preview fees before publishing",
   "marketplace.features.listings.ui.listingListPage.preview.fees": "Preview fees",
@@ -580,8 +637,6 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingCreatePage.the.listing.will.use.this.inventory":
     "The listing will use this inventory item's product, location, and available quantity.",
   "marketplace.features.listings.ui.listingCreatePage.shipping.measure.missing": "Shipping measure missing",
-  "marketplace.features.listings.ui.listingCreatePage.publish.requires.shipping.measure":
-    "Resolve the catalog shipping measure before creating an active listing from this inventory.",
   "marketplace.features.listings.ui.listingCreatePage.search.catalog": "Search catalog",
   "marketplace.features.listings.ui.listingCreatePage.search.or.paste.catalog.item":
     "Search or paste a catalog item ID",
@@ -759,7 +814,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.ui.offerMatchListPage.can.fulfill": "Can fulfill",
   "marketplace.features.offers.ui.offerMatchListPage.checkout.sell.list": "Checkout Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.compare.best.offers.to.your.listing":
-    "Compare each best buyer offer against your active listing price and decide whether the gap is worth accepting.",
+    "Compare each best buyer offer against your active listing price, or the inventory you could list, and decide whether it is worth accepting.",
   "marketplace.features.offers.ui.offerMatchListPage.decline": "Decline",
   "marketplace.features.offers.ui.offerMatchListPage.inventory": "Inventory",
   "marketplace.features.offers.ui.offerMatchListPage.item": "Item",
@@ -773,7 +828,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.ui.offerMatchListPage.offer.matches": "Offer Matches",
   "marketplace.features.offers.ui.offerMatchListPage.offer.matches.2": "Offer Matches",
   "marketplace.features.offers.ui.offerMatchListPage.offer.matches.appear.here.when.submitted":
-    "Offer matches appear here when submitted offers match products you actively list.",
+    "Offer matches appear here when submitted offers match products you actively list or hold in inventory.",
   "marketplace.features.offers.ui.offerMatchListPage.offer.match.health": "Offer match health",
   "marketplace.features.offers.ui.offerMatchListPage.offer.match.health.description":
     "Scan available demand, fulfillment readiness, and queued seller decisions before accepting offers.",
@@ -814,12 +869,18 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.ui.offerMatchListPage.status": "Status",
   "marketplace.features.offers.ui.offerMatchListPage.updated": "Updated",
   "marketplace.features.offers.ui.offerMatchListPage.view.listings": "View listings",
-  "marketplace.features.offers.ui.offerMatchListPage.your.listing": "Your Listing",
+  "marketplace.features.offers.ui.offerMatchListPage.your.listing": "Your Listing or inventory",
   "marketplace.features.offers.ui.price.incomplete": "Price incomplete",
   "marketplace.features.offers.ui.priceGap.below.ask": "{amount} below ask",
   "marketplace.features.offers.ui.priceGap.meets.ask": "Meets ask",
   "marketplace.features.offers.ui.priceGap.over.ask": "{amount} over ask",
   "marketplace.features.offers.ui.priceGap.unknown": "Ask gap unavailable",
+  "marketplace.features.offers.ui.matchSource.from.listing": "From Listing",
+  "marketplace.features.offers.ui.matchSource.from.inventory": "From inventory",
+  "marketplace.features.offers.ui.matchSource.inventory.quantity": "{quantity} in inventory",
+  "marketplace.features.offers.ui.matchSource.list.to.fill.offer": "List to fill this Offer",
+  "marketplace.features.offers.ui.matchSource.not.enough.stock": "Not enough stock",
+  "marketplace.features.offers.ui.matchSource.list.before.responding": "List this item to accept or decline the Offer.",
   "marketplace.features.offers.ui.offerDetailRecoveryPage.no.payment.or.sale.changed":
     "No payment or sale changed while these offer details finish updating.",
   "marketplace.features.offers.ui.offerDetailRecoveryPage.recover.offer": "Recover offer details",
@@ -847,6 +908,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.ui.submittedOfferDetailPage.this.submitted.offer.is.marketplace.wide":
     "This submitted offer is marketplace-wide. Accounts can review it when they publish matching active supply.",
   "marketplace.features.offers.ui.submittedOfferListPage.actions": "Actions",
+  "marketplace.features.offers.ui.submittedOfferListPage.away": "Away",
   "marketplace.features.offers.ui.submittedOfferListPage.browse.marketplace": "Browse marketplace",
   "marketplace.features.offers.ui.submittedOfferListPage.item": "Item",
   "marketplace.features.offers.ui.submittedOfferListPage.no.seller.feedback.yet": "No account feedback yet",
@@ -961,7 +1023,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountOfferMatches.offer.matches.marketplace": "Offer Matches | Marketplace",
   "marketplace.routes.accountOfferMatches.request.failed": "Request failed.",
   "marketplace.routes.accountOfferMatches.review.offer.matches.against.your.active":
-    "Review offer matches against your active listings.",
+    "Review offer matches against your active listings and inventory.",
   "marketplace.routes.accountOffersSubmitted.submitted.offers.marketplace": "Submitted Offers | Marketplace",
   "marketplace.routes.accountOffersSubmitted.track.offers.you.have.submitted.against":
     "Track offers you have submitted against marketplace inventory.",
@@ -1025,6 +1087,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listingEvidencePolicy.ui.hash": "Policy hash",
   "marketplace.features.listingEvidencePolicy.ui.effective.from": "Effective from",
   "marketplace.features.listingEvidencePolicy.ui.effective.until": "Effective until",
+  "marketplace.features.listingEvidencePolicy.ui.effective.invalid":
+    "Enter each effective time as a date and time. The policy was not activated.",
   "marketplace.features.listingEvidencePolicy.ui.effective.required":
     "Choose a valid effective time before activation.",
   "marketplace.features.listingEvidencePolicy.ui.open.ended": "Open ended",

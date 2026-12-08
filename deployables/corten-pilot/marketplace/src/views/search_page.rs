@@ -4,6 +4,12 @@
 //! Filters button opens. The words box and the sort are in the form by its id, so changing any
 //! of them sends every choice.
 use corten::prelude::*;
+use corten::script::ElementId;
+use platform::{
+    numeric_value::MoneyDisplay,
+    search::{SearchBox, SearchGlyph},
+    ui::{input::Input, visually_hidden::VisuallyHidden},
+};
 
 use super::{
     item_detail::{analytics, similar_image},
@@ -12,11 +18,15 @@ use super::{
 use crate::{
     api::{Facet, SearchCategory, SearchItem, SearchResults},
     app::url,
+    bulk_cart::Asked,
     items::{Address, Market},
+    saving,
     search::{
-        Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, PAGE_SIZE, Place, SearchScreen, Terms, TermsQuery, category_href,
+        Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms, TermsQuery,
+        category_href,
     },
-    text::{Pilot, SearchMsg},
+    text::{ItemMsg, Pilot, SearchMsg},
+    views::{BulkCartSheet, SaveDialog},
 };
 
 corten::script::script!(pub mod handlers = "search.js");
@@ -24,6 +34,24 @@ corten::script::script!(pub mod handlers = "search.js");
 /// The form every choice is in.
 #[derive(Id)]
 pub struct SearchFormId;
+
+#[derive(Id)]
+struct SearchWordsId;
+
+#[derive(Id)]
+struct SearchSubmitId;
+
+#[derive(Id)]
+struct SearchSortId;
+
+#[derive(Id)]
+struct SearchFilterTriggerId;
+
+#[derive(Id)]
+struct SearchRailClearId;
+
+#[derive(Id)]
+struct SearchRailApplyId;
 
 /// The filters: the rail, or the dialog on a phone.
 #[derive(Id)]
@@ -35,6 +63,11 @@ pub struct FiltersTitleId;
 /// A result, so Load more without JavaScript can bring the browser to the first one it adds.
 #[derive(Id)]
 pub struct ResultId<'a>(pub &'a str);
+
+/// A result's price and market intents, which the results' live stream draws again (its catalog
+/// item).
+#[derive(Id)]
+pub struct ResultMarketId<'a>(pub &'a str);
 
 /// The results' list, which Load more adds rows to.
 #[derive(Id)]
@@ -50,10 +83,14 @@ const PRIORITY_IMAGES: usize = 3;
 const FEATURED: usize = 5;
 /// The one word the landing's headline treats in gold (`HERO_FOIL_WORD`).
 const FOIL_WORD: &str = "chasing";
+/// The choices a filter group shows before its Show more (`DEFAULT_MARKETPLACE_FACET_VISIBLE_OPTIONS`).
+const SHOWN_CHOICES: usize = 6;
+/// A facet with more values than this offers a search of them (`FACET_OPTION_SEARCH_THRESHOLD`).
+const SEARCHED_CHOICES: usize = 8;
 /// A price filter's value (`readPriceFilter`), which the browser checks before sending it.
 const PRICE_PATTERN: &str = r"(0|[1-9][0-9]*)(\.[0-9]{1,2})?";
 /// Marketplace's saved-search settings (`productAlertSettingsHref`).
-const SAVED_SEARCH: &str = "/search?notifications=settings&notificationSection=product-alerts";
+const SAVED_SEARCH: &str = "/account/notifications?view=settings&section=product-alerts";
 
 /// A failed read's results: none. A page with no read shows the filters, an error banner and a
 /// 502, as marketplace's does since chase-sets/chase-sets#10610.
@@ -74,7 +111,7 @@ static NO_RESULTS: SearchResults = SearchResults {
 /// The sorts the page offers, by value.
 fn sorts(t: SearchMsg) -> [(&'static str, &'static str); 6] {
     [
-        ("relevance", t.page_relevance()),
+        (RELEVANCE, t.page_relevance()),
         ("title_asc", t.page_title_a_z()),
         ("title_desc", t.page_title_z_a()),
         ("newest", t.page_newest()),
@@ -97,9 +134,13 @@ fn activities(t: SearchMsg) -> [(Activity, &'static str); 3] {
 
 /// An amount in dollars as money (`formatMoney`), or as it is.
 fn money(t: SearchMsg, amount: &str, currency: &str) -> String {
+    display_money(t, amount, currency).into_text()
+}
+
+fn display_money(t: SearchMsg, amount: &str, currency: &str) -> MoneyDisplay {
     match (platform::money::decimal(amount), corten::i18n::Currency::parse(currency.trim())) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        _ => format!("{amount} {}", currency.trim().to_ascii_uppercase()).trim().to_owned(),
+        (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+        _ => MoneyDisplay::Fallback(format!("{amount} {}", currency.trim().to_ascii_uppercase()).trim().to_owned()),
     }
 }
 
@@ -116,8 +157,18 @@ fn language(t: SearchMsg, code: &str) -> String {
 fn filter_label(t: SearchMsg, facets: &[Facet], filter: &Filter) -> String {
     let facet = facets.iter().find(|f| Kind::read(&f.kind) == Some(filter.kind) && f.id == filter.id);
     match facet.and_then(|f| f.values.iter().find(|v| v.id == filter.value).map(|v| (f, v))) {
-        Some((facet, value)) => t.page_dynamic_filter_label(&facet.label, &value.label).to_string(),
-        None => t.page_dynamic_filter_label(&filter.id, &filter.value).to_string(),
+        Some((facet, value)) => t
+            .page_dynamic_filter_label(crate::text::search_msg::PageDynamicFilterLabel {
+                facet: &facet.label,
+                value: &value.label,
+            })
+            .to_string(),
+        None => t
+            .page_dynamic_filter_label(crate::text::search_msg::PageDynamicFilterLabel {
+                facet: &filter.id,
+                value: &filter.value,
+            })
+            .to_string(),
     }
 }
 
@@ -166,11 +217,11 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
     if !terms.tag.is_empty() {
         chips.push(Chip { label: t.page_tag_filter_label(&terms.tag).to_string(), href: without(&|n| n.tag.clear()) });
     }
-    if terms.sort != crate::search::RELEVANCE {
+    if terms.sort != RELEVANCE {
         let label = sorts(t).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
         chips.push(Chip {
             label: t.page_sort_filter_label(&label).to_string(),
-            href: without(&|n| n.sort = crate::search::RELEVANCE.to_owned()),
+            href: without(&|n| n.sort = RELEVANCE.to_owned()),
         });
     }
     for filter in &terms.filters {
@@ -182,7 +233,7 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
 
 /// The page.
 #[component(css)]
-pub fn SearchPage<'a>(t: SearchMsg, p: Pilot, screen: &'a SearchScreen, failed: bool) -> impl Render {
+pub fn SearchPage<'a>(t: SearchMsg, i: ItemMsg, p: Pilot, screen: &'a SearchScreen, failed: bool) -> impl Render {
     let terms = &screen.terms;
     let focused = terms.focused(&screen.category);
     let results = screen.results.as_ref().unwrap_or(&NO_RESULTS);
@@ -191,9 +242,14 @@ pub fn SearchPage<'a>(t: SearchMsg, p: Pilot, screen: &'a SearchScreen, failed: 
     let total = results.total.unwrap_or(results.items.len() as u64);
     let summary = (!failed).then(|| {
         if results.items.len() as u64 != total {
-            t.page_results_summary_showing(results.items.len(), total, category).to_string()
+            t.page_results_summary_showing(crate::text::search_msg::PageResultsSummaryShowing {
+                shown: results.items.len(),
+                count: total,
+                category,
+            })
+            .to_string()
         } else {
-            t.page_results_summary(total, category).to_string()
+            t.page_results_summary(crate::text::search_msg::PageResultsSummary { count: total, category }).to_string()
         }
     });
     let heading = if !terms.q.trim().is_empty() {
@@ -214,28 +270,61 @@ pub fn SearchPage<'a>(t: SearchMsg, p: Pilot, screen: &'a SearchScreen, failed: 
         labels
     };
     let form = SearchFormId;
+    let form_id = ElementId::of(&form);
+    let fallback = ElementId::of(&SearchSubmitId);
     let f = TermsQuery::FIELDS;
+    // Add matching products to Buy Cart, once the search asks for something and has results
+    // (`bulkCanPreview`), with the search's parameters.
+    let bulk = focused && !failed && !results.items.is_empty() && screen.shelf.is_none();
+    let bulk_pairs = Asked { terms: terms.clone(), category: screen.category.clone(), home: screen.home }.pairs();
     html! {
-        <div class={Page} on:change={handlers::apply(event)}>
+        <div class={Page} on:change={handlers::apply(event, form_id)}>
             if focused {
-                <h1 class={VisuallyHidden}>{&heading}</h1>
+                <h1 class={VisuallyHidden {}}>{&heading}</h1>
                 <div class={Controls}>
                     <WordsBox t={t} terms={terms} placeholder={t.page_search_catalog_items()} />
                     <label class={Sort}>
-                        <span class={VisuallyHidden}>{t.page_sort()}</span>
-                        <select name={f.sort} form={form}>
+                        <span class={VisuallyHidden {}}>{t.page_sort()}</span>
+                        <select
+                            id={SearchSortId}
+                            name={f.sort}
+                            form={form}
+                            on:change={handlers::sortPlace(target, screen.category.is_empty(), RELEVANCE, fallback.clone())}
+                        >
                             for (value, label) in sorts(t) {
                                 <option value={value} selected={terms.sort == value}>{label}</option>
                             }
                         </select>
                     </label>
-                    <a class={Secondary} href={&url::Search { terms: Terms::default() }.href()}>{t.page_clear_all_filters()}</a>
+                    // Add matching products to Buy Cart: a GET form with the search's parameters.
+                    if bulk {
+                        <form class={Bulk} method="get" action={url::SearchCart.href()} data-patch>
+                            for (name, value) in &bulk_pairs {
+                                <input type="hidden" name={name} value={value}>
+                            }
+                            <button type="submit" class={Secondary}>{t.page_add_matching_to_cart()}</button>
+                        </form>
+                    }
+                    <a
+                        class={Secondary}
+                        href={&url::Search { terms: Terms::default() }.href()}
+                        data-keep-place
+                        on:click={handlers::refine(event, target, fallback.clone())}
+                    >
+                        {t.page_clear_all_filters()}
+                    </a>
                 </div>
                 if !chips.is_empty() {
                     <ul class={Chips} aria-label={t.page_filters()}>
                         for chip in &chips {
                             <li>
-                                <a class={Chip} href={&chip.href} aria-label={&t.page_remove_filter(&chip.label).to_string()}>
+                                <a
+                                    class={Chip}
+                                    href={&chip.href}
+                                    aria-label={&t.page_remove_filter(&chip.label).to_string()}
+                                    data-keep-place
+                                    on:click={handlers::refine(event, target, fallback.clone())}
+                                >
                                     {&chip.label}<span class={Remove} aria-hidden="true">"×"</span>
                                 </a>
                             </li>
@@ -243,12 +332,7 @@ pub fn SearchPage<'a>(t: SearchMsg, p: Pilot, screen: &'a SearchScreen, failed: 
                     </ul>
                 }
                 <div class={FilterBar}>
-                    <button type="button" class={Secondary} commandfor={SearchFiltersId} command="show-modal">
-                        {t.page_filters()}
-                        if !chips.is_empty() {
-                            <span class={Count}>{t.page_active_filter_count(chips.len())}</span>
-                        }
-                    </button>
+                    <FiltersButton t={t} count={chips.len()} />
                     if let Some(summary) = &summary {
                         <p class={Summary}>{summary}</p>
                     }
@@ -256,12 +340,13 @@ pub fn SearchPage<'a>(t: SearchMsg, p: Pilot, screen: &'a SearchScreen, failed: 
                 if let Some(summary) = &summary {
                     <p class={SummaryWide}>{summary}</p>
                 }
-            } else {
-                <Hero t={t} screen={screen} summary={summary.as_deref()} />
             }
             <div class={Body}>
                 <Filters t={t} screen={screen} facets={facets} summary={summary.as_deref()} />
                 <section class={Results} aria-labelledby={screen.shelf.is_none().then_some("search-results-heading")}>
+                    if !focused {
+                        <Hero t={t} screen={screen} summary={summary.as_deref()} />
+                    }
                     if failed {
                         <div class={Banner} data-tone="danger" role="alert">
                             <p class={BannerTitle}>{t.page_error()}</p>
@@ -281,23 +366,49 @@ pub fn SearchPage<'a>(t: SearchMsg, p: Pilot, screen: &'a SearchScreen, failed: 
                     } else if !failed && results.items.is_empty() {
                         <NoResults t={t} screen={screen} />
                     } else if !failed {
-                        <Found t={t} screen={screen} results={results} />
+                        <Found t={t} i={i} screen={screen} results={results} />
                     }
                 </section>
             </div>
+            // Add to List's dialog, empty until a result's Add to List fills it.
+            <SaveDialog t={i} save={None} label="" product="" page={&[]} action="" input={None} message={None} />
+            // Add matching products to Buy Cart's sheet: empty until its preview fills it, or open.
+            <BulkCartSheet t={t} sheet={screen.bulk.as_ref()} pairs={&bulk_pairs} />
         </div>
     }
 }
 
-/// The words box: in the form by its id, so Enter sends every choice.
+/// The native mobile dialog's opener also exists before there is an active search.
+#[component(css = SearchPage)]
+fn FiltersButton(t: SearchMsg, count: usize) -> impl Render {
+    html! {
+        <button
+            id={SearchFilterTriggerId}
+            type="button"
+            class={Secondary}
+            commandfor={SearchFiltersId}
+            command="show-modal"
+        >
+            {t.page_filters()}
+            if count > 0 {
+                <span class={Count}>{t.page_active_filter_count(count)}</span>
+            }
+        </button>
+    }
+}
+
+/// The words box (the design system's `SearchInput`: the search glyph inside the box): in the form
+/// by its id, so Enter sends every choice.
 #[component(css = SearchPage)]
 fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, placeholder: &'a str) -> impl Render {
     let f = TermsQuery::FIELDS;
     html! {
         <search class={Words}>
-            <label>
-                <span class={VisuallyHidden}>{t.page_marketplace_search()}</span>
+            <label class={SearchBox {}}>
+                <SearchGlyph />
                 <input
+                    id={SearchWordsId}
+                    class={Input {}}
                     type="search"
                     name={f.q}
                     form={SearchFormId}
@@ -305,8 +416,11 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, placeholder: &'a str) -> impl Re
                     placeholder={placeholder}
                     enterkeyhint="search"
                 >
+                <span class={VisuallyHidden {}}>{t.page_marketplace_search()}</span>
             </label>
-            <button type="submit" form={SearchFormId} class={Primary}>{t.page_marketplace_search()}</button>
+            <button id={SearchSubmitId} type="submit" form={SearchFormId} class={Primary} data-keep-place>
+                {t.page_marketplace_search()}
+            </button>
         </search>
     }
 }
@@ -330,27 +444,37 @@ fn Hero<'a>(t: SearchMsg, screen: &'a SearchScreen, summary: Option<&'a str>) ->
             </p>
             <h1 class={Headline}>
                 {before}
-                if foil { <span class={Foil}>{FOIL_WORD}</span> }
+                if foil { <span class={platform::theme::BrandFoilText {}}>{FOIL_WORD}</span> }
                 {after}
             </h1>
             <p class={Lead}>{t.page_search_live_supply_compare_active_markets()}</p>
             <WordsBox t={t} terms={terms} placeholder={t.page_search_pikachu_spider_man_jordan_vintage()} />
+            <div class={FilterBar}><FiltersButton t={t} count={0} /></div>
             <ul class={Chips}>
                 <li>
                     <a class={Chip} href={&category_href("", terms)} aria-current={screen.category.is_empty().then_some("true")}>
+                        <platform::ui::icon::Icon glyph={platform::glyphs::GRID} />
                         {t.page_all()}
                     </a>
                 </li>
                 for category in screen.categories.iter().take(FEATURED) {
-                    <li><a class={Chip} href={&category_href(&category.slug, terms)}>{&category.name}</a></li>
+                    <li>
+                        <a class={Chip} href={&category_href(&category.slug, terms)}>
+                            <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
+                            {&category.name}
+                        </a>
+                    </li>
                 }
             </ul>
             if let Some(summary) = summary {
                 <p class={Summary}>{summary}</p>
             }
-            <div class={Promo}>
-                <p class={BannerTitle}>{t.page_buyer_confidence_is_built_into_discovery()}</p>
-                <p>{t.page_verified_supply_transparent_pricing_and_item()}</p>
+            <div class={TrustStrip}>
+                <span class={TrustIcon}><platform::ui::icon::Icon glyph={platform::glyphs::SHIELD} /></span>
+                <div>
+                    <p class={TrustTitle}>{t.page_buyer_confidence_is_built_into_discovery()}</p>
+                    <p class={Muted}>{t.page_verified_supply_transparent_pricing_and_item()}</p>
+                </div>
             </div>
         </div>
     }
@@ -377,13 +501,16 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
     let f = TermsQuery::FIELDS;
     html! {
         <dialog id={SearchFiltersId} class={Filters} aria-labelledby={FiltersTitleId}>
+            // The URL supplies the filters on Back and Forward, not a draft remembered by Corten.
             <form
                 id={SearchFormId}
                 class={FilterForm}
                 method="get"
                 action={&action}
+                autocomplete="off"
                 data-keep-place
                 on:formdata={handlers::tidy(event)}
+                on:submit={handlers::closeFilters(event, target, ElementId::of(&SearchFilterTriggerId))}
             >
                 <div class={FiltersHead}>
                     <h2 id={FiltersTitleId} class={FiltersTitle}>{t.page_filters()}</h2>
@@ -412,14 +539,18 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                                 {t.page_all_categories()}
                             </a>
                         </li>
-                        for category in &screen.categories {
+                        for (n, category) in screen.categories.iter().enumerate() {
                             <CategoryChoice
                                 t={t}
                                 category={category}
                                 terms={terms}
                                 current={category.slug == screen.category}
                                 count={counts(&category.slug)}
+                                waits={waits(n, category.slug == screen.category)}
                             />
+                        }
+                        if more(screen.categories.iter().enumerate().map(|(n, c)| waits(n, c.slug == screen.category))) {
+                            <li><ShowMore t={t} /></li>
                         }
                     </ul>
                 </details>
@@ -475,7 +606,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                         }
                     </summary>
                     <fieldset class={Choices}>
-                        <legend class={VisuallyHidden}>{t.page_language()}</legend>
+                        <legend class={VisuallyHidden {}}>{t.page_language()}</legend>
                         <p class={Muted}>{t.page_mobile_language_description()}</p>
                         <label class={Check}>
                             <input type="radio" name={f.language} value="" checked={terms.language.is_empty()}>
@@ -493,7 +624,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                         <span class={FacetTitle}>{t.page_market_activity()}</span>
                     </summary>
                     <fieldset class={Choices}>
-                        <legend class={VisuallyHidden}>{t.page_market_activity()}</legend>
+                        <legend class={VisuallyHidden {}}>{t.page_market_activity()}</legend>
                         <p class={Muted}>{t.page_market_activity_description()}</p>
                         <label class={Check}>
                             <input type="radio" name={f.market_activity} value="" checked={terms.activity == Activity::Any}>
@@ -516,27 +647,70 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                     <FacetChoices t={t} facet={facet} />
                 }
                 <div class={FiltersFoot}>
-                    <a class={Secondary} href={&url::Search { terms: Terms::default() }.href()}>{t.page_clear_all()}</a>
-                    <button type="submit" class={Primary}>{t.page_show_results()}</button>
+                    <a
+                        id={SearchRailClearId}
+                        class={Secondary}
+                        href={&url::Search { terms: Terms::default() }.href()}
+                        data-keep-place
+                        on:click={handlers::clearRail(event, target, ElementId::of(&SearchSubmitId))}
+                    >
+                        {t.page_clear_all()}
+                    </a>
+                    <button id={SearchRailApplyId} type="submit" class={Primary}>{t.page_show_results()}</button>
                 </div>
             </form>
         </dialog>
     }
 }
 
+/// Whether the choice at `index` waits behind its group's Show more (`MarketplaceFacetRail`):
+/// past the first six, unless it is chosen, which stays in view.
+fn waits(index: usize, chosen: bool) -> bool {
+    index >= SHOWN_CHOICES && !chosen
+}
+
+/// Whether a group has a choice waiting behind Show more, so it draws one.
+fn more(waiting: impl IntoIterator<Item = bool>) -> bool {
+    waiting.into_iter().any(|w| w)
+}
+
+/// A group's Show more: a disclosure with nothing in it, whose state the stylesheet reads to show
+/// the choices that wait (`data-waits`), in the group's order. It needs no script, and its
+/// summary says Show less once open, as marketplace's toggle does.
 #[component(css = SearchPage)]
-fn CategoryChoice<'a>(t: SearchMsg, category: &'a SearchCategory, terms: &'a Terms, current: bool, count: u64) -> impl Render {
+fn ShowMore(t: SearchMsg) -> impl Render {
     html! {
-        <li>
+        <details class={More}>
+            <summary>
+                <span class={MoreLabel}>{t.page_facet_option_show_more()}</span>
+                <span class={LessLabel}>{t.page_facet_option_show_less()}</span>
+            </summary>
+        </details>
+    }
+}
+
+#[component(css = SearchPage)]
+fn CategoryChoice<'a>(
+    t: SearchMsg,
+    category: &'a SearchCategory,
+    terms: &'a Terms,
+    current: bool,
+    count: u64,
+    waits: bool,
+) -> impl Render {
+    html! {
+        <li data-waits={waits}>
             <a href={&category_href(&category.slug, terms)} aria-current={current.then_some("page")}>
-                {t.page_category_count_label(&category.name, count)}
+                {t.page_category_count_label(crate::text::search_msg::PageCategoryCountLabel { category: &category.name, count })}
             </a>
         </li>
     }
 }
 
 /// A facet of the results (a field, a reference or a product dimension): a checkbox a value,
-/// any number chosen.
+/// any number chosen, the first six and the chosen ones in view and the rest behind Show more.
+/// A facet with more than eight values has a search of them (`facetOptionSearchProps`), which
+/// only a script makes work, so it is drawn hidden and shown once the script connects.
 #[component(css = SearchPage)]
 fn FacetChoices<'a>(t: SearchMsg, facet: &'a Facet) -> impl Render {
     // A kind the page does not know is not offered.
@@ -549,6 +723,8 @@ fn FacetChoices<'a>(t: SearchMsg, facet: &'a Facet) -> impl Render {
         Kind::Reference => t.page_reference_facet_description(),
         Kind::Field => t.page_field_facet_description(),
     };
+    let searched = facet.values.len() > SEARCHED_CHOICES;
+    let waiting = more(facet.values.iter().enumerate().map(|(n, v)| waits(n, v.selected)));
     html! {
         <details class={Facet} open={!chosen.is_empty()} hidden={!known}>
             <summary>
@@ -558,14 +734,34 @@ fn FacetChoices<'a>(t: SearchMsg, facet: &'a Facet) -> impl Render {
                 }
             </summary>
             <fieldset class={Choices}>
-                <legend class={VisuallyHidden}>{&t.page_facet_choices(&facet.label).to_string()}</legend>
+                <legend class={VisuallyHidden {}}>{&t.page_facet_choices(&facet.label).to_string()}</legend>
                 <p class={Muted}>{description}</p>
-                for value in &facet.values {
-                    <label class={Check}>
+                if searched {
+                    <input
+                        type="search"
+                        class={Find}
+                        aria-label={&t.page_facet_option_search_label(&facet.label).to_string()}
+                        placeholder={&t.page_facet_option_search_placeholder(&facet.label).to_string()}
+                        hidden
+                        on:connect={handlers::reveal(target)}
+                        on:input={handlers::find(event)}
+                        on:keydown={handlers::stay(event)}
+                    >
+                }
+                for (n, value) in facet.values.iter().enumerate() {
+                    <label class={Check} data-waits={waits(n, value.selected)}>
                         <input type="checkbox" name={&name} value={&value.id} checked={value.selected}>
                         <span>{&value.label}</span>
                         <span class={Muted}>{value.count}</span>
                     </label>
+                }
+                if searched {
+                    <p class={Muted} data-none role="status" hidden>
+                        {&t.page_facet_option_search_empty(&facet.label).to_string()}
+                    </p>
+                }
+                if waiting {
+                    <ShowMore t={t} />
                 }
             </fieldset>
         </details>
@@ -584,6 +780,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
         url::Search { terms: Terms { q: words.to_owned(), ..Terms::default() } }.href()
     };
     let clear_words = screen.place().href(&terms.change(|n| n.q.clear()));
+    let fallback = ElementId::of(&SearchSubmitId);
     html! {
         <div class={Empty}>
             <h2 class={EmptyTitle}>{t.page_no_items_found()}</h2>
@@ -611,10 +808,24 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
             </div>
             <p class={Actions}>
                 if !words.is_empty() {
-                    <a class={Secondary} href={&clear_words}>{t.page_clear_search()}</a>
+                    <a
+                        class={Secondary}
+                        href={&clear_words}
+                        data-keep-place
+                        on:click={handlers::refine(event, target, fallback.clone())}
+                    >
+                        {t.page_clear_search()}
+                    </a>
                 }
                 if terms.narrowed() || !screen.category.is_empty() {
-                    <a class={Secondary} href={&clear_filters}>{t.page_clear_all_filters()}</a>
+                    <a
+                        class={Secondary}
+                        href={&clear_filters}
+                        data-keep-place
+                        on:click={handlers::refine(event, target, fallback.clone())}
+                    >
+                        {t.page_clear_all_filters()}
+                    </a>
                 }
                 <a class={Secondary} href={&on_marketplace(SAVED_SEARCH)}>{t.page_save_search()}</a>
             </p>
@@ -640,6 +851,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                 <ul class={Featured}>
                     for category in &shelf.featured {
                         <li class={Feature}>
+                            <span class={FeatureIcon}><platform::ui::icon::Icon glyph={platform::glyphs::GRID} /></span>
                             <h3 class={CardTitle}>{&category.name}</h3>
                             if let Some(description) = category.description.as_deref().filter(|d| !d.trim().is_empty()) {
                                 <p class={Description}>{description}</p>
@@ -689,14 +901,16 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() }.href();
     let identity = match card.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(subtitle) => t.identity_title_and_subtitle(&card.title, subtitle).to_string(),
+        Some(subtitle) => t
+            .identity_title_and_subtitle(crate::text::search_msg::IdentityTitleAndSubtitle { title: &card.title, subtitle })
+            .to_string(),
         None => t.identity_title(&card.title).to_string(),
     };
     let image = similar_image(card);
     let price = item
         .market_summary
         .as_ref()
-        .and_then(|m| Some(money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
+        .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
     let priority = index < PRIORITY_IMAGES;
     html! {
         <li class={Card}>
@@ -715,7 +929,7 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
                             alt=""
                         >
                     }
-                    None => { <span class={NoImage}></span> }
+                    None => { <MissingCardArt /> }
                 }
             </a>
             <div class={CardBody}>
@@ -741,8 +955,9 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
 
 /// The results: close spellings or closest matches, the cards, Save this search and Load more.
 #[component(css = SearchPage)]
-fn Found<'a>(t: SearchMsg, screen: &'a SearchScreen, results: &'a SearchResults) -> impl Render {
+fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a SearchResults) -> impl Render {
     let terms = &screen.terms;
+    let from = screen.place().href(terms);
     let shown = results.items.len();
     // Load more, while the API has more and a page without JavaScript could still show them.
     let cursor = results.next_cursor.as_deref().filter(|_| shown >= PAGE_SIZE + terms.more && shown < MOST_SHOWN);
@@ -761,7 +976,10 @@ fn Found<'a>(t: SearchMsg, screen: &'a SearchScreen, results: &'a SearchResults)
         } else {
             <h2 id="search-results-heading" class={ResultsTitle}>{t.page_results()}</h2>
         }
-        <ResultRows t={t} items={&results.items} terms={terms} first={0} keys={results.keys()} />
+        <ResultRows t={t} i={i} items={&results.items} terms={terms} first={0} keys={results.keys()} from={&from} />
+        if !results.items.is_empty() {
+            <corten-live src={&url::SearchLive { shown: crate::search::Shown::of(screen, &results.items) }.href()}></corten-live>
+        }
         if terms.focused(&screen.category) {
             <div class={Promo}>
                 <p class={BannerTitle}>{t.page_save_this_search()}</p>
@@ -769,23 +987,26 @@ fn Found<'a>(t: SearchMsg, screen: &'a SearchScreen, results: &'a SearchResults)
                 <a class={Secondary} href={&on_marketplace(SAVED_SEARCH)}>{t.page_save_search()}</a>
             </div>
         }
-        <LoadMore t={t} place={screen.place()} terms={terms} shown={shown} cursor={cursor} failed={false} />
+        <LoadMore t={t} place={screen.place()} terms={terms} shown={shown} cursor={cursor} failed={false} kept={None} />
     }
 }
 
-/// The results' cards, numbered from `first`, with the search's analytics keys.
+/// The results' cards, numbered from `first`, with the search's analytics keys and the search
+/// page they are on (`from`).
 #[component(css = SearchPage)]
 pub fn ResultRows<'a>(
     t: SearchMsg,
+    i: ItemMsg,
     items: &'a [SearchItem],
     terms: &'a Terms,
     first: usize,
     keys: (&'a str, &'a str),
+    from: &'a str,
 ) -> impl Patch {
     html! {
         <ol id={ResultsId} class={Grid}>
             for (n, item) in items.iter().enumerate() {
-                <ResultCard t={t} item={item} terms={terms} index={first + n} keys={keys} />
+                <ResultCard t={t} i={i} item={item} terms={terms} index={first + n} keys={keys} from={from} />
             }
         </ol>
     }
@@ -794,8 +1015,10 @@ pub fn ResultRows<'a>(
 /// Load more, a GET form with every choice and the API's cursor. With JavaScript it is a patch
 /// that adds the next page's rows and draws this form again for the page after (`search::more`);
 /// without it, the address with a page more (`more=`), at the first result it adds. Hidden when
-/// there is no more, so a patch can still replace it. After a failed load it says so, and its
-/// button tries again.
+/// there is no more, so a patch can still replace it. With JavaScript it also sends itself as the
+/// reader comes near (`search.near`), unless a load just failed. After a failed load it says so,
+/// and its button tries again. Drawn by a patch that added rows, it puts `kept`, the address of
+/// the rows the page now shows, in place of the history entry's (`search.near`'s `address`).
 #[component(css = SearchPage)]
 pub fn LoadMore<'a>(
     t: SearchMsg,
@@ -804,12 +1027,22 @@ pub fn LoadMore<'a>(
     shown: usize,
     cursor: Option<&'a str>,
     failed: bool,
+    kept: Option<&'a str>,
 ) -> impl Patch {
     let next = Terms { more: shown, ..terms.clone() };
     let action = format!("{}#result-{}", place.href(&Terms::default()), shown + 1);
     let pairs = next.pairs();
     html! {
-        <form id={LoadMoreId} class={More} method="get" action={&action} data-patch hidden={cursor.is_none()}>
+        <form
+            id={LoadMoreId}
+            class={More}
+            method="get"
+            action={&action}
+            data-patch
+            hidden={cursor.is_none()}
+            on:connect={(kept.is_some() || (cursor.is_some() && !failed))
+                .then(|| handlers::near(target, signal, kept.unwrap_or("")))}
+        >
             for (key, value) in &pairs {
                 <input type="hidden" name={key} value={value}>
             }
@@ -830,45 +1063,26 @@ pub fn LoadMore<'a>(
 }
 
 /// A result's card (`ListingCard`, `search-result`): its picture and title link to the item, its
-/// subtitle, badges and language, its lowest price when it has listings, and the market intents:
-/// Buy first when it has listings, else Sell.
+/// subtitle, badges and language, and its market (`ResultMarket`).
 #[component(css = SearchPage)]
 pub fn ResultCard<'a>(
     t: SearchMsg,
+    i: ItemMsg,
     item: &'a SearchItem,
     terms: &'a Terms,
     index: usize,
     keys: (&'a str, &'a str),
+    from: &'a str,
 ) -> impl Render {
     let card = &item.card;
-    let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
-    let options = terms.dimensions();
-    let at = |market: Market| {
-        url::Item {
-            slug,
-            state: Address { market, options: options.clone(), filtered: !options.is_empty(), ..Address::default() },
-            after: Default::default(),
-        }
-        .href()
-    };
-    let href = at(Market::Buy);
-    let identity = match card.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(subtitle) => t.identity_title_and_subtitle(&card.title, subtitle).to_string(),
-        None => t.identity_title(&card.title).to_string(),
-    };
+    let href = market_href(item, terms, Market::Buy);
+    let identity = identity(t, card);
     let image = similar_image(card);
-    let listings = item.market_summary.as_ref().map_or(0, |m| m.active_listing_count);
-    let price = item
-        .market_summary
-        .as_ref()
-        .filter(|_| listings > 0)
-        .and_then(|m| Some(money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
     let cue = item.language_code.as_deref().filter(|c| !c.is_empty() && *c != "en").map(|c| language(t, c));
     let badges: Vec<&str> =
         item.display_badges.iter().filter(|b| b.kind == "variant" || b.kind == "rarity").map(|b| b.label.as_str()).collect();
     let priority = index < PRIORITY_IMAGES;
     let number = (index + 1).to_string();
-    let (buy, sell, watch) = (at(Market::Buy), at(Market::Sell), at(Market::Watch));
     // Opening the item from its picture or its title (marketplace's card link), not its Buy, Sell
     // or Watch, which marketplace's card leaves uncounted.
     let (query_hash, result_set_key) = keys;
@@ -890,7 +1104,7 @@ pub fn ResultCard<'a>(
                             alt=""
                         >
                     }
-                    None => { <span class={NoImage}></span> }
+                    None => { <MissingCardArt /> }
                 }
             </a>
             <div class={CardBody}>
@@ -912,20 +1126,90 @@ pub fn ResultCard<'a>(
                         }
                     </p>
                 }
-                if let Some(price) = &price {
-                    <p class={Price}><span class={Muted}>{t.page_from()}" "</span><span class={Strong}>{price}</span></p>
-                }
-                <p class={Intents}>
-                    if listings > 0 {
-                        <a class={Primary} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
-                        <a class={Ghost} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                    } else {
-                        <a class={Primary} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                        <a class={Ghost} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
-                    }
-                    <a class={Ghost} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
-                </p>
+                <ResultMarket t={t} i={i} item={item} terms={terms} from={from} />
             </div>
         </li>
+    }
+}
+
+#[component(css = SearchPage)]
+fn MissingCardArt() -> impl Render {
+    html! {
+        <span class={NoImage}><platform::ui::icon::Icon glyph={platform::glyphs::IMAGE} /></span>
+    }
+}
+
+/// A result's market (`applyDiscoverySearchPatch`'s part of the card): its lowest price when it
+/// has listings, the market intents (Buy first when it has listings, else Sell), and Add to List
+/// (`prepare-saved-list`). Add to List posts the item's address as the search's option filters
+/// make it, and `from`, the search page it is on; with a script its answer is the dialog
+/// (`saving::save`). Its own element, by the item, so the results' live stream can draw it again;
+/// the element adds no box, its parts are the card's.
+#[component(css = SearchPage)]
+pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &'a Terms, from: &'a str) -> impl Patch {
+    let card = &item.card;
+    let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
+    let options = terms.dimensions();
+    let save = url::Item { slug, state: Default::default(), after: Default::default() }.href();
+    let address = Address { options: options.clone(), filtered: !options.is_empty(), ..Address::default() }.pairs();
+    let identity = identity(t, card);
+    let listings = item.market_summary.as_ref().map_or(0, |m| m.active_listing_count);
+    let price = item
+        .market_summary
+        .as_ref()
+        .filter(|_| listings > 0)
+        .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
+    let (buy, sell, watch) =
+        (market_href(item, terms, Market::Buy), market_href(item, terms, Market::Sell), market_href(item, terms, Market::Watch));
+    html! {
+        <div id={ResultMarketId(&card.catalog_item_id)} class={MarketPart}>
+            if let Some(price) = &price {
+                <p class={Price}><span class={Muted}>{t.page_from()}" "</span><span class={Strong}>{price}</span></p>
+            }
+            <div class={Intents}>
+                if listings > 0 {
+                    <a class={Primary} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
+                    <a class={Ghost} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
+                } else {
+                    <a class={Primary} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
+                    <a class={Ghost} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
+                }
+                <a class={Ghost} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
+                <form
+                    class={Save}
+                    method="post"
+                    action={&save}
+                    data-patch
+                >
+                    for (key, value) in &address {
+                        <input type="hidden" name={key} value={value}>
+                    }
+                    <input type="hidden" name={saving::field::PREPARE} value="1">
+                    <input type="hidden" name={saving::field::FROM} value={from}>
+                    <button type="submit" class={Ghost} aria-label={&i.saved_accessible(&identity).to_string()}>
+                        {i.saved_button()}
+                    </button>
+                </form>
+            </div>
+        </div>
+    }
+}
+
+/// The item's page in `market`, with the search's option filters (the card's links).
+fn market_href(item: &SearchItem, terms: &Terms, market: Market) -> String {
+    let card = &item.card;
+    let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
+    let options = terms.dimensions();
+    let state = Address { market, filtered: !options.is_empty(), options, ..Address::default() };
+    url::Item { slug, state, after: Default::default() }.href()
+}
+
+/// How a card names its item to a screen reader: its title, with its subtitle when it has one.
+fn identity(t: SearchMsg, card: &crate::api::SimilarItem) -> String {
+    match card.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(subtitle) => t
+            .identity_title_and_subtitle(crate::text::search_msg::IdentityTitleAndSubtitle { title: &card.title, subtitle })
+            .to_string(),
+        None => t.identity_title(&card.title).to_string(),
     }
 }

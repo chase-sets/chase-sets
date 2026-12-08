@@ -1,9 +1,11 @@
 import { catalogProductionTransport } from "../catalog-fixture-transports";
+import { z } from "zod";
 import {
   sendCatalogProviderRequest,
   ProviderSendStoppedError,
   currentProviderSendAdmission,
   currentProviderSendBinding,
+  requireCatalogProviderActivityOutsideDiagnostic,
 } from "../provider-send-admission";
 import { runCountCaptureUsage } from "../count-capture-transport";
 import { reportCountSourceWinner } from "../count-capture-winners";
@@ -19,7 +21,7 @@ import {
   type ScrydexCountSource,
 } from "../../../../scope-sync-batches/domain/count-acquisition";
 
-import { t } from "@chase-sets/localization";
+import { t } from "../../../ui/localization/translator";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogProviderIntegrationProfileVersionReader } from "../../source-observation-runtime-contracts";
 import {
@@ -108,7 +110,7 @@ const scrydexExpansionSelect = "id,name,code,total,release_date,language,languag
 const scrydexCardSelect =
   "id,name,number,printed_number,rarity,rarity_code,type,images,language,language_code,expansion,printings,variants";
 const scrydexLorcanaCardSelect =
-  "id,name,number,printed_number,rarity,rarity_code,type,ink,ink_color,images,language,language_code,expansion,printings,variants,tcgplayer_id";
+  "id,name,number,printed_number,rarity,rarity_code,supertype,ink_types,ink_type,images,language,language_code,expansion,printings,variants,tcgplayer_id";
 const scrydexSealedSelect = "id,name,type,images,language,language_code,expansion";
 const scrydexUsageLagDiagnostic =
   "Scrydex usage is account-level and may lag live imports by 20-30 minutes per provider policy.";
@@ -161,8 +163,9 @@ export type ScrydexOnePieceCard = Readonly<{
   rarity?: string;
   rarity_code?: string;
   type?: string;
-  ink?: string;
-  ink_color?: string;
+  supertype?: string;
+  ink_types?: readonly string[];
+  ink_type?: string;
   tcgplayer_id?: string | number;
   imageUrls?: readonly string[];
   language?: string;
@@ -245,6 +248,7 @@ type ScrydexUsageReadiness = Readonly<{
   remainingCredits: number | null;
   usedCredits: number | null;
   overageCreditsConsumed: number | null;
+  billingPeriod?: ProviderUsageSnapshot["billingPeriod"];
   retryAfterSeconds?: number;
   diagnosticCode?: string;
   credentialState?: "configured" | "invalid" | "unknown";
@@ -301,8 +305,8 @@ const scrydexLorcanaProofCard: ScrydexOnePieceCard = {
   printed_number: "41/204",
   rarity: "Super Rare",
   rarity_code: "SR",
-  type: "Character",
-  ink: "Amethyst",
+  supertype: "Character",
+  ink_types: ["Amethyst"],
   language_code: "en",
   expansion: scrydexLorcanaProofExpansion,
   printings: ["TFC"],
@@ -472,7 +476,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
             `Scrydex ${productLabel} card payload fetch requires cardId.`,
           );
           const sourceUrl = scrydexUrl(`cards/${encodeURIComponent(cardId)}`, {}, options, productDomain);
-          const card = sanitizeScrydexCard(await fetchScrydexJson(sourceUrl, options));
+          const card = mapScrydexImportCard(await fetchScrydexJson(sourceUrl, options), productDomain, plan.scope);
           yield scrydexEnvelope({
             unitKey: plan.unitKey,
             externalKey: `card:${requireString(card.id ?? cardId, `Scrydex ${productLabel} card payload is missing id.`)}`,
@@ -497,11 +501,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
         let validatedPagination: ProviderOptionQueryResult["validatedPagination"] = null;
         const pages = await fetchScrydexPagedJson<ScrydexOnePieceCard>(
           "cards",
-          {
-            page_size: String(scrydexCardPageSize),
-            q: scrydexPrintingsSearchQuery(expansionId),
-            select: productDomain === "lorcana" ? scrydexLorcanaCardSelect : scrydexCardSelect,
-          },
+          scrydexExpansionCardQuery(productDomain, expansionId),
           options,
           productDomain,
           (pagination) => {
@@ -510,7 +510,10 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
         );
         await cacheScrydexCardObservation(plan.scope, pages, validatedPagination, options);
         const cards = pages.flatMap((page) =>
-          page.items.map((card) => ({ card: sanitizeScrydexCard(card), sourceUrl: page.sourceUrl })),
+          page.items.map((card) => ({
+            card: mapScrydexImportCard(card, productDomain, plan.scope),
+            sourceUrl: page.sourceUrl,
+          })),
         );
         for (let index = 0; index < cards.length; index += 1) {
           const current = cards[index]!;
@@ -910,6 +913,7 @@ function normalizeScrydexOnePieceProofPayload(
 
   if (envelope.payload.kind === "lorcana-card") {
     const card = envelope.payload.card;
+    const [firstInk, secondInk] = card.ink_types ?? [];
     return {
       unitKey: envelope.unitKey,
       providerKey: envelope.providerKey,
@@ -924,8 +928,8 @@ function normalizeScrydexOnePieceProofPayload(
         setCode: card.expansion?.code,
         setName: card.expansion?.name,
         rarity: card.rarity,
-        cardType: card.type,
-        inkColor: card.ink ?? card.ink_color,
+        cardType: card.supertype,
+        inkColor: firstInk && secondInk ? `${firstInk}-${secondInk}` : (firstInk ?? card.ink_type),
         tcgplayerProductId: stringOrNumberToString(card.tcgplayer_id),
       }),
       sourceUrl: envelope.provenance.sourceUrl,
@@ -1024,11 +1028,7 @@ async function listScrydexOnePieceOptions(
     let validatedPagination: ProviderOptionQueryResult["validatedPagination"] = null;
     const pages = await fetchScrydexPagedJson<ScrydexOnePieceCard>(
       "cards",
-      {
-        page_size: String(scrydexCardPageSize),
-        q: scrydexPrintingsSearchQuery(expansionId),
-        select: productDomain === "lorcana" ? scrydexLorcanaCardSelect : scrydexCardSelect,
-      },
+      scrydexExpansionCardQuery(productDomain, expansionId),
       options,
       productDomain,
       (pagination) => {
@@ -1048,7 +1048,9 @@ async function listScrydexOnePieceOptions(
       );
     }
     return {
-      items: pages.flatMap((page) => page.items.map((card) => cardOptionItem(sanitizeScrydexCard(card), expansionId))),
+      items: pages.flatMap((page) =>
+        page.items.map((card) => cardOptionItem(sanitizeScrydexCard(card, productDomain), expansionId)),
+      ),
       validatedPagination,
     };
   }
@@ -1147,6 +1149,7 @@ async function scrydexOptionCacheIdentity(
     queryKind,
     languageCode: (scope.values.language ?? scope.values.languageCode ?? "en").trim().toLowerCase(),
     parentValue: expansionId.trim(),
+    requestFingerprint: scrydexLorcanaCardOptionFingerprint(scope.unitKey, queryKind, expansionId),
   };
   return { request, profile: version.profile };
 }
@@ -1217,14 +1220,18 @@ async function readScrydexCompletedCount(
 ): Promise<ScrydexCountSource | null> {
   if (!options.cacheStore) return null;
   try {
+    const queryKind = query.kind === "sealed" ? "sealed-products" : "cards";
+    const requestFingerprint = scrydexLorcanaCardOptionFingerprint(query.unitKey, queryKind, query.parentValue);
+    if (requestFingerprint && requestFingerprint !== query.requestFingerprint) return null;
     const request: CatalogProviderOptionQueryRequest = {
       providerKey: "scrydex",
       profileKey: query.profileKey,
       profileVersion: query.profileVersion,
       ingestionUnitKey: query.unitKey,
-      queryKind: query.kind === "sealed" ? "sealed-products" : "cards",
+      queryKind,
       languageCode: query.languageCode,
       parentValue: query.parentValue,
+      requestFingerprint,
     };
     const record = await options.cacheStore.read(request);
     if (!record) return null;
@@ -1288,8 +1295,11 @@ async function cacheScrydexCardObservation(
   const expansionId = requireString(scope.values.expansionId, "Scrydex card observation requires expansionId.");
   const identity = await scrydexOptionCacheIdentity(scope, expansionId, options);
   if (!identity) return;
+  const productDomain = scrydexProductDomainForUnit(scope.unitKey);
   const records = scrydexCardOptionRecords(
-    pages.flatMap((page) => page.items.map((card) => cardOptionItem(sanitizeScrydexCard(card), expansionId))),
+    pages.flatMap((page) =>
+      page.items.map((card) => cardOptionItem(sanitizeScrydexCard(card, productDomain), expansionId)),
+    ),
     expansionId,
   );
   const items = await listCatalogProviderIntegrationOptionsFromProfiles({
@@ -1436,7 +1446,7 @@ async function planScrydexCardImport(
     planKey: `scrydex:${productSegment}:expansion:${normalizePlanSegment(expansionId)}:cards`,
     scope: { unitKey: scope.unitKey, scopeKey: "expansion-cards", values: { ...scope.values, expansionId } },
     transportSteps: [
-      `Search Scrydex ${productLabel} cards by printings set with max page size`,
+      `Search Scrydex ${productLabel} cards by ${productDomain === "lorcana" ? "expansion ID" : "printings set"} with max page size`,
       "Sanitize card payloads",
       "Attach payload provenance",
     ],
@@ -1445,7 +1455,9 @@ async function planScrydexCardImport(
       estimatedRequestCount: observation?.estimatedRequestCount,
       selectedFields: productDomain === "lorcana" ? scrydexLorcanaCardSelect : scrydexCardSelect,
       estimateReason:
-        "Card page count requires fresh exact-query Scrydex count evidence; set imports use q=printings:<set> to include reprints.",
+        productDomain === "lorcana"
+          ? "Card page count requires fresh exact-query Scrydex count evidence; Lorcana set imports use q=expansion.id:<set>."
+          : "Card page count requires fresh exact-query Scrydex count evidence; set imports use q=printings:<set> to include reprints.",
       usageReadiness,
       countSource: observation?.countSource,
     }),
@@ -1814,15 +1826,36 @@ function validateScrydexPaginationPage(body: unknown, page: number) {
 export function scrydexCountQuery(
   input: Omit<ScrydexCountQuery, "providerKey" | "requestFingerprint">,
 ): ScrydexCountQuery {
-  const request = scrydexCountRequest(input);
   return countQuerySchema.parse({
     ...input,
     providerKey: "scrydex",
-    requestFingerprint: countFingerprint({ method: "GET", ...request }),
+    requestFingerprint: scrydexCountRequestFingerprint(input),
   });
 }
 
-function scrydexCountRequest(input: Pick<ScrydexCountQuery, "kind" | "productDomain" | "parentValue">): {
+type ScrydexCountRequestInput = Pick<ScrydexCountQuery, "kind" | "productDomain" | "parentValue">;
+
+function scrydexCountRequestFingerprint(input: ScrydexCountRequestInput): string {
+  return countFingerprint({ method: "GET", ...scrydexCountRequest(input) });
+}
+
+export function scrydexLorcanaCardOptionFingerprint(
+  unitKey: string | null,
+  queryKind: string,
+  expansionId: string | null | undefined,
+): string | undefined {
+  const parentValue = expansionId?.trim();
+  if (
+    unitKey !== SCRYDEX_LORCANA_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY ||
+    (queryKind !== "cards" && queryKind !== "card") ||
+    !parentValue
+  )
+    return undefined;
+  // The old option cache key did not distinguish the set predicate.
+  return scrydexCountRequestFingerprint({ kind: "cards", productDomain: "lorcana", parentValue });
+}
+
+function scrydexCountRequest(input: ScrydexCountRequestInput): {
   path: string;
   query: Readonly<Record<string, string>>;
 } {
@@ -1833,9 +1866,7 @@ function scrydexCountRequest(input: Pick<ScrydexCountQuery, "kind" | "productDom
         path: "cards",
         query: {
           page: "1",
-          page_size: String(scrydexCardPageSize),
-          q: `printings:${input.parentValue}`,
-          select: input.productDomain === "lorcana" ? scrydexLorcanaCardSelect : scrydexCardSelect,
+          ...scrydexExpansionCardQuery(input.productDomain, input.parentValue),
         },
       }
     : {
@@ -1881,7 +1912,7 @@ async function getScrydexUsageReadiness(
   }
 
   try {
-    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options);
+    const body = await fetchScrydexJson(scrydexAccountUrl("usage", options), options, { redirect: "manual" });
     const usage = sanitizeScrydexUsage(body, (options.now ?? (() => new Date()))());
     const creditState = scrydexCreditState(usage);
     return {
@@ -1962,6 +1993,8 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
       if (latest && secondsSince(latest.attemptedAt, now()) < SCRYDEX_USAGE_FRESH_WITHIN_SECONDS) {
         return Promise.resolve(latest);
       }
+      // Diagnostics may read completed observations, but never create or join a shared refresh.
+      requireCatalogProviderActivityOutsideDiagnostic();
       pending ??= refresh(purpose).finally(() => {
         pending = null;
       });
@@ -1989,6 +2022,7 @@ function scrydexUsageSnapshot(observation: ScrydexUsageObservation | null): Prov
     totalCredits: checked?.readiness.totalCredits ?? null,
     remainingCredits: checked?.readiness.remainingCredits ?? null,
     usedCredits: checked?.readiness.usedCredits ?? null,
+    billingPeriod: checked?.readiness.billingPeriod ?? null,
     observedAt: checked?.observedAt ?? null,
     attemptedAt: observation?.attemptedAt ?? null,
     attemptState: !latest ? "not-configured" : latest.usageCheckState === "checked" ? "checked" : "unavailable",
@@ -2241,7 +2275,7 @@ function cardOptionItem(card: ScrydexOnePieceCard, expansionId: string): Provide
       printedNumber: card.printed_number,
       rarity: card.rarity,
       rarityCode: card.rarity_code,
-      type: card.type,
+      type: card.supertype ?? card.type,
       language: card.language,
       languageCode: card.language_code,
     }),
@@ -2264,11 +2298,27 @@ function sealedProductOptionItem(sealedProduct: ScrydexOnePieceSealedProduct, ex
   };
 }
 
-function sanitizeScrydexCard(value: JsonValue): ScrydexOnePieceCard {
+function mapScrydexImportCard(
+  value: JsonValue,
+  productDomain: ScrydexProductDomain,
+  scope: ProviderImportScope,
+): ScrydexOnePieceCard {
+  const card = sanitizeScrydexCard(value, productDomain);
+  if (productDomain !== "lorcana" || card.language_code !== undefined || card.language?.toLowerCase() !== "english") {
+    return card;
+  }
+  return {
+    ...card,
+    language_code: card.expansion?.language_code ?? scope.values.languageCode ?? scope.values.language ?? "en",
+  };
+}
+
+function sanitizeScrydexCard(value: JsonValue, productDomain: ScrydexProductDomain): ScrydexOnePieceCard {
   const record = jsonRecord(value);
   const printings = stringArrayValue(record.printings);
   const variants = sanitizeScrydexCardVariants(record.variants);
   const imageUrls = scrydexImageUrls(record.images);
+  const inkTypes = productDomain === "lorcana" ? stringArrayValue(record.ink_types) : [];
   return compactRecord({
     id: stringValue(record.id),
     name: stringValue(record.name),
@@ -2276,9 +2326,10 @@ function sanitizeScrydexCard(value: JsonValue): ScrydexOnePieceCard {
     printed_number: stringValue(record.printed_number),
     rarity: stringValue(record.rarity),
     rarity_code: stringValue(record.rarity_code),
-    type: stringValue(record.type),
-    ink: stringValue(record.ink ?? record.ink_color),
-    ink_color: stringValue(record.ink_color ?? record.ink),
+    type: productDomain === "one-piece" ? stringValue(record.type) : null,
+    supertype: productDomain === "lorcana" ? stringValue(record.supertype) : null,
+    ink_types: inkTypes.length > 0 ? inkTypes : null,
+    ink_type: productDomain === "lorcana" ? stringValue(record.ink_type) : null,
     tcgplayer_id: stringOrNumberValue(record.tcgplayer_id ?? record.tcgplayerId),
     imageUrls: imageUrls.length > 0 ? imageUrls : null,
     language: stringValue(record.language),
@@ -2460,10 +2511,14 @@ function scrydexBaseUrl(options: ScrydexOnePieceProviderAdapterOptions, productD
   return options.baseUrl ?? scrydexOnePieceBaseUrl;
 }
 
-function scrydexPrintingsSearchQuery(expansionId: string): string {
-  const normalized = requireString(expansionId, "Scrydex One Piece printings search requires a set value.");
+function scrydexExpansionCardQuery(productDomain: ScrydexProductDomain, expansionId: string) {
+  const normalized = requireString(expansionId, "Scrydex expansion card search requires a set value.");
   const queryValue = /^[a-z0-9_-]+$/i.test(normalized) ? normalized : `"${normalized.replace(/"/g, '\\"')}"`;
-  return `printings:${queryValue}`;
+  return {
+    page_size: String(scrydexCardPageSize),
+    q: `${productDomain === "lorcana" ? "expansion.id" : "printings"}:${queryValue}`,
+    select: productDomain === "lorcana" ? scrydexLorcanaCardSelect : scrydexCardSelect,
+  };
 }
 
 function absoluteScrydexUrl(
@@ -2641,15 +2696,15 @@ function recordValue(value: unknown, key: string): JsonValue | undefined {
 
 type ScrydexUsageBalances = Pick<
   ScrydexUsageReadiness,
-  "totalCredits" | "remainingCredits" | "usedCredits" | "overageCreditsConsumed"
+  "totalCredits" | "remainingCredits" | "usedCredits" | "overageCreditsConsumed" | "billingPeriod"
 >;
 
 // Scrydex returns usage in a `data` envelope: credits consumed, overage credits
 // consumed, and credits remaining for one billing period, with no allowance and no
 // update timestamp. Balances count only when that period covers the check instant.
 // The allowance is consumed plus remaining only while no overage was consumed;
-// otherwise it stays unreported rather than guessed. Daily usage and the period
-// bounds are read here and never retained.
+// otherwise it stays unreported rather than guessed. Daily usage is not retained.
+// Redacted period bounds are retained for spend admission.
 function sanitizeScrydexUsage(value: JsonValue, checkedAt: Date): ScrydexUsageBalances {
   const data = jsonRecord(recordValue(value, "data") ?? null);
   const periodStart = Date.parse(stringValue(data.period_start) ?? "");
@@ -2670,6 +2725,16 @@ function sanitizeScrydexUsage(value: JsonValue, checkedAt: Date): ScrydexUsageBa
     remainingCredits,
     usedCredits,
     overageCreditsConsumed,
+    billingPeriod:
+      overageCreditsConsumed === null ||
+      !z.iso.datetime({ offset: true }).safeParse(data.period_start).success ||
+      !z.iso.datetime({ offset: true }).safeParse(data.period_end).success
+        ? null
+        : {
+            startsAt: new Date(periodStart).toISOString(),
+            endsAt: new Date(periodEnd).toISOString(),
+            overageCreditsConsumed,
+          },
   };
 }
 

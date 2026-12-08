@@ -70,7 +70,10 @@ import {
   refreshSubscriptionStatus,
   resolveProjectionBlockedStream,
   saveSubscriptionCheckpoint,
+  subscriptionCheckpointsRequireRecoverySql,
 } from "./subscription-store";
+
+export { subscriptionCheckpointsRequireRecoverySql };
 
 export type SubscriptionReplayState = "idle" | "behind" | "running" | "caught-up" | "degraded" | "error";
 
@@ -343,6 +346,8 @@ class BatchEventApplyError extends Error {
   }
 }
 
+class BatchCascadeNeedsOwnTransaction extends Error {}
+
 function leaseFencingToken(context: ProjectionRunContext | undefined): string | null {
   return context?.fencingToken && /^\d+$/.test(context.fencingToken) ? context.fencingToken : null;
 }
@@ -524,6 +529,11 @@ export function createSubscriptionRunner(
     subscription.projectionTransactionBudgetEscalationMs,
   );
   const cascadeChunkSize = normalizeCascadeChunkSize(subscription.projectionCascadeChunkSize);
+  const batchBoundedCascades =
+    handlerKind === "projection" &&
+    subscription.checkpointBatchSize !== undefined &&
+    checkpointBatchSize > 1 &&
+    subscription.projectionCascadeChunkSize !== undefined;
   const subscriptionEventTypes = subscription.eventTypes ?? Object.keys(subscription.handlers).sort();
   const withProjectionTransaction: typeof runProjectionTransaction = (pool, context, work, telemetry, control) =>
     runProjectionTransaction(
@@ -755,19 +765,24 @@ export function createSubscriptionRunner(
       const storedCheckpoint = recoveryState.recoveryRequired ? null : recoveryState.checkpoint;
       const checkpoint = storedCheckpoint ?? ZERO_GLOBAL_POSITION;
       const errorSummary = await loadProjectionErrorSummary(targetPool, checkpointKey);
-      status.initialized = storedCheckpoint !== null;
-      status.recoveryRequired = recoveryState.recoveryRequired;
-      status.lastGlobalPosition = checkpoint;
-      status.sourceHeadGlobalPosition = await readSourceHeadGlobalPosition(sourcePool);
-      status.outstandingEventCount = calculateOutstandingEventCount(checkpoint, status.sourceHeadGlobalPosition);
-      applyLagMetrics(status);
-      status.blockedStreamCount = errorSummary.blockedStreamCount;
-      status.poisonEventCount = errorSummary.poisonEventCount;
-      if (status.state !== "running" && status.state !== "error") {
-        status.state = deriveSubscriptionReplayState(checkpoint, status.sourceHeadGlobalPosition, errorSummary);
+      const sourceHeadGlobalPosition = await readSourceHeadGlobalPosition(sourcePool);
+      const refreshedStatus = {
+        ...status,
+        initialized: storedCheckpoint !== null,
+        recoveryRequired: recoveryState.recoveryRequired,
+        lastGlobalPosition: checkpoint,
+        sourceHeadGlobalPosition,
+        outstandingEventCount: calculateOutstandingEventCount(checkpoint, sourceHeadGlobalPosition),
+        blockedStreamCount: errorSummary.blockedStreamCount,
+        poisonEventCount: errorSummary.poisonEventCount,
+        updatedAt: new Date().toISOString(),
+      };
+      applyLagMetrics(refreshedStatus);
+      if (refreshedStatus.state !== "running" && refreshedStatus.state !== "error") {
+        refreshedStatus.state = deriveSubscriptionReplayState(checkpoint, sourceHeadGlobalPosition, errorSummary);
       }
-      status.updatedAt = new Date().toISOString();
-      return { ...status };
+      Object.assign(status, refreshedStatus);
+      return refreshedStatus;
     },
     ...(subscription.inlineApply === true
       ? {
@@ -1201,10 +1216,9 @@ export function createSubscriptionRunner(
                     continue;
                   }
 
-                  // Single-event transaction-budget watchdog. `checkpointBatchSize === 1`
-                  // is the smallest replay unit — there is no smaller batch to fall back
-                  // to — so an event whose projection work can never fit its transaction
-                  // budget would otherwise roll back and be re-read forever, silently
+                  // Single-event transaction-budget watchdog. There is no smaller
+                  // replay unit to fall back to, so an event that can never fit its
+                  // transaction budget would roll back and be re-read forever,
                   // stalling the whole projection (and monopolising the shared runner
                   // slot). Once such an event has been stuck longer than the escalation
                   // budget, quarantine it as poison so the checkpoint advances and the
@@ -1212,7 +1226,7 @@ export function createSubscriptionRunner(
                   // path once the underlying handler is bounded. Only deterministic
                   // budget overruns escalate — ordinary transient blips still retry.
                   if (
-                    checkpointBatchSize === 1 &&
+                    (checkpointBatchSize === 1 || batchBoundedCascades) &&
                     isProjectionTransactionBudgetExceededError(error) &&
                     ((await loadSubscriptionApplicationAgeMs(targetPool, checkpointKey, String(event.id))) ?? 0) >=
                       transactionBudgetEscalationMs
@@ -1265,12 +1279,7 @@ export function createSubscriptionRunner(
           events: readonly SubscriptionTransportEvent[],
         ): Promise<SubscriptionBatchProgress> => {
           const progress = initialProgress();
-          // A single-event projection batch (the shape a `checkpointBatchSize`-1
-          // cascade projection produces once only one event is pending) supports the
-          // bounded/resumable cascade too, so a fan-out does not blow the budget just
-          // because it happened to be the last event in the stream. Multi-event
-          // batches never carry cascades (those projections commit per event).
-          const cascadeEvent = handlerKind !== "reaction" && events.length === 1 ? events[0] : undefined;
+          const singleEventCascade = handlerKind === "projection" && events.length === 1;
           let cascadeIncomplete = false;
           let cascadeRefreshed = 0;
           await withProjectionTransaction(
@@ -1327,7 +1336,7 @@ export function createSubscriptionRunner(
                 }
 
                 const cascadeController =
-                  cascadeEvent && String(cascadeEvent.id) === eventId
+                  singleEventCascade || batchBoundedCascades
                     ? createDbProjectionCascadeController(client, {
                         projectionKey: checkpointKey,
                         eventId,
@@ -1351,13 +1360,16 @@ export function createSubscriptionRunner(
                 }
                 context?.throwIfLeaseLost?.();
                 if (cascadeController?.isExhausted()) {
+                  // Roll back the batch before retrying in order, with the existing
+                  // per-event transactions that can commit a partial cascade safely.
+                  if (!singleEventCascade) throw new BatchCascadeNeedsOwnTransaction();
                   // The cascade committed a chunk but is not done; leave the event
                   // `started` and signal the pass so the checkpoint stays pinned.
                   cascadeIncomplete = true;
                   cascadeRefreshed = cascadeController.refreshedCount();
                   continue;
                 }
-                if (cascadeController) {
+                if (cascadeController && (!batchBoundedCascades || cascadeController.hasVisitedSite())) {
                   await clearCascadeProgress(client, checkpointKey, eventId);
                 }
                 completedEventIds.push(eventId);
@@ -1389,6 +1401,12 @@ export function createSubscriptionRunner(
           handlerKind === "reaction" || storedEvents.length > checkpointBatchSize
             ? await applyStoredEventsIndividually(events)
             : await applyStoredEventsAsBatch(events).catch((error: unknown) => {
+                if (
+                  error instanceof BatchCascadeNeedsOwnTransaction ||
+                  (batchBoundedCascades && isProjectionTransactionBudgetExceededError(error))
+                ) {
+                  return applyStoredEventsIndividually(events);
+                }
                 if (!(error instanceof BatchEventApplyError)) {
                   throw error;
                 }
@@ -1490,11 +1508,25 @@ export function resolveModuleSubscriptions(
       continue;
     }
 
+    const declaredGroups = resolveDeclaredProjectionGroups(entry);
     const projectionSourcesByName = new Map(
-      resolveDeclaredProjectionGroups(entry).map((group) => [group.projectionName, group.sourceContextNames]),
+      declaredGroups.map((group) => [group.projectionName, group.sourceContextNames]),
     );
+    const deferredProjectionNames = resolveDeferredProjectionNames(entry, declaredGroups);
     const declaredSubscriptions = entry.module.buildSubscriptions?.(entry.services) ?? [];
-    validateModuleSubscriptionDeclarations(entry, declaredSubscriptions);
+    validateModuleSubscriptionDeclarations(entry, declaredSubscriptions, deferredProjectionNames);
+    for (const declaration of entry.module.eventSubscriptions ?? []) {
+      if (
+        deferredProjectionNames.has(declaration.projectionName) &&
+        !mountedContextNames.has(declaration.sourceContextName) &&
+        declaration.sourceContextMount !== "when-mounted" &&
+        declaration.sourceContextMount !== "when-all-sources-mounted"
+      ) {
+        throw new Error(
+          `Context '${entry.contextName}' deferred subscription source '${declaration.sourceContextName}' is not mounted in the runtime.`,
+        );
+      }
+    }
     const inlineProjectionNames = new Set(
       entry.projectionHandlerSets.filter((set) => set.inlineApply === true).map((set) => set.projectionName),
     );
@@ -1550,9 +1582,21 @@ export class LocalProjectorSubscriptionDeclarationError extends Error {
 function validateModuleSubscriptionDeclarations(
   entry: MountedContextRuntimeEntry,
   builtSubscriptions: readonly BcEventSubscription[],
+  deferredProjectionNames: ReadonlySet<string>,
 ): void {
   const eventSubscriptions = entry.module.eventSubscriptions ?? [];
   const eventReactions = entry.module.eventReactions ?? [];
+
+  for (const projectionName of deferredProjectionNames) {
+    if (
+      builtSubscriptions.some((subscription) => subscription.projectionName === projectionName) ||
+      entry.projectionHandlerSets.some((set) => set.projectionName === projectionName)
+    ) {
+      throw new Error(
+        `Context '${entry.contextName}' deferred projection '${projectionName}' must not build handlers.`,
+      );
+    }
+  }
 
   for (const subscription of builtSubscriptions.filter(
     (candidate) => (candidate.handlerKind ?? "projection") === "projection",
@@ -1583,6 +1627,7 @@ function validateModuleSubscriptionDeclarations(
   }
 
   for (const declaration of eventSubscriptions) {
+    if (deferredProjectionNames.has(declaration.projectionName)) continue;
     const hasRegisteredHandler = builtSubscriptions.some(
       (subscription) =>
         (subscription.handlerKind ?? "projection") === "projection" &&
@@ -1628,6 +1673,62 @@ function resolveDeclaredProjectionGroups(entry: MountedContextRuntimeEntry): rea
   return entry.module.buildProjectionGroups?.(entry.services) ?? entry.module.projectionGroups ?? [];
 }
 
+export function resolveDeferredProjectionNames(
+  entry: MountedContextRuntimeEntry,
+  groups: readonly Pick<
+    BcProjectionGroup,
+    "projectionName" | "requiredDuringBootstrap" | "handlerKind" | "sourceContextNames"
+  >[],
+): ReadonlySet<string> {
+  const declarations = entry.module.eventSubscriptions ?? [];
+  const deferred = new Set<string>();
+  const checked = new Set<string>();
+  for (const { projectionName, deferUntilHostPort: portName } of declarations) {
+    if (portName === undefined || checked.has(projectionName)) continue;
+    if (
+      typeof portName !== "string" ||
+      !portName ||
+      portName !== portName.trim() ||
+      !entry.module.hostPorts?.some((port) => port.portName === portName)
+    ) {
+      throw new Error(`Context '${entry.contextName}' declares invalid or unknown deferUntilHostPort '${portName}'.`);
+    }
+    if (typeof entry.module.hasHostPort !== "function") {
+      throw new Error(`Context '${entry.contextName}' declares deferUntilHostPort but has no hasHostPort resolver.`);
+    }
+    const matchingGroups = groups.filter((group) => group.projectionName === projectionName);
+    const group = matchingGroups[0];
+    if (
+      matchingGroups.length !== 1 ||
+      !group ||
+      group.requiredDuringBootstrap !== false ||
+      (group.handlerKind ?? "projection") !== "projection"
+    ) {
+      throw new Error(
+        `Context '${entry.contextName}' host-port deferral requires exactly one non-required projection group '${projectionName}'.`,
+      );
+    }
+    const members = declarations.filter((candidate) => candidate.projectionName === projectionName);
+    if (
+      members.some((member) => member.deferUntilHostPort !== portName) ||
+      entry.module.eventReactions?.some((reaction) => reaction.reactionName === projectionName) ||
+      group.sourceContextNames.some((source) => !members.some((member) => member.sourceContextName === source)) ||
+      members.some((member) => !group.sourceContextNames.includes(member.sourceContextName))
+    ) {
+      throw new Error(
+        `Context '${entry.contextName}' host-port deferral cannot suppress a mixed or partial group '${projectionName}'; sources must match subscriptions.`,
+      );
+    }
+    const available = entry.module.hasHostPort(entry.services, portName);
+    if (typeof available !== "boolean") {
+      throw new Error(`Context '${entry.contextName}' hasHostPort '${portName}' must return a boolean.`);
+    }
+    if (!available) deferred.add(projectionName);
+    checked.add(projectionName);
+  }
+  return deferred;
+}
+
 function allProjectionSourcesMounted(
   subscription: BcEventSubscription,
   projectionSourcesByName: ReadonlyMap<string, readonly string[]>,
@@ -1641,6 +1742,17 @@ function allProjectionSourcesMounted(
   return sourceContextNames.every((sourceContextName) => mountedContextNames.has(sourceContextName));
 }
 
+const LOCAL_PROJECTION_SUBSCRIPTION_VERSION = 1;
+
+/** The checkpoint key of a context's own projection handler set (its local subscription). */
+export function localProjectionCheckpointKey(contextName: string, projectionName: string): string {
+  return createCheckpointKey({
+    projectionName,
+    sourceContextName: contextName,
+    subscriptionVersion: LOCAL_PROJECTION_SUBSCRIPTION_VERSION,
+  });
+}
+
 function createLocalProjectionSubscription(
   contextName: string,
   projection: BcProjectionHandlerSet,
@@ -1651,7 +1763,7 @@ function createLocalProjectionSubscription(
     handlerKind: "projection",
     sourceContextName: contextName,
     projectionName: projection.projectionName,
-    subscriptionVersion: 1,
+    subscriptionVersion: LOCAL_PROJECTION_SUBSCRIPTION_VERSION,
     handlers: projection.handlers,
     inlineApply: projection.inlineApply === true,
     eventTypes: projection.eventTypes,
@@ -1680,21 +1792,79 @@ function validateSubscriptionEventFilters(contextName: string, subscription: BcE
   }
 }
 
+const PROJECTION_DEPENDENCY_WAIT_EVENT_ID = "projectionDependencyWaitEventId";
+
+/**
+ * A transient failure raised by a handler that waits for another projection to
+ * apply the event first. A background runner retries it like any transient
+ * failure; a synchronous drain takes it as a reason for another pass, so the
+ * projection it waits on can catch up within the same drain.
+ */
+export function createProjectionDependencyWaitError(message: string, eventId: string): Error {
+  const error = createTransientProjectionError(message) as Error & {
+    [PROJECTION_DEPENDENCY_WAIT_EVENT_ID]: string;
+  };
+  error[PROJECTION_DEPENDENCY_WAIT_EVENT_ID] = eventId;
+  return error;
+}
+
+function projectionDependencyWaitEventId(error: unknown): string | null {
+  if (typeof error !== "object" || error === null || !(PROJECTION_DEPENDENCY_WAIT_EVENT_ID in error)) {
+    return null;
+  }
+  const eventId = (error as Record<string, unknown>)[PROJECTION_DEPENDENCY_WAIT_EVENT_ID];
+  return typeof eventId === "string" ? eventId : null;
+}
+
+/**
+ * Runs every runner until a pass applies nothing, and answers how many events
+ * the passes applied. A runner held by a dependency wait keeps the drain going
+ * while other runners still apply events or the held runner moves on to a
+ * later event; a pass that changes neither rethrows the wait, so a dependency
+ * that never catches up fails the drain instead of spinning.
+ */
+async function drainRunnerPasses(
+  runners: readonly ContextSubscriptionRunner[],
+  context?: ProjectionRunContext,
+): Promise<number> {
+  let totalProcessed = 0;
+  let previousHolds: string | null = null;
+
+  for (;;) {
+    let processed = 0;
+    const holds: { readonly key: string; readonly error: unknown }[] = [];
+
+    for (const runner of sortSubscriptionRunners(runners)) {
+      context?.throwIfLeaseLost?.();
+      try {
+        const result = await runner.runOnce(context);
+        processed += result.processed;
+      } catch (error) {
+        const heldEventId = projectionDependencyWaitEventId(error);
+        if (heldEventId === null) throw error;
+        holds.push({ key: `${runner.checkpointKey} ${heldEventId}`, error });
+      }
+    }
+    totalProcessed += processed;
+
+    if (holds.length === 0) {
+      if (processed === 0) return totalProcessed;
+      continue;
+    }
+
+    const holdKey = holds.map((hold) => hold.key).join("\n");
+    if (processed === 0 && holdKey === previousHolds) {
+      throw holds[0]!.error;
+    }
+    previousHolds = holdKey;
+  }
+}
+
 export async function drainSubscriptionRunners(
   runners: readonly ContextSubscriptionRunner[],
   context?: ProjectionRunContext,
 ): Promise<void> {
-  let processed = 0;
-
-  do {
-    processed = 0;
-
-    for (const runner of sortSubscriptionRunners(runners)) {
-      context?.throwIfLeaseLost?.();
-      const result = await runner.runOnce(context);
-      processed += result.processed;
-    }
-  } while (processed > 0);
+  await drainRunnerPasses(runners, context);
 }
 
 export async function drainLocalProjectionHandlerSets(
@@ -1757,18 +1927,8 @@ export async function retryLocalProjectionBlockedStream(
 export async function drainContextProcesses(
   processSet: ContextProcessSet,
   context?: ProjectionRunContext,
-): Promise<void> {
-  let processed = 0;
-
-  do {
-    processed = 0;
-
-    for (const runner of sortSubscriptionRunners(processSet.subscriptionRunners ?? [])) {
-      context?.throwIfLeaseLost?.();
-      const result = await runner.runOnce(context);
-      processed += result.processed;
-    }
-  } while (processed > 0);
+): Promise<number> {
+  return drainRunnerPasses(processSet.subscriptionRunners ?? [], context);
 }
 
 export async function syncContextSubscriptions(

@@ -13,7 +13,13 @@ import type {
   MountedContextRuntimeEntry,
   SubscriptionReplayState,
 } from "./subscriptions";
-import { drainContextProcesses, resolveModuleSubscriptions, sortSubscriptionRunners } from "./subscriptions";
+import {
+  drainContextProcesses,
+  resolveDeferredProjectionNames,
+  resolveModuleSubscriptions,
+  sortSubscriptionRunners,
+  subscriptionCheckpointsRequireRecoverySql,
+} from "./subscriptions";
 
 // Status-refresh fan-out is nested (groups x each group's subscription runners),
 // so this bound squares: at 4 it demanded up to 4 x 4 = 16 concurrent status
@@ -36,6 +42,8 @@ type ProjectionGroupRevisionAndGenerationRow = ProjectionGroupRevisionRow &
     generation_rebuilding_generation: unknown;
     generation_state: unknown;
     generation_started_at: unknown;
+    generation_target_projection_revision: unknown;
+    subscription_recovery_required: boolean;
   }>;
 
 type ProjectionGroupGenerationRow = Readonly<{
@@ -93,6 +101,7 @@ export type ContextProjectionGroupStatus = Readonly<{
 export type RefreshedContextProjectionGroupStatus = ContextProjectionGroupStatus &
   Readonly<{
     revisionSyncToken?: ProjectionGroupRevisionSyncCapture;
+    rebuildingProjectionRevision?: number | null;
   }>;
 
 export type ProjectionReplayContextSummary = Readonly<{
@@ -161,6 +170,13 @@ export type ContextProjectionGroup = Readonly<{
   ) => Promise<void>;
 }>;
 
+/** Runs projection work while the caller-owned group lease is held. */
+export type ProjectionGroupLeaseRunner = <T>(
+  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
+  signal: AbortSignal | undefined,
+  work: (context: ProjectionRunContext) => Promise<T>,
+) => Promise<T>;
+
 type ProjectionResetOptions = Readonly<{
   db?: PgQueryable;
   ownedTablesAlreadyTruncated?: boolean;
@@ -189,20 +205,26 @@ async function loadProjectionGroupRevision(
   targetContextName: string,
   projectionName: string,
   captureRevisionSyncToken: boolean,
+  checkpointKeys: readonly string[],
 ): Promise<
   Readonly<{
     revision: number | null;
     revisionSyncToken: ProjectionGroupRevisionSyncCapture;
     resetRequired: boolean;
+    rebuildingProjectionRevision: number | null | undefined;
   }>
 > {
+  // Capture recovery evidence and the generation token in the same statement snapshot.
+  const checkRecovery = checkpointKeys.length > 0;
   const result = captureRevisionSyncToken
     ? await db.query<ProjectionGroupRevisionAndGenerationRow>(
         `SELECT revision.projection_revision,
                 generation.active_generation AS generation_active_generation,
                 generation.rebuilding_generation AS generation_rebuilding_generation,
                 generation.state AS generation_state,
-                generation.started_at::text AS generation_started_at
+                generation.target_projection_revision AS generation_target_projection_revision,
+                generation.started_at::text AS generation_started_at,
+                ${checkRecovery ? subscriptionCheckpointsRequireRecoverySql(3) : "FALSE"} AS subscription_recovery_required
          FROM (VALUES ($1::text, $2::text)) AS requested(target_context_name, projection_name)
          LEFT JOIN ${PROJECTION_GROUP_REVISIONS_TABLE} AS revision
            ON revision.target_context_name = requested.target_context_name
@@ -210,7 +232,7 @@ async function loadProjectionGroupRevision(
          LEFT JOIN ${PROJECTION_GROUP_GENERATIONS_TABLE} AS generation
            ON generation.target_context_name = requested.target_context_name
           AND generation.projection_name = requested.projection_name`,
-        [targetContextName, projectionName],
+        checkRecovery ? [targetContextName, projectionName, checkpointKeys] : [targetContextName, projectionName],
       )
     : await db.query<ProjectionGroupRevisionRow>(
         `SELECT revision.projection_revision
@@ -223,7 +245,7 @@ async function loadProjectionGroupRevision(
   const row = result.rows[0];
   const revision = row?.projection_revision == null ? null : assertProjectionRevision(Number(row.projection_revision));
   if (!captureRevisionSyncToken || !row) {
-    return { revision, revisionSyncToken: undefined, resetRequired: false };
+    return { revision, revisionSyncToken: undefined, resetRequired: false, rebuildingProjectionRevision: undefined };
   }
 
   const generationRow = row as ProjectionGroupRevisionAndGenerationRow;
@@ -235,7 +257,13 @@ async function loadProjectionGroupRevision(
 
   return {
     revision,
-    resetRequired: generation?.state === "failed",
+    resetRequired: generation?.state === "failed" || generationRow.subscription_recovery_required === true,
+    rebuildingProjectionRevision:
+      generation?.state === "rebuilding"
+        ? generationRow.generation_target_projection_revision == null
+          ? null
+          : assertProjectionRevision(Number(generationRow.generation_target_projection_revision))
+        : undefined,
     revisionSyncToken:
       generationRow.generation_active_generation === null &&
       generationRow.generation_rebuilding_generation === null &&
@@ -357,7 +385,7 @@ async function saveProjectionGroupRevision(
 
 async function startProjectionGroupGenerationRebuild(
   db: PgQueryable,
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
+  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName" | "projectionRevision">,
   context?: ProjectionRunContext,
 ): Promise<ProjectionGroupRevisionSyncToken> {
   context?.throwIfLeaseLost?.();
@@ -367,6 +395,7 @@ async function startProjectionGroupGenerationRebuild(
        projection_name,
        active_generation,
        rebuilding_generation,
+       target_projection_revision,
        previous_generation,
        previous_generation_retain_until,
        state,
@@ -374,7 +403,7 @@ async function startProjectionGroupGenerationRebuild(
        started_at,
        cutover_at,
        updated_at
-     ) VALUES ($1, $2, 1, 2, NULL, NULL, 'rebuilding', $3, clock_timestamp(), NULL, now())
+     ) VALUES ($1, $2, 1, 2, $4, NULL, NULL, 'rebuilding', $3, clock_timestamp(), NULL, now())
      ON CONFLICT (target_context_name, projection_name)
      DO UPDATE SET
        rebuilding_generation = GREATEST(
@@ -382,12 +411,13 @@ async function startProjectionGroupGenerationRebuild(
          COALESCE(generation.rebuilding_generation, generation.active_generation)
        ) + 1,
        state = 'rebuilding',
+       target_projection_revision = EXCLUDED.target_projection_revision,
        operation_id = EXCLUDED.operation_id,
        started_at = GREATEST(EXCLUDED.started_at, generation.started_at + interval '1 microsecond'),
        cutover_at = NULL,
        updated_at = EXCLUDED.updated_at
      RETURNING rebuilding_generation, started_at::text`,
-    [group.targetContextName, group.projectionName, context?.operationId ?? null],
+    [group.targetContextName, group.projectionName, context?.operationId ?? null, group.projectionRevision],
   );
   return assertProjectionGroupRevisionSyncToken({
     generation: String(result.rows[0]?.rebuilding_generation),
@@ -397,7 +427,7 @@ async function startProjectionGroupGenerationRebuild(
 
 async function completeProjectionGroupGenerationRebuild(
   db: PgQueryable,
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
+  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName" | "projectionRevision">,
   expectedToken: ProjectionGroupRevisionSyncToken,
   context?: ProjectionRunContext,
 ): Promise<boolean> {
@@ -416,13 +446,15 @@ async function completeProjectionGroupGenerationRebuild(
        AND generation.projection_name = $2
        AND generation.state = 'rebuilding'
        AND generation.rebuilding_generation = $3::bigint
-       AND generation.started_at = $4::timestamptz`,
+       AND generation.started_at = $4::timestamptz
+       AND generation.target_projection_revision = $6`,
     [
       group.targetContextName,
       group.projectionName,
       assertProjectionGroupRevisionSyncToken(expectedToken).generation,
       expectedToken.startedAt,
       context?.operationId ?? null,
+      group.projectionRevision,
     ],
   );
   return result.rowCount === 1;
@@ -457,7 +489,7 @@ async function failProjectionGroupGenerationRebuild(
 
 async function markProjectionGroupRebuilding(
   db: PgQueryable,
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
+  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName" | "projectionRevision">,
   context: ProjectionRunContext | undefined,
   expectedToken?: ProjectionGroupRevisionSyncToken,
 ): Promise<ProjectionGroupRevisionSyncToken> {
@@ -472,8 +504,9 @@ async function markProjectionGroupRebuilding(
          AND generation.state = 'rebuilding'
          AND generation.rebuilding_generation = $3::bigint
          AND generation.started_at = $4::timestamptz
+         AND generation.target_projection_revision = $5
        FOR UPDATE`,
-      [group.targetContextName, group.projectionName, token.generation, token.startedAt],
+      [group.targetContextName, group.projectionName, token.generation, token.startedAt, group.projectionRevision],
     );
     if (!result.rows[0]) {
       throw new Error(
@@ -488,7 +521,7 @@ async function markProjectionGroupRebuilding(
 
 async function settleProjectionGroupGeneration(
   db: PgQueryable,
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
+  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName" | "projectionRevision">,
   expectedToken: ProjectionGroupRevisionSyncCapture,
 ): Promise<boolean> {
   if (expectedToken === undefined) {
@@ -537,12 +570,14 @@ async function settleProjectionGroupGeneration(
        AND generation.projection_name = $2
        AND generation.state = 'rebuilding'
        AND generation.rebuilding_generation = $3::bigint
-       AND generation.started_at = $4::timestamptz`,
+       AND generation.started_at = $4::timestamptz
+       AND generation.target_projection_revision = $5`,
     [
       group.targetContextName,
       group.projectionName,
       assertProjectionGroupRevisionSyncToken(expectedToken).generation,
       expectedToken.startedAt,
+      group.projectionRevision,
     ],
   );
   return result.rowCount === 1;
@@ -679,7 +714,10 @@ function sortProjectionGroups(groups: readonly ContextProjectionGroup[]): readon
   });
 }
 
-function resolveContextProjectionGroups(entry: MountedContextRuntimeEntry): readonly ContextProjectionGroup[] {
+function resolveContextProjectionGroups(
+  entry: MountedContextRuntimeEntry,
+  subscriptionRunners: readonly ContextSubscriptionRunner[],
+): readonly ContextProjectionGroup[] {
   const declaredGroups: readonly BcProjectionGroup[] =
     entry.module.buildProjectionGroups?.(entry.services) ??
     (entry.module.projectionGroups ?? []).map((group) => ({ ...group }));
@@ -725,6 +763,12 @@ function resolveContextProjectionGroups(entry: MountedContextRuntimeEntry): read
     const revisionStale = () =>
       revisionState.storedProjectionRevision !== null && revisionState.storedProjectionRevision !== projectionRevision;
     const customReset = group.reset;
+    const groupRunners = sortSubscriptionRunners(
+      subscriptionRunners.filter(
+        (runner) => runner.targetContextName === entry.contextName && runner.projectionName === group.projectionName,
+      ),
+    );
+    const checkpointKeys = groupRunners.map((runner) => runner.checkpointKey);
 
     return {
       projectionName: group.projectionName,
@@ -739,7 +783,7 @@ function resolveContextProjectionGroups(entry: MountedContextRuntimeEntry): read
       resetStrategy: group.resetStrategy,
       hasCustomReset: Boolean(customReset),
       requiredDuringBootstrap: group.requiredDuringBootstrap ?? false,
-      subscriptionRunners: [],
+      subscriptionRunners: groupRunners,
       targetPool: entry.pool,
       reset: customReset
         ? async (context, options) => {
@@ -779,14 +823,17 @@ function resolveContextProjectionGroups(entry: MountedContextRuntimeEntry): read
         subscriptions: [],
       }),
       refreshStatus: async (options) => {
+        const capturesToken = options?.captureRevisionSyncToken === true;
+        const usesTruncateReset = group.resetStrategy === "truncate-owned-tables";
         const revision = await loadProjectionGroupRevision(
           entry.pool,
           entry.contextName,
           group.projectionName,
-          options?.captureRevisionSyncToken === true || group.resetStrategy === "truncate-owned-tables",
+          capturesToken || usesTruncateReset,
+          capturesToken && usesTruncateReset ? checkpointKeys : [],
         );
         revisionState.storedProjectionRevision = revision.revision;
-        revisionState.recoveryRequired = group.resetStrategy === "truncate-owned-tables" && revision.resetRequired;
+        revisionState.recoveryRequired = usesTruncateReset && revision.resetRequired;
         revisionState.updatedAt = new Date().toISOString();
         const status: RefreshedContextProjectionGroupStatus = {
           projectionName: group.projectionName,
@@ -810,13 +857,17 @@ function resolveContextProjectionGroups(entry: MountedContextRuntimeEntry): read
           subscriptions: [],
         };
         return options?.captureRevisionSyncToken
-          ? { ...status, revisionSyncToken: revision.revisionSyncToken }
+          ? {
+              ...status,
+              revisionSyncToken: revision.revisionSyncToken,
+              rebuildingProjectionRevision: revision.rebuildingProjectionRevision,
+            }
           : status;
       },
       startGenerationRebuild: (context) =>
         startProjectionGroupGenerationRebuild(
           entry.pool,
-          { targetContextName: entry.contextName, projectionName: group.projectionName },
+          { targetContextName: entry.contextName, projectionName: group.projectionName, projectionRevision },
           context,
         ),
       completeGenerationRebuild: async (expectedToken, context) => {
@@ -868,7 +919,8 @@ export function resolveModuleProjectionGroups(
       continue;
     }
 
-    const contextGroups = resolveContextProjectionGroups(entry);
+    const contextGroups = resolveContextProjectionGroups(entry, subscriptionRunners);
+    const deferredProjectionNames = resolveDeferredProjectionNames(entry, contextGroups);
 
     for (const group of contextGroups) {
       if (group.sourceContextNames.length === 0) {
@@ -878,19 +930,17 @@ export function resolveModuleProjectionGroups(
       }
 
       const optionalSourceContextNames = new Set(group.optionalSourceContextNames);
-      const groupRunners = sortSubscriptionRunners(
-        subscriptionRunners.filter(
-          (runner) => runner.targetContextName === entry.contextName && runner.projectionName === group.projectionName,
-        ),
-      );
+      const groupRunners = group.subscriptionRunners;
+      const deferred = deferredProjectionNames.has(group.projectionName);
       if (
+        !deferred &&
         group.sourceContextMount === "when-all-sources-mounted" &&
         !group.sourceContextNames.every((sourceContextName) => mountedContextNames.has(sourceContextName))
       ) {
         continue;
       }
 
-      if (groupRunners.length === 0) {
+      if (!deferred && groupRunners.length === 0) {
         const onlyUnmountedOptionalSources = group.sourceContextNames.every(
           (sourceContextName) =>
             optionalSourceContextNames.has(sourceContextName) && !mountedContextNames.has(sourceContextName),
@@ -909,6 +959,29 @@ export function resolveModuleProjectionGroups(
           );
         }
         ownedTableOwners.set(ownershipKey, group.projectionName);
+      }
+
+      if (deferred) {
+        if (
+          groupRunners.length > 0 ||
+          entry.projectionHandlerSets.some((set) => set.projectionName === group.projectionName)
+        ) {
+          throw new Error(
+            `Context '${entry.contextName}' deferred projection '${group.projectionName}' must not have runners or local handlers.`,
+          );
+        }
+        const missingSources = group.sourceContextNames.filter(
+          (source) =>
+            !mountedContextNames.has(source) &&
+            !optionalSourceContextNames.has(source) &&
+            group.sourceContextMount !== "when-all-sources-mounted",
+        );
+        if (missingSources.length > 0) {
+          throw new Error(
+            `Context '${entry.contextName}' deferred projection '${group.projectionName}' sources are not mounted: ${missingSources.join(", ")}.`,
+          );
+        }
+        continue;
       }
 
       const groupHandlerKind = group.handlerKind ?? "projection";
@@ -956,7 +1029,6 @@ export function resolveModuleProjectionGroups(
 
       groups.push({
         ...group,
-        subscriptionRunners: groupRunners,
         getStatus: () => {
           const baseStatus = group.getStatus();
           const subscriptions = groupRunners.map((runner) => runner.getStatus());
@@ -1199,6 +1271,7 @@ async function resolveTruncateResetGroups(
 export async function syncLocalProjectionGroups(
   entry: MountedContextRuntimeEntry,
   context?: ProjectionRunContext,
+  runWithLease?: ProjectionGroupLeaseRunner,
 ): Promise<void> {
   const localNames = new Set(entry.projectionHandlerSets.map((set) => set.projectionName));
   const declaredGroups = entry.module.buildProjectionGroups?.(entry.services) ?? entry.module.projectionGroups ?? [];
@@ -1215,7 +1288,11 @@ export async function syncLocalProjectionGroups(
   };
   const runners = resolveModuleSubscriptions([localEntry]);
   for (const group of resolveModuleProjectionGroups([localEntry], runners)) {
-    await syncProjectionGroup(group, context);
+    if (runWithLease) {
+      await runWithLease(group, context?.signal, (leaseContext) => syncProjectionGroup(group, leaseContext));
+    } else {
+      await syncProjectionGroup(group, context);
+    }
   }
 }
 
@@ -1267,10 +1344,13 @@ export async function syncContextProjectionGroups(
   runtime: Readonly<{
     mountedContexts: readonly MountedContextRuntimeEntry[];
     projectionGroups: readonly ContextProjectionGroup[];
+    subscriptionRunners?: readonly ContextSubscriptionRunner[];
   }>,
   contextName: string,
   options: Readonly<{
     requiredOnly?: boolean;
+    context?: ProjectionRunContext;
+    runWithLease?: ProjectionGroupLeaseRunner;
   }> = {},
 ): Promise<void> {
   const targetContext = runtime.mountedContexts.find((entry) => entry.contextName === contextName);
@@ -1285,17 +1365,93 @@ export async function syncContextProjectionGroups(
   );
 
   if (groups.length === 0) {
-    await drainContextProcesses({
-      subscriptionRunners: runtime.projectionGroups
-        .filter((group) => group.targetContextName === contextName)
-        .flatMap((group) => group.subscriptionRunners),
-    });
+    const allContextGroups = sortProjectionGroups(
+      runtime.projectionGroups.filter((group) => group.targetContextName === contextName),
+    );
+    if (options.runWithLease && allContextGroups.length === 0) {
+      const ungroupedRunners =
+        runtime.subscriptionRunners?.filter((runner) => runner.targetContextName === contextName) ?? [];
+      if (ungroupedRunners.length > 0) {
+        throw new Error(`Runtime has ungrouped subscriptions for '${contextName}'; refusing an unleased seed drain.`);
+      }
+    }
+    let processed: number;
+    do {
+      processed = 0;
+      for (const group of allContextGroups) {
+        if (options.runWithLease) {
+          processed += await options.runWithLease(group, options.context?.signal, (leaseContext) =>
+            drainContextProcesses(
+              { subscriptionRunners: group.subscriptionRunners },
+              mergeProjectionRunContexts(options.context, leaseContext),
+            ),
+          );
+        } else {
+          processed += await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, options.context);
+        }
+      }
+    } while (processed > 0);
     return;
   }
 
   for (const group of groups) {
-    await syncProjectionGroup(group);
+    if (options.runWithLease) {
+      await options.runWithLease(group, options.context?.signal, (leaseContext) =>
+        syncProjectionGroup(group, leaseContext),
+      );
+    } else {
+      await syncProjectionGroup(group, options.context);
+    }
   }
+}
+
+/** Drain every declared projection group, optionally fencing each group. */
+export async function drainProjectionGroups(
+  runtime: Readonly<{
+    projectionGroups: readonly ContextProjectionGroup[];
+    subscriptionRunners?: readonly ContextSubscriptionRunner[];
+  }>,
+  context?: ProjectionRunContext,
+  runWithLease?: ProjectionGroupLeaseRunner,
+): Promise<void> {
+  if (runWithLease && runtime.subscriptionRunners) {
+    const groupedRunnerKeys = new Set(
+      runtime.projectionGroups.flatMap((group) => group.subscriptionRunners.map((runner) => runner.checkpointKey)),
+    );
+    const ungroupedRunners = runtime.subscriptionRunners.filter(
+      (runner) => !groupedRunnerKeys.has(runner.checkpointKey),
+    );
+    if (ungroupedRunners.length > 0) {
+      throw new Error("Runtime has ungrouped subscriptions; refusing an unleased seed drain.");
+    }
+  }
+  let processed: number;
+  do {
+    processed = 0;
+    for (const group of sortProjectionGroups(runtime.projectionGroups)) {
+      const drain = (leaseContext: ProjectionRunContext) =>
+        drainContextProcesses(
+          { subscriptionRunners: group.subscriptionRunners },
+          mergeProjectionRunContexts(context, leaseContext),
+        );
+      if (runWithLease) {
+        processed += await runWithLease(group, context?.signal, drain);
+      } else {
+        processed += await drainContextProcesses({ subscriptionRunners: group.subscriptionRunners }, context);
+      }
+    }
+  } while (processed > 0);
+}
+
+function mergeProjectionRunContexts(
+  outer: ProjectionRunContext | undefined,
+  leased: ProjectionRunContext,
+): ProjectionRunContext {
+  return {
+    ...outer,
+    ...leased,
+    settleIdleCheckpoints: outer?.settleIdleCheckpoints,
+  };
 }
 
 export function getProjectionGroup(

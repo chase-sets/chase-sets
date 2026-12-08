@@ -48,14 +48,20 @@ pnpm run dev
 platform control database and per-context databases, and runs platform
 bootstrap scripts with sandbox database URLs.
 
+PostgreSQL 18 uses a new sandbox volume, `chase-sets-postgres-18-dev-data`,
+mounted at `/var/lib/postgresql`. The old PostgreSQL 16 volume is left
+untouched; a fresh bootstrap does not migrate its databases. If you need
+existing local data, stop application writes and make a logical backup
+with the PostgreSQL 16 sandbox before switching. Restore into the new
+sandbox and verify the data before retiring the old volume. Do not point
+PostgreSQL 18 at a PostgreSQL 16 data directory or run sandbox cleanup to
+perform an upgrade.
+
 `pnpm run dev` runs the full local system for the current sandbox. Focused
 targets are also sandbox-aware:
 
 ```bash
 pnpm run dev:admin-web
-pnpm run dev:marketplace
-pnpm run dev:marketplace-full
-pnpm run dev:public-web
 pnpm run dev:platform-api
 pnpm run dev:platform-worker
 ```
@@ -183,8 +189,7 @@ To verify isolation manually:
 3. Run `pnpm run dev:bootstrap` in both worktrees.
 4. Run `pnpm run test:db` in both worktrees, either sequentially or at the same
    time.
-5. Start `pnpm run dev:marketplace-full` in one worktree and `pnpm run
-   dev:public-web` in the other.
+5. Start `pnpm run dev:admin-web` in both worktrees.
 6. Use each doctor output to target the correct local URLs.
 7. Run `pnpm run sandbox:clean` in one worktree and confirm the other worktree's
    Compose project and URLs continue working.

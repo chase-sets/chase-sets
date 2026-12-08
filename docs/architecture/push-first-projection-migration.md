@@ -31,7 +31,7 @@ An explicit opt-out (`projectionPushOptOuts` in `projection-push-migration.ts`) 
 
 The validator also rejects opt-outs naming unknown projection groups and duplicates. **Current opt-out count: 0.** Every projection group on the platform is push-first eligible or enabled.
 
-## Projection Groups (173)
+## Projection Groups (193)
 
 Bold source contexts are staging-enabled in the registry. `Enabled` counts sources with relay fan-out enabled.
 
@@ -46,9 +46,14 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `auth:auth-agent-order-webhook-projection` | Auth | fulfillment, **ordering**, **payments** | push-eligible | 2/3 |
 | `auth:auth-session-projection` | Auth | auth | push-eligible | 0/1 |
 | `catalog:catalog-admin-catalog-item-projection` | Catalog | **catalog** | push-enabled | 1/1 |
+| `catalog:catalog-alias-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-attention-dismissal-projection` | Catalog | **catalog** | push-enabled | 1/1 |
+| `catalog:catalog-blueprint-projection` | Catalog | **catalog** | push-enabled | 1/1 |
+| `catalog:catalog-display-template-projection` | Catalog | **catalog** | push-enabled | 1/1 |
+| `catalog:catalog-field-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-item-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-product-contents-projection` | Catalog | **catalog** | push-enabled | 1/1 |
+| `catalog:catalog-product-measure-resolution` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-provider-scope-mapping-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-scope-registry-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-source-observation-projection` | Catalog | **catalog** | push-enabled | 1/1 |
@@ -69,6 +74,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `checkout:checkout.payment-affordance-projection` | Checkout | **payments** | push-enabled | 1/1 |
 | `checkout:checkout.payment-summary-projection` | Checkout | **payments** | push-enabled | 1/1 |
 | `checkout:checkout.cart-projection` | Checkout | **checkout** | push-enabled | 1/1 |
+| `checkout:checkout.offer-standing-projection` | Checkout | **marketplace** | push-enabled | 1/1 |
 | `checkout:checkout.sell-list-projection` | Checkout | **marketplace** | push-enabled | 1/1 |
 | `checkout:checkout.session-projection` | Checkout | **checkout** | push-enabled | 1/1 |
 | `collections:collections-saved-list-valuation-projection` | Collections | collections, pricing | push-eligible | 0/2 |
@@ -82,7 +88,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `customer-feedback:customer-feedback-case-attention-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-csat-analytics-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-csat-invitation-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
-| `customer-feedback:customer-feedback-csat-outcome-fact-projection` | Customer Feedback | auth, identity, discovery | push-eligible | 0/3 |
+| `customer-feedback:customer-feedback-csat-outcome-fact-projection` | Customer Feedback | auth, identity, discovery, fulfillment, payments, settlement, platform-operations, marketplace, inventory | push-eligible | 0/9 |
 | `customer-feedback:customer-feedback-feedback-case-opening` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-feedback-case-projection` | Customer Feedback | customer-feedback | push-eligible | 0/1 |
 | `customer-feedback:customer-feedback-notification-delivery-recording` | Customer Feedback | notifications | push-eligible | 0/1 |
@@ -95,6 +101,8 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `discovery:discovery-product-alert-page-projection` | Discovery | discovery | push-eligible | 0/1 |
 | `discovery:discovery-saved-list-picker-projection` | Discovery | collections | push-eligible | 0/1 |
 | `discovery:discovery-search-item-projection` | Discovery | **catalog** | push-enabled | 1/1 |
+| `discovery:discovery.offer-standing-projection` | Discovery | **marketplace** | push-enabled | 1/1 |
+| `discovery:platform-policy-document-projection` | Discovery | discovery | push-eligible | 0/1 |
 | `fulfillment:fulfillment-account-projection` | Fulfillment | **identity** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-order-source-projection` | Fulfillment | **ordering** | push-enabled | 1/1 |
 | `fulfillment:fulfillment-order-group-admission-subscription` | Fulfillment | **ordering** | push-enabled | 1/1 |
@@ -110,6 +118,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `identity:identity-founders-cohort-projection` | Identity | **identity** | push-enabled | 1/1 |
 | `identity:identity-invitation-projection` | Identity | **identity** | push-enabled | 1/1 |
 | `identity:identity-membership-projection` | Identity | **identity** | push-enabled | 1/1 |
+| `identity:identity-profile-redaction-reaction` | Identity | **platform-operations** | push-enabled | 1/1 |
 | `identity:identity-shipping-address-projection` | Identity | **identity** | push-enabled | 1/1 |
 | `identity:identity-user-preferences-projection` | Identity | **identity** | push-enabled | 1/1 |
 | `identity:identity-user-projection` | Identity | **identity** | push-enabled | 1/1 |
@@ -150,6 +159,9 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `marketplace:marketplace-seller-metrics-shipment-source-projection` | Marketplace | fulfillment | push-eligible | 0/1 |
 | `marketplace:marketplace-seller-metrics-support-source-projection` | Marketplace | **platform-operations** | push-enabled | 1/1 |
 | `marketplace:marketplace-settlement-negative-balance-projection` | Marketplace | **settlement** | push-enabled | 1/1 |
+| `marketplace:marketplace.buyer-payment-instrument-projection` | Marketplace | **payments** | push-enabled | 1/1 |
+| `marketplace:marketplace.offer-payment-authorization-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
+| `marketplace:marketplace.offer-payment-authorization-reconcile` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `marketplace:platform-policy-document-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `notifications:notifications-source-facts-outbox-projection` | Notifications | customer-feedback, fulfillment, **inventory**, **marketplace**, **ordering**, **platform-operations**, **settlement** | push-eligible | 5/7 |
 | `ordering:ordering-account-projection` | Ordering | **identity** | push-enabled | 1/1 |
@@ -164,7 +176,8 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `ordering:ordering-payment-capture` | Ordering | **payments** | push-enabled | 1/1 |
 | `ordering:ordering-postage-policy-projection` | Ordering | **ordering** | push-enabled | 1/1 |
 | `ordering:ordering-support-cancellation` | Ordering | **platform-operations** | push-enabled | 1/1 |
-| `payments:payments-account-risk-source-projection` | Payments | **identity**, **payments** | push-enabled | 2/2 |
+| `ordering:platform-policy-document-projection` | Ordering | **ordering** | push-enabled | 1/1 |
+| `payments:payments-account-risk-source-projection` | Payments | **payments**, **settlement** | push-enabled | 2/2 |
 | `payments:payments-dispute-evidence-submission` | Payments | **payments** | push-enabled | 1/1 |
 | `payments:payments-fulfillment-dispute-evidence-source-projection` | Payments | fulfillment | push-eligible | 0/1 |
 | `payments:payments-fraud-alert-projection` | Payments | **payments** | push-enabled | 1/1 |
@@ -206,7 +219,8 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `public-presence:public-presence-waitlist-projection` | Public Presence | **public-presence** | push-enabled | 1/1 |
 | `public-presence:public-presence-waitlist-transactional-email-projection` | Public Presence | **public-presence** | push-enabled | 1/1 |
 | `settlement:platform-policy-document-projection` | Settlement | **settlement** | push-enabled | 1/1 |
-| `settlement:settlement-account-risk-source-projection` | Settlement | **identity**, **marketplace**, **payments** | push-enabled | 3/3 |
+| `settlement:settlement-account-risk-source-projection` | Settlement | **identity**, **marketplace**, **payments**, **settlement** | push-enabled | 4/4 |
+| `settlement:settlement-payout-review-hold-migration` | Settlement | **identity** | push-enabled | 1/1 |
 | `settlement:settlement-fulfillment-source-projection` | Settlement | fulfillment | push-eligible | 0/1 |
 | `settlement:settlement-liability-allocation-reserve-projection` | Settlement | **platform-operations** | push-enabled | 1/1 |
 | `settlement:settlement-inventory-recovery-workflow` | Settlement | **inventory** | push-enabled | 1/1 |
@@ -217,20 +231,26 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `settlement:settlement-support-hold-lifecycle-projection` | Settlement | **platform-operations** | push-enabled | 1/1 |
 | `settlement:settlement-support-hold-projection` | Settlement | **payments**, **platform-operations**, **settlement** | push-enabled | 3/3 |
 
-Totals: 130 `push-enabled`, 42 `push-eligible`, 0 `disabled`, 0 `opted-out`.
+Totals: 147 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
 
-## Read-After-Write Route Inventory (85)
+## Read-After-Write Route Inventory (93)
 
 Every route inventory entry keeps its exact durable wait or carries an owner-approved exception recorded in the owning context's `context.json` (validated by #1233). "Wave posture" describes whether commits behind the route's freshness dependencies currently emit push wakes in staging; exact waits and recovery contracts hold in every posture.
 
 | Route entry | Owning context | Risk | Freshness contract | Wave posture (staging) |
 | --- | --- | --- | --- | --- |
+| `auth.admin-current-session-fresh-read` | auth | important | exact wait | deferred until wave 3 |
 | `auth.browser-registration-identity-freshness-carrier` | auth | important | accepted exception (auth, review 2026-07-31) | deferred until wave 4 |
 | `auth.current-session-fresh-read` | auth | critical | exact wait | deferred until wave 4 |
+| `auth.guest-payment-claim-eligibility` | auth | critical | exact wait | deferred until wave 3 |
 | `auth.session-detail-self-refresh` | auth | important | exact wait | deferred until wave 4 |
 | `channels.publication-settings-to-detail` | channels | important | exact wait | deferred until wave 4 |
 | `channels.activation-to-manual-sync` | channels | important | exact wait | deferred until wave 4 |
 | `channels.connect-to-detail` | channels | important | exact wait | deferred until wave 4 |
+| `catalog.item-detail-self-refresh` | catalog | important | exact wait | push-accelerated |
+| `catalog.item-list-self-refresh` | catalog | important | exact wait | push-accelerated |
+| `catalog.product-contents-contained-self-refresh` | catalog | important | exact wait | push-accelerated |
+| `catalog.product-contents-container-self-refresh` | catalog | important | exact wait | push-accelerated |
 | `checkout.cart-self-refresh` | checkout | critical | exact wait | push-accelerated |
 | `checkout.guest-cart-add-line-handoff` | checkout | critical | exact wait | push-accelerated |
 | `checkout.guest-sell-list-add-line-handoff` | checkout | critical | exact wait | push-accelerated |
@@ -250,9 +270,6 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `commercial-terms.agreement-update-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.schedule-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.schedule-update-to-home` | commercial-terms | important | exact wait | push-accelerated |
-| `discovery.item-detail-add-to-cart-semantic-handoff` | discovery | critical | not-post-write-read exception (discovery, review 2026-07-31) | poll-bounded until wave 3 |
-| `discovery.item-detail-add-to-sell-list-semantic-handoff` | discovery | critical | not-post-write-read exception (discovery, review 2026-07-31) | poll-bounded until wave 3 |
-| `discovery.item-detail-checkout-handoff` | discovery | important | not-post-write-read exception (discovery, review 2026-07-31) | poll-bounded until wave 3 |
 | `discovery.item-detail-listing-publication-self-refresh` | discovery | critical | exact wait | poll-bounded until wave 3 |
 | `discovery.saved-list-addition-picker-self-refresh` | discovery | critical | exact wait | deferred until wave 4 |
 | `discovery.item-detail-ship-from-setup-self-refresh` | discovery | important | not-post-write-read exception (discovery, review 2026-07-31) | poll-bounded until wave 3 |
@@ -286,6 +303,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `marketplace.listing-availability-self-refresh` | marketplace | important | exact wait | push-accelerated |
 | `marketplace.listing-create-from-list-to-detail` | marketplace | critical | exact wait | push-accelerated |
 | `marketplace.listing-create-to-detail` | marketplace | critical | exact wait | push-accelerated |
+| `marketplace.listing-evidence-policy-write-to-overview` | marketplace | important | exact wait | push-accelerated |
 | `marketplace.listing-fee-lock-self-refresh` | marketplace | important | exact wait | push-accelerated |
 | `marketplace.listing-inventory-self-refresh` | marketplace | important | exact wait | push-accelerated |
 | `marketplace.listing-list-self-refresh` | marketplace | important | exact wait | push-accelerated |
@@ -294,6 +312,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `marketplace.offer-match-seller-control-list-refresh` | marketplace | important | exact wait | push-accelerated |
 | `marketplace.order-capacity-self-refresh` | marketplace | important | exact wait | push-accelerated |
 | `marketplace.submitted-offer-detail` | marketplace | important | exact wait | push-accelerated |
+| `ordering.accepted-offer-to-purchases-list` | ordering | critical | exact wait | push-accelerated |
 | `ordering.accepted-offer-to-sales-list` | ordering | critical | exact wait | push-accelerated |
 | `ordering.postage-policy-command-to-home` | ordering | important | exact wait | push-accelerated |
 | `ordering.postage-policy-create-to-list` | ordering | important | exact wait | push-accelerated |
@@ -302,6 +321,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `payments.checkout-status-order-input-fresh-read` | payments | critical | exact wait | push-accelerated |
 | `payments.create-to-detail` | payments | critical | exact wait | push-accelerated |
 | `payments.detail-self-refresh` | payments | important | exact wait | push-accelerated |
+| `payments.terms-accept-to-wallet-status` | payments | critical | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-list-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.support-request-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |

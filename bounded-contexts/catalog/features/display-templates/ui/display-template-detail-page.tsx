@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { useState } from "react";
 import { Button, Dialog, Inline, KeyValueList, Select, Stack, TextInput, Textarea } from "@chase-sets/design-system";
 import { useToasts } from "../../../support/shell-support/ui/toasts";

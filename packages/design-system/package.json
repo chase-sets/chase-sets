@@ -41,6 +41,7 @@
     "./key-value-list": "./src/components/data-display/key-value-list.tsx",
     "./layout": "./src/primitives/layout.tsx",
     "./loading": "./src/components/feedback/loading.tsx",
+    "./localization": "./src/localization/locales/en.ts",
     "./menu": "./src/components/feedback/menu.tsx",
     "./motion": "./src/motion/primitives.tsx",
     "./motion/config": "./src/motion/config.ts",
@@ -82,7 +83,7 @@
   "peerDependencies": {
     "react": "^18.3.0 || ^19.0.0",
     "react-dom": "^18.3.0 || ^19.0.0",
-    "react-router": "^7.18.4"
+    "react-router": "^7.18.5"
   },
   "peerDependenciesMeta": {
     "react-router": {
@@ -102,6 +103,6 @@
   "scripts": {
     "test": "vitest run --config ./vitest.config.ts",
     "test:watch": "vitest --config ./vitest.config.ts",
-    "typecheck": "tsc -p ./tsconfig.json --noEmit"
+    "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/design-system"
   }
 }

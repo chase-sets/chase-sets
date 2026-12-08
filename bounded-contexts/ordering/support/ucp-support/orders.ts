@@ -1,6 +1,6 @@
 import { createUcpEnvelope, type UcpEnvelope } from "@chase-sets/platform-runtime/ucp";
 import type { UcpOperationHandlerInput } from "@chase-sets/platform-runtime/ucp";
-import type { OrderingServices } from "../runtime-support/services";
+import type { OrderingOrderServices } from "../../features/orders/api/runtime";
 import type { OrderingOrderDetailRow, OrderingOrderListRow } from "../../features/orders/read-model/queries";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 
@@ -11,7 +11,9 @@ export type OrderingUcpHandlers = Readonly<{
   mcpToolHandlers: Readonly<Record<string, UcpHandler>>;
 }>;
 
-export function createOrderingUcpHandlers(ordering: Pick<OrderingServices, "orders">): OrderingUcpHandlers {
+export function createOrderingUcpHandlers(
+  orders: Pick<OrderingOrderServices, "getPurchase" | "getSale">,
+): OrderingUcpHandlers {
   const handlers = {
     get_order: async (input: UcpOperationHandlerInput) => {
       const access = requireOrderReadAccess(input);
@@ -30,12 +32,12 @@ export function createOrderingUcpHandlers(ordering: Pick<OrderingServices, "orde
         ]);
       }
 
-      const purchase = await ordering.orders.getPurchase(orderId, access.actor.accountId);
+      const purchase = await orders.getPurchase(orderId, access.actor.accountId);
       if (purchase) {
         return createUcpEnvelope("success", orderUcpResource(purchase, "purchase", input.request));
       }
 
-      const sale = await ordering.orders.getSale(orderId, access.actor.accountId);
+      const sale = await orders.getSale(orderId, access.actor.accountId);
       if (sale) {
         return createUcpEnvelope("success", orderUcpResource(sale, "sale", input.request));
       }

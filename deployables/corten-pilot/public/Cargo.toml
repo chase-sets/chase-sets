@@ -9,13 +9,14 @@ publish.workspace = true
 corten.workspace = true
 corten-ui.workspace = true
 percent-encoding.workspace = true
-platform.workspace = true
+platform = { workspace = true, features = ["web-ui"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 http-body-util.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tower.workspace = true

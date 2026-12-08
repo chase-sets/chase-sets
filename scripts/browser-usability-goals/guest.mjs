@@ -1,13 +1,6 @@
 export default {
   id: "guest",
-  routeScope: [
-    "^bounded-contexts/public-presence/routes/(marketplace|developers)/",
-    "^bounded-contexts/commercial-terms/routes/public/",
-    "^bounded-contexts/discovery/routes/(search|set|item-detail|item-detail-market-history|public-account|public-listing)\\.tsx$",
-    "^bounded-contexts/pricing/routes/marketplace/market-price-history\\.tsx$",
-    "^bounded-contexts/auth/routes/marketplace/(sign-in|sign-in-magic|register|invite|sign-out|guest-checkout-exit)\\.tsx$",
-    "^deployables/(marketplace|public-web)/app/routes/",
-  ],
+  routeScope: [],
   goals: [
     {
       id: "condition-policy",
@@ -25,10 +18,7 @@ export default {
         "return-shipping":
           "Compare return shipping responsibility against the authoritative policy, not just the participant's first page.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/marketplace/help.tsx": "report-location",
-        "bounded-contexts/public-presence/routes/marketplace/help-article.tsx": "deadline",
-      },
+      routes: {},
       paths: ["bounded-contexts/public-presence/", "bounded-contexts/settlement/"],
       selectOnSharedChange: true,
     },
@@ -48,10 +38,7 @@ export default {
         "signup-restored":
           "Confirm the synthetic signup is withdrawn or the isolated sandbox is reset before the next run so the address can be reused.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/marketplace/home.tsx": "seller-cost",
-        "bounded-contexts/public-presence/routes/marketplace/welcome.tsx": "early-access-confirmation",
-      },
+      routes: {},
       paths: ["bounded-contexts/public-presence/features/waitlist/"],
       permits: "You may request early access once, using only the email address in your task context.",
     },
@@ -71,11 +58,7 @@ export default {
         "seller-answers":
           "Compare the reported payout timing and shipping obligations against the published Getting paid and Shipping requirements help articles, not the participant's first page.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/marketplace/help.tsx": "help-home",
-        "bounded-contexts/public-presence/routes/marketplace/help-category.tsx": "selling-category",
-        "bounded-contexts/public-presence/routes/marketplace/help-article.tsx": "seller-answers",
-      },
+      routes: {},
       paths: ["bounded-contexts/public-presence/features/help/"],
     },
     {
@@ -95,12 +78,7 @@ export default {
           "Compare the reported status against the payments terms policy artifact's publication state, not the participant's paraphrase.",
         "authenticity-scope": "Compare the reported coverage against the authenticity service terms artifact text.",
       },
-      routes: {
-        "bounded-contexts/commercial-terms/routes/public/sales-fees.tsx": "sale-fee",
-        "bounded-contexts/public-presence/routes/marketplace/seller-agreement.tsx": "seller-agreement-status",
-        "bounded-contexts/public-presence/routes/marketplace/payments-terms.tsx": "payments-terms-status",
-        "bounded-contexts/public-presence/routes/marketplace/authenticity-terms.tsx": "authenticity-scope",
-      },
+      routes: {},
       paths: ["bounded-contexts/public-presence/features/policies/", "bounded-contexts/commercial-terms/"],
     },
     {
@@ -118,11 +96,7 @@ export default {
         "privacy-data":
           "Compare the reported data categories against the privacy policy artifact text, not the participant's paraphrase.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/marketplace/terms.tsx": "terms-agent-allowance",
-        "bounded-contexts/public-presence/routes/marketplace/agent-terms.tsx": "agent-rules",
-        "bounded-contexts/public-presence/routes/marketplace/privacy.tsx": "privacy-data",
-      },
+      routes: {},
       paths: ["bounded-contexts/public-presence/features/policies/"],
     },
     {
@@ -139,14 +113,8 @@ export default {
         "tcgplayer-comparison":
           "Recompute the kept amounts from the fee schedule the comparison page loads and the dated TCGplayer figures it cites; compare the participant's ranking of the two competitors.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/marketplace/compare-ebay.tsx": "ebay-comparison",
-        "bounded-contexts/public-presence/routes/marketplace/compare-tcgplayer.tsx": "tcgplayer-comparison",
-      },
-      paths: [
-        "bounded-contexts/public-presence/features/waitlist/ui/compare-page",
-        "bounded-contexts/commercial-terms/",
-      ],
+      routes: {},
+      paths: ["deployables/corten-pilot/public/src/compare.rs", "bounded-contexts/commercial-terms/"],
     },
     {
       id: "company-information",
@@ -163,15 +131,8 @@ export default {
           "Compare the reported facts against the published creator and press fact sheet, including its live fee values.",
         "contact-address": "Compare the reported address against the contact page content.",
       },
-      routes: {
-        "bounded-contexts/public-presence/routes/marketplace/founders.tsx": "founders-offer",
-        "bounded-contexts/public-presence/routes/marketplace/press.tsx": "press-facts",
-        "bounded-contexts/public-presence/routes/marketplace/contact.tsx": "contact-address",
-      },
-      paths: [
-        "bounded-contexts/public-presence/routes/marketplace/",
-        "bounded-contexts/public-presence/features/policies/",
-      ],
+      routes: {},
+      paths: ["bounded-contexts/public-presence/features/policies/"],
     },
     {
       id: "item-market-history",
@@ -189,12 +150,7 @@ export default {
         "sales-history":
           "Reobserve the recorded-sales state for that product against the discovery market-history read model; an empty history reported honestly is correct.",
       },
-      routes: {
-        "deployables/marketplace/app/routes/index.tsx": "search-results",
-        "bounded-contexts/discovery/routes/search.tsx": "search-results",
-        "bounded-contexts/discovery/routes/item-detail.tsx": "lowest-ask",
-        "bounded-contexts/discovery/routes/item-detail-market-history.tsx": "sales-history",
-      },
+      routes: {},
       paths: ["bounded-contexts/discovery/", "contracts/catalog-seed/representative-commerce-state.ts"],
     },
     {
@@ -211,10 +167,7 @@ export default {
         "filtered-results":
           "Reobserve the search results constrained to the Base Set with a fifty dollar maximum against the discovery search read model; compare names and lowest prices.",
       },
-      routes: {
-        "bounded-contexts/discovery/routes/set.tsx": "set-facts",
-        "bounded-contexts/discovery/routes/search.tsx": "filtered-results",
-      },
+      routes: {},
       paths: ["bounded-contexts/discovery/", "bounded-contexts/catalog/features/reference-data/"],
     },
     {
@@ -231,10 +184,7 @@ export default {
         "listing-detail":
           "Reobserve the opened listing's price and available quantity against the discovery listing read model and the representative listings.",
       },
-      routes: {
-        "bounded-contexts/discovery/routes/public-account.tsx": "seller-profile",
-        "bounded-contexts/discovery/routes/public-listing.tsx": "listing-detail",
-      },
+      routes: {},
       paths: ["bounded-contexts/discovery/", "contracts/catalog-seed/representative-commerce-state.ts"],
     },
     {
@@ -249,9 +199,7 @@ export default {
         "market-stats":
           "Compare every reported figure against the pricing public market page read model for the seeded Charizard; an unavailable figure reported as unavailable is correct.",
       },
-      routes: {
-        "bounded-contexts/pricing/routes/marketplace/market-price-history.tsx": "market-stats",
-      },
+      routes: {},
       paths: [
         "bounded-contexts/pricing/features/public-market-pages/",
         "bounded-contexts/pricing/features/market-rollups/",
@@ -270,10 +218,8 @@ export default {
         "sign-in-methods":
           "Compare the reported methods against the marketplace auth host's configured sign-in methods; confirm from the recorded actions that no credential was entered and no link or code was requested.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/marketplace/sign-in.tsx": "sign-in-methods",
-      },
-      paths: ["bounded-contexts/auth/features/sign-in/", "bounded-contexts/auth/routes/marketplace/sign-in"],
+      routes: {},
+      paths: ["bounded-contexts/auth/features/sign-in/"],
     },
     {
       id: "create-account",
@@ -288,10 +234,8 @@ export default {
         "registration-requirements":
           "Compare the reported requirements and the no-password option against the registration page's rendered fields; confirm from the recorded actions that nothing was submitted and no account exists for the session.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/marketplace/register.tsx": "registration-requirements",
-      },
-      paths: ["bounded-contexts/auth/features/registration/", "bounded-contexts/auth/routes/marketplace/register"],
+      routes: {},
+      paths: ["bounded-contexts/auth/features/registration/"],
     },
     {
       id: "sign-out",
@@ -308,52 +252,10 @@ export default {
         "session-restored":
           "Confirm the moderator signs the same synthetic account back in before any other goal that starts signed in.",
       },
-      routes: {
-        "bounded-contexts/auth/routes/marketplace/sign-out.tsx": "signed-out",
-      },
-      paths: ["bounded-contexts/auth/support/route-support/", "bounded-contexts/auth/routes/marketplace/sign-out"],
+      routes: {},
+      paths: ["bounded-contexts/auth/support/route-support/"],
       permits: "You may sign out of the synthetic account you start in.",
     },
   ],
-  excludedRoutes: [
-    { path: "bounded-contexts/public-presence/routes/marketplace/faq.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/public-presence/routes/marketplace/order-protection.tsx", reason: "redirect-only" },
-    { path: "bounded-contexts/public-presence/routes/marketplace/refunds-and-returns.tsx", reason: "redirect-only" },
-    {
-      path: "bounded-contexts/public-presence/routes/developers/portal.tsx",
-      reason:
-        "fixture-gap: CHASE_SETS_M86_DEVELOPER_PORTAL_READY is unset in the bootstrap sandbox, so the route returns 404",
-    },
-    {
-      path: "bounded-contexts/public-presence/routes/developers/article.tsx",
-      reason:
-        "fixture-gap: CHASE_SETS_M86_DEVELOPER_PORTAL_READY is unset in the bootstrap sandbox, so the route returns 404",
-    },
-    {
-      path: "bounded-contexts/public-presence/routes/developers/llms.tsx",
-      reason:
-        "fixture-gap: CHASE_SETS_M86_DEVELOPER_PORTAL_READY is unset in the bootstrap sandbox, so the route returns 404",
-    },
-    {
-      path: "bounded-contexts/public-presence/routes/developers/manifest.tsx",
-      reason:
-        "fixture-gap: CHASE_SETS_M86_DEVELOPER_PORTAL_READY is unset in the bootstrap sandbox, so the route returns 404",
-    },
-    {
-      path: "bounded-contexts/auth/routes/marketplace/sign-in-magic.tsx",
-      reason: "fixture-gap: no seeded magic-link token; without one the landing renders only its missing-link error",
-    },
-    {
-      path: "bounded-contexts/auth/routes/marketplace/invite.tsx",
-      reason: "fixture-gap: no seeded invitation id and acceptance token",
-    },
-    {
-      path: "bounded-contexts/auth/routes/marketplace/guest-checkout-exit.tsx",
-      reason: "fixture-gap: no seeded guest checkout session to exit from",
-    },
-    { path: "deployables/marketplace/app/routes/layout.tsx", reason: "layout-only" },
-    { path: "deployables/marketplace/app/routes/not-found.tsx", reason: "error-page" },
-    { path: "deployables/marketplace/app/routes/offline.tsx", reason: "error-page" },
-    { path: "deployables/public-web/app/routes/not-found.tsx", reason: "error-page" },
-  ],
+  excludedRoutes: [],
 };

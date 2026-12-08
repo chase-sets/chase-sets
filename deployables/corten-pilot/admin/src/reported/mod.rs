@@ -7,20 +7,22 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /support/reported-content?status&targetType` | the counts and the queue (100 at most, as admin-web reads it) |
-//! | `GET /support/reported-content/{targetType}/{targetId}?after_write&recorded` | a target's page |
-//! | `POST /support/reported-content/{targetType}/{targetId}` | a moderation action (`action`, `note`), then the page |
+//! | `GET /support/reported-content/{targetType}/{targetId}?afterWrite` | a target's page |
+//! | `POST /support/reported-content/{targetType}/{targetId}` | a moderation action (`action`, `note`) or `action=acknowledge`, then the page |
 //!
 //! Which actions a target type has is the published contract table
 //! (`platformOperationsReportedContentActionsByTargetType`, exported to
 //! `reported-content-actions.json`); the API checks it again, and that a note is there when the
-//! action needs one.
+//! action needs one. `acknowledge` is not a moderation action: it records that the target's open
+//! response was seen (`/acknowledge`), and the page offers it while the response is open and not
+//! acknowledged, as admin-web does.
 //!
 //! Support > Risk Alerts ([`risk`]) is its own area with the same permission and this area's
 //! stylesheet.
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use corten::{
-    axum::http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     prelude::*,
 };
 use platform::receipt::Receipt;
@@ -44,7 +46,6 @@ const BASE: &str = "/api/experience/reported-content";
 #[corten::routes(state = crate::app::Shared, area = crate::reported::url::Reported, caller = crate::auth::Staff<crate::auth::ReportedContentView>)]
 pub mod url {
     use corten::{Fields, Route};
-    use serde::Deserialize;
 
     /// The queue, filtered.
     #[derive(Clone, Debug, Default)]
@@ -55,7 +56,7 @@ pub mod url {
     }
 
     /// The queue's filters, as admin-web names them.
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[serde(rename_all = "camelCase")]
     #[route(query)]
     pub struct Filters {
@@ -63,14 +64,14 @@ pub mod url {
         pub target_type: Option<String>,
     }
 
-    /// A reported target's page, after the action whose receipt the address carries, or the time
-    /// the action was recorded when it answered no receipt; a `POST` is a moderation action.
+    /// A reported target's page, after the action whose receipt the address carries; a `POST` is
+    /// a moderation action.
     #[route("/support/reported-content/{target_type}/{target_id}", get = item, post = act)]
     pub struct Item<'a> {
         pub target_type: &'a str,
         pub target_id: &'a str,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
-        pub recorded: Option<String>,
     }
 }
 
@@ -96,6 +97,28 @@ pub const STATUSES: [&str; 11] = [
 
 /// The target types, in admin-web's order.
 pub const TARGET_TYPES: [&str; 3] = ["listing", "review", "account-profile"];
+
+/// The action that acknowledges a target's open response (its own endpoint, not a moderation action).
+pub const ACKNOWLEDGE: &str = "acknowledge";
+
+impl QueueItem {
+    /// Whether the page offers Acknowledge: the response is open and not acknowledged yet.
+    pub fn acknowledgeable(&self) -> bool {
+        self.response_open && self.acknowledged_at.is_none()
+    }
+}
+
+/// The pilot's page for an admin-web path, when it is the queue's or a target's (the attention
+/// queue's Open).
+pub fn serves(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/support/reported-content")?;
+    if rest.is_empty() || rest.starts_with('?') {
+        return Some(path.to_owned());
+    }
+    let mut parts = rest.strip_prefix('/')?.split('/');
+    let whole = |part: Option<&str>| part.is_some_and(|p| !p.is_empty() && !p.contains(['?', '#']));
+    (whole(parts.next()) && whole(parts.next()) && parts.next().is_none()).then(|| path.to_owned())
+}
 
 /// Each target type's moderation actions (the contract table, from scripts/export.mjs).
 pub fn actions(target_type: &str) -> &'static [String] {
@@ -126,9 +149,31 @@ pub struct Report {
 }
 
 /// A queued target (`ReportedContentQueueItem`); a target's page also has its reports
-/// (`ReportedContentQueueDetail`).
+/// (`ReportedContentQueueDetail`). The response fields are the API's: its severity, the policy
+/// revision that set its deadlines (or `policy_code` when none could), when the response started
+/// and was acknowledged, its two deadlines, who answers for it, and whether it is open and overdue.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct QueueItem {
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default)]
+    pub policy_revision: Option<String>,
+    #[serde(default)]
+    pub policy_code: Option<String>,
+    #[serde(default)]
+    pub response_started_at: Option<String>,
+    #[serde(default)]
+    pub acknowledged_at: Option<String>,
+    #[serde(default)]
+    pub acknowledge_due_at: Option<String>,
+    #[serde(default)]
+    pub disposition_due_at: Option<String>,
+    #[serde(default)]
+    pub accountable_role: String,
+    #[serde(default)]
+    pub response_open: bool,
+    #[serde(default)]
+    pub overdue: bool,
     pub target_type: String,
     pub target_id: String,
     #[serde(default)]
@@ -253,31 +298,7 @@ async fn item(
 ) -> HtmlResult {
     let receipt = Receipt::from_param(route.after_write.as_deref());
     let target = (route.target_type.as_str(), route.target_id.as_str());
-    let after = After { receipt, recorded: route.recorded.as_deref() };
-    draw(&req, &staff.viewer, &config, &headers, target, after, None, StatusCode::OK).await
-}
-
-/// The action a page follows: its receipt, or the time it was recorded when it answered none.
-#[derive(Default)]
-struct After<'a> {
-    receipt: Option<Receipt>,
-    recorded: Option<&'a str>,
-}
-
-/// Whether a page read after an action that answered no receipt, recorded at `recorded`, shows
-/// a latest action older than it.
-fn behind(recorded: Option<&str>, last_action_at: Option<&str>) -> bool {
-    let Some(at) = recorded.and_then(corten::i18n::parse_timestamp) else { return false };
-    last_action_at.and_then(corten::i18n::parse_timestamp).is_none_or(|last| last < at)
-}
-
-/// Where an action's page goes after it: with its receipt, or with the time the API says it
-/// recorded the action when it answered no receipt.
-fn after_action(answer: &serde_json::Value, receipt: Option<&Receipt>) -> (Option<String>, Option<String>) {
-    match receipt {
-        Some(receipt) => (Some(receipt.param()), None),
-        None => (None, answer["recordedAt"].as_str().map(str::to_owned)),
-    }
+    draw(&req, &staff.viewer, &config, &headers, target, receipt, None, StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -287,7 +308,7 @@ async fn draw(
     config: &Shared,
     headers: &HeaderMap,
     (target_type, target_id): (&str, &str),
-    After { receipt, recorded }: After<'_>,
+    receipt: Option<Receipt>,
     refusal: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
@@ -305,17 +326,18 @@ async fn draw(
         }
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    // An action answers no receipt (chase-sets/chase-sets#10833): until the target shows an
-    // action as late as it, the page says the action is still being applied.
-    catching_up |= behind(recorded, item.last_action_at.as_deref());
     let marketplace_href = (item.target_type == "listing")
         .then(marketplace_origin)
         .flatten()
         .map(|origin| format!("{origin}/account/listings/{}", segment(&item.target_id)));
     let screen = ItemScreen { item, marketplace_href, refusal, catching_up };
     let t: Ops = req.t();
-    let title =
-        t.reported_detail_meta_title(&views::target_type(t, &screen.item.target_type), &screen.item.target_id).to_string();
+    let title = t
+        .reported_detail_meta_title(crate::text::ops::ReportedDetailMetaTitle {
+            target_type: &views::target_type(t, &screen.item.target_type),
+            target_id: &screen.item.target_id,
+        })
+        .to_string();
     let view = html! { <views::ItemPage t={t} p={req.t()} screen={&screen} /> };
     req.screen_with_status(
         status,
@@ -329,7 +351,7 @@ async fn draw(
 }
 
 /// A moderation action: which, and the note an action may need.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ActionForm {
     pub action: String,
@@ -345,19 +367,23 @@ async fn act(
     Form(form): Form<ActionForm>,
 ) -> HtmlResult {
     let target = (route.target_type.as_str(), route.target_id.as_str());
-    // admin-web refuses an action it does not know (400) before the API sees it.
-    if !TARGET_TYPES.iter().any(|t| actions(t).contains(&form.action)) {
-        return Err(corten::Error::status(StatusCode::BAD_REQUEST));
-    }
-    let note = Some(form.note.trim()).filter(|n| !n.is_empty());
-    let path = format!("{BASE}/{}/{}/actions", segment(target.0), segment(target.1));
     let caller = config.platform.caller(&headers, config.proto, None);
-    let body = json!({ "action": form.action, "note": note });
-    match caller.write::<serde_json::Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
-        // admin-web drops the section here (chase-sets/chase-sets#10832); the pilot does not.
-        Ok((answer, receipt)) => {
-            let (after_write, recorded) = after_action(&answer, receipt.as_ref());
-            req.redirect(&url::Item { target_type: target.0, target_id: target.1, after_write, recorded })
+    let at = format!("{BASE}/{}/{}", segment(target.0), segment(target.1));
+    let request = if form.action == ACKNOWLEDGE {
+        // An acknowledgement has no body and no note, as admin-web sends it.
+        caller.request(Method::POST, &format!("{at}/acknowledge"), CONTEXT)
+    } else {
+        // admin-web refuses an action it does not know (400) before the API sees it.
+        if !TARGET_TYPES.iter().any(|t| actions(t).contains(&form.action)) {
+            return Err(corten::Error::status(StatusCode::BAD_REQUEST));
+        }
+        let note = Some(form.note.trim()).filter(|n| !n.is_empty());
+        caller.request(Method::POST, &format!("{at}/actions"), CONTEXT).json(&json!({ "action": form.action, "note": note }))
+    };
+    match caller.write::<serde_json::Value>(request).await {
+        Ok((_, receipt)) => {
+            let after_write = receipt.as_ref().map(Receipt::param);
+            req.redirect(&url::Item { target_type: target.0, target_id: target.1, after_write })
         }
         Err(error) => {
             let status = match error.status() {
@@ -371,7 +397,27 @@ async fn act(
                 StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
                 _ => StatusCode::UNPROCESSABLE_ENTITY,
             };
-            draw(&req, &staff.viewer, &config, &headers, target, After::default(), refusal, status).await
+            draw(&req, &staff.viewer, &config, &headers, target, None, refusal, status).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pilot_serves_the_queue_and_a_targets_page() {
+        assert_eq!(serves("/support/reported-content").as_deref(), Some("/support/reported-content"));
+        assert_eq!(
+            serves("/support/reported-content?status=needs-review").as_deref(),
+            Some("/support/reported-content?status=needs-review")
+        );
+        assert_eq!(serves("/support/reported-content/listing/lst_1").as_deref(), Some("/support/reported-content/listing/lst_1"));
+        assert_eq!(serves("/support/reported-content/listing"), None, "a target needs its id");
+        assert_eq!(serves("/support/reported-content/listing/lst_1/actions"), None);
+        assert_eq!(serves("/support/reported-content/listing/lst_1?x=1"), None);
+        assert_eq!(serves("/support/reported-contentx"), None);
+        assert_eq!(serves("/reported-content/listing/lst_1"), None, "only the sectioned path");
     }
 }

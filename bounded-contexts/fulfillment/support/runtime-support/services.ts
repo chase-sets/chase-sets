@@ -16,16 +16,38 @@ import type {
   ReturnIntakeEvidenceSecurityScanner,
   ReturnIntakeEvidenceStorage,
 } from "../../features/return-shipments/api/evidence";
+import type { OperatorAuthority } from "@chase-sets/auth-context";
+import { createSellerShippingSetupServices } from "../../features/seller-checkout-readiness/api/runtime";
 
 export type FulfillmentServices = Readonly<{
   shipments: ReturnType<typeof createFulfillmentShipmentRuntime>;
   returnShipments: ReturnType<typeof createFulfillmentReturnShipmentRuntime>;
+  sellerShippingSetup: ReturnType<typeof createSellerShippingSetupServices>;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
   db: PgQueryable;
 }>;
 
+type ShipmentGroupAdmissionAuthority = FulfillmentServices["shipments"]["shipmentGroupAdmissionAuthority"];
+
+export function createFulfillmentShipmentGroupAdmissionAuthority(
+  getFulfillmentServices: () => unknown,
+): ShipmentGroupAdmissionAuthority {
+  const admissionAuthority = () => {
+    const services = getFulfillmentServices() as FulfillmentServices | undefined;
+    if (!services) throw new Error("Shipment Group admission authority is unavailable.");
+    return services.shipments.shipmentGroupAdmissionAuthority;
+  };
+
+  return {
+    reserve: (input, context) => admissionAuthority().reserve(input, context),
+    commit: (input, context) => admissionAuthority().commit(input, context),
+    abort: (input, context) => admissionAuthority().abort(input, context),
+  };
+}
+
 export type FulfillmentHostPorts = Readonly<{
+  operatorAuthority?: OperatorAuthority;
   postageLabelProvider?: PostageLabelProvider;
   postageWebhookGateway?: PostageProviderWebhookGateway;
   notificationOutbox?: NotificationOutbox;
@@ -69,6 +91,11 @@ export function createFulfillmentServices(
   return {
     shipments,
     returnShipments,
+    sellerShippingSetup: createSellerShippingSetupServices({
+      pool,
+      eventStore,
+      operatorAuthority: ports?.operatorAuthority,
+    }),
     projectors: [...shipments.projectors, ...returnShipments.projectors],
     pool,
     db,

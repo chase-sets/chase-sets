@@ -1,7 +1,22 @@
 {
+  "root.admin.error": "Admin Error",
+  "root.admin.error.2": "Admin Error",
+  "root.admin.error.description": "The admin surface could not finish loading. Retry the page or return to a stable admin section.",
+  "root.brand": "Admin",
+  "root.go.to.admin.home": "Go to admin home",
+  "root.not.found.title": "Admin page not found",
+  "root.retry": "Retry",
+  "root.technical.detail": "Technical detail",
+  "root.unknown.error": "Unknown error",
   "manifest_description": "Manage Chase Sets catalog, identity, commercial terms, waitlist, and platform feedback workflows.",
   "offline.description": "Reconnect to continue. Admin records stay network-only.",
   "offline.heading": "Admin is offline",
   "offline.retry": "Try again",
-  "offline.title": "Offline | Chase Sets Admin"
+  "offline.title": "Offline | Chase Sets Admin",
+  "index.admin": "Admin",
+  "index.admin.sections": "Admin sections",
+  "index.choose.a.section.to.continue.with.the.tools.available.to.your.account": "Choose a section to continue with the tools available to your account.",
+  "index.no.admin.sections.available": "No admin sections available",
+  "index.open": "Open",
+  "index.your.account.is.signed.in.but.it.does.not.have.permission.to.view.any.admin.sections": "Your account is signed in, but it does not have permission to view any admin sections."
 }

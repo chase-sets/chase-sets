@@ -47,19 +47,18 @@ async function main() {
   parseIdentityTermsPopulationOptions(process.argv.slice(2));
   const { register } = await import("node:module");
   register("../infrastructure/platform-runtime/typescript-resolver.mjs", import.meta.url);
-  const [{ createPostgresPlatformControlPlane }, { populateDiscoverySearchIdentityTerms }] = await Promise.all([
-    import("../infrastructure/platform-runtime/control-plane.ts"),
+  const [{ createPostgresWorkerLeasePort }, { populateDiscoverySearchIdentityTerms }] = await Promise.all([
+    import("../infrastructure/platform-runtime/worker-lease.ts"),
     import("../bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts"),
   ]);
   const { pool, controlPool } = await createIdentityTermsPopulationPools(process.env);
-  const controlPlane = createPostgresPlatformControlPlane(controlPool);
+  const controlPlane = createPostgresWorkerLeasePort(controlPool);
   try {
     const receipt = await runIdentityTermsPopulation(process.argv.slice(2), process.env, {
       populate: (input) => populateDiscoverySearchIdentityTerms({ ...input, pool, controlPlane }),
     });
     process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
   } finally {
-    await controlPlane.stop?.();
     await Promise.all([pool.end(), controlPool.end()]);
   }
 }

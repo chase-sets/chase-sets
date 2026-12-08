@@ -13,7 +13,8 @@ import {
   type BadgeTone,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import { useSearchParams } from "react-router";
 import { catalogScopeProductDomains } from "../../../../scope-registry/domain/contract";
 import { EntityListPage } from "../../../../../support/shell-support/ui/entity-list-page";
@@ -33,6 +34,8 @@ import type { CatalogAliasReviewReadModel } from "../../../../alias-equivalence/
 import { CatalogIntegrationAliasReviewWorkspace } from "../alias-review/alias-review-workspace";
 import type { CatalogPrimaryWorkbenchCommandFeedback } from "../../primary-workbench-command-feedback";
 import { CatalogCommandFeedbackBanner } from "../../workbench-shell";
+import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
+import { CatalogControlPlaneEvidenceDrawer } from "../evidence/catalog-control-plane-evidence-drawer";
 
 const ALL_VALUE = "__all__";
 
@@ -85,6 +88,8 @@ export type CatalogScopeLandingPageProps = Readonly<{
   generalAliasReviewFailed?: boolean;
   commandFeedback?: CatalogPrimaryWorkbenchCommandFeedback | null;
   attentionItemKey?: string;
+  auditEvidence?: CatalogPrimaryWorkbenchReadModel["auditEvidence"] | null;
+  evidenceFailed?: boolean;
 }>;
 
 export function CatalogScopeLandingPage({
@@ -100,9 +105,11 @@ export function CatalogScopeLandingPage({
   generalAliasReviewFailed = false,
   commandFeedback = null,
   attentionItemKey,
+  auditEvidence = null,
+  evidenceFailed = false,
 }: CatalogScopeLandingPageProps) {
   const controls = useCatalogListQueryControls(query);
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   function setProductDomain(value: string) {
     setSearchParams(
@@ -174,15 +181,29 @@ export function CatalogScopeLandingPage({
   ];
 
   const supplementary =
-    attentionQueue || generalAliasReview || generalAliasReviewFailed || commandFeedback ? (
+    attentionQueue ||
+    generalAliasReview ||
+    generalAliasReviewFailed ||
+    commandFeedback ||
+    auditEvidence ||
+    evidenceFailed ? (
       <Stack element="section" data-catalog-scope-home-review="true">
+        {auditEvidence ? (
+          <CatalogControlPlaneEvidenceDrawer key={auditEvidence.selection.reference} auditEvidence={auditEvidence} />
+        ) : null}
+        {evidenceFailed ? (
+          <OperationalStatusBanner
+            tone="warning"
+            title={t("catalog.features.sourceObservations.ui.auditEvidence.banner.unavailable.title")}
+          />
+        ) : null}
         {commandFeedback ? <CatalogCommandFeedbackBanner feedback={commandFeedback} /> : null}
         {attentionItemKey && commandFeedback?.status === "success" ? (
           <WorkbenchForm variant="button" method="post" action={actionHref}>
             <HiddenInput name="_intent" value="restore-attention-item" />
             <HiddenInput name="itemKey" value={attentionItemKey} />
             <Button type="submit" size="sm" tone="secondary" disabled={!canManage}>
-              {t("catalog.features.attentionQueue.action.restore")}
+              {tAttentionQueue("catalog.features.attentionQueue.action.restore")}
             </Button>
           </WorkbenchForm>
         ) : null}
@@ -203,6 +224,7 @@ export function CatalogScopeLandingPage({
               readModel={generalAliasReview}
               actionHref={actionHref}
               canManageAliases={canManage}
+              evidenceLocation={`${actionHref}?${searchParams.toString()}`}
             />
           </ProgressiveDisclosure>
         ) : generalAliasReviewFailed ? (
@@ -278,13 +300,18 @@ function AttentionQueueHomeSlot({
   canManage: boolean;
 }>) {
   return result.status === "ready" ? (
-    <CatalogAttentionQueuePanel readModel={result.readModel} actionHref={actionHref} canManage={canManage} />
+    <CatalogAttentionQueuePanel
+      readModel={result.readModel}
+      actionHref={actionHref}
+      canManage={canManage}
+      navigation={result.navigation}
+    />
   ) : (
     <OperationalStatusBanner
       tone="warning"
       role="status"
-      title={t("catalog.features.attentionQueue.unavailable.title")}
-      description={t("catalog.features.attentionQueue.unavailable.description")}
+      title={tAttentionQueue("catalog.features.attentionQueue.unavailable.title")}
+      description={tAttentionQueue("catalog.features.attentionQueue.unavailable.description")}
     />
   );
 }

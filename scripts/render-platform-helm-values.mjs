@@ -2,6 +2,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseArgs as parseOptions } from "node:util";
+import {
+  discoverySuggestionReaderSecretKey,
+  requireDiscoverySuggestionReaderSecretName,
+} from "./discovery-suggestion-rehearsal-pod.mjs";
 import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 
 export const chartValuesRelativePath = "infrastructure/helm/platform/values.yaml";
@@ -25,15 +30,22 @@ const doksIngressTlsSecretName = "chase-sets-platform-doks-tls";
 const previewEnvironmentZone = "preview.chasesets.com";
 const previewPostgresPort = 5432;
 const previewPostgresSecretName = "chase-sets-preview-postgres";
-const previewComponentMemoryRequests = {
-  "public-web": "1024Mi",
-  marketplace: "1152Mi",
-  "admin-web": "832Mi",
-  "platform-api": "640Mi",
-  "platform-worker": "832Mi",
-  "platform-bootstrap": "1152Mi",
+// D5-R max(N, H, L), https://github.com/chase-sets/chase-sets/issues/9963 (sizing table).
+const previewMeasuredMemoryBytes = {
+  "admin-web": 871866368,
+  "platform-api": 1248432128,
+  "platform-worker": 840187904,
+  "platform-bootstrap": 793718784,
+  previewPostgres: 407904256,
 };
-const previewPostgresMemoryRequest = "448Mi";
+
+function previewResources(name) {
+  const floorMi = name === "admin-web" ? 256 : 512;
+  const memoryMi = Math.max(floorMi, Math.ceil((1.15 * previewMeasuredMemoryBytes[name]) / (1024 * 1024 * 64)) * 64);
+  const memory = `${memoryMi}Mi`;
+  return { requests: { cpu: name === "platform-bootstrap" ? "250m" : "100m", memory }, limits: { memory } };
+}
+
 // Every preview namespace references this SAME shared *.preview.chasesets.com
 // wildcard certificate secret (copied in before the Helm deploy runs) instead
 // of requesting a per-PR certificate, so the name is a stable constant rather
@@ -62,14 +74,7 @@ export const platformApiIngressPrefixes = [
   "/api",
 ];
 
-const componentOrder = [
-  "public-web",
-  "marketplace",
-  "admin-web",
-  "platform-api",
-  "platform-worker",
-  "platform-bootstrap",
-];
+const componentOrder = ["admin-web", "platform-api", "platform-worker", "platform-bootstrap"];
 
 const deploymentKindByTerraformKind = {
   service: "service",
@@ -172,7 +177,7 @@ export const doksStagingWorkerAutoscaling = {
   ],
 };
 
-const rolloutEligibleComponents = new Set(["public-web", "marketplace", "platform-api"]);
+const rolloutEligibleComponents = new Set(["platform-api"]);
 
 function rolloutValues(enabled, nginxEnabled, analysisPath) {
   return {
@@ -289,7 +294,7 @@ const doksHealthProbeByComponent = {
 // platform-worker (deployables/platform-worker/src/main.ts).
 //
 // The React Router web deployables (admin-web,
-// marketplace, public-web) are also probed on the DB-free-in-name-only
+// marketplace) are also probed on the DB-free-in-name-only
 // `health/ready` route with Kubernetes' tight defaults; a live preview
 // run (chase-sets-pr-4736) showed the kubelet killing admin-web on the same
 // pattern. Each also registers a `health/live` route
@@ -310,13 +315,7 @@ const tolerantLivenessProbe = {
   failureThreshold: 6,
 };
 const componentsWithStartupProbe = new Set(["platform-api", "platform-worker"]);
-const componentsWithTolerantLiveness = new Set([
-  "platform-api",
-  "platform-worker",
-  "admin-web",
-  "marketplace",
-  "public-web",
-]);
+const componentsWithTolerantLiveness = new Set(["platform-api", "platform-worker", "admin-web"]);
 
 // platform-api readiness probes the DB-aware /health/ready (SELECT 1 on
 // the control pool). Kubernetes' default 1s probe timeout is too tight for a
@@ -351,6 +350,8 @@ export function buildPlatformHelmValues(options = {}) {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
     stagingApiEnv,
+    stagingComponents: _stagingComponents,
+    productionComponents: _productionComponents,
     ...values
   } = runtimeValues;
   const components = Object.fromEntries(
@@ -366,7 +367,12 @@ export function buildPlatformHelmValues(options = {}) {
   if (options.deploymentEnvironment === "staging") {
     components["platform-api"] = {
       ...components["platform-api"],
-      env: [...(components["platform-api"].env ?? []), ...stagingApiEnv],
+      env: [
+        ...(components["platform-api"].env ?? []).filter(
+          (entry) => !stagingApiEnv.some((override) => override.name === entry.name),
+        ),
+        ...stagingApiEnv,
+      ],
     };
   }
   const digest = options.managedPostgresCaSha256 ?? "";
@@ -381,6 +387,15 @@ export function buildPlatformHelmValues(options = {}) {
     },
     components,
   };
+}
+
+// The components only one environment deploys (the Corten admin, marketplace and public apps), as
+// runtime-values.json declares them. Their secret keys belong in that environment's runtime Secret.
+export function platformEnvironmentComponents(environment, options = {}) {
+  const runtimeValues = readPlatformRuntimeValues(path.resolve(options.repoRoot ?? repoRoot));
+  if (environment === "staging") return runtimeValues.stagingComponents ?? {};
+  if (environment === "production") return runtimeValues.productionComponents ?? {};
+  return {};
 }
 
 export function isDatabaseSecretKey(value) {
@@ -442,32 +457,9 @@ export function buildPlatformHelmStagingValues(options = {}) {
     generatedBy,
     doksIngress: buildDoksIngressValues({ env: options.env }),
     components: {
-      "public-web": {
-        rollout: rolloutValues(true, true, "/health/ready"),
-      },
-      marketplace: {
-        replicas: 1,
-        strategy: {
-          type: "RollingUpdate",
-          rollingUpdate: { maxSurge: 1, maxUnavailable: 0 },
-        },
-        resources: {
-          // Retained staging eviction evidence observed 1091900Ki usage with
-          // a zero request. Keep the request above that peak and the limit
-          // below the node's pressure cliff while live recurrence metrics are
-          // unavailable on this seat.
-          requests: { cpu: "200m", memory: "1280Mi" },
-          limits: { cpu: "1", memory: "1536Mi" },
-        },
-        rollout: {
-          ...rolloutValues(true, true, "/health/ready"),
-          canary: {
-            ...rolloutValues(true, true, "/health/ready").canary,
-            maxSurge: 1,
-            maxUnavailable: 0,
-          },
-        },
-      },
+      ...readPlatformRuntimeValues(path.resolve(options.repoRoot ?? repoRoot)).stagingComponents,
+      // admin-corten serves admin.staging, so admin-web is not deployed.
+      "admin-web": { enabled: false },
       "platform-api": {
         ...doksStagingApiOverrides,
         env: stagingApiValues.components["platform-api"].env,
@@ -478,6 +470,78 @@ export function buildPlatformHelmStagingValues(options = {}) {
           enabled: true,
         },
         envOverrides: doksStagingWorkerEnvOverrides,
+      },
+    },
+  };
+}
+
+export const discoverySuggestionStagingReleaseName = "discovery-suggestion-proof";
+
+// These values render a separate release, never an overlay of the main
+// staging rollout. The proof worker must not hold the main rollout's wait.
+export function buildDiscoverySuggestionStagingReleaseValues({
+  environment,
+  image,
+  managedPostgresCaSha256,
+  readerSecretName,
+} = {}) {
+  if (environment !== "staging") throw new Error("The isolated Discovery suggestions deployment is staging-only.");
+  const { registry, registryName } = readPlatformRuntimeValues(repoRoot).global.image;
+  const imagePrefix = `${registry}/${registryName}/chase-sets-corten-discovery-api@sha256:`;
+  if (
+    typeof image !== "string" ||
+    !image.startsWith(imagePrefix) ||
+    !/^[a-f0-9]{64}$/.test(image.slice(imagePrefix.length))
+  ) {
+    throw new Error("An exact Discovery suggestions registry digest from the platform registry is required.");
+  }
+  if (!/^[a-f0-9]{64}$/.test(managedPostgresCaSha256)) {
+    throw new Error("The current staging managed Postgres CA digest is required.");
+  }
+  requireDiscoverySuggestionReaderSecretName(readerSecretName);
+  return {
+    global: {
+      requiredReleaseName: discoverySuggestionStagingReleaseName,
+      managedPostgresCaSha256,
+      serviceAccount: { create: false },
+      rbac: { create: false },
+    },
+    components: {
+      ...Object.fromEntries(componentOrder.map((name) => [name, { enabled: false }])),
+      "discovery-suggestion-corten": {
+        enabled: true,
+        kind: "service",
+        image,
+        replicas: 1,
+        useImageDefaultCommand: true,
+        automountServiceAccountToken: false,
+        managedPostgresCa: true,
+        env: [
+          { name: "DEPLOYMENT_ENVIRONMENT", value: "staging" },
+          {
+            name: discoverySuggestionReaderSecretKey,
+            secret: true,
+            secretName: readerSecretName,
+          },
+          { name: "OBSERVABILITY_ENABLED", value: "true" },
+          {
+            name: "OTEL_EXPORTER_OTLP_ENDPOINT",
+            value: `http://${platformHelmReleaseName}-${platformHelmChartName}-observability-collector:4318`,
+          },
+          {
+            name: "OTEL_RESOURCE_ATTRIBUTES",
+            value: "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=staging",
+          },
+        ],
+        port: 8080,
+        service: { type: "ClusterIP", port: 8080 },
+        healthPath: "/health/ready",
+        livenessPath: "/health/live",
+        readinessProbe: { timeoutSeconds: 3 },
+        resources: {
+          requests: { cpu: "50m", memory: "64Mi" },
+          limits: { cpu: "500m", memory: "256Mi" },
+        },
       },
     },
   };
@@ -497,9 +561,6 @@ export function buildPlatformHelmStagingValues(options = {}) {
 // 1 vCPU / 1 GiB envelope the staging API has run on (doksStagingApiOverrides).
 // platform-bootstrap is a short pre-rollout hook and is deliberately absent.
 const productionAppComponentRequests = {
-  "public-web": { cpu: "200m", memory: "256Mi" },
-  marketplace: { cpu: "200m", memory: "256Mi" },
-  "admin-web": { cpu: "100m", memory: "256Mi" },
   "platform-api": { cpu: "250m", memory: "512Mi" },
   "platform-worker": { cpu: "200m", memory: "512Mi" },
 };
@@ -517,7 +578,7 @@ const productionHostnameSpread = [
 
 export function buildPlatformHelmProductionValues(options = {}) {
   const rootDir = path.resolve(options.repoRoot ?? repoRoot);
-  const { productionEnvOverrides } = readPlatformRuntimeValues(rootDir);
+  const { productionEnvOverrides, productionComponents } = readPlatformRuntimeValues(rootDir);
 
   return {
     generatedBy,
@@ -531,15 +592,22 @@ export function buildPlatformHelmProductionValues(options = {}) {
         endpoint: `https://otel.${productionEnvironmentZone}`,
       },
     },
-    components: Object.fromEntries(
-      Object.entries(productionAppComponentRequests).map(([name, requests]) => [
-        name,
-        {
-          resources: { requests, limits: productionAppComponentLimits },
-          topologySpreadConstraints: productionHostnameSpread,
-        },
-      ]),
-    ),
+    components: {
+      // The Corten admin, marketplace and public apps, which serve admin.chasesets.com, marketplace.chasesets.com,
+      // and chasesets.com with www.chasesets.com.
+      ...productionComponents,
+      ...Object.fromEntries(
+        Object.entries(productionAppComponentRequests).map(([name, requests]) => [
+          name,
+          {
+            resources: { requests, limits: productionAppComponentLimits },
+            topologySpreadConstraints: productionHostnameSpread,
+          },
+        ]),
+      ),
+      // admin-corten serves admin.chasesets.com, so admin-web is not deployed.
+      "admin-web": { enabled: false },
+    },
   };
 }
 
@@ -553,19 +621,23 @@ export function buildPlatformHelmPreviewValues() {
       previewStackIsolation: true,
     },
     components: Object.fromEntries(
-      Object.entries(previewComponentMemoryRequests).map(([name, memory]) => [
-        name,
-        { resources: { requests: { memory } } },
-      ]),
+      Object.keys(previewMeasuredMemoryBytes)
+        .filter((name) => name !== "previewPostgres")
+        .map((name) => [name, { resources: previewResources(name) }]),
     ),
     previewPostgres: {
-      resources: { requests: { memory: previewPostgresMemoryRequest } },
+      // Keep the disposable preview database on the verified pgvector mirror without changing the shared values.
+      image: {
+        repository: "ghcr.io/chase-sets/ci-mirror-pgvector-18",
+        tag: "pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
+      },
+      resources: previewResources("previewPostgres"),
     },
   };
 }
 
 export function renderPlatformHelmPreviewValues() {
-  return `${renderYaml(buildPlatformHelmPreviewValues())}\n`;
+  return `# Generated by ${generatedBy}; D5-R census run 43338035023/1 (N), 39197807235/1 (H), retained report floors (L).\n${renderYaml(buildPlatformHelmPreviewValues())}\n`;
 }
 
 export function renderPlatformHelmStagingValues() {
@@ -578,6 +650,21 @@ export function renderPlatformHelmStagingValues() {
     ].join("\n") + "\n",
   );
 }
+
+// The Corten admin serves admin.staging and admin.chasesets.com. There is no variable to choose admin-web:
+// rolling back is reverting to an earlier release (docs/runbooks/staging-admin-app.md,
+// docs/runbooks/production-admin-app.md).
+export const adminApp = "admin-corten";
+
+// The Corten marketplace serves marketplace.staging, the staging root and marketplace.chasesets.com. There is no
+// variable to choose marketplace-web: rolling back is reverting to an earlier release
+// (docs/runbooks/staging-marketplace-app.md, docs/runbooks/production-marketplace-app.md).
+export const marketplaceApp = "marketplace-corten";
+
+// The Corten public app serves www.staging, chasesets.com and www.chasesets.com. There is no variable to choose
+// public-web: rolling back is reverting to an earlier release (docs/runbooks/staging-public-app.md,
+// docs/runbooks/production-public-app.md).
+export const publicApp = "public-corten";
 
 export function buildDoksIngressValues(options = {}) {
   const env = options.env ?? {};
@@ -595,9 +682,35 @@ export function buildDoksIngressValues(options = {}) {
   const marketplaceServed = marketplacePublicEnabled || env.PRODUCTION_MARKETPLACE_SERVED === "true";
   const hosts = enabled
     ? production
-      ? buildProductionDoksIngressHosts({ marketplaceServed })
-      : buildDoksIngressHosts(stagingEnvironmentZone, "live", { apexService: "marketplace" })
+      ? buildProductionDoksIngressHosts({
+          marketplaceServed,
+          adminService: adminApp,
+          marketplaceService: marketplaceApp,
+          publicService: publicApp,
+        })
+      : buildDoksIngressHosts(stagingEnvironmentZone, "live", {
+          apexService: marketplaceApp,
+          wwwService: publicApp,
+          marketplaceService: marketplaceApp,
+          adminService: adminApp,
+        })
     : [];
+  if (enabled && !production) {
+    hosts.push({
+      host: `admin-corten.${stagingEnvironmentZone}`,
+      paths: doksIngressPaths("admin-corten"),
+    });
+    // The Corten marketplace's own host, beside marketplace.staging.
+    hosts.push({
+      host: `marketplace-corten.${stagingEnvironmentZone}`,
+      paths: doksIngressPaths("marketplace-corten"),
+    });
+    // The Corten public app's own host, beside www.staging.
+    hosts.push({
+      host: `public-corten.${stagingEnvironmentZone}`,
+      paths: doksIngressPaths("public-corten"),
+    });
+  }
   const certificateDnsNames = production ? hosts.map((host) => host.host) : [];
 
   return {
@@ -660,7 +773,10 @@ export function buildPreviewDoksIngressValues(options = {}) {
 }
 
 function buildDoksIngressHosts(environmentZone, hostMode, options = {}) {
-  const apexService = options.apexService ?? "public-web";
+  const apexService = options.apexService ?? publicApp;
+  const wwwService = options.wwwService ?? publicApp;
+  const marketplaceService = options.marketplaceService ?? marketplaceApp;
+  const adminService = options.adminService ?? "admin-web";
   const hosts =
     hostMode === "live"
       ? {
@@ -683,15 +799,15 @@ function buildDoksIngressHosts(environmentZone, hostMode, options = {}) {
     },
     {
       host: hosts.www,
-      paths: doksIngressPaths("public-web"),
+      paths: doksIngressPaths(wwwService),
     },
     {
       host: hosts.marketplace,
-      paths: doksIngressPaths("marketplace"),
+      paths: doksIngressPaths(marketplaceService),
     },
     {
       host: hosts.admin,
-      paths: doksIngressPaths("admin-web"),
+      paths: doksIngressPaths(adminService),
     },
   ];
 }
@@ -699,9 +815,13 @@ function buildDoksIngressHosts(environmentZone, hostMode, options = {}) {
 function buildProductionDoksIngressHosts(options = {}) {
   const includeMarketplace = options.marketplaceServed === true;
   const buildHostSet = (hostMode) =>
-    buildDoksIngressHosts(productionEnvironmentZone, hostMode).filter(
-      (host) => includeMarketplace || !host.host.startsWith("marketplace."),
-    );
+    // The production apex and www are both public hosts, so one app serves them both.
+    buildDoksIngressHosts(productionEnvironmentZone, hostMode, {
+      apexService: options.publicService,
+      wwwService: options.publicService,
+      adminService: options.adminService,
+      marketplaceService: options.marketplaceService,
+    }).filter((host) => includeMarketplace || !host.host.startsWith("marketplace."));
 
   return buildHostSet("live");
 }
@@ -712,15 +832,21 @@ function buildProductionDoksIngressHosts(options = {}) {
 // every preview's every app host. The retired two-label shape
 // (`marketplace.pr-<n>.preview...`, `admin.pr-<n>.preview...`) required a
 // fresh per-PR certificate because a wildcard only matches one label.
+// No marketplace app runs in a preview: the Corten marketplace is covered by its PR browser tests and staging's
+// smoke. `pr-<n>-marketplace` stays as the preview's API origin, routed wholly to platform-api, because the
+// provider webhooks, the Stripe and Auth base URLs and cleanup all name it.
+// No public app runs in a preview either: the Corten public app is covered by its PR browser tests and staging's
+// smoke. `pr-<n>` stays as the preview's public origin (CHASE_SETS_PUBLIC_ORIGIN, its certificate and cleanup name
+// it), routed wholly to platform-api.
 function buildPreviewDoksIngressHosts(previewIdentifier) {
   return [
     {
       host: `${previewIdentifier}.${previewEnvironmentZone}`,
-      paths: doksIngressPaths("public-web"),
+      paths: doksIngressPaths("platform-api"),
     },
     {
       host: `${previewIdentifier}-marketplace.${previewEnvironmentZone}`,
-      paths: doksIngressPaths("marketplace"),
+      paths: doksIngressPaths("platform-api"),
     },
     {
       host: `${previewIdentifier}-admin.${previewEnvironmentZone}`,
@@ -846,7 +972,39 @@ function parseArgs(args) {
 }
 
 function main() {
-  const result = syncPlatformHelmValues(parseArgs(process.argv.slice(2)));
+  const args = process.argv.slice(2);
+  if (args[0] === "--discovery-suggestion-staging") {
+    let options;
+    try {
+      ({ values: options } = parseOptions({
+        args: args.slice(1),
+        options: {
+          image: { type: "string", multiple: true },
+          "managed-postgres-ca-sha256": { type: "string", multiple: true },
+          "reader-secret-name": { type: "string", multiple: true },
+        },
+      }));
+      if (
+        options.image?.length !== 1 ||
+        options["managed-postgres-ca-sha256"]?.length !== 1 ||
+        options["reader-secret-name"]?.length !== 1
+      )
+        throw new Error();
+    } catch {
+      throw new Error(
+        `Usage: ${generatedBy} --discovery-suggestion-staging --image <registry digest> --managed-postgres-ca-sha256 <hex digest> --reader-secret-name <revision-specific name>`,
+      );
+    }
+    const values = buildDiscoverySuggestionStagingReleaseValues({
+      environment: "staging",
+      image: options.image[0],
+      managedPostgresCaSha256: options["managed-postgres-ca-sha256"][0],
+      readerSecretName: options["reader-secret-name"][0],
+    });
+    process.stdout.write(`${renderYaml(values)}\n`);
+    return;
+  }
+  const result = syncPlatformHelmValues(parseArgs(args));
   console.log(result.checked ? "Platform Helm values are current." : "Platform Helm values generated.");
 }
 

@@ -19,6 +19,7 @@ import {
  * request hash. The owner stream itself is the replay authority; there is no parallel attempt stream.
  */
 export type ListingAttempt = Readonly<{
+  idempotencyKey: string;
   binding: MarketplaceMutationRecoveryResult;
   streamId: string;
   receiptId: string;
@@ -73,6 +74,8 @@ function terminalEventTypes(kind: MarketplaceListingMutationKind): readonly stri
       return ["marketplace.listing.quantity-cap-updated"];
     case "listing.update-purchase-limits":
       return ["marketplace.listing.purchase-limits-updated"];
+    case "listing.set-certification-number":
+      return ["marketplace.listing.certification-number-set"];
     case "listing.pause":
       return ["marketplace.listing.paused"];
     case "listing.withdraw":
@@ -113,6 +116,7 @@ export function listingAttempt(input: ListingAttemptInput): ListingAttempt {
         ? targetId
         : null;
   return {
+    idempotencyKey: input.idempotencyKey,
     binding: input.request ? binding : { ...binding, canonicalRequestHash: input.requestHash },
     streamId: ownerStream(input.mutationKind, input.accountId, listingId),
     receiptId: listingId ?? input.accountId,
@@ -219,6 +223,7 @@ export async function readListingAttemptReceipt(
     throw new MarketplaceAttemptError(
       "history_incomplete",
       "Marketplace recovery history is missing its terminal fact.",
+      "unsafe",
     );
   return { id: attempt.receiptId, version: history.state.version, last: history.state.last };
 }

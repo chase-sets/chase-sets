@@ -4,7 +4,7 @@ use std::{hash::Hash, marker::PhantomData, sync::LazyLock};
 
 use corten::{
     Identify, Refused,
-    axum::http::{Method, request::Parts},
+    http::{Method, request::Parts},
 };
 use platform::session;
 pub use platform::{
@@ -100,8 +100,6 @@ rules! {
     ReportedContentView => "reported-content.view";
     /// Support > Reference Lookup (and Support's other operator pages).
     SupportManage => "support.manage";
-    /// Support > CSAT dashboard.
-    PlatformFeedbackView => "platform-feedback.view";
     /// Growth > Waitlist, Promo Bar and Campaign Analytics (Public Presence's admin API asks for the
     /// same, for reads and writes alike).
     GrowthView => "public-presence.view";
@@ -112,6 +110,9 @@ rules! {
     InsightsView => "insights-dashboards.view";
     /// Support > Customer Feedback (admin-web's route takes its nav entry's permission).
     SupportView => "support.view";
+    /// Catalog's bulk previews: a `GET` that writes nothing, for the staff who may make the change
+    /// it previews (the bar is theirs alone, and the API asks for the same).
+    CatalogManage => crate::catalog::MANAGE;
     /// Platform > Listing Evidence Policy: reading, and every write (each write's own permission is
     /// checked by its handler, as the API checks it).
     EvidenceView => "listing-evidence-policy.view";
@@ -136,6 +137,18 @@ pub struct FeedbackAccess;
 impl Rule for FeedbackAccess {
     fn permission(method: &Method) -> &'static str {
         if method.is_safe() { "platform-feedback.view" } else { crate::support::feedback::MANAGE }
+    }
+}
+
+/// Support > CSAT dashboard: reading needs `platform-feedback.view`; its export (a `POST`, since
+/// the API audits each one) needs `customer-feedback.privacy.export-sensitive-feedback`, as the
+/// API's export route and admin-web's Export button ask.
+#[derive(Clone, Debug, Hash)]
+pub struct CsatAccess;
+
+impl Rule for CsatAccess {
+    fn permission(method: &Method) -> &'static str {
+        if method.is_safe() { "platform-feedback.view" } else { crate::support::csat::EXPORT }
     }
 }
 

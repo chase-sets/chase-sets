@@ -22,6 +22,8 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { createMarketplaceCommercialTermsResolver } from "../../../api";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceReportRuntime } from "../../reports/api/runtime";
+import { marketplaceReporterFingerprint } from "../../reports/api/reporter";
+import { getMutationResultCommandReceipt } from "@chase-sets/http/responses";
 import { createMarketplaceListingRuntime } from "../api/runtime";
 import {
   decideMarketplaceListing,
@@ -39,7 +41,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 const contextNames = ["marketplace"] as const;
 const SNAPSHOT_EVERY_N_EVENTS = 100;
 /** The schema version this change introduces; pinned literally rather than read from the runtime under test. */
-const CANDIDATE_SNAPSHOT_SCHEMA_VERSION = 9;
+const CANDIDATE_SNAPSHOT_SCHEMA_VERSION = 10;
 /**
  * The adjacent previous reader at base 77c7e42a67: listing snapshots were schema 6,
  * `auto-unlisted` folded to paused without reading its payload, and any unknown event
@@ -533,6 +535,7 @@ async function reportToThreshold(reports: ReturnType<typeof createMarketplaceRep
   for (let index = 1; ; index += 1) {
     const result = await reports.reportListing(
       {
+        attemptId: `enforcement_report_attempt_${index.toString().padStart(4, "0")}`,
         listingId,
         reporterKind: "visitor",
         reporterKey: `anon_${listingId}_${index}`,
@@ -542,8 +545,9 @@ async function reportToThreshold(reports: ReturnType<typeof createMarketplaceRep
         details: null,
         sourceRoutePath: `/listings/${listingId}`,
       },
-      contextFor("acc_reporter"),
+      contextFor(marketplaceReporterFingerprint("visitor", `anon_${listingId}_${index}`)),
     );
+    expect(getMutationResultCommandReceipt(result)?.commitEventIds).toHaveLength(1);
     if (result.autoUnlisted) {
       return result.reportId;
     }
@@ -684,6 +688,7 @@ const evidenceRequirements = {
 
 const publishListingCommand = {
   type: "PublishListing",
+  publishedAt: "2026-05-09T14:00:00.000Z",
   readiness: {
     ready: true,
     requirementHash: evidenceRequirements.requirementHash,
@@ -714,7 +719,7 @@ function createListingCommand(listingId: string, accountId: string): CreateListi
       unitWidthInches: 2.5,
       unitHeightInches: 0.01,
       unitWeightOunces: 0.1,
-      physicalFlags: ["raw-card"],
+      physicalFlags: ["bendable"],
       stackBehavior: "stackable-thickness",
       source: "profile",
       confidence: "measured",

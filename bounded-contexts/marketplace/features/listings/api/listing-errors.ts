@@ -53,6 +53,9 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
     switch (error.code) {
       case "listing-not-found":
       case "inventory-item-not-found":
+      case "shipping-measure-missing":
+      case "certification-number-required":
+      case "certification-number-invalid":
       case "command-rejected":
         return error.code;
       default:
@@ -67,6 +70,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "total-bytes-exceeded":
       case "pixel-budget-exceeded":
       case "invalid-dimensions":
+      case "unreadable-image":
         return "evidence-invalid";
       default:
         return null;

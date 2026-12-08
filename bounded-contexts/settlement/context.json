@@ -1,12 +1,113 @@
 {
+  "scheduledJobs": [
+    {
+      "id": "settlement.account-linkage-closer",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "settlementAccountLinkageCloserIntervalMs"
+      },
+      "runnerExport": "createSettlementAccountLinkageCloserRunners",
+      "group": "scheduled",
+      "order": 115,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:settlement.account-linkage-closer"
+    },
+    {
+      "id": "settlement.seller-funds-release",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "sellerFundsReleaseIntervalMs"
+      },
+      "runnerExport": "createSettlementSellerFundsReleaseRunners",
+      "group": "scheduled",
+      "order": 118,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:settlement.seller-funds-release"
+    },
+    {
+      "id": "settlement.spend-hold-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "spendHoldSweepIntervalMs"
+      },
+      "runnerExport": "createSettlementSpendHoldSweepRunners",
+      "group": "scheduled",
+      "order": 119,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:settlement.spend-hold-sweep"
+    },
+    {
+      "id": "settlement.payout-reconciliation",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "payoutReconciliationIntervalMs"
+      },
+      "runnerExport": "createSettlementPayoutReconciliationRunners",
+      "group": "scheduled",
+      "order": 120,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:settlement.payout-reconciliation"
+    },
+    {
+      "id": "settlement.liability-reconciliation",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "liabilityReconciliationIntervalMs"
+      },
+      "runnerExport": "createSettlementLiabilityReconciliationRunners",
+      "group": "scheduled",
+      "order": 121,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:settlement.liability-reconciliation"
+    },
+    {
+      "id": "settlement.payout-reconciliation-jobs",
+      "schedule": {
+        "kind": "durable",
+        "laneCount": "settlementPayoutReconciliationJobLaneCount"
+      },
+      "runnerExport": "createSettlementJobRunners",
+      "group": "jobs",
+      "order": 50,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:job:settlement.payout-reconciliation-jobs.lane-{lane}"
+    }
+  ],
   "contextName": "settlement",
   "packageName": "@chase-sets/settlement",
+  "requiredProofSets": [
+    {
+      "version": 1,
+      "ownerContext": "marketplace",
+      "proofSetId": "marketplace.offer-match-seller-control-fresh-read-forms",
+      "reason": "Settlement checkout risk changes must retain Marketplace seller-control fresh-read proof."
+    }
+  ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
-  "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry"],
+  "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry", "payout-review-hold"],
   "streamPrefix": "settlement.",
   "apiBasePath": "/api/settlement",
   "slices": [
     "wallets",
+    "seller-checkout-risk",
     "payout-readiness",
     "payouts",
     "money-dashboard",
@@ -16,9 +117,29 @@
   ],
   "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
   "publicExports": [".", "./context", "./routes/*", "./seed-support/*", "./server", "./integration/link-intents"],
-  "allowedContextDependencies": ["@chase-sets/customer-feedback", "@chase-sets/identity"],
+  "allowedContextDependencies": ["@chase-sets/identity"],
   "seedRequirements": ["identity", "payments"],
   "eventSubscriptions": [
+    {
+      "sourceContextName": "identity",
+      "projectionName": "settlement-payout-review-hold-migration",
+      "subscriptionVersion": 1,
+      "subscriptionName": "settlement.identity-payout-review-hold-migration",
+      "filterToEventTypes": true,
+      "eventTypes": ["identity.account.badge-assigned", "identity.account.badge-removed"],
+      "order": 21,
+      "projectionHandlerSetNames": ["settlement-payout-review-hold-migration"]
+    },
+    {
+      "sourceContextName": "settlement",
+      "projectionName": "settlement-account-risk-source-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "settlement.settlement-account-risk-source-projection",
+      "filterToEventTypes": true,
+      "eventTypes": ["settlement.payout-review-hold.placed", "settlement.payout-review-hold.released"],
+      "order": 72,
+      "projectionHandlerSetNames": ["settlement-account-risk-source-projection"]
+    },
     {
       "sourceContextName": "payments",
       "projectionName": "settlement-payment-input-projection",
@@ -102,6 +223,7 @@
     {
       "sourceContextName": "fulfillment",
       "projectionName": "settlement-fulfillment-source-projection",
+      "deferUntilHostPort": "marketplaceLabelPostageActivation",
       "subscriptionVersion": 2,
       "eventTypes": [
         "fulfillment.shipment.created",
@@ -147,7 +269,6 @@
       "subscriptionVersion": 3,
       "subscriptionName": "settlement.marketplace-review-account-risk-source-projection",
       "eventTypes": [
-        "marketplace.listing.created",
         "marketplace.review.submitted",
         "marketplace.review.updated",
         "marketplace.review.withdrawn",
@@ -169,8 +290,6 @@
       "subscriptionName": "settlement.payments-fraud-account-risk-source-projection",
       "filterToEventTypes": true,
       "eventTypes": [
-        "payments.payment-created",
-        "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
         "payments.payment-fraud-review-closed",
@@ -181,6 +300,14 @@
     }
   ],
   "projectionGroups": [
+    {
+      "projectionName": "settlement-payout-review-hold-migration",
+      "sourceContextNames": ["identity"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
     {
       "projectionName": "settlement-payment-input-projection",
       "sourceContextNames": ["payments"],
@@ -235,13 +362,12 @@
     {
       "projectionName": "settlement-account-risk-source-projection",
       "projectionRevision": 3,
-      "sourceContextNames": ["identity", "marketplace", "payments"],
+      "sourceContextNames": ["identity", "marketplace", "payments", "settlement"],
       "ownedTables": [
         "settlement_account_risk_sources",
         "settlement_account_review_sources",
         "settlement_account_instrument_risk_sources",
-        "settlement_account_address_risk_sources",
-        "settlement_account_velocity_sources"
+        "settlement_account_address_risk_sources"
       ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
@@ -276,7 +402,7 @@
       "sourceContextNames": ["settlement"],
       "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
       "requiredDuringBootstrap": false,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     }
   ],
   "hostPorts": [
@@ -304,6 +430,11 @@
       "portName": "marketplaceLabelPostageActivation",
       "providedBy": "platform-worker",
       "purpose": "Validated Settlement database activation provenance supplied before the marketplace label postage subscription runner is constructed."
+    },
+    {
+      "portName": "readCommittedManualPayoutReviewBadge",
+      "providedBy": "platform-worker",
+      "purpose": "Read the current manual-payout-review badge from the committed Identity Account stream for payout review hold migration."
     },
     {
       "portName": "termsAcceptanceResolver",
@@ -471,7 +602,6 @@
         {
           "routeId": "account-desk-money",
           "routePath": "account/desk/money",
-          "fileExport": "./routes/marketplace/account-desk-money",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -487,7 +617,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -497,7 +626,6 @@
         {
           "routeId": "account-desk-payout",
           "routePath": "account/desk/payouts/:payoutId",
-          "fileExport": "./routes/marketplace/account-desk-payout",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -513,7 +641,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -523,7 +650,6 @@
         {
           "routeId": "account-desk-settings",
           "routePath": "account/desk/settings",
-          "fileExport": "./routes/marketplace/account-payout-setup",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -538,7 +664,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -551,7 +676,6 @@
         {
           "routeId": "account-payout-setup",
           "routePath": "account/payouts/setup",
-          "fileExport": "./routes/marketplace/account-desk-settings",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -566,7 +690,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -579,7 +702,6 @@
         {
           "routeId": "account-payout",
           "routePath": "account/payouts/:payoutId",
-          "fileExport": "./routes/marketplace/account-payout",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -595,7 +717,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -605,7 +726,6 @@
         {
           "routeId": "account-payouts",
           "routePath": "account/payouts",
-          "fileExport": "./routes/marketplace/account-payouts",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -621,7 +741,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -631,7 +750,6 @@
         {
           "routeId": "account-settlement",
           "routePath": "account/settlement",
-          "fileExport": "./routes/marketplace/account-settlement",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -647,7 +765,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -657,7 +774,6 @@
         {
           "routeId": "account-wallet-adjustment",
           "routePath": "account/wallet/adjustments/:reference",
-          "fileExport": "./routes/marketplace/account-wallet-adjustment",
           "routeType": "route",
           "sourceContext": "settlement",
           "delivery": "server-only",
@@ -672,7 +788,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "settlement",
             "followUp": "#5238",
@@ -729,6 +844,11 @@
     }
   ],
   "directoryIntent": {
+    "seller-checkout-risk": {
+      "classification": "slice",
+      "purpose": "Publish Settlement-owned seller checkout risk reads and their revision-backed authority contract.",
+      "expectedConsumers": ["Internal settlement module composition", "Checkout owner-read adapters"]
+    },
     "wallets": {
       "classification": "slice",
       "purpose": "Own wallets feature behavior, read models, and UI contracts for the settlement context.",
@@ -767,7 +887,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by settlement-owned features and composition seams.",
-      "expectedConsumers": ["wallets"],
+      "expectedConsumers": ["payouts", "wallets"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
@@ -788,6 +908,45 @@
     }
   },
   "mutationConsistencyInventory": [
+    {
+      "id": "settlement.payout-review-hold-command-snapshot",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/payout-review-hold-route.ts:POST /accounts/:accountId/payout-review-hold",
+        "api-route:bounded-contexts/settlement/features/wallets/api/payout-review-hold-route.ts:DELETE /accounts/:accountId/payout-review-hold"
+      ],
+      "visibleDestination": {
+        "description": "The hold command returns its committed stream version and outcome without waiting for projection."
+      },
+      "proof": {
+        "authoritativeResponse": "Place and release return the aggregate command outcome and stream version.",
+        "tests": [
+          "bounded-contexts/settlement/features/wallets/domain/payout-review-hold.test.ts",
+          "bounded-contexts/settlement/features/wallets/api/payout-review-hold-route.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "settlement.payout-review-hold-workbench-command",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "post-form:bounded-contexts/settlement/features/wallets/ui/wallet-workbench-page.tsx:Hb08a81ecfd73#1"
+      ],
+      "visibleDestination": {
+        "description": "The wallet workbench submits a reasoned hold command and renders the committed outcome after revalidation."
+      },
+      "proof": {
+        "authoritativeResponse": "The Settlement hold route returns the aggregate outcome and version; the workbench never treats projection state as command authority.",
+        "tests": [
+          "bounded-contexts/settlement/features/wallets/api/payout-review-hold-route.test.ts",
+          "bounded-contexts/settlement/features/wallets/ui/wallet-workbench-page.test.tsx"
+        ]
+      }
+    },
     {
       "id": "settlement.staging-proof-credit-receipt",
       "owner": "settlement",
@@ -942,8 +1101,7 @@
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx"
+        "post-form:bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.tsx:H2df726441e2a#1"
       ],
       "visibleDestination": {
         "routeId": "account-desk-money",
@@ -952,7 +1110,6 @@
       "proof": {
         "authoritativeResponse": "preview-payout returns the computed preview snapshot, edit-payout returns the submitted draft snapshot, retry and run-reconciliation return reconciliation progress, and confirm-payout preserves the createPayout commit receipt via navigateAfterWrite.",
         "tests": [
-          "bounded-contexts/settlement/routes/marketplace/account-payouts-route.test.ts",
           "bounded-contexts/settlement/features/payouts/api/route.test.ts",
           "bounded-contexts/settlement/features/payouts/ui/payout-detail-page.test.tsx",
           "bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.test.tsx"
@@ -968,8 +1125,7 @@
         "post-form:bounded-contexts/settlement/features/payout-readiness/ui/payout-readiness-panel.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/settlement/features/payout-readiness/ui/payout-readiness-panel.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/settlement/features/payout-readiness/ui/payout-readiness-panel.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/settlement/routes/marketplace/account-payout-setup.tsx"
+        "post-form:bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:H2df726441e2a#1"
       ],
       "visibleDestination": {
         "routeId": "account-desk-settings",
@@ -978,7 +1134,6 @@
       "proof": {
         "authoritativeResponse": "account-payout-setup refresh returns payoutReadiness action data from refreshPayoutSetup, and provider exit stores the same API snapshot locally while triggering route revalidation as a secondary correction path.",
         "tests": [
-          "bounded-contexts/settlement/routes/marketplace/account-payout-setup-route-action.test.ts",
           "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.test.tsx",
           "bounded-contexts/settlement/features/payout-readiness/api/runtime.test.ts"
         ]

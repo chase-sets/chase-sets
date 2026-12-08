@@ -188,10 +188,7 @@ describe("identity creation path registry", () => {
     ]);
     expect(
       references(
-        [
-          "getBootstrapContext, type AuthApiApp }",
-          "getBootstrapContext, resolveUnaffirmedRegistrationConsent as mint, type AuthApiApp }",
-        ],
+        ["getBootstrapContext,", "getBootstrapContext, resolveUnaffirmedRegistrationConsent as mint,"],
         [
           "const existingUser = await services.identity.getUserByEmail(params.email);",
           "await mint(identityMutations);\nconst existingUser = await services.identity.getUserByEmail(params.email);",
@@ -322,7 +319,7 @@ describe("identity creation path registry", () => {
       }
     }
 
-    expect(callSites.length).toBe(7);
+    expect(callSites.length).toBe(8);
     expect(callSites.filter((site) => !registered.has(site))).toEqual([]);
     expect(discovered.sort()).toEqual(callSites.sort());
   });
@@ -506,11 +503,15 @@ const landingSelectors = {
     personalIdentity("registerInvitationRoutes", "post", "/invitations/accept"),
     call("identity.createPersonalIdentity", "acceptInvitationAttempt"),
   ],
-  "first-use-magic-link": [personalIdentity("registerMagicLinkRoutes", "post", "/magic-link/consume")],
+  "first-use-magic-link": [
+    personalIdentity("registerMagicLinkRoutes", "post", "/magic-link/consume"),
+    call("identityMutations.createPersonalIdentity", "finalizePendingRegistration"),
+  ],
   "passkey-registration": [personalIdentity("registerPasskeyRoutes", "post", "/passkeys/register")],
   "phone-code-registration": [personalIdentity("registerPhoneCodeRoutes", "post", "/phone-code/consume")],
   "social-login-first-use": [personalIdentity("registerSocialLoginRoutes", "get", "/social/:provider/callback")],
   "marketplace-register-route-action": [call("api.register", "createRegisterAction")],
+  // The Corten marketplace's kept browser specs carry the helper.
   "marketplace-e2e-auth-helper": [
     call("fetch", "registerSyntheticAccount", (node) => registrationEndpoint(node.arguments[0]) && postOptions(node)),
   ],
@@ -831,7 +832,7 @@ describe("identity creation pin landing", () => {
   it("every registry pin lands on its creation call", () => {
     const sources = registeredSources;
     const landings = discoverLandingTargets(registry, sources);
-    expect(landings).toHaveLength(49);
+    expect(landings).toHaveLength(50);
     expect(landings.filter((landing) => landing.wholeFile)).toHaveLength(6);
     expect(collectPinLandingViolations(registry, sources)).toEqual([]);
     for (const slot of landings) {

@@ -1,5 +1,6 @@
 export { createOperatorBackground } from "../../domain/extension/background";
 export type { OperatorAdapters } from "../../domain/extension/background";
+export { createSetNamesObservationDispatcher } from "../../domain/extension/set-names/request";
 export {
   createOperatorSandboxCopyReport,
   createOperatorSandboxSetNamesRequest,
@@ -8,6 +9,9 @@ export {
   isProbeSetNamesMessage,
 } from "../../domain/extension/bridge";
 export { operatorExtensionId } from "../../domain/extension/protocol";
+export { isSealedRequestMessage } from "../../domain/extension/sealed-products/bridge";
+export { sealedProductLines } from "../../domain/extension/sealed-products/collector";
+export type { SealedFetch, SealedRequest } from "../../domain/extension/sealed-products/collector";
 export {
   probeTcgplayerSetNames,
   serializeSetNamesProbeReport,

@@ -20,6 +20,8 @@ export type PgPoolClient = PgQueryable &
 export type PgTransactionalPool = PgQueryable &
   Readonly<{
     connect: () => Promise<PgPoolClient>;
+    /** The real pool behind a transaction-scoped adapter whose COMMIT only releases a savepoint. */
+    independentConnectionPool?: PgTransactionalPool;
     idleInTransactionSessionTimeoutMillis?: number;
   }>;
 
@@ -32,14 +34,14 @@ const transactionBegin = {
 } as const;
 
 export async function withPgTransaction<T>(
-  pool: PgTransactionalPool,
+  pool: Omit<PgTransactionalPool, "query"> & Partial<PgQueryable>,
   work: (client: PgPoolClient) => Promise<T>,
   options: Readonly<{
     isolationLevel?: keyof typeof transactionBegin;
     afterCommit?: (client: PgPoolClient, result: T) => Promise<void>;
   }> = {},
 ): Promise<T> {
-  const client = await pool.connect();
+  const client: PgPoolClient = await pool.connect();
   let committed = false;
   let releaseError: unknown;
 

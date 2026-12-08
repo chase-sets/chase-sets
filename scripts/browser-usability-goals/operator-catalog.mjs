@@ -150,6 +150,9 @@ export default {
         "bounded-contexts/catalog/features/scope-registry/",
         "bounded-contexts/catalog/features/provider-scope-mapping/",
         "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/scope-landing.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/scope-detail.tsx",
+        "bounded-contexts/catalog/features/scope-sync-batches/ui/routes/scope-sync-batches.tsx",
         "bounded-contexts/catalog/routes/admin/scope-",
       ],
     },
@@ -195,7 +198,6 @@ export default {
       },
       paths: [
         "bounded-contexts/catalog/features/source-observations/ui/",
-        "bounded-contexts/catalog/support/route-support/admin-integrations/",
         "bounded-contexts/catalog/routes/admin/integrations",
       ],
     },
@@ -218,6 +220,7 @@ export default {
       },
       paths: [
         "bounded-contexts/catalog/features/source-observations/ui/source-observation-detail-page",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/source-observations-detail.tsx",
         "bounded-contexts/catalog/routes/admin/source-observations-detail",
       ],
     },
@@ -233,13 +236,14 @@ export default {
         "active-profile":
           "The tcgdex entry of catalogProviderIntegrationProfileVersions in bounded-contexts/catalog/features/source-observations/api/providers/registry.ts (profileVersion 2026.06.03, active), seeded by seedCatalogProviderIntegrationProfileVersions.",
         readiness:
-          "Provider readiness in the provider-detail read model (bounded-contexts/catalog/support/route-support/admin-integrations/provider-detail-loader.ts).",
+          "Provider readiness in the provider-detail read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/provider-detail-loader.ts).",
       },
       routes: {
         [catalogRoute("catalog-provider-detail")]: "active-profile",
       },
       paths: [
         "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/provider-detail/",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/catalog-provider-detail.tsx",
         "bounded-contexts/catalog/routes/admin/catalog-provider-detail",
       ],
     },
@@ -253,12 +257,12 @@ export default {
       checks: ["kill-switches", "rollout-mode", "current-location", "job-status"],
       oracle: {
         "kill-switches":
-          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model (bounded-contexts/catalog/support/route-support/admin-integrations/governance-loader.ts).",
+          "importKillSwitchActive and promotionKillSwitchActive in the governance controls read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/governance-loader.ts).",
         "rollout-mode": "rolloutMode.state in the same governance controls read model.",
         "current-location":
           "The canonical Settings child renders the identical governance surface; the governance path is a retained alias (bounded-contexts/catalog/routes/admin/integrations-settings.tsx). Confirm the participant ended on the Settings child, not only the alias.",
         "job-status":
-          "import-job-progress-summary in the health read model (bounded-contexts/catalog/support/route-support/admin-integrations/health-loader.ts); the bootstrap seed runs no import job.",
+          "import-job-progress-summary in the health read model (bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/health-loader.ts); the bootstrap seed runs no import job.",
       },
       routes: {
         [catalogRoute("integrations-governance")]: "kill-switches",
@@ -269,6 +273,10 @@ export default {
         "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/settings/",
         "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/evidence/",
         "bounded-contexts/catalog/features/source-observations/api/governance/",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-governance.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-settings.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-health.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations-observation-evidence.tsx",
         "bounded-contexts/catalog/routes/admin/integrations-",
       ],
     },

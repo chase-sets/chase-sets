@@ -62,11 +62,9 @@ import {
 import {
   assertSupplyAvailable,
   calculateOrderFulfillmentEconomics,
-  defaultOrderPaymentDeadlinePolicy,
   quoteMarketplaceSalesFeeFromSnapshot,
   resolveOrderPaymentDeadline,
   resolveTerminalPaymentFailureDeadline,
-  type OrderPaymentDeadlinePolicy,
   type MarketplaceDemand,
   type MarketplaceSupplyCandidate,
   type MarketplaceSupplyFeeLock,
@@ -110,6 +108,7 @@ import {
   type OrderingOrderEvent,
   type OrderingOrderState,
 } from "../domain/domain";
+import type { ShippingRates } from "../domain/shipping-rates";
 import { createFulfillmentDeliveryPromise } from "../domain/fulfillment-delivery-promise";
 import { quoteAuthenticityCheckFee, type AuthenticityCheckFeeQuote } from "../domain/authenticity-check-fee";
 import type { AuthenticityFeePolicyResolver } from "./authenticity-fee-policy-resolver";
@@ -239,8 +238,8 @@ type OrderRuntimeDeps = Readonly<{
   checkpointStore: ProjectionCheckpointStore;
   db: PgTransactionalPool;
   shippingQuotePolicy: ShippingQuotePolicy;
-  paymentDeadlinePolicy?: OrderPaymentDeadlinePolicy;
   postagePolicyResolver?: PostagePolicyResolver;
+  shippingRatesResolver: () => Promise<ShippingRates>;
   taxQuoteResolver?: TaxQuoteResolver;
   notificationOutbox?: NotificationOutbox;
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
@@ -315,6 +314,7 @@ type SellerOrderDraft = Readonly<{
   protectionOverageAmount: string;
   shippingChargeAmount: string;
   shippingPlanSnapshot: PackagePlan;
+  shippingRates: ShippingRates;
   salesTaxAmount: string;
   totalAmount: string;
   taxQuote: TaxQuote;
@@ -460,6 +460,11 @@ export type OrderingOrderCreationResult = Readonly<{
   rejectedSellerAccountIds: readonly string[];
 }> &
   OrderingCommitMetadata;
+
+export type ReconcileOrderPaymentBeforeDeadline = (
+  order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
+  context: EventStoreContext,
+) => Promise<"captured" | "not-captured" | "capture-not-recorded">;
 
 export type OrderingOrderServices = Readonly<{
   commandHandler: CommandHandler<OrderingOrderCommand, OrderingOrderState, OrderingOrderEvent>;
@@ -616,9 +621,9 @@ export type OrderingOrderServices = Readonly<{
     }>,
   ) => Promise<number>;
   sweepBreachedPaymentDeadlines: (
-    params: Readonly<{ now?: string | Date; limit?: number }> | undefined,
+    params: Readonly<{ now?: string | Date; limit?: number; reconcilePayment: ReconcileOrderPaymentBeforeDeadline }>,
     context: EventStoreContext,
-  ) => Promise<{ checked: number; cancelled: number; progressed: number; failed: number }>;
+  ) => Promise<PaymentDeadlineSweepResult>;
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
@@ -856,6 +861,7 @@ function quotePlan(
   shippingOption: ShippingOption,
   shippingQuotePolicy: ShippingQuotePolicy,
   postagePolicy: PostagePolicy,
+  shippingRates: ShippingRates,
   priceOverrideAmount?: string,
   feeOverride?: Readonly<{
     marketplaceSalesFeePercentageBps: number;
@@ -1006,6 +1012,7 @@ function quotePlan(
       quantity: draft.quantity,
       listingCount: draft.listingIds.size,
       packagePlan,
+      shippingRates,
     });
     const shippingEconomics = calculateOrderFulfillmentEconomics({
       itemSubtotalAmount: draftSubtotalAmount,
@@ -1033,6 +1040,7 @@ function quotePlan(
       protectionOverageAmount: shippingEconomics.protectionOverageAmount,
       shippingChargeAmount: shippingEconomics.shippingChargeAmount,
       shippingPlanSnapshot: quote.packagePlan ?? packagePlan,
+      shippingRates,
       salesTaxAmount: "0.00",
       totalAmount: centsToMoneyAmount(orderTotalCents),
       taxQuote: {
@@ -1106,6 +1114,7 @@ function chooseBestPlan(
   shippingOption: ShippingOption,
   shippingQuotePolicy: ShippingQuotePolicy,
   postagePolicy: PostagePolicy,
+  shippingRates: ShippingRates,
   priceOverrideAmount?: string,
   feeOverride?: Readonly<{
     marketplaceSalesFeePercentageBps: number;
@@ -1131,6 +1140,7 @@ function chooseBestPlan(
         shippingOption,
         shippingQuotePolicy,
         postagePolicy,
+        shippingRates,
         priceOverrideAmount,
         feeOverride,
         sourceType,
@@ -1353,7 +1363,7 @@ async function resolveAuthenticityCheckOffer(
 
   const draft = plan.orderDrafts[0]!;
   const resolved = await deps.authenticityFeePolicyResolver.resolveAuthenticityFeePolicy();
-  return quoteAuthenticityCheckFee({ orderValueAmount: draft.itemSubtotalAmount, category: "any" }, resolved.value);
+  return quoteAuthenticityCheckFee({ orderValueAmount: draft.itemSubtotalAmount }, resolved.value);
 }
 
 /**
@@ -1362,7 +1372,7 @@ async function resolveAuthenticityCheckOffer(
  * committed order value rather than trusting the client-supplied amount --
  * the buyer only supplies the fingerprint of the quote they saw at opt-in
  * time, which must match Ordering's authoritative recomputation exactly
- * (order value, category, and policy version) or the whole checkout
+ * (order value and policy version) or the whole checkout
  * submission is rejected as stale (`authenticity_fee_quote_stale`),
  * mirroring the marketplace checkout fee's `fee_quote_stale` 409 pattern.
  */
@@ -1512,10 +1522,21 @@ async function getPurchaseWithDeliverySummary(
   return { ...purchase, delivery_summary: await getOrderingOrderDeliverySummary(db, orderId) };
 }
 
+const MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS = 5 * 60 * 1000;
+
+type PaymentDeadlineSweepResult = Readonly<{
+  checked: number;
+  cancelled: number;
+  progressed: number;
+  deferred: number;
+  deferredByReason: Readonly<Record<"payment-unverified" | "capture-not-recorded", number>>;
+  failed: number;
+}>;
+
 export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrderServices {
+  let paymentDeadlineCursor: Awaited<ReturnType<typeof listPendingPaymentOrdersPastDeadline>>["nextCursor"] = null;
   const taxQuoteResolver = deps.taxQuoteResolver ?? zeroTaxQuoteResolver;
   const postagePolicyResolver = deps.postagePolicyResolver ?? defaultPostagePolicyResolver;
-  const paymentDeadlinePolicy = deps.paymentDeadlinePolicy ?? defaultOrderPaymentDeadlinePolicy;
   const notificationOutbox = deps.notificationOutbox ?? createNoopNotificationOutbox();
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
@@ -1906,7 +1927,6 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
                   feeAmount: authenticityFeeAmount,
                   payer: "buyer",
                   policyVersion: authenticityPlan.policy_version,
-                  category: authenticityPlan.category,
                   thresholdAmount: authenticityPlan.threshold_amount,
                   orderValueAmount: authenticityPlan.order_value_amount,
                   quotedAt: authenticityPlan.quoted_at,
@@ -1943,6 +1963,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             protectionOverageAmount: draft.protectionOverageAmount,
             sellerPayoutAmount,
             shippingAllowancePercentageBps,
+            shippingRates: draft.shippingRates,
             termsScheduleId,
             termsAgreementId,
             termsResolvedAt,
@@ -2009,6 +2030,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       shippingDestinationSnapshot: AddressSnapshot;
       quantityRequested: number;
     }>,
+    shippingRates: ShippingRates,
   ) => {
     const demandGroups: MarketplaceDemand[] = [
       {
@@ -2065,6 +2087,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       "standard",
       deps.shippingQuotePolicy,
       postagePolicy,
+      shippingRates,
       acceptedOfferPriceAmount,
       {
         marketplaceSalesFeePercentageBps: params.marketplaceSalesFeePercentageBps,
@@ -2147,7 +2170,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     }>,
     context: EventStoreContext,
   ) => {
-    const taxAdjustedPlan = await buildAcceptedOfferPlan(params);
+    const shippingRates = await deps.shippingRatesResolver();
+    const taxAdjustedPlan = await buildAcceptedOfferPlan(params, shippingRates);
     const result = await createOrdersFromPlan(
       params.buyerAccountId,
       taxAdjustedPlan,
@@ -2169,6 +2193,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     params,
     context,
   ) => {
+    // One resolution for the whole batch: every offer's plan and every merge quotes the same revision.
+    const shippingRates = await deps.shippingRatesResolver();
     const groupedByBuyerAndDestination = new Map<
       string,
       {
@@ -2183,10 +2209,13 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         offer.shippingDestinationSnapshot,
         "Shipping destination",
       );
-      const plan = await buildAcceptedOfferPlan({
-        ...offer,
-        offerId: params.acceptanceBatchId,
-      });
+      const plan = await buildAcceptedOfferPlan(
+        {
+          ...offer,
+          offerId: params.acceptanceBatchId,
+        },
+        shippingRates,
+      );
       for (const draft of plan.orderDrafts) {
         const groupKey = [offer.buyerAccountId, JSON.stringify(shippingDestinationSnapshot)].join("|");
         const group = groupedByBuyerAndDestination.get(groupKey) ?? {
@@ -2244,6 +2273,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           quantity,
           listingCount: listingIds.size,
           packagePlan,
+          shippingRates,
         });
         const shippingAllowancePercentageBps = planShippingAllowanceBps(lines);
         const shippingEconomics = calculateOrderFulfillmentEconomics({
@@ -2264,6 +2294,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           protectionOverageAmount: shippingEconomics.protectionOverageAmount,
           shippingChargeAmount: shippingEconomics.shippingChargeAmount,
           shippingPlanSnapshot: quote.packagePlan ?? packagePlan,
+          shippingRates,
           salesTaxAmount: "0.00",
           totalAmount: addMoneyAmounts(itemSubtotalAmount, shippingEconomics.shippingChargeAmount),
           lines,
@@ -2449,11 +2480,13 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.checkoutSessionId,
       );
       const postagePolicy = await postagePolicyResolver();
+      const shippingRates = await deps.shippingRatesResolver();
       const plan = chooseBestPlan(
         demandOptions,
         params.shippingOption,
         deps.shippingQuotePolicy,
         postagePolicy,
+        shippingRates,
         undefined,
         undefined,
         params.sourceType,
@@ -2540,7 +2573,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         throw new OrderingDomainError("Checkout must contain at least one line.");
       }
 
-      const preview = await createOrderingOrderRuntime(deps).previewCheckoutFulfillment({
+      // Resolved once: the stale-revision check below and the plan the order records quote the same rates.
+      const shippingRates = await deps.shippingRatesResolver();
+      const preview = await createOrderingOrderRuntime({
+        ...deps,
+        shippingRatesResolver: async () => shippingRates,
+      }).previewCheckoutFulfillment({
         ...params,
         authenticityCheckOptIn: Boolean(params.authenticityCheckOptIn?.selected),
       });
@@ -2570,6 +2608,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.shippingOption,
         deps.shippingQuotePolicy,
         postagePolicy,
+        shippingRates,
         undefined,
         undefined,
         params.sourceType,
@@ -2762,11 +2801,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       let recorded = 0;
 
       for (const order of startedOrders.rows) {
-        const deadline = resolveOrderPaymentDeadline(
-          order.pending_payment_at,
-          params.paymentMethodCategory,
-          paymentDeadlinePolicy,
-        );
+        const deadline = resolveOrderPaymentDeadline(order.pending_payment_at, params.paymentMethodCategory);
         await deps.db.query(
           `INSERT INTO ordering_payment_deadline_inputs (
              order_id,
@@ -2804,7 +2839,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       if (params.orderIds.length === 0) {
         return 0;
       }
-      const deadline = resolveTerminalPaymentFailureDeadline(params.failedAt, paymentDeadlinePolicy);
+      const deadline = resolveTerminalPaymentFailureDeadline(params.failedAt);
       const result = await deps.db.query(
         `INSERT INTO ordering_payment_deadline_inputs (
            order_id,
@@ -2846,13 +2881,48 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       return result.rowCount ?? params.orderIds.length;
     },
     sweepBreachedPaymentDeadlines: async (params, context) => {
-      const now = normalizeSweepNow(params?.now);
-      const candidates = await listPendingPaymentOrdersPastDeadline(deps.db, { now, limit: params?.limit });
+      const now = normalizeSweepNow(params.now);
+      const { candidates, nextCursor } = await listPendingPaymentOrdersPastDeadline(deps.db, {
+        now,
+        limit: params.limit,
+        after: paymentDeadlineCursor,
+      });
+      // Rotate through overdue orders without letting a full page of deferred captures consume every tick.
+      paymentDeadlineCursor = nextCursor;
+      const deferralCutoff = Date.parse(now) - MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS;
       let cancelled = 0;
       let progressed = 0;
       let failed = 0;
+      const deferredByReason = { "payment-unverified": 0, "capture-not-recorded": 0 };
 
       for (const candidate of candidates) {
+        try {
+          const payment = await params.reconcilePayment(
+            {
+              orderId: candidate.order_id,
+              buyerAccountId: candidate.buyer_account_id,
+              ...(candidate.payment_id ? { paymentId: candidate.payment_id } : {}),
+            },
+            context,
+          );
+          if (payment === "captured") {
+            progressed += 1;
+            continue;
+          }
+          if (payment === "capture-not-recorded") {
+            deferredByReason["capture-not-recorded"] += 1;
+            continue;
+          }
+          if (payment !== "not-captured") {
+            throw new Error("Payment reconciliation did not return a deadline decision.");
+          }
+        } catch {
+          if (Date.parse(candidate.payment_deadline_at) > deferralCutoff) {
+            deferredByReason["payment-unverified"] += 1;
+            continue;
+          }
+        }
+
         try {
           const result = await commandHandler({
             streamId: `ordering.order-${candidate.order_id}`,
@@ -2881,7 +2951,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         }
       }
 
-      return { checked: candidates.length, cancelled, progressed, failed };
+      const deferred = deferredByReason["payment-unverified"] + deferredByReason["capture-not-recorded"];
+      return { checked: candidates.length, cancelled, progressed, deferred, deferredByReason, failed };
     },
     listPurchases: (params) => listPurchases(deps.db, params),
     getPurchase: (orderId, buyerAccountId) => getPurchaseWithDeliverySummary(deps.db, orderId, buyerAccountId),

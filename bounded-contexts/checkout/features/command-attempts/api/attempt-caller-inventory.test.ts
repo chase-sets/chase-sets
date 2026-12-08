@@ -33,6 +33,9 @@ const CART_WRITE_SHAPES: readonly Readonly<{ name: string; pattern: RegExp }>[] 
  * callers route every write through one Cart attempt; exemptions are proved
  * idempotent elsewhere (decision 7).
  */
+// marketplace-web's cart, search and item-detail route modules left with that deployable, and Discovery's
+// item-detail action left with them; the Corten marketplace's cart, bulk-add and item add-to-cart forms post
+// to the owner routes above.
 const EXPECTED_PARTITION: readonly CallerRow[] = [
   {
     path: "bounded-contexts/checkout/features/cart/api/mcp.ts",
@@ -55,26 +58,11 @@ const EXPECTED_PARTITION: readonly CallerRow[] = [
     classification: "attempt-producing",
     shapes: ["owner attempt"],
   },
-  {
-    path: "bounded-contexts/checkout/routes/account-cart.tsx",
-    classification: "attempt-producing",
-    shapes: ["client cart write"],
-  },
   // Seed reconciles from the authoritative stream by line id; boot-twice proof in cart-attempt.db.test.ts.
   {
     path: "bounded-contexts/checkout/support/runtime-support/seed.ts",
     classification: "exempt",
     shapes: ["direct cart aggregate write"],
-  },
-  {
-    path: "bounded-contexts/discovery/routes/search.tsx",
-    classification: "attempt-producing",
-    shapes: ["client cart write"],
-  },
-  {
-    path: "bounded-contexts/discovery/support/route-support/item-detail/action.ts",
-    classification: "attempt-producing",
-    shapes: ["client cart write"],
   },
 ];
 
@@ -178,11 +166,6 @@ const EXPECTED_ENTRY_PARTITION: readonly CallerRow[] = [
     classification: "attempt-producing",
     shapes: ["buy-now preparation"],
   },
-  {
-    path: "bounded-contexts/discovery/support/route-support/item-detail/action.ts",
-    classification: "attempt-producing",
-    shapes: ["client entry"],
-  },
 ];
 
 /** A key computed from what is being bought, rather than created once per deliberate submission. */
@@ -249,6 +232,39 @@ function partitionEntryCallers(files: readonly SourceFile[]) {
 
 let trackedSourcesCache: readonly SourceFile[] | null = null;
 
+const SELL_LIST_CALLERS = [
+  "bounded-contexts/checkout/features/command-attempts/api/sell-list-submission.ts",
+  "bounded-contexts/checkout/features/sell-list/api/route.ts",
+  "bounded-contexts/checkout/features/sell-list/api/runtime.ts",
+  "bounded-contexts/checkout/support/runtime-support/seed.ts",
+];
+
+function partitionSellListCallers(files: readonly SourceFile[]) {
+  const write =
+    /\.(?:addSellListLine|addGuestSellListLine|removeSellListLine|removeGuestSellListLine|removeSellListLines|executeSellListAttempt)\(|(?<!function )\b(?:submitCheckoutSellListAdd|saveSellListLine|saveGuestSelectedOfferToSellList)\(/g;
+  const unclassified: string[] = [];
+  for (const file of files) {
+    const calls = [...file.content.matchAll(write)];
+    const direct = /commandHandler\(\{[\s\S]{0,200}?checkout\.sell-list-/.test(file.content);
+    if (!calls.length && !direct) continue;
+    const exempt = file.path.endsWith("/sell-list/api/runtime.ts") || file.path.endsWith("/runtime-support/seed.ts");
+    if (
+      !SELL_LIST_CALLERS.includes(file.path) ||
+      (!exempt &&
+        calls.some((match) => {
+          const args = callArguments(file.content, match.index! + match[0].lastIndexOf("("));
+          return !/\battemptId\b|\bbody\b|\bsellListLine\b/.test(args);
+        })) ||
+      (!exempt &&
+        !/\b(?:submitCheckoutCartAttempt|submitCheckoutSellListAdd|executeSellListAttempt|saveSellListLine)\(/.test(
+          file.content,
+        ))
+    )
+      unclassified.push(file.path);
+  }
+  return unclassified;
+}
+
 /** The tracked production sources, read once per test file. */
 function trackedSources() {
   trackedSourcesCache ??= listTrackedProductionSources(gitLsFiles, (file) =>
@@ -261,6 +277,49 @@ function trackedSources() {
 const TREE_SCAN_TIMEOUT_MS = 180_000;
 
 describe("checkout attempt caller partition", () => {
+  it(
+    "classifies every tracked Sell List caller, including Discovery action-helpers",
+    { timeout: TREE_SCAN_TIMEOUT_MS },
+    () => {
+      expect(partitionSellListCallers(trackedSources())).toEqual([]);
+    },
+  );
+  it(
+    "rejects a planted tracked Sell List caller and an unkeyed known caller",
+    { timeout: TREE_SCAN_TIMEOUT_MS },
+    () => {
+      expect(
+        partitionSellListCallers([
+          { path: "bounded-contexts/planted/caller.ts", content: "api.removeSellListLine(lineId)" },
+        ]),
+      ).toHaveLength(1);
+      expect(
+        partitionSellListCallers([
+          {
+            path: "bounded-contexts/checkout/features/sell-list/api/route.ts",
+            content: "api.addGuestSellListLine(owner, line)",
+          },
+        ]),
+      ).toHaveLength(1);
+    },
+  );
+  it("names Sell List line, batch and confirmation stream, lookup and replay contracts in the census", () => {
+    const manifest = JSON.parse(readFileSync(path.join(repoRoot, "bounded-contexts/checkout/context.json"), "utf8"));
+    const row = manifest.mutationConsistencyInventory.find(
+      (entry: { id: string }) => entry.id === "checkout.sell-list-api-command-snapshots",
+    ).commandAttempt;
+    expect(row.writes.map((write: { kind: string }) => write.kind)).toEqual([
+      "sell-list-line",
+      "sell-list-line",
+      "sell-list-batch",
+      "confirmationIdForSession",
+      "sell-list-handoff-prepared",
+    ]);
+    expect(row.stream).toContain("checkout.sell-list-");
+    expect(row.lookup).toContain("command-attempts/");
+    expect(row.lookup).toContain("confirmations/");
+    expect(row.replay).toContain("checkout_confirmation_changed");
+  });
   it(
     "classifies every tracked cart-write caller as attempt-producing or a proved exemption",
     { timeout: TREE_SCAN_TIMEOUT_MS },
@@ -352,13 +411,12 @@ describe("checkout attempt caller partition", () => {
     { timeout: TREE_SCAN_TIMEOUT_MS },
     () => {
       const tracked = gitLsFiles();
-      const generatedCopy = "deployables/marketplace/build/server/assets/search-synthetic.js";
+      const generatedCopy = "deployables/marketplace/build/server/assets/item-detail-synthetic.js";
       const contents = new Map(trackedSources().map((source) => [source.path, source.content]));
       // An unkeyed built copy that exists on disk but is not tracked: the read
       // function would serve it, yet the enumeration never asks for it.
-      const builtCopy = contents
-        .get("bounded-contexts/discovery/routes/search.tsx")!
-        .replace(/submitCheckoutCartAttempt/g, "x");
+      const builtCopy =
+        "export async function addToCart(checkout) {\n  return checkout.addCartLine({ quantity: 1 });\n}\n";
       const readWithBuiltCopy = (file: string) => (file === generatedCopy ? builtCopy : (contents.get(file) ?? ""));
 
       const sources = listTrackedProductionSources(() => tracked, readWithBuiltCopy);
@@ -396,9 +454,9 @@ describe("checkout attempt caller partition", () => {
         for (const field of ["stream", "lookup", "replay"]) {
           expect(typeof row[field] === "string" && (row[field] as string).length > 0, field).toBe(true);
         }
-        return (row.writes as readonly { surface: string; kind: string }[]).map(
-          (write) => `${write.surface} ${write.kind}`,
-        );
+        return (row.writes as readonly { surface: string; kind: string }[])
+          .filter((write) => write.kind.startsWith("cart."))
+          .map((write) => `${write.surface} ${write.kind}`);
       });
 
       expect(writes.sort()).toEqual(
@@ -413,9 +471,6 @@ describe("checkout attempt caller partition", () => {
           "mcp:checkout.remove-cart-line cart.remove-line",
           "mcp:checkout.update-cart-line cart.update-line",
           "route-action:account-cart cart.commands",
-          "route-action:item-detail add-to-cart cart.add-line",
-          "route-action:item-detail buy-best-match cart.add-line",
-          "route-action:search commit-bulk-add cart.add-lines",
           "session-order-cart-cleanup cart.session-cleanup",
         ].sort(),
       );

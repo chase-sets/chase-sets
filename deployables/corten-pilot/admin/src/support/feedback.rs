@@ -8,10 +8,10 @@
 //!
 //! | Route | Answers |
 //! |---|---|
-//! | `GET /support/platform-feedback?status&topic&workflow&after_write` | the counts and the queue (100 at most, as admin-web reads it) |
+//! | `GET /support/platform-feedback?status&topic&workflow&afterWrite` | the counts and the queue (100 at most, as admin-web reads it) |
 //! | `POST /support/platform-feedback?status&topic&workflow` | a bulk change (`intent`, `feedbackIds`), then the list |
 //! | `GET /support/platform-feedback/export?status&topic&workflow` | the queue as the API's CSV |
-//! | `GET /support/platform-feedback/{id}?after_write` | a feedback's page |
+//! | `GET /support/platform-feedback/{id}?afterWrite` | a feedback's page |
 //! | `POST /support/platform-feedback/{id}` | Mark reviewed, Archive or Record note (`intent`, `body`), then the page |
 //!
 //! admin-web's selection is React state; here the queue is one form whose rows each have a box
@@ -19,10 +19,7 @@
 //! link is the API's path on admin-web's host; the pilot relays the API's file from its own route.
 use corten::{
     Relay,
-    axum::{
-        body::Body,
-        http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
-    },
+    http::{Body, HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     prelude::*,
 };
 use platform::receipt::Receipt;
@@ -47,10 +44,9 @@ pub const EXPORT: &str = "platform-feedback.export";
 #[corten::routes(state = crate::app::Shared, area = crate::support::feedback::url::Feedback, caller = crate::auth::Staff<crate::auth::FeedbackAccess>)]
 pub mod url {
     use corten::{Fields, Route};
-    use serde::Deserialize;
 
     /// The queue's filters, as admin-web names them.
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct Filters {
         pub status: Option<String>,
@@ -65,6 +61,7 @@ pub mod url {
     pub struct Feedback {
         #[route(query)]
         pub filters: Filters,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }
 
@@ -80,6 +77,7 @@ pub mod url {
     #[route("/support/platform-feedback/{id}", get = item, post = act)]
     pub struct Item<'a> {
         pub id: &'a str,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }
 }
@@ -312,7 +310,7 @@ fn refused(req: &Req, error: ApiError) -> Refused {
 }
 
 /// A bulk change: which (`bulk-review`, `bulk-archive`) and the boxes ticked.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BulkForm {
     pub intent: String,
@@ -483,7 +481,7 @@ async fn draw_item(
 }
 
 /// A feedback's write: which (`review`, `archive`, `record-note`) and a note's text.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ItemForm {
     pub intent: String,

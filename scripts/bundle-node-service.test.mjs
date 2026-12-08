@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -11,10 +10,7 @@ import { bundleNodeService } from "./bundle-node-service.mjs";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const roots = [];
 const assetSource = "bounded-contexts/platform-operations/features/support-requests/api/evidence-canonicalization.ts";
-const baselineScriptDigests = {
-  "platform-api": "7cf91e083a5994d8ff5b7c5743efddcff69e80437441dcf1d72d7b83455be7d8",
-  "platform-worker": "b968c49f7ec21e7b2ddd4ee0f390f422cdbd408dc108e12bd61f8db83fcf7eac",
-};
+const bundledDeployables = ["platform-api", "platform-worker"];
 
 async function put(root, name, contents) {
   const target = path.join(root, name);
@@ -42,16 +38,11 @@ afterEach(async () => {
 });
 
 describe("bundle-node-service", () => {
-  it("start:production runs the prebuilt bundle and other deployable scripts are unchanged", async () => {
-    for (const [name, digest] of Object.entries(baselineScriptDigests)) {
+  it("build and start:production use the prebuilt bundle for both deployables", async () => {
+    for (const name of bundledDeployables) {
       const manifest = JSON.parse(await readFile(path.join(repoRoot, "deployables", name, "package.json"), "utf8"));
       expect(manifest.scripts["start:production"]).toBe("node --enable-source-maps dist/main.js");
       expect(manifest.scripts.build).toBe(`node ../../scripts/bundle-node-service.mjs ${name}`);
-      const unchanged = Object.entries(manifest.scripts)
-        .filter(([key]) => key !== "build" && key !== "start:production")
-        .map(([key, value]) => `${key}=${value}\n`)
-        .join("");
-      expect(createHash("sha256").update(unchanged).digest("hex")).toBe(digest);
     }
   });
 
@@ -169,6 +160,37 @@ describe("bundle-node-service", () => {
     ).toBe(files.join("\n"));
   });
 
+  it.each(
+    ["product-cards", "cart-review", "checkout-handoff"].flatMap((widget) => [
+      [widget, true],
+      [widget, false],
+    ]),
+  )("loads the bundled %s HTML only when built (built: %s)", async (widget, built) => {
+    const f = await fixture();
+    const html = `<!doctype html><title>${widget}</title>`;
+    const asset = `deployables/agent-apps/build/${widget}.html`;
+    if (built) await put(f.root, asset, html);
+    await put(
+      f.root,
+      `${f.service}/src/main.ts`,
+      `import { readFile } from "node:fs/promises";
+const html = await readFile(new URL("../../agent-apps/build/${widget}.html", import.meta.url), "utf8")
+  .catch((error) => { if (error.code !== "ENOENT") throw error; });
+console.log(html ?? "unavailable");`,
+    );
+    await bundleNodeService({ repoRoot: f.root, deployable: f.name });
+    const copy = readFile(path.join(f.dist, `${widget}.html`), "utf8");
+    if (built) {
+      await expect(copy).resolves.toBe(html);
+      await rm(path.join(f.root, asset));
+    } else {
+      await expect(copy).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    expect(execFileSync(process.execPath, [path.join(f.dist, "main.js")], { encoding: "utf8", timeout: 30_000 })).toBe(
+      `${built ? html : "unavailable"}\n`,
+    );
+  });
+
   it("maps bundled stack traces to TypeScript sources", async () => {
     const f = await fixture();
     await put(
@@ -189,11 +211,20 @@ describe("bundle-node-service", () => {
 
   it("builds and copies both service bundles in the runtime image", async () => {
     const dockerfile = await readFile(path.join(repoRoot, "Dockerfile"), "utf8");
-    for (const name of Object.keys(baselineScriptDigests)) {
+    for (const name of bundledDeployables) {
       expect(dockerfile.split(" AS runtime")[0]).toContain(`pnpm --filter @chase-sets/app-${name} run build`);
       expect(dockerfile).toContain(
         `COPY --chown=node:node --from=build /app/deployables/${name}/dist ./deployables/${name}/dist`,
       );
     }
+  });
+
+  it("builds the product cards HTML before bundling Platform API in the image", async () => {
+    const dockerfile = await readFile(path.join(repoRoot, "Dockerfile"), "utf8");
+    const [buildStage] = dockerfile.split(" AS runtime");
+    const widget = buildStage.indexOf("pnpm --filter @chase-sets/app-agent-apps run build");
+    const api = buildStage.indexOf("pnpm --filter @chase-sets/app-platform-api run build");
+    expect(widget).toBeGreaterThanOrEqual(0);
+    expect(api).toBeGreaterThan(widget);
   });
 });

@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { recordRealtimeProjectionPatch } from "@chase-sets/platform-runtime/realtime";
-import { createPricingProductMarketStatsPatch } from "../../../support/realtime-support/patches";
+import { createPricingProductMarketStatsPatch } from "./realtime-patches";
 import {
   MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
   type MarketStatHygienePolicyValue,
@@ -180,7 +180,7 @@ function dedupeProductTuples(tuples: readonly ProductTuple[]): readonly ProductT
 
 /**
  * Records one realtime patch on Discovery's `item:{catalogItemId}` topic
- * (see ../../../support/realtime-support/topics.ts for why pricing reuses
+ * (see ./realtime-topics.ts for why pricing reuses
  * that topic namespace) carrying the freshly-recomputed stats snapshot, so
  * the item-detail market panel's last-sold/chart state updates without a
  * page refresh (the m106 realtime hook pattern). `sourceGlobalPosition` is

@@ -88,6 +88,15 @@ function renderPage(overrides: Partial<AccountPaymentPageProps> = {}) {
   );
 }
 
+it("renders a deferred return as status while awaiting the webhook, with no second confirmation control", () => {
+  renderPage({
+    payment: buildPayment({ source_context: "checkout", source_reference_id: "chk_1", status: "pending-confirmation" }),
+  });
+  expect(screen.getByText("Payment in progress")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /confirm payment|pay now/i })).toBeNull();
+  expect(screen.queryByTestId("payment-element-container")).toBeNull();
+});
+
 // Both summary renders stay in the DOM: the mobile disclosure renders its
 // children while collapsed and the desktop aside is only CSS-hidden.
 function summaryScopes(container: HTMLElement) {
@@ -113,6 +122,20 @@ function purchaseCard(orderId: string) {
 describe("AccountPaymentPage", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it.each([null, "pi_8746"])("shows the support reference line only when attached (%s)", (reference) => {
+    renderPage({
+      showSupportDetails: true,
+      payment: buildPayment({
+        processor_payment_kind: reference ? "payment-intent" : null,
+        processor_payment_reference: reference,
+      }),
+    });
+    expect(screen.getByText(/Internal payment:/)).toBeTruthy();
+    const line = screen.queryByText(/Processor reference:/);
+    if (reference === null) expect(line).toBeNull();
+    else expect(line?.textContent).toContain(reference);
   });
 
   it("shows no seller fee or payout label or amount anywhere on the buyer page", () => {

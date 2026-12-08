@@ -43,7 +43,6 @@ describe("preview Postgres connection demand (#10022)", () => {
       inventory.filter((row) => row.process === process && (!reason || row.reason === reason));
 
     expect([...new Set(inventory.map((row) => row.process))].sort()).toEqual([
-      "marketplace",
       "platform-api",
       "platform-api exec representative-commerce-state:production",
       "platform-bootstrap",
@@ -59,12 +58,14 @@ describe("preview Postgres connection demand (#10022)", () => {
     const apiPools = new Set(rows("platform-api", "context + control pools").map((row) => row.pool));
     const workerPools = rows("platform-worker", "context + control pools").map((row) => row.pool);
     expect(workerPools.filter((pool) => apiPools.has(pool)).length).toBeGreaterThan(0);
+    // The serving API factory's separate Pending Registration lock pool: its cap, on the Auth database and identity.
+    const lockPools = rows("platform-api", "Pending Registration lock pool");
+    expect(lockPools).toEqual([expect.objectContaining({ phase: "runtime", max: 2 })]);
+    expect(apiPools.has(lockPools[0].pool)).toBe(true);
+    expect(lockPools[0].pool).toMatch(/_auth$/);
     expect(rows("platform-worker", "settlement schema bootstrap beside the worker pools")).toHaveLength(1);
     expect(rows("platform-api", "default post-write token store")).toEqual([
       expect.objectContaining({ max: renderedMaximum("platform-api"), phase: "runtime" }),
-    ]);
-    expect(rows("marketplace", "default post-write token store")).toEqual([
-      expect.objectContaining({ phase: "runtime" }),
     ]);
     expect(rows("platform-bootstrap").every((row) => row.phase === "bootstrap")).toBe(true);
     expect(inventory.filter((row) => row.reason === "projection wake relay listener")).toEqual([]);
@@ -151,7 +152,7 @@ describe("preview Postgres connection demand (#10022)", () => {
     const baseline = previewPostgresDemand();
     const scaledWeb = previewPostgresDemand({
       readSource: withRuntimeValues((values) => {
-        values.components["public-web"].replicas = 2;
+        values.components["admin-web"].replicas = 2;
       }),
     });
     expect(scaledWeb.demand).toBe(baseline.demand);

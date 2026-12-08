@@ -5,6 +5,7 @@ import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { MembershipId, UserId } from "@chase-sets/primitives/typed-ids";
 import { IdentityDomainError, normalizeEmail, parseGrantableRoleKey } from "../../../support/runtime-support/common";
+import { equalSha256HexDigests } from "../../../support/runtime-support/secret-digests";
 import { decideInvitation, evolveInvitation, initialInvitationState, type InvitationEvent } from "../domain/domain";
 import {
   decideMembership,
@@ -14,6 +15,7 @@ import {
 } from "../../memberships/domain/domain";
 import { evolveUser, initialUserState, type UserEvent } from "../../users/domain/domain";
 import { evolveAccount, initialAccountState, type AccountEvent } from "../../accounts/domain/domain";
+import { validateOwnerEvent } from "../../account-management/domain/owner-event";
 
 export type InvitationAcceptanceOperation = Readonly<{
   version: 1;
@@ -188,6 +190,9 @@ function accountState(events: readonly StoredEvent[]) {
         case "identity.account.profile-updated":
           closed(data, ["name", "displayName"]);
           if (typeof data.name !== "string" || typeof data.displayName !== "string") refuse();
+          break;
+        case "identity.account.display-name-redacted":
+          validateOwnerEvent(event.eventType, data);
           break;
         case "identity.account.founders-window-opened":
           closed(data, ["betaAccessStartedAt", "foundersWindowEndsAt"], ["recipientEmail"]);
@@ -388,8 +393,7 @@ export async function readInvitationAcceptanceAuthority(
     !invitation.accountId ||
     !invitation.email ||
     !invitation.roleKey ||
-    invitation.acceptanceTokenHash !== params.acceptanceTokenHash ||
-    !params.acceptanceTokenHash ||
+    !equalSha256HexDigests(invitation.acceptanceTokenHash, params.acceptanceTokenHash) ||
     !instant(invitation.expiresAt) ||
     !instant(invitation.acceptanceTokenExpiresAt) ||
     (invitation.status !== "pending" && invitation.status !== "accepted")

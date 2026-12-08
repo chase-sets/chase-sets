@@ -12,6 +12,7 @@ function actionHarness(options = {}) {
   const runAttempt = Object.hasOwn(options, "runAttempt") ? options.runAttempt : "7";
   const status = options.status ?? "failure";
   const dryRun = options.dryRun ?? "true";
+  const createType = Object.hasOwn(options, "createType") ? options.createType : { name: "Bug", is_enabled: true };
   const openIssue = options.openIssue ?? null;
   const notices = [];
   const failures = [];
@@ -47,7 +48,7 @@ function actionHarness(options = {}) {
         listComments: vi.fn(),
         create: vi.fn(async (input) => {
           calls.push(["create", input]);
-          return { data: { number: 6497 } };
+          return { data: { number: 6497, type: createType } };
         }),
         createComment: vi.fn(async (input) => calls.push(["comment", input])),
         update: vi.fn(async (input) => calls.push(["update", input])),
@@ -125,6 +126,8 @@ describe("report scheduled workflow alert action", () => {
     await harness.run();
 
     expect(harness.calls.map(([operation]) => operation)).toEqual(["search", "create"]);
+    expect(harness.failures).toEqual([]);
+    expect(harness.calls[1][1].type).toBe("Bug");
     expect(harness.calls[1][1].body).toContain(
       "<!-- scheduled-workflow-alert:Synthetic issue 6497 workflow:30807236942:7:failure -->",
     );
@@ -170,6 +173,7 @@ const callerCases = [
   { file: "platform-merge-queue-posture.yml", producers: ["posture"], schedules: ["17 11 * * *"] },
   {
     file: "platform-preview-cleanup.yml",
+    prerequisite: "validate-cleanup-ref",
     producers: [
       "discover-preview-cleanup",
       "discover-stale-verification",
@@ -200,6 +204,8 @@ function condition(expression, { needs = {}, status = "success", success = statu
     if (value === "success()") return success;
     if (value === "failure()") return status === "failure";
     if (value === "cancelled()") return status === "cancelled";
+    const dependency = /^needs\.([\w-]+)\.result == '([^']+)'$/.exec(value);
+    if (dependency) return needs[dependency[1]]?.result === dependency[2];
     const contains = /^contains\(needs\.\*\.(result|outputs\.alert_status), '([^']+)'\)$/.exec(value);
     if (contains) {
       return Object.values(needs).some(
@@ -253,10 +259,11 @@ function assertFailureObserved(workflow, producer, failedStep = 0) {
   expect(reachedAlerts(workflow, { [producer]: { result: "failure", failedStep } })).toHaveLength(1);
 }
 
-function assertReporterBoundary(workflow, { producers, advisory }) {
+function assertReporterBoundary(workflow, { producers, prerequisite, advisory }) {
   const reporter = workflow.jobs.reporter;
-  expect(Object.keys(workflow.jobs).sort()).toEqual([...producers, "reporter"].sort());
-  expect(dependencies(reporter).sort()).toEqual([...producers].sort());
+  const expectedNeeds = prerequisite ? [prerequisite, ...producers] : [...producers];
+  expect(Object.keys(workflow.jobs).sort()).toEqual([...expectedNeeds, "reporter"].sort());
+  expect(dependencies(reporter).sort()).toEqual(expectedNeeds.sort());
   expect(reporter.permissions).toEqual({ contents: "read", issues: "write" });
   expect(reporter.environment).toBeUndefined();
   expect(reporter.env).toBeUndefined();
@@ -269,6 +276,7 @@ function assertReporterBoundary(workflow, { producers, advisory }) {
   expect(checkout?.if).toBeUndefined();
   expect(checkout?.with).toBeUndefined();
   const alert = reporter.steps[alertIndex];
+  expect(alert["continue-on-error"]).toBeUndefined();
   expect(alert.with["github-token"]).toBe("${{ github.token }}");
   expect(alert.with["workflow-name"]).toBe(workflow.name);
   expect(alert.with["alert-status"]).toBe("failure");
@@ -277,8 +285,18 @@ function assertReporterBoundary(workflow, { producers, advisory }) {
     expect((alert.with[key] ?? "").length).toBeLessThan(256);
   }
   if (advisory) {
-    for (const id of [...producers, "reporter"]) expect(workflow.jobs[id]["continue-on-error"]).toBe(true);
+    for (const id of producers) expect(workflow.jobs[id]["continue-on-error"]).toBe(true);
   }
+  expect(reporter["continue-on-error"]).not.toBe(true);
+}
+
+async function executedReporterResult(workflow, producer, createType) {
+  const [alert] = reachedAlerts(workflow, { [producer]: { result: "failure" } });
+  if (!alert) throw new Error("Failed producer did not reach the reporter");
+  const harness = actionHarness({ dryRun: "false", createType, inputs: alert.with });
+  await harness.run();
+  const failed = harness.failures.length > 0 && !alert["continue-on-error"];
+  return producerResult(workflow.jobs.reporter, { result: failed ? "failure" : "success" }).result;
 }
 
 describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
@@ -290,17 +308,27 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
   });
 
   for (const producer of entry.producers) {
-    it.each(["setup", "command", "late"])(`observes ${producer} %s failure even when the summary succeeds`, (phase) => {
-      const steps = workflow.jobs[producer].steps;
-      const failedStep =
-        phase === "setup"
-          ? 0
-          : phase === "command"
-            ? steps.findIndex((candidate) => candidate.run)
-            : steps.length - (entry.advisory ? 2 : 1);
-      expect(failedStep).toBeGreaterThanOrEqual(0);
-      assertFailureObserved(workflow, producer, failedStep);
-    });
+    const producerJob = workflow.jobs[producer];
+    if (producerJob.uses) {
+      it(`observes the aggregate failure from reusable job ${producer}`, () => {
+        assertFailureObserved(workflow, producer);
+      });
+    } else {
+      it.each(["setup", "command", "late"])(
+        `observes ${producer} %s failure even when the summary succeeds`,
+        (phase) => {
+          const steps = producerJob.steps;
+          const failedStep =
+            phase === "setup"
+              ? 0
+              : phase === "command"
+                ? steps.findIndex((candidate) => candidate.run)
+                : steps.length - (entry.advisory ? 2 : 1);
+          expect(failedStep).toBeGreaterThanOrEqual(0);
+          assertFailureObserved(workflow, producer, failedStep);
+        },
+      );
+    }
 
     it.each(["success", "skipped", "cancelled"])(`does not classify ${producer} %s as failure`, (result) => {
       expect(reachedAlerts(workflow, { [producer]: { result } })).toEqual([]);
@@ -310,6 +338,14 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
       const mutant = structuredClone(workflow);
       mutant.jobs.reporter.needs = dependencies(mutant.jobs.reporter).filter((id) => id !== producer);
       expect(() => assertFailureObserved(mutant, producer)).toThrow();
+    });
+  }
+
+  if (entry.prerequisite) {
+    it.each(["failure", "skipped", "cancelled"])("does not report from an untrusted (%s) ref", (result) => {
+      expect(
+        reachedAlerts(workflow, { [entry.prerequisite]: { result }, [entry.producers[0]]: { result: "failure" } }),
+      ).toEqual([]);
     });
   }
 
@@ -365,11 +401,36 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
       expect(() => assertReporterBoundary(mutant, entry)).toThrow();
     });
 
-    it("contains reporter-service and reporter-checkout failure", () => {
-      expect(producerResult(workflow.jobs.reporter, { result: "failure" }).result).toBe("success");
+    it("propagates reporter-service and reporter-checkout failure", () => {
+      expect(producerResult(workflow.jobs.reporter, { result: "failure" }).result).toBe("failure");
       const mutant = structuredClone(workflow);
-      delete mutant.jobs.reporter["continue-on-error"];
+      mutant.jobs.reporter["continue-on-error"] = true;
       expect(() => assertReporterBoundary(mutant, entry)).toThrow();
+    });
+
+    it.each([undefined, null, { name: "Slice", is_enabled: true }, { name: "Bug", is_enabled: false }])(
+      "fails the reporter when the create response is %j",
+      async (createType) => {
+        expect(await executedReporterResult(workflow, entry.producers[0], createType)).toBe("failure");
+      },
+    );
+
+    it("keeps enabled unmilestoned Bug success and rejects reporter suppression mutants", async () => {
+      expect(workflow.jobs.reporter.name).toBe("Report Coverage Failure");
+      for (const producer of entry.producers) expect(workflow.jobs[producer].name).toContain("(non-blocking)");
+      expect(await executedReporterResult(workflow, entry.producers[0], { name: "Bug", is_enabled: true })).toBe(
+        "success",
+      );
+      for (const suppression of ["job", "step"]) {
+        const mutant = structuredClone(workflow);
+        const boundary =
+          suppression === "job"
+            ? mutant.jobs.reporter
+            : mutant.jobs.reporter.steps.find((candidate) => candidate.uses === reporterAction);
+        boundary["continue-on-error"] = true;
+        expect(await executedReporterResult(mutant, entry.producers[0], null), suppression).toBe("success");
+        expect(() => assertReporterBoundary(mutant, entry), suppression).toThrow();
+      }
     });
 
     it.each(entry.producers)(

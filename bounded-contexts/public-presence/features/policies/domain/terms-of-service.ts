@@ -100,8 +100,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe the Wallet and fund flow; reserve legal classification and ordinary interest for counsel.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/settlement/GLOSSARY.md:5-7",
-          "infrastructure/stripe-payments/index.ts:1669-1693",
+          "bounded-contexts/settlement/GLOSSARY.md:9-11",
+          "infrastructure/stripe-payments/index.ts:1681-1697",
           "infrastructure/stripe-connect/index.ts:1100-1160",
         ],
         openQuestions: [
@@ -112,7 +112,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "The Wallet is defined in Settlement's ratified vocabulary as a marketplace-ledger balance container, not a separately modeled bank deposit product.",
-            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:5-7",
+            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:9-11",
           },
         ],
         canonicalClaims: walletInterestUnresolvedCanonicalClaims,
@@ -203,7 +203,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [5004],
         productTruthRefs: [
           "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:25",
-          "bounded-contexts/settlement/GLOSSARY.md:160",
+          "bounded-contexts/settlement/GLOSSARY.md:184",
         ],
         openQuestions: [],
         assumptions: [
@@ -225,14 +225,14 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe negative-balance creation, approval, recovery, and offset, and capability restrictions.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/settlement/GLOSSARY.md:127-135,158-166,168-176,178-186",
+          "bounded-contexts/settlement/GLOSSARY.md:135-143,166-174,176-184,186-194",
           "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:70-82",
         ],
         openQuestions: [],
         assumptions: [
           {
             assertion: "Collections pauses new listings and payout requests until the Wallet is in-good-standing.",
-            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:178-186",
+            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:186-194",
           },
         ],
       },
@@ -248,7 +248,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Explain itemized Wallet history and notices, the support dispute method, response expectations, and review timing.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx:63-73,157",
+          "deployables/corten-pilot/marketplace/src/money.rs:213-225",
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-79",
         ],
         openQuestions: [
@@ -257,7 +257,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Account holders can view itemized Wallet ledger entries in the account money summary.",
-            evidenceRef: "bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx:63-73,157",
+            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs:213-225",
           },
         ],
       },
@@ -273,8 +273,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:21,75-85,186-218,301-306 (AccountStatus and account enforcement commands/lifecycle)",
-          "bounded-contexts/settlement/GLOSSARY.md:162-170",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:37,82-93,220-256,345-350 (AccountStatus and account enforcement commands/lifecycle)",
+          "bounded-contexts/settlement/GLOSSARY.md:186-194",
         ],
         openQuestions: [
           "A dedicated dormant-balance lifecycle and a formal legal-hold workflow distinct from ordinary Collections/account suspension were not found in the current codebase; this clause states Chase Sets' reserved authority rather than describing a shipped self-service dormancy or hold feature. Consider a fixed-scope product issue if dedicated dormancy/legal-hold surfaces are needed before launch.",
@@ -284,7 +284,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Identity Account status supports active/suspended/closed; there is no separate dormant-balance or legal-hold state machine today.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:34-42,133-135,301-306 (Account enforcement latest/open state and lifecycle events)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:41-43,159-161,345-350,485-491 (Account enforcement latest/open state and lifecycle events)",
           },
         ],
       },
@@ -345,9 +345,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe Chase Sets' marketplace-operator role, that sellers and buyers contract with each other, and the platform-held fund flow; leave limited-payments-agent framing for counsel.",
         decisionRefs: [],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1669-1693",
+          "infrastructure/stripe-payments/index.ts:1681-1697",
           "infrastructure/stripe-connect/index.ts:1100-1160",
-          "bounded-contexts/payments/GLOSSARY.md:101-103",
+          "bounded-contexts/payments/GLOSSARY.md:109-111",
           "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154",
         ],
         openQuestions: [
@@ -358,7 +358,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Buyer payment requests use the Chase Sets platform Stripe account (platform-held); seller proceeds move only later via a separate platform-to-connected-account transfer and on-demand payout, not a Stripe Connect destination charge.",
             evidenceRef:
-              "infrastructure/stripe-payments/index.ts:1669-1693; infrastructure/stripe-connect/index.ts:1100-1160",
+              "infrastructure/stripe-payments/index.ts:1681-1697; infrastructure/stripe-connect/index.ts:1100-1160",
           },
         ],
       },
@@ -375,7 +375,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "State the minimum-age and contracting-capacity requirement, and the account holder's registration-accuracy, contact-currency, and credential-security duties.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66,158-176",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
           "bounded-contexts/auth/support/api-support/registration-gates.ts:21-25,58-84",
           "bounded-contexts/identity/features/api-keys/domain/domain.ts",
         ],
@@ -387,7 +387,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion: "No age or date-of-birth field exists in the registration form or API today.",
             evidenceRef:
-              "bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66; bounded-contexts/auth/support/api-support/register-routes.ts:36-58",
+              "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584; bounded-contexts/auth/support/api-support/register-routes.ts:36-58",
           },
           {
             assertion: "Registration may be gated by invitation, waitlist, or disposable-email screening.",
@@ -408,7 +408,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/marketplace/features/offers/domain/domain.ts:72,207-241,289",
-          "bounded-contexts/ordering/features/orders/domain/domain.ts:263-300,338-346",
+          "bounded-contexts/ordering/features/orders/domain/domain.ts:264-301,339-347",
           "bounded-contexts/ordering/README.md:5,73",
         ],
         openQuestions: [
@@ -417,11 +417,11 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Ordering's Order, recorded before pending payment and capture, is the buyer-seller commitment.",
-            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md:1-22; bounded-contexts/ordering/README.md:5",
+            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md:11-18; bounded-contexts/ordering/README.md:5",
           },
           {
             assertion: "Buyers retain a limited self-service purchase-cancellation window before shipment.",
-            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md:76-85",
+            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md:94-104",
           },
         ],
       },
@@ -464,9 +464,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe user content, Chase Sets' license, and how reported or infringing content is handled.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/GLOSSARY.md:19-28,233-246",
+          "bounded-contexts/marketplace/GLOSSARY.md:82-91,357-370",
           "bounded-contexts/marketplace/features/reports/domain/domain.ts:3-27",
-          "bounded-contexts/platform-operations/GLOSSARY.md:70-76",
+          "bounded-contexts/platform-operations/GLOSSARY.md:117-119,131-133",
           "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md:58-62",
         ],
         openQuestions: [
@@ -476,12 +476,12 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Listing photos are normalized into Chase Sets-owned WebP asset variants after upload.",
-            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md:19-28",
+            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md:82-91",
           },
           {
             assertion:
               "Listing and review content may be reported; listings can auto-unlist at a distinct-reporter threshold, while review reports never auto-remove.",
-            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md:195-206",
+            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md:311-322,324-334",
           },
         ],
       },
@@ -531,7 +531,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/identity/features/consents/domain/domain.ts:29-73",
           "bounded-contexts/identity/features/consents/api/route.ts:49-101",
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx:130-175,281-330",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx:137-195,283-324,419-584",
         ],
         openQuestions: [
           "Gap confirmed by #5685: registration today captures identity/authentication consent but not the affirmative electronic-delivery disclosure set (paper-copy right, withdrawal, scope, hardware/software requirements, access confirmation) described in this subject. Per #5686's instruction, this subject drafts the target flow rather than only the shipped state; the implementation gap is tracked at #5900 and must land, with the disclosure copy and delivery point reviewed by counsel, before this subject can be marked counsel-approved and published.",
@@ -583,7 +583,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe the Support Request process as the platform's buyer-seller dispute avenue, and state a release of Chase Sets for user-to-user disputes consistent with that operator-mediated process.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/platform-operations/GLOSSARY.md:11-13",
+          "bounded-contexts/platform-operations/GLOSSARY.md:15-17",
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-79",
           "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts:32,841,1475,1508",
         ],
@@ -629,15 +629,19 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "governing-law-and-forum",
       title: "Governing law and forum",
       draftText:
-        "These Terms are governed by the laws of the State of Kansas, without regard to its conflict-of-laws rules, except that the Federal Arbitration Act governs the arbitration agreement in the dispute-resolution-with-platform subject above. Subject to that arbitration agreement, you and Chase Sets consent to the exclusive jurisdiction of the state and federal courts located in Kansas for any dispute not subject to arbitration. Chase Sets Limited, registered in Wichita, Kansas, is the contracting entity for these Terms. Send legal notices, including arbitration opt-out notices, to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to [NOTICE-EMAIL].",
+        "These Terms are governed by the laws of the State of Kansas, without regard to its conflict-of-laws rules, except that the Federal Arbitration Act governs the arbitration agreement in the dispute-resolution-with-platform subject above. Subject to that arbitration agreement, you and Chase Sets consent to the exclusive jurisdiction of the state and federal courts located in Kansas for any dispute not subject to arbitration. Chase Sets Limited, registered in Wichita, Kansas, is the contracting entity for these Terms. Send legal notices, including arbitration opt-out notices, to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to legal@chasesets.com.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
-          "State the contracting entity, governing law, forum, and legal notice address per the ratified #5677 decision, with an explicit placeholder for the fact #5677 did not supply.",
-        decisionRefs: [5677, 5679],
-        productTruthRefs: ["bounded-contexts/public-presence/routes/marketplace/home.tsx:198-200"],
+          "State the contracting entity, governing law, forum, and mailing notice address per the ratified contracting decision and the legal-notice email per Todd's recorded selection.",
+        decisionRefs: [5677, 5679, 8668, 10299],
+        productTruthRefs: [
+          "deployables/corten-pilot/public/src/home.rs:825",
+          "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+          "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
+        ],
         openQuestions: [
-          "#5677 recorded the entity, state, and mailing notice address (Todd, 2026-07-18) but did not supply a dedicated legal-notice email distinct from the published general support contact (support@chasesets.com); [NOTICE-EMAIL] is an explicit placeholder pending that fact.",
+          "Todd selected legal@chasesets.com for contract notices, arbitration opt-outs and privacy requests on 2026-10-07, and confirmed receipt on 2026-11-14 (selection and receipt records cited in productTruthRefs). General support remains support@chasesets.com.",
           "Governing-law state follows the entity's registration (Kansas) per #5677's decision comment 'unless counsel (#5679) directs otherwise'; confirm no change during the #5679 counsel engagement before publication.",
         ],
         assumptions: [

@@ -18,7 +18,59 @@ import {
 } from "../../source-observations/api/providers/mtgjson/adapter";
 import { createTcgplayerProviderAdapter } from "../../source-observations/api/provider-adapters/tcgplayer";
 import { createTcgdexProviderAdapter } from "../../source-observations/api/providers/tcgdex/adapter";
-import { createScopeSyncBatchPlanner } from "./planner";
+import { createScopeSyncBatchPlanner, resolveScopeSyncCountMembership } from "./planner";
+import { assertScopeSyncBatchPreviewCurrent, ScopeSyncBatchStalePreviewError } from "../domain/batch";
+import { createScopeSyncBatchConfirmationCheck } from "./count-capture-planner";
+import {
+  captureCountQuery,
+  createCapturePlannerFixture,
+  createCaptureReaderFixture,
+} from "../tests/count-capture-planner-fixture";
+
+describe("accepted mapping SQL version boundary", () => {
+  it.each(["2026-10-10T05:18:47.195000Z", "2026-10-10T05:18:47.195123Z"])(
+    "preserves %s in membership, plan and JSON preview sample",
+    async (version) => {
+      const reader = createCaptureReaderFixture();
+      const f = createCapturePlannerFixture((kind) => reader.read(captureCountQuery(kind)), { value: version });
+      const membership = await resolveScopeSyncCountMembership(f.db, f.input.selection);
+      expect(membership.mappings.map((mapping) => mapping.updated_at)).toEqual([version, version, version]);
+      const result = await f.planner.resolve(f.input);
+      expect(result.plans[0]!.mappingVersions.map((mapping) => mapping.version)).toEqual([version, version, version]);
+      const json = JSON.parse(JSON.stringify(result.preview));
+      expect(json.samples[0].mappingVersions.map((mapping: { version: string }) => mapping.version)).toEqual([
+        version,
+        version,
+        version,
+      ]);
+    },
+  );
+
+  it.each(["2026-10-10T05:18:47.196000Z", "2026-10-10T05:18:47.195001Z"])(
+    "changes only mapping updated_at to %s and refuses the stale fingerprint",
+    async (changedVersion) => {
+      const mappingVersion = { value: "2026-10-10T05:18:47.195000Z" };
+      const reader = createCaptureReaderFixture();
+      const f = createCapturePlannerFixture((kind) => reader.read(captureCountQuery(kind)), mappingVersion);
+      const before = await f.planner.resolve(f.input);
+      const repeated = await f.planner.resolve(f.input);
+      expect(before.preview.confirmAllowed).toBe(true);
+      expect(repeated.preview.planFingerprint).toBe(before.preview.planFingerprint);
+      mappingVersion.value = changedVersion;
+      const after = await f.planner.resolve(f.input);
+      expect(after.preview.planFingerprint).not.toBe(before.preview.planFingerprint);
+      expect(() => assertScopeSyncBatchPreviewCurrent(before.preview.planFingerprint, after.preview)).toThrow(
+        ScopeSyncBatchStalePreviewError,
+      );
+      expect(
+        await createScopeSyncBatchConfirmationCheck(f.planner).preConfirmPlannerRead({
+          ...f.input,
+          planFingerprint: before.preview.planFingerprint,
+        }),
+      ).toMatchObject({ eligible: false, refusal: "scope_sync_batch_stale_preview" });
+    },
+  );
+});
 
 const timestamp = "2026-10-14T00:00:00.000Z";
 const selection = {
@@ -41,34 +93,53 @@ const profiles = catalogProviderIntegrationProfileVersions.filter((profile) =>
 );
 
 describe("whole Magic mapping preview", () => {
-  it("plans the mapped Magic scope from MTGJSON and Scryfall alone, with zero Scrydex credits", async () => {
+  it("plans the mapped Magic scope with browser SetNames and sealed work and zero Scrydex credits", async () => {
     const fixture = await magicFixture();
     const { preview, plans } = await fixture.resolve();
     expect(fixture.deniedFetch).not.toHaveBeenCalled();
     expect(preview).toMatchObject({
       status: "ready",
       confirmAllowed: true,
-      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 3 },
+      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 5 },
       budget: { creditedProviderRequestLimits: { scrydex: 0 } },
       blockers: [],
     });
-    expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1 });
+    expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1, tcgplayer: 2 });
     expect(plans).toHaveLength(1);
     expect(preview.planFingerprint).toMatchInlineSnapshot(
-      `"87dbc83a2bcd872ff3981b8aaca10eca0738c7a7e196b0cbc764140842614052"`,
+      `"61820582b1235ec44ede2edf0d2a7c9cdf84e7da4ddfef0fa1eb951c794f84fb"`,
     );
     expect(plans[0]!.participationPreview.units.map((unit) => unit.unitKey).sort()).toEqual(fixture.unitKeys);
     expect(plans[0]!.participationPreview.units.every((unit) => unit.selected && unit.eligibility === "eligible")).toBe(
       true,
     );
     expect(plans[0]!.participationPreview.units.filter((unit) => unit.providerKey === "scrydex")).toEqual([]);
+    expect(
+      plans[0]!.participationPreview.units.find(
+        (unit) => unit.childExecutionScope?.execution === "extension-set-names",
+      ),
+    ).toMatchObject({
+      requirement: "optional",
+      childExecutionScope: { execution: "extension-set-names", productLineId: "1" },
+    });
+    expect(plans[0]!.participationPreview.units).toContainEqual(
+      expect.objectContaining({
+        providerKey: "tcgplayer",
+        childExecutionScope: expect.objectContaining({
+          execution: "extension-sealed-products",
+          productLineId: "1",
+          setId: "321",
+          setName: "Time Spiral",
+        }),
+      }),
+    );
     expect(fixture.planImport).toHaveBeenCalledTimes(2);
     const mtgjsonPlans = await Promise.all(fixture.planImport.mock.results.map((result) => result.value));
     expect(mtgjsonPlans.map((plan) => plan.planKey).sort()).toEqual(["mtgjson:cards:set:TSP", "mtgjson:set:TSP"]);
     expectNoAdapterCalls(fixture.tcgplayerCalls);
   });
 
-  it("keeps the three plannable mapped units with every active Magic profile, without planning the requirement pass", async () => {
+  it("keeps the five plannable units with every active Magic profile, without planning the requirement pass", async () => {
     const activeMagicProfiles = catalogProviderIntegrationProfileVersions.filter(
       (profile) =>
         profile.active &&
@@ -81,11 +152,11 @@ describe("whole Magic mapping preview", () => {
     const { preview, plans } = await fixture.resolve();
     expect(preview).toMatchObject({
       confirmAllowed: true,
-      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 3 },
+      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 5 },
       budget: { creditedProviderRequestLimits: { scrydex: 0 } },
       blockers: [],
     });
-    expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1 });
+    expect(preview.providerUnitTotals).toEqual({ mtgjson: 2, scryfall: 1, tcgplayer: 2 });
     expect(plans[0]!.scope.providerParticipation?.selectedUnitKeys).toEqual(
       fixture.mappings.map((mapping) => mapping.unit_key),
     );
@@ -109,7 +180,7 @@ describe("whole Magic mapping preview", () => {
     const { preview, plans } = await fixture.resolve();
     expect(preview).toMatchObject({
       confirmAllowed: false,
-      counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 3 },
+      counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 5 },
     });
     expect(plans[0]!.participationPreview.units.map((unit) => unit.unitKey).sort()).toEqual(fixture.unitKeys);
     expect(preview.blockers).toContainEqual(
@@ -154,7 +225,7 @@ describe("whole Magic mapping preview", () => {
     expect(fixture.deniedFetch).not.toHaveBeenCalled();
     expect(preview).toMatchObject({
       confirmAllowed: false,
-      counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 3 },
+      counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 5 },
     });
     expect(plans[0]!.participationPreview.units).toContainEqual(
       expect.objectContaining({ unitKey: requiredMapping.unit_key, selected: true, requirement: "required" }),
@@ -297,12 +368,12 @@ describe("Pokemon English preview regression", () => {
 });
 
 describe("held-set batch required participation", () => {
-  it("retains every non-TCGplayer required unit and blocks the zero-unit Yu-Gi-Oh scope", async () => {
+  it("retains required server units and makes the TCGplayer-only Yu-Gi-Oh scope ready", async () => {
     const domains = [
-      ["magic", "mtg", "set"],
-      ["pokemon", "pokemon", "expansion"],
-      ["yugioh", "yugioh", "set"],
-      ["one-piece", "one-piece", "set"],
+      ["magic", "mtg", "set", "1"],
+      ["pokemon", "pokemon", "expansion", "3"],
+      ["yugioh", "yugioh", "set", "2"],
+      ["one-piece", "one-piece", "set", "68"],
     ] as const;
     const records = domains.map(([productDomain, , kind]) => ({
       ...scopeRecord(`scope_synthetic_held_${productDomain}`),
@@ -317,11 +388,12 @@ describe("held-set batch required participation", () => {
     const tcgplayerMapping = fixture.mappings.find(
       (mapping) => mapping.unit_key === "tcgplayer:mtg:single-card:source-observation-import",
     )!;
-    const mappings = domains.map(([domain, unitDomain]) => ({
+    const mappings = domains.map(([domain, unitDomain, , productLineId]) => ({
       ...tcgplayerMapping,
       mapping_id: `mapping_synthetic_held_${domain}`,
       scope_record_id: `scope_synthetic_held_${domain}`,
       unit_key: `tcgplayer:${unitDomain}:single-card:source-observation-import`,
+      product_line_id: productLineId,
     }));
     const db: PgQueryable = {
       async query<Row>(sql: string, values?: readonly unknown[]) {
@@ -349,41 +421,44 @@ describe("held-set batch required participation", () => {
       context,
     });
     expect(plans.map((plan) => plan.participationPreview.units.map((unit) => unit.unitKey).sort())).toEqual([
-      ["scryfall:mtg:single-card:reference-data"],
-      ["tcgdex:pokemon:single-card:source-observation-import"],
-      [],
+      ["scryfall:mtg:single-card:reference-data", "tcgplayer:mtg:single-card:source-observation-import"],
+      [
+        "tcgdex:pokemon:single-card:source-observation-import",
+        "tcgplayer:pokemon:single-card:source-observation-import",
+      ],
+      ["tcgplayer:yugioh:single-card:source-observation-import"],
       [
         "scrydex:one-piece:sealed-product:source-observation-import",
         "scrydex:one-piece:single-card:source-observation-import",
+        "tcgplayer:one-piece:single-card:source-observation-import",
       ],
     ]);
     expect(
       plans.every((plan) =>
-        plan.participationPreview.units.every((unit) => unit.requirement === "required" && unit.selected),
+        plan.participationPreview.units.every(
+          (unit) =>
+            unit.selected &&
+            (unit.providerKey === "tcgplayer"
+              ? unit.requirement === "optional" && unit.childExecutionScope?.execution === "extension-set-names"
+              : unit.requirement === "required"),
+        ),
       ),
     ).toBe(true);
-    expect(plans[2]!.blockers).toEqual([
-      {
-        code: "scope-planning-blocked",
-        scopeRecordId: "scope_synthetic_held_yugioh",
-        providerKey: null,
-        message: "Catalog Scope Record has no selected provider units.",
-      },
-    ]);
+    expect(plans[2]!.blockers).toEqual([]);
     expect(preview).toMatchObject({
       confirmAllowed: false,
-      counts: { scopes: 4, readyScopes: 0, blockedScopes: 4, providerUnits: 4 },
+      counts: { scopes: 4, readyScopes: 1, blockedScopes: 3, providerUnits: 8 },
     });
-    expect(preview.providerUnitTotals).toEqual({ scrydex: 2, scryfall: 1, tcgdex: 1 });
+    expect(preview.providerUnitTotals).toEqual({ scrydex: 2, scryfall: 1, tcgdex: 1, tcgplayer: 4 });
 
     const yugiohOnly = await planner.resolve({
       selection: { mode: "ids", scopeRecordIds: ["scope_synthetic_held_yugioh"] },
       context,
     });
     expect(yugiohOnly.preview).toMatchObject({
-      status: "blocked",
-      confirmAllowed: false,
-      counts: { scopes: 1, readyScopes: 0, blockedScopes: 1, providerUnits: 0 },
+      status: "ready",
+      confirmAllowed: true,
+      counts: { scopes: 1, readyScopes: 1, blockedScopes: 0, providerUnits: 1 },
     });
     expectNoAdapterCalls(tcgplayer.calls);
   });
@@ -415,7 +490,11 @@ async function magicFixture(providerProfiles: readonly CatalogProviderIntegratio
         const callsBefore = planningCalls.map((call) => call.mock.calls.length);
         const result = await previewCatalogSyncProviderParticipation({
           ...input,
-          acceptedScopeMappings: input.acceptedScopeMappings ?? [],
+          acceptedScopeMappings: (input.acceptedScopeMappings ?? []).map((mapping) =>
+            mapping.unitKey === "tcgplayer:mtg:sealed-product:source-observation-import"
+              ? { ...mapping, sealedCoordinates: { productLineId: 1, setNameId: 321, searchName: "Time Spiral" } }
+              : mapping,
+          ),
           providerProfileVersions: providerProfiles,
           providerAdapterRegistry: new ProviderAdapterRegistry([adapter, scryfall, tcgplayer.adapter]),
         });
@@ -426,11 +505,7 @@ async function magicFixture(providerProfiles: readonly CatalogProviderIntegratio
         return result;
       },
     ),
-    // The TCGplayer profiles stay mapped, but the real adapter cannot plan them.
-    unitKeys: profiles
-      .filter((profile) => profile.providerKey !== "tcgplayer")
-      .map(unitKeyForCatalogProviderProfileVersion)
-      .sort(),
+    unitKeys: profiles.map(unitKeyForCatalogProviderProfileVersion).sort(),
     records: [scopeRecord("scope_synthetic_magic_tsp")],
     mappings: profiles.map(
       (profile): ProviderScopeMappingRow => ({

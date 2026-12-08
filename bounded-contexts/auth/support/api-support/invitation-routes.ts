@@ -37,15 +37,26 @@ import {
   jsonWithMutationReceipts,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
+  readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
   type AuthApiApp,
 } from "./support";
-import { screenRegistrationEmailDomain } from "./registration-gates";
+import { qualifiesForFoundersWindow, screenRegistrationEmailDomain } from "./registration-gates";
 
 const INVITATION_ACCEPTANCE_LINK_NOTIFICATION_PROJECTION = "auth-invitation-acceptance-link-notification-intent";
 
 function invitationUnavailable() {
   return { error: t("auth.support.apiSupport.invitationRoutes.invitation.is.unavailable") };
+}
+
+/** The invitation the forwarded write created is not readable here yet: the caller may ask again. */
+function invitationNotReady() {
+  return {
+    error: {
+      code: "projection_freshness_timeout",
+      message: t("auth.support.apiSupport.invitationRoutes.invitation.not.ready"),
+    },
+  };
 }
 
 function invalidInvitationToken() {
@@ -171,16 +182,19 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     }
 
     // The caller (Identity's invitation command) forwards a fresh-write receipt
-    // so Auth's invitation projection can catch up before this read. Consume it
-    // with a bounded, best-effort wait; on timeout it falls back to reading the
-    // projection as-is, so a slow projection never blocks or breaks the email.
+    // so Auth's invitation projection can catch up before this read. The wait is
+    // bounded; a pending invitation the projection already shows is emailed even
+    // if the wait ran out, but a missing one is only unavailable once the
+    // projection has reached the write. Until then the caller is told to ask again.
     const freshWriteReceipt = decodeFreshWriteReceipt(c.req.header(CHASE_SETS_READ_AFTER_WRITE_HEADER));
-    if (freshWriteReceipt && freshWriteReceipt.sources.length > 0) {
-      await services.awaitInvitationProjectionFreshness?.(freshWriteReceipt);
-    }
+    const freshness =
+      freshWriteReceipt && freshWriteReceipt.sources.length > 0
+        ? await services.awaitInvitationProjectionFreshness?.(freshWriteReceipt)
+        : undefined;
 
     const invitation = await services.identity.getInvitation(invitationId);
     if (!isPendingInvitationAvailable(invitation)) {
+      if (freshness === "behind") return c.json(invitationNotReady(), 503);
       return c.json(invitationUnavailable(), 404);
     }
     const emailScreen = await screenRegistrationEmailDomain(services, invitation.email);
@@ -290,6 +304,8 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
                 ? 409
                 : 503,
           );
+        const displayNameRejection = readIdentityDisplayNameRejection(error);
+        if (displayNameRejection) return c.json(displayNameRejection, 400);
         const consent = readRegistrationConsentRejection(error);
         if (consent) return c.json(consent, 400);
         return c.json(
@@ -342,6 +358,13 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       return c.json({ error: t("auth.support.apiSupport.invitationRoutes.choose.a.password.or.passkey") }, 400);
     }
 
+    // Read before the passkey ceremony so a failed wave lookup cannot spend the challenge.
+    const existingUser = await services.identity.getUserByEmail(invitation.email);
+    const foundersBetaAccessStartedAt =
+      !existingUser && (await qualifiesForFoundersWindow(services, invitation.email))
+        ? new Date().toISOString()
+        : undefined;
+
     let verifiedPasskey: Awaited<ReturnType<typeof verifyPasskeyRegistration>> = null;
     if (hasPasskeyRegistration) {
       const challenge = await consumeChallenge(services.db, {
@@ -360,7 +383,6 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       if (!verifiedPasskey) return c.json(invalidInvitationToken(), 401);
     }
 
-    const existingUser = await services.identity.getUserByEmail(invitation.email);
     let userId = existingUser?.user_id ?? null;
     let createdIdentity: Awaited<ReturnType<typeof identityMutations.createPersonalIdentity>> | null = null;
     if (!userId) {
@@ -369,9 +391,11 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
           email: invitation.email,
           displayName: createOwnedUserDisplayName(invitation.email),
           registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
-          foundersBetaAccessStartedAt: new Date().toISOString(),
+          ...(foundersBetaAccessStartedAt ? { foundersBetaAccessStartedAt } : {}),
         });
       } catch (error) {
+        const displayNameRejection = readIdentityDisplayNameRejection(error);
+        if (displayNameRejection) return c.json(displayNameRejection, 400);
         const consentRejection = readRegistrationConsentRejection(error);
         if (consentRejection) {
           return c.json(consentRejection, 400);

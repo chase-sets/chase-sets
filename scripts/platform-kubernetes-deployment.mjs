@@ -8,8 +8,11 @@ import { parse as parseYaml } from "yaml";
 import {
   buildDoksIngressValues,
   buildPlatformHelmValues,
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
   buildPreviewDoksIngressValues,
   chartPreviewValuesRelativePath,
+  isDatabaseSecretKey,
   managedPostgresCaDigestAnnotation,
   managedPostgresCaItemPath,
   managedPostgresCaMountPath,
@@ -94,15 +97,122 @@ function isDisposableNamespace(namespace) {
   );
 }
 
+// The Corten pilot apps: each is built as its own image and pinned by digest in the environments listed.
+const cortenPilotImages = [
+  {
+    option: "cortenAdminImage",
+    flag: "corten-admin-image",
+    component: "admin-corten",
+    repository: "chase-sets-corten-admin",
+    environments: ["staging", "production"],
+  },
+  {
+    option: "cortenMarketplaceImage",
+    flag: "corten-marketplace-image",
+    component: "marketplace-corten",
+    repository: "chase-sets-corten-marketplace",
+    environments: ["staging", "production"],
+  },
+  {
+    option: "cortenPublicImage",
+    flag: "corten-public-image",
+    component: "public-corten",
+    repository: "chase-sets-corten-public",
+    environments: ["staging", "production"],
+  },
+];
+
+// Corten pilots still served beside their React app. Staging deploys one of these disabled when its image
+// is missing. A pilot leaves this list when it becomes the app that serves its host; from then on a missing
+// image fails the deploy instead of removing what serves the host. admin-corten left it when it began
+// serving admin.staging, marketplace-corten when it began serving marketplace.staging, and public-corten
+// when it began serving www.staging, so none is advisory now.
+export const ADVISORY_CORTEN_PILOT_COMPONENTS = Object.freeze([]);
+
+// The advisory pilots a staging deploy drops because no image was given for them.
+export function droppedAdvisoryCortenPilots(options = {}) {
+  if (options.envOverrides?.DEPLOYMENT_ENVIRONMENT !== "staging") return [];
+  const advisory = options.advisoryCortenPilotComponents ?? ADVISORY_CORTEN_PILOT_COMPONENTS;
+  return cortenPilotImages
+    .filter(({ option, component }) => !options[option] && advisory.includes(component))
+    .map(({ component }) => component);
+}
+
+// A production deploy that refuses here changes nothing in production, but it holds every later production
+// release until someone acts, so each refusal says how to recover.
+const productionAdminImageRequired = [
+  "corten-admin-image is required on production: admin-corten serves admin.chasesets.com, and Deploy Staging",
+  "deployed no Corten admin image for this release (the image was not built). No production change was made,",
+  "and production keeps serving the last release. To recover, fix the Corten admin image build and deploy again",
+  "(docs/runbooks/production-admin-app.md).",
+].join(" ");
+const productionAdminProxiesRequired = [
+  "PROXIES is required on production: the ingress pod CIDRs could not be read, and the Corten admin, which serves",
+  "admin.chasesets.com, would take every request as coming from the ingress. No production change was made, and",
+  "production keeps serving the last release. To recover, fix the ingress pod CIDR discovery and deploy again",
+  "(docs/runbooks/production-admin-app.md).",
+].join(" ");
+const productionMarketplaceImageRequired = [
+  "corten-marketplace-image is required on production: marketplace-corten serves marketplace.chasesets.com, and",
+  "Deploy Staging deployed no Corten marketplace image for this release (the image was not built). No production",
+  "change was made, and production keeps serving the last release. To recover, fix the Corten marketplace image",
+  "build and deploy again (docs/runbooks/production-marketplace-app.md).",
+].join(" ");
+const productionMarketplaceProxiesRequired = [
+  "PROXIES is required on production: the ingress pod CIDRs could not be read, and the Corten marketplace, which",
+  "serves marketplace.chasesets.com, would take every request as coming from the ingress. No production change was",
+  "made, and production keeps serving the last release. To recover, fix the ingress pod CIDR discovery and deploy",
+  "again (docs/runbooks/production-marketplace-app.md).",
+].join(" ");
+const productionPublicImageRequired = [
+  "corten-public-image is required on production: public-corten serves chasesets.com and www.chasesets.com, and",
+  "Deploy Staging deployed no Corten public image for this release (the image was not built). No production change",
+  "was made, and production keeps serving the last release. To recover, fix the Corten public image build and",
+  "deploy again (docs/runbooks/production-public-app.md).",
+].join(" ");
+const productionPublicProxiesRequired = [
+  "PROXIES is required on production: the ingress pod CIDRs could not be read, and the Corten public app, which",
+  "serves chasesets.com and www.chasesets.com, would take every request as coming from the ingress. No production",
+  "change was made, and production keeps serving the last release. To recover, fix the ingress pod CIDR discovery",
+  "and deploy again (docs/runbooks/production-public-app.md).",
+].join(" ");
+const productionPilotRefusals = {
+  "admin-corten": { image: productionAdminImageRequired, proxies: productionAdminProxiesRequired },
+  "marketplace-corten": { image: productionMarketplaceImageRequired, proxies: productionMarketplaceProxiesRequired },
+  "public-corten": { image: productionPublicImageRequired, proxies: productionPublicProxiesRequired },
+};
+
 export function platformKubernetesWorkloads(options = {}) {
   const values = options.values ?? buildPlatformHelmValues({ repoRoot: options.repoRoot });
+  const environment = options.envOverrides?.DEPLOYMENT_ENVIRONMENT;
+  const environmentComponents = options.values
+    ? undefined
+    : environment === "staging"
+      ? buildPlatformHelmStagingValues({ repoRoot: options.repoRoot }).components
+      : environment === "production"
+        ? buildPlatformHelmProductionValues({ repoRoot: options.repoRoot }).components
+        : undefined;
+  const pilotComponents = environmentComponents
+    ? Object.fromEntries(
+        cortenPilotImages
+          .filter(({ component }) => environmentComponents[component])
+          .map(({ component }) => [component, environmentComponents[component]]),
+      )
+    : {};
+  // A base component the environment's values disable is not deployed there, so the deploy must not wait
+  // for it.
+  const environmentDisabled = new Set(
+    Object.entries(environmentComponents ?? {})
+      .filter(([, component]) => component?.enabled === false)
+      .map(([name]) => name),
+  );
   const release = options.release ?? defaultRelease;
   const deployments = [];
   const rollouts = [];
   const jobs = [];
 
-  for (const [name, component] of Object.entries(values.components ?? {})) {
-    if (!component.enabled) {
+  for (const [name, component] of Object.entries({ ...values.components, ...pilotComponents })) {
+    if (!component.enabled || environmentDisabled.has(name)) {
       continue;
     }
 
@@ -134,6 +244,36 @@ export function buildHelmUpgradeArgs(options = {}) {
   const imagePullSecret = managedRegistryPullSecret(options.imagePullSecret);
   const requestedEnvOverrides = normalizeEnvOverrides(options.envOverrides ?? {});
   const deploymentEnvironment = requestedEnvOverrides.DEPLOYMENT_ENVIRONMENT;
+  const cortenPilotSetArgs = [];
+  const droppedPilots = droppedAdvisoryCortenPilots({ ...options, envOverrides: requestedEnvOverrides });
+  for (const { option, flag, component, repository, environments } of cortenPilotImages) {
+    const reference = options[option];
+    if (!reference) {
+      if (deploymentEnvironment === "production" && environments.includes("production")) {
+        throw new Error(productionPilotRefusals[component].image);
+      }
+      if (deploymentEnvironment !== "staging") continue;
+      if (!droppedPilots.includes(component)) {
+        throw new Error(`${flag} is required on staging: ${component} is not an advisory pilot.`);
+      }
+      cortenPilotSetArgs.push("--set", `components.${component}.enabled=false`);
+      continue;
+    }
+    if (!environments.includes(deploymentEnvironment)) {
+      throw new Error(
+        environments.length === 1 ? `${flag} is staging-only.` : `${flag} is staging and production only.`,
+      );
+    }
+    if (deploymentEnvironment === "production" && !String(requestedEnvOverrides.PROXIES ?? "").trim()) {
+      throw new Error(productionPilotRefusals[component].proxies);
+    }
+    const cortenImage = parsePlatformImageRef(reference);
+    requiredSha256Digest(cortenImage.digest, `${flag} digest`);
+    if (cortenImage.registryName !== image.registryName || cortenImage.repository !== repository) {
+      throw new Error(`${flag} must use the platform registry and ${repository} repository.`);
+    }
+    cortenPilotSetArgs.push("--set-string", `components.${component}.image=${reference}`);
+  }
   const stagingRuntimeRevisionArgs =
     deploymentEnvironment === "staging"
       ? [
@@ -141,6 +281,18 @@ export function buildHelmUpgradeArgs(options = {}) {
           `components.platform-api.podAnnotations.chase-sets\\.com/staging-runtime-revision=${stagingRuntimeRevision(options.env ?? process.env)}`,
         ]
       : [];
+  // Secret-backed environment variables are read at pod startup, including on a same-image redeploy.
+  const productionRuntimeSecretRevision = (options.env ?? process.env).PRODUCTION_RUNTIME_SECRET_REVISION;
+  const productionRuntimeRevisionArgs = [];
+  if (deploymentEnvironment === "production" && productionRuntimeSecretRevision !== undefined) {
+    if (!/^[1-9][0-9]*-[1-9][0-9]*$/.test(productionRuntimeSecretRevision)) {
+      throw new Error("Production runtime Secret revision must be a GitHub run ID and attempt.");
+    }
+    productionRuntimeRevisionArgs.push(
+      "--set-string",
+      `components.platform-api.podAnnotations.chase-sets\\.com/production-runtime-secret-revision=${productionRuntimeSecretRevision}`,
+    );
+  }
   const managedPostgresCaSha256 =
     deploymentEnvironment === "staging" || deploymentEnvironment === "production"
       ? requiredLowercaseSha256(options.managedPostgresCaSha256, "managed-postgres-ca-sha256")
@@ -252,6 +404,8 @@ export function buildHelmUpgradeArgs(options = {}) {
     ...waveExposureSetArgs,
     ...previewSchedulingSetArgs,
     ...stagingRuntimeRevisionArgs,
+    ...productionRuntimeRevisionArgs,
+    ...cortenPilotSetArgs,
     ...(managedPostgresCaSha256 ? ["--set-string", `global.managedPostgresCaSha256=${managedPostgresCaSha256}`] : []),
     "--set-string",
     `global.image.registry=${image.registry}`,
@@ -951,7 +1105,6 @@ export function selectStableStalePendingUpgrade(history, options = {}) {
 }
 
 const activeActionsRunStatuses = ["requested", "pending", "queued", "in_progress", "waiting"];
-const productionHelmWriterWorkflows = new Set(["Platform Deploy", "Platform Production Stale Helm Recovery"]);
 const serializedProductionWriterWorkflows = new Map([
   [
     "Platform Deploy",
@@ -973,13 +1126,10 @@ const serializedProductionWriterWorkflows = new Map([
     },
   ],
 ]);
-const productionWriterWorkflowPaths = new Set(
-  [...serializedProductionWriterWorkflows.values()].map(({ path }) => path),
+// The workflow-name guard in platform-kubernetes-deployment.test.mjs reserves these names at these paths.
+const productionWriterWorkflowFiles = [...serializedProductionWriterWorkflows.values()].map(({ path }) =>
+  path.split("/").at(-1),
 );
-// Name OR path (union): a writer name at another path, or a renamed run at a writer
-// path, still contends for the writer group. Every other run is evidence only.
-const isProductionWriterCandidate = (run) =>
-  productionHelmWriterWorkflows.has(run.name) || productionWriterWorkflowPaths.has(run.path);
 
 const isMapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isNonEmptyMapping = (value) => isMapping(value) && Object.keys(value).length > 0;
@@ -1204,7 +1354,6 @@ const productionWriterCensusPassLimit = 5;
 const productionWriterCensusRetryDelayMs = 1_000;
 const productionWriterCensusServerErrorRereads = 2;
 const productionWriterCensusServerErrorRetryBudget = 6;
-const productionWriterCensusPartitionReadLimit = 20;
 const productionWriterCensusEvidencePrefix = "production-writer-census-evidence ";
 const productionWriterCensusEvidenceMaxBytes = 65_536;
 const productionWriterCensusMessageMaxLength = 512;
@@ -1259,16 +1408,10 @@ const censusRunIdentity = (run) => ({
 });
 
 const censusReadSignature = (read) => [read.totalCounts, [...read.runIds].sort((left, right) => left - right)];
-
-// Same per-status total_count sequence and run-ID set in every pass means GitHub
-// repeated one inconsistent answer; any difference means runs moved.
+// Same per-workflow/status total_count sequence and run-ID set in every pass means
+// GitHub repeated one inconsistent answer; any difference means runs moved.
 const censusPassSignature = (pass) =>
-  JSON.stringify(
-    activeActionsRunStatuses.map((status) => {
-      const read = pass.statuses[status];
-      return read ? censusReadSignature(read) : null;
-    }),
-  );
+  JSON.stringify(Object.entries(pass.statuses).map(([scope, read]) => [scope, censusReadSignature(read)]));
 const isStableCensusDrift = (passes) => new Set(passes.map(censusPassSignature)).size === 1;
 
 // Classified reasons are this module's own text. Any other error (transport, YAML)
@@ -1289,24 +1432,18 @@ function censusRefusalClass(error, passes) {
 
 function censusRefusalMessage(refusalClass, error, passes) {
   const finalPass = passes.at(-1);
-  const counts = activeActionsRunStatuses
-    .filter((status) => finalPass?.statuses[status]?.totalCounts.length)
-    .map((status) => {
-      const read = finalPass.statuses[status];
-      return `${status} ${read.totalCounts[0]}/${read.runIds.length}`;
-    });
+  const counts = Object.entries(finalPass.statuses)
+    .filter(([, read]) => read.totalCounts.length)
+    .map(([scope, read]) => `${scope} ${read.totalCounts[0]}/${read.runIds.length}`);
   const message = `${refusalClass} after ${passes.length} pass${passes.length === 1 ? "" : "es"}: ${censusErrorReason(error)} Final pass per-status total/collected: ${counts.join(", ") || "none"}.`;
   return message.length <= productionWriterCensusMessageMaxLength
     ? message
     : `${message.slice(0, productionWriterCensusMessageMaxLength - 3)}...`;
 }
 
-// Full identity is kept for writer candidates, for runs whose membership, status
-// or identity differs across passes, and for runs only a partition listed or
-// changed; other runs stay as IDs per status.
-function censusEvidenceRuns(passes, partitions) {
+function censusEvidenceRuns(passes) {
   const observations = new Map();
-  for (const pass of [...passes, ...partitions]) {
+  for (const pass of passes) {
     for (const run of pass.runs.values()) {
       const identity = censusRunIdentity(run);
       const key = JSON.stringify(identity);
@@ -1316,14 +1453,6 @@ function censusEvidenceRuns(passes, partitions) {
     }
   }
   return [...observations.values()]
-    .filter((byIdentity) => {
-      const [only, ...others] = [...byIdentity.values()];
-      return (
-        others.length > 0 ||
-        only.passes.filter(Number.isInteger).length !== passes.length ||
-        isProductionWriterCandidate(only)
-      );
-    })
     .flatMap((byIdentity) => [...byIdentity.values()])
     .sort((left, right) => left.id - right.id);
 }
@@ -1335,16 +1464,10 @@ const countStatusRunIds = (statuses) =>
 // Each reduction drops detail in a fixed order until the line fits; the last always fits.
 const censusEvidenceReductions = [
   (evidence) => evidence,
-  (evidence) => ({ ...evidence, runs: evidence.runs.filter(isProductionWriterCandidate) }),
+  (evidence) => ({ ...evidence, runs: evidence.runs.filter(({ id }) => String(id) === evidence.currentRunId) }),
   (evidence) => ({
     ...evidence,
     passes: evidence.passes.map((pass) => ({ ...pass, statuses: countStatusRunIds(pass.statuses) })),
-    partitions: evidence.partitions.map((partition) => ({
-      ...partition,
-      windows: partition.windows.map(countCensusRunIds),
-      reread: partition.reread && countCensusRunIds(partition.reread),
-      statuses: countStatusRunIds(partition.statuses),
-    })),
   }),
   ({ schemaVersion, outcome, refusalClass, message, passes }) => ({
     schemaVersion,
@@ -1389,8 +1512,7 @@ function actionsRunRecord(run) {
   };
 }
 
-const censusRead = (fields = {}) => ({
-  ...fields,
+const censusRead = () => ({
   readAt: new Date().toISOString(),
   totalCounts: [],
   pageLengths: [],
@@ -1399,12 +1521,9 @@ const censusRead = (fields = {}) => ({
 });
 const sortedCensusRuns = (runsById) => [...runsById.values()].sort((left, right) => Number(left.id) - Number(right.id));
 
-// Reads every page of one status, or of one created window of it, into `read` and
-// `runsById` as it goes, so a read that throws still leaves its evidence.
-async function readRunStatus(readApi, status, read, runsById) {
-  const label =
-    read.created === undefined ? `${status} run census` : `${status} run census window created${read.created}`;
-  const createdQuery = read.created === undefined ? "" : `&created=${encodeURIComponent(read.created)}`;
+// Collect evidence as pages arrive, including reads that refuse.
+async function readRunStatus(readApi, workflow, status, read, runsById) {
+  const label = `${workflow} ${status} run census`;
   let page = 1;
   let collected = 0;
   let totalCount = null;
@@ -1413,11 +1532,16 @@ async function readRunStatus(readApi, status, read, runsById) {
       throw censusRefusal("census-page-limit", `GitHub Actions ${label} exceeded the bounded 10-page limit.`);
     }
     const body = await readApi(
-      `actions/runs?status=${status}${createdQuery}&per_page=100&page=${page}`,
+      `actions/workflows/${encodeURIComponent(workflow)}/runs?status=${status}&per_page=100&page=${page}`,
       label,
       read.requests,
     );
-    if (!Array.isArray(body?.workflow_runs) || !Number.isSafeInteger(body.total_count) || body.total_count < 0) {
+    if (
+      !Array.isArray(body?.workflow_runs) ||
+      body.workflow_runs.length > 100 ||
+      !Number.isSafeInteger(body.total_count) ||
+      body.total_count < 0
+    ) {
       throw censusRefusal("census-invalid-response", `GitHub Actions ${label} returned an invalid response.`);
     }
     read.totalCounts.push(body.total_count);
@@ -1427,14 +1551,20 @@ async function readRunStatus(readApi, status, read, runsById) {
       throw new MovingRunCensusError(`GitHub Actions ${label} total moved during pagination.`);
     }
     for (const run of body.workflow_runs) {
-      if (!Number.isSafeInteger(run?.id) || run.id <= 0 || typeof run.name !== "string" || !run.name) {
+      if (
+        !Number.isSafeInteger(run?.id) ||
+        run.id <= 0 ||
+        typeof run.name !== "string" ||
+        !run.name ||
+        run.path !== `.github/workflows/${workflow}`
+      ) {
         throw censusRefusal("census-malformed", `GitHub Actions ${label} returned a malformed run identity.`);
       }
       read.runIds.push(run.id);
-      if (runsById.has(String(run.id))) {
-        throw new MovingRunCensusError(`GitHub Actions run census returned duplicate or moving run ${run.id}.`);
+      if (run.status !== status || runsById.has(run.id)) {
+        throw new MovingRunCensusError(`GitHub Actions ${label} returned duplicate or moving run ${run.id}.`);
       }
-      runsById.set(String(run.id), actionsRunRecord(run));
+      runsById.set(run.id, actionsRunRecord(run));
     }
     collected += body.workflow_runs.length;
     page += 1;
@@ -1442,157 +1572,48 @@ async function readRunStatus(readApi, status, read, runsById) {
     if (body.workflow_runs.length === 0) break;
   } while (collected < totalCount);
   if (collected !== totalCount) {
-    const error = new MovingRunCensusError(
+    throw new MovingRunCensusError(
       `GitHub Actions ${label} pagination was incomplete; collected ${collected} of ${totalCount}.`,
     );
-    // Counted but unlisted runs are the only drift a partition may reconcile.
-    throw collected < totalCount ? Object.assign(error, { shortfallStatus: status }) : error;
   }
 }
 
 // Fills `pass` as it reads, so a pass that throws still leaves its evidence.
-async function readActiveRunCensusPass(readApi, pass) {
-  for (const status of activeActionsRunStatuses) {
-    pass.statuses[status] = censusRead();
-    await readRunStatus(readApi, status, pass.statuses[status], pass.runs);
+async function readActiveRunCensusPass(readApi, workflowFiles, pass) {
+  for (const workflow of workflowFiles) {
+    for (const status of activeActionsRunStatuses) {
+      const read = censusRead();
+      pass.statuses[`${workflow}:${status}`] = read;
+      await readRunStatus(readApi, workflow, status, read, pass.runs);
+    }
   }
   return sortedCensusRuns(pass.runs);
 }
 
-// Re-reads every status from scratch; only a whole pass with stable pagination is
-// trusted, unless five passes repeat one shortfall that a partition reconciles.
-async function readStableActiveRunCensus(readApi, sleep, passes, partitions) {
+// Retry the whole pass; a counted but unlisted run is still unknown.
+async function readStableActiveRunCensus(readApi, sleep, workflowFiles, passes) {
   for (let pass = 1; ; pass += 1) {
     const evidence = { pass, reason: null, statuses: {}, runs: new Map() };
     passes.push(evidence);
     try {
-      return await readActiveRunCensusPass(readApi, evidence);
+      return await readActiveRunCensusPass(readApi, workflowFiles, evidence);
     } catch (error) {
       evidence.reason = censusErrorReason(error);
-      if (!(error instanceof MovingRunCensusError)) throw error;
-      if (pass >= productionWriterCensusPassLimit) {
-        if (error.shortfallStatus && isStableCensusDrift(passes)) {
-          return await readReconciledStatusPartition(readApi, passes, error.shortfallStatus, partitions);
-        }
-        throw error;
-      }
+      if (!(error instanceof MovingRunCensusError) || pass >= productionWriterCensusPassLimit) throw error;
       await sleep(productionWriterCensusRetryDelayMs * pass);
     }
   }
 }
 
-const isoSecondPattern = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
-
-// The median listed creation time halves the drifted status; with no dated listed
-// run, the final global read time splits it. Either split leaves complementary windows.
-function censusPartitionSplit(listed, readAt) {
-  const created = listed
-    .map((run) => run.createdAt)
-    .filter((createdAt) => typeof createdAt === "string" && isoSecondPattern.test(createdAt))
-    .sort();
-  return created[Math.floor(created.length / 2)] ?? `${readAt.slice(0, 19)}Z`;
-}
-
-// What a listed run must keep in its window; only updatedAt may advance meanwhile.
-const partitionRunIdentity = (run) =>
-  JSON.stringify({ ...censusRunIdentity(run), updatedAt: null, workflowId: run.workflowId ?? null });
-
-// Stable drift repeats one counted-but-unlisted gap in every pass. The drifted status
-// is admitted only when complementary created windows, each completely paginated, list
-// exactly its global total: every listed run unchanged, and every unlisted counted run
-// identified so the writer projection judges it. A final global re-read must repeat
-// the drift, so movement during the fallback refuses. Later statuses are then read
-// once. At most 20 reads are added; 5xx and transport re-reads share readApi's budget.
-async function readReconciledStatusPartition(readApi, passes, status, partitions) {
-  const finalPass = passes.at(-1);
-  const global = finalPass.statuses[status];
-  const totalCount = global.totalCounts[0];
-  const listedIds = new Set(global.runIds.map(String));
-  const listed = [...listedIds].map((id) => finalPass.runs.get(id));
-  const split = censusPartitionSplit(listed, global.readAt);
-  const windowRuns = new Map();
-  const partition = {
-    pass: "partition",
-    status,
-    totalCount,
-    split,
-    windows: [],
-    reread: null,
-    statuses: {},
-    runs: windowRuns,
-  };
-  partitions.push(partition);
-  const unreconciled = (reason) =>
-    censusRefusal(
-      "census-partition-unreconciled",
-      `GitHub Actions ${status} run census partition did not reconcile: ${reason}.`,
-    );
-  let reads = 0;
-  const boundedReadApi = (path, label, requests) => {
-    if (reads >= productionWriterCensusPartitionReadLimit) {
-      throw unreconciled(`the fallback exceeded the bounded ${productionWriterCensusPartitionReadLimit}-read limit`);
-    }
-    reads += 1;
-    return readApi(path, label, requests);
-  };
-  try {
-    for (const [created, contains] of [
-      [`<${split}`, (createdAt) => createdAt < split],
-      [`>=${split}`, (createdAt) => createdAt >= split],
-    ]) {
-      const read = censusRead({ created });
-      partition.windows.push(read);
-      await readRunStatus(boundedReadApi, status, read, windowRuns);
-      for (const id of read.runIds) {
-        const run = windowRuns.get(String(id));
-        if (run.status !== status) {
-          throw unreconciled(`window created${created} listed run ${id} with status ${JSON.stringify(run.status)}`);
-        }
-        if (typeof run.createdAt !== "string" || !isoSecondPattern.test(run.createdAt) || !contains(run.createdAt)) {
-          throw unreconciled(`window created${created} listed run ${id} created outside the window`);
-        }
-      }
-    }
-    const windowTotal = partition.windows.reduce((sum, read) => sum + read.totalCounts[0], 0);
-    if (windowTotal !== totalCount) {
-      throw unreconciled(`window totals sum to ${windowTotal}, not the global total ${totalCount}`);
-    }
-    for (const run of listed) {
-      const windowRun = windowRuns.get(String(run.id));
-      if (!windowRun || partitionRunIdentity(windowRun) !== partitionRunIdentity(run)) {
-        throw unreconciled(`listed run ${run.id} is absent from or changed in the windows`);
-      }
-    }
-    for (const id of windowRuns.keys()) {
-      if (!listedIds.has(id) && finalPass.runs.has(id)) {
-        throw unreconciled(`window run ${id} is also listed under another status`);
-      }
-    }
-    partition.reread = censusRead();
-    try {
-      await readRunStatus(boundedReadApi, status, partition.reread, new Map());
-    } catch (error) {
-      if (!(error instanceof MovingRunCensusError)) throw error;
-    }
-    if (JSON.stringify(censusReadSignature(partition.reread)) !== JSON.stringify(censusReadSignature(global))) {
-      throw unreconciled("the final global re-read did not repeat the drift signature");
-    }
-    const runsById = new Map([...windowRuns, ...finalPass.runs]);
-    for (const next of activeActionsRunStatuses.slice(activeActionsRunStatuses.indexOf(status) + 1)) {
-      partition.statuses[next] = censusRead();
-      await readRunStatus(boundedReadApi, next, partition.statuses[next], runsById);
-    }
-    return sortedCensusRuns(runsById);
-  } catch (error) {
-    // A partial, moving or capped window is never complete; its reason is kept.
-    if (error instanceof MovingRunCensusError || error?.refusalClass === "census-page-limit") {
-      throw unreconciled(error.message.replace(/\.$/, ""));
-    }
-    throw error;
-  }
-}
-
 export async function readGitHubProductionWriterCensus(options = {}) {
+  return readActionsRunCensus(options, productionWriterWorkflowFiles, readProductionWriterCensus);
+}
+
+export async function readGitHubActiveWorkflowRuns(workflowFiles, options = {}) {
+  return readActionsRunCensus(options, workflowFiles);
+}
+
+async function readActionsRunCensus(options, workflowFiles, finish = (runs) => runs) {
   const env = options.env ?? process.env;
   const token = requiredOption(env.GITHUB_TOKEN, "GITHUB_TOKEN");
   const repository = requiredOption(env.GITHUB_REPOSITORY, "GITHUB_REPOSITORY");
@@ -1602,7 +1623,6 @@ export async function readGitHubProductionWriterCensus(options = {}) {
   const sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
   const stderrSink = options.stderrSink ?? process.stderr;
   const passes = [];
-  const partitions = [];
   const reads = [];
   const serverErrorRetries = [];
   const transportRetries = [];
@@ -1663,7 +1683,7 @@ export async function readGitHubProductionWriterCensus(options = {}) {
       await sleep(delayMs);
     }
   }
-  // One bounded stderr line per call that discarded a pass or refused; the census itself is unchanged.
+  // One bounded stderr line per call that discarded a pass or refused.
   const writeEvidence = (outcome, refusalClass = null, message = null) =>
     writeCensusEvidence(stderrSink, {
       schemaVersion: "production-writer-census-evidence/v1",
@@ -1673,25 +1693,16 @@ export async function readGitHubProductionWriterCensus(options = {}) {
       refusalClass,
       message,
       passes: passes.map(({ runs, ...pass }) => pass),
-      partitions: partitions.map(({ runs, ...partition }) => partition),
       reads,
       serverErrorRetries,
       transportRetries,
-      runs: censusEvidenceRuns(passes, partitions),
+      runs: censusEvidenceRuns(passes),
     });
 
   let census;
   try {
-    census = await readProductionWriterCensus({
-      env,
-      currentRunId,
-      repository,
-      readApi,
-      sleep,
-      passes,
-      partitions,
-      options,
-    });
+    const runs = await readStableActiveRunCensus(readApi, sleep, workflowFiles, passes);
+    census = await finish(runs, { env, currentRunId, repository, readApi, checkedAt: options.checkedAt });
   } catch (error) {
     const refusalClass = censusRefusalClass(error, passes);
     const message = censusRefusalMessage(refusalClass, error, passes);
@@ -1702,17 +1713,7 @@ export async function readGitHubProductionWriterCensus(options = {}) {
   return census;
 }
 
-async function readProductionWriterCensus({
-  env,
-  currentRunId,
-  repository,
-  readApi,
-  sleep,
-  passes,
-  partitions,
-  options,
-}) {
-  const runs = await readStableActiveRunCensus(readApi, sleep, passes, partitions);
+async function readProductionWriterCensus(runs, { env, currentRunId, repository, readApi, checkedAt }) {
   if (!runs.some((run) => String(run.id) === String(currentRunId))) {
     const run = await readApi(`actions/runs/${currentRunId}`, "current run census");
     const contract = serializedProductionWriterWorkflows.get(env.GITHUB_WORKFLOW);
@@ -1746,13 +1747,13 @@ async function readProductionWriterCensus({
   const queuedIds = new Set(concurrencyQueuedRuns.map((run) => run.id));
   return {
     schemaVersion: "github-actions-production-writer-census/v1",
-    capturedAt: options.checkedAt ?? new Date().toISOString(),
+    capturedAt: checkedAt ?? new Date().toISOString(),
     repository,
     currentRunId: String(currentRunId),
     statuses: [...activeActionsRunStatuses],
     runs,
     concurrencyQueuedRuns,
-    writerRuns: runs.filter((run) => isProductionWriterCandidate(run) && !queuedIds.has(run.id)),
+    writerRuns: runs.filter((run) => !queuedIds.has(run.id)),
   };
 }
 
@@ -1803,6 +1804,28 @@ export function verifyStalePendingRecoveryTransition(admissionHistory, observedH
   return resulting;
 }
 
+// Runtime Secret URLs are verify-full with the pod CA mount path, and
+// a Helm rollback restores workloads but not that Secret. A rollback target
+// must therefore be a revision that mounts the CA into every database-bearing
+// workload: the CA mount floor. Older revisions are refused, both when a
+// rollback target is captured and inside rollbackPlatformOnKubernetes before
+// any Helm rollback runs.
+export function assertManagedPostgresCaMountFloor(values, label) {
+  const digest = values?.global?.managedPostgresCaSha256;
+  if (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`${label} predates the managed Postgres CA mount floor and cannot serve verify-full runtime URLs.`);
+  }
+  for (const [name, component] of Object.entries(values?.components ?? {})) {
+    const usesDatabase =
+      component?.enabled !== false &&
+      Array.isArray(component?.env) &&
+      component.env.some((entry) => entry?.secret === true && isDatabaseSecretKey(entry.secretKey ?? entry.name));
+    if (usesDatabase && component.managedPostgresCa !== true) {
+      throw new Error(`${label} does not mount the managed Postgres CA into database-bearing component '${name}'.`);
+    }
+  }
+}
+
 export async function captureKubernetesRollbackTarget(options = {}) {
   const expectedIdentity = expectedRollbackImageIdentity(options);
   const lastKnownGoodCommit = requiredOption(options.lastKnownGoodCommit, "lastKnownGoodCommit");
@@ -1824,6 +1847,7 @@ export async function captureKubernetesRollbackTarget(options = {}) {
   const { source, historyHead, terminalFailedSuffix } = selectStableDeployedHelmSource(initialHistory);
 
   const values = await readHelmRevisionValues({ ...options, revision: source.revision });
+  assertManagedPostgresCaMountFloor(values, `Helm revision ${source.revision}`);
   const observedIdentity = platformImageIdentityFromValues(values);
   const imageIdentityProof = assertCapturedRollbackImageIdentity(
     observedIdentity,
@@ -1891,6 +1915,7 @@ async function healFailedRollbackTail(options, initialHistory, expectedIdentity)
   }
 
   const targetValues = await loadValues(targetRevision);
+  assertManagedPostgresCaMountFloor(targetValues, `Helm revision ${targetRevision}`);
   const targetIdentity = platformImageIdentityFromValues(targetValues);
   assertCapturedRollbackImageIdentity(targetIdentity, expectedIdentity, `Helm revision ${targetRevision}`, options);
   await readApplicationWorkloadIdentities({
@@ -2543,6 +2568,26 @@ async function readHelmHistory(options) {
   return normalized;
 }
 
+export function buildCurrentHelmValuesArgs(options = {}) {
+  const release = requiredOption(options.release ?? defaultRelease, "release");
+  const namespace = requiredOption(options.namespace ?? defaultNamespace, "namespace");
+  return ["get", "values", release, "--namespace", namespace, "--all", "--output", "json"];
+}
+
+async function readCurrentHelmValues(options) {
+  const result = await runProcess({
+    command: options.helmPath ?? "helm",
+    args: buildCurrentHelmValuesArgs(options),
+    spawn: options.spawn,
+    captureOutput: true,
+  });
+  const values = parseJsonCommandOutput(result.stdout, "Helm values for the current release");
+  if (!values || typeof values !== "object" || Array.isArray(values) || !values.components) {
+    throw new Error("Helm values for the current release must be a JSON object with components.");
+  }
+  return values;
+}
+
 async function readHelmRevisionValues(options) {
   const result = await runProcess({
     command: options.helmPath ?? "helm",
@@ -2603,9 +2648,19 @@ async function readApplicationWorkloadIdentities(options) {
         `${workload.kind}/${workload.name} must expose exactly one canonical ${workload.component} application container; observed ${primaryImages.length}.`,
       );
     }
-    if (primaryImages[0].image !== options.expectedImageRef) {
+    const component = options.values.components[workload.component];
+    const expectedImageRef = Object.hasOwn(component, "image")
+      ? requiredOption(component.image, `components.${workload.component}.image`)
+      : options.expectedImageRef;
+    if (Object.hasOwn(component, "image")) {
+      requiredSha256Digest(
+        parsePlatformImageRef(expectedImageRef).digest,
+        `components.${workload.component}.image digest`,
+      );
+    }
+    if (primaryImages[0].image !== expectedImageRef) {
       throw new Error(
-        `${workload.kind}/${workload.name} container ${primaryImages[0].container} image ${primaryImages[0].image} does not match ${options.expectedImageRef}.`,
+        `${workload.kind}/${workload.name} container ${primaryImages[0].container} image ${primaryImages[0].image} does not match ${expectedImageRef}.`,
       );
     }
   }
@@ -2685,10 +2740,22 @@ function assertHelmHistoryUnchanged(before, after, phase) {
   }
 }
 
+function withoutWorkloads(workloads, names) {
+  return Object.fromEntries(
+    Object.entries(workloads).map(([kind, items]) => [kind, items.filter((name) => !names.has(name))]),
+  );
+}
+
 export async function deployPlatformToKubernetes(options = {}) {
   const helmPath = options.helmPath ?? "helm";
   const kubectlPath = options.kubectlPath ?? "kubectl";
-  const workloads = options.workloads ?? platformKubernetesWorkloads(options);
+  const droppedPilots = droppedAdvisoryCortenPilots(options);
+  for (const component of droppedPilots) {
+    console.error(`Warning: no image was given for the advisory Corten pilot ${component}; deploying it disabled.`);
+  }
+  const release = options.release ?? defaultRelease;
+  const droppedWorkloads = new Set(droppedPilots.map((component) => kubernetesComponentName(release, component)));
+  const workloads = options.workloads ?? withoutWorkloads(platformKubernetesWorkloads(options), droppedWorkloads);
 
   // Previews reference the shared *.preview.chasesets.com wildcard secret, so
   // it must exist in this namespace before the Helm deploy creates the
@@ -3139,7 +3206,11 @@ export function assertDeployAttemptsRecord(record) {
 export async function reconcileManagedPostgresCaOnKubernetes(options = {}) {
   const helmPath = options.helmPath ?? "helm";
   const kubectlPath = options.kubectlPath ?? "kubectl";
-  const workloads = options.workloads ?? platformKubernetesWorkloads(options);
+  // The upgrade reuses the live release's values, so wait for that release's workloads, not the values
+  // files': a component the last deploy rendered disabled has no workload.
+  const workloads =
+    options.workloads ??
+    platformKubernetesWorkloads({ ...options, values: await readCurrentHelmValues({ ...options, helmPath }) });
   await runProcess({
     command: helmPath,
     args: buildManagedPostgresCaReconcileArgs(options),
@@ -3630,6 +3701,9 @@ export async function rollbackPlatformOnKubernetes(options = {}) {
     }
 
     const sourceValues = await readHelmRevisionValues({ ...options, helmPath, revision: sourceRevision });
+    // Every rollback caller (staging recovery and drill, production deploy recovery) targets a managed
+    // release, so the source revision must clear the CA mount floor before Helm runs.
+    assertManagedPostgresCaMountFloor(sourceValues, `Helm revision ${sourceRevision}`);
     workloads = options.workloads ?? platformKubernetesWorkloads({ ...options, values: sourceValues });
     const sourceIdentity = platformImageIdentityFromValues(sourceValues);
     const expected = rollbackExpectation(options.rollbackTarget, sourceRevision, sourceIdentity);
@@ -4284,7 +4358,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4292,6 +4366,9 @@ export function parseArgs(argv, env = process.env) {
   return {
     command,
     image: readOption(rest, "--image", env.PLATFORM_IMAGE_REF),
+    cortenAdminImage: readOption(rest, "--corten-admin-image"),
+    cortenMarketplaceImage: readOption(rest, "--corten-marketplace-image"),
+    cortenPublicImage: readOption(rest, "--corten-public-image"),
     imagePullSecret: readOption(rest, "--image-pull-secret", managedRegistryPullSecretName),
     observabilityExporterEndpoint: readOption(
       rest,
@@ -4334,6 +4411,7 @@ export function parseArgs(argv, env = process.env) {
     deployAttemptsPath: readOption(rest, "--deploy-attempts"),
     jobName: readOption(rest, "--job-name", env.PLATFORM_KUBERNETES_SCENARIO_SEED_JOB_NAME),
     githubOutputPath: readOption(rest, "--github-output", env.GITHUB_OUTPUT),
+    githubSummaryPath: readOption(rest, "--github-summary"),
     env,
   };
 }
@@ -4429,6 +4507,9 @@ async function main(argv, env = process.env, overrides = {}) {
       }
       throw error;
     }
+    recordDeployedCortenAdminImage(options);
+    recordDeployedCortenMarketplaceImage(options);
+    recordDeployedCortenPublicImage(options);
     console.log(JSON.stringify(evidence, null, 2));
     return 0;
   }
@@ -4582,6 +4663,31 @@ async function main(argv, env = process.env, overrides = {}) {
     await writeJsonRecord(options.outPath, buildKubernetesDiagnosticsRecord({ ...options, ...diagnostics }));
   }
   return 0;
+}
+
+// After a successful staging deploy, names the Corten admin image it deployed as the step's corten_admin_image
+// output. Every staging deploy deploys the Corten admin, and production takes the image only from there, so the
+// digest production runs is the one staging's Smoke check smoked.
+export function recordDeployedCortenAdminImage(options = {}) {
+  if (options.envOverrides?.DEPLOYMENT_ENVIRONMENT !== "staging") return null;
+  writeGithubOutput(options.githubOutputPath, { corten_admin_image: options.cortenAdminImage });
+  return options.cortenAdminImage;
+}
+
+// The same for the Corten marketplace, which every staging deploy deploys: the step's corten_marketplace_image
+// output, written only after a successful staging deploy, is the only image production's marketplace-corten takes.
+export function recordDeployedCortenMarketplaceImage(options = {}) {
+  if (options.envOverrides?.DEPLOYMENT_ENVIRONMENT !== "staging") return null;
+  writeGithubOutput(options.githubOutputPath, { corten_marketplace_image: options.cortenMarketplaceImage });
+  return options.cortenMarketplaceImage;
+}
+
+// The same for the Corten public app, which every staging deploy deploys: the step's corten_public_image output,
+// written only after a successful staging deploy, is the only image production's public-corten takes.
+export function recordDeployedCortenPublicImage(options = {}) {
+  if (options.envOverrides?.DEPLOYMENT_ENVIRONMENT !== "staging") return null;
+  writeGithubOutput(options.githubOutputPath, { corten_public_image: options.cortenPublicImage });
+  return options.cortenPublicImage;
 }
 
 function writeGithubOutput(filePath, values) {

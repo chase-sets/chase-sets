@@ -1,10 +1,295 @@
 {
   "schemaVersion": "platform-runtime-values/v1",
+  "stagingComponents": {
+    "admin-corten": {
+      "enabled": true,
+      "kind": "service",
+      "replicas": 1,
+      "image": "",
+      "command": "exec /usr/local/bin/corten-pilot-admin",
+      "env": [
+        { "name": "HOST", "value": "0.0.0.0" },
+        { "name": "PORT", "value": "8080" },
+        { "name": "HOSTS", "value": "admin-corten.staging.chasesets.com,admin.staging.chasesets.com" },
+        { "name": "PROXIES", "value": "" },
+        { "name": "PUBLIC_PROTO", "value": "https" },
+        { "name": "CHASE_SETS_INTERNAL_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_INTERNAL_AUTH_SECRET", "secret": true, "secretKey": "PLATFORM_INTERNAL_AUTH_SECRET" },
+        { "name": "ADMIN_WEB_ORIGIN", "value": "https://admin.staging.chasesets.com" },
+        { "name": "CHASE_SETS_MARKETPLACE_ORIGIN", "value": "https://marketplace.staging.chasesets.com" }
+      ],
+      "port": 8080,
+      "service": { "type": "ClusterIP", "port": 8080 },
+      "healthPath": "/health/ready",
+      "livenessPath": "/health/live",
+      "readinessProbe": { "timeoutSeconds": 2 },
+      "resources": {
+        "requests": { "cpu": "100m", "memory": "128Mi" },
+        "limits": { "cpu": "1", "memory": "512Mi" }
+      },
+      "podAnnotations": {},
+      "podLabels": {}
+    },
+    "marketplace-corten": {
+      "enabled": true,
+      "kind": "service",
+      "replicas": 1,
+      "image": "",
+      "command": "exec /usr/local/bin/corten-pilot-marketplace",
+      "env": [
+        { "name": "HOST", "value": "0.0.0.0" },
+        { "name": "PORT", "value": "8080" },
+        {
+          "name": "HOSTS",
+          "value": "marketplace-corten.staging.chasesets.com,marketplace.staging.chasesets.com,staging.chasesets.com"
+        },
+        { "name": "PROXIES", "value": "" },
+        { "name": "PUBLIC_PROTO", "value": "https" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "DEPLOYMENT_ENVIRONMENT", "value": "staging" },
+        { "name": "CHASE_SETS_INTERNAL_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_INTERNAL_AUTH_SECRET", "secret": true, "secretKey": "PLATFORM_INTERNAL_AUTH_SECRET" },
+        { "name": "STRIPE_PUBLISHABLE_KEY", "secret": true, "secretKey": "STRIPE_PUBLISHABLE_KEY" },
+        { "name": "MARKETPLACE_WEB_ORIGIN", "value": "https://marketplace.staging.chasesets.com" },
+        { "name": "CHASE_SETS_MARKETPLACE_INDEXING", "value": "false" },
+        { "name": "OBSERVABILITY_ENABLED", "value": "false" },
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "" },
+        { "name": "OTEL_EXPORTER_OTLP_HEADERS", "secret": true, "secretKey": "OTEL_EXPORTER_OTLP_HEADERS" },
+        { "name": "OTEL_SERVICE_NAME", "value": "marketplace-corten" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=staging"
+        }
+      ],
+      "port": 8080,
+      "service": { "type": "ClusterIP", "port": 8080 },
+      "healthPath": "/health/ready",
+      "livenessPath": "/health/live",
+      "readinessProbe": { "timeoutSeconds": 2 },
+      "resources": {
+        "requests": { "cpu": "100m", "memory": "128Mi" },
+        "limits": { "cpu": "1", "memory": "512Mi" }
+      },
+      "podAnnotations": {},
+      "podLabels": {}
+    },
+    "public-corten": {
+      "enabled": true,
+      "kind": "service",
+      "replicas": 1,
+      "image": "",
+      "command": "exec /usr/local/bin/corten-pilot-public",
+      "env": [
+        {
+          "name": "HOST",
+          "value": "0.0.0.0"
+        },
+        {
+          "name": "PORT",
+          "value": "8080"
+        },
+        {
+          "name": "HOSTS",
+          "value": "public-corten.staging.chasesets.com,www.staging.chasesets.com"
+        },
+        {
+          "name": "PROXIES",
+          "value": ""
+        },
+        {
+          "name": "PUBLIC_PROTO",
+          "value": "https"
+        },
+        {
+          "name": "NODE_ENV",
+          "value": "production"
+        },
+        {
+          "name": "DEPLOYMENT_ENVIRONMENT",
+          "value": "staging"
+        },
+        {
+          "name": "CHASE_SETS_INTERNAL_API_ORIGIN",
+          "value": ""
+        },
+        {
+          "name": "PLATFORM_API_ORIGIN",
+          "value": ""
+        },
+        {
+          "name": "CHASE_SETS_PUBLIC_ORIGIN",
+          "value": "https://staging.chasesets.com"
+        },
+        {
+          "name": "PUBLIC_WEB_ORIGIN",
+          "value": "https://staging.chasesets.com"
+        },
+        {
+          "name": "CHASE_SETS_MARKETPLACE_ORIGIN",
+          "value": "https://marketplace.staging.chasesets.com"
+        },
+        {
+          "name": "CHASE_SETS_PUBLIC_INDEXING",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_M86_DEVELOPER_PORTAL_READY",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_DISCORD_INVITE_URL",
+          "secret": true,
+          "secretKey": "CHASE_SETS_DISCORD_INVITE_URL"
+        }
+      ],
+      "port": 8080,
+      "service": { "type": "ClusterIP", "port": 8080 },
+      "healthPath": "/health/ready",
+      "livenessPath": "/health/live",
+      "readinessProbe": { "timeoutSeconds": 2 },
+      "resources": {
+        "requests": { "cpu": "100m", "memory": "128Mi" },
+        "limits": { "cpu": "1", "memory": "512Mi" }
+      },
+      "podAnnotations": {},
+      "podLabels": {}
+    }
+  },
+  "productionComponents": {
+    "admin-corten": {
+      "enabled": true,
+      "kind": "service",
+      "replicas": 1,
+      "image": "",
+      "command": "exec /usr/local/bin/corten-pilot-admin",
+      "env": [
+        { "name": "HOST", "value": "0.0.0.0" },
+        { "name": "PORT", "value": "8080" },
+        { "name": "HOSTS", "value": "admin.chasesets.com" },
+        { "name": "PROXIES", "value": "" },
+        { "name": "PUBLIC_PROTO", "value": "https" },
+        { "name": "CHASE_SETS_INTERNAL_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_INTERNAL_AUTH_SECRET", "secret": true, "secretKey": "PLATFORM_INTERNAL_AUTH_SECRET" },
+        { "name": "ADMIN_WEB_ORIGIN", "value": "https://admin.chasesets.com" },
+        { "name": "CHASE_SETS_MARKETPLACE_ORIGIN", "value": "" }
+      ],
+      "port": 8080,
+      "service": { "type": "ClusterIP", "port": 8080 },
+      "healthPath": "/health/ready",
+      "livenessPath": "/health/live",
+      "readinessProbe": { "timeoutSeconds": 2 },
+      "resources": {
+        "requests": { "cpu": "100m", "memory": "128Mi" },
+        "limits": { "cpu": "1", "memory": "512Mi" }
+      },
+      "podAnnotations": {},
+      "podLabels": {}
+    },
+    "marketplace-corten": {
+      "enabled": true,
+      "kind": "service",
+      "replicas": 1,
+      "image": "",
+      "command": "exec /usr/local/bin/corten-pilot-marketplace",
+      "env": [
+        { "name": "HOST", "value": "0.0.0.0" },
+        { "name": "PORT", "value": "8080" },
+        { "name": "HOSTS", "value": "marketplace.chasesets.com" },
+        { "name": "PROXIES", "value": "" },
+        { "name": "PUBLIC_PROTO", "value": "https" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "DEPLOYMENT_ENVIRONMENT", "value": "production" },
+        { "name": "CHASE_SETS_INTERNAL_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_INTERNAL_AUTH_SECRET", "secret": true, "secretKey": "PLATFORM_INTERNAL_AUTH_SECRET" },
+        { "name": "STRIPE_PUBLISHABLE_KEY", "secret": true, "secretKey": "STRIPE_PUBLISHABLE_KEY" },
+        { "name": "MARKETPLACE_WEB_ORIGIN", "value": "https://marketplace.chasesets.com" },
+        { "name": "CHASE_SETS_MARKETPLACE_INDEXING", "value": "false" },
+        { "name": "OBSERVABILITY_ENABLED", "value": "false" },
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "" },
+        { "name": "OTEL_EXPORTER_OTLP_HEADERS", "secret": true, "secretKey": "OTEL_EXPORTER_OTLP_HEADERS" },
+        { "name": "OTEL_SERVICE_NAME", "value": "marketplace-corten" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=production"
+        }
+      ],
+      "port": 8080,
+      "service": { "type": "ClusterIP", "port": 8080 },
+      "healthPath": "/health/ready",
+      "livenessPath": "/health/live",
+      "readinessProbe": { "timeoutSeconds": 2 },
+      "resources": {
+        "requests": { "cpu": "100m", "memory": "128Mi" },
+        "limits": { "cpu": "1", "memory": "512Mi" }
+      },
+      "podAnnotations": {},
+      "podLabels": {}
+    },
+    "public-corten": {
+      "enabled": true,
+      "kind": "service",
+      "replicas": 1,
+      "image": "",
+      "command": "exec /usr/local/bin/corten-pilot-public",
+      "env": [
+        { "name": "HOST", "value": "0.0.0.0" },
+        { "name": "PORT", "value": "8080" },
+        { "name": "HOSTS", "value": "chasesets.com,www.chasesets.com" },
+        { "name": "PROXIES", "value": "" },
+        { "name": "PUBLIC_PROTO", "value": "https" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "DEPLOYMENT_ENVIRONMENT", "value": "production" },
+        { "name": "CHASE_SETS_INTERNAL_API_ORIGIN", "value": "" },
+        { "name": "PLATFORM_API_ORIGIN", "value": "" },
+        { "name": "CHASE_SETS_PUBLIC_ORIGIN", "value": "https://chasesets.com" },
+        { "name": "PUBLIC_WEB_ORIGIN", "value": "https://chasesets.com" },
+        { "name": "CHASE_SETS_MARKETPLACE_ORIGIN", "value": "https://marketplace.chasesets.com" },
+        { "name": "CHASE_SETS_PUBLIC_INDEXING", "value": "true" },
+        { "name": "CHASE_SETS_M86_DEVELOPER_PORTAL_READY", "value": "false" },
+        { "name": "CHASE_SETS_DISCORD_INVITE_URL", "secret": true, "secretKey": "CHASE_SETS_DISCORD_INVITE_URL" }
+      ],
+      "port": 8080,
+      "service": { "type": "ClusterIP", "port": 8080 },
+      "healthPath": "/health/ready",
+      "livenessPath": "/health/live",
+      "readinessProbe": { "timeoutSeconds": 2 },
+      "resources": {
+        "requests": { "cpu": "100m", "memory": "128Mi" },
+        "limits": { "cpu": "1", "memory": "512Mi" }
+      },
+      "podAnnotations": {},
+      "podLabels": {}
+    }
+  },
   "stagingApiEnv": [
+    {
+      "name": "EBAY_APPLICATION_CLIENT_ID",
+      "secret": true,
+      "secretKey": "EBAY_SANDBOX_APP_ID"
+    },
+    {
+      "name": "EBAY_APPLICATION_CLIENT_SECRET",
+      "secret": true,
+      "secretKey": "EBAY_SANDBOX_CERT_ID"
+    },
+    {
+      "name": "EBAY_OAUTH_RUNAME",
+      "secret": true,
+      "secretKey": "EBAY_SANDBOX_RUNAME"
+    },
     {
       "name": "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
       "secret": true,
       "secretKey": "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
+    },
+    {
+      "name": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      "secret": true,
+      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
     }
   ],
   "productionEnvOverrides": {
@@ -139,215 +424,6 @@
     }
   },
   "components": {
-    "public-web": {
-      "enabled": true,
-      "kind": "service",
-      "replicas": 1,
-      "source": {
-        "digitalOceanKind": "service",
-        "instanceCountExpression": "local.public_web_instances"
-      },
-      "command": "pnpm --filter @chase-sets/app-public-web run start",
-      "env": [
-        {
-          "name": "CHASE_SETS_DISCORD_INVITE_URL",
-          "secret": true,
-          "secretKey": "CHASE_SETS_DISCORD_INVITE_URL"
-        },
-        {
-          "name": "CHASE_SETS_INTERNAL_API_ORIGIN",
-          "value": "http://chase-sets-platform-chase-sets-platform-platform-api:8080"
-        },
-        {
-          "name": "CHASE_SETS_M86_DEVELOPER_PORTAL_READY",
-          "value": "false"
-        },
-        {
-          "name": "CHASE_SETS_PUBLIC_INDEXING",
-          "value": "false"
-        },
-        {
-          "name": "CHASE_SETS_PUBLIC_ORIGIN",
-          "value": ""
-        },
-        {
-          "name": "CHASE_SETS_TRUST_FORWARDED_HEADERS",
-          "value": "true"
-        },
-        {
-          "name": "DEPLOYMENT_ENVIRONMENT",
-          "value": "preview"
-        },
-        {
-          "name": "NODE_ENV",
-          "value": "production"
-        },
-        {
-          "name": "OBSERVABILITY_ENABLED",
-          "value": "false"
-        },
-        {
-          "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
-          "value": ""
-        },
-        {
-          "name": "OTEL_EXPORTER_OTLP_HEADERS",
-          "secret": true,
-          "secretKey": "OTEL_EXPORTER_OTLP_HEADERS"
-        },
-        {
-          "name": "OTEL_RESOURCE_ATTRIBUTES",
-          "value": "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=preview"
-        },
-        {
-          "name": "PORT",
-          "value": "8080"
-        }
-      ],
-      "resources": {},
-      "podAnnotations": {},
-      "podLabels": {},
-      "port": 8080,
-      "service": {
-        "type": "ClusterIP",
-        "port": 8080
-      },
-      "healthPath": "/",
-      "livenessPath": "/health/live",
-      "livenessProbe": {
-        "periodSeconds": 10,
-        "timeoutSeconds": 5,
-        "failureThreshold": 6
-      },
-      "rollout": {
-        "enabled": false,
-        "revisionHistoryLimit": 5,
-        "progressDeadlineSeconds": 900,
-        "rollbackWindowRevisions": 3,
-        "analysis": {
-          "enabled": false,
-          "path": "/health/ready",
-          "initialDelay": "30s",
-          "interval": "10s",
-          "count": 5,
-          "failureLimit": 2,
-          "timeoutSeconds": 5
-        },
-        "canary": {
-          "canaryServiceSuffix": "canary",
-          "trafficRouting": {
-            "nginx": {
-              "enabled": false
-            }
-          },
-          "weights": [10, 25, 50, 100],
-          "pauseAfterWeight": 10
-        }
-      }
-    },
-    "marketplace": {
-      "enabled": true,
-      "kind": "service",
-      "replicas": 1,
-      "source": {
-        "digitalOceanKind": "service",
-        "instanceCountExpression": "local.marketplace_web_instances"
-      },
-      "command": "pnpm --filter @chase-sets/app-marketplace-web run start",
-      "env": [
-        {
-          "name": "CHASE_SETS_INTERNAL_API_ORIGIN",
-          "value": "http://chase-sets-platform-chase-sets-platform-platform-api:8080"
-        },
-        {
-          "name": "CHASE_SETS_MARKETPLACE_INDEXING",
-          "value": "false"
-        },
-        {
-          "name": "CHASE_SETS_TRUST_FORWARDED_HEADERS",
-          "value": "true"
-        },
-        {
-          "name": "DEPLOYMENT_ENVIRONMENT",
-          "value": "preview"
-        },
-        {
-          "name": "NODE_ENV",
-          "value": "production"
-        },
-        {
-          "name": "OBSERVABILITY_ENABLED",
-          "value": "false"
-        },
-        {
-          "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
-          "value": ""
-        },
-        {
-          "name": "OTEL_EXPORTER_OTLP_HEADERS",
-          "secret": true,
-          "secretKey": "OTEL_EXPORTER_OTLP_HEADERS"
-        },
-        {
-          "name": "OTEL_RESOURCE_ATTRIBUTES",
-          "value": "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=preview"
-        },
-        {
-          "name": "PLATFORM_CONTROL_DATABASE_URL",
-          "secret": true,
-          "secretKey": "PLATFORM_CONTROL_DATABASE_URL"
-        },
-        {
-          "name": "PORT",
-          "value": "8080"
-        },
-        {
-          "name": "STRIPE_PUBLISHABLE_KEY",
-          "secret": true,
-          "secretKey": "STRIPE_PUBLISHABLE_KEY"
-        }
-      ],
-      "resources": {},
-      "podAnnotations": {},
-      "podLabels": {},
-      "port": 8080,
-      "service": {
-        "type": "ClusterIP",
-        "port": 8080
-      },
-      "healthPath": "/health/ready",
-      "livenessPath": "/health/live",
-      "livenessProbe": {
-        "periodSeconds": 10,
-        "timeoutSeconds": 5,
-        "failureThreshold": 6
-      },
-      "rollout": {
-        "enabled": false,
-        "revisionHistoryLimit": 5,
-        "progressDeadlineSeconds": 900,
-        "rollbackWindowRevisions": 3,
-        "analysis": {
-          "enabled": false,
-          "path": "/health/ready",
-          "initialDelay": "30s",
-          "interval": "10s",
-          "count": 5,
-          "failureLimit": 2,
-          "timeoutSeconds": 5
-        },
-        "canary": {
-          "canaryServiceSuffix": "canary",
-          "trafficRouting": {
-            "nginx": {
-              "enabled": false
-            }
-          },
-          "weights": [10, 25, 50, 100],
-          "pauseAfterWeight": 10
-        }
-      }
-    },
     "admin-web": {
       "enabled": true,
       "kind": "service",
@@ -411,6 +487,10 @@
         },
         {
           "name": "CHASE_SETS_IMPLEMENTATION_SHA",
+          "value": ""
+        },
+        {
+          "name": "CHASE_SETS_MARKETPLACE_ORIGIN",
           "value": ""
         },
         {
@@ -793,10 +873,6 @@
           "value": "enabled"
         },
         {
-          "name": "DISCOVERY_SEARCH_HYBRID",
-          "value": "off"
-        },
-        {
           "name": "DISCOVERY_SEARCH_RESCUE",
           "value": "enabled"
         },
@@ -947,6 +1023,12 @@
           "name": "STRIPE_WEBHOOK_SECRET",
           "secret": true,
           "secretKey": "STRIPE_WEBHOOK_SECRET"
+        },
+        {
+          "name": "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+          "secret": true,
+          "secretKey": "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+          "optional": true
         },
         {
           "name": "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
@@ -1320,10 +1402,6 @@
         {
           "name": "DISCOVERY_SEARCH_EMBEDDINGS",
           "value": "enabled"
-        },
-        {
-          "name": "DISCOVERY_SEARCH_HYBRID",
-          "value": "off"
         },
         {
           "name": "DISCOVERY_SEARCH_RESCUE",

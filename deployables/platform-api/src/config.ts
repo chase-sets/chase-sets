@@ -6,6 +6,7 @@ import {
   type EnvironmentDataProfile,
 } from "@chase-sets/platform-runtime/api";
 import type { ReceiptLookupActorOptions } from "@chase-sets/auth/server";
+import { parseEbayOAuthConfiguration, type EbayOAuthConfiguration } from "@chase-sets/channels/server";
 import {
   parseCapabilityAdministrationAuthority,
   type CapabilityAdministrationAuthority,
@@ -65,7 +66,7 @@ import type {
   ReadConsistencyExactDependencyMode,
   ReadConsistencyRouteTuning,
 } from "@chase-sets/bounded-context-runtime";
-import { apiContextRegistry } from "./generated/api-context-registry";
+import { apiContextRegistry } from "./context-registry";
 import {
   parseChannelCredentialKeyring,
   type ChannelCredentialKeyring,
@@ -126,7 +127,6 @@ export type PlatformApiDiscoverySearchEmbeddingConfig = Readonly<{
   retryBackoffMaxMs: number;
   rolloutValue: string | null;
   rescueValue: string | null;
-  hybridValue: string | null;
   queryCacheMaxEntries: number;
   queryCacheTtlMs: number;
   queryTimeoutMs: number;
@@ -337,6 +337,7 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
     offerLifecycleOpen: boolean;
     channelCredentialKeyring: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration: EbayAccountDeletionConfiguration | null;
+    ebayOAuthConfiguration: EbayOAuthConfiguration | null;
     receiptLookupActor: Omit<ReceiptLookupActorOptions, "canonicalAdminOrigin">;
     realtime: PlatformApiRealtimeConfig;
     paymentProcessor: PlatformApiPaymentProcessorConfig;
@@ -349,10 +350,12 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
     catalogAssetStorage: PlatformApiCatalogAssetStorageConfig;
     listingPhotoStorage: PlatformApiListingPhotoStorageConfig;
     discoverySearchEmbeddings: PlatformApiDiscoverySearchEmbeddingConfig;
+    discoverySuggestionReaderOrigin?: string;
     stripeGoLive: StripeGoLiveCheckReport;
     providerModeObservation: PlatformApiProviderModeObservation;
     ucpBusinessSigningKeys?: UcpBusinessSigningKeySet;
     ucpSignatureCreatedFreshnessWindowMs: number;
+    stagingPersonaMagicLinkVerifierSha256?: string;
   }>;
 
 export type PlatformApiMobileMessagingConfig =
@@ -463,6 +466,38 @@ function loadRegistrationAdmissionMode(environmentName: string): PlatformApiRegi
   }
 
   return isLongLivedEnvironment(environmentName) ? "invitation" : "open";
+}
+
+const STAGING_PERSONA_MAGIC_LINK_VERIFIER_ENV = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256";
+
+function loadStagingPersonaMagicLinkVerifierSha256(environmentName: string | undefined): string | undefined {
+  const configured = getOptionalEnv(STAGING_PERSONA_MAGIC_LINK_VERIFIER_ENV);
+  if (!configured) return undefined;
+  if (environmentName !== "staging") {
+    throw new Error(`${STAGING_PERSONA_MAGIC_LINK_VERIFIER_ENV} may only be configured for staging deployments.`);
+  }
+  if (!/^[a-f0-9]{64}$/.test(configured)) {
+    throw new Error(`${STAGING_PERSONA_MAGIC_LINK_VERIFIER_ENV} must be a lowercase SHA-256 digest.`);
+  }
+  return configured;
+}
+
+const DISCOVERY_SUGGESTION_READER_ORIGIN_ENV = "DISCOVERY_SUGGESTION_READER_ORIGIN";
+const DISCOVERY_SUGGESTION_STAGING_ORIGIN =
+  "http://discovery-suggestion-proof-chase-sets-platform-discovery-sugges.chase-sets-platform.svc.cluster.local:8080";
+
+function loadDiscoverySuggestionReaderOrigin(environmentName: string | undefined): string | undefined {
+  const configured = getOptionalEnv(DISCOVERY_SUGGESTION_READER_ORIGIN_ENV);
+  if (!configured) return undefined;
+  if (environmentName !== "staging") {
+    throw new Error(`${DISCOVERY_SUGGESTION_READER_ORIGIN_ENV} may only be configured for staging deployments.`);
+  }
+  if (configured !== DISCOVERY_SUGGESTION_STAGING_ORIGIN) {
+    throw new Error(
+      `${DISCOVERY_SUGGESTION_READER_ORIGIN_ENV} must be the isolated staging suggestion Service origin.`,
+    );
+  }
+  return configured;
 }
 
 // Mirrors bounded-contexts/auth/features/sessions/domain/auth-flow.ts's
@@ -692,7 +727,7 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       pollIntervalMs: getRequiredPositiveNumberEnv("READ_CONSISTENCY_POLL_INTERVAL_MS", 75),
       exactDependencyMode: getReadConsistencyExactDependencyModeEnv("READ_CONSISTENCY_EXACT_DEPENDENCY_MODE"),
       routeTuning: loadReadConsistencyRouteTuning(),
-      wakeBeforeWaitEnabled: getBooleanEnv("READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED", false),
+      wakeBeforeWaitEnabled: getBooleanEnv("READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED", true),
       readinessNotificationsEnabled: getBooleanEnv("READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED", false),
     },
     projectionInlineApplyEnabled: getBooleanEnv("PROJECTION_INLINE_APPLY_ENABLED", false),
@@ -871,6 +906,12 @@ export function loadConfig(): PlatformApiConfig {
     checkoutClosed: getBooleanEnv("CHASE_SETS_CHECKOUT_CLOSED", false),
     offerLifecycleOpen: getBooleanEnv("CHASE_SETS_OFFER_LIFECYCLE_OPEN", false),
     channelCredentialKeyring: parseChannelCredentialKeyring(process.env.CHANNELS_CREDENTIAL_KEYRING_JSON),
+    ebayOAuthConfiguration: parseEbayOAuthConfiguration(
+      observedDeploymentEnvironment === "production" ? "production" : "sandbox",
+      process.env.EBAY_APPLICATION_CLIENT_ID,
+      process.env.EBAY_APPLICATION_CLIENT_SECRET,
+      process.env.EBAY_OAUTH_RUNAME,
+    ),
     receiptLookupActor: {
       deploymentEnvironment: baseConfig.deploymentEnvironment,
       readCredential: () => process.env.EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON,
@@ -902,6 +943,7 @@ export function loadConfig(): PlatformApiConfig {
     },
     catalogAssetStorage,
     listingPhotoStorage,
+    discoverySuggestionReaderOrigin: loadDiscoverySuggestionReaderOrigin(baseConfig.deploymentEnvironment),
     discoverySearchEmbeddings: {
       apiKey: getOptionalEnv("VOYAGE_API_KEY"),
       model: getOptionalEnv("VOYAGE_EMBEDDING_MODEL") ?? "voyage-4-lite",
@@ -912,7 +954,6 @@ export function loadConfig(): PlatformApiConfig {
       retryBackoffMaxMs: getPositiveNumberEnv("VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS", 10_000),
       rolloutValue: getOptionalEnv("DISCOVERY_SEARCH_EMBEDDINGS"),
       rescueValue: getOptionalEnv("DISCOVERY_SEARCH_RESCUE"),
-      hybridValue: getOptionalEnv("DISCOVERY_SEARCH_HYBRID"),
       queryCacheMaxEntries: getPositiveNumberEnv("DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES", 1_000),
       queryCacheTtlMs: getPositiveNumberEnv("DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS", 900_000),
       queryTimeoutMs: getBoundedDurationEnv("DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS", 800, {
@@ -924,6 +965,7 @@ export function loadConfig(): PlatformApiConfig {
     adminGoogleWorkspaceSso,
     ucpBusinessSigningKeys,
     ucpSignatureCreatedFreshnessWindowMs,
+    stagingPersonaMagicLinkVerifierSha256: loadStagingPersonaMagicLinkVerifierSha256(baseConfig.deploymentEnvironment),
     paymentProcessor: stripeProvider.paymentProcessor,
     stripeEffectiveMode: stripeProvider.effectiveMode,
   };

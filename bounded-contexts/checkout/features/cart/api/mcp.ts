@@ -29,6 +29,22 @@ export type CheckoutCartMcpHandlers = Readonly<{
   resourceHandlers: Readonly<Record<string, McpResourceHandler>>;
 }>;
 
+const selectSavedAddressTool = "checkout.select-saved-address";
+
+export function applyCheckoutClosedMcpPolicy(
+  toolHandlers: CheckoutCartMcpHandlers["toolHandlers"],
+  checkoutClosed?: boolean,
+): CheckoutCartMcpHandlers["toolHandlers"] {
+  if (!checkoutClosed || !toolHandlers[selectSavedAddressTool]) return toolHandlers;
+
+  return {
+    ...toolHandlers,
+    [selectSavedAddressTool]: async () => {
+      throw new Error("checkout_closed");
+    },
+  };
+}
+
 export type CheckoutCartMcpServices = Readonly<{
   cart: Pick<CheckoutCartServices, "executeCartAttempt" | "listAuthorizedCartLines">;
   sessions: Pick<
@@ -467,7 +483,7 @@ export function createCheckoutCartMcpHandlers(services: CheckoutCartMcpServices)
       "checkout.add-cart-line": addCartLine,
       "checkout.update-cart-line": updateCartLine,
       "checkout.remove-cart-line": removeCartLine,
-      "checkout.select-saved-address": selectSavedAddress,
+      [selectSavedAddressTool]: selectSavedAddress,
       "checkout.cancel-session": cancelSession,
     },
     resourceHandlers: {

@@ -46,6 +46,14 @@
       "platforms": ["linux/amd64", "linux/arm64"]
     },
     {
+      "id": "pgvector-18",
+      "source": "docker.io/pgvector/pgvector",
+      "tag": "pg18",
+      "mirror": "ghcr.io/chase-sets/ci-mirror-pgvector-18",
+      "digest": "sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
+      "platforms": ["linux/amd64", "linux/arm64"]
+    },
+    {
       "id": "actionlint",
       "source": "docker.io/rhysd/actionlint",
       "tag": "1.7.12",

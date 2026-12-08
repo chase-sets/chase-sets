@@ -23,6 +23,11 @@ on:
         options:
           - none
           - upgrade
+      preview_pool_only:
+        description: Refuse the apply unless the saved plan only replaces the staging preview pool.
+        required: false
+        default: false
+        type: boolean
       image_tag:
         description: Immutable platform image tag to use for the DOCR pull proof, such as a release-* tag or commit SHA.
         required: true
@@ -50,18 +55,25 @@ jobs:
       TF_INPUT: "false"
       TF_VAR_environment: ${{ inputs.environment }}
       TF_VAR_kubernetes_version: ${{ inputs.kubernetes_version }}
+      VERSION_CHANGE: ${{ inputs.version_change }}
+      PLATFORM_IMAGE_TAG: ${{ inputs.image_tag }}
       PLATFORM_IMAGE_REF: registry.digitalocean.com/chase-sets/chase-sets-platform:${{ inputs.image_tag }}
     steps:
       - name: Confirm DOKS foundation apply
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          CONFIRM: ${{ inputs.confirm }}
+          PREVIEW_POOL_ONLY: ${{ inputs.preview_pool_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.confirm }}" != "apply doks foundation" ]; then
+          if [ "$CONFIRM" != "apply doks foundation" ]; then
             echo "Confirmation input must exactly equal 'apply doks foundation'." >&2
+            exit 1
+          fi
+          if [[ "$PREVIEW_POOL_ONLY" == true &&
+                ( "$GITHUB_REF" != refs/heads/main ||
+                  "$TF_VAR_environment" != staging ||
+                  "$VERSION_CHANGE" != none ) ]]; then
+            echo "Preview-pool-only repair requires main, staging, and no Kubernetes version change." >&2
             exit 1
           fi
 
@@ -112,7 +124,7 @@ jobs:
             exit 1
           fi
 
-          if [ "${{ inputs.image_tag }}" = "latest" ]; then
+          if [ "$PLATFORM_IMAGE_TAG" = "latest" ]; then
             echo "DOKS foundation proof requires an immutable image tag, not 'latest'." >&2
             exit 1
           fi
@@ -128,7 +140,7 @@ jobs:
           set -euo pipefail
           terraform init \
             -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/${{ inputs.environment }}.tfstate \
+            "-backend-config=key=doks/${TF_VAR_environment}.tfstate" \
             -backend-config=region=us-east-1 \
             -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
             -backend-config=skip_credentials_validation=true \
@@ -166,7 +178,6 @@ jobs:
           state_list="$(mktemp)"
           trap 'rm -f "$cluster_read" "$cluster_normalized" "$cluster_error" "$upgrades_read" "$state_list"' EXIT
 
-          version_change="${{ inputs.version_change }}"
           if ! terraform state list > "$state_list" 2> "$cluster_error"; then
             jq -n --arg capturedAt "$captured_at" '{state: "read-error", captured_at: $capturedAt}' > "$preflight"
             echo "DOKS Terraform state read failed; refusing to classify the cluster as absent." >&2
@@ -216,18 +227,18 @@ jobs:
           }' "$cluster_normalized" > "$preflight"
 
           live_version="$(jq -r '.version' "$preflight")"
-          if [ "$version_change" = "none" ]; then
-            if [ "$live_version" != "${{ inputs.kubernetes_version }}" ]; then
+          if [ "$VERSION_CHANGE" = "none" ]; then
+            if [ "$live_version" != "$TF_VAR_kubernetes_version" ]; then
               echo "version_change=none requires the live DOKS version to match the requested slug." >&2
               exit 1
             fi
-          elif [ "$version_change" = "upgrade" ]; then
+          elif [ "$VERSION_CHANGE" = "upgrade" ]; then
             if ! doctl kubernetes cluster get-upgrades "$cluster_id" --output json > "$upgrades_read"; then
               echo "DOKS get-upgrades read failed; refusing the version change." >&2
               exit 1
             fi
             jq '.' "$upgrades_read" > artifacts/doks-foundation/get-upgrades.json
-            if ! jq -e --arg target "${{ inputs.kubernetes_version }}" 'any(.. | objects; (.slug? == $target or .version? == $target))' "$upgrades_read" >/dev/null; then
+            if ! jq -e --arg target "$TF_VAR_kubernetes_version" 'any(.. | objects; (.slug? == $target or .version? == $target))' "$upgrades_read" >/dev/null; then
               echo "Requested DOKS upgrade target is not listed by get-upgrades." >&2
               exit 1
             fi
@@ -255,6 +266,8 @@ jobs:
         run: terraform plan -out=tfplan
 
       - name: Inspect Terraform plan DOKS
+        env:
+          PREVIEW_POOL_ONLY: ${{ inputs.preview_pool_only == true && 'true' || 'false' }}
         working-directory: infrastructure/digitalocean/doks
         run: |
           set -euo pipefail
@@ -262,7 +275,10 @@ jobs:
           trap 'rm -f "$plan_json"' EXIT
           terraform show -json tfplan > "$plan_json"
           node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" summarize-plan "$plan_json" --title="DOKS Terraform plan" | tee -a "$GITHUB_STEP_SUMMARY"
-          node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan
+          if [[ "$PREVIEW_POOL_ONLY" == true ]]; then
+            node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-staging-preview-pool-only "$plan_json"
+          fi
+          node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan --environment="${TF_VAR_environment}"
 
       - name: Terraform apply DOKS
         env:
@@ -344,7 +360,7 @@ jobs:
           kubectl delete namespace "$proof_namespace" --wait=false
 
           jq -n \
-            --arg environment "${{ inputs.environment }}" \
+            --arg environment "$TF_VAR_environment" \
             --arg clusterId "$cluster_id" \
             --arg clusterName "$cluster_name" \
             --arg registryIntegrationEnabled "$registry_enabled" \

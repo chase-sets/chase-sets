@@ -27,11 +27,7 @@ import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } 
 import {
   buildUcpBusinessProfile,
   createUcpEnvelope,
-  UCP_MCP_CART_REVIEW_RESOURCE_URI,
-  UCP_MCP_CHECKOUT_HANDOFF_RESOURCE_URI,
-  UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
   UCP_MCP_RESOURCES,
-  UCP_MCP_APP_RESOURCE_MIME_TYPE,
   UCP_MCP_TOOLS,
   UCP_VERSION,
   ucpErrorSeverity,
@@ -54,6 +50,7 @@ import {
 } from "./agent-guardrails";
 import { platformMcpAuditLogSchemaSql } from "./mcp-audit-log";
 import { type UcpProfileResolver } from "./ucp-profile-resolver";
+import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
 export { createUcpProfileResolver, type UcpProfileResolver, type UcpProfileResolution } from "./ucp-profile-resolver";
 
 export {
@@ -204,6 +201,7 @@ export type UcpRuntimeToolLimitEvent = Readonly<{
 export type CreateUcpRoutesOptions = Readonly<{
   restHandlers?: Readonly<Record<string, UcpOperationHandler>>;
   mcpToolHandlers?: Readonly<Record<string, UcpOperationHandler>>;
+  widgetResources?: McpWidgetResourceProvider;
   /** Explicitly overrides the middleware context for focused route fixtures. */
   contextOverride?: EventStoreContext | null;
   idempotencyStore?: UcpIdempotencyStore;
@@ -223,264 +221,6 @@ const JSON_RPC_VERSION = "2.0";
 const SIGNED_WRITE_HEADERS = ["Signature-Input", "Signature", "Content-Digest", "UCP-Agent"] as const;
 
 export const DEFAULT_UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS = 5 * 60 * 1000;
-const UCP_MCP_PRODUCT_CARDS_HTML = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chase Sets Product Cards</title>
-  <style>
-    :root { color-scheme: light dark; --background: Canvas; --foreground: CanvasText; --card: color-mix(in srgb, Canvas 96%, CanvasText 4%); --border: color-mix(in srgb, CanvasText 16%, transparent); --muted: color-mix(in srgb, CanvasText 68%, transparent); --primary: LinkText; --surface-2: color-mix(in srgb, CanvasText 8%, transparent); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; padding: 12px; background: transparent; color: var(--foreground); }
-    .results { display: grid; gap: 10px; }
-    .card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--card); }
-    .image { display: grid; width: 72px; height: 96px; place-items: center; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 24px; font-weight: 800; }
-    .title { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
-    .meta { margin: 3px 0 0; font-size: 12px; color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
-    .signals { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .signal { border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; font-size: 12px; line-height: 1.25; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .action { color: var(--primary); font-weight: 650; font-size: 13px; text-decoration: none; }
-    .empty { border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 14px; }
-  </style>
-</head>
-<body>
-  <main id="app" class="results" aria-live="polite"></main>
-  <script>
-    const app = document.getElementById("app");
-    let latestResult = null;
-
-    function productUrl(product) {
-      const url = product?.extensions?.chase_sets?.actions?.view_product?.url || product?.url || "";
-      return typeof url === "string" ? url : "";
-    }
-
-    function render(result) {
-      latestResult = result;
-      const products = Array.isArray(result?.structuredContent?.products)
-        ? result.structuredContent.products
-        : Array.isArray(result?.products)
-          ? result.products
-          : [];
-
-      if (!products.length) {
-        app.innerHTML = '<section class="empty">No matching marketplace products are available right now.</section>';
-        return;
-      }
-
-      app.innerHTML = products.slice(0, 8).map((product) => {
-        const chaseSets = product.extensions?.chase_sets ?? {};
-        const href = productUrl(product);
-        const market = chaseSets.marketplace ?? {};
-        const price = chaseSets.price_display ?? "Not currently listed";
-        const availability = chaseSets.availability_display ?? "Unavailable";
-        const subtitle = product.subtitle || product.description || "";
-        const initial = String(product.title || "?").trim().slice(0, 1).toUpperCase() || "?";
-        return '<article class="card">' +
-          '<div class="image" aria-hidden="true">' + escapeHtml(initial) + '</div>' +
-          '<div>' +
-            '<h2 class="title">' + escapeHtml(product.title || "Marketplace product") + '</h2>' +
-            (subtitle ? '<p class="meta">' + escapeHtml(subtitle) + '</p>' : '') +
-            '<div class="signals">' +
-              '<span class="signal">' + escapeHtml(price) + '</span>' +
-              '<span class="signal">' + escapeHtml(availability) + '</span>' +
-              '<span class="signal">' + escapeHtml(String(market.active_listing_count ?? 0)) + ' listings</span>' +
-            '</div>' +
-            (href ? '<div class="actions"><a class="action" href="' + escapeHtml(href) + '">View product</a></div>' : '') +
-          '</div>' +
-        '</article>';
-      }).join("");
-    }
-
-    function escapeHtml(value) {
-      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      }[char]));
-    }
-
-    window.addEventListener("message", (event) => {
-      const message = event.data;
-      if (message?.method === "ui/notifications/tool-result") {
-        render(message.params?.result ?? message.params ?? {});
-      }
-    });
-
-    render(latestResult ?? {});
-  </script>
-</body>
-</html>`;
-const UCP_MCP_CART_REVIEW_HTML = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chase Sets Cart Review</title>
-  <style>
-    :root { color-scheme: light dark; --background: Canvas; --foreground: CanvasText; --card: color-mix(in srgb, Canvas 96%, CanvasText 4%); --border: color-mix(in srgb, CanvasText 16%, transparent); --muted: color-mix(in srgb, CanvasText 68%, transparent); --primary: LinkText; --surface-2: color-mix(in srgb, CanvasText 8%, transparent); --success-soft: color-mix(in srgb, CanvasText 6%, Canvas); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; padding: 12px; background: transparent; color: var(--foreground); }
-    .panel { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--card); }
-    .header { display: flex; align-items: start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
-    .eyebrow { margin: 0 0 3px; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; }
-    .title { margin: 0; font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
-    .status { border: 1px solid var(--border); border-radius: 999px; padding: 4px 8px; background: var(--success-soft); font-size: 12px; font-weight: 650; white-space: nowrap; }
-    .lines { display: grid; gap: 8px; }
-    .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-    .line:last-child { border-bottom: 0; padding-bottom: 0; }
-    .name { margin: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
-    .meta, .amount { margin: 3px 0 0; color: var(--muted); font-size: 12px; line-height: 1.35; }
-    .amount { color: var(--foreground); font-weight: 700; text-align: right; }
-    .totals { display: grid; gap: 5px; border-top: 1px solid var(--border); padding-top: 10px; }
-    .total { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
-    .total strong { font-size: 15px; }
-    .empty { border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 14px; }
-  </style>
-</head>
-<body>
-  <main id="app" aria-live="polite"></main>
-  <script>
-    const app = document.getElementById("app");
-
-    function render(result) {
-      const payload = result?.structuredContent ?? result ?? {};
-      const checkout = payload.checkout ?? payload.session ?? payload.cart ?? {};
-      const lines = Array.isArray(checkout.items) ? checkout.items
-        : Array.isArray(checkout.line_items) ? checkout.line_items
-        : Array.isArray(payload.items) ? payload.items
-        : Array.isArray(payload.line_items) ? payload.line_items
-        : [];
-      const totals = Array.isArray(checkout.totals) ? checkout.totals : Array.isArray(payload.totals) ? payload.totals : [];
-      const status = checkout.status || payload.status || payload.ucp?.status || "review";
-      const title = checkout.id ? "Checkout " + checkout.id : "Cart review";
-
-      if (!lines.length && !totals.length) {
-        app.innerHTML = '<section class="empty">Cart review details will appear here after checkout data is available.</section>';
-        return;
-      }
-
-      app.innerHTML = '<section class="panel">' +
-        '<header class="header"><div><p class="eyebrow">Chase Sets</p><h2 class="title">' + escapeHtml(title) + '</h2></div><span class="status">' + escapeHtml(status) + '</span></header>' +
-        '<div class="lines">' + lines.slice(0, 8).map(renderLine).join("") + '</div>' +
-        (totals.length ? '<div class="totals">' + totals.slice(0, 6).map(renderTotal).join("") + '</div>' : '') +
-      '</section>';
-    }
-
-    function renderLine(line) {
-      const name = line.item_title || line.title || line.name || line.product_id || line.catalog_item_id || "Cart line";
-      const quantity = Number(line.quantity ?? 1);
-      const seller = line.seller_name || line.seller || line.account_name || "";
-      const amount = line.amount_display || line.price_display || line.subtotal_display || "";
-      return '<article class="line"><div><p class="name">' + escapeHtml(name) + '</p><p class="meta">Qty ' + escapeHtml(quantity) + (seller ? " - " + escapeHtml(seller) : "") + '</p></div><p class="amount">' + escapeHtml(amount) + '</p></article>';
-    }
-
-    function renderTotal(total) {
-      const label = total.label || total.type || "Total";
-      const amount = total.amount_display || total.display || total.amount || "";
-      return '<div class="total"><span>' + escapeHtml(label) + '</span><strong>' + escapeHtml(amount) + '</strong></div>';
-    }
-
-    function escapeHtml(value) {
-      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      }[char]));
-    }
-
-    window.addEventListener("message", (event) => {
-      const message = event.data;
-      if (message?.method === "ui/notifications/tool-result") {
-        render(message.params?.result ?? message.params ?? {});
-      }
-    });
-
-    render({});
-  </script>
-</body>
-</html>`;
-const UCP_MCP_CHECKOUT_HANDOFF_HTML = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chase Sets Checkout Handoff</title>
-  <style>
-    :root { color-scheme: light dark; --background: Canvas; --foreground: CanvasText; --card: color-mix(in srgb, Canvas 96%, CanvasText 4%); --border: color-mix(in srgb, CanvasText 16%, transparent); --muted: color-mix(in srgb, CanvasText 68%, transparent); --primary: LinkText; --warning-soft: color-mix(in srgb, CanvasText 7%, Canvas); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; padding: 12px; background: transparent; color: var(--foreground); }
-    .handoff { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--card); }
-    .eyebrow { margin: 0; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; }
-    .title { margin: 0; font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
-    .message { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-    .notice { border: 1px solid var(--border); border-radius: 8px; padding: 9px; background: var(--warning-soft); font-size: 13px; line-height: 1.4; }
-    .action { color: var(--primary); font-weight: 700; font-size: 14px; text-decoration: none; }
-    .empty { border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 14px; }
-  </style>
-</head>
-<body>
-  <main id="app" aria-live="polite"></main>
-  <script>
-    const app = document.getElementById("app");
-
-    function render(result) {
-      const payload = result?.structuredContent ?? result ?? {};
-      const message = payload.messages?.[0]?.content || "Use trusted Chase Sets checkout before any order or payment is finalized.";
-      const url = typeof payload.continue_url === "string" ? payload.continue_url : "";
-      const checkoutId = payload.id || "";
-
-      if (!url) {
-        app.innerHTML = '<section class="empty">Checkout handoff details will appear here when trusted UI is required.</section>';
-        return;
-      }
-
-      app.innerHTML = '<section class="handoff">' +
-        '<p class="eyebrow">Trusted checkout</p>' +
-        '<h2 class="title">' + escapeHtml(checkoutId ? "Checkout " + checkoutId : "Complete in Chase Sets") + '</h2>' +
-        '<p class="message">' + escapeHtml(message) + '</p>' +
-        '<div class="notice">Final order and payment authorization stay inside the trusted Chase Sets checkout surface.</div>' +
-        (url ? '<a class="action" href="' + escapeHtml(url) + '">Open trusted checkout</a>' : '') +
-      '</section>';
-    }
-
-    function escapeHtml(value) {
-      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      }[char]));
-    }
-
-    window.addEventListener("message", (event) => {
-      const message = event.data;
-      if (message?.method === "ui/notifications/tool-result") {
-        render(message.params?.result ?? message.params ?? {});
-      }
-    });
-
-    render({});
-  </script>
-</body>
-</html>`;
-const UCP_MCP_APP_RESOURCES_BY_URI: Readonly<Record<string, Readonly<{ html: string; description: string }>>> = {
-  [UCP_MCP_PRODUCT_CARDS_RESOURCE_URI]: {
-    html: UCP_MCP_PRODUCT_CARDS_HTML,
-    description: "Interactive Chase Sets product cards from marketplace listing search.",
-  },
-  [UCP_MCP_CART_REVIEW_RESOURCE_URI]: {
-    html: UCP_MCP_CART_REVIEW_HTML,
-    description: "Interactive Chase Sets cart and checkout review.",
-  },
-  [UCP_MCP_CHECKOUT_HANDOFF_RESOURCE_URI]: {
-    html: UCP_MCP_CHECKOUT_HANDOFF_HTML,
-    description: "Interactive Chase Sets trusted checkout handoff.",
-  },
-};
 
 export const platformUcpRuntimeSchemaSql = `
 CREATE TABLE IF NOT EXISTS platform_ucp_idempotency_records (
@@ -583,15 +323,15 @@ function ucpMcpServerInfo() {
   return { name: "chase-sets-ucp", title: "Chase Sets UCP", version: "0.1.0" };
 }
 
-function toolResult(tool: UcpMcpToolDescriptor, result: UcpEnvelope) {
+function toolResult(tool: UcpMcpToolDescriptor, result: UcpEnvelope, resourceUri: string | undefined) {
   const meta = {
     ...(requiresOAuthChallenge(result) ? { "mcp/www_authenticate": oauthChallenge(tool) } : {}),
-    ...(tool.resultResourceUri
+    ...(resourceUri
       ? {
           ui: {
-            resourceUri: tool.resultResourceUri,
+            resourceUri,
           },
-          "openai/outputTemplate": tool.resultResourceUri,
+          "openai/outputTemplate": resourceUri,
           chase_sets: {
             result_kind: tool.name,
           },
@@ -642,7 +382,7 @@ function readArray(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function toMcpToolListItem(tool: UcpMcpToolDescriptor) {
+function toMcpToolListItem(tool: UcpMcpToolDescriptor, resourceUri: string | undefined) {
   return {
     name: tool.name,
     title: tool.title,
@@ -659,12 +399,12 @@ function toMcpToolListItem(tool: UcpMcpToolDescriptor) {
       securitySchemes: tool.securitySchemes,
       "openai/toolInvocation/invoking": tool.invoking,
       "openai/toolInvocation/invoked": tool.invoked,
-      ...(tool.resultResourceUri
+      ...(resourceUri
         ? {
             ui: {
-              resourceUri: tool.resultResourceUri,
+              resourceUri,
             },
-            "openai/outputTemplate": tool.resultResourceUri,
+            "openai/outputTemplate": resourceUri,
           }
         : {}),
     },
@@ -706,34 +446,6 @@ function summarizeUcpMcpResult(tool: UcpMcpToolDescriptor, result: UcpEnvelope) 
   }
 
   return `${tool.title} completed.`;
-}
-
-function readUcpMcpResource(uri: string) {
-  const resource = UCP_MCP_APP_RESOURCES_BY_URI[uri];
-  if (!resource) {
-    return null;
-  }
-
-  return {
-    contents: [
-      {
-        uri,
-        mimeType: UCP_MCP_APP_RESOURCE_MIME_TYPE,
-        text: resource.html,
-        _meta: {
-          ui: {
-            preferredBorder: true,
-          },
-          "openai/widgetDescription": resource.description,
-          "openai/widgetCSP": {
-            connect_domains: [],
-            resource_domains: [],
-          },
-          "openai/widgetPrefersBorder": true,
-        },
-      },
-    ],
-  };
 }
 
 function missingSignedWriteHeaders(request: Request) {
@@ -1775,6 +1487,14 @@ export function createUcpRestRoutes(options: CreateUcpRoutesOptions = {}) {
 export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
   const app = new Hono<UcpRuntimeEnv>();
   const idempotencyStore = resolveUcpIdempotencyStore(options, "MCP");
+  const widgets = new Map<string, { resource: UcpMcpResourceDescriptor; html: string }>(
+    UCP_MCP_RESOURCES.flatMap((resource) => {
+      const html = options.widgetResources?.(resource.uri);
+      return html ? [[resource.uri, { resource, html }] as const] : [];
+    }),
+  );
+  const availableUri = (tool: UcpMcpToolDescriptor) =>
+    tool.resultResourceUri && widgets.has(tool.resultResourceUri) ? tool.resultResourceUri : undefined;
 
   app.use("*", createMcpHttpOriginPolicyMiddleware(options.mcpOriginPolicy));
 
@@ -1848,11 +1568,11 @@ export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
     }
 
     if (request.method === "tools/list") {
-      return respondResult({ tools: UCP_MCP_TOOLS.map(toMcpToolListItem) });
+      return respondResult({ tools: UCP_MCP_TOOLS.map((tool) => toMcpToolListItem(tool, availableUri(tool))) });
     }
 
     if (request.method === "resources/list") {
-      return respondResult({ resources: UCP_MCP_RESOURCES.map(toMcpResourceListItem) });
+      return respondResult({ resources: [...widgets.values()].map(({ resource }) => toMcpResourceListItem(resource)) });
     }
 
     if (request.method === "tools/call") {
@@ -1862,6 +1582,7 @@ export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
       if (!tool) {
         return c.json(jsonRpcError(request.id, -32602, `Unknown UCP MCP tool '${toolName}'.`));
       }
+      const respondTool = (result: UcpEnvelope) => respondResult(toolResult(tool, result, availableUri(tool)));
 
       const meta = readUcpRequestMeta(c.req.raw, normalizeArguments(params.arguments));
       c.set("ucpRequestMeta", meta);
@@ -1873,8 +1594,7 @@ export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
           code: negotiationFailure.code,
           profileHost: meta.profile.kind === "supplied" ? new URL(meta.profile.url).hostname : null,
         });
-        if (negotiationFailure.code === "capabilities_incompatible")
-          return respondResult(toolResult(tool, negotiationFailure.envelope));
+        if (negotiationFailure.code === "capabilities_incompatible") return respondTool(negotiationFailure.envelope);
         return c.json(
           jsonRpcError(
             request.id,
@@ -1898,10 +1618,10 @@ export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
             (tool.name === "complete_checkout" || tool.name === "cancel_checkout")
           ) {
             const accessFailure = unsignedCheckoutAccessFailure(actor ?? null);
-            if (accessFailure) return respondResult(toolResult(tool, accessFailure));
+            if (accessFailure) return respondTool(accessFailure);
           }
           if (unsignedAgentGrant) {
-            return respondResult(toolResult(tool, await invokeNonIdempotentMcpTool(c, options, tool, args, meta)));
+            return respondTool(await invokeNonIdempotentMcpTool(c, options, tool, args, meta));
           }
           emitObserver(options.observer?.signedWriteRejected, {
             transport: "mcp",
@@ -1935,27 +1655,30 @@ export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
         tool.idempotencyKeyRequired &&
         result.messages?.some((message) => message.code === "idempotency_key_conflict")
       ) {
-        return respondResult(toolResult(tool, result));
+        return respondTool(result);
       }
       if (
         tool.idempotencyKeyRequired &&
         result.messages?.some((message) => message.code === "idempotency_key_in_progress")
       ) {
-        return respondResult(toolResult(tool, result));
+        return respondTool(result);
       }
 
-      return respondResult(toolResult(tool, result));
+      return respondTool(result);
     }
 
     if (request.method === "resources/read") {
       const params = normalizeResourceReadParams(request.params);
       const uri = typeof params.uri === "string" ? params.uri : "";
-      const result = readUcpMcpResource(uri);
-      if (!result) {
-        return c.json(jsonRpcError(request.id, -32602, `Unknown UCP MCP resource '${uri}'.`));
+      const widget = widgets.get(uri);
+      if (!widget) {
+        const code = UCP_MCP_RESOURCES.some((resource) => resource.uri === uri) ? -32002 : -32602;
+        return c.json(jsonRpcError(request.id, code, `Unknown UCP MCP resource '${uri}'.`));
       }
 
-      return respondResult(result);
+      return respondResult({
+        contents: [mcpWidgetResourceContent(c.req.raw, uri, widget.html, widget.resource.description)],
+      });
     }
 
     return c.json(

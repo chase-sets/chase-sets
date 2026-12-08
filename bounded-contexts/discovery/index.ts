@@ -1,3 +1,4 @@
+import { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { resetProductMeasurePublicationParts, type PgQueryable } from "@chase-sets/event-core-postgres";
 export { default as contextManifest } from "./context.json" with { type: "json" };
@@ -19,19 +20,27 @@ import { buildProductAlertNotificationProjectionHandlers } from "./features/prod
 import { buildProductAlertPageProjectionHandlers } from "./features/product-alerts/read-model/projection";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "./features/google-shopping-operations/api/projection";
 import { buildDiscoveryMarketProjectionHandlers } from "./support/market-support/projection";
+import { buildDiscoveryBuyerOfferStandingHandlers } from "./support/market-support/offer-standing";
 import { buildDiscoverySearchItemProjectionHandlers } from "./features/search/read-model/projection";
 import { buildDiscoverySavedListPickerProjectionHandlers } from "./features/saved-list-addition/integrations/collections/projection";
 import { createDiscoveryServices, type DiscoveryHostPorts } from "./support/runtime-support/services";
 import { discoverySchemaMigrations, discoverySchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { discoveryUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { createDiscoveryItemMcpHandlers } from "./support/item-support/mcp";
 import { createGoogleShoppingMcpHandlers } from "./features/google-shopping-operations/api/mcp";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { discoveryRealtimeManifest, discoveryRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 
 const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactionalPool, DiscoveryHostPorts>({
   manifest: contextManifest,
   schemaSql: discoverySchemaSql,
   retentionSweeps: discoveryRetentionSweeps,
-  schemaMigrations: [...discoveryUnloggedProjectionSchemaMigrations, ...discoverySchemaMigrations],
+  schemaMigrations: [
+    ...discoveryUnloggedProjectionSchemaMigrations,
+    ...discoverySchemaMigrations,
+    ...platformPolicySchemaMigrations,
+  ],
   createServices: (pool, ports) => createDiscoveryServices(pool, ports),
   buildApis: (services) => [
     { mountPath: "/api/marketplace", contextMountOrdinal: 1, router: buildDiscoveryApi(services) },
@@ -49,8 +58,8 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
     const marketProjectionHandlers = buildDiscoveryMarketProjectionHandlers(services.db);
 
     // Search/detail rebuild large buyer-facing documents from Catalog facts.
-    // Their manifest declarations intentionally use a larger projection budget
-    // and one-event transaction chunks so deterministic bulk replays do not park poison.
+    // Their manifest declarations batch ordinary events and keep structural
+    // cascades resumable when they outgrow a single transaction.
     return buildEventSubscriptionsFromManifest({
       contextName: "discovery",
       manifest: contextManifest,
@@ -68,6 +77,7 @@ const baseModule = defineBoundedContextModule<DiscoveryServices, PgTransactional
         "inventory.discovery-market-projection": () => marketProjectionHandlers,
         "checkout.discovery-market-projection": () => marketProjectionHandlers,
         "marketplace.discovery-market-projection": () => marketProjectionHandlers,
+        "marketplace.discovery.offer-standing-projection": () => buildDiscoveryBuyerOfferStandingHandlers(services.db),
         "ordering.discovery-market-projection": () => marketProjectionHandlers,
         "marketplace.discovery-product-alert-notification-projection": (subscription) =>
           buildProductAlertNotificationProjectionHandlers(
@@ -107,7 +117,17 @@ function buildDiscoveryProjectionGroups(services: DiscoveryServices): readonly B
   );
 }
 
-export const module = {
+const contextModule = {
   ...baseModule,
   buildProjectionGroups: buildDiscoveryProjectionGroups,
+};
+
+export const module = {
+  ...contextModule,
+  realtime: {
+    store: discoveryRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: discoveryRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
+  workerJobFactories: { createDiscoverySearchEmbeddingEnrichmentRunners },
 };

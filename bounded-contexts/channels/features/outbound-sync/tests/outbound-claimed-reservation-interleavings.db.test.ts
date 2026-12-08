@@ -1325,6 +1325,7 @@ describeDb(
         `SELECT conname, pg_get_constraintdef(oid) AS definition
          FROM pg_constraint
          WHERE conrelid = 'channel_provider_rate_state'::regclass
+           AND contype = 'c'
            AND pg_get_constraintdef(oid) LIKE '%adaptive_divisor%'
          ORDER BY conname`,
       );
@@ -2450,6 +2451,7 @@ function fixtureRunSettlement(runId: string, expectedRunRevision: number) {
   return {
     runId,
     expectedRunRevision,
+    stagedReadback: null,
     fromState: "claimed" as const,
     toState: "abandoned" as const,
     verificationSnapshotId: null,

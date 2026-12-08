@@ -14,6 +14,21 @@ import { unratifiedArbitrationDraftingDifferences } from "./arbitration-drafting
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../../..");
 
 describe("Terms drift reconciliation", () => {
+  it("records the ratified legal-notice email without resolving counsel's governing-law review", () => {
+    const section = termsSection("governing-law-and-forum");
+    expect(section.draftText).toContain("US, or to legal@chasesets.com.");
+    expect(section.reviewManifest.decisionRefs).toEqual(expect.arrayContaining([5677, 8668, 10299]));
+    expect(section.reviewManifest.productTruthRefs).toContain(
+      "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+    );
+    expect(section.reviewManifest.productTruthRefs).toContain(
+      "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
+    );
+    expect(section.reviewManifest.openQuestions.join(" ")).toContain("confirm no change");
+    expect(JSON.stringify(section.reviewManifest)).not.toMatch(/\[NOTICE-EMAIL\]|pending|missing|counsel-owned/);
+    expect(section.reviewStatus).toBe("counsel-required");
+  });
+
   it("distinguishes ruled Prepaid Balance from promotional Marketplace Credit", () => {
     const section = termsSection("cash-equivalent-and-marketplace-credit");
     expect(section.draftText).toContain("Prepaid Balance");
@@ -299,8 +314,8 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     expect(sellerProceedsErrors(section.draftText)).toEqual([]);
     expect(section.draftText).not.toContain("and the Marketplace Checkout Fee");
-    const [checkoutFee] = citedRanges("bounded-contexts/payments/GLOSSARY.md:101-103");
-    expect(section.reviewManifest.productTruthRefs).toContain("bounded-contexts/payments/GLOSSARY.md:101-103");
+    const [checkoutFee] = citedRanges("bounded-contexts/payments/GLOSSARY.md:109-111");
+    expect(section.reviewManifest.productTruthRefs).toContain("bounded-contexts/payments/GLOSSARY.md:109-111");
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
     const sellerFeesRef = "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154";
     expect(section.reviewManifest.productTruthRefs).toContain(sellerFeesRef);
@@ -331,7 +346,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
       for (const fragment of row.sourceFragments) expect(cited!.text, row.proposition).toContain(fragment);
     }
     expect(refs).toEqual([
-      `${settlementGlossaryPath}:127-135,158-166,168-176,178-186`,
+      `${settlementGlossaryPath}:135-143,166-174,176-184,186-194`,
       `${walletAdjustmentAdrPath}:70-82`,
     ]);
     expect(section.reviewManifest.assumptions[0]!.evidenceRef).toBe(
@@ -344,7 +359,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const entrySpans = negativeBalanceAuthorityPropositions
       .filter(({ sourcePath }) => sourcePath === settlementGlossaryPath)
       .map(({ heading }) => markdownEntrySpan(settlementGlossaryPath, heading));
-    for (const staleRange of ["149", "152-170", "152-159", "162-170", "172-180"]) {
+    for (const staleRange of ["149", "152-170", "152-159", "127-135", "158-166", "168-176", "178-186"]) {
       expect(entrySpans).not.toContain(staleRange);
     }
     expect(section.draftText).not.toMatch(/Creating or increasing a Negative Balance, and any Wallet Adjustment/);

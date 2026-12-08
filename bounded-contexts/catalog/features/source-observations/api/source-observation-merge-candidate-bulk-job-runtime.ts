@@ -17,6 +17,11 @@ import {
   unappliedOutcome,
   type CatalogMergeCandidateApplicationPorts,
 } from "./promotion/catalog-merge-candidate-application";
+import {
+  displayIdentityFailureCode,
+  isCatalogMergeCandidateFailureDiagnosticCode,
+} from "./promotion/catalog-merge-candidate-promotion-diagnostics";
+import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
 import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import { recordBulkReviewWorkUnitTelemetry } from "./providers/provider-option-queries";
 import {
@@ -261,14 +266,24 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       }
 
       const reason = error instanceof Error ? error.message : "Catalog Merge Candidate bulk review failed.";
+      const diagnosticCode =
+        error instanceof CatalogMergeCandidateApplicationError ||
+        error instanceof CatalogPromotionReferenceTargetUnresolvedError
+          ? error.code
+          : "unexpected-promotion-error";
+      const displayIdentity =
+        diagnosticCode === displayIdentityFailureCode && error instanceof CatalogMergeCandidateApplicationError
+          ? error.displayIdentity
+          : undefined;
       const outcome: CatalogMergeCandidateBulkUnitResult =
         job.promotionApplicationVersion === catalogMergeCandidatePromotionApplicationVersion
-          ? unappliedOutcome(
-              candidateId,
-              "failed",
-              reason,
-              error instanceof CatalogMergeCandidateApplicationError ? error.diagnosticCode : undefined,
-            )
+          ? {
+              ...unappliedOutcome(candidateId, "failed", reason),
+              ...(diagnosticCode === "asset-processing-failed"
+                ? { diagnosticCode }
+                : { failureDiagnosticCode: diagnosticCode }),
+              ...(displayIdentity === undefined ? {} : { displayIdentity }),
+            }
           : { candidateId, status: "failed", catalogItemId: null, reason };
       await requireSourceObservationJobClaim(
         workUnitStore.recordTerminal({
@@ -708,6 +723,15 @@ function requireCatalogMergeCandidateBulkJobResult(
 function isWellFormedApplicationOutcome(outcome: CatalogMergeCandidateBulkUnitResult): boolean {
   if (outcome.diagnosticCode !== undefined && outcome.diagnosticCode !== "asset-processing-failed") return false;
   if (
+    outcome.failureDiagnosticCode !== undefined &&
+    (!isCatalogMergeCandidateFailureDiagnosticCode(outcome.failureDiagnosticCode) ||
+      outcome.status !== "failed" ||
+      outcome.diagnosticCode !== undefined)
+  )
+    return false;
+  if (outcome.displayIdentity !== undefined && outcome.failureDiagnosticCode !== displayIdentityFailureCode)
+    return false;
+  if (
     outcome.disposition !== undefined &&
     (outcome.disposition !== "reference-only" ||
       outcome.status !== "skipped-not-eligible" ||
@@ -723,8 +747,7 @@ function isWellFormedApplicationOutcome(outcome: CatalogMergeCandidateBulkUnitRe
         Number.isSafeInteger(outcome.approvalVersion) &&
         (outcome.approvalVersion ?? 0) > 0 &&
         typeof outcome.planFingerprint === "string" &&
-        outcome.planFingerprint.length > 0 &&
-        outcome.diagnosticCode === undefined
+        outcome.planFingerprint.length > 0
       );
     case "failed":
     case "skipped-not-eligible":

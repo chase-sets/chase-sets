@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
   createMultiContextTestPools,
   closeMultiContextTestPools,
@@ -10,7 +11,9 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { defaultShippingRates } from "../domain/shipping-rates";
 import { createOrderingOrderRuntime } from "./runtime";
+import { evidenceWindowSourceReady } from "./evidence-window-source-child";
 
 const databaseUrl = process.env.TEST_SOURCE_DB_URL;
 const windowOpenedAt = process.env.TEST_SOURCE_OPENED_AT;
@@ -33,7 +36,8 @@ try {
   const pause = async (name: string) => {
     if (cut !== name && releaseCut !== name) return;
     process.stdout.write(`CUT:${name}\n`);
-    await new Promise<void>(() => undefined);
+    await delay(60_000);
+    throw new Error("Parent did not stop the Ordering fixture at its checkpoint");
   };
   const afterQuery = async (sql: string, values?: readonly unknown[]) => {
     if (releaseCut && sql.includes("UPDATE ordering_evidence_window_sources") && sql.includes("SET discharged_at"))
@@ -106,7 +110,9 @@ try {
     shippingQuotePolicy: {
       quote: () => ({ shippingOption: "standard", baseAmount: "0.00", discountAmount: "0.00", chargeAmount: "0.00" }),
     },
+    shippingRatesResolver: async () => defaultShippingRates,
   });
+  if (cut || releaseCut) process.stdout.write(`${evidenceWindowSourceReady}\n`);
   if (cut) {
     await pause("pre-source");
     await runtime.createOrdersFromCheckout(

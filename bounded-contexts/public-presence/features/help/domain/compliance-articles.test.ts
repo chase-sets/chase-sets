@@ -9,7 +9,7 @@ import {
   publicPolicyPublicationRecords,
 } from "@chase-sets/public-docs";
 import { describe, expect, it } from "vitest";
-import { publicPresenceHasTranslation } from "../../waitlist/ui/public-presence-translator";
+import { publicPresenceEnglishTranslations } from "@chase-sets/localization/locales/en/public-presence";
 import { compileHelpArticleCorpus, compileHelpArticleSource } from "../integrations/compile-help-articles.mjs";
 import {
   listHelpArticlesByCategory,
@@ -174,7 +174,10 @@ const executableEvidenceNeedles: Readonly<Record<string, readonly RegExp[]>> = {
     /accounts\/acc_1\/reactivate/i,
     /accounts\/acc_1\/close/i,
   ],
-  "bounded-contexts/inventory/tests/account-inventory-routes.test.ts": [/catalogItemId/i, /create-item/i],
+  "bounded-contexts/inventory/features/inventory-items/api/route.test.ts": [
+    /forwards POST items certificationNumber/i,
+    /catalogItemId: "cat_1"/,
+  ],
   "bounded-contexts/marketplace/features/listings/api/runtime.test.ts": [
     /creates batch draft listings from committed inventory snapshots/i,
   ],
@@ -392,8 +395,12 @@ describe("#5693 compliance policy articles", () => {
       expect(publicHelpArticlePaths.filter((path) => path === article.href)).toHaveLength(1);
       expect(listHelpArticlesByCategory(category).map((candidate) => candidate.slug)).toContain(slug);
       expect(listHelpCategoriesByAudience(audience)).toContain(category);
-      expect(publicPresenceHasTranslation(`publicPresence.help.audience.${audience}.title`)).toBe(true);
-      expect(publicPresenceHasTranslation(`publicPresence.help.category.${category}.title`)).toBe(true);
+      expect(Object.hasOwn(publicPresenceEnglishTranslations, `publicPresence.help.audience.${audience}.title`)).toBe(
+        true,
+      );
+      expect(Object.hasOwn(publicPresenceEnglishTranslations, `publicPresence.help.category.${category}.title`)).toBe(
+        true,
+      );
     },
   );
 

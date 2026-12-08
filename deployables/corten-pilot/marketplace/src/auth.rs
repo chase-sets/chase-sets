@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use corten::{
     Caller, Identify, Refused,
-    axum::http::{HeaderMap, Uri, request::Parts},
+    http::{HeaderMap, Uri, request::Parts},
 };
 pub use platform::{
     api::Actor,
@@ -128,8 +128,8 @@ impl Identify<Shared> for Session {
         match find(parts, config).await {
             Found::Account(viewer) => Ok(Session::Account(viewer)),
             Found::Unknown => Ok(Session::Unavailable),
-            // Read as `Option<Caller<Session>>`: no one.
-            Found::SignedOut => Err(Refused::unauthorized()),
+            // Read as `Option<Caller<Session>>`: no one, so the refusal is never sent.
+            Found::SignedOut => Err(sign_in(back_to(parts))),
         }
     }
 }
@@ -183,6 +183,41 @@ impl Identify<Shared> for ChannelsMember {
             }
             Found::Account(_) => Err(Refused::forbidden()),
             Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
+/// A seller connecting eBay Sandbox (Channels' `channels-ebay-connection` route): reading and
+/// writing both need `channels.manage`, as its loader and action require (the API checks again).
+/// Anyone not signed in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct ChannelsManager(pub Viewer);
+
+impl Identify<Shared> for ChannelsManager {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if viewer.actor.can(CHANNELS_MANAGE) => Ok(ChannelsManager(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
+/// The seller eBay sends back from consent (Channels' `channels-ebay-callback` and
+/// `channels-ebay-declined`), who needs `channels.manage` as the connection page does. Anyone not
+/// signed in is sent to the sign-in back to that page, never to this address: its query holds
+/// eBay's one-time code and state.
+#[derive(Clone, Debug, Hash)]
+pub struct EbayReturn(pub Viewer);
+
+impl Identify<Shared> for EbayReturn {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if viewer.actor.can(CHANNELS_MANAGE) => Ok(EbayReturn(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(sign_in_back_to(crate::ebay::PAGE))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
         }
     }
@@ -627,11 +662,12 @@ impl Identify<Shared> for OfferReviewer {
 }
 
 /// A buyer on their submitted offers (marketplace's `account-offers-submitted`): reading needs
-/// `offers.view`, as its loader requires, and Pause, Resume and Withdraw `offers.manage`, as its
-/// action does (the API checks again). A reader without it sees the offers with no changes to make
-/// (marketplace shows them and the API refuses them:
-/// [chase-sets/chase-sets#10660](https://github.com/chase-sets/chase-sets/issues/10660)). Anyone not
-/// signed in is sent to the sign-in, back to the page.
+/// `offers.view`, as its loader requires, and a change `offers.manage` or that Auth withholds it
+/// only until the member's email is verified (`submitted_offers::may_change`), as its action and
+/// the Offers API decide. A market-following step needs `offers.manage` itself, which its handlers
+/// check (`submitted_offers::may_follow`), because the Offer policy API checks only a sign-in. A
+/// reader who may not sees the offers with no changes to make. Anyone not signed in is sent to the
+/// sign-in, back to the page.
 #[derive(Clone, Debug, Hash)]
 pub struct OfferBuyer(pub Viewer);
 
@@ -639,7 +675,8 @@ impl Identify<Shared> for OfferBuyer {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
         match find(parts, config).await {
             Found::Account(viewer)
-                if viewer.actor.can(OFFERS_VIEW) && (parts.method.is_safe() || viewer.actor.can(OFFERS_MANAGE)) =>
+                if viewer.actor.can(OFFERS_VIEW)
+                    && (parts.method.is_safe() || crate::submitted_offers::may_change(&viewer.actor)) =>
             {
                 Ok(OfferBuyer(viewer))
             }

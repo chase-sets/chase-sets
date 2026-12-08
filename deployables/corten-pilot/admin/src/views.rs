@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use corten::{
     Component,
-    axum::http::{StatusCode, Uri},
+    http::{StatusCode, Uri},
     prelude::*,
 };
 
@@ -13,11 +13,13 @@ use crate::{
     app::{Screen, url},
     auth::Viewer,
     form::{ActivateInput, CloneInput, PolicyInput, RetireInput, default_payload},
-    text::{Msg, Pilot},
+    text::{Msg, Pilot, SiteMsg},
 };
-use platform::theme;
+use corten_ui::{Toast, Toaster};
+use platform::{theme, ui::toasts::Toasts};
 
 mod admin_nav;
+mod index_page;
 mod lifecycle;
 mod live_status;
 mod offline_page;
@@ -27,30 +29,60 @@ mod policy_table;
 mod sign_in_page;
 mod status_badge;
 
-pub use admin_nav::AdminNav;
+pub use admin_nav::{AdminNav, SectionNav, SectionNavId, section_label};
+pub use index_page::{HomeSection, IndexPage};
 pub use lifecycle::{ActivateForm, CloneForm, Lifecycle, RetireForm};
 pub use live_status::{LiveStatus, LiveWords};
 pub use offline_page::OfflinePage;
 pub use platform::section::{Banner, PageHeader, Section};
-pub use policy_fields::{CreateForm, PolicyFields, ReviseForm};
+pub use policy_fields::{CreateForm, FlagsNoLongerOffered, PolicyFields, ReviseForm};
 pub use policy_sheet::{PolicySheet, PreviewResult};
 pub use policy_table::{Pagination, PolicyTable};
 pub use sign_in_page::{AccountSelectPage, MagicLinkFailed, SignInPage};
 pub use status_badge::StatusBadge;
 
 /// The components every page renders (the frame and the shared parts), tokens first: their
-/// stylesheets are `components.css`.
-pub const COMPONENTS: &[Component] = &[theme::TOKENS, AdminNav, Section];
+/// stylesheets are `components.css`. The kit's `NavBar` is the top bar's, before `AdminNav`'s own rules,
+/// and its `Table` is every area's lists' (one stylesheet, so no area links another's), as its `Stats`
+/// is every dashboard's counts, its `Stack` most screens' columns, its `VisuallyHidden` every table's hidden caption, and its `Icon`
+/// in an `InputGroup` a search field's glyph (`platform::search`), its `Sheet` the Sections sheet and
+/// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
+/// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
+/// because no area can be at `/`.
+pub const COMPONENTS: &[Component] = &[
+    theme::TOKENS,
+    platform::numeric_value::NumericValue,
+    theme::PageCanvas,
+    platform::ui::nav_bar::NavBar,
+    platform::ui::table::Table,
+    platform::ui::stats::Stats,
+    platform::ui::stack::Stack,
+    platform::ui::visually_hidden::VisuallyHidden,
+    platform::ui::icon::Icon,
+    platform::ui::input_group::InputGroup,
+    platform::ui::sheet::Sheet,
+    platform::search::SearchBox,
+    corten_ui::MenuButton,
+    Frame,
+    AdminNav,
+    SectionNav,
+    Section,
+    IndexPage,
+    Toasts,
+    Toaster,
+];
 
-/// Signing in (`/access/sign-in`, its magic link and account selection): the page's stylesheet.
-pub const SIGN_IN: &[Component] = &[SignInPage];
+/// Signing in (`/access/sign-in`, its magic link and account selection): the page's stylesheet and the
+/// passkey step's script.
+pub const SIGN_IN: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT];
 
 /// The offline page (`/offline`), which the service worker keeps for a navigation it cannot make.
 pub const OFFLINE: &[Component] = &[OfflinePage];
 
 /// A live stream's status, which the catalog and the Operations Attention queue render: both areas
-/// list it, so its stylesheet is one those two share.
-pub const LIVE: &[Component] = &[LiveStatus];
+/// list it, so its stylesheet is one those two share. Its Live badge's dot is the kit's `LiveDot`,
+/// whose rules are `StatusDot`'s.
+pub const LIVE: &[Component] = &[platform::ui::status_dot::StatusDot, LiveStatus];
 
 /// The postage screen's components: its area's stylesheet.
 pub const POSTAGE: &[Component] = &[StatusBadge, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
@@ -99,14 +131,68 @@ pub fn now_iso() -> String {
 
 /// The document around every page: admin-web's frame (its sections and the commerce pages) for
 /// `viewer` and their color mode, `title`, the page's own `head` tags and the page
-/// (`children`). A client navigation gets only the title, the head tags and `<main>`'s children.
+/// (`children`). A client navigation gets only the title, the head tags, `<main>`'s children and
+/// the section's pages beside `<main>` (`SectionNav`, in the element marked `page`; empty on the home), which differ
+/// by section.
 /// The viewer is the handler's `Caller`, or the error page's.
+///
+/// Outside `<main>` is corten-ui's toaster, kept by a navigation: it shows a redirect's notice
+/// (`req.notice()`) and says a `data-patch` submit that got no answer (`corten:error`), so a
+/// write that did not go through is never silent.
 #[component]
 pub fn Layout<'a, H: Render, C: Render>(
     req: &'a Req,
     viewer: Option<&'a Viewer>,
     title: &'a str,
     head: H,
+    children: C,
+) -> impl Document + 'a {
+    let p: Pilot = req.t();
+    let toaster = html! {
+        <Toasts>
+            <Toaster
+                close={p.shell_toast_close()}
+                seconds={5}
+                toast={Toast { message: req.notice(), failed: false }}
+                failed={p.shell_not_sent()}
+            />
+        </Toasts>
+    };
+    html! {
+        <Frame req={req} viewer={viewer} title={title} head={head} toaster={toaster}>{children}</Frame>
+    }
+}
+
+/// `Layout` for a page that draws its own toaster: the catalog's (`catalog::views::Toasts`),
+/// which says what the write before did from the address it redirected to (`done`), and a
+/// `data-patch` submit that got no answer. One toaster per page, since each listens on the
+/// document and owns `#ui-toast`.
+#[component]
+pub fn OwnToastLayout<'a, H: Render, C: Render>(
+    req: &'a Req,
+    viewer: Option<&'a Viewer>,
+    title: &'a str,
+    head: H,
+    children: C,
+) -> impl Document + 'a {
+    html! {
+        <Frame req={req} viewer={viewer} title={title} head={head} toaster="">{children}</Frame>
+    }
+}
+
+/// The page's main content, where the skip link goes (admin-web's `#main-content`).
+#[derive(Id)]
+pub struct MainContentId;
+
+/// The document `Layout` and `OwnToastLayout` draw: admin-web's skip link to the main content first,
+/// then the navigation, the page and the toaster (`toaster`) after `<main>`.
+#[component(css)]
+fn Frame<'a, H: Render, T: Render, C: Render>(
+    req: &'a Req,
+    viewer: Option<&'a Viewer>,
+    title: &'a str,
+    head: H,
+    toaster: T,
     children: C,
 ) -> impl Document + 'a {
     let p: Pilot = req.t();
@@ -124,17 +210,27 @@ pub fn Layout<'a, H: Render, C: Render>(
                     crossorigin
                     href={req.asset(crate::app::Static::FONTS_IBM_PLEX_SANS_LATIN_400_NORMAL_WOFF2)}
                 >
+                <link rel="stylesheet" href={req.asset(crate::app::Static::FONTS_CSS)}>
                 <link rel="stylesheet" href={req.asset(crate::app::Static::STYLE_CSS)}>
                 <title>{title}</title>
                 {head}
                 <Corten />
                 <script type="module" src={req.asset(crate::app::Static::APP_JS)}></script>
             </head>
-            <body>
+            <body class={theme::PageCanvas {}}>
+                <a class={Skip} href={MainContentId.fragment()}>{p.shell_skip()}</a>
                 if let Some(viewer) = viewer {
                     <AdminNav p={p} req={req} viewer={viewer} />
                 }
-                <main>{children}</main>
+                <div class={Body}>
+                    <div class={Pages} page id={SectionNavId}>
+                        if let Some(viewer) = viewer {
+                            <SectionNav p={p} req={req} viewer={viewer} />
+                        }
+                    </div>
+                    <main class={Main} id={MainContentId} tabindex="-1">{children}</main>
+                </div>
+                {toaster}
             </body>
         </html>
     }
@@ -145,18 +241,26 @@ pub fn Layout<'a, H: Render, C: Render>(
 /// read. Under `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`.
 pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer>>) -> HtmlResult {
     let p: Pilot = req.t();
+    let site: SiteMsg = req.t();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
-        Failure::NotFound => (p.error_not_found_title(), p.error_not_found()),
+        // admin-web's root error page for a 404, an unknown address or a record the API does not have.
+        Failure::NotFound => (site.root_not_found_title(), site.root_admin_error_description()),
         Failure::Refused { .. } | Failure::CrossSite => (p.error_forbidden_title(), p.error_forbidden()),
         // A read that has not caught up with the write before it (`read_failed`).
         Failure::Failed { status, .. } if *status == StatusCode::SERVICE_UNAVAILABLE => {
             (p.error_failed_title(), p.error_pending())
         }
         Failure::Failed { status, .. } if *status == StatusCode::FORBIDDEN => (p.error_forbidden_title(), p.error_forbidden()),
+        // The request did not arrive whole before the deadline (a 408 under `corten::serve`): an
+        // upload whose connection stopped sending.
+        Failure::Failed { status, .. } if *status == StatusCode::REQUEST_TIMEOUT => {
+            (p.error_not_received_title(), p.error_not_received())
+        }
         // The platform API could not say whose the session is (`Refused::unavailable`).
         Failure::Unidentified { .. } => (p.error_unidentified_title(), p.error_unidentified()),
         Failure::WrongMethod
+        | Failure::UnknownMethod
         | Failure::Rejected { .. }
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
@@ -169,6 +273,9 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
         <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
             <h1>{title}</h1>
             <p>{text}</p>
+            if matches!(failure, Failure::NotFound) {
+                <p><a href={crate::site::files::Home}>{site.root_go_to_admin_home()}</a></p>
+            }
             if let Some(detail) = &detail {
                 <pre>{detail}</pre>
             }
@@ -182,7 +289,8 @@ pub fn admin_web(path: &str) -> Option<Uri> {
 }
 
 /// The operator's zone, for `t.date_time(..).zone(&here)`: Corten writes times in UTC unless told,
-/// and takes the zone as its `Zone` (todd-skelton/corten#387 is to give one for the visitor).
+/// and takes the zone as its `Zone`. Admin dates are in the operator's zone, not the visitor's
+/// (corten-ui's `LocalTime`, todd-skelton/corten#387, is for that).
 #[derive(Clone, Debug)]
 pub struct Here(pub jiff::tz::TimeZone);
 

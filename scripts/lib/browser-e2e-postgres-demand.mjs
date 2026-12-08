@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { isIP } from "node:net";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
@@ -7,15 +8,19 @@ import { repoRoot } from "./repo.mjs";
 import { resolveWorktreeSandbox, getContextDatabaseEnvName } from "./sandbox.mjs";
 import { buildPreviewPostgresConnectionSnapshotCommands } from "../platform-kubernetes-deployment.mjs";
 import { buildPlatformSecretBundle, collectPlatformSecretKeys } from "../platform-kubernetes-secret.mjs";
-import { isDatabaseSecretKey, runtimeValuesRelativePath } from "../render-platform-helm-values.mjs";
+import {
+  isDatabaseSecretKey,
+  platformHelmPreviewPostgresName,
+  runtimeValuesRelativePath,
+} from "../render-platform-helm-values.mjs";
 
 const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
+const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
   "deployables/platform-api/src",
   "deployables/platform-worker/src",
-  "deployables/marketplace",
   "deployables/admin-web",
   "infrastructure",
   "bounded-contexts",
@@ -34,6 +39,7 @@ const dbTestOnlyClientSources = new Set([
   "infrastructure/event-core-postgres/postgres-db-test-support.ts",
 ]);
 const playwrightClientSources = [
+  recoveryPoolsPath,
   "bounded-contexts/channels/support/seed-support/channel-publication-browser.ts",
   "bounded-contexts/identity/support/seed-support/market-following-verification.ts",
 ];
@@ -103,7 +109,7 @@ function loadSourceModule(readSource, file, dependencies, env = {}) {
 }
 
 function contextRegistry(readSource, kind) {
-  const file = `deployables/platform-${kind}/src/generated/${kind}-context-registry.ts`;
+  const file = `deployables/platform-${kind}/src/context-registry.ts`;
   const source = ts.createSourceFile(file, readSource(file), ts.ScriptTarget.Latest, true);
   const names = [];
   function visit(node) {
@@ -153,8 +159,10 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const workerContexts = contextRegistry(readSource, "worker");
   const sandbox = resolveWorktreeSandbox({ env: {} });
   const postgresFactory = module("infrastructure/event-core-postgres/pool.ts", {
-    "node:fs": { readFileSync },
+    "node:net": { isIP },
+    "node:path": { isAbsolute: path.isAbsolute, join: path.join },
     pg: {
+      Client: class {},
       Pool: function (options) {
         const row = createPgPool(options.connectionString, options);
         row.on = () => row;
@@ -188,7 +196,13 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   };
   phase = "runtime/test/teardown";
   processName = "platform-api";
-  const apiRegistry = api.createPlatformApiPools(config("api"));
+  // The serving factory: context pools plus the separate Pending Registration lock pool.
+  const {
+    pendingRegistrationLocks,
+    pendingRegistrationLockRefusal: _pendingRegistrationLockRefusal,
+    ...apiRegistry
+  } = api.createPlatformApiRuntimePools(config("api"));
+  if (pendingRegistrationLocks) pendingRegistrationLocks.pool += " (Pending Registration locks)";
   processName = "platform-worker";
   const workerRegistry = worker.createPlatformWorkerPools(config("worker"));
   worker.createSettlementBootstrapPool(config("worker"));
@@ -205,11 +219,9 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const supplemental = new Map([
     ["deployables/platform-api/src/preview-postgres.ts", { process: "api-bootstrap", phase: "bootstrap" }],
     ["deployables/platform-worker/src/main.ts", { process: "platform-worker", copies: workerContexts.length }],
-    [
-      "infrastructure/platform-runtime/post-write-token-store.ts",
-      { process: "api/marketplace/admin token stores", copies: 3 },
-    ],
+    ["infrastructure/platform-runtime/post-write-token-store.ts", { process: "api/admin token stores", copies: 2 }],
     ...playwrightClientSources.map((file) => [file, { process: "playwright" }]),
+    [recoveryPoolsPath, { process: "playwright", copies: 3 }],
   ]);
   const inventoriedSources = new Set();
   for (const { file, found } of clientConstructorSources(readSource)) {
@@ -217,6 +229,19 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
     const holder = supplemental.get(file) ?? (file.includes("/e2e/") ? { process: "playwright" } : null);
     if (!holder) throw new Error(`Unaccounted browser E2E client constructor: ${file}:${found[0].line}`);
     inventoriedSources.add(file);
+    if (file === recoveryPoolsPath) {
+      const acquisitions = [];
+      function visit(node) {
+        if (ts.isCallExpression(node) && node.expression.getText(found[0].tree) === "acquire") {
+          acquisitions.push(node.arguments.map((argument) => argument.getText(found[0].tree)).join(","));
+        }
+        ts.forEachChild(node, visit);
+      }
+      visit(found[0].tree);
+      if (found.length !== 1 || acquisitions.sort().join(",") !== "urls.channels,urls.inventory,urls.marketplace") {
+        throw new Error(`Re-inventory browser recovery pool holdings: ${file}`);
+      }
+    }
     for (const constructor of found) {
       if (file === "infrastructure/platform-runtime/post-write-token-store.ts") {
         const tokenModule = module(file, {
@@ -231,7 +256,6 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
         phase = "runtime/test/teardown";
         for (const [name, maximum] of [
           ["platform-api tokens", config("api").pool.max],
-          ["marketplace tokens", null],
           ["admin tokens", null],
         ]) {
           processName = name;
@@ -337,12 +361,13 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   }
   const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "preview" };
   const secretKeys = collectPlatformSecretKeys(values, { deploymentEnvironment: "preview" });
+  const previewRelease = "chase-sets-pr-1";
   const { runtimeSecret } = buildPlatformSecretBundle({
     values,
     secretKeys,
     deploymentEnvironment: "preview",
-    release: "chase-sets-pr-1",
-    namespace: "chase-sets-pr-1",
+    release: previewRelease,
+    namespace: previewRelease,
     superuserPassword: "synthetic",
     applicationPassword: "synthetic",
     env: Object.fromEntries(secretKeys.filter((key) => !isDatabaseSecretKey(key)).map((key) => [key, "synthetic"])),
@@ -350,8 +375,11 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   const secret = Object.fromEntries(
     Object.entries(runtimeSecret.data).map(([key, value]) => [key, Buffer.from(value, "base64").toString("utf8")]),
   );
-  const renderedEnv = (name, component) =>
-    Object.fromEntries(
+  // The chart also renders this release's preview Service host into every
+  // preview pod; the runtime pool admits plaintext only for that host.
+  const previewPostgresHost = platformHelmPreviewPostgresName({ releaseName: previewRelease });
+  const renderedEnv = (name, component) => ({
+    ...Object.fromEntries(
       component.env.map((entry) => {
         if (!entry.secret) {
           return [entry.name, component.envOverrides?.[entry.name] ?? envOverrides[entry.name] ?? entry.value ?? ""];
@@ -361,7 +389,9 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         }
         return [entry.name, secret[entry.secretKey ?? entry.name]];
       }),
-    );
+    ),
+    CHASE_SETS_PREVIEW_POSTGRES_HOST: previewPostgresHost,
+  });
   const components = Object.entries(values.components).flatMap(([name, component]) =>
     component.enabled ? [{ name, component, env: renderedEnv(name, component) }] : [],
   );
@@ -415,8 +445,10 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   };
   const load = (file, dependencies) => loadSourceModule(readSource, file, dependencies, processEnv);
   const postgresFactory = load("infrastructure/event-core-postgres/pool.ts", {
-    "node:fs": { readFileSync },
+    "node:net": { isIP },
+    "node:path": { isAbsolute: path.isAbsolute, join: path.join },
     pg: {
+      Client: class {},
       Pool: function (options) {
         const row = createPgPool(options.connectionString, options);
         row.on = () => row;
@@ -475,14 +507,19 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
     throw new Error("Re-inventory the worker projection wake relay listener configuration.");
   }
   const apiPoolsAt = at(apiPoolsPath, "export function createPlatformApiPools(");
+  const lockPoolAt = at(apiPoolsPath, "export function createPendingRegistrationLockPool(");
   const seedPoolsAt = at(apiPoolsPath, "export function createSeedCommandPools(");
 
   for (const { name, component, env } of components) {
     const kind = previewProcesses.get(component.command);
     if (kind === "api") {
-      hold(name, "runtime", apiPoolsAt, "context + control pools", () =>
-        api.createPlatformApiPools(configFor(env, apiContexts)),
+      // The serving factory: context pools plus the separate Pending Registration lock pool.
+      const { pendingRegistrationLocks } = hold(name, "runtime", apiPoolsAt, "context + control pools", () =>
+        api.createPlatformApiRuntimePools(configFor(env, apiContexts)),
       );
+      if (pendingRegistrationLocks) {
+        Object.assign(pendingRegistrationLocks, { source: lockPoolAt, reason: "Pending Registration lock pool" });
+      }
     } else if (kind === "worker") {
       const config = configFor(env, workerContexts);
       hold(
@@ -521,6 +558,8 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       );
     }
     if (component.kind === "service" && env.PLATFORM_CONTROL_DATABASE_URL) {
+      // The pool seam admits a URL against its own pod's environment.
+      useEnv(env);
       tokenStore.resetDefaultPostWriteTokenStoreForTests();
       hold(name, "runtime", constructedAt(tokenStorePath), "default post-write token store", () =>
         tokenStore.getDefaultPostWriteTokenStore(env),

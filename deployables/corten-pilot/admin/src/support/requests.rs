@@ -9,23 +9,20 @@
 //!
 //! | Route | Answers |
 //! |---|---|
-//! | `GET /support/requests?<queue>&requestId&action&after_write&escalated&skipped&capped&escalationTotal` | the queue, with the request's sheet |
+//! | `GET /support/requests?<queue>&requestId&action&afterWrite&escalated&skipped&capped&escalationTotal` | the queue, with the request's sheet |
 //! | `POST /support/requests?<queue>` | Escalate overdue, then the queue with its counts |
 //! | `GET /support/requests/{id}?<queue>` | the queue with the request's sheet, as admin-web redirects |
-//! | `POST /support/requests/{id}?<queue>` | a case action (`intent`: note, response, escalate, resolve, close, cancel), then the sheet |
+//! | `POST /support/requests/{id}?<queue>` | a case or remedy action (`intent`: note, response, escalate, resolve, close, cancel, and the remedy panel's), then the sheet; a remedy preview is the sheet with it |
 //! | `GET /support/requests/{id}/attachments/{attachment}` | an evidence photo, relayed from the API |
 //!
-//! Departures from admin-web, each until its issue closes:
-//! - The remedy lifecycle (proposal, approval, effects, refund release, corrections) is not ported
-//!   yet: a request with one links to its sheet on admin-web.
+//! The remedy panel draws what the ops read offers (`remedy_offer`): the active policy's choices,
+//! the remedy currency, and each action the request takes now with its idempotency key and whether
+//! this staff member may take it.
 use std::time::SystemTime;
 
 use corten::{
     Relay,
-    axum::{
-        body::Body,
-        http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
-    },
+    http::{Body, HeaderMap, HeaderName, HeaderValue, StatusCode},
     prelude::*,
 };
 use platform::receipt::Receipt;
@@ -51,7 +48,7 @@ pub mod url {
     use serde::Deserialize;
 
     /// The queue's filters and page, as admin-web names them.
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[serde(rename_all = "camelCase")]
     #[route(query)]
     pub struct Queue {
@@ -73,7 +70,7 @@ pub mod url {
         pub request_id: Option<String>,
         pub action: Option<String>,
         /// The write's receipt, named as on every pilot screen.
-        #[serde(rename = "after_write")]
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
         pub escalated: Option<String>,
         pub skipped: Option<String>,
@@ -162,6 +159,66 @@ pub const RESPONSE_TYPES: [&str; 9] = [
 /// The resolutions, in admin-web's order; a request offers those its flow allows.
 pub const RESOLUTIONS: [&str; 7] =
     ["support-reviewed", "full-refund", "partial-refund", "return-for-refund", "replacement", "cancel-order", "no-action"];
+
+/// A buyer remedy's kinds, funding allocations and return directives, as admin-web offers them.
+pub const REMEDY_KINDS: [&str; 2] = ["full-refund", "partial-refund"];
+pub const FUNDING_KINDS: [&str; 3] = ["platform-funded", "split", "seller-funded"];
+pub const RETURN_DIRECTIVES: [&str; 3] = ["no-return", "return-to-seller", "return-to-platform"];
+/// What the remedy workflow offers on a request (`SupportRemedyOffer`), as the ops read answers it
+/// for the signed-in staff member.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyOffer {
+    pub policy_version: String,
+    pub choices: RemedyChoices,
+    pub currency_code: String,
+    pub propose: Option<ActionOffer>,
+    pub approve: Option<ActionOffer>,
+    pub correct: Option<ActionOffer>,
+    pub effects: Vec<EffectOffer>,
+}
+
+/// The choices the active platform remedy policy allows.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyChoices {
+    pub refund_triggers: Vec<String>,
+    pub eligible_reason_codes: Vec<String>,
+    pub return_exception_reason_codes: Vec<String>,
+    pub escalation_reason_codes: Vec<String>,
+    pub split_funding_allowed: bool,
+}
+
+/// An action the request takes now: the key its command expects, and whether this staff member may
+/// take it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActionOffer {
+    pub idempotency_key: String,
+    pub allowed: bool,
+}
+
+/// The recovery an execution effect takes now.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default)]
+pub struct EffectOffer {
+    pub effect: String,
+    pub retry: Option<ActionOffer>,
+    pub waive: Option<ActionOffer>,
+    pub release: Option<ActionOffer>,
+}
+
+impl RemedyOffer {
+    /// The funding allocations the policy allows, in admin-web's order.
+    pub fn funding_kinds(&self) -> Vec<&'static str> {
+        FUNDING_KINDS.into_iter().filter(|kind| *kind != "split" || self.choices.split_funding_allowed).collect()
+    }
+
+    /// The recovery offered for an effect, if any.
+    pub fn effect(&self, effect: &str) -> Option<&EffectOffer> {
+        self.effects.iter().find(|offer| offer.effect == effect)
+    }
+}
 
 /// The queue as it was asked for: each filter a value admin-web offers, else all; the page.
 #[derive(Clone, Debug, Serialize, ToJson)]
@@ -410,10 +467,151 @@ pub struct Detail {
     #[serde(default)]
     pub closure_blocking_reasons: Vec<String>,
     #[serde(default)]
-    pub remedy: Option<Value>,
+    pub remedy: Option<Remedy>,
     #[serde(default)]
-    pub remedy_approval: Option<Value>,
+    pub remedy_approval: Option<RemedyWorkflow>,
+    #[serde(default)]
+    pub remedy_offer: RemedyOffer,
     pub flow: Flow,
+}
+
+/// A remedy's approval workflow (`RemedyApprovalWorkflow`), as far as the panel shows it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyWorkflow {
+    pub terms: RemedyTerms,
+    pub status: String,
+    pub reservation_status: String,
+    pub reservation_reason_code: Option<String>,
+    pub required_approval_count: u64,
+    pub approvals: Vec<Value>,
+    pub audit_trail: Vec<RemedyAudit>,
+}
+
+/// The terms a remedy was proposed with.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyTerms {
+    pub remedy_id: String,
+    pub remedy: BuyerRemedy,
+    pub allocation: Allocation,
+    pub return_directive: String,
+    pub refund_trigger: String,
+    pub policy_version: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BuyerRemedy {
+    pub kind: String,
+    pub amount: String,
+    pub currency_code: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Allocation {
+    pub funding_kind: String,
+}
+
+/// An entry of a remedy's audit trail.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyAudit {
+    pub action: String,
+    pub actor_type: String,
+    pub actor_account_id: Option<String>,
+    pub reason_code: String,
+    pub occurred_at: String,
+    pub correlation_id: String,
+}
+
+/// An authorized remedy's execution (`RemedyExecution`): its effects.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Remedy {
+    pub remedy_id: String,
+    pub effects: Vec<RemedyEffect>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyEffect {
+    pub effect: String,
+    pub status: String,
+    pub facts: Vec<EffectFact>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EffectFact {
+    pub reason_code: String,
+    pub occurred_at: String,
+    pub idempotency_key: String,
+}
+
+impl RemedyEffect {
+    pub fn latest(&self) -> Option<&EffectFact> {
+        self.facts.last()
+    }
+}
+
+/// What a remedy proposal would do (`PlatformRemedyProposalPreview`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemedyPreview {
+    pub customer_outcome: String,
+    pub seller_impact: String,
+    pub protection_reserve_impact: String,
+    pub return_label_cost_payer: String,
+    pub refund_trigger: String,
+    pub reservation_expires_at: Option<String>,
+    pub required_approval_count: u64,
+    pub requires_elevated_approval: bool,
+    pub return_override_required: bool,
+    pub policy_version: String,
+}
+
+/// A remedy proposal as the form holds it: the offered defaults, else what was just previewed or
+/// refused.
+#[derive(Clone, Debug, Default, Serialize, ToJson)]
+pub struct RemedyDraft {
+    pub kind: String,
+    pub amount: String,
+    pub currency_code: String,
+    pub funding_kind: String,
+    pub seller_funded_amount: String,
+    pub platform_funded_amount: String,
+    pub return_directive: String,
+    pub refund_trigger: String,
+    pub reason_code: String,
+    pub return_exception_reason_code: String,
+    pub rationale: String,
+    pub evidence_references: String,
+}
+
+impl RemedyDraft {
+    /// admin-web's defaults: the decided refund in the offered currency, platform funded, no
+    /// return, and the policy's first refund trigger, reason and return exception.
+    pub fn start(detail: &Detail) -> Self {
+        let decided = detail.decided_refund().unwrap_or_default().to_owned();
+        let offer = &detail.remedy_offer;
+        let first = |codes: &[String]| codes.first().cloned().unwrap_or_default();
+        RemedyDraft {
+            kind: REMEDY_KINDS[0].to_owned(),
+            amount: decided.clone(),
+            currency_code: offer.currency_code.clone(),
+            funding_kind: FUNDING_KINDS[0].to_owned(),
+            seller_funded_amount: "0.00".to_owned(),
+            platform_funded_amount: decided,
+            return_directive: RETURN_DIRECTIVES[0].to_owned(),
+            refund_trigger: first(&offer.choices.refund_triggers),
+            reason_code: first(&offer.choices.eligible_reason_codes),
+            return_exception_reason_code: first(&offer.choices.return_exception_reason_codes),
+            rationale: String::new(),
+            evidence_references: String::new(),
+        }
+    }
 }
 
 /// An operator's case action (admin-web's `OperatorAction`).
@@ -445,9 +643,12 @@ impl Detail {
 
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).
     pub fn has_remedy(&self) -> bool {
-        self.resolution.as_ref().is_some_and(|r| r.refund_amount.is_some())
-            || self.remedy_approval.as_ref().is_some_and(|v| !v.is_null())
-            || self.remedy.as_ref().is_some_and(|v| !v.is_null())
+        self.decided_refund().is_some() || self.remedy_approval.is_some() || self.remedy.is_some()
+    }
+
+    /// The refund the support decision recorded, which a remedy proposal starts from.
+    pub fn decided_refund(&self) -> Option<&str> {
+        self.resolution.as_ref().and_then(|r| r.refund_amount.as_deref()).filter(|a| !a.is_empty())
     }
 
     /// The resolutions the flow allows, in admin-web's order.
@@ -561,6 +762,9 @@ pub struct QueueScreen {
     pub catching_up: bool,
     /// The marketplace's origin, for an order's purchase and sale pages.
     pub marketplace: Option<String>,
+    /// A proposal's preview, and the proposal as it was filled in (after a preview or a refusal).
+    pub remedy_preview: Option<RemedyPreview>,
+    pub remedy_draft: Option<RemedyDraft>,
 }
 
 /// The marketplace's origin (`CHASE_SETS_MARKETPLACE_ORIGIN`), when configured.
@@ -592,19 +796,22 @@ async fn queue(
         selected,
         receipt: Receipt::from_param(notice.after_write.as_deref()),
         action: notice.action.clone(),
-        refusal: None,
         escalation,
+        ..Shown::default()
     };
     draw(&req, &staff.viewer, &config, &headers, filters, shown, StatusCode::OK).await
 }
 
 /// What the page shows besides the queue.
+#[derive(Default)]
 struct Shown<'a> {
     selected: Option<&'a str>,
     receipt: Option<Receipt>,
     action: Option<String>,
     refusal: Option<String>,
     escalation: Option<Escalation>,
+    preview: Option<RemedyPreview>,
+    draft: Option<RemedyDraft>,
 }
 
 async fn read_detail(caller: &ApiCaller<'_>, id: &str) -> Result<Detail, ApiError> {
@@ -683,6 +890,8 @@ async fn draw(
         refusal: shown.refusal,
         catching_up,
         marketplace: marketplace(),
+        remedy_preview: shown.preview,
+        remedy_draft: shown.draft,
     };
     let t: Sup = req.t();
     let title = match &screen.selected {
@@ -727,7 +936,7 @@ async fn escalate_overdue(
         }
         Err(error) => match refused(&req, error) {
             Refused::Page(refusal, status) => {
-                let shown = Shown { selected: None, receipt: None, action: None, refusal: Some(refusal), escalation: None };
+                let shown = Shown { refusal: Some(refusal), ..Shown::default() };
                 draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await
             }
             Refused::Answer(answer) => answer,
@@ -766,7 +975,7 @@ fn refused(req: &Req, error: ApiError) -> Refused {
 }
 
 /// A case action's fields (admin-web's form names).
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ActionForm {
     pub intent: String,
@@ -777,6 +986,21 @@ pub struct ActionForm {
     pub refund_amount: String,
     pub responsibility_finding: String,
     pub evidence_basis_type: String,
+    pub remedy_kind: String,
+    pub remedy_amount: String,
+    pub currency_code: String,
+    pub funding_kind: String,
+    pub seller_funded_amount: String,
+    pub platform_funded_amount: String,
+    pub return_directive: String,
+    pub refund_trigger: String,
+    pub reason_code: String,
+    pub return_exception_reason_code: String,
+    pub rationale: String,
+    pub evidence_references: String,
+    pub idempotency_key: String,
+    pub remedy_id: String,
+    pub effect: String,
 }
 
 impl ActionForm {
@@ -815,8 +1039,78 @@ impl ActionForm {
             }
             "close" => (format!("{at}/close"), json!({}), "close"),
             "cancel" => (format!("{at}/cancel"), json!({ "reason": self.reason }), "cancel"),
+            "propose-remedy" => (format!("{at}/remedy-proposals"), self.remedy_body(), "remedy-proposed"),
+            "approve-remedy" => (format!("{at}/remedy-proposals/approve"), self.reasoned(), "remedy-approved"),
+            "retry-remedy-effect" => {
+                let body = json!({
+                    "reasonCode": self.reason_code, "rationale": self.rationale, "idempotencyKey": self.idempotency_key,
+                });
+                (format!("{}/retry", self.effect_path(&at)), body, "remedy-retry-requested")
+            }
+            "waive-remedy-effect" => (format!("{}/override", self.effect_path(&at)), self.reasoned(), "remedy-effect-waived"),
+            "release-remedy-refund" => {
+                let body = json!({
+                    "reasonCode": self.reason_code, "idempotencyKey": self.idempotency_key, "effect": "operator-release",
+                });
+                (format!("{at}/remedies/{}/effects", segment(&self.remedy_id)), body, "remedy-refund-released")
+            }
+            "request-remedy-correction" => (format!("{at}/remedy-corrections"), self.reasoned(), "remedy-correction-requested"),
             _ => return None,
         })
+    }
+
+    /// A remedy proposal's body (admin-web's `remedyBody`); the API splits the evidence references
+    /// by line.
+    fn remedy_body(&self) -> Value {
+        let exception = Some(self.return_exception_reason_code.as_str()).filter(|c| !c.is_empty());
+        json!({
+            "remedy": { "kind": self.remedy_kind, "amount": self.remedy_amount, "currencyCode": self.currency_code },
+            "allocation": {
+                "sellerFundedAmount": self.seller_funded_amount,
+                "platformFundedAmount": self.platform_funded_amount,
+                "currencyCode": self.currency_code,
+                "fundingKind": self.funding_kind,
+            },
+            "returnDirective": self.return_directive,
+            "refundTrigger": self.refund_trigger,
+            "reasonCode": self.reason_code,
+            "returnExceptionReasonCode": exception,
+            "rationale": self.rationale,
+            "evidenceReferences": self.evidence_references,
+            "idempotencyKey": self.idempotency_key,
+        })
+    }
+
+    /// An approval's, waiver's or correction's body: the reason, rationale and evidence.
+    fn reasoned(&self) -> Value {
+        json!({
+            "reasonCode": self.reason_code,
+            "rationale": self.rationale,
+            "evidenceReferences": self.evidence_references,
+            "idempotencyKey": self.idempotency_key,
+        })
+    }
+
+    fn effect_path(&self, at: &str) -> String {
+        format!("{at}/remedies/{}/effects/{}", segment(&self.remedy_id), segment(&self.effect))
+    }
+
+    /// The proposal as it was filled in.
+    fn draft(&self) -> RemedyDraft {
+        RemedyDraft {
+            kind: self.remedy_kind.clone(),
+            amount: self.remedy_amount.clone(),
+            currency_code: self.currency_code.clone(),
+            funding_kind: self.funding_kind.clone(),
+            seller_funded_amount: self.seller_funded_amount.clone(),
+            platform_funded_amount: self.platform_funded_amount.clone(),
+            return_directive: self.return_directive.clone(),
+            refund_trigger: self.refund_trigger.clone(),
+            reason_code: self.reason_code.clone(),
+            return_exception_reason_code: self.return_exception_reason_code.clone(),
+            rationale: self.rationale.clone(),
+            evidence_references: self.evidence_references.clone(),
+        }
     }
 }
 
@@ -839,14 +1133,31 @@ async fn act(
             ..url::Notice::default()
         },
     };
-    // admin-web does nothing for an intent it does not know (the remedy intents are not ported).
-    let Some((path, body, done)) = form.call(id) else { return req.redirect(&back(None, None)) };
     let caller = config.platform.caller(&headers, config.proto, None);
+    let proposing = matches!(form.intent.as_str(), "preview-remedy" | "propose-remedy");
+    let draft = proposing.then(|| form.draft());
+    // A preview writes nothing: the sheet again, with what the proposal would do.
+    if form.intent == "preview-remedy" {
+        let path = format!("{BASE}/ops/{}/remedy-proposals/preview", segment(id));
+        let request = caller.request(Method::POST, &path, CONTEXT).json(&form.remedy_body());
+        let shown = Shown { selected: Some(id), draft, ..Shown::default() };
+        let (shown, status) = match caller.write::<RemedyPreview>(request).await {
+            Ok((preview, _)) => (Shown { preview: Some(preview), ..shown }, StatusCode::OK),
+            Err(error) => match refused(&req, error) {
+                Refused::Page(refusal, status) => (Shown { refusal: Some(refusal), ..shown }, status),
+                Refused::Answer(answer) => return answer,
+            },
+        };
+        return draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await;
+    }
+    // admin-web does nothing for an intent it does not know.
+    let Some((path, body, done)) = form.call(id) else { return req.redirect(&back(None, None)) };
     match caller.write::<Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
         Ok((_, receipt)) => req.redirect(&back(Some(done), receipt.map(|r| r.param()))),
         Err(error) => match refused(&req, error) {
             Refused::Page(refusal, status) => {
-                let shown = Shown { selected: Some(id), receipt: None, action: None, refusal: Some(refusal), escalation: None };
+                // A refused proposal keeps what was filled in.
+                let shown = Shown { selected: Some(id), refusal: Some(refusal), draft, ..Shown::default() };
                 draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await
             }
             Refused::Answer(answer) => answer,

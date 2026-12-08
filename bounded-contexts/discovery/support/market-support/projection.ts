@@ -233,7 +233,6 @@ async function loadRealtimeListing(db: PgQueryable, listingId: string) {
     seller_at_capacity: boolean;
     seller_average_rating: string | null;
     seller_review_count: number;
-    inventory_item_id: string;
     catalog_catalog_item_id: string;
     catalog_item_slug: string | null;
     product_id: string;
@@ -242,13 +241,11 @@ async function loadRealtimeListing(db: PgQueryable, listingId: string) {
     selected_options: unknown;
     product_summary: string | null;
     product_measure_snapshot: unknown | null;
-    storage_location_name: string | null;
     ship_from_code: string | null;
     price_amount: string;
     price_currency_code: string | null;
     listing_stream_version: number;
     shipping_allowance_percentage_bps: number;
-    quantity_cap: number;
     max_units_per_order: number | null;
     max_units_per_day: number | null;
     max_units_per_customer_account: number | null;
@@ -316,6 +313,7 @@ async function loadRealtimeOffer(db: PgQueryable, offerId: string) {
     quantity_requested: number;
     status: string;
     buyer_account_status: string | null;
+    buyer_offers_away: boolean;
     accepted_seller_account_id: string | null;
     accepted_at: string | null;
     created_at: string;
@@ -325,12 +323,15 @@ async function loadRealtimeOffer(db: PgQueryable, offerId: string) {
        offer.*,
        account.seller_slug AS buyer_slug,
        account.status AS buyer_account_status,
+       COALESCE(standing.offers_away, FALSE) AS buyer_offers_away,
        account.seller_display_name AS buyer_display_name,
        account.average_rating_as_buyer::text AS buyer_average_rating,
        account.review_count_as_buyer AS buyer_review_count
      FROM discovery_offer_demand_matches AS offer
      INNER JOIN discovery_market_accounts AS account
        ON account.account_id = offer.buyer_account_id
+     LEFT JOIN discovery_buyer_offer_standing AS standing
+       ON standing.account_id = offer.buyer_account_id
      WHERE offer.offer_id = $1`,
     [offerId],
   );
@@ -492,7 +493,12 @@ async function emitSellerListingPatches(
   });
 }
 
-async function emitOfferPatch(db: PgQueryable, event: Parameters<ProjectorHandlerMap[string]>[0], offerId: string) {
+async function emitOfferPatch(
+  db: PgQueryable,
+  event: Parameters<ProjectorHandlerMap[string]>[0],
+  offerId: string,
+  patchKey = `offer:${offerId}`,
+) {
   const offer = await loadRealtimeOffer(db, offerId);
   if (!offer) {
     return;
@@ -501,7 +507,7 @@ async function emitOfferPatch(db: PgQueryable, event: Parameters<ProjectorHandle
   await emitRealtimeChanges(
     db,
     event,
-    `offer:${offerId}`,
+    patchKey,
     createDiscoveryOfferPatch(
       [discoveryRealtimeTopics.publicMarket(), discoveryRealtimeTopics.item(offer.catalog_catalog_item_id)],
       offer,
@@ -684,7 +690,7 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         [accountId],
       );
 
-      await db.query(
+      const projected = await db.query<{ status: string }>(
         `INSERT INTO discovery_market_accounts (
           account_id,
             seller_slug,
@@ -696,7 +702,8 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
           seller_slug = EXCLUDED.seller_slug,
           seller_display_name = EXCLUDED.seller_display_name,
           seller_listing_availability_status = COALESCE(discovery_market_accounts.seller_listing_availability_status, EXCLUDED.seller_listing_availability_status),
-          updated_at = EXCLUDED.updated_at`,
+          updated_at = EXCLUDED.updated_at
+        RETURNING status`,
         [accountId, sellerSlug, displayName, event.timing.recordedAt],
       );
       await rememberSlugRedirect(db, {
@@ -706,6 +713,7 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         nextSlug: sellerSlug,
         updatedAt: event.timing.recordedAt,
       });
+      if (projected.rows[0]?.status !== "active") return;
       await emitRealtimeChanges(
         db,
         event,
@@ -1264,6 +1272,21 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         where: { columns: ["listing_id"], values: { listing_id: listingId } },
       });
       await refreshGoogleShoppingListing(db, event, listingId, "eligibility");
+      await emitListingPatch(db, event, listingId);
+    },
+    "marketplace.listing.certification-number-set": async (event) => {
+      const listingId = extractIdFromStreamId(event.streamId, MARKETPLACE_LISTING_STREAM_PREFIX);
+      const { certificationNumber } = event.data;
+      if (typeof certificationNumber !== "string" || !certificationNumber) {
+        throw new Error("Invalid Listing certification number event.");
+      }
+      await db.query(
+        `UPDATE discovery_market_listings
+         SET graded_card = jsonb_set(graded_card, '{certificationNumber}', to_jsonb($2::text)),
+             updated_at = $3
+         WHERE listing_id = $1`,
+        [listingId, certificationNumber, event.timing.recordedAt],
+      );
       await emitListingPatch(db, event, listingId);
     },
     "marketplace.listing.published": async (event) => {
@@ -1937,6 +1960,15 @@ async function emitAccountMarketPatches(
     if (listings.rows.length < 100) break;
   }
 
+  await emitBuyerOfferPatches(db, event, accountId);
+}
+
+export async function emitBuyerOfferPatches(
+  db: PgQueryable,
+  event: Parameters<ProjectorHandlerMap[string]>[0],
+  accountId: string,
+  patchKeyPrefix = "offer",
+) {
   let offerCursor = "";
   for (;;) {
     const offers = await db.query<{ offer_id: string }>(
@@ -1950,7 +1982,7 @@ async function emitAccountMarketPatches(
       [accountId, offerCursor],
     );
     if (offers.rows.length === 0) break;
-    for (const row of offers.rows) await emitOfferPatch(db, event, row.offer_id);
+    for (const row of offers.rows) await emitOfferPatch(db, event, row.offer_id, `${patchKeyPrefix}:${row.offer_id}`);
     offerCursor = offers.rows[offers.rows.length - 1]!.offer_id;
     if (offers.rows.length < 100) break;
   }

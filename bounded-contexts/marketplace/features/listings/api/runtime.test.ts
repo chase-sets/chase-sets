@@ -1,3 +1,4 @@
+import { listingBulkTestCommand, listingTestCommand } from "../tests/listing-attempt-test-support";
 import { describe, expect, it, vi } from "vitest";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
@@ -13,6 +14,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createMarketplaceListingRuntime } from "./runtime";
+import { parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   evaluateListingEvidencePolicy,
   LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
@@ -69,7 +71,7 @@ const productMeasureSnapshot = {
   unitWidthInches: 2.5,
   unitHeightInches: 0.01,
   unitWeightOunces: 0.1,
-  physicalFlags: ["raw-card"],
+  physicalFlags: ["bendable"],
   stackBehavior: "stackable-thickness",
   source: "profile",
   confidence: "measured",
@@ -251,6 +253,44 @@ function createDraftIntentDb() {
 }
 
 describe("marketplace listing runtime", () => {
+  it.each([
+    { idempotencyKey: "", requestHash: undefined, code: "invalid_attempt" },
+    { idempotencyKey: "snapshot_attempt_00000001", requestHash: "0".repeat(64), code: "attempt_conflict" },
+  ])("rejects $code before snapshot or owner writes", async ({ idempotencyKey, requestHash, code }) => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const query = vi.fn(async () => ({ rows: [] }));
+    const resolveListingTerms = vi.fn();
+    const services = createMarketplaceListingRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query } as never,
+      commercialTermsResolver: { resolveListingTerms } as never,
+    });
+    const request = {
+      idempotencyKey,
+      requestHash,
+      accountId: context.audit.forAccountId,
+      inventoryItemId: "inv_1",
+      catalogItemId: "cat_1",
+      productId: "cat_1::",
+      selectedOptions: [],
+      storageLocationId: "loc_1",
+      storageLocationName: "Shelf",
+      shipFromCode: "CHI",
+      shipFromAddress,
+      totalQuantity: 3,
+      acquisitionCostAmount: null,
+      priceAmount: "5.00",
+      priceCurrencyCode: "USD",
+      quantityCap: 1,
+    };
+    await expect(services.createListing(request, context)).rejects.toMatchObject({ code });
+    await expect(services.createListingFromInventorySnapshot(request, context)).rejects.toMatchObject({ code });
+    expect(query).not.toHaveBeenCalled();
+    expect(resolveListingTerms).not.toHaveBeenCalled();
+    expect(allEvents).toHaveLength(0);
+  });
+
   it("deduplicates and claims anonymous listing draft intents without creating listing events", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-17T00:00:00.000Z"));
@@ -380,14 +420,14 @@ describe("marketplace listing runtime", () => {
 
     const { result, metadata } = await runWithEventCommitMetadata(async () => {
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_seed_1" as never,
-        },
+        }),
         context,
       );
 
@@ -397,11 +437,11 @@ describe("marketplace listing runtime", () => {
       });
 
       const result = await services.publishListing(
-        {
+        listingTestCommand("listing.publish", {
           accountId: "acc_seller",
           listingId: "lst_seed_1",
           feeQuoteFingerprint: preview.fee_quote_fingerprint,
-        },
+        }),
         context,
       );
 
@@ -477,21 +517,21 @@ describe("marketplace listing runtime", () => {
 
     for (const listingId of ["lst_concurrent_1", "lst_concurrent_2"]) {
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: listingId as never,
-        },
+        }),
         context,
       );
     }
 
     const results = await Promise.allSettled(
       ["lst_concurrent_1", "lst_concurrent_2"].map((listingId) =>
-        services.publishListing({ accountId: "acc_seller", listingId }, context),
+        services.publishListing(listingTestCommand("listing.publish", { accountId: "acc_seller", listingId }), context),
       ),
     );
 
@@ -509,22 +549,33 @@ describe("marketplace listing runtime", () => {
       ),
     );
     expect(published).toEqual(expect.arrayContaining([0, 1]));
+    for (const listingId of ["lst_concurrent_1", "lst_concurrent_2"]) {
+      for (const event of (await eventStore.readStream({ streamId: `marketplace.listing-${listingId}` })).filter(
+        (event) => event.eventType === "marketplace.listing.published",
+      )) {
+        expect(event.payload).toEqual({ listingId, sellerAccountId: "acc_seller", publishedAt: expect.any(String) });
+        expect(Number.isFinite(Date.parse(event.payload.publishedAt as string))).toBe(true);
+      }
+    }
 
     streams.delete("marketplace.inventory-listing-capacity-inv_1");
     await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_after_rollout" as never,
-      },
+      }),
       context,
     );
 
     await expect(
-      services.publishListing({ accountId: "acc_seller", listingId: "lst_after_rollout" }, context),
+      services.publishListing(
+        listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_after_rollout" }),
+        context,
+      ),
     ).rejects.toThrow("Active listing quantity caps cannot exceed current sellable inventory.");
   });
 
@@ -583,14 +634,14 @@ describe("marketplace listing runtime", () => {
     });
 
     await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_seed_1" as never,
-      },
+      }),
       context,
     );
 
@@ -605,13 +656,13 @@ describe("marketplace listing runtime", () => {
 
     await expect(
       services.updateListingPrice(
-        {
+        listingTestCommand("listing.update-price", {
           accountId: "acc_seller",
           listingId: "lst_seed_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           feeQuoteFingerprint: preview.fee_quote_fingerprint,
-        },
+        }),
         context,
       ),
     ).resolves.toEqual({
@@ -624,13 +675,13 @@ describe("marketplace listing runtime", () => {
 
     await expect(
       services.updateListingPrice(
-        {
+        listingTestCommand("listing.update-price", {
           accountId: "acc_seller",
           listingId: "lst_seed_1",
           priceAmount: "20.00",
           priceCurrencyCode: "EUR",
           feeQuoteFingerprint: preview.fee_quote_fingerprint,
-        },
+        }),
         context,
       ),
     ).resolves.toEqual({ listingId: "lst_seed_1", version: 2 });
@@ -638,82 +689,6 @@ describe("marketplace listing runtime", () => {
       priceAmount: "20.00",
       priceCurrencyCode: "EUR",
     });
-  });
-
-  it("rejects publication when inventory supply lacks a resolved shipping measure", async () => {
-    const { eventStore } = createInMemoryEventStore();
-    const db = {
-      query: vi.fn(async (sql: string) => {
-        if (sql.includes("FROM marketplace_supply_items AS item")) {
-          return {
-            rows: [
-              {
-                item_id: "inv_1",
-                account_id: "acc_seller",
-                catalog_catalog_item_id: "cat_1",
-                product_id: "cat_1::",
-                item_title: "Charizard",
-                item_subtitle: null,
-                selected_options: [],
-                product_summary: null,
-                product_measure_snapshot: null,
-                storage_location_name: "North shelf",
-                ship_from_code: "CHI",
-                ship_from_address: shipFromAddress,
-                available_quantity: 2,
-              },
-            ],
-          };
-        }
-
-        if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
-          return { rows: [{ quantity_cap: "0" }] };
-        }
-
-        throw new Error(`Unexpected query in test: ${sql}`);
-      }),
-    };
-
-    const services = createMarketplaceListingRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      commercialTermsResolver: {
-        resolveListingTerms: vi.fn(async ({ amount, accountId }) => ({
-          accountId,
-          accountType: "business" as const,
-          basisAmount: amount,
-          marketplaceSalesFeeUnitAmount: "1.00",
-          sellerNetUnitAmount: "19.00",
-          scheduleId: "cts_default",
-          agreementId: null,
-          resolvedAt: "2026-04-17T00:00:00.000Z",
-        })),
-      } as never,
-    });
-
-    const created = await services.createListing(
-      {
-        accountId: "acc_seller" as never,
-        inventoryItemId: "inv_1",
-        priceAmount: "20.00",
-        priceCurrencyCode: "USD",
-        quantityCap: 1,
-        listingIdOverride: "lst_missing_measure" as never,
-      },
-      context,
-    );
-
-    await expect(
-      services.publishListing(
-        {
-          accountId: "acc_seller",
-          listingId: "lst_missing_measure",
-          feeQuoteFingerprint: created.feeQuoteFingerprint,
-        },
-        context,
-      ),
-    ).rejects.toThrow("Listings require a resolved shipping measure before publication.");
   });
 
   it("lists fee history from listing events owned by the seller", async () => {
@@ -768,14 +743,14 @@ describe("marketplace listing runtime", () => {
     });
 
     const createResult = await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_history" as never,
-      },
+      }),
       context,
     );
     expect(createResult.version).toBe(1);
@@ -785,11 +760,11 @@ describe("marketplace listing runtime", () => {
       priceAmount: "20.00",
     });
     await services.publishListing(
-      {
+      listingTestCommand("listing.publish", {
         accountId: "acc_seller",
         listingId: "lst_history",
         feeQuoteFingerprint: preview.fee_quote_fingerprint,
-      },
+      }),
       context,
     );
 
@@ -866,24 +841,24 @@ describe("marketplace listing runtime", () => {
     });
 
     const created = await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "300.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_high_dollar" as never,
-      },
+      }),
       context,
     );
 
     await expect(
       services.publishListing(
-        {
+        listingTestCommand("listing.publish", {
           accountId: "acc_seller",
           listingId: "lst_high_dollar",
           feeQuoteFingerprint: created.feeQuoteFingerprint,
-        },
+        }),
         context,
       ),
     ).rejects.toThrow("Listing evidence is incomplete.");
@@ -945,14 +920,14 @@ describe("marketplace listing runtime", () => {
     });
 
     const created = await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "300.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_high_dollar" as never,
-      },
+      }),
       context,
     );
 
@@ -968,11 +943,11 @@ describe("marketplace listing runtime", () => {
 
     await expect(
       services.publishListing(
-        {
+        listingTestCommand("listing.publish", {
           accountId: "acc_seller",
           listingId: "lst_high_dollar",
           feeQuoteFingerprint: created.feeQuoteFingerprint,
-        },
+        }),
         context,
       ),
     ).rejects.toThrow("Listing evidence is incomplete.");
@@ -1036,22 +1011,22 @@ describe("marketplace listing runtime", () => {
     });
 
     const original = await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_original" as never,
-      },
+      }),
       context,
     );
     await services.publishListing(
-      {
+      listingTestCommand("listing.publish", {
         accountId: "acc_seller",
         listingId: "lst_original",
         feeQuoteFingerprint: original.feeQuoteFingerprint,
-      },
+      }),
       context,
     );
 
@@ -1066,14 +1041,14 @@ describe("marketplace listing runtime", () => {
       priceAmount: "20.00",
     });
     const newListing = await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_after_change" as never,
-      },
+      }),
       context,
     );
 
@@ -1141,7 +1116,7 @@ describe("marketplace listing runtime", () => {
     const db = {
       query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
         if (sql.includes("INSERT INTO marketplace_supply_locations")) {
-          return { rows: [] };
+          return { rows: [{ storage_location_id: String(values[0]) }] };
         }
 
         if (sql.includes("INSERT INTO marketplace_supply_items")) {
@@ -1159,7 +1134,7 @@ describe("marketplace listing runtime", () => {
             shipFromAddress: shipFromAddress,
             totalQuantity: Number(values[6]),
           });
-          return { rows: [] };
+          return { rows: [{ item_id: String(values[0]) }] };
         }
 
         if (sql.includes("FROM marketplace_supply_items AS item")) {
@@ -1208,6 +1183,7 @@ describe("marketplace listing runtime", () => {
       commercialTermsResolver: {
         resolveListingTerms,
       } as never,
+      inventoryItemGradedCardAuthority: rawInventoryItem,
     });
 
     const result = await services.createBatchDraftListingFromInventorySnapshot(
@@ -1294,39 +1270,41 @@ describe("marketplace listing runtime", () => {
     ).rejects.toThrow("Listing quantity caps cannot exceed created available inventory.");
   });
 
-  it("rejects snapshot listing caps above Inventory-reported available quantity", async () => {
+  it("checks a snapshot listing's cap against the quantity Inventory says no hold covers", async () => {
     const { eventStore } = createInMemoryEventStore();
+    const query = vi.fn(async () => ({ rows: [] }));
+    const held = {
+      accountId: "acc_seller",
+      inventoryItemId: "inv_held",
+      catalogItemId: "cat_1",
+      productId: "cat_1::",
+      selectedOptions: [],
+      storageLocationId: "loc_1",
+      storageLocationName: "Held shelf",
+      shipFromCode: "CHI",
+      shipFromAddress,
+      totalQuantity: 3,
+      acquisitionCostAmount: null,
+      priceAmount: "5.00",
+      priceCurrencyCode: "USD",
+      quantityCap: 2,
+    };
     const services = createMarketplaceListingRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+      db: { query } as never,
       commercialTermsResolver: {
         resolveListingTerms: vi.fn(),
       } as never,
+      inventoryItemGradedCardAuthority: rawInventoryItem,
+      // The request leaves the available quantity out, which would default to its total of 3.
+      inventoryCurrentItemAuthority: inventoryRecording(held, { availableQuantity: 1 }),
     });
 
     await expect(
-      services.createListingFromInventorySnapshot(
-        {
-          accountId: "acc_seller",
-          inventoryItemId: "inv_held",
-          catalogItemId: "cat_1",
-          productId: "cat_1::",
-          selectedOptions: [],
-          storageLocationId: "loc_1",
-          storageLocationName: "Held shelf",
-          shipFromCode: "CHI",
-          shipFromAddress,
-          totalQuantity: 3,
-          availableQuantity: 1,
-          acquisitionCostAmount: null,
-          priceAmount: "5.00",
-          priceCurrencyCode: "USD",
-          quantityCap: 2,
-        },
-        context,
-      ),
+      services.createListingFromInventorySnapshot(listingTestCommand("listing.create", held), context),
     ).rejects.toThrow("Listing quantity caps cannot exceed available listing stock.");
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("uses the compiled Listing Evidence Policy when no policy runtime is wired", async () => {
@@ -1381,24 +1359,24 @@ describe("marketplace listing runtime", () => {
     });
 
     const created = await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_1",
         priceAmount: "100.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_default_threshold" as never,
-      },
+      }),
       context,
     );
 
     await expect(
       services.publishListing(
-        {
+        listingTestCommand("listing.publish", {
           accountId: "acc_seller",
           listingId: "lst_default_threshold",
           feeQuoteFingerprint: created.feeQuoteFingerprint,
-        },
+        }),
         context,
       ),
     ).resolves.toMatchObject({ listingId: "lst_default_threshold" });
@@ -1623,7 +1601,7 @@ describe("marketplace listing runtime", () => {
         publicationScope: "channel-only" as const,
         listingIdOverride: "lst_channel" as never,
       };
-      const result = await services.createListing(params, context);
+      const result = await services.createListing(listingTestCommand("listing.create", params), context);
       expect(result.state).toEqual(await services.loadListingState("lst_channel"));
       expect(result.state).toMatchObject({
         status: "draft",
@@ -1636,29 +1614,44 @@ describe("marketplace listing runtime", () => {
       });
       const owned = { accountId: "acc_seller", listingId: "lst_channel" };
       for (const command of [
-        () => services.publishListing(owned, context),
-        () => services.updateListingPrice({ ...owned, priceAmount: "25.00", priceCurrencyCode: "USD" }, context),
-        () => services.updateListingQuantityCap({ ...owned, quantityCap: 2 }, context),
-        () => services.updateListingPurchaseLimits({ ...owned, purchaseLimits: { maxUnitsPerOrder: 1 } }, context),
+        () => services.publishListing(listingTestCommand("listing.publish", owned), context),
+        () =>
+          services.updateListingPrice(
+            listingTestCommand("listing.update-price", { ...owned, priceAmount: "25.00", priceCurrencyCode: "USD" }),
+            context,
+          ),
+        () =>
+          services.updateListingQuantityCap(
+            listingTestCommand("listing.update-quantity", { ...owned, quantityCap: 2 }),
+            context,
+          ),
+        () =>
+          services.updateListingPurchaseLimits(
+            listingTestCommand("listing.update-purchase-limits", { ...owned, purchaseLimits: { maxUnitsPerOrder: 1 } }),
+            context,
+          ),
       ])
         await expect(command()).rejects.toThrow("channel-only");
       expect(
         await services.applyBulkListingPriceUpdates(
-          {
+          listingBulkTestCommand({
             accountId: "acc_seller",
             updates: [{ listingId: "lst_channel", priceAmount: "25.00", priceCurrencyCode: "USD" }],
-          },
+          }),
           context,
         ),
       ).toMatchObject([{ outcome: "error", message: expect.stringContaining("channel-only") }]);
       expect(terms.resolveListingTerms).not.toHaveBeenCalled();
       expect(terms.openListingTermsSession).not.toHaveBeenCalled();
       expect(await eventStore.readStream({ streamId: "marketplace.listing-lst_channel" })).toHaveLength(1);
-      expect(await services.createListing(params, context)).toEqual(result);
-      await expect(services.createListing({ ...params, publicationScope: "native" }, context)).rejects.toThrow(
-        "scope cannot change",
-      );
-      await services.withdrawListing(owned, context);
+      expect(await services.createListing(listingTestCommand("listing.create", params), context)).toEqual(result);
+      await expect(
+        services.createListing(
+          listingTestCommand("listing.create", { ...params, publicationScope: "native" }),
+          context,
+        ),
+      ).rejects.toThrow("scope cannot change");
+      await services.withdrawListing(listingTestCommand("listing.withdraw", owned), context);
       expect(await services.loadListingState("lst_channel")).toMatchObject({
         status: "withdrawn",
         publicationScope: "channel-only",
@@ -1675,14 +1668,14 @@ describe("marketplace listing runtime", () => {
         commercialTermsResolver: termsResolver as never,
       });
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_founder_preserved" as never,
-        },
+        }),
         context,
       );
       const created = await services.loadListingState("lst_founder_preserved");
@@ -1690,20 +1683,20 @@ describe("marketplace listing runtime", () => {
 
       await expect(
         services.applyBulkListingPriceUpdates(
-          {
+          listingBulkTestCommand({
             accountId: "acc_seller",
             updates: [{ listingId: "lst_founder_preserved", priceAmount: "25.00", priceCurrencyCode: "USD" }],
-          },
+          }),
           context,
         ),
       ).resolves.toEqual([{ listingId: "lst_founder_preserved", outcome: "applied", version: 2 }]);
 
       await expect(
         services.applyBulkListingPriceUpdates(
-          {
+          listingBulkTestCommand({
             accountId: "acc_seller",
             updates: [{ listingId: "lst_founder_preserved", priceAmount: "25.00", priceCurrencyCode: "EUR" }],
-          },
+          }),
           context,
         ),
       ).resolves.toEqual([{ listingId: "lst_founder_preserved", outcome: "applied", version: 3 }]);
@@ -1738,14 +1731,14 @@ describe("marketplace listing runtime", () => {
         commercialTermsResolver: termsResolver as never,
       });
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_nonzero_requote" as never,
-        },
+        }),
         context,
       );
       const created = await services.loadListingState("lst_nonzero_requote");
@@ -1753,10 +1746,10 @@ describe("marketplace listing runtime", () => {
       termsResolver.useTerms(nonzeroCurrentTerms);
 
       await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [{ listingId: "lst_nonzero_requote", priceAmount: "40.00", priceCurrencyCode: "USD" }],
-        },
+        }),
         context,
       );
 
@@ -1782,14 +1775,14 @@ describe("marketplace listing runtime", () => {
         commercialTermsResolver: termsResolver as never,
       });
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_multi_tranche" as never,
-        },
+        }),
         context,
       );
       const restockTerms = {
@@ -1801,12 +1794,12 @@ describe("marketplace listing runtime", () => {
       termsResolver.useTerms(restockTerms);
       const restockQuote = await services.previewListingTerms({ accountId: "acc_seller", priceAmount: "20.00" });
       await services.updateListingQuantityCap(
-        {
+        listingTestCommand("listing.update-quantity", {
           accountId: "acc_seller",
           listingId: "lst_multi_tranche",
           quantityCap: 3,
           feeQuoteFingerprint: restockQuote.fee_quote_fingerprint,
-        },
+        }),
         context,
       );
       const before = await services.loadListingState("lst_multi_tranche");
@@ -1817,10 +1810,10 @@ describe("marketplace listing runtime", () => {
       });
 
       await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [{ listingId: "lst_multi_tranche", priceAmount: "30.00", priceCurrencyCode: "USD" }],
-        },
+        }),
         context,
       );
 
@@ -1848,14 +1841,14 @@ describe("marketplace listing runtime", () => {
       });
       const listingId = `lst_caller_${callerShape}`;
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: listingId as never,
-        },
+        }),
         context,
       );
       termsResolver.useTerms(nonzeroCurrentTerms);
@@ -1881,7 +1874,10 @@ describe("marketplace listing runtime", () => {
       };
 
       await expect(
-        services.applyBulkListingPriceUpdates({ accountId: "acc_seller", updates: [update] }, context),
+        services.applyBulkListingPriceUpdates(
+          listingBulkTestCommand({ accountId: "acc_seller", updates: [update] }),
+          context,
+        ),
       ).resolves.toMatchObject([{ listingId, outcome: "applied" }]);
       expect((await readPriceUpdatedPayload(eventStore, listingId)).feeLocks[0]?.terms).toEqual(syntheticFounderTerms);
     });
@@ -1897,27 +1893,27 @@ describe("marketplace listing runtime", () => {
       });
 
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_owned" as never,
-        },
+        }),
         context,
       );
 
       await expect(
         services.createListing(
-          {
+          listingTestCommand("listing.create", {
             accountId: "acc_intruder" as never,
             inventoryItemId: "inv_1",
             priceAmount: "20.00",
             priceCurrencyCode: "USD",
             quantityCap: 1,
             listingIdOverride: "lst_owned" as never,
-          },
+          }),
           context,
         ),
       ).rejects.toThrow("Listing not found.");
@@ -1935,19 +1931,22 @@ describe("marketplace listing runtime", () => {
 
       for (const listingId of ["lst_bulk_1", "lst_bulk_2", "lst_bulk_3"]) {
         await services.createListing(
-          {
+          listingTestCommand("listing.create", {
             accountId: "acc_seller" as never,
             inventoryItemId: "inv_1",
             priceAmount: "20.00",
             priceCurrencyCode: "USD",
             quantityCap: 1,
             listingIdOverride: listingId as never,
-          },
+          }),
           context,
         );
       }
       // lst_bulk_3 is withdrawn -- its later bulk price update must isolate to an "error" outcome.
-      await services.withdrawListing({ accountId: "acc_seller", listingId: "lst_bulk_3" }, context);
+      await services.withdrawListing(
+        listingTestCommand("listing.withdraw", { accountId: "acc_seller", listingId: "lst_bulk_3" }),
+        context,
+      );
 
       const [changedQuote, sameQuote, withdrawnQuote] = await Promise.all([
         services.previewListingTerms({ accountId: "acc_seller", priceAmount: "25.00" }),
@@ -1956,7 +1955,7 @@ describe("marketplace listing runtime", () => {
       ]);
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [
             {
@@ -1978,7 +1977,7 @@ describe("marketplace listing runtime", () => {
               feeQuoteFingerprint: withdrawnQuote.fee_quote_fingerprint,
             },
           ],
-        },
+        }),
         context,
       );
 
@@ -2013,28 +2012,33 @@ describe("marketplace listing runtime", () => {
         commercialTermsResolver: bulkTermsResolver() as never,
       });
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_manual_wins" as never,
-        },
+        }),
         context,
       );
       await services.updateListingPrice(
-        { accountId: "acc_seller", listingId: "lst_manual_wins", priceAmount: "22.00", priceCurrencyCode: "USD" },
+        listingTestCommand("listing.update-price", {
+          accountId: "acc_seller",
+          listingId: "lst_manual_wins",
+          priceAmount: "22.00",
+          priceCurrencyCode: "USD",
+        }),
         context,
       );
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [
             { listingId: "lst_manual_wins", priceAmount: "18.00", priceCurrencyCode: "USD", expectedVersion: 1 },
           ],
-        },
+        }),
         context,
       );
 
@@ -2058,19 +2062,19 @@ describe("marketplace listing runtime", () => {
         commercialTermsResolver: bulkTermsResolver() as never,
       });
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "10.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_authoritative_tolerance" as never,
-        },
+        }),
         context,
       );
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [
             {
@@ -2082,7 +2086,7 @@ describe("marketplace listing runtime", () => {
               idempotencyKey: "repricing:round:product:listing:price",
             },
           ],
-        },
+        }),
         context,
       );
 
@@ -2102,14 +2106,14 @@ describe("marketplace listing runtime", () => {
         commercialTermsResolver: bulkTermsResolver() as never,
       });
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "100.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_retry_once" as never,
-        },
+        }),
         context,
       );
       const mutation = {
@@ -2147,14 +2151,14 @@ describe("marketplace listing runtime", () => {
       const listingId = "lst_complete_history";
       const idempotencyKey = "repricing:complete-history:lst_complete_history:price";
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "100.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: listingId as never,
-        },
+        }),
         context,
       );
       const createdPayload = streams.get(`marketplace.listing-${listingId}`)?.[0]?.payload as {
@@ -2194,7 +2198,7 @@ describe("marketplace listing runtime", () => {
 
       await expect(
         services.applyBulkListingPriceUpdates(
-          {
+          listingBulkTestCommand({
             accountId: "acc_seller",
             updates: [
               {
@@ -2205,7 +2209,7 @@ describe("marketplace listing runtime", () => {
                 idempotencyKey,
               },
             ],
-          },
+          }),
           context,
         ),
       ).resolves.toEqual([{ listingId, outcome: "applied", version: 501 }]);
@@ -2229,19 +2233,19 @@ describe("marketplace listing runtime", () => {
       });
 
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_1",
           priceAmount: "20.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: "lst_owned" as never,
-        },
+        }),
         context,
       );
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [
             {
@@ -2257,7 +2261,7 @@ describe("marketplace listing runtime", () => {
               feeQuoteFingerprint: "stale-too",
             },
           ],
-        },
+        }),
         context,
       );
 
@@ -2296,14 +2300,14 @@ describe("marketplace listing runtime", () => {
       const listingIds = ["lst_chunk_1", "lst_chunk_2", "lst_chunk_3"];
       for (const listingId of listingIds) {
         await services.createListing(
-          {
+          listingTestCommand("listing.create", {
             accountId: "acc_seller" as never,
             inventoryItemId: "inv_1",
             priceAmount: "20.00",
             priceCurrencyCode: "USD",
             quantityCap: 1,
             listingIdOverride: listingId as never,
-          },
+          }),
           context,
         );
       }
@@ -2315,7 +2319,7 @@ describe("marketplace listing runtime", () => {
       );
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: listingIds.map((listingId, index) => ({
             listingId,
@@ -2323,7 +2327,7 @@ describe("marketplace listing runtime", () => {
             priceCurrencyCode: "USD",
             feeQuoteFingerprint: quotes[index]!.fee_quote_fingerprint,
           })),
-        },
+        }),
         context,
       );
 
@@ -2350,27 +2354,27 @@ describe("marketplace listing runtime", () => {
       const listingIds = ["lst_session_1", "lst_session_2", "lst_session_3", "lst_session_4", "lst_session_5"];
       for (const listingId of listingIds) {
         await services.createListing(
-          {
+          listingTestCommand("listing.create", {
             accountId: "acc_seller" as never,
             inventoryItemId: "inv_1",
             priceAmount: "20.00",
             priceCurrencyCode: "USD",
             quantityCap: 1,
             listingIdOverride: listingId as never,
-          },
+          }),
           context,
         );
       }
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: listingIds.map((listingId, index) => ({
             listingId,
             priceAmount: `${21 + index}.00`,
             priceCurrencyCode: "USD",
           })),
-        },
+        }),
         context,
       );
 
@@ -2447,26 +2451,26 @@ describe("marketplace listing runtime", () => {
       const listingIds = ["lst_revision_1", "lst_revision_2"];
       for (const listingId of listingIds) {
         await services.createListing(
-          {
+          listingTestCommand("listing.create", {
             accountId: "acc_seller" as never,
             inventoryItemId: "inv_1",
             priceAmount: "20.00",
             priceCurrencyCode: "USD",
             quantityCap: 1,
             listingIdOverride: listingId as never,
-          },
+          }),
           context,
         );
       }
 
       const outcomes = await services.applyBulkListingPriceUpdates(
-        {
+        listingBulkTestCommand({
           accountId: "acc_seller",
           updates: [
             { listingId: "lst_revision_1", priceAmount: "21.00", priceCurrencyCode: "USD" },
             { listingId: "lst_revision_2", priceAmount: "22.00", priceCurrencyCode: "USD" },
           ],
-        },
+        }),
         context,
       );
 
@@ -2499,7 +2503,10 @@ describe("marketplace listing runtime", () => {
       });
 
       await expect(
-        services.applyBulkListingPriceUpdates({ accountId: "acc_seller", updates: [] }, context),
+        services.applyBulkListingPriceUpdates(
+          listingBulkTestCommand({ accountId: "acc_seller", updates: [] }),
+          context,
+        ),
       ).resolves.toEqual([]);
     });
   });
@@ -2695,17 +2702,20 @@ describe("inventory capacity recovery", () => {
       reconcile: () => services.reconcileInventoryCapacity("inv_shared"),
       create: async (listingId: string, quantityCap = 1) => {
         await services.createListing(
-          {
+          listingTestCommand("listing.create", {
             accountId: "acc_seller" as never,
             inventoryItemId: "inv_shared",
             priceAmount: "10.00",
             priceCurrencyCode: "USD",
             quantityCap,
             listingIdOverride: listingId as never,
-          },
+          }),
           context,
         );
-        await services.publishListing({ accountId: "acc_seller", listingId }, context);
+        await services.publishListing(
+          listingTestCommand("listing.publish", { accountId: "acc_seller", listingId }),
+          context,
+        );
       },
     };
   }
@@ -2713,12 +2723,29 @@ describe("inventory capacity recovery", () => {
   it("includes every recovery candidate beyond the first seller-listings page", async () => {
     const f = fixture(51);
     for (let i = 0; i < 51; i += 1) await f.create(`lst_page_${String(i).padStart(3, "0")}`);
+    await f.services.publishListing(
+      listingTestCommand("listing.publish", {
+        accountId: "acc_seller",
+        listingId: "lst_page_000",
+        idempotencyKey: "repricing:round:product:lst_page_000:publish",
+      }),
+      context,
+    );
+    expect(f.allEvents.filter((event) => event.eventType === "marketplace.listing.published")).toHaveLength(51);
     f.setAvailable(0);
     await f.reconcile();
     f.setAvailable(51);
     await f.reconcile();
     expect((await f.services.loadListingState("lst_page_050")).status).toBe("active");
     expect(f.allEvents.filter((event) => event.eventType === "marketplace.listing.published")).toHaveLength(102);
+    for (const event of f.allEvents.filter((event) => event.eventType === "marketplace.listing.published")) {
+      expect(event.payload).toEqual({
+        listingId: expect.any(String),
+        sellerAccountId: "acc_seller",
+        publishedAt: expect.any(String),
+      });
+      expect(Number.isFinite(Date.parse(event.payload.publishedAt as string))).toBe(true);
+    }
   });
 
   it("never activates a moderated Listing or a channel-only Listing", async () => {
@@ -2734,7 +2761,7 @@ describe("inventory capacity recovery", () => {
       context,
     );
     await f.services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_shared",
         priceAmount: "10.00",
@@ -2742,7 +2769,7 @@ describe("inventory capacity recovery", () => {
         quantityCap: 1,
         listingIdOverride: "lst_channel_only" as never,
         publicationScope: "channel-only",
-      },
+      }),
       context,
     );
     const count = f.allEvents.length;
@@ -2817,8 +2844,8 @@ describe("inventory capacity recovery", () => {
       f.setAvailable(1);
       f.race(async () => {
         const params = { accountId: "acc_seller", listingId: "lst_race" };
-        if (action === "pause") await f.services.pauseListing(params, context);
-        else await f.services.withdrawListing(params, context);
+        if (action === "pause") await f.services.pauseListing(listingTestCommand("listing.pause", params), context);
+        else await f.services.withdrawListing(listingTestCommand("listing.withdraw", params), context);
       });
       await f.reconcile();
       expect(await f.services.loadListingState("lst_race")).toMatchObject({
@@ -2837,7 +2864,11 @@ describe("inventory capacity recovery", () => {
     f.setAvailable(1);
     f.race(async () => {
       await f.services.updateListingPurchaseLimits(
-        { accountId: "acc_seller", listingId: "lst_revision", purchaseLimits: { maxUnitsPerOrder: 1 } },
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId: "lst_revision",
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
         context,
       );
     });
@@ -2876,7 +2907,12 @@ describe("inventory capacity recovery", () => {
     await f.reconcile();
     f.setAvailable(1);
     await f.services.disableSellerListingAvailability(
-      { accountId: "acc_seller", reasonCategory: "travel", availableAgainOn: null },
+      listingTestCommand("seller.availability", {
+        status: "unavailable",
+        accountId: "acc_seller",
+        reasonCategory: "travel",
+        availableAgainOn: null,
+      }),
       context,
     );
     await f.reconcile();
@@ -2884,7 +2920,10 @@ describe("inventory capacity recovery", () => {
       status: "paused",
       inventoryCapacityRecoveryBlock: "seller-away",
     });
-    await f.services.enableSellerListingAvailability({ accountId: "acc_seller" }, context);
+    await f.services.enableSellerListingAvailability(
+      listingTestCommand("seller.availability", { status: "available", accountId: "acc_seller" }),
+      context,
+    );
     await f.reconcile();
     expect((await f.services.loadListingState("lst_away")).status).toBe("active");
   });
@@ -2950,17 +2989,20 @@ describe("inventory capacity recovery", () => {
       } as never,
     });
     await services.createListing(
-      {
+      listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
         inventoryItemId: "inv_capacity",
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 1,
         listingIdOverride: "lst_capacity" as never,
-      },
+      }),
       context,
     );
-    await services.publishListing({ accountId: "acc_seller", listingId: "lst_capacity" }, context);
+    await services.publishListing(
+      listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_capacity" }),
+      context,
+    );
     const original = await services.loadListingState("lst_capacity");
     availableQuantity = 0;
     await services.reconcileInventoryCapacity("inv_capacity");
@@ -3059,7 +3101,13 @@ describe("issue-5258-marketplace-ac2 Listing Evidence description pre-check", ()
     const { allEvents, putObject, services, createParams } = createFixture();
 
     await expect(
-      services.createListing({ ...createParams, listingPhotoUploads: [upload("Front javascript:alert(1)")] }, context),
+      services.createListing(
+        listingTestCommand("listing.create", {
+          ...createParams,
+          listingPhotoUploads: [upload("Front javascript:alert(1)")],
+        }),
+        context,
+      ),
     ).rejects.toMatchObject({ name: "AuthoredTextRejectedError", code: "text_unsafe_link" });
     expect(putObject).not.toHaveBeenCalled();
     expect(allEvents).toHaveLength(0);
@@ -3067,7 +3115,7 @@ describe("issue-5258-marketplace-ac2 Listing Evidence description pre-check", ()
 
   it("rejects an unsafe replacement description before image work", async () => {
     const { allEvents, putObject, services, createParams } = createFixture();
-    await services.createListing(createParams, context);
+    await services.createListing(listingTestCommand("listing.create", createParams), context);
     await services.commandHandler({
       streamId: "marketplace.listing-lst_alt",
       command: { type: "AddListingPhotos", photos: [listingPhoto] as never },
@@ -3152,21 +3200,28 @@ describe("inventory capacity recovery revision races", () => {
     });
     const create = async (listingId: string) => {
       await services.createListing(
-        {
+        listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,
           inventoryItemId: "inv_probe",
           priceAmount: "10.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
           listingIdOverride: listingId as never,
-        },
+        }),
         context,
       );
-      await services.publishListing({ accountId: "acc_seller", listingId }, context);
+      await services.publishListing(
+        listingTestCommand("listing.publish", { accountId: "acc_seller", listingId }),
+        context,
+      );
     };
     const sellerEdit = (listingId: string) =>
       services.updateListingPurchaseLimits(
-        { accountId: "acc_seller", listingId, purchaseLimits: { maxUnitsPerOrder: 1 } },
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId,
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
         context,
       );
     return {
@@ -3211,5 +3266,1173 @@ describe("inventory capacity recovery revision races", () => {
       status: "paused",
       block: null,
     });
+  });
+});
+
+/** Inventory's answer for a raw item the account owns, for fixtures whose subject is not Graded Item Details. */
+const rawInventoryItem = { resolve: async () => ({ gradedCard: null, selectedOptions: [] }) };
+
+type InventoryCurrentItemAnswer = Awaited<
+  ReturnType<
+    NonNullable<Parameters<typeof createMarketplaceListingRuntime>[0]["inventoryCurrentItemAuthority"]>["resolve"]
+  >
+>;
+
+/** Inventory's current record for the item a snapshot fixture describes, so that snapshot matches it. */
+function inventoryRecording(
+  snapshot: Readonly<{
+    catalogItemId: string;
+    productId: string;
+    storageLocationId: string;
+    storageLocationName: string;
+    shipFromCode: string;
+    shipFromAddress: typeof shipFromAddress;
+    totalQuantity: number;
+    availableQuantity?: number;
+    acquisitionCostAmount: string | null;
+  }>,
+  changes: Partial<NonNullable<InventoryCurrentItemAnswer>> = {},
+) {
+  return {
+    resolve: vi.fn(
+      async (): Promise<InventoryCurrentItemAnswer> => ({
+        catalogItemId: snapshot.catalogItemId,
+        productId: snapshot.productId,
+        storageLocation: {
+          storageLocationId: snapshot.storageLocationId,
+          name: snapshot.storageLocationName,
+          shipFromCode: snapshot.shipFromCode,
+          shipFromAddress: snapshot.shipFromAddress,
+          status: "active",
+        },
+        totalQuantity: snapshot.totalQuantity,
+        availableQuantity: snapshot.availableQuantity ?? snapshot.totalQuantity,
+        acquisitionCostAmount: snapshot.acquisitionCostAmount,
+        acquisitionCostCurrencyCode: null,
+        ...changes,
+      }),
+    ),
+  };
+}
+
+describe("native Listing creation requires a resolved shipping measure", () => {
+  function createFixture(memory = createInMemoryEventStore()) {
+    let measure: typeof productMeasureSnapshot | null = null;
+    const resolveListingTerms = vi.fn(async ({ amount, accountId }) => ({
+      accountId,
+      accountType: "business" as const,
+      basisAmount: amount,
+      marketplaceSalesFeeUnitAmount: "1.00",
+      sellerNetUnitAmount: "19.00",
+      scheduleId: "cts_default",
+      agreementId: null,
+      resolvedAt: "2026-04-17T00:00:00.000Z",
+    }));
+    const putObject = vi.fn();
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("INSERT INTO marketplace_supply_locations"))
+          return { rows: [{ storage_location_id: "loc_1" }] };
+        if (sql.includes("INSERT INTO marketplace_supply_items")) return { rows: [{ item_id: "inv_1" }] };
+        if (sql.includes("FROM marketplace_supply_items AS item")) {
+          return {
+            rows: [
+              {
+                item_id: "inv_1",
+                account_id: "acc_seller",
+                catalog_catalog_item_id: "cat_1",
+                product_id: "cat_1::",
+                item_title: "Charizard",
+                item_subtitle: null,
+                selected_options: [],
+                product_summary: null,
+                product_measure_snapshot: measure,
+                storage_location_name: "North shelf",
+                ship_from_code: "CHI",
+                ship_from_address: shipFromAddress,
+                available_quantity: 2,
+              },
+            ],
+          };
+        }
+        if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
+          return { rows: [{ quantity_cap: "0" }] };
+        }
+        throw new Error(`Unexpected query in test: ${sql}`);
+      }),
+    };
+    const services = createMarketplaceListingRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      commercialTermsResolver: { resolveListingTerms } as never,
+      inventoryItemGradedCardAuthority: rawInventoryItem,
+      inventoryCurrentItemAuthority: inventoryRecording(inventorySnapshot),
+      listingPhotoStorage: { getObject: vi.fn(), putObject },
+    });
+    return {
+      ...memory,
+      services,
+      resolveListingTerms,
+      putObject,
+      /** The supply mirror applies the measure, as it does once Catalog publishes one for the Product. */
+      resolveMeasure: () => {
+        measure = productMeasureSnapshot;
+      },
+    };
+  }
+
+  const createParams = {
+    accountId: "acc_seller" as never,
+    inventoryItemId: "inv_1",
+    priceAmount: "20.00",
+    priceCurrencyCode: "USD",
+    quantityCap: 1,
+  };
+  const inventorySnapshot = {
+    ...createParams,
+    catalogItemId: "cat_1",
+    productId: "cat_1::",
+    selectedOptions: [],
+    storageLocationId: "loc_1",
+    storageLocationName: "North shelf",
+    shipFromCode: "CHI",
+    shipFromAddress,
+    totalQuantity: 2,
+    acquisitionCostAmount: null,
+  };
+  type Services = ReturnType<typeof createFixture>["services"];
+  /** Each entry builds one request and returns the call that sends it, so a retry repeats the same attempt. */
+  const creators = {
+    createListing: (services: Services) => {
+      const command = listingTestCommand("listing.create", createParams);
+      return () => services.createListing(command, context);
+    },
+    createListingFromInventorySnapshot: (services: Services) => {
+      const command = listingTestCommand("listing.create", inventorySnapshot);
+      return () => services.createListingFromInventorySnapshot(command, context);
+    },
+    createBatchDraftListingFromInventorySnapshot: (services: Services) => () =>
+      services.createBatchDraftListingFromInventorySnapshot(
+        {
+          ...inventorySnapshot,
+          importBatchId: "imb_1",
+          importRowId: "imr_1",
+          listingIdOverride: "lst_batch_measure" as never,
+        },
+        context,
+      ),
+  };
+  const createdEvents = (events: readonly StoredEvent[]) =>
+    events.filter((event) => event.eventType === "marketplace.listing.created");
+  const refusal = {
+    name: "MarketplaceListingDomainError",
+    code: "shipping-measure-missing",
+    message: "Listings require a resolved shipping measure before creation.",
+  };
+
+  it.each(Object.keys(creators) as (keyof typeof creators)[])(
+    "refuses %s before any fee quote or append, then creates the draft on the same attempt",
+    async (creator) => {
+      const { allEvents, services, resolveListingTerms, resolveMeasure } = createFixture();
+      const create = creators[creator](services);
+
+      await expect(create()).rejects.toMatchObject(refusal);
+      expect(resolveListingTerms).not.toHaveBeenCalled();
+      expect(allEvents).toHaveLength(0);
+
+      resolveMeasure();
+      const created = await create();
+      expect(created.version).toBe(1);
+      expect(createdEvents(allEvents).map((event) => event.payload)).toMatchObject([
+        { listingId: created.listingId, productMeasureSnapshot },
+      ]);
+      await expect(services.loadListingState(created.listingId)).resolves.toMatchObject({
+        status: "draft",
+        productMeasureSnapshot,
+      });
+    },
+  );
+
+  it("refuses before any photo work, storing and appending nothing", async () => {
+    const { allEvents, services, resolveListingTerms, putObject } = createFixture();
+
+    await expect(
+      services.createListing(
+        listingTestCommand("listing.create", {
+          ...createParams,
+          listingPhotoUploads: [
+            { body: new Uint8Array([1, 2, 3]), contentType: "image/png", originalFilename: "front.png", altText: null },
+          ],
+        }),
+        context,
+      ),
+    ).rejects.toMatchObject(refusal);
+    expect(putObject).not.toHaveBeenCalled();
+    expect(resolveListingTerms).not.toHaveBeenCalled();
+    expect(allEvents).toHaveLength(0);
+  });
+
+  it("creates a channel-only Listing for supply without a shipping measure", async () => {
+    const { allEvents, services, resolveListingTerms } = createFixture();
+
+    const created = await services.createListing(
+      listingTestCommand("listing.create", { ...createParams, publicationScope: "channel-only" as const }),
+      context,
+    );
+
+    expect(created.state).toMatchObject({ publicationScope: "channel-only", productMeasureSnapshot: null });
+    expect(resolveListingTerms).not.toHaveBeenCalled();
+    expect(createdEvents(allEvents)).toHaveLength(1);
+  });
+
+  it("rejects publication of a stored draft that lacks a resolved shipping measure", async () => {
+    const source = createFixture();
+    source.resolveMeasure();
+    await source.services.createListing(
+      listingTestCommand("listing.create", { ...createParams, listingIdOverride: "lst_missing_measure" as never }),
+      context,
+    );
+    const stored = createdEvents(source.allEvents)[0]!;
+    // The same creation fact as it was stored before native creation required a measure.
+    const { eventStore, services } = createFixture();
+    await eventStore.appendToStream({
+      streamId: stored.streamId,
+      expectedVersion: 0,
+      context,
+      events: [{ eventType: stored.eventType, payload: { ...stored.payload, productMeasureSnapshot: null } }],
+    });
+
+    await expect(services.loadListingState("lst_missing_measure")).resolves.toMatchObject({
+      status: "draft",
+      productMeasureSnapshot: null,
+    });
+    await expect(
+      services.publishListing(
+        listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_missing_measure" }),
+        context,
+      ),
+    ).rejects.toThrow("Listings require a resolved shipping measure before publication.");
+  });
+});
+
+describe("an inventory snapshot changes only supply mirror rows its account owns", () => {
+  const LOCATION_WRITE = "INSERT INTO marketplace_supply_locations";
+  const ITEM_WRITE = "INSERT INTO marketplace_supply_items";
+
+  /** `refused` names the mirror write that finds its row under another account and so returns no row. */
+  function createFixture(refused: "location" | "item" | null) {
+    const memory = createInMemoryEventStore();
+    const resolveListingTerms = vi.fn(async ({ amount, accountId }) => ({
+      accountId,
+      accountType: "business" as const,
+      basisAmount: amount,
+      marketplaceSalesFeeUnitAmount: "1.00",
+      sellerNetUnitAmount: "19.00",
+      scheduleId: "cts_default",
+      agreementId: null,
+      resolvedAt: "2026-04-17T00:00:00.000Z",
+    }));
+    const statements: string[] = [];
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        statements.push(sql);
+        if (sql.includes(LOCATION_WRITE)) {
+          return { rows: refused === "location" ? [] : [{ storage_location_id: "loc_1" }] };
+        }
+        if (sql.includes(ITEM_WRITE)) return { rows: refused === "item" ? [] : [{ item_id: "inv_1" }] };
+        if (sql.includes("FROM marketplace_supply_items AS item")) {
+          return {
+            rows: [
+              {
+                item_id: "inv_1",
+                account_id: "acc_seller",
+                catalog_catalog_item_id: "cat_1",
+                product_id: "cat_1::",
+                item_title: "Charizard",
+                item_subtitle: null,
+                selected_options: [],
+                product_summary: null,
+                product_measure_snapshot: productMeasureSnapshot,
+                storage_location_name: "North shelf",
+                ship_from_code: "CHI",
+                ship_from_address: shipFromAddress,
+                available_quantity: 2,
+              },
+            ],
+          };
+        }
+        if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
+          return { rows: [{ quantity_cap: "0" }] };
+        }
+        throw new Error(`Unexpected query in test: ${sql}`);
+      }),
+    };
+    const services = createMarketplaceListingRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      commercialTermsResolver: { resolveListingTerms } as never,
+      inventoryItemGradedCardAuthority: rawInventoryItem,
+      inventoryCurrentItemAuthority: inventoryRecording(snapshot),
+    });
+    return { ...memory, services, resolveListingTerms, statements };
+  }
+
+  const snapshot = {
+    accountId: "acc_seller" as never,
+    inventoryItemId: "inv_1",
+    priceAmount: "20.00",
+    priceCurrencyCode: "USD",
+    quantityCap: 1,
+    catalogItemId: "cat_1",
+    productId: "cat_1::",
+    selectedOptions: [],
+    storageLocationId: "loc_1",
+    storageLocationName: "North shelf",
+    shipFromCode: "CHI",
+    shipFromAddress,
+    totalQuantity: 2,
+    acquisitionCostAmount: null,
+  };
+  type Services = ReturnType<typeof createFixture>["services"];
+  const creators = {
+    createListingFromInventorySnapshot: (services: Services) =>
+      services.createListingFromInventorySnapshot(listingTestCommand("listing.create", snapshot), context),
+    createBatchDraftListingFromInventorySnapshot: (services: Services) =>
+      services.createBatchDraftListingFromInventorySnapshot(
+        { ...snapshot, importBatchId: "imb_1", importRowId: "imr_1", listingIdOverride: "lst_batch_owned" as never },
+        context,
+      ),
+  };
+  const creatorNames = Object.keys(creators) as (keyof typeof creators)[];
+  const notFound = {
+    name: "MarketplaceListingDomainError",
+    code: "inventory-item-not-found",
+    message: "Inventory item not found.",
+  };
+  const written = (statements: readonly string[], write: string) => statements.filter((sql) => sql.includes(write));
+
+  it.each(creatorNames)(
+    "%s stops at a storage location row another account owns, before the item write, any fee quote or append",
+    async (creator) => {
+      const { allEvents, services, resolveListingTerms, statements } = createFixture("location");
+
+      await expect(creators[creator](services)).rejects.toMatchObject(notFound);
+
+      expect(written(statements, LOCATION_WRITE)).toHaveLength(1);
+      expect(written(statements, ITEM_WRITE)).toHaveLength(0);
+      expect(statements).toHaveLength(1);
+      expect(resolveListingTerms).not.toHaveBeenCalled();
+      expect(allEvents).toHaveLength(0);
+    },
+  );
+
+  it.each(creatorNames)(
+    "%s stops at an inventory item row another account owns, before any fee quote or append",
+    async (creator) => {
+      const { allEvents, services, resolveListingTerms, statements } = createFixture("item");
+
+      await expect(creators[creator](services)).rejects.toMatchObject(notFound);
+
+      expect(statements.map((sql) => (sql.includes(LOCATION_WRITE) ? "location" : "item"))).toEqual([
+        "location",
+        "item",
+      ]);
+      expect(written(statements, ITEM_WRITE)).toHaveLength(1);
+      expect(resolveListingTerms).not.toHaveBeenCalled();
+      expect(allEvents).toHaveLength(0);
+    },
+  );
+
+  it.each(creatorNames)("%s creates the Listing when both rows belong to the account or are new", async (creator) => {
+    const { allEvents, services, statements } = createFixture(null);
+
+    await expect(creators[creator](services)).resolves.toMatchObject({ version: 1 });
+
+    expect(allEvents.filter((event) => event.eventType === "marketplace.listing.created")).toHaveLength(1);
+    // Each write changes an existing row only under the account of the snapshot, and reports whether it wrote.
+    const [location] = written(statements, LOCATION_WRITE);
+    const [item] = written(statements, ITEM_WRITE);
+    expect(location).toMatch(
+      /ON CONFLICT \(storage_location_id\) DO UPDATE SET[\s\S]+WHERE marketplace_supply_locations\.account_id = EXCLUDED\.account_id\s+RETURNING storage_location_id$/,
+    );
+    expect(item).toMatch(
+      /ON CONFLICT \(item_id\) DO UPDATE SET[\s\S]+WHERE marketplace_supply_items\.account_id = EXCLUDED\.account_id\s+RETURNING item_id$/,
+    );
+    // No update can move a row to another account, and the snapshot leaves the stream version alone, so the
+    // first Inventory event still replaces the row.
+    for (const write of [location, item]) expect(write).not.toMatch(/^\s*account_id = /m);
+    expect(item).not.toMatch(/DO UPDATE SET[\s\S]*last_stream_version/);
+  });
+});
+
+/** The launch value keys a Certificate Number Format on the PSA Grading Company Option and none on ACE. */
+const launchPsaRule = LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules.find(
+  (rule) => rule.ruleId === "certificate-format-psa",
+)!;
+const psaOption = launchPsaRule.selector.options[0]!;
+const aceOption = { dimensionId: psaOption.dimensionId, optionId: "chc_seed_grading_company_ace" };
+
+describe("a snapshot create takes Graded Item Details and the selection from Inventory, not from the request", () => {
+  const LOCATION_WRITE = "INSERT INTO marketplace_supply_locations";
+  const ITEM_WRITE = "INSERT INTO marketplace_supply_items";
+  const psa = {
+    gradingCompany: "PSA",
+    grade: "10",
+    certificationNumber: "12345678",
+    population: null,
+    conditionDescriptors: ["Gem Mint"],
+  };
+  const bgs = {
+    gradingCompany: "BGS",
+    grade: "9.5",
+    certificationNumber: "87654321",
+    population: null,
+    conditionDescriptors: [],
+  };
+  type InventoryAnswer = Readonly<{
+    gradedCard: typeof psa | null;
+    selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
+  }> | null;
+
+  /** `inventory` is what the host port answers; the fake mirror row reads back what the item write stored. */
+  function createFixture(
+    inventory: "absent" | (() => Promise<InventoryAnswer>),
+    current: Partial<NonNullable<InventoryCurrentItemAnswer>> = {},
+    currentPort: "present" | "absent" = "present",
+  ) {
+    const memory = createInMemoryEventStore();
+    const order: string[] = [];
+    const itemWrites: unknown[] = [];
+    const selectionWrites: unknown[] = [];
+    const resolveListingTerms = vi.fn(async ({ amount, accountId }) => ({
+      accountId,
+      accountType: "business" as const,
+      basisAmount: amount,
+      marketplaceSalesFeeUnitAmount: "1.00",
+      sellerNetUnitAmount: "19.00",
+      scheduleId: "cts_default",
+      agreementId: null,
+      resolvedAt: "2026-04-17T00:00:00.000Z",
+    }));
+    const evaluate = vi.fn(async (facts: Parameters<typeof evaluateListingEvidencePolicy>[1]) =>
+      evaluateListingEvidencePolicy(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, facts, {
+        policyId: null,
+        policyVersion: null,
+        effectiveFrom: null,
+        effectiveUntil: null,
+      }),
+    );
+    const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+      if (sql.includes(LOCATION_WRITE)) {
+        order.push("location write");
+        return { rows: [{ storage_location_id: "loc_1" }] };
+      }
+      if (sql.includes(ITEM_WRITE)) {
+        order.push("item write");
+        itemWrites.push(values[5]);
+        selectionWrites.push(values[4]);
+        return { rows: [{ item_id: "inv_1" }] };
+      }
+      if (sql.includes("FROM marketplace_supply_items AS item")) {
+        const stored = itemWrites.at(-1);
+        const storedSelection = selectionWrites.at(-1);
+        return {
+          rows: [
+            {
+              item_id: "inv_1",
+              account_id: "acc_seller",
+              catalog_catalog_item_id: "cat_1",
+              product_id: "cat_1::",
+              item_title: "Charizard",
+              item_subtitle: null,
+              selected_options: typeof storedSelection === "string" ? JSON.parse(storedSelection) : null,
+              product_summary: null,
+              product_measure_snapshot: productMeasureSnapshot,
+              graded_card: typeof stored === "string" ? JSON.parse(stored) : null,
+              storage_location_name: "North shelf",
+              ship_from_code: "CHI",
+              ship_from_address: shipFromAddress,
+              available_quantity: 2,
+            },
+          ],
+        };
+      }
+      if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
+        return { rows: [{ quantity_cap: "0" }] };
+      }
+      if (sql.includes("FROM marketplace_catalog_items") || sql.includes("FROM marketplace_account_pages")) {
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected query in test: ${sql}`);
+    });
+    const resolve = vi.fn(async (_input: Readonly<{ accountId: string; inventoryItemId: string }>) => {
+      order.push("inventory read");
+      if (inventory === "absent") throw new Error("The absent port cannot be asked.");
+      return inventory();
+    });
+    const currentAuthority = inventoryRecording(snapshot, current);
+    const services = createMarketplaceListingRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query } as never,
+      commercialTermsResolver: { resolveListingTerms } as never,
+      listingEvidencePolicyEvaluator: { evaluate },
+      ...(inventory === "absent"
+        ? {}
+        : {
+            inventoryItemGradedCardAuthority: { resolve },
+            ...(currentPort === "absent" ? {} : { inventoryCurrentItemAuthority: currentAuthority }),
+          }),
+    });
+    return {
+      ...memory,
+      services,
+      resolveListingTerms,
+      evaluate,
+      query,
+      resolve,
+      currentAuthority,
+      order,
+      itemWrites,
+      selectionWrites,
+    };
+  }
+
+  const snapshot = {
+    accountId: "acc_seller" as never,
+    inventoryItemId: "inv_1",
+    priceAmount: "20.00",
+    priceCurrencyCode: "USD",
+    quantityCap: 1,
+    catalogItemId: "cat_1",
+    productId: "cat_1::",
+    selectedOptions: [],
+    storageLocationId: "loc_1",
+    storageLocationName: "North shelf",
+    shipFromCode: "CHI",
+    shipFromAddress,
+    totalQuantity: 2,
+    acquisitionCostAmount: null,
+  };
+  const notFound = {
+    name: "MarketplaceListingDomainError",
+    code: "inventory-item-not-found",
+    message: "Inventory item not found.",
+  };
+  const unavailable = { name: "Error", code: undefined, message: "Inventory graded item details are unavailable." };
+
+  it.each([
+    { label: "graded for an item Inventory holds as raw", requested: psa, recorded: null },
+    { label: "raw for an item Inventory holds as graded", requested: null, recorded: psa },
+    { label: "nothing for an item Inventory holds as graded", requested: undefined, recorded: psa },
+    { label: "another company, grade and certificate", requested: bgs, recorded: psa },
+  ])(
+    "writes the details Inventory holds to the supply mirror and the Listing when the request says $label",
+    async ({ requested, recorded }) => {
+      const f = createFixture(async () => ({ gradedCard: recorded, selectedOptions: [] }));
+
+      const created = await f.services.createListingFromInventorySnapshot(
+        listingTestCommand("listing.create", {
+          ...snapshot,
+          ...(requested === undefined ? {} : { gradedCard: requested }),
+        }),
+        context,
+      );
+
+      expect(f.resolve).toHaveBeenCalledTimes(1);
+      expect(f.resolve).toHaveBeenCalledWith({ accountId: "acc_seller", inventoryItemId: "inv_1" });
+      // Inventory is asked before either mirror write.
+      expect(f.order).toEqual(["inventory read", "location write", "item write"]);
+      expect(f.itemWrites).toEqual([recorded === null ? null : JSON.stringify(recorded)]);
+      const listingCreated = f.allEvents.filter((event) => event.eventType === "marketplace.listing.created");
+      expect(listingCreated.map((event) => event.payload.gradedCard)).toEqual([recorded]);
+      expect(created.state.gradedCard).toEqual(recorded);
+      expect(f.evaluate.mock.calls.map(([facts]) => facts.gradedItem)).toEqual([recorded !== null]);
+    },
+  );
+
+  const requestedSelections = (["native", "channel-only"] as const).flatMap((publicationScope) => [
+    { publicationScope, label: "no selection", requested: [] },
+    { publicationScope, label: "the ACE Option", requested: [aceOption] },
+  ]);
+  const createdSelections = (events: readonly StoredEvent[]) =>
+    events
+      .filter((event) => event.eventType === "marketplace.listing.created")
+      .map((event) => event.payload.selectedOptions);
+
+  it.each(requestedSelections)(
+    "refuses a $publicationScope Listing whose PSA certificate breaks the launch format when the request sends $label",
+    async ({ publicationScope, requested }) => {
+      const f = createFixture(async () => ({
+        gradedCard: { ...psa, certificationNumber: "1234567" },
+        selectedOptions: [psaOption],
+      }));
+
+      await expect(
+        f.services.createListingFromInventorySnapshot(
+          listingTestCommand("listing.create", { ...snapshot, selectedOptions: requested, publicationScope }),
+          context,
+        ),
+      ).rejects.toThrow("PSA certification numbers must use 8 to 10 digits.");
+
+      // The mirror row holds the selection Inventory recorded, and that row is what the policy is asked about.
+      expect(f.selectionWrites).toEqual([JSON.stringify([psaOption])]);
+      expect(f.evaluate.mock.calls.map(([facts]) => facts.selectedOptions)).toEqual([[psaOption]]);
+      expect(f.allEvents).toHaveLength(0);
+    },
+  );
+
+  it.each(requestedSelections)(
+    "creates a $publicationScope Listing on the selection Inventory holds when the request sends $label",
+    async ({ publicationScope, requested }) => {
+      const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+
+      const created = await f.services.createListingFromInventorySnapshot(
+        listingTestCommand("listing.create", { ...snapshot, selectedOptions: requested, publicationScope }),
+        context,
+      );
+
+      expect(f.selectionWrites).toEqual([JSON.stringify([psaOption])]);
+      expect(f.evaluate.mock.calls.map(([facts]) => facts.selectedOptions)).toEqual([[psaOption]]);
+      expect(createdSelections(f.allEvents)).toEqual([[psaOption]]);
+      expect(created.state).toMatchObject({ publicationScope, selectedOptions: [psaOption], gradedCard: psa });
+    },
+  );
+
+  it("writes an empty selection for an item Inventory recorded without one, whatever the request selects", async () => {
+    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }));
+
+    await f.services.createListingFromInventorySnapshot(
+      listingTestCommand("listing.create", { ...snapshot, selectedOptions: [psaOption] }),
+      context,
+    );
+
+    expect(f.selectionWrites).toEqual(["[]"]);
+    expect(createdSelections(f.allEvents)).toEqual([[]]);
+  });
+
+  it.each([
+    {
+      label: "Inventory does not hold the item for the account",
+      inventory: async () => null,
+      refusal: notFound,
+      asked: 1,
+    },
+    { label: "no Inventory authority is wired", inventory: "absent" as const, refusal: unavailable, asked: 0 },
+    {
+      label: "the Inventory read fails",
+      inventory: async () => {
+        throw new Error("inventory database password=secret");
+      },
+      refusal: unavailable,
+      asked: 1,
+    },
+  ])("refuses when $label, before any supply write, fee quote or append", async ({ inventory, refusal, asked }) => {
+    const f = createFixture(inventory);
+
+    const failure: unknown = await f.services
+      .createListingFromInventorySnapshot(
+        listingTestCommand("listing.create", { ...snapshot, gradedCard: psa }),
+        context,
+      )
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    const { name, message, code } = failure as Error & { code?: string };
+    expect({ name, message, code }).toEqual(refusal);
+    expect(f.resolve).toHaveBeenCalledTimes(asked);
+    expect(f.query).not.toHaveBeenCalled();
+    expect(f.resolveListingTerms).not.toHaveBeenCalled();
+    expect(f.evaluate).not.toHaveBeenCalled();
+    expect(f.allEvents).toHaveLength(0);
+  });
+
+  const otherAddress = { ...shipFromAddress, line1: "9 Other St" };
+  it.each([
+    { label: "another Catalog Item", current: { catalogItemId: "cat_2" } },
+    { label: "another Product", current: { productId: "cat_1::finish:foil" } },
+    {
+      label: "another storage location",
+      current: {
+        storageLocation: {
+          storageLocationId: "loc_2",
+          name: "North shelf",
+          shipFromCode: "CHI",
+          shipFromAddress,
+          status: "active" as const,
+        },
+      },
+    },
+    {
+      label: "a retired storage location",
+      current: {
+        storageLocation: {
+          storageLocationId: "loc_1",
+          name: "North shelf",
+          shipFromCode: "CHI",
+          shipFromAddress,
+          status: "retired" as const,
+        },
+      },
+    },
+    { label: "another total quantity", current: { totalQuantity: 5, availableQuantity: 5 } },
+    { label: "another available quantity", current: { availableQuantity: 1 }, request: { availableQuantity: 2 } },
+  ])(
+    "refuses a snapshot when Inventory records $label, before any supply write or append",
+    async ({ current, request }) => {
+      const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }), current);
+
+      await expect(
+        f.services.createListingFromInventorySnapshot(
+          listingTestCommand("listing.create", { ...snapshot, ...request }),
+          context,
+        ),
+      ).rejects.toMatchObject({ name: "MarketplaceListingRequestError", code: "inventory-snapshot-invalid" });
+
+      expect(f.currentAuthority.resolve).toHaveBeenCalledWith(
+        { accountId: "acc_seller", inventoryItemId: "inv_1" },
+        context,
+      );
+      expect(f.query).not.toHaveBeenCalled();
+      expect(f.resolveListingTerms).not.toHaveBeenCalled();
+      expect(f.allEvents).toHaveLength(0);
+    },
+  );
+
+  it("writes the location name, ship-from details and acquisition cost Inventory records, not the request's", async () => {
+    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }), {
+      storageLocation: {
+        storageLocationId: "loc_1",
+        name: "Back room",
+        shipFromCode: "NYC",
+        shipFromAddress: otherAddress,
+        status: "active",
+      },
+      acquisitionCostAmount: "4.50",
+      acquisitionCostCurrencyCode: "USD",
+    });
+
+    await f.services.createListingFromInventorySnapshot(
+      listingTestCommand("listing.create", { ...snapshot, acquisitionCostAmount: "99.00" }),
+      context,
+    );
+
+    const writes = (marker: string) =>
+      f.query.mock.calls.filter(([sql]) => sql.includes(marker)).map(([, values]) => values);
+    expect(writes(LOCATION_WRITE)).toEqual([
+      ["loc_1", "acc_seller", "Back room", "NYC", JSON.stringify(parseShipFromAddressSnapshot(otherAddress))],
+    ]);
+    expect(writes(ITEM_WRITE).map((values) => values?.slice(6))).toEqual([["loc_1", 2, "4.50", "USD"]]);
+  });
+
+  it("answers a same-key retry with the Listing it created after Inventory's record has changed", async () => {
+    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }));
+    const command = listingTestCommand("listing.create", snapshot);
+    const created = await f.services.createListingFromInventorySnapshot(command, context);
+    const committed = f.allEvents.length;
+    const queried = f.query.mock.calls.length;
+    // An order now holds a unit and the location was retired; neither may turn the retry into a refusal.
+    const recorded = (await f.currentAuthority.resolve())!;
+    f.currentAuthority.resolve.mockResolvedValue({
+      ...recorded,
+      availableQuantity: 1,
+      storageLocation: { ...recorded.storageLocation, status: "retired" },
+    });
+    f.currentAuthority.resolve.mockClear();
+
+    const retried = await f.services.createListingFromInventorySnapshot(command, context);
+
+    expect(retried).toMatchObject({ listingId: created.listingId, version: created.version });
+    expect(f.allEvents).toHaveLength(committed);
+    expect(f.currentAuthority.resolve).not.toHaveBeenCalled();
+    expect(f.query.mock.calls.slice(queried).filter(([sql]) => sql.includes("INSERT INTO"))).toEqual([]);
+  });
+
+  it("keeps the snapshot create closed when only Inventory's current item port is absent", async () => {
+    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }), {}, "absent");
+
+    await expect(
+      f.services.createListingFromInventorySnapshot(listingTestCommand("listing.create", snapshot), context),
+    ).rejects.toThrow("Inventory item details are unavailable.");
+
+    expect(f.query).not.toHaveBeenCalled();
+    expect(f.resolveListingTerms).not.toHaveBeenCalled();
+    expect(f.allEvents).toHaveLength(0);
+  });
+
+  it("asks the authority the Marketplace services were given", async () => {
+    const { createMarketplaceServices } = await import("../../../support/runtime-support/services");
+    const resolve = vi.fn(async (_input: Readonly<{ accountId: string; inventoryItemId: string }>) => null);
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const connect = vi.fn(async (): Promise<never> => {
+      throw new Error("Unexpected transaction");
+    });
+    const { listings } = createMarketplaceServices(
+      { query, connect },
+      { inventoryItemGradedCardAuthority: { resolve } },
+    );
+
+    const failure: unknown = await listings
+      .createListingFromInventorySnapshot(listingTestCommand("listing.create", snapshot), context)
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    const { name, message, code } = failure as Error & { code?: string };
+    expect({ name, message, code }).toEqual(notFound);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(resolve).toHaveBeenCalledWith({ accountId: "acc_seller", inventoryItemId: "inv_1" });
+    // Only the attempt's receipt lookups read the database, before and after the refusal; nothing is written.
+    const statements = (query.mock.calls as unknown as [string][]).map(([sql]) => sql.replace(/\s+/g, " ").trim());
+    expect(statements.length).toBeGreaterThan(0);
+    for (const sql of statements) expect(sql).toMatch(/^SELECT .* FROM event_store_events WHERE stream_id = \$1/);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  const importDraft = {
+    ...snapshot,
+    selectedOptions: [psaOption],
+    importBatchId: "imb_1",
+    importRowId: "imr_1",
+    listingIdOverride: "lst_batch_graded" as never,
+  };
+
+  it.each([psa, null])(
+    "uses Inventory grading (%j) and the import message selection on the draft",
+    async (gradedCard) => {
+      const f = createFixture(async () => ({ gradedCard, selectedOptions: [aceOption] }));
+      const expected = gradedCard && { ...gradedCard, certificationNumber: null };
+      await expect(
+        f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context),
+      ).resolves.toMatchObject({ version: 1 });
+      expect(f.resolve).toHaveBeenCalledExactlyOnceWith({ accountId: "acc_seller", inventoryItemId: "inv_1" });
+      expect(f.selectionWrites).toEqual([JSON.stringify([psaOption])]);
+      // The supply row is shared with the seller's own create path, so it keeps the number Inventory recorded.
+      expect(f.itemWrites).toEqual([gradedCard ? JSON.stringify(gradedCard) : null]);
+      expect(f.evaluate).toHaveBeenCalledWith(
+        expect.objectContaining({ gradedItem: gradedCard !== null, selectedOptions: [psaOption] }),
+        expect.any(String),
+      );
+      const [created] = await f.eventStore.readStream({
+        streamId: `marketplace.listing-${importDraft.listingIdOverride}`,
+      });
+      expect(created).toMatchObject({
+        eventType: "marketplace.listing.created",
+        payload: { gradedCard: expected, selectedOptions: [psaOption] },
+      });
+    },
+  );
+
+  it("stops import draft creation before writing when the Inventory authority cannot be read", async () => {
+    const f = createFixture(async () => {
+      throw new Error("Inventory unavailable");
+    });
+    await expect(f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context)).rejects.toThrow(
+      "Inventory graded item details are unavailable.",
+    );
+    expect(f.query).not.toHaveBeenCalled();
+    expect(f.allEvents).toHaveLength(0);
+  });
+
+  it("validates the number with active Evidence Policy formats and keeps replay idempotent", async () => {
+    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
+    const listingId = importDraft.listingIdOverride;
+    const request = (certificationNumber: string) =>
+      listingTestCommand("listing.set-certification-number", {
+        listingId,
+        accountId: "acc_seller",
+        certificationNumber,
+      });
+    await expect(f.services.setListingCertificationNumber(request("123"), context)).rejects.toThrow("8 to 10 digits");
+    const valid = request("00123456");
+    const response = await f.services.setListingCertificationNumber(valid, context);
+    expect(await f.services.setListingCertificationNumber(valid, context)).toEqual(response);
+    const events = await f.eventStore.readStream({ streamId: `marketplace.listing-${listingId}` });
+    expect(events.map(({ eventType }) => eventType)).toEqual([
+      "marketplace.listing.created",
+      "marketplace.listing.certification-number-set",
+    ]);
+    expect(events[1]?.payload).toEqual({ certificationNumber: "00123456" });
+  });
+
+  it("answers a repeated send from its own receipt after the seller has corrected the number", async () => {
+    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
+    const listingId = importDraft.listingIdOverride;
+    const request = (certificationNumber: string) =>
+      listingTestCommand("listing.set-certification-number", {
+        listingId,
+        accountId: "acc_seller",
+        certificationNumber,
+      });
+    await f.services.setListingCertificationNumber(request("00123456"), context);
+    const sameNumberAgain = request("00123456");
+    const response = await f.services.setListingCertificationNumber(sameNumberAgain, context);
+    await f.services.setListingCertificationNumber(request("00876543"), context);
+
+    expect(await f.services.setListingCertificationNumber(sameNumberAgain, context)).toEqual(response);
+    const events = await f.eventStore.readStream({ streamId: `marketplace.listing-${listingId}` });
+    expect(events.map(({ payload }) => payload.certificationNumber).slice(1)).toEqual([
+      "00123456",
+      "00123456",
+      "00876543",
+    ]);
+  });
+
+  it("reads the Listing again when it changed while the formats were being resolved", async () => {
+    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
+    const listingId = importDraft.listingIdOverride;
+    const resolveFormats = f.evaluate.getMockImplementation()!;
+    f.evaluate.mockClear();
+    f.evaluate.mockImplementationOnce(async (facts) => {
+      await f.services.updateListingPurchaseLimits(
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId,
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
+        context,
+      );
+      return resolveFormats(facts);
+    });
+
+    await expect(
+      f.services.setListingCertificationNumber(
+        listingTestCommand("listing.set-certification-number", {
+          listingId,
+          accountId: "acc_seller",
+          certificationNumber: "00123456",
+        }),
+        context,
+      ),
+    ).resolves.toMatchObject({ listingId, version: 3 });
+    expect(f.evaluate).toHaveBeenCalledTimes(2);
+    const events = await f.eventStore.readStream({ streamId: `marketplace.listing-${listingId}` });
+    expect(events.map(({ eventType }) => eventType)).toEqual([
+      "marketplace.listing.created",
+      "marketplace.listing.purchase-limits-updated",
+      "marketplace.listing.certification-number-set",
+    ]);
+  });
+
+  it("answers from the receipt without deciding again when the same send committed in the meantime", async () => {
+    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
+    const listingId = importDraft.listingIdOverride;
+    const send = listingTestCommand("listing.set-certification-number", {
+      listingId,
+      accountId: "acc_seller",
+      certificationNumber: "00123456",
+    });
+    const resolveFormats = f.evaluate.getMockImplementation()!;
+    f.evaluate.mockClear();
+    f.evaluate.mockImplementationOnce(async (facts) => {
+      await f.services.setListingCertificationNumber(send, context);
+      return resolveFormats(facts);
+    });
+
+    await expect(f.services.setListingCertificationNumber(send, context)).resolves.toMatchObject({
+      listingId,
+      version: 2,
+    });
+    expect(f.evaluate).toHaveBeenCalledTimes(2);
+    const events = await f.eventStore.readStream({ streamId: `marketplace.listing-${listingId}` });
+    expect(events.map(({ eventType }) => eventType)).toEqual([
+      "marketplace.listing.created",
+      "marketplace.listing.certification-number-set",
+    ]);
+  });
+});
+
+describe("a created Listing takes its Certificate Number Format from the resolved Listing Evidence Policy", () => {
+  const tagOption = { dimensionId: psaOption.dimensionId, optionId: "chc_seed_grading_company_tag" };
+  /** A document an operator activated: the launch rules plus a format the launch value does not carry. */
+  const policyWithAceFormat = {
+    ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+    rules: [
+      ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules,
+      {
+        ...launchPsaRule,
+        ruleId: "certificate-format-ace",
+        selector: { ...launchPsaRule.selector, options: [aceOption] },
+        outcome: { ...launchPsaRule.outcome, certificateNumber: { minimumDigits: 5, maximumDigits: 5 } },
+      },
+    ],
+  };
+  type Evaluate = (
+    facts: Parameters<typeof evaluateListingEvidencePolicy>[1],
+  ) => Promise<ReturnType<typeof evaluateListingEvidencePolicy>>;
+  const evaluateWith =
+    (policy: typeof policyWithAceFormat): Evaluate =>
+    async (facts) =>
+      evaluateListingEvidencePolicy(policy, facts, {
+        policyId: "pol_active",
+        policyVersion: 2,
+        effectiveFrom: null,
+        effectiveUntil: null,
+      });
+  const unresolvable: Evaluate = async () => {
+    throw new Error("policy database password=secret");
+  };
+  type Supply = Readonly<{
+    selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
+    gradedCard: Readonly<{ gradingCompany: string; grade: string; certificationNumber: string | null }> | null;
+  }>;
+
+  /** `evaluator` is the wired policy read; `null` leaves it unwired, so the compiled launch value applies. */
+  function createFixture(supply: Supply, evaluator: Evaluate | null) {
+    const memory = createInMemoryEventStore();
+    const evaluate = vi.fn(evaluator ?? unresolvable);
+    const resolveListingTerms = vi.fn(async ({ amount, accountId }) => ({
+      accountId,
+      accountType: "business" as const,
+      basisAmount: amount,
+      marketplaceSalesFeeUnitAmount: "1.00",
+      sellerNetUnitAmount: "19.00",
+      scheduleId: "cts_default",
+      agreementId: null,
+      resolvedAt: "2026-04-17T00:00:00.000Z",
+    }));
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM marketplace_supply_items AS item")) {
+        return {
+          rows: [
+            {
+              item_id: "inv_1",
+              account_id: "acc_seller",
+              catalog_catalog_item_id: "cat_1",
+              product_id: "cat_1::",
+              item_title: "Charizard",
+              item_subtitle: null,
+              selected_options: supply.selectedOptions,
+              product_summary: null,
+              product_measure_snapshot: productMeasureSnapshot,
+              graded_card: supply.gradedCard && { ...supply.gradedCard, population: null, conditionDescriptors: [] },
+              storage_location_name: "North shelf",
+              ship_from_code: "CHI",
+              ship_from_address: shipFromAddress,
+              available_quantity: 2,
+            },
+          ],
+        };
+      }
+      if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
+        return { rows: [{ quantity_cap: "0" }] };
+      }
+      if (sql.includes("FROM marketplace_catalog_items") || sql.includes("FROM marketplace_account_pages")) {
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected query in test: ${sql}`);
+    });
+    const services = createMarketplaceListingRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query } as never,
+      commercialTermsResolver: { resolveListingTerms } as never,
+      inventoryItemGradedCardAuthority: rawInventoryItem,
+      ...(evaluator ? { listingEvidencePolicyEvaluator: { evaluate } } : {}),
+    });
+    const create = (publicationScope: "native" | "channel-only") =>
+      services.createListing(
+        listingTestCommand("listing.create", {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_1",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          quantityCap: 1,
+          publicationScope,
+        }),
+        context,
+      );
+    const created = () => memory.allEvents.filter((event) => event.eventType === "marketplace.listing.created");
+    return { create, created, evaluate };
+  }
+
+  const graded = (option: typeof psaOption, gradingCompany: string, certificationNumber: string | null): Supply => ({
+    selectedOptions: [option],
+    gradedCard: { gradingCompany, grade: "Gem Mint 10", certificationNumber },
+  });
+  const scopes = ["native", "channel-only"] as const;
+
+  it.each(scopes)("refuses a %s Listing whose certificate breaks the resolved policy's format", async (scope) => {
+    const f = createFixture(graded(aceOption, "ACE", "1234567"), evaluateWith(policyWithAceFormat));
+
+    await expect(f.create(scope)).rejects.toThrow("ACE certification numbers must use 5 to 5 digits.");
+
+    expect(f.evaluate).toHaveBeenCalledTimes(1);
+    expect(f.evaluate.mock.calls[0]![0]).toMatchObject({ gradedItem: true, selectedOptions: [aceOption] });
+    expect(f.created()).toHaveLength(0);
+  });
+
+  it.each(scopes)("creates a %s Listing whose certificate holds the resolved policy's format", async (scope) => {
+    const f = createFixture(graded(aceOption, "ACE", "12345"), evaluateWith(policyWithAceFormat));
+
+    const result = await f.create(scope);
+
+    expect(f.evaluate).toHaveBeenCalledTimes(1);
+    expect(f.created().map((event) => event.payload.gradedCard)).toEqual([
+      {
+        gradingCompany: "ACE",
+        grade: "Gem Mint 10",
+        certificationNumber: "12345",
+        population: null,
+        conditionDescriptors: [],
+      },
+    ]);
+    // The format reaches the command only: the requirement snapshot stays native-only and keeps its shape.
+    const [{ payload }] = f.created() as [StoredEvent];
+    expect(JSON.stringify(payload)).not.toMatch(/certificateNumberFormats|Digits/);
+    if (scope === "native") {
+      expect(result.state.evidenceRequirements).toMatchObject({
+        policyId: "pol_active",
+        matchedRuleIds: ["graded-item-views", "certificate-format-ace"],
+      });
+    } else {
+      expect(result.state.evidenceRequirements).toBeNull();
+    }
+  });
+
+  it.each(scopes)("applies the launch value's formats to a %s Listing where no policy read is wired", async (scope) => {
+    await expect(createFixture(graded(psaOption, "PSA", "1234567"), null).create(scope)).rejects.toThrow(
+      "PSA certification numbers must use 8 to 10 digits.",
+    );
+    await expect(createFixture(graded(psaOption, "PSA", "12345678"), null).create(scope)).resolves.toMatchObject({
+      state: { gradedCard: { gradingCompany: "PSA", certificationNumber: "12345678" } },
+    });
+  });
+
+  it.each(scopes)("accepts any non-empty certificate on a %s Listing no format rule matches", async (scope) => {
+    for (const evaluator of [null, evaluateWith(policyWithAceFormat)]) {
+      await expect(createFixture(graded(tagOption, "TAG", "TAG-1"), evaluator).create(scope)).resolves.toMatchObject({
+        state: { gradedCard: { gradingCompany: "TAG", grade: "Gem Mint 10", certificationNumber: "TAG-1" } },
+      });
+      await expect(createFixture(graded(tagOption, "TAG", null), evaluator).create(scope)).rejects.toThrow(
+        "Graded cards require a certification number.",
+      );
+    }
+  });
+
+  it.each(scopes)("rejects a %s Listing from graded supply when the policy cannot be resolved", async (scope) => {
+    const f = createFixture(graded(tagOption, "TAG", "TAG-1"), unresolvable);
+
+    const failure: unknown = await f.create(scope).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe("Listing evidence requirements are unavailable.");
+    expect(f.evaluate).toHaveBeenCalledTimes(1);
+    expect(f.created()).toHaveLength(0);
+  });
+
+  it("creates a channel-only Listing from raw supply without reading the policy", async () => {
+    const f = createFixture({ selectedOptions: [], gradedCard: null }, unresolvable);
+
+    await expect(f.create("channel-only")).resolves.toMatchObject({
+      state: { publicationScope: "channel-only", gradedCard: null, evidenceRequirements: null },
+    });
+
+    expect(f.evaluate).not.toHaveBeenCalled();
   });
 });

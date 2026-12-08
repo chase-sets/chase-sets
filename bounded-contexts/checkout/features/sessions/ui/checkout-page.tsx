@@ -1,4 +1,6 @@
 import { t } from "@chase-sets/localization";
+import { useRef, useState } from "react";
+import { tryMoneyToCents } from "@chase-sets/primitives/money";
 import {
   Button,
   CheckoutFlowShell,
@@ -33,7 +35,7 @@ import { CheckoutPolicyLinks } from "./checkout-policy-links";
 import { CheckoutSavedInfoSection } from "./checkout-saved-info-section";
 import { CheckoutShippingSection } from "./checkout-shipping-section";
 import { useCheckoutSessionModel } from "./use-checkout-session-model";
-import type { CheckoutSessionPageProps } from "./checkout-page-types";
+import type { CheckoutSessionPageProps, DeferredCheckoutCard } from "./checkout-page-types";
 
 export type {
   CheckoutAddressDefaults,
@@ -44,11 +46,51 @@ export type {
   CheckoutSavedPaymentInstrument,
   CheckoutSavedShippingAddress,
   CheckoutSessionPageProps,
-  GuestCheckoutContact,
+  GuestContactAttempt,
+  GuestContactAuthority,
 } from "./checkout-page-types";
 
 export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
   const model = useCheckoutSessionModel(props);
+  const quote = model.payment?.marketplace_checkout_fee;
+  const amount = Number(tryMoneyToCents(quote?.processor_amount ?? "") ?? 0n);
+  const cardQuote =
+    props.deferredCard?.enabled &&
+    model.payment &&
+    quote &&
+    Number.isSafeInteger(amount) &&
+    amount > 0 &&
+    model.effectivePaymentMethodCategory === "card" &&
+    !model.selectedSavedPaymentInstrument &&
+    !model.isOfferIntent &&
+    !model.hasPayment &&
+    !props.expiredCheckout &&
+    !props.confirmationAmbiguous &&
+    !props.paymentVerifyEmailHref
+      ? {
+          amount,
+          currency: model.payment.currency_code.toLowerCase(),
+          quote: `${model.session.session_id}:${quote.quote_fingerprint}`,
+        }
+      : null;
+
+  const renderPage = (card: DeferredCheckoutCard | null) => (
+    <CheckoutSessionPageContent props={props} model={model} card={cardQuote ? card : null} />
+  );
+  return props.deferredCard ? props.deferredCard.render(cardQuote, renderPage) : renderPage(null);
+}
+
+function CheckoutSessionPageContent({
+  props,
+  model,
+  card,
+}: {
+  props: CheckoutSessionPageProps;
+  model: ReturnType<typeof useCheckoutSessionModel>;
+  card: DeferredCheckoutCard | null;
+}) {
+  const paying = useRef(false);
+  const [preparingCard, setPreparingCard] = useState(false);
 
   const commitButtonProps: CheckoutCommitButtonProps = {
     hasPayment: model.hasPayment,
@@ -59,8 +101,11 @@ export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
     canConfirm: model.canConfirm,
     commitIntent: model.commitIntent,
     commitIcon: model.commitIcon,
-    isSubmitting: model.isSubmitting,
+    isSubmitting: model.isSubmitting || preparingCard,
+    paymentEntryPending: Boolean(card && !card.ready && model.commitIntent === "confirm-checkout"),
     confirmationAmbiguous: props.confirmationAmbiguous ?? false,
+    verifyEmailHref: props.paymentVerifyEmailHref ?? null,
+    contactUnavailable: model.guestContactUnavailable,
     submittingCtaLabel: model.submittingCtaLabel,
     primaryCtaLabel: model.primaryCtaLabel,
   };
@@ -117,7 +162,24 @@ export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
           title={t("checkout.features.sessions.ui.checkoutPage.checkout.cancelled")}
           description={t("checkout.features.sessions.ui.checkoutPage.checkout.cancelled.description")}
         />
-      ) : props.expiredCheckout ? null : model.preparedPaymentEntry ? (
+      ) : props.expiredCheckout ? null : model.guestContactUnavailable && model.session.payment_id ? (
+        // Auth could not say whose contact this is: the payment's references show, but nothing
+        // goes on to pay until a later read answers.
+        <Stack gap={4}>
+          <CheckoutStateNotice
+            tone="warning"
+            title={t("checkout.features.sessions.ui.checkoutPage.contact.unavailable.title")}
+            description={t("checkout.features.sessions.ui.checkoutPage.contact.unavailable.description")}
+          />
+          <CheckoutConfirmationSection
+            paymentId={model.session.payment_id}
+            orderReferenceValue={model.orderReferenceValue}
+            buySupportReferenceValue={model.buySupportReferenceValue}
+            totalsPayableTotal={model.totalsTotal}
+            paymentHandoffAvailable={false}
+          />
+        </Stack>
+      ) : model.preparedPaymentEntry ? (
         model.preparedPaymentEntry
       ) : model.session.payment_id ? (
         <CheckoutConfirmationSection
@@ -133,17 +195,43 @@ export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
           method="post"
           noValidate={model.walletUnavailable && !model.hasPayment}
           onSubmit={(event) => {
-            if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "retry-wallet-balance") {
+            const submitter = (event.nativeEvent as SubmitEvent).submitter;
+            const intent = submitter?.getAttribute("value") ?? model.commitIntent;
+            if (paying.current || (intent === "confirm-checkout" && props.confirmationAmbiguous)) {
+              event.preventDefault();
+              return;
+            }
+            if (intent === "retry-wallet-balance") {
               if (props.onRetryWalletBalance) {
                 event.preventDefault();
                 props.onRetryWalletBalance();
               }
             }
+            if (intent === "confirm-checkout" && card && props.deferredCard) {
+              event.preventDefault();
+              if (!card.ready || model.isSubmitting) return;
+              const data = new FormData(event.currentTarget);
+              data.set("intent", intent);
+              const submit = props.deferredCard.submit;
+              paying.current = true;
+              setPreparingCard(true);
+              void (async () => {
+                try {
+                  const token = await card.createConfirmationToken(data.get("savePaymentMethodForFuture") === "true");
+                  if (!token) return;
+                  data.set("confirmationTokenId", token);
+                  await submit(data);
+                } finally {
+                  paying.current = false;
+                  setPreparingCard(false);
+                }
+              })();
+            }
           }}
         >
           <Stack gap={4}>
             <CheckoutFormLevelHiddenFields
-              fulfillmentPreviewRevision={model.preview?.revision}
+              fulfillmentPreviewRevision={model.confirmationPreviewRevision}
               marketplaceCheckoutFeeQuoteFingerprint={model.payment?.marketplace_checkout_fee.quote_fingerprint}
               requestedBalanceCreditAmount={
                 model.walletUnavailable
@@ -155,12 +243,13 @@ export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
               sourceType={model.session.source_type}
               shippingOption={model.session.shipping_option}
               addressDefaults={model.addressDefaults}
-              hasAcknowledgedVisibleFulfillmentPreview={model.hasAcknowledgedVisibleFulfillmentPreview}
+              acknowledgedMaterialChanges={model.confirmationAcknowledgedMaterialChanges}
             />
 
             <CheckoutSavedInfoSection
               showSavedCheckoutRows={model.showSavedCheckoutRows}
               contactReady={model.contactReady}
+              boundGuestContact={model.boundGuestContact}
               deliveryReady={model.deliveryReady}
               shippingMethodReady={model.shippingMethodReady}
               paymentMethodReady={model.paymentMethodReady}
@@ -177,7 +266,10 @@ export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
             <CheckoutContactSection
               showContactForm={model.showContactForm}
               isOfferIntent={model.isOfferIntent}
-              email={model.addressDefaults.email}
+              email={model.contactEmail}
+              guestEntry={model.guestContactEntry}
+              guestContactUnavailable={model.guestContactUnavailable}
+              guestContactLocked={model.guestContactLocked}
             />
 
             <CheckoutDeliverySection
@@ -215,6 +307,7 @@ export function CheckoutSessionPage(props: CheckoutSessionPageProps) {
               wallet={model.wallet}
               walletUnavailable={model.walletUnavailable && !model.hasPayment}
               onFieldChange={model.markReviewStale}
+              paymentEntry={card?.entry}
             />
 
             {model.canCancelCheckout ? (

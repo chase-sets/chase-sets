@@ -74,7 +74,7 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1669-1693",
+          "infrastructure/stripe-payments/index.ts:1681-1697",
           "infrastructure/stripe-connect/index.ts:1100-1160",
         ]),
       );
@@ -113,7 +113,7 @@ describe("payments terms artifact", () => {
     expect(section.draftText).toContain("Settlement owns the release decision");
     expect(section.draftText).toContain("after a payout is requested");
     expect(section.draftText).not.toContain("timing depends on the connected-account configuration");
-    expect(section.reviewManifest.productTruthRefs).toContain("bounded-contexts/settlement/GLOSSARY.md:117-125");
+    expect(section.reviewManifest.productTruthRefs).toContain("bounded-contexts/settlement/GLOSSARY.md:125-133");
   });
 
   it("is structurally valid and registered under the canonical /payments-terms route", () => {
@@ -219,8 +219,8 @@ describe("payments terms artifact", () => {
       (candidate) => candidate.id === "charge-timing-and-statement-descriptor",
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
-    expect(refs).not.toContain("runtime.ts:493-511");
-    expect(refs).toContain("runtime.ts:2429-2449");
+    expect(refs).not.toContain("runtime.ts:495-513");
+    expect(refs).toContain("runtime.ts:2645-2666");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {
@@ -241,7 +241,7 @@ describe("payments terms artifact", () => {
       /charges your selected payment method when you complete|immediately confirming|before the purchase is recorded|no repository evidence shows|statement will carry|Chase Sets does not control/i,
     );
     expect(section.reviewManifest.productTruthRefs).toContain(
-      "bounded-contexts/checkout/features/sessions/api/route.ts:1327-1376",
+      "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476",
     );
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/statement.*display/i);
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/network.*control/i);
@@ -369,8 +369,8 @@ describe("payments terms artifact", () => {
     expect(section.reviewManifest.productTruthRefs).toEqual([
       "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
       "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:39-43",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:99-128",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:42-46",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:102-131",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
       assertion: rolloutStatement,

@@ -14,12 +14,12 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inventoryAdjustmentReasons } from "@chase-sets/event-core/public-event-payloads";
 import { hasTranslation } from "@chase-sets/localization";
-import { createInventoryApiClient, type InventoryOfflineSaleResult } from "../../../client";
-import { InventoryMutationProvider } from "../../../support/request-support/mutation-form";
+import { createInventoryApiClient, inventoryApi, type InventoryOfflineSaleResult } from "../../../client";
+import { InventoryMutationProvider } from "../../../support/ui-support/mutation-recovery";
 import type { InventoryCatalogItemSnapshot } from "../integrations/catalog/queries";
 import { InventoryItemDetailPage } from "./inventory-item-detail-page";
 import { InventoryItemListPage } from "./inventory-item-list-page";
-import type { InventoryItemDetail, InventoryItemListItem } from "./contracts";
+import type { InventoryItemDetail, InventoryItemLedgerEntry, InventoryItemListItem } from "./contracts";
 
 afterEach(() => {
   cleanup();
@@ -161,6 +161,47 @@ function renderInventoryRoute(element: ReactNode) {
   return renderToString(<RouterProvider router={router} />);
 }
 
+function ledgerEntryOfKind(
+  kind: InventoryItemLedgerEntry["kind"],
+  version: number,
+  reason = "Ledger movement",
+): InventoryItemLedgerEntry {
+  return {
+    ledger_entry_id: `led_${version}`,
+    item_id: "inv_1",
+    account_id: "acc_1",
+    occurred_at: "2026-05-13T00:00:00.000Z",
+    kind,
+    quantity_delta: null,
+    hold_quantity: null,
+    purpose: null,
+    reason,
+    reason_code: null,
+    note: null,
+    sale_price_amount: null,
+    channel: null,
+    source_ref: null,
+    actor: "seller",
+    event_type: "inventory.test.ledger-movement",
+    stream_id: "inventory-item-inv_1",
+    stream_version: version,
+    recorded_at: "2026-05-13T00:00:00.000Z",
+  };
+}
+
+function renderStockLedger(detail: InventoryItemDetail, currentPath: string) {
+  const router = createMemoryRouter(
+    [{ path: "/", element: <InventoryItemDetailPage item={detail} currentPath={currentPath} /> }],
+    { initialEntries: ["/"] },
+  );
+  render(<RouterProvider router={router} />);
+  const stockLedger = screen.getByRole("heading", { name: "Stock Ledger" }).closest("section");
+  if (!stockLedger) {
+    throw new Error("Stock Ledger section not rendered");
+  }
+  return stockLedger;
+}
+
 describe("inventory item pages", () => {
   it("renders inventory list language codes as localized labels", () => {
     const html = renderInventoryRoute(<InventoryItemListPage data={{ items: [inventoryItem] }} locations={[]} />);
@@ -211,6 +252,38 @@ describe("inventory item pages", () => {
     expect(html).toContain('<option value="correction">Correction</option>');
     expect(html).toMatch(/<input(?=[^>]*name="reason")(?=[^>]*required)/);
     expect(html).toMatch(/<textarea[^>]*name="note"/);
+  });
+
+  it("renders the localized Stock consumed label for the producer-only sale-consumed reason", () => {
+    const detail: InventoryItemDetail = {
+      ...inventoryItem,
+      holds: [],
+      ledger: [
+        {
+          ledger_entry_id: "entry_consumed",
+          item_id: inventoryItem.item_id,
+          account_id: inventoryItem.account_id,
+          occurred_at: "2026-07-06T01:00:00.000Z",
+          kind: "adjusted",
+          quantity_delta: -1,
+          hold_quantity: null,
+          purpose: null,
+          reason: "legacy raw reason",
+          reason_code: "sale-consumed",
+          note: null,
+          sale_price_amount: null,
+          channel: null,
+          source_ref: null,
+          actor: "system",
+          event_type: "inventory.item.adjusted",
+          stream_id: "inventory.item-inv_1",
+          stream_version: 2,
+          recorded_at: "2026-07-06T01:00:01.000Z",
+        },
+      ],
+    };
+    const html = renderToString(<InventoryItemDetailPage item={detail} />);
+    expect(html).toContain("Stock consumed");
   });
 
   it("offers a list-from-inventory action when stock is available", () => {
@@ -447,6 +520,62 @@ describe("inventory item pages", () => {
       definitionLists: (html.match(/<dl\b/g) ?? []).length,
     }).toEqual({ headings: 6, forms: 3, buttons: 8, definitionLists: 0 });
   });
+
+  it("labels a filtered offline-sale Stock Ledger entry Sold offline without exposing the raw kind code", () => {
+    const detail: InventoryItemDetail = {
+      ...inventoryItem,
+      holds: [],
+      ledger: [ledgerEntryOfKind("offline-sale", 1, "Offline sale")],
+    };
+
+    const stockLedger = renderStockLedger(detail, "/account/inventory/items/inv_1?ledgerKind=offline-sale");
+
+    const [timelineStep, ...otherSteps] = within(stockLedger).getAllByRole("listitem");
+    expect(otherSteps).toHaveLength(0);
+    expect(within(timelineStep!).getByText("Sold offline")).toBeTruthy();
+    const selectedFilter = within(stockLedger).getByRole("link", { name: "Sold offline" });
+    expect(selectedFilter.getAttribute("href")).toBe("/account/inventory/items/inv_1?ledgerKind=offline-sale");
+    expect(within(stockLedger).getByRole("link", { name: "All movements" }).getAttribute("href")).toBe(
+      "/account/inventory/items/inv_1",
+    );
+    expect(document.body.textContent).not.toContain("offline-sale");
+  });
+
+  it("renders its own localized Stock Ledger label for every kind in the ledger contract", () => {
+    const expectedLabels = {
+      created: "Created",
+      adjusted: "Adjusted",
+      "offline-sale": "Sold offline",
+      "hold-placed": "Hold placed",
+      "hold-converted": "Hold converted",
+      "hold-consumed": "Stock consumed",
+      "hold-released": "Hold released",
+      "hold-expired": "Hold expired",
+      "restock-decision": "Restock decision",
+    } satisfies Record<InventoryItemLedgerEntry["kind"], string>;
+    const kinds = Object.keys(expectedLabels) as InventoryItemLedgerEntry["kind"][];
+    const detail: InventoryItemDetail = {
+      ...inventoryItem,
+      holds: [],
+      ledger: kinds.map((kind, index) => ledgerEntryOfKind(kind, index + 1)),
+    };
+
+    const stockLedger = renderStockLedger(detail, "/account/inventory/items/inv_1");
+
+    const timelineSteps = within(stockLedger).getAllByRole("listitem");
+    expect(timelineSteps).toHaveLength(kinds.length);
+    kinds.forEach((kind, index) => {
+      const label = expectedLabels[kind];
+      expect(within(timelineSteps[index]!).getByText(label)).toBeTruthy();
+      expect(within(stockLedger).getByRole("link", { name: label }).getAttribute("href")).toBe(
+        `/account/inventory/items/inv_1?ledgerKind=${kind}`,
+      );
+    });
+    const visibleText = stockLedger.textContent ?? "";
+    for (const kind of kinds) {
+      expect(visibleText).not.toContain(kind);
+    }
+  });
 });
 
 describe.each([
@@ -646,7 +775,10 @@ const gradedCreateSchema: NonNullable<InventoryCatalogItemSnapshot["product_sche
 };
 
 describe("inventory create-item graded submission", () => {
-  afterEach(() => window.sessionStorage.clear());
+  afterEach(() => {
+    window.sessionStorage.clear();
+    vi.restoreAllMocks();
+  });
   const gradedSelections = [{ dimensionId: "dim_form", optionId: "opt_graded" }];
   const certificationLabel = "Certification number (optional)";
 
@@ -795,6 +927,9 @@ describe("inventory create-item graded submission", () => {
   it("settles a refused Graded submission without redirecting or resending", async () => {
     const user = userEvent.setup();
     const action = vi.fn<ActionFunction>(async () => ({ error: "Storage location not found." }));
+    const fetchReceipt = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 404 }));
+    const { getMutationAttempt } = createInventoryApiClient({ fetch: fetchReceipt });
+    vi.spyOn(inventoryApi, "getMutationAttempt").mockImplementation(getMutationAttempt);
     const { router, hydrate } = setup(action);
     await hydrate();
     await user.selectOptions(await screen.findByLabelText("Form"), "opt_graded");
@@ -803,15 +938,18 @@ describe("inventory create-item graded submission", () => {
     fireEvent.change(screen.getByLabelText("Total quantity"), { target: { value: "1" } });
     await user.click(createButton());
     await screen.findByText("Storage location not found.");
-    await waitFor(() => expect(screen.queryByText("Submitting Inventory change.")).toBeNull());
-    expect(
-      screen.getByText(
-        "The Inventory result is uncertain. Check the original result or contact support before making another change.",
-      ),
-    ).toBeTruthy();
+    await screen.findByText(
+      "The Inventory result is uncertain. Check the original result or contact support before making another change.",
+      { selector: '[role="status"]' },
+    );
+    expect(screen.queryByText("Submitting Inventory change.")).toBeNull();
     expect(screen.getByRole("button", { name: "Discard recovery metadata" })).toBeTruthy();
     expect(router.state.navigation.state).toBe("idle");
     expect(router.state.location.pathname).toBe("/");
+    expect(fetchReceipt).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^\/api\/inventory\/mutation-attempts\/[^/]+$/),
+      expect.objectContaining({ method: "GET" }),
+    );
     expect(action).toHaveBeenCalledTimes(1);
   });
 });

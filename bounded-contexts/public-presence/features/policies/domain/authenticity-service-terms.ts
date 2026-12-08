@@ -59,7 +59,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Authenticity Verdicts are a closed passed/failed/inconclusive set; there is no numeric or letter grading dimension in the shipped verdict model.",
-            evidenceRef: "bounded-contexts/authenticity/support/runtime-support/common.ts:18",
+            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
           },
         ],
       },
@@ -75,10 +75,10 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "Describe the buyer's checkout opt-in and reference the live authenticity fee policy without restating a fee amount.",
         decisionRefs: [4275],
         productTruthRefs: [
-          "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:41-52",
-          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:124-131",
-          "bounded-contexts/checkout/features/sessions/domain/domain.ts:803-825",
-          "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:92-118",
+          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:48-59",
+          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:138-145",
+          "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
+          "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
         ],
         openQuestions: [
           "Checkout's buyer opt-in and fee quoting (Ordering, #4275) and the Authenticity Case judgment lifecycle described elsewhere in this document (Authenticity) are two separately shipped surfaces; Authenticity's README records no wired integration event connecting them yet (bounded-contexts/authenticity/README.md:39-42), so this document must not describe them as one connected end-to-end service.",
@@ -92,12 +92,12 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "The buyer opt-in offer is unavailable for purchase-intent checkout, cannot change once orders are created or purchase intent is submitted, and requires a current fee quote fingerprint when selected.",
-            evidenceRef: "bounded-contexts/checkout/features/sessions/domain/domain.ts:803-825",
+            evidenceRef: "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
           },
           {
             assertion:
               "The order-value eligibility gate is Ordering's own policy gate, not a checkout.session behavior: Ordering's authenticity-check fee quoting treats an order as eligible only once its order value is at or above the resolved policy's optInThresholdAmount.",
-            evidenceRef: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:92-118",
+            evidenceRef: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
           },
         ],
       },
@@ -139,7 +139,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "Describe the shipped passed/failed/inconclusive verdict triad and distinguish it from unshipped cross-context verdict effects; flag inconclusive cost allocation as unresolved.",
         decisionRefs: [4284],
         productTruthRefs: [
-          "bounded-contexts/authenticity/support/runtime-support/common.ts:18",
+          "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
           "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-332",
           "bounded-contexts/authenticity/README.md:56-59",
         ],
@@ -151,7 +151,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "The verdict triad (passed/failed/inconclusive) is closed and evidence-photo-backed today; there is no fourth verdict value.",
-            evidenceRef: "bounded-contexts/authenticity/support/runtime-support/common.ts:18",
+            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
           },
         ],
       },
@@ -168,7 +168,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
         decisionRefs: [6428],
         productTruthRefs: [
           "bounded-contexts/authenticity/features/cases/domain/domain.ts:317-332",
-          "bounded-contexts/authenticity/support/runtime-support/common.ts:22-28",
+          "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:22-28",
         ],
         openQuestions: [
           "Issue #6428 (resolved 2026-08-02, Option B) establishes the future confirmed-counterfeit disposition described above: refund the buyer, never return a confirmed counterfeit to the seller, and retain it under Chase Sets custody until counsel-approved retention, disposal, or referral rules authorize the next step. The fixed-scope Authenticity follow-up that must distinguish 'counterfeit' from other failed reason codes before this posture can ship is not yet filed against a specific issue number as of this document's drafting and remains future design, not shipped behavior.",
@@ -271,7 +271,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
           "bounded-contexts/authenticity/README.md:39-42",
           "bounded-contexts/checkout/features/sessions/ui/checkout-shipping-section.tsx:87-98",
-          "bounded-contexts/ordering/features/orders/api/runtime.ts:1290-1307",
+          "bounded-contexts/ordering/features/orders/api/runtime.ts:1379-1396",
         ],
         openQuestions: [
           "Availability, suspension/discontinuation, and survival terms for a fully operative Authenticity Check service are future drafting for when the inspection lifecycle is wired end-to-end from the shipped checkout opt-in, and are not addressed by this counsel-pending, non-effective packet document today.",

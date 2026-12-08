@@ -1,4 +1,9 @@
 import { MarketplaceListingDomainError } from "./listing-error";
+import {
+  listingPriceTargetKey,
+  normalizeAcceptedListingPrice,
+  type AcceptedListingTargetPriceV1,
+} from "./target-price";
 import { activeListingPhotos } from "./active-listing-photos";
 import { assertSafeAuthoredText } from "../../reviews/domain/authored-text-safeguard";
 import {
@@ -6,7 +11,6 @@ import {
   parseMarketplaceListingCreatedPayload,
   parseMarketplaceListingEnforcementData,
   parseMarketplaceListingOperatorUnlistedPayload,
-  type AggregateDecider,
   type AggregateEvolver,
   type DomainEvent,
   type MarketplaceListingAutoUnlistedPayload,
@@ -35,6 +39,7 @@ import {
 } from "./fee-lock";
 import type { ListingEvidenceRequirementSnapshot } from "./evidence-requirement-snapshot";
 import type { ListingEvidenceReadinessResult } from "./listing-evidence-readiness";
+import type { CertificateNumberFormat } from "../../listing-evidence-policy/domain/policy";
 
 export type { MarketplaceListingFeeLock, MarketplaceListingFeeTermsSnapshot } from "./fee-lock";
 export { activeListingPhotos } from "./active-listing-photos";
@@ -273,80 +278,12 @@ export type MarketplaceGradedCardDetails = Readonly<{
   conditionDescriptors: string[];
 }>;
 
-type MarketplaceGradingCompanyPolicy = Readonly<{
-  gradingCompany: string;
-  certificationNumberPattern: RegExp;
-  certificationNumberDescription: string;
-  labels: readonly string[];
-}>;
-
-export const marketplaceGradingCompanyPolicies = {
-  PSA: {
-    gradingCompany: "PSA",
-    certificationNumberPattern: /^\d{8,10}$/,
-    certificationNumberDescription: "8 to 10 digits",
-    labels: ["Authentic", "Authentic Altered"],
-  },
-  BGS: {
-    gradingCompany: "BGS",
-    certificationNumberPattern: /^\d{8,10}$/,
-    certificationNumberDescription: "8 to 10 digits",
-    labels: ["Authentic"],
-  },
-  CGC: {
-    gradingCompany: "CGC",
-    certificationNumberPattern: /^\d{7,10}$/,
-    certificationNumberDescription: "7 to 10 digits",
-    labels: ["Authentic"],
-  },
-  SGC: {
-    gradingCompany: "SGC",
-    certificationNumberPattern: /^\d{6,10}$/,
-    certificationNumberDescription: "6 to 10 digits",
-    labels: ["Authentic"],
-  },
-} as const satisfies Record<string, MarketplaceGradingCompanyPolicy>;
-
-const gradingCompanyAliases = new Map<string, keyof typeof marketplaceGradingCompanyPolicies>([
-  ["BGS BECKETT", "BGS"],
-  ["BECKETT", "BGS"],
-]);
-
-const numericGradeValues = new Set(
-  Array.from({ length: 19 }, (_, index) => {
-    const value = 1 + index * 0.5;
-    return Number.isInteger(value) ? String(value) : value.toFixed(1);
-  }),
-);
-
-const gradeLabelAliases = new Map(
-  [
-    ["pristine 10", "10"],
-    ["gem mint 10", "10"],
-    ["mint 9.5", "9.5"],
-    ["mint 9", "9"],
-    ["nm mt 8.5", "8.5"],
-    ["near mint mint 8.5", "8.5"],
-    ["nm mt 8", "8"],
-    ["near mint mint 8", "8"],
-    ["nm 7", "7"],
-    ["near mint 7", "7"],
-    ["ex 6", "6"],
-    ["excellent 6", "6"],
-    ["ex 5", "5"],
-    ["excellent 5", "5"],
-    ["vg 4", "4"],
-    ["very good 4", "4"],
-    ["good 3", "3"],
-    ["good 2", "2"],
-    ["poor 1", "1"],
-  ].map(([label, grade]) => [normalizeGradeLabelAlias(label), grade] as const),
-);
-
 export type MarketplaceListingState = Readonly<{
   publicationScope: "native" | "channel-only";
   nativeVisibility: "enabled" | "disabled";
   nativeFeeState: "enrolled" | "not-enrolled";
+  acceptedTargetPrices: Readonly<Record<string, AcceptedListingTargetPriceV1>>;
+  channelActivations: Readonly<Record<string, Readonly<{ revision: number; allocationRevision: number }>>>;
   listingId: ListingId | null;
   accountId: AccountId | null;
   inventoryItemId: string | null;
@@ -377,6 +314,7 @@ export type MarketplaceListingState = Readonly<{
   evidenceRequirements: ListingEvidenceRequirementSnapshot | null;
   evidence: readonly MarketplaceListingPhoto[];
   status: ListingStatus;
+  hasBeenPublished: boolean;
   pauseReason: ListingPauseReason | null;
   inventoryCapacityRecoveryBlock: InventoryCapacityRecoveryBlock | null;
   /** The latest Listing Enforcement Action, retained across republish and pause. */
@@ -394,6 +332,8 @@ export const initialMarketplaceListingState: MarketplaceListingState = {
   publicationScope: "native",
   nativeVisibility: "enabled",
   nativeFeeState: "not-enrolled",
+  acceptedTargetPrices: {},
+  channelActivations: {},
   listingId: null,
   accountId: null,
   inventoryItemId: null,
@@ -428,6 +368,7 @@ export const initialMarketplaceListingState: MarketplaceListingState = {
   evidenceRequirements: null,
   evidence: [],
   status: "draft",
+  hasBeenPublished: false,
   pauseReason: null,
   inventoryCapacityRecoveryBlock: null,
   listingEnforcement: null,
@@ -449,6 +390,7 @@ export type CreateListingCommand = Readonly<{
   productSummary: string | null;
   productMeasureSnapshot?: ProductMeasureSnapshot | null;
   gradedCard?: MarketplaceGradedCardDetails | null;
+  certificateNumberFormats?: readonly CertificateNumberFormat[];
   storageLocationName: string | null;
   shipFromCode: string | null;
   shipFromAddress: AddressSnapshot;
@@ -524,7 +466,7 @@ export type RefreshListingEvidenceRequirementsCommand = Readonly<{
 export type PublishListingCommand = Readonly<{
   type: "PublishListing";
   readiness: ListingEvidenceReadinessResult;
-  csatOutcomeFact?: JsonObject;
+  publishedAt: string;
   allowAlreadyActiveNoOp?: boolean;
 }>;
 export type PauseListingCommand = Readonly<{
@@ -550,11 +492,33 @@ export type OperatorUnlistListingCommand = Readonly<{
 }>;
 export type WithdrawListingCommand = Readonly<{ type: "WithdrawListing" }>;
 
+export type AcceptListingTargetPriceCommand = Readonly<{
+  type: "AcceptListingTargetPrice";
+  pricingEvidenceHash?: string;
+  acceptedTargetPrice: AcceptedListingTargetPriceV1;
+  expectedTargetPriceRevision: number;
+}>;
+export type ActivateListingForChannelCommand = Readonly<{
+  type: "ActivateListingForChannel";
+  connectionId: string;
+  expectedTargetPriceRevision: number;
+  allocationRevision: number;
+}>;
+/** Fills the number on a graded Listing that was never published; the grading company and grade stay as created. */
+export type SetListingCertificationNumberCommand = Readonly<{
+  type: "SetListingCertificationNumber";
+  certificationNumber: string;
+  certificateNumberFormats: readonly CertificateNumberFormat[];
+}>;
+
 export type MarketplaceListingCommand =
   | CreateListingCommand
+  | AcceptListingTargetPriceCommand
+  | ActivateListingForChannelCommand
   | UpdateListingPriceCommand
   | UpdateListingQuantityCapCommand
   | UpdateListingPurchaseLimitsCommand
+  | SetListingCertificationNumberCommand
   | AddListingPhotosCommand
   | ClassifyListingPhotoCommand
   | ReplaceListingPhotoCommand
@@ -569,9 +533,12 @@ export type MarketplaceListingCommand =
 
 export const marketplaceListingCommandTypes = Object.keys({
   CreateListing: true,
+  AcceptListingTargetPrice: true,
+  ActivateListingForChannel: true,
   UpdateListingPrice: true,
   UpdateListingQuantityCap: true,
   UpdateListingPurchaseLimits: true,
+  SetListingCertificationNumber: true,
   AddListingPhotos: true,
   ClassifyListingPhoto: true,
   ReplaceListingPhoto: true,
@@ -587,6 +554,18 @@ export const marketplaceListingCommandTypes = Object.keys({
 
 export function assertNativeListingCommand(state: MarketplaceListingState): void {
   assert(state.publicationScope !== "channel-only", "Native commands are not allowed for a channel-only Listing.");
+}
+
+/** A native Listing copies its Product's measure once, at creation, so one created without it can never publish. */
+export function assertListingShippingMeasure(
+  productMeasureSnapshot: ProductMeasureSnapshot | null | undefined,
+): asserts productMeasureSnapshot is ProductMeasureSnapshot {
+  if (!productMeasureSnapshot) {
+    throw new MarketplaceListingDomainError(
+      "shipping-measure-missing",
+      "Listings require a resolved shipping measure before creation.",
+    );
+  }
 }
 
 export type ListingCreatedEvent = DomainEvent<
@@ -709,7 +688,7 @@ export type ListingEvidenceRequirementsRefreshedEvent = DomainEvent<
 >;
 export type ListingPublishedEvent = DomainEvent<
   "marketplace.listing.published",
-  Readonly<{ csatOutcomeFact?: JsonObject }>
+  Readonly<{ listingId?: string; sellerAccountId?: AccountId; publishedAt?: string; csatOutcomeFact?: JsonObject }>
 >;
 export type ListingPausedEvent = DomainEvent<
   "marketplace.listing.paused",
@@ -736,9 +715,18 @@ export type ListingOfferCommitmentRecordedEvent = DomainEvent<
 
 export type MarketplaceListingEvent =
   | ListingCreatedEvent
+  | DomainEvent<
+      "marketplace.listing.target-price-accepted",
+      Readonly<{ schemaVersion: 1; acceptedTargetPrice: AcceptedListingTargetPriceV1 }>
+    >
+  | DomainEvent<
+      "marketplace.listing.channel-activated",
+      Readonly<{ schemaVersion: 1; connectionId: string; targetPriceRevision: number; allocationRevision: number }>
+    >
   | ListingPriceUpdatedEvent
   | ListingQuantityCapUpdatedEvent
   | ListingPurchaseLimitsUpdatedEvent
+  | DomainEvent<"marketplace.listing.certification-number-set", Readonly<{ certificationNumber: string }>>
   | ListingPhotosAddedEvent
   | ListingPhotoClassifiedEvent
   | ListingPhotoReplacedEvent
@@ -752,11 +740,11 @@ export type MarketplaceListingEvent =
   | ListingWithdrawnEvent
   | ListingOfferCommitmentRecordedEvent;
 
-export const decideMarketplaceListing: AggregateDecider<
-  MarketplaceListingState,
-  MarketplaceListingCommand,
-  MarketplaceListingEvent
-> = (state, command) => {
+export function decideMarketplaceListing(
+  state: Readonly<MarketplaceListingState>,
+  command: Readonly<MarketplaceListingCommand>,
+  creationSource?: "inventory-import-draft",
+): readonly MarketplaceListingEvent[] {
   if (
     state.publicationScope === "channel-only" &&
     ["PublishListing", "UpdateListingPrice", "UpdateListingQuantityCap", "UpdateListingPurchaseLimits"].includes(
@@ -779,6 +767,7 @@ export const decideMarketplaceListing: AggregateDecider<
       );
       const feeLock = command.feeLock === null ? null : normalizeMarketplaceListingFeeLock(command.feeLock);
       if (publicationScope === "native") {
+        assertListingShippingMeasure(command.productMeasureSnapshot);
         assert(feeLock && feeLock.unitCount === quantityCap, "Creation-time fee lock must cover every listed unit.");
         assert(command.evidenceRequirements, "Native listing evidence requirements are unavailable.");
       } else {
@@ -817,7 +806,11 @@ export const decideMarketplaceListing: AggregateDecider<
           })),
           productSummary: command.productSummary?.trim() ?? null,
           productMeasureSnapshot: command.productMeasureSnapshot ?? null,
-          gradedCard: normalizeGradedCardDetails(command.gradedCard ?? null),
+          gradedCard: normalizeGradedCardDetails(
+            command.gradedCard ?? null,
+            command.certificateNumberFormats ?? [],
+            creationSource === "inventory-import-draft",
+          ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
           shipFromCode: command.shipFromCode?.trim() ?? null,
           shipFromAddress: normalizeAddressSnapshot(command.shipFromAddress, "Ship-from address"),
@@ -843,6 +836,80 @@ export const decideMarketplaceListing: AggregateDecider<
       };
       parseMarketplaceListingCreatedPayload(event.data);
       return [event];
+    }
+    case "AcceptListingTargetPrice": {
+      assert(state.listingId !== null && state.status !== "withdrawn", "Listing cannot accept a target price.");
+      assert(state.publicationScope === "channel-only", "Channel target acceptance requires a channel-only Listing.");
+      const accepted = command.acceptedTargetPrice;
+      assert(accepted.target.kind === "channel-connection", "Only channel target acceptance is enrolled.");
+      assert(accepted.accountId === state.accountId && accepted.listingId === state.listingId, "Price owner mismatch.");
+      const current = state.acceptedTargetPrices[listingPriceTargetKey(accepted.target)];
+      assert(
+        (current?.targetPriceRevision ?? 0) === command.expectedTargetPriceRevision,
+        "Target price revision changed.",
+      );
+      assert(
+        accepted.targetPriceRevision === command.expectedTargetPriceRevision + 1,
+        "Target price revision must advance.",
+      );
+      const pair = normalizeAcceptedListingPrice(accepted.priceAmount, accepted.priceCurrencyCode);
+      assert(
+        pair.priceAmount === accepted.priceAmount && pair.priceCurrencyCode === accepted.priceCurrencyCode,
+        "Complete normalized price pair is required.",
+      );
+      assert(
+        accepted.connectionAuthority?.connectionId === accepted.target.connectionId,
+        "Connection authority mismatch.",
+      );
+      assert(
+        accepted.acceptedByUserId && accepted.sourceEventId && Number.isFinite(Date.parse(accepted.acceptedAt)),
+        "Price provenance is incomplete.",
+      );
+      assert(
+        accepted.decision.kind === "seller-reference" ||
+          (typeof command.pricingEvidenceHash === "string" && /^[a-f0-9]{64}$/.test(command.pricingEvidenceHash)),
+        "Pricing decision authority is unavailable.",
+      );
+      return [
+        {
+          type: "marketplace.listing.target-price-accepted",
+          data: { schemaVersion: 1, acceptedTargetPrice: accepted },
+        },
+      ];
+    }
+    case "ActivateListingForChannel": {
+      assert(
+        state.listingId !== null && (state.status === "draft" || state.status === "active"),
+        "Paused or withdrawn Listings cannot activate.",
+      );
+      assert(
+        state.publicationScope === "channel-only" && state.pauseReason === null && !state.listingEnforcement,
+        "Channel activation cannot clear a pause or enforcement.",
+      );
+      const accepted =
+        state.acceptedTargetPrices[
+          listingPriceTargetKey({ kind: "channel-connection", connectionId: command.connectionId })
+        ];
+      assert(
+        accepted && accepted.targetPriceRevision === command.expectedTargetPriceRevision,
+        "Current accepted target price is required.",
+      );
+      normalizeAcceptedListingPrice(accepted.priceAmount, accepted.priceCurrencyCode);
+      assert(
+        Number.isSafeInteger(command.allocationRevision) && command.allocationRevision > 0,
+        "Positive allocation revision is required.",
+      );
+      return [
+        {
+          type: "marketplace.listing.channel-activated",
+          data: {
+            schemaVersion: 1,
+            connectionId: command.connectionId,
+            targetPriceRevision: command.expectedTargetPriceRevision,
+            allocationRevision: command.allocationRevision,
+          },
+        },
+      ];
     }
     case "UpdateListingPrice": {
       assert(state.listingId !== null, "Listing must be created first.");
@@ -907,6 +974,25 @@ export const decideMarketplaceListing: AggregateDecider<
       }
 
       return [{ type: "marketplace.listing.purchase-limits-updated", data: { purchaseLimits } }];
+    }
+    case "SetListingCertificationNumber": {
+      assert(state.listingId !== null, "Listing must be created first.");
+      assert(state.status !== "withdrawn", "Withdrawn listings cannot be updated.");
+      assert(state.gradedCard, "Only graded Listings can have a certification number.");
+      assert(!state.hasBeenPublished && !Object.keys(state.channelActivations).length, "Listing already published.");
+      const certificationNumber = normalizeCertificationNumber(
+        { ...state.gradedCard, certificationNumber: command.certificationNumber },
+        command.certificateNumberFormats,
+        "certification-number-invalid",
+      );
+      // The seller types this number, so its length is bounded here. A number Inventory recorded is taken as
+      // recorded when a Listing is created. Anything over 128 code units is over 64 characters.
+      if (certificationNumber.length > 128 || Array.from(certificationNumber).length > 64)
+        throw new MarketplaceListingDomainError(
+          "certification-number-invalid",
+          "Certification numbers must be 64 characters or fewer.",
+        );
+      return [{ type: "marketplace.listing.certification-number-set", data: { certificationNumber } }];
     }
     case "AddListingPhotos":
       assert(state.listingId !== null, "Listing must be created first.");
@@ -1011,6 +1097,7 @@ export const decideMarketplaceListing: AggregateDecider<
         return [];
       }
       assert(state.status !== "active", "Listing is already active.");
+      assertListingCertificationNumberForPublication(state);
       assert(
         state.priceAmount !== null && state.priceCurrencyCode !== null,
         "Listing price is incomplete. Supply an amount and currency before publication.",
@@ -1025,7 +1112,7 @@ export const decideMarketplaceListing: AggregateDecider<
       return [
         {
           type: "marketplace.listing.published",
-          data: command.csatOutcomeFact ? { csatOutcomeFact: command.csatOutcomeFact } : {},
+          data: { listingId: state.listingId!, sellerAccountId: state.accountId!, publishedAt: command.publishedAt },
         },
       ];
     case "PauseListing": {
@@ -1089,7 +1176,7 @@ export const decideMarketplaceListing: AggregateDecider<
     default:
       return assertNever(command);
   }
-};
+}
 
 export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState, MarketplaceListingEvent> = (
   state,
@@ -1102,6 +1189,8 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         publicationScope: event.data.publicationScope ?? "native",
         nativeVisibility: event.data.nativeVisibility ?? "enabled",
         nativeFeeState: event.data.nativeFeeState ?? "enrolled",
+        acceptedTargetPrices: {},
+        channelActivations: {},
         listingId: event.data.listingId,
         accountId: event.data.accountId,
         inventoryItemId: event.data.inventoryItemId,
@@ -1132,10 +1221,31 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         evidenceRequirements: event.data.evidenceRequirements ?? null,
         evidence: hydrateStoredListingPhotos(event.data.evidence),
         status: "draft",
+        hasBeenPublished: false,
         pauseReason: null,
         inventoryCapacityRecoveryBlock: null,
         listingEnforcement: null,
         appliedListingEnforcements: [],
+      };
+    case "marketplace.listing.target-price-accepted":
+      return {
+        ...state,
+        acceptedTargetPrices: {
+          ...state.acceptedTargetPrices,
+          [listingPriceTargetKey(event.data.acceptedTargetPrice.target)]: event.data.acceptedTargetPrice,
+        },
+      };
+    case "marketplace.listing.channel-activated":
+      return {
+        ...state,
+        status: "active",
+        channelActivations: {
+          ...state.channelActivations,
+          [event.data.connectionId]: {
+            revision: event.data.targetPriceRevision,
+            allocationRevision: event.data.allocationRevision,
+          },
+        },
       };
     case "marketplace.listing.price-updated":
       return {
@@ -1156,6 +1266,10 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         ...state,
         purchaseLimits: event.data.purchaseLimits,
       };
+    case "marketplace.listing.certification-number-set":
+      return state.gradedCard
+        ? { ...state, gradedCard: { ...state.gradedCard, certificationNumber: event.data.certificationNumber } }
+        : state;
     case "marketplace.listing.photos-added":
       return {
         ...state,
@@ -1224,6 +1338,7 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
       return {
         ...state,
         status: "active",
+        hasBeenPublished: true,
         pauseReason: null,
         inventoryCapacityRecoveryBlock: null,
       };
@@ -1539,23 +1654,59 @@ function normalizeListingPhotoAssetVariant(
   };
 }
 
-function normalizeGradedCardDetails(details: MarketplaceGradedCardDetails | null): MarketplaceGradedCardDetails | null {
-  if (!details) {
-    return null;
+export function assertListingCertificationNumberForPublication(state: MarketplaceListingState) {
+  if (state.gradedCard && !state.gradedCard.certificationNumber) {
+    throw new MarketplaceListingDomainError(
+      "certification-number-required",
+      "Add a certification number before publishing this Listing.",
+    );
   }
+}
 
-  const gradingCompany = normalizeGradingCompany(details.gradingCompany);
-  const policy = marketplaceGradingCompanyPolicies[gradingCompany];
-  const grade = normalizeGradedCardGrade(details.grade, policy);
-  const certificationNumber = normalizeRequiredText(
-    details.certificationNumber ?? "",
-    "Graded cards require a certification number.",
-  ).replaceAll(/\s+/g, "");
-  assert(gradingCompany.length > 0, "Graded cards require a grading company.");
-  assert(
-    policy.certificationNumberPattern.test(certificationNumber),
-    `${policy.gradingCompany} certification numbers must use ${policy.certificationNumberDescription}.`,
-  );
+function normalizeCertificationNumber(
+  details: MarketplaceGradedCardDetails,
+  certificateNumberFormats: readonly CertificateNumberFormat[],
+  code: "command-rejected" | "certification-number-invalid",
+): string {
+  const entered = details.certificationNumber ?? "";
+  const certificationNumber = entered.replaceAll(/\s+/g, "");
+  if (!certificationNumber)
+    throw new MarketplaceListingDomainError(code, "Graded cards require a certification number.");
+  // With no matched format any text is accepted, so refuse what the event store cannot hold. The surrogate
+  // check reads the text as entered: dropping whitespace first could join two halves into a pair.
+  if (/\p{Cs}/u.test(entered) || /\p{Cc}/u.test(certificationNumber))
+    throw new MarketplaceListingDomainError(code, "Certification numbers cannot contain control characters.");
+  for (const { minimumDigits, maximumDigits } of certificateNumberFormats) {
+    if (
+      !/^\d+$/.test(certificationNumber) ||
+      certificationNumber.length < minimumDigits ||
+      certificationNumber.length > maximumDigits
+    ) {
+      throw new MarketplaceListingDomainError(
+        code,
+        `${details.gradingCompany} certification numbers must use ${minimumDigits} to ${maximumDigits} digits.`,
+      );
+    }
+  }
+  return certificationNumber;
+}
+
+/**
+ * `gradingCompany` and `grade` are Inventory's display copies and pass through as given. The certification number
+ * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Only an Inventory
+ * import draft is created without one, whatever the item's supply holds, and it cannot be published until the
+ * seller sets it.
+ */
+function normalizeGradedCardDetails(
+  details: MarketplaceGradedCardDetails | null,
+  certificateNumberFormats: readonly CertificateNumberFormat[],
+  inventoryImportDraft: boolean,
+): MarketplaceGradedCardDetails | null {
+  if (!details) return null;
+
+  const certificationNumber = inventoryImportDraft
+    ? null
+    : normalizeCertificationNumber(details, certificateNumberFormats, "command-rejected");
 
   const population = details.population
     ? {
@@ -1576,8 +1727,8 @@ function normalizeGradedCardDetails(details: MarketplaceGradedCardDetails | null
   }
 
   return {
-    gradingCompany: policy.gradingCompany,
-    grade,
+    gradingCompany: details.gradingCompany,
+    grade: details.grade,
     certificationNumber,
     population,
     conditionDescriptors: [
@@ -1588,58 +1739,4 @@ function normalizeGradedCardDetails(details: MarketplaceGradedCardDetails | null
       ),
     ],
   };
-}
-
-function normalizeGradingCompany(value: string): keyof typeof marketplaceGradingCompanyPolicies {
-  const normalized = normalizeGradingCompanyAlias(value);
-  const canonical = gradingCompanyAliases.get(normalized) ?? normalized;
-  assert(normalized.length > 0, "Graded cards require a grading company.");
-  assert(
-    canonical in marketplaceGradingCompanyPolicies,
-    `Grading company must be one of ${Object.keys(marketplaceGradingCompanyPolicies).join(", ")}.`,
-  );
-
-  return canonical as keyof typeof marketplaceGradingCompanyPolicies;
-}
-
-function normalizeGradedCardGrade(grade: string, policy: MarketplaceGradingCompanyPolicy): string {
-  const normalized = grade.trim().replaceAll(/\s+/g, " ");
-  assert(normalized.length > 0, "Graded cards require a grade.");
-
-  const numeric = Number(normalized);
-  if (Number.isFinite(numeric)) {
-    const canonical = Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(1);
-    assert(
-      numericGradeValues.has(canonical),
-      `${policy.gradingCompany} grades must be 1 through 10 in 0.5-point steps or an allowed label.`,
-    );
-    return canonical;
-  }
-
-  const gradeAlias = gradeLabelAliases.get(normalizeGradeLabelAlias(normalized));
-  if (gradeAlias) {
-    return gradeAlias;
-  }
-
-  const label = policy.labels.find((allowed) => allowed.toLowerCase() === normalized.toLowerCase());
-  assert(label, `${policy.gradingCompany} grades must be 1 through 10 in 0.5-point steps or an allowed label.`);
-  return label;
-}
-
-function normalizeGradeLabelAlias(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9.]+/g, " ")
-    .replaceAll(/\s+/g, " ")
-    .trim();
-}
-
-function normalizeGradingCompanyAlias(value: string): string {
-  return value
-    .trim()
-    .toUpperCase()
-    .replaceAll(/[^A-Z0-9]+/g, " ")
-    .replaceAll(/\s+/g, " ")
-    .trim();
 }

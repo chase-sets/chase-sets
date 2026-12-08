@@ -1,4 +1,9 @@
 import type { JsonValue } from "@chase-sets/primitives/json";
+import type { CatalogPrimaryWorkbenchCommandFeedback } from "./primary-workbench-command-feedback";
+import type {
+  CatalogPrimaryWorkbenchRouteContext,
+  CatalogPrimaryWorkbenchPromotionCommandPreview,
+} from "../api/primary-workbench-admin-contracts";
 import type { ProviderOptionAliasRecord } from "../api/provider-option-aliases";
 import type {
   CatalogMergeCandidateConflict,
@@ -28,12 +33,20 @@ import type {
   CatalogProviderProfileProviderOptionsUpdateCommand,
   CatalogProviderProfileReferenceHierarchyUpdateCommand,
   CatalogProviderProfileRetirementPlanUpdateCommand,
+  CatalogProviderProfileSectionField,
   CatalogProviderProfileSectionUpdateCommand,
   CatalogProviderProfileSelectedOptionsUpdateCommand,
   CatalogProviderProfileSourceContractUpdateCommand,
   CatalogProviderProfileSourceObservationUpdateCommand,
 } from "../api/provider-profile-admin-contracts";
-export { catalogProviderProfileEditableSectionKeys } from "../api/provider-profile-admin-contracts";
+export {
+  catalogProviderProfileEditableSectionKeys,
+  catalogProviderProfileSectionFieldKeys,
+} from "../api/provider-profile-admin-contracts";
+export type {
+  CatalogProviderProfileSectionEdit,
+  CatalogProviderProfileSectionField,
+} from "../api/provider-profile-admin-contracts";
 
 export interface SourceObservationListItem {
   observation_id: string;
@@ -88,6 +101,7 @@ export interface CatalogMergeCandidateListItem {
   created_at: string;
   updated_at: string;
   stale_at: string | null;
+  last_stream_version: number;
   observation_count: number;
 }
 
@@ -284,6 +298,7 @@ export interface CatalogIntegrationUnitActivity {
 
 export interface CatalogIntegrationRecentJobSummary {
   jobId: string;
+  syncRunId: string | null;
   action: SourceObservationIntegrationJobAction;
   operatorStatus: SourceObservationIntegrationJobOperatorStatus;
   phase: SourceObservationIntegrationJobPhase;
@@ -433,6 +448,8 @@ export interface CatalogProviderProfileVersionReview {
     updatedByUserId?: string | null;
     updatedForAccountId?: string | null;
   } | null;
+  /** Each editable section's revision; a section save sends the one its form was drawn from. */
+  sectionFingerprints: Record<CatalogProviderProfileEditableSectionKey, string>;
   validation: {
     status: "valid" | "invalid";
     diagnostics: CatalogProviderProfileReviewDiagnostic[];
@@ -464,6 +481,7 @@ export interface CatalogProviderProfileEditableSection {
   displayName: string;
   requiredPermission: "catalog.manage";
   rawJsonBacked: false;
+  fields: CatalogProviderProfileSectionField[];
 }
 
 export interface CatalogProviderProfileFixtureMetadata {
@@ -692,6 +710,57 @@ export interface SourceObservationPromotionPreview {
    * never validation: only `coveredObservationIds` were validated.
    */
   validation: SourceObservationPromotionValidation;
+  /**
+   * The checkpoint a bulk promotion presents as `previewToken`. The Catalog
+   * API refuses the promotion when it is missing or no longer matches a fresh
+   * preview. Null on a continuation page (`validationAfter`).
+   */
+  previewToken?: string | null;
+}
+
+/** Original action response, never reconstructed from a loader or persisted. */
+export interface SourceObservationPromotionReceipt {
+  schemaVersion: "source-observation-promotion-receipt/v1";
+  previewId: string;
+  selection: {
+    providerKey: string | null;
+    unitKey: string | null;
+    importScope: string | null;
+    profileVersion: string | null;
+    scopeRecordId: string | null;
+    observationIds: readonly string[];
+    promoteAsDraft: boolean;
+    scope: SourceObservationPromotionScope;
+  };
+  preview: SourceObservationPromotionPreview;
+}
+
+/** Ephemeral command outcome; each consuming surface owns its navigation. */
+export type CatalogIntegrationsCommandResult = Readonly<{
+  feedback: CatalogPrimaryWorkbenchCommandFeedback;
+  context: CatalogPrimaryWorkbenchRouteContext;
+  commandSection?: string;
+  attentionItemKey?: string;
+  promotionReceipt?: SourceObservationPromotionReceipt | null;
+  promotionCommandPreview?: CatalogPrimaryWorkbenchPromotionCommandPreview | null;
+  promotionPreviewVerdict?: Readonly<{
+    previewCommittable: boolean;
+    currentFingerprint: string | null;
+  }> | null;
+  importJobReceipt?: SourceObservationImportJobReceipt | null;
+}>;
+
+/** The enqueue response identity bound to what this action actually submitted. Never persisted. */
+export interface SourceObservationImportJobReceipt {
+  schemaVersion: "source-observation-import-job-receipt/v1";
+  jobId: string | null;
+  status: string | null;
+  scope: Readonly<SourceObservationIntegrationJobScope>;
+  submitted: {
+    providerKey: string;
+    unitKey: string;
+    profileVersion: string | null;
+  };
 }
 
 export type SourceObservationPromotionDisplayIdentityTemplateReason =

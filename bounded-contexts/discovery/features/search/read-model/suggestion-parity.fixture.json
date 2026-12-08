@@ -1,0 +1,194 @@
+{
+  "expansions": {
+    "drf": "draftproof",
+    "ember": "emberdrake",
+    "syntheticalias": "me\u1e83\u1aef",
+    "zard": "charizard"
+  },
+  "rows": [
+    {
+      "catalogItemId": "cat_parity_rank",
+      "title": "Zeta Emberdrake",
+      "subtitle": "First edition",
+      "slug": "zeta-emberdrake",
+      "category": "Singles",
+      "english": "emberdrake",
+      "simple": "emberdrake",
+      "weight": "A",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_b",
+      "title": "Alpha Emberdrake",
+      "subtitle": null,
+      "slug": "alpha-emberdrake-two",
+      "category": null,
+      "english": "emberdrake",
+      "simple": "emberdrake",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_a",
+      "title": "Alpha Emberdrake",
+      "subtitle": null,
+      "slug": "alpha-emberdrake-one",
+      "category": "Singles",
+      "english": "emberdrake",
+      "simple": "emberdrake",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_draft",
+      "title": "Draft Emberdrake",
+      "subtitle": null,
+      "slug": "draft-emberdrake",
+      "category": null,
+      "english": "emberdrake",
+      "simple": "emberdrake",
+      "weight": "A",
+      "status": "draft",
+      "setCode": "drf"
+    },
+    {
+      "catalogItemId": "cat_parity_draft_code_decoy",
+      "title": "Draftproof 7/14",
+      "subtitle": null,
+      "slug": "draftproof-numbered-decoy",
+      "category": null,
+      "english": "draftproof 7/14",
+      "simple": "draftproof 7 14",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_set_code",
+      "title": "Literal set code",
+      "subtitle": "ZARD 4/102",
+      "slug": "literal-set-code",
+      "category": null,
+      "english": "zard 4/102",
+      "simple": "zard 4 102",
+      "weight": "D",
+      "status": "active",
+      "setCode": "zard"
+    },
+    {
+      "catalogItemId": "cat_parity_synonym_decoy",
+      "title": "Charizard numbered decoy",
+      "subtitle": "4/102",
+      "slug": "charizard-numbered-decoy",
+      "category": null,
+      "english": "charizard 4/102",
+      "simple": "charizard 4 102",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_latin",
+      "title": "Évoli",
+      "subtitle": null,
+      "slug": "evoli",
+      "category": null,
+      "english": "evoli",
+      "simple": "evoli",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_cjk",
+      "title": "リザードン",
+      "subtitle": null,
+      "slug": "lizardon",
+      "category": null,
+      "english": "リザードン",
+      "simple": "リザードン リザ ザー ード ドン",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    },
+    {
+      "catalogItemId": "cat_parity_mew",
+      "title": "Mew",
+      "subtitle": null,
+      "slug": "mew",
+      "category": null,
+      "english": "mew",
+      "simple": "mew",
+      "weight": "D",
+      "status": "active",
+      "setCode": null
+    }
+  ],
+  "requests": [
+    {
+      "name": "configured shorthand preserves rank, title and ID order and excludes a draft",
+      "query": "ember",
+      "limit": null,
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "limit uses the leading integer",
+      "query": "emberd",
+      "limit": "2.9",
+      "ids": ["cat_parity_rank", "cat_parity_a"]
+    },
+    {
+      "name": "the 80-code-point boundary preserves the matching synonym and drops the suffix",
+      "rawQuery": "q=+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++embermismatch",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "literal query and limit names outrank percent-encoded spellings",
+      "rawQuery": "%71=zard&q=ember&%6Cimit=1&limit=3",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "malformed contiguous escape does not turn into a leading digit",
+      "rawQuery": "q=ember&limit=%31%FF",
+      "ids": ["cat_parity_rank", "cat_parity_a", "cat_parity_b"]
+    },
+    {
+      "name": "percent-encoded names still work when no literal spelling is present",
+      "rawQuery": "%71=ember&%6Cimit=+2",
+      "ids": ["cat_parity_rank", "cat_parity_a"]
+    },
+    { "name": "limit clamps to one", "query": "emberd", "limit": "-9", "ids": ["cat_parity_rank"] },
+    {
+      "name": "set code blocks synonym expansion",
+      "query": "zard 4/102",
+      "limit": null,
+      "ids": ["cat_parity_set_code"]
+    },
+    {
+      "name": "the draft-only code alias expands without a card number",
+      "query": "drf",
+      "limit": null,
+      "ids": ["cat_parity_draft_code_decoy"]
+    },
+    {
+      "name": "a set code only on a draft still blocks synonym expansion",
+      "query": "drf 7/14",
+      "limit": null,
+      "ids": []
+    },
+    { "name": "Latin diacritic folding", "query": "Évo", "limit": null, "ids": ["cat_parity_latin"] },
+    {
+      "name": "Unicode 17 normalization folds the policy expansion to the unaccented hit",
+      "query": "syntheticalias",
+      "limit": null,
+      "ids": ["cat_parity_mew"]
+    },
+    { "name": "CJK substring matches indexed bigrams", "query": "リザード", "limit": null, "ids": ["cat_parity_cjk"] },
+    { "name": "blank query", "query": "   ", "limit": null, "ids": [] },
+    { "name": "syntax without a searchable token", "query": "' | ! :*", "limit": null, "ids": [] },
+    { "name": "no match", "query": "galacticmissingproduct", "limit": null, "ids": [] }
+  ]
+}

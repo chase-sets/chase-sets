@@ -2,6 +2,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 
 export const AUTH_SESSION_COOKIE_NAME = "chase_sets_session";
 export const AUTH_GUEST_CHECKOUT_COOKIE_NAME = "chase_sets_guest_checkout";
+export const CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME = "chase_sets_anonymous_sell_list";
 export const STAGING_EBAY_RECEIPT_LOOKUP_SERVICE_ID = "staging-ebay-receipt-lookup";
 export const EBAY_RECEIPT_LOOKUP_PERMISSION = "channels.receipt.lookup";
 export type ReceiptLookupCredential = Readonly<{ version: 1; token: string; expiresAt: string }>;
@@ -58,6 +59,29 @@ export type ResolvedActor = Readonly<{
    * carry grants (guest checkout, UCP/agent bearer tokens).
    */
   capabilityAssignments?: readonly ResolvedActorCapabilityAssignment[];
+  /**
+   * What backs `sessionId`, set by the Auth resolver that built this actor:
+   * a real Auth Session stream, a guest-checkout token (`guest:<token>`), or a
+   * linked-platform/UCP grant (`ucp:<authorization>`). Only a real Auth
+   * Session can be the current Session; read it through
+   * `currentAuthSessionIdOf`, never from the ID's shape.
+   */
+  sessionProvenance?: AuthSessionProvenance;
+  /**
+   * The permissions this actor's role grants that Auth withheld when it
+   * resolved the actor, each with Auth's reason. Absent when Auth withheld
+   * nothing, and for actor kinds Auth does not restrict (guest checkout,
+   * UCP/agent bearer tokens). A surface reads this rather than rebuilding
+   * Auth's decision from the role table.
+   */
+  withheldPermissions?: readonly ResolvedActorWithheldPermission[];
+}>;
+
+export const AUTH_WITHHELD_PERMISSION_REASONS = ["email_verification_required"] as const;
+export type AuthWithheldPermissionReason = (typeof AUTH_WITHHELD_PERMISSION_REASONS)[number];
+export type ResolvedActorWithheldPermission = Readonly<{
+  permission: string;
+  reason: AuthWithheldPermissionReason;
 }>;
 
 export type ResolvedActorCapabilityAssignment = Readonly<{
@@ -65,6 +89,38 @@ export type ResolvedActorCapabilityAssignment = Readonly<{
   assignmentId: string;
   version: number;
 }>;
+
+export const AUTH_SESSION_PROVENANCES = ["auth-session", "guest-checkout", "linked-platform"] as const;
+export type AuthSessionProvenance = (typeof AUTH_SESSION_PROVENANCES)[number];
+
+export const GUEST_CHECKOUT_SESSION_ID_PREFIX = "guest:";
+export const LINKED_PLATFORM_SESSION_ID_PREFIX = "ucp:";
+
+/** True for the synthetic actor handles guest-checkout and linked-platform actors carry as `sessionId`. */
+export function isSyntheticAuthSessionId(sessionId: string): boolean {
+  return (
+    sessionId.startsWith(GUEST_CHECKOUT_SESSION_ID_PREFIX) || sessionId.startsWith(LINKED_PLATFORM_SESSION_ID_PREFIX)
+  );
+}
+
+/**
+ * The actor's current real Auth Session, or `null`. Only an actor
+ * Auth resolved from a real Session stream has one; guest-checkout and
+ * linked-platform actors, an actor without provenance, and a real-provenance
+ * actor carrying a synthetic or empty ID never do, so none of them can be
+ * listed, preserved, or acted on as the current Session.
+ */
+export function currentAuthSessionIdOf(
+  actor: Pick<ResolvedActor, "sessionId" | "sessionProvenance"> | null | undefined,
+): string | null {
+  if (actor?.sessionProvenance !== "auth-session") {
+    return null;
+  }
+  const { sessionId } = actor;
+  return typeof sessionId === "string" && sessionId.length > 0 && !isSyntheticAuthSessionId(sessionId)
+    ? sessionId
+    : null;
+}
 
 /**
  * The recent-authentication ("step-up") outcome for a sensitive action, per
@@ -121,7 +177,7 @@ export const PERMISSION_KEYS = [
   "commercial-terms.agreements.manage",
   "commercial-terms.manage",
   "commercial-terms.view",
-  // Customer Feedback attention checks this; no role grants it.
+  // Sensitive Customer Feedback exports require this distinct staff capability.
   "customer-feedback.privacy.export-sensitive-feedback",
   "fulfillment.manage",
   "fulfillment.view",
@@ -154,6 +210,7 @@ export const PERMISSION_KEYS = [
   "payouts.request",
   "payouts.setup",
   "payouts.view",
+  "payout-review-holds.manage",
   "wallet-adjustments.operate",
   "postage-policies.manage",
   "postage-policies.view",
@@ -184,6 +241,8 @@ export const PERMISSION_KEYS = [
   "reputation.manage",
   "reputation.view",
   "support.manage",
+  "support.platform.manage",
+  "support.platform.view",
   // Customer Feedback attention checks this; no role grants it.
   "support.notify",
   "support.remedies.approve",
@@ -210,18 +269,20 @@ export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 
 export const PERMISSION_PRESETS = {
   paymentsOperator: ["orders.manage", "orders.view"],
-  payoutsOperator: ["payouts.manage", "payouts.reconcile", "payouts.request", "payouts.setup", "payouts.view"],
+  payoutsOperator: ["payouts.request", "payouts.setup", "payouts.view"],
   payoutsViewer: ["payouts.view"],
 } satisfies Readonly<Record<string, readonly PermissionKey[]>>;
 
 /**
- * The one role-to-permission table. Identity's membership projection writes a
- * role's entry into the membership's `role_permissions` snapshot, and Auth
- * resolves a session's permissions as that snapshot united with the role's
- * entry here.
+ * The source of authority for role grants. Membership projections copy these
+ * grants into `role_permissions` for display only; authorization resolves the
+ * current grants here without waiting for a projection rebuild.
  */
 export const ROLE_PERMISSIONS = {
   "platform-admin": [
+    "payout-review-holds.manage",
+    "payouts.manage",
+    "payouts.reconcile",
     "payouts.platform.view",
     "provider-connections.view",
     "accounts.manage",
@@ -231,6 +292,7 @@ export const ROLE_PERMISSIONS = {
     "commercial-terms.agreements.manage",
     "commercial-terms.manage",
     "commercial-terms.view",
+    "customer-feedback.privacy.export-sensitive-feedback",
     "google-shopping.manage",
     "google-shopping.view",
     "listing-evidence-policy.activate",
@@ -263,6 +325,8 @@ export const ROLE_PERMISSIONS = {
     "reported-content.view",
     "security.manage",
     "support.manage",
+    "support.platform.manage",
+    "support.platform.view",
     "support.remedies.approve",
     "support.remedies.approve-elevated",
     "support.remedies.correct",
@@ -283,42 +347,25 @@ export const ROLE_PERMISSIONS = {
   owner: [
     "accounts.manage",
     "accounts.view",
-    "catalog.manage",
-    "catalog.view",
     "channels.manage",
     "channels.view",
-    "commercial-terms.manage",
-    "commercial-terms.view",
     "fulfillment.manage",
     "fulfillment.view",
-    "google-shopping.manage",
-    "google-shopping.view",
-    "insights-dashboards.view",
     "memberships.manage",
     "memberships.view",
     "inventory.manage",
     "inventory.view",
     "listings.manage",
     "listings.view",
-    "listing-evidence-policy.view",
     "offers.manage",
     "offers.view",
     "orders.manage",
     "orders.view",
-    "postage-policies.manage",
-    "postage-policies.view",
-    // Decision #9241 owns whether owner keeps projection-operations.*.
-    "projection-operations.operate",
-    "projection-operations.rebuild",
-    "projection-operations.view",
     ...PERMISSION_PRESETS.payoutsOperator,
     "pricing.manage",
     "pricing.view",
     // Customer feedback operator capabilities are platform-staff only;
     // an account owner does not enumerate/export/mutate platform feedback.
-    "platform-policy.view",
-    "public-presence.manage",
-    "public-presence.view",
     "reputation.manage",
     "reputation.view",
     "support.manage",
@@ -329,35 +376,22 @@ export const ROLE_PERMISSIONS = {
     "accounts.view",
     "channels.manage",
     "channels.view",
-    "catalog.manage",
-    "catalog.view",
-    "commercial-terms.manage",
-    "commercial-terms.view",
     "fulfillment.manage",
     "fulfillment.view",
-    "google-shopping.manage",
-    "google-shopping.view",
-    "insights-dashboards.view",
     "memberships.manage",
     "memberships.view",
     "inventory.manage",
     "inventory.view",
     "listings.manage",
     "listings.view",
-    "listing-evidence-policy.view",
     "offers.manage",
     "offers.view",
     "orders.manage",
     "orders.view",
-    "postage-policies.manage",
-    "postage-policies.view",
     ...PERMISSION_PRESETS.payoutsOperator,
     "pricing.manage",
     "pricing.view",
     // Customer feedback operator capabilities are platform-staff only.
-    "platform-policy.view",
-    "public-presence.manage",
-    "public-presence.view",
     "reputation.manage",
     "reputation.view",
     "support.manage",
@@ -377,7 +411,6 @@ export const ROLE_PERMISSIONS = {
     "return-intake.view",
     // No platform-feedback.* -- operator feedback is platform-staff only.
     "pricing.view",
-    "public-presence.view",
     "reputation.view",
     "support.manage",
     "support.view",
@@ -394,11 +427,14 @@ export const ROLE_PERMISSIONS = {
     ...PERMISSION_PRESETS.payoutsViewer,
     "pricing.view",
     // No platform-feedback.* -- operator feedback is platform-staff only.
-    "public-presence.view",
     "reputation.view",
     "support.view",
   ],
 } satisfies Readonly<Record<string, readonly PermissionKey[]>>;
+
+export function resolveRolePermissions(roleKey: string): readonly PermissionKey[] {
+  return Object.hasOwn(ROLE_PERMISSIONS, roleKey) ? ROLE_PERMISSIONS[roleKey as keyof typeof ROLE_PERMISSIONS] : [];
+}
 
 /**
  * Commerce permissions Auth withholds from a session whose primary email is not
@@ -413,29 +449,29 @@ export const EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS = [
 ] as const satisfies readonly PermissionKey[];
 
 /**
- * True only when the actor's role grants `permission` and Auth withheld it
- * pending email verification, so a surface can truthfully ask the member to
- * verify their email rather than hide the action unexplained. Reads Auth's own
- * role table and grants nothing; agent-scoped actors are never told to verify.
+ * True only when Auth withheld `permission` from this actor pending email
+ * verification (`withheldPermissions`), so a surface can truthfully ask the
+ * member to verify their email rather than hide the action unexplained. Grants
+ * nothing; actors Auth does not restrict (agents, guests) never carry it, and
+ * an actor that already holds the permission is never asked to verify for it.
  */
 export function permissionAwaitsEmailVerification(
-  actor: Pick<ResolvedActor, "roleKey" | "permissions" | "agentGrant"> | null | undefined,
+  actor: (Pick<ResolvedActor, "withheldPermissions"> & Partial<Pick<ResolvedActor, "permissions">>) | null | undefined,
   permission: PermissionKey,
 ): boolean {
-  if (!actor || actor.agentGrant || actor.permissions.includes(permission)) {
+  if (actor?.permissions?.includes(permission)) {
     return false;
   }
-
-  const rolePermissions: readonly string[] = ROLE_PERMISSIONS[actor.roleKey as keyof typeof ROLE_PERMISSIONS] ?? [];
   return (
-    (EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS as readonly string[]).includes(permission) &&
-    rolePermissions.includes(permission)
+    actor?.withheldPermissions?.some(
+      (withheld) => withheld.permission === permission && withheld.reason === "email_verification_required",
+    ) ?? false
   );
 }
 
 /** Sign-in return marker naming the withheld action a member verifies their email to finish. */
 export const EMAIL_VERIFICATION_RETURN_PARAMETER = "verifyEmail";
-export type EmailVerificationPurpose = "cancel-purchase";
+export type EmailVerificationPurpose = "cancel-purchase" | "pay-checkout" | "pay-purchase";
 
 /**
  * The marketplace sign-in path that emails a magic link and, once the link is
@@ -785,6 +821,7 @@ export type OperatorAuthorityDecision =
       kind: "granted";
       membershipId: string;
       roleKey: "platform-admin";
+      /** Informational only; consumers resolve grants from the current role table. */
       rolePermissions: readonly string[];
     }>
   | Readonly<{ kind: "denied"; reason: OperatorAuthorityDenialReason }>;

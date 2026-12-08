@@ -22,9 +22,14 @@ import { createOpsDashboardRuntime } from "../../features/insights-dashboards/ap
 import type { OpsMarketAnalyticsCrossContextPort } from "../../features/insights-dashboards/api/ops-contracts";
 import { createOfferEconomicsRuntime } from "../../features/offer-economics/api/offer-economics-runtime";
 import type { OfferEconomicsCrossContextPort } from "../../features/offer-economics/api/offer-economics-contracts";
+import type { PayoutReviewHoldCrossContextPort } from "../../features/risk-alerts/api/cross-context";
 import { rateLimitPolicy } from "../../features/rate-limit-policy/domain/rate-limit-policy";
+import { sellerComplianceCohortPolicy } from "../../features/seller-compliance-cohorts/domain/seller-compliance-cohort-policy";
+import { createCohortEvaluationRuntime } from "../../features/seller-compliance-cohorts/api/cohort-evaluation-runtime";
+import { createPolicyHistoryReader } from "@chase-sets/platform-policy/policy-history-reader";
 import { createReportedContentRuntime } from "../../features/reported-content/api/runtime";
 import { createRiskAlertRuntime } from "../../features/risk-alerts/api/runtime";
+import { riskAlertThresholdPolicy } from "../../features/risk-alerts/domain/risk-alert-threshold-policy";
 import { supportDeadlinePolicy } from "../../features/support-requests/domain/support-deadline-policy";
 import { platformRemedyPolicy } from "../../features/support-requests/domain/platform-remedy-policy";
 import { createSupportRequestRuntime } from "../../features/support-requests/api/runtime";
@@ -46,6 +51,7 @@ import { createAccountAppealRuntime, type AccountAppealRuntime } from "../../fea
 import type { ProjectionOperationsSnapshot } from "../../features/projection-operations/read-model/contracts";
 import type { WakeStoreStatus } from "../../features/projection-operations/read-model/wake-status-contracts";
 import { buildAccountAppealProjectionHandlerSet } from "../../features/account-appeals/read-model/projection";
+import { publishOperationsAttentionChanges, SUPPORT_REQUEST_QUEUE_PROJECTION } from "./operations-attention-realtime";
 
 export type OperationsAttentionRuntimeReads = Readonly<{
   loadBlockedProjections: () => Promise<ProjectionOperationsSnapshot["blockedProjections"]>;
@@ -86,14 +92,9 @@ export type PlatformOperationsHostPorts = Readonly<{
    * directly (see `allowedContextDependencies` in `context.json`).
    */
   opsMarketAnalyticsCrossContext?: OpsMarketAnalyticsCrossContextPort;
-  /**
-   * Marketplace's 0%-locked-fee listing cohort, Pricing's cohort-scoped GMV
-   * reads, and Commercial Terms' published standard schedule -- the
-   * offer-economics monitor's three cross-context sources, all
-   * assembled once in the `platform-api` composition root from those
-   * contexts' own exported functions bound to their own pools.
-   */
+  /** Offer Economics assembles this port only when the host supplies all four producer reads. */
   offerEconomicsCrossContext?: OfferEconomicsCrossContextPort;
+  payoutReviewHoldCrossContext?: PayoutReviewHoldCrossContextPort;
   /** Host-runtime projection and wake reads for the operations attention API. */
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
 }>;
@@ -111,14 +112,15 @@ export type PlatformOperationsServices = Readonly<{
   riskAlerts: ReturnType<typeof createRiskAlertRuntime>;
   supportRequests: ReturnType<typeof createSupportRequestRuntime>;
   supportEvidenceLegacy: ReturnType<typeof createLegacyReferenceReconstruction>;
-  /** The shared platform-policy runtime, mounted for this context's `definePolicy` documents (the rate-limit policy and the support-flow deadline policy). */
+  /** The shared platform-policy runtime, mounted for this context's `definePolicy` documents. */
   policies: PolicyRuntime;
-  /** The platform policy console's full registry: this context's own two policies plus any injected cross-context ones. */
+  /** The platform policy console's full registry: this context's own policies plus any injected cross-context ones. */
   policyConsoleEntries: readonly PolicyConsoleEntry[];
   /** The unified support-reference lookup, routing to whichever cross-context sources were injected. */
   supportReferenceLookup: ReturnType<typeof createSupportReferenceLookupRuntime>;
   projectors: readonly ProjectionHandlerSet[];
   accountAppeals: AccountAppealRuntime;
+  sellerComplianceCohorts: ReturnType<typeof createCohortEvaluationRuntime>;
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
 }>;
 
@@ -143,7 +145,11 @@ export function createPlatformOperationsServices(
   const publicDocReviews = createPublicDocReviewRuntime({ db, eventStore });
   const commercialTermsAttention = createCommercialTermsAttentionRuntime(db);
   const reportedContent = createReportedContentRuntime({ db, eventStore });
-  const riskAlerts = createRiskAlertRuntime({ db, eventStore });
+  const riskAlerts = createRiskAlertRuntime({
+    db,
+    eventStore,
+    payoutReviewHoldCrossContext: ports.payoutReviewHoldCrossContext,
+  });
   const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });
   const policies = createPolicyRuntime({ eventStore, db });
   const supportRequests = createSupportRequestRuntime({
@@ -161,6 +167,8 @@ export function createPlatformOperationsServices(
     rateLimitPolicy,
     supportDeadlinePolicy,
     platformRemedyPolicy,
+    sellerComplianceCohortPolicy,
+    riskAlertThresholdPolicy,
   ] as unknown as readonly PolicyDefinition<JsonValue>[];
   const policyConsoleEntries: readonly PolicyConsoleEntry[] = [
     ...ownPolicyDefinitions.map(
@@ -238,15 +246,24 @@ export function createPlatformOperationsServices(
     policyConsoleEntries,
     supportReferenceLookup,
     projectors: [
-      ...platformFeedback.projectors,
+      ...publishOperationsAttentionChanges(platformFeedback.projectors, db, "platform-feedback-unreviewed"),
       ...publicDocReviews.projectors,
-      ...reportedContent.projectors,
+      ...publishOperationsAttentionChanges(reportedContent.projectors, db, "reported-content-response"),
       ...riskAlerts.projectors,
-      ...supportRequests.projectors,
+      ...publishOperationsAttentionChanges(
+        supportRequests.projectors,
+        db,
+        "support-request-deadline",
+        (set) => set.projectionName === SUPPORT_REQUEST_QUEUE_PROJECTION,
+      ),
       ...policies.projectors,
       buildAccountAppealProjectionHandlerSet(db),
     ],
     accountAppeals,
+    sellerComplianceCohorts: createCohortEvaluationRuntime({
+      pool,
+      historyReader: createPolicyHistoryReader({ pool, eventStore }),
+    }),
     operationsAttentionRuntimeReads: ports.operationsAttentionRuntimeReads,
   };
 }

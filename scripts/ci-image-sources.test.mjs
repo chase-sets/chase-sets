@@ -150,13 +150,14 @@ function publishableRegistry(
 }
 
 describe("committed CI image source map", () => {
-  it("pins exactly the six required-CI sources by sha256 with GHCR mirrors", () => {
+  it("pins the required CI sources and the PostgreSQL 18 rollout image by sha256 with GHCR mirrors", () => {
     const sources = loadImageSources();
     expect(sources.map((entry) => `${entry.source}:${entry.tag}`)).toEqual([
       "docker.io/library/node:24-bookworm-slim",
       "docker.io/docker/dockerfile:1",
       "docker.io/moby/buildkit:buildx-stable-1",
       "docker.io/pgvector/pgvector:pg16",
+      "docker.io/pgvector/pgvector:pg18",
       "docker.io/rhysd/actionlint:1.7.12",
       "docker.io/alpine/helm:3.15.4",
     ]);
@@ -1198,7 +1199,6 @@ describe("required-CI image guard", () => {
       "Dockerfile FROM",
       "Dockerfile syntax frontend",
       "buildx builder",
-      "docker action",
       "docker run",
       "job service",
     ]);
@@ -1252,7 +1252,8 @@ describe("required-CI image guard", () => {
     ],
     [
       "a Hub DB service in platform-pr.yml",
-      () => plant(".github/workflows/platform-pr.yml", `image: ${pinned.pgvector}`, "image: pgvector/pgvector:pg16"),
+      () =>
+        plant(".github/workflows/platform-pr.yml", `image: ${pinned["pgvector-18"]}`, "image: pgvector/pgvector:pg16"),
       /job 'db-tests' service 'postgres' \(job service\): 'pgvector\/pgvector:pg16' is refused/,
     ],
     [
@@ -1280,10 +1281,15 @@ describe("required-CI image guard", () => {
       () =>
         plant(
           ".github/workflows/platform-pr.yml",
-          `uses: docker://${pinned.actionlint}`,
-          "uses: docker://rhysd/actionlint:1.7.12",
+          "      - name: Run Actionlint\n",
+          "      - name: Unapproved Docker action\n        uses: docker://rhysd/actionlint:1.7.12\n\n      - name: Run Actionlint\n",
         ),
-      /step 'Run Actionlint' \(docker action\): 'docker:\/\/rhysd\/actionlint:1\.7\.12' is refused/,
+      /step 'Unapproved Docker action' \(docker action\): 'docker:\/\/rhysd\/actionlint:1\.7\.12' is refused/,
+    ],
+    [
+      "a Hub Actionlint image in Workflow Lint",
+      () => plant(".github/workflows/platform-pr.yml", pinned.actionlint, "docker.io/rhysd/actionlint:1.7.12"),
+      /step 'Run Actionlint' \(docker run\): 'docker\.io\/rhysd\/actionlint:1\.7\.12' is refused/,
     ],
     [
       "a Hub docker run in Workflow Lint",
@@ -1307,12 +1313,12 @@ describe("required-CI image guard", () => {
     ],
     [
       "a Hub Compose smoke postgres",
-      () => plant("docker-compose.pr-smoke.yml", `image: ${pinned.pgvector}`, "image: pgvector/pgvector:pg16"),
+      () => plant("docker-compose.pr-smoke.yml", `image: ${pinned["pgvector-18"]}`, "image: pgvector/pgvector:pg16"),
       /docker-compose\.pr-smoke\.yml service 'postgres' \(Compose service\): 'pgvector\/pgvector:pg16' is refused/,
     ],
     [
       "a Hub E2E sandbox postgres launched only by scripts",
-      () => plant("docker-compose.dev.yml", `image: ${pinned.pgvector}`, "image: pgvector/pgvector:pg16"),
+      () => plant("docker-compose.dev.yml", `image: ${pinned["pgvector-18"]}`, "image: pgvector/pgvector:pg16"),
       /docker-compose\.dev\.yml service 'postgres' \(Compose service\): 'pgvector\/pgvector:pg16' is refused/,
     ],
     [
@@ -1333,7 +1339,10 @@ describe("required-CI image guard", () => {
     const launched = check().candidates.find(
       (candidate) => candidate.location === "docker-compose.dev.yml service 'postgres'",
     );
-    expect(launched).toMatchObject({ status: "pinned", reference: pinned.pgvector });
+    expect(launched).toMatchObject({ status: "pinned", reference: pinned["pgvector-18"] });
+    const compose = YAML.parse(readRepoFile("docker-compose.dev.yml"));
+    expect(compose.services.postgres.volumes).toEqual(["chase-sets-postgres-18-dev-data:/var/lib/postgresql"]);
+    expect(compose.volumes).toHaveProperty("chase-sets-postgres-18-dev-data");
     const withoutLaunchers = check({
       "scripts/lib/sandbox.mjs": null,
       "scripts/dev-system.mjs": null,

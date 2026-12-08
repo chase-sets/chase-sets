@@ -15,7 +15,7 @@ const seedPacksWorkflowFile = ".github/workflows/platform-seed-packs-apply.yml";
 const seedPacksWorkflow = readFileSync(resolve(seedPacksWorkflowFile), "utf8");
 const registryCleanupWorkflowFile = ".github/workflows/platform-registry-cleanup.yml";
 const registryCleanupWorkflow = readFileSync(resolve(registryCleanupWorkflowFile), "utf8");
-const previewCleanupWorkflowFile = ".github/workflows/platform-preview-cleanup.yml";
+const previewCleanupWorkflowFile = ".github/workflows/platform-preview-cleanup-worker.yml";
 const previewCleanupWorkflow = readFileSync(resolve(previewCleanupWorkflowFile), "utf8");
 
 describe("production release lock monitor provider isolation", () => {

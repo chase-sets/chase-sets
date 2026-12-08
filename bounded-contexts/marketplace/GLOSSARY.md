@@ -1,8 +1,30 @@
 # Marketplace Domain Glossary
 
+## Listing Published
+
+**Listing Published** records the listing identity, its seller account and the server's
+publication time (`publishedAt`). Historical empty and nested-only publications remain
+replayable. Repricing an already active listing does not emit another publication.
+
+## Listing Certification Number Set
+
+**Set Listing Certification Number** (`SetListingCertificationNumber`) validates a certification number against the
+active Listing Evidence Policy for a never-published graded Listing. **Listing Certification Number Set**
+(`marketplace.listing.certification-number-set`) records only the new `certificationNumber`; it does not change the
+grading company or grade. An Inventory import can create a graded draft with no number, but the seller must set one
+before the Listing can be published.
+
 ## Marketplace Mutation Attempt
 
 A **Marketplace Mutation Attempt** binds one opaque command identity to its actor, target and canonical request. Marketplace records its first result atomically with the business facts. An exact replay returns that result without another command; a changed request conflicts. Owner lookup is read-only and never treats connectivity or projection presence as command success.
+
+## Offer Payment Authorization
+
+An **Offer Payment Authorization** records a buyer's payment source (Wallet balance, a ready card or bank account, or balance followed by that instrument) and consent to automatically charge each Offer accepted while the authorization is active. Each buyer has one authorization; authorizing a new source or resuming creates a new generation. Marketplace publishes standing without revealing the source.
+
+## Buyer Payment Instrument
+
+A **Buyer Payment Instrument** is Marketplace's account-scoped mirror of a Payments checkout instrument. It describes eligibility and display information, not provider credentials or the authority to charge it.
 
 ## Inventory Draft Listing Message
 
@@ -39,6 +61,7 @@ Notes:
 - Listings are owned by Marketplace.
 - Listings reference one `CatalogItemId`, one `ProductId`, and one normalized selection snapshot.
 - Listings reference inventory availability but do not own stock truth.
+- A Listing of graded stock carries `gradedCard`. Inventory's glossary owns the term and the rule for reading it: see [Graded Item Details](../inventory/GLOSSARY.md#graded-item-details).
 
 ## Publication Scope
 
@@ -47,6 +70,18 @@ Notes:
 ## Channel-Only Listing
 
 A **Channel-Only Listing** is created as a draft with native visibility disabled and native fee state not enrolled. Its complete normalized amount and ISO-4217 currency pair is a hidden reference price, not native publication or channel activation authority. Creation resolves no native Terms or fee quote and enrolls no fee lock. Native publication, Resume, price, purchase-limit and capacity commands refuse it; withdrawal remains available and terminal. Channel target acceptance and activation are separate capabilities.
+
+## Accepted Target Price
+
+An **Accepted Target Price** is Marketplace's immutable complete amount/currency pair for one Listing and channel connection. It retains the accepting User, time, source event, Listing and target revisions, seller-reference decision and captured connection identity. Equal amounts with different authority remain different acceptances. Pricing evaluation is not enrolled in channel-only acceptance.
+
+## Channel Activation
+
+**Channel Activation** makes a channel-only draft active for an exact accepted connection target and Inventory allocation revision. It does not publish natively, enroll a native fee lock or clear a pause. Other connection targets remain independent.
+
+## Listing Request Result
+
+A **Listing Request Result** binds a complete command fingerprint and real principal to immutable authorization evidence and the committed aggregate snapshot. The result and Listing events commit atomically. Inventory authority also requires the original consumer-local Request Terminal, opened with its complete durable reservation manifest and committed only by the shared fenced append. A failed or interrupted preparation is aborted through that same terminal on recovery, never released by elapsed time. An exact retry returns the original committed result before recapturing authority; changed input conflicts.
 
 ## Listing Price
 
@@ -75,7 +110,17 @@ Notes:
 
 ## Policy Rule
 
-A **Policy Rule** is one named selector-and-outcome clause in a Listing Evidence Policy. Selectors use stable Catalog item, Product, Blueprint, Category, Dimension and Option identities or typed Marketplace facts such as graded-item presence, price band, and seller trust or risk.
+A **Policy Rule** is one named selector-and-outcome clause in a Listing Evidence Policy. Selectors use stable Catalog item, Product, Blueprint, Category, Dimension and Option identities or typed Marketplace facts such as graded-item presence, price band, and seller trust or risk. An outcome adds to the Listing Evidence Requirement and may set a [Certificate Number Format](#certificate-number-format).
+
+## Certificate Number Format
+
+A **Certificate Number Format** is the minimum and maximum count of digits that a Policy Rule sets for the certification number of a graded Listing. Marketplace applies it when either Publication Scope creates a graded Listing with a number, and when a seller sets a number before publication.
+
+Notes:
+
+- Only a Policy Rule that selects at least one Option can set one, so a format follows the selected Grading Company Option and never the `gradingCompany` text.
+- Every format set by a matching Policy Rule must hold. Where none matches, any non-empty certification number without control characters is accepted. A number a seller sets before publication is also at most 64 characters.
+- A format is not part of the Listing Evidence Requirement or its snapshot.
 
 ## Listing Evidence Requirement
 
@@ -118,7 +163,8 @@ Notes:
 - Submitted offers are public marketplace-wide demand on product detail surfaces. Public offer rows expose the same account-level attribution style as public listings and must not expose shipping destinations or private contact details.
 - Accounts see their submitted demand as Submitted Offers.
 - Offers may be captured through Checkout Offer Intent, but Marketplace remains the owner of validation, lifecycle, visibility, matching, and acceptance.
-- Accounts can review Offer Matches only when they have matching active listings.
+- An Offer Match is a visible Offer on a Product the account could fill: from an active Listing in the Offer's currency, or from an inventory item with available quantity. A Match suggests a fill; it does not tie the Offer to a Listing, and an account never matches its own Offers. When both sources qualify, the Listing wins.
+- Accepting or declining an Offer Match needs a Listing. An inventory Match links to the new-Listing form prefilled with the item and the Offer's price; once listed, the Offer becomes a Listing Match.
 - Offer Match source lists can add selected offers to Checkout Sell List; Checkout owns durable Sell List review state.
 - Discovery Product Alerts may consume limited offer demand signals for subscribed accounts without exposing buyer identity or full Offer detail.
 - When accepted, an offer leaves public marketplace-wide demand and becomes a commitment input for the selling account in Ordering.
@@ -192,12 +238,14 @@ A **Lock-Breaking Mutation** requires a new Listing identity and current Commerc
 
 ## Seller Listing Availability
 
-**Seller Listing Availability** is the account-wide Marketplace overlay that controls whether an account's active listings can create new seller commitments.
+**Seller Listing Availability** is the account-wide Marketplace overlay that records time away for Listings and Offers independently.
 
 Notes:
 
 - Seller Listing Availability is owned by Marketplace.
 - Turning it off does not mutate individual Listing Status values.
+- Offers away hides submitted Offers from sellers and prevents acceptance of those Offers, without changing Offer Status. The buyer still sees them on Submitted Offers.
+- Offers-only away does not hide the account's Listings or prevent the account from accepting other buyers' Offers.
 - While off, active listings are hidden from buyer browse and purchase flows, direct listing URLs remain reachable as unavailable, and Offer Acceptance is disabled.
 - Existing carts, checkout sessions, orders, payments, fulfillment, and account buying ability are not changed by this overlay.
 - `availableAgainAt` is the authoritative Resume Instant: an optional timestamp asserted to be after the disable time, captured client-side from the seller's own local timezone. It is the only field an automated resume sweep may act on.
@@ -206,9 +254,13 @@ Notes:
 - Enabling records `enabledBy`: `"seller"` for an explicit seller action, `"scheduled"` for an automated resume. Events recorded before this field existed read back as `"seller"`.
 - Disabling records `disabledBy`: `"seller"` for an explicit seller action, `"scheduled"` for the Away Window start sweep consuming its own pending window. Events recorded before this field existed read back as `"seller"`.
 
+## Away Scope
+
+**Away Scope** is what Away covers: Listings, Offers, or Listings and Offers. Each covered side keeps its own reason, provenance, and optional Resume Instant. A seller can replace the scope; internal disables never restore the other side.
+
 ## Resume Instant
 
-The **Resume Instant** is the authoritative point in time when a Seller Listing Availability away period ends and listings become eligible to resume, recorded as `availableAgainAt` on the disabling fact.
+The **Resume Instant** is the authoritative point in time when a covered side becomes eligible to return, recorded as `availableAgainAt` on its disabling fact.
 
 Notes:
 
@@ -254,7 +306,7 @@ An **Open Order** is an order that has been created and is neither cancelled nor
 
 ## Away Window
 
-An **Away Window** is a seller-scheduled future away period on Seller Listing Availability: a start instant and an optional end instant, set in advance so listings disable and resume automatically without a same-day manual action.
+An **Away Window** is a seller-scheduled future away period on Seller Listing Availability. It records a scope, a start instant and an optional end instant, so the covered sides disable and resume automatically. Old windows without a scope cover Listings only.
 
 Notes:
 
@@ -272,10 +324,22 @@ Notes:
 
 - Reports are owned by Marketplace.
 - Reports are grouped by reported target and reporter; one reporter may report the same target once.
-- Listing Reports can automatically unlist an active Listing when the distinct-reporter threshold is reached.
+- Listing Reports can automatically unlist an active Listing when the distinct-reporter threshold is reached. The Listing Report Auto-Unlist Policy holds the threshold and the window.
 - Review Reports require an authenticated account, use a structured reason with an optional explanation, and never automatically remove the Review.
 - Review reporting is independent of Scoring Disposition and Review Response: reporting does not change either fact, and neither fact changes reporting eligibility.
 - Platform Operations consumes Report facts to render the operator moderation queue, but Marketplace owns report capture and listing visibility consequences.
+
+## Listing Report Auto-Unlist Policy
+
+The **Listing Report Auto-Unlist Policy** is the Marketplace platform policy (`marketplace.listing-report-auto-unlist`) that holds how many distinct reporters, inside how many days, automatically unlist an active Listing.
+
+Notes:
+
+- `distinctReporterThreshold` is a whole number from 2 to 100 and `windowDays` is a whole number from 1 to 90. A threshold of 1 is not allowed: a visitor may report a Listing, so one visitor could unlist any Listing.
+- With no active policy document, the terms are 3 distinct reporters inside 7 days.
+- Trust & Safety revises the policy through the Policy Console. Each evaluation of a Listing Report reads the policy once, at the time of the evaluation, so one revision decides both numbers and a revision applies from the next evaluation, including the retry of a Report stored earlier. Nothing re-evaluates Listings when the policy is revised.
+- The automatic removal records the threshold it used and the distinct-reporter count. The window in force is reproduced from the policy's document history at the time the removal event was recorded, which is the time of the evaluation. That is not the event's `autoUnlistedAt`, which carries the sourcing Report's submission time, or the Listing's activation time when that is later, and can predate a revision.
+- Review Reports do not depend on this policy.
 
 ## Offer Status
 

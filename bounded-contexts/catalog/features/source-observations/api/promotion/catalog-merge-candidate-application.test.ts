@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
 import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -11,6 +12,8 @@ import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import { globalPositionFromBigInt, type StoredEvent } from "@chase-sets/event-core/storage";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
@@ -22,6 +25,7 @@ import { seedCatalogDatabase } from "../../../../support/authoring-support/seed"
 import { createCatalogServices, type CatalogServices } from "../../../../support/authoring-support/services";
 import { seedContext as context } from "../../../../support/seed-support/context";
 import {
+  decideCatalogItem,
   evolveCatalogItem,
   initialCatalogItemState,
   type CatalogItemEvent,
@@ -36,9 +40,21 @@ import {
 } from "../../domain/catalog-merge-candidate";
 import { decideSourceObservation, initialSourceObservationState } from "../../domain/domain";
 import { getSourceObservationDetail } from "../../read-model/queries";
+import type { BlueprintId, CatalogItemId, ReferenceRecordId } from "../../../../ids";
 import { createCatalogIntegrationRolloutControlPolicyFromEnv } from "../governance/catalog-integration-rollout-controls";
-import { loadCatalogItemPromotionProfile } from "../source-observation-promotion-execution";
+import {
+  loadCatalogItemPromotionProfile,
+  requireSourceObservationMappingContract,
+} from "../source-observation-promotion-execution";
+import * as referenceHierarchy from "../source-observation-promotion-reference-hierarchy";
+import {
+  createSyntheticDisplayIdentityQueryable,
+  type SyntheticDisplayIdentityFixture,
+} from "../seeding/synthetic-display-identity-queryable";
+import type { CatalogAssetStorage } from "../seeding/asset-storage";
 import { createPostgresPromotionTargetExclusion } from "./promotion-target-exclusion";
+import type { PromotionTargetExclusion } from "./promotion-target-exclusion";
+import type { PromotionTargetDiscovery } from "./promotion-target-discovery";
 import {
   magicCandidate,
   magicObservation,
@@ -47,7 +63,11 @@ import {
   registeredMagicProfiles,
 } from "../../tests/magic-provider-role-fixture";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
-import { catalogProviderProfileVersionIngestionUnitKey } from "../providers/registry";
+import {
+  catalogProviderIntegrationProfileVersions,
+  catalogProviderProfileVersionIngestionUnitKey,
+} from "../providers/registry";
+import tcgplayerOnePieceCard from "../__fixtures__/tcgplayer-one-piece-single-card/normal.json";
 import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "../source-observation-stream-identity";
 import {
   applyCatalogMergeCandidatePromotion,
@@ -58,8 +78,10 @@ import {
   shouldBlockDuplicatePrevention,
   type CatalogMergeCandidateApplicationPorts,
 } from "./catalog-merge-candidate-application";
-import { applyCatalogMergeCandidateEdit } from "./catalog-merge-candidate-edit";
-import type { CatalogProviderSourceObservationInput } from "./provider-source-observation-normalizer";
+import {
+  normalizeCatalogProviderSourceObservation,
+  type CatalogProviderSourceObservationInput,
+} from "./provider-source-observation-normalizer";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -302,6 +324,30 @@ describe("retained application checkpoint replay", () => {
     expect(loaded.state).toMatchObject({ status: "promoted", promotionPlan: null, promotionApplication: null });
   });
 
+  it("loads the choices from the recorded approval for application planning", async () => {
+    const { created } = lifecycle();
+    const resolution = {
+      conflictCode: "name-mismatch",
+      fieldPath: "catalogItem.name",
+      chosenValue: "Kept catalog name",
+      reason: "Keep the reviewed Catalog value.",
+      observationIds: ["obs_synthetic"],
+    };
+    const approved = decideCatalogMergeCandidate(
+      evolveCatalogMergeCandidate(initialCatalogMergeCandidateState, created),
+      {
+        type: "PromoteCatalogMergeCandidate",
+        reason: "Resolved the name.",
+        actor: { userId: "usr_synthetic", accountId: "acc_synthetic" },
+        promotedAt: at,
+        conflictResolutions: [resolution],
+      },
+    )[0]!;
+    const loaded = await loadCandidateApplication(retained([created, approved]), candidateId);
+    expect(loaded.resolvedConflicts).toEqual([resolution]);
+    expect(loaded.state.snapshot?.proposedCatalogItemFacts.name).toBe("Synthetic review card");
+  });
+
   it("recovers one valid plan and completion for its initiating unit only, with no writes", async () => {
     const { created, approved, planned, applied } = lifecycle();
     const eventStore = retained([created, approved, planned, applied]);
@@ -529,17 +575,14 @@ describe("Catalog Item authority from each member's own reviewed provider unit (
     expect(error).toMatchObject({ message: "unexpected-database" });
   });
 
-  const withoutScryfallReference = (snapshot: CatalogMergeCandidateReviewSnapshot) =>
-    applyCatalogMergeCandidateEdit(snapshot, {
-      promotionIntent: snapshot.promotionIntent,
-      catalogItemId: null,
-      productIds: [],
-      factOverrides: [],
-      droppedExternalCatalogItemReferenceIndexes: snapshot.proposedExternalCatalogItemReferences.flatMap(
-        (entry, index) => (entry.providerKey === "scryfall" ? [index] : []),
-      ),
-      droppedExternalProductReferenceIndexes: [],
-    });
+  // The snapshot a reviewer's edit that dropped the Scryfall external reference leaves.
+  const withoutScryfallReference = (snapshot: CatalogMergeCandidateReviewSnapshot) => ({
+    ...snapshot,
+    matches: { catalogItemId: null, productIds: [] },
+    proposedExternalCatalogItemReferences: snapshot.proposedExternalCatalogItemReferences.filter(
+      (entry) => entry.providerKey !== "scryfall",
+    ),
+  });
 
   it.each([
     ["with its reviewed Scryfall external reference", true],
@@ -733,21 +776,737 @@ describe("Catalog Item authority from each member's own reviewed provider unit (
   });
 
   it("AC3: a reviewer's correction is reviewed authority, not reference facts", async () => {
-    const arranged = arrange(mixed({ scryfallRarity: null }), (snapshot) =>
-      applyCatalogMergeCandidateEdit(snapshot, {
-        promotionIntent: snapshot.promotionIntent,
-        catalogItemId: null,
-        productIds: [],
-        factOverrides: [{ key: "rarity", value: "uncommon" }],
-        droppedExternalCatalogItemReferenceIndexes: [],
-        droppedExternalProductReferenceIndexes: [],
-      }),
-    );
+    // The snapshot a reviewer's rarity correction leaves: the value with manual provenance on the
+    // first member, as the merge-candidate runtime records an edit.
+    const arranged = arrange(mixed({ scryfallRarity: null }), (snapshot) => {
+      const anchor = snapshot.membership[0]!;
+      return {
+        ...snapshot,
+        matches: { catalogItemId: null, productIds: [] },
+        proposedCatalogItemFacts: { ...snapshot.proposedCatalogItemFacts, rarity: "uncommon" },
+        fieldProvenance: [
+          ...snapshot.fieldProvenance.filter((entry) => entry.fieldPath !== "catalogItem.rarity"),
+          {
+            fieldPath: "catalogItem.rarity",
+            value: "uncommon",
+            observationId: anchor.observationId,
+            providerKey: anchor.providerKey,
+            sourceProfileKey: anchor.sourceProfileKey,
+            sourceProfileVersion: anchor.sourceProfileVersion,
+            confidence: "manual",
+            evidence: { operatorCorrection: true },
+          },
+        ],
+      };
+    });
 
     const { error, touched } = await apply(arranged);
 
     expect(error).toMatchObject({ message: "unexpected-database" });
     expect(touched).toEqual(["database"]);
+  });
+});
+
+async function stubCatalogPictureIO() {
+  const putObject = vi.fn<CatalogAssetStorage["putObject"]>(async ({ key }) => ({
+    key,
+    publicUrl: `https://assets.example/${key}`,
+  }));
+  const bytes = await sharp({
+    create: { width: 12, height: 16, channels: 3, background: "#633399" },
+  })
+    .png()
+    .toBuffer();
+  const fetcher = vi.fn(async () => new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", fetcher);
+  return { fetcher, putObject };
+}
+
+describe("Lorcana ink color from item-producing members", () => {
+  const inkPath = "catalogItem.inkColor";
+  const lorcanaRevision = (providerKey: string, externalKey: string, inkColor: string | null) => {
+    const normalized = { kind: "lorcana-card-print", tcg: "lorcana", name: "Card", inkColor };
+    return {
+      revision: {
+        id: `obs_${externalKey}`,
+        providerKey,
+        externalKey,
+        sourceRecordHash: `hash_${externalKey}`,
+        sourceProfileKey: `${providerKey}-lorcana`,
+        sourceProfileVersion: "1",
+        sourceMappingFingerprint: "fp",
+        normalized,
+      },
+      normalized,
+      version: { providerKey, profileKey: `${providerKey}-lorcana`, profileVersion: "1" },
+    };
+  };
+  const snapshot = (facts: Record<string, unknown> = {}, provenance: readonly Record<string, unknown>[] = []) =>
+    ({
+      identity: {},
+      membership: [
+        { observationId: "obs_a", providerKey: "scrydex", externalKey: "a", sourceRecordHash: "hash_a" },
+        { observationId: "obs_b", providerKey: "scrydex", externalKey: "b", sourceRecordHash: "hash_b" },
+      ],
+      proposedCatalogItemFacts: { name: "Card", ...facts },
+      fieldProvenance: [...provenance],
+    }) as never;
+
+  it("supplies the item-producing member's ink when the reviewed snapshot has none", () => {
+    const effective = snapshotWithAuthoredFacts(snapshot(), [lorcanaRevision("scrydex", "a", "Amber")] as never);
+
+    expect(effective.proposedCatalogItemFacts.inkColor).toBe("Amber");
+    expect(effective.fieldProvenance).toContainEqual(
+      expect.objectContaining({ fieldPath: inkPath, value: "Amber", observationId: "obs_a", confidence: "exact" }),
+    );
+  });
+
+  it.each([false, true])(
+    "uses a LorcanaJSON author's ink with no Scrydex value (blank Scrydex author: %s)",
+    (blank) => {
+      const effective = snapshotWithAuthoredFacts(snapshot(), [
+        lorcanaRevision("lorcanajson", "a", " Amethyst "),
+        ...(blank ? [lorcanaRevision("scrydex", "b", "  ")] : []),
+      ] as never);
+
+      expect(effective.proposedCatalogItemFacts.inkColor).toBe("Amethyst");
+      expect(effective.fieldProvenance.filter((entry) => entry.fieldPath === inkPath)).toEqual([
+        expect.objectContaining({ providerKey: "lorcanajson", value: "Amethyst", observationId: "obs_a" }),
+      ]);
+    },
+  );
+
+  it("takes ink only from the Scrydex member when another provider also authors the item", () => {
+    const effective = snapshotWithAuthoredFacts(snapshot(), [
+      lorcanaRevision("scrydex", "a", "Amber"),
+      lorcanaRevision("lorcanajson", "b", "Amethyst"),
+    ] as never);
+
+    expect(effective.proposedCatalogItemFacts.inkColor).toBe("Amber");
+    expect(effective.fieldProvenance.filter((entry) => entry.fieldPath === inkPath)).toEqual([
+      expect.objectContaining({ value: "Amber", observationId: "obs_a" }),
+    ]);
+  });
+
+  it("does not fall back when Scrydex authors disagree", () => {
+    const effective = snapshotWithAuthoredFacts(snapshot(), [
+      lorcanaRevision("scrydex", "a", "Amber"),
+      lorcanaRevision("scrydex", "b", "Ruby"),
+      lorcanaRevision("lorcanajson", "c", "Ruby"),
+    ] as never);
+
+    expect(effective.proposedCatalogItemFacts).not.toHaveProperty("inkColor");
+    expect(effective.fieldProvenance).not.toContainEqual(expect.objectContaining({ fieldPath: inkPath }));
+  });
+
+  it("supplies nothing when fallback authors disagree", () => {
+    const effective = snapshotWithAuthoredFacts(snapshot(), [
+      lorcanaRevision("lorcanajson", "a", "Amber"),
+      lorcanaRevision("lorcanajson", "b", "Ruby"),
+    ] as never);
+
+    expect(effective.proposedCatalogItemFacts).not.toHaveProperty("inkColor");
+    expect(effective.fieldProvenance).not.toContainEqual(expect.objectContaining({ fieldPath: inkPath }));
+  });
+
+  it("keeps a reviewer's blank ink instead of restoring the source value", () => {
+    const manual = { fieldPath: inkPath, value: "", observationId: "obs_a", confidence: "manual" };
+    const effective = snapshotWithAuthoredFacts(snapshot({ inkColor: "" }, [manual]), [
+      lorcanaRevision("scrydex", "a", "Amber"),
+    ] as never);
+
+    expect(effective.proposedCatalogItemFacts.inkColor).toBe("");
+    expect(effective.fieldProvenance.filter((entry) => entry.fieldPath === inkPath)).toEqual([manual]);
+  });
+
+  it("does not restore source ink when the reviewed snapshot has ink provenance but no fact", () => {
+    const manual = { fieldPath: inkPath, value: null, observationId: "obs_a", confidence: "manual" };
+    const effective = snapshotWithAuthoredFacts(snapshot({}, [manual]), [
+      lorcanaRevision("scrydex", "a", "Amber"),
+    ] as never);
+
+    expect(effective.proposedCatalogItemFacts).not.toHaveProperty("inkColor");
+    expect(effective.fieldProvenance.filter((entry) => entry.fieldPath === inkPath)).toEqual([manual]);
+  });
+
+  it("keeps a reviewer's ink correction", () => {
+    const manual = { fieldPath: inkPath, value: "Ruby", observationId: "obs_a", confidence: "manual" };
+    const effective = snapshotWithAuthoredFacts(snapshot({ inkColor: "Ruby" }, [manual]), [
+      lorcanaRevision("scrydex", "a", "Amber"),
+    ] as never);
+
+    expect(effective.proposedCatalogItemFacts.inkColor).toBe("Ruby");
+  });
+});
+
+describe("Catalog Merge Candidate Catalog-owned pictures", () => {
+  const scryfall = magicObservation("scryfall-card-print");
+  const at = scryfall.observedAt;
+  const existingId = "cat_synthetic_existing" as CatalogItemId;
+  const referenceId = "ref_synthetic_set" as ReferenceRecordId;
+  const reference = { targetReferenceRecordId: referenceId, referenceRecordIdsByTypeKey: {} };
+  const magic = registeredMagicProfile("scryfall-card-print");
+  const imageUrls: Readonly<Record<string, string>> = {
+    scryfall: "https://cards.scryfall.io/normal/front/synthetic.jpg?1790000000",
+    scrydex: "https://images.scrydex.com/onepiece/synthetic/large",
+    tcgplayer: "https://tcgplayer-cdn.tcgplayer.com/product/123_200w.jpg",
+    ygojson: "https://ms.yugipedia.com//placeholder/LOB-EN-box.png",
+    ygoprodeck: "https://images.ygoprodeck.com/images/cards/123.jpg",
+  };
+  const scrydexYugiohImage = "https://images.scrydex.com/yugioh/synthetic/large";
+  type ImageKind =
+    | "magic-card-print"
+    | "one-piece-card-print"
+    | "one-piece-sealed-product"
+    | "yugioh-card-print"
+    | "yugioh-sealed-product";
+
+  beforeEach(() => {
+    vi.spyOn(referenceHierarchy, "resolvePromotionReferenceHierarchy").mockResolvedValue(reference);
+    vi.spyOn(referenceHierarchy, "resolvePromotionReferenceHierarchyReadOnly").mockResolvedValue(reference);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function member(
+    providerKey: string,
+    kind: ImageKind | "lorcana-card-print",
+    url = imageUrls[providerKey] ?? imageUrls.ygoprodeck!,
+  ): { observation: CatalogProviderSourceObservationInput; version: CatalogProviderIntegrationProfileVersionRecord } {
+    const registered =
+      kind === "lorcana-card-print"
+        ? catalogProviderIntegrationProfileVersions.find(
+            (entry) => entry.providerKey === providerKey && entry.profile.normalizedObservationMapping.kind === kind,
+          )!
+        : magic;
+    const profile = {
+      ...magic.profile,
+      duplicatePreventionMapping: { ...magic.profile.duplicatePreventionMapping, rules: [] },
+      normalizedObservationMapping: { ...magic.profile.normalizedObservationMapping, kind },
+    };
+    const version = { ...registered, providerKey, profile };
+    const observation = {
+      ...scryfall,
+      observationId: `obs_synthetic_${providerKey}_${kind}`,
+      providerKey,
+      sourceProfileKey: version.profileKey,
+      sourceProfileVersion: version.profileVersion,
+      sourceUpdatedAt: null,
+      normalized: {
+        ...scryfall.normalized,
+        kind,
+        tcg:
+          kind === "magic-card-print"
+            ? "magic"
+            : kind === "lorcana-card-print"
+              ? "lorcana"
+              : kind.startsWith("one-piece-")
+                ? "one-piece"
+                : "yugioh",
+        imageUrls: url ? [url] : [],
+      },
+    } as CatalogProviderSourceObservationInput;
+    return { observation, version };
+  }
+
+  async function arrange(
+    members: readonly ReturnType<typeof member>[],
+    existing: readonly CatalogItemEvent[] | null = null,
+    templates?: SyntheticDisplayIdentityFixture["templates"],
+  ) {
+    const candidateId = "cand_synthetic_picture";
+    const candidateStream = catalogMergeCandidateStreamId(candidateId);
+    const targetId = existing ? existingId : (catalogMergeCandidateTargetId(candidateId) as CatalogItemId);
+    const itemStream = `catalog.item-${targetId}`;
+    const snapshot: CatalogMergeCandidateReviewSnapshot = {
+      ...reviewSnapshot(),
+      matches: { catalogItemId: existing ? existingId : null, productIds: [] },
+      proposedCatalogItemFacts: { name: "Fury Sliver" },
+      membership: members.map(({ observation }) => ({
+        observationId: observation.observationId,
+        syncRunId: null,
+        providerKey: observation.providerKey,
+        externalKey: observation.externalKey,
+        sourceRecordHash: observation.sourceRecordHash,
+        sourceProfileKey: observation.sourceProfileKey,
+        sourceProfileVersion: observation.sourceProfileVersion,
+        sourceMappingFingerprint: observation.sourceMappingFingerprint,
+        observedAt: at,
+        addedAt: at,
+      })),
+    };
+    const created = decideCatalogMergeCandidate(initialCatalogMergeCandidateState, {
+      type: "CreateCatalogMergeCandidate",
+      candidateId,
+      snapshot,
+      createdAt: at,
+    });
+    let candidateState = created.reduce(evolveCatalogMergeCandidate, initialCatalogMergeCandidateState);
+    type Event = Readonly<{ type: string; data: unknown }>;
+    const streams = new Map<string, readonly Event[]>([
+      [candidateStream, created],
+      [itemStream, existing ?? []],
+    ]);
+    function recordCandidate(command: Parameters<typeof decideCatalogMergeCandidate>[1]) {
+      const events = decideCatalogMergeCandidate(candidateState, command);
+      streams.set(candidateStream, [...streams.get(candidateStream)!, ...events]);
+      candidateState = events.reduce(evolveCatalogMergeCandidate, candidateState);
+      return candidateState;
+    }
+    recordCandidate({
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Synthetic approval.",
+      actor: { userId: "usr_synthetic", accountId: "acc_synthetic" },
+      promotedAt: at,
+    });
+    for (const { observation } of members) {
+      streams.set(
+        sourceObservationStreamId(observation.observationId),
+        decideSourceObservation(initialSourceObservationState, { type: "RecordSourceObservation", ...observation }),
+      );
+    }
+    let itemEvents = existing ?? [];
+    let item = itemEvents.reduce(evolveCatalogItem, initialCatalogItemState);
+    function recordItem(events: readonly CatalogItemEvent[]) {
+      itemEvents = [...itemEvents, ...events];
+      streams.set(itemStream, itemEvents);
+      item = events.reduce(evolveCatalogItem, item);
+    }
+    const rows = (streamId: string): StoredEvent[] =>
+      (streams.get(streamId) ?? []).map((event, index) => ({
+        eventId: `evt_synthetic_${index + 1}`,
+        streamId,
+        eventType: event.type,
+        payload: structuredClone(event.data) as JsonObject,
+        streamVersion: index + 1,
+        globalPosition: globalPositionFromBigInt(BigInt(index + 1)),
+        tenantId: context.tenantId,
+        performedByUserId: context.audit.performedByUserId,
+        forAccountId: context.audit.forAccountId,
+        occurredAt: at as StoredEvent["occurredAt"],
+        recordedAt: at as StoredEvent["recordedAt"],
+        metadata: {},
+      }));
+    const readStream = vi.fn<EventStore["readStream"]>(async ({ streamId, fromVersion = 1, limit = 1000 }) =>
+      rows(streamId).slice(fromVersion - 1, fromVersion - 1 + limit),
+    );
+    const eventStore: EventStore = {
+      readStream,
+      appendToStream: vi.fn(),
+      readAll: vi.fn(),
+    };
+    const promotionTargetExclusion: PromotionTargetExclusion = {
+      async acquire({ selectTarget }) {
+        const evidence: PromotionTargetDiscovery = {
+          items: new Map([[targetId, item]]),
+          histories: new Map([[itemStream, rows(itemStream)]]),
+          bindings: new Map(),
+          sources: new Map(),
+          keys: new Map(),
+        };
+        return {
+          targetId: await selectTarget(evidence, vi.fn()),
+          evidence,
+          append: async ({ expectedVersion, events }) => {
+            expect(expectedVersion).toBe(itemEvents.length);
+            const previousLength = itemEvents.length;
+            const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
+            recordItem(
+              events.map((event, index) =>
+                codec.decode({
+                  ...event,
+                  streamVersion: previousLength + index + 1,
+                } as Parameters<typeof codec.decode>[0]),
+              ),
+            );
+            return rows(itemStream).slice(previousLength);
+          },
+          guard: vi.fn(),
+          preparePlan: async () => 0,
+          commandHandler: async ({ command }) => {
+            const events = decideCatalogItem(item, command);
+            const previousLength = itemEvents.length;
+            recordItem(events);
+            return {
+              version: itemEvents.length,
+              state: item,
+              newEvents: events,
+              storedEvents: rows(itemStream).slice(previousLength),
+            };
+          },
+        };
+      },
+    };
+    const db = createSyntheticDisplayIdentityQueryable({
+      ...(templates === undefined ? {} : { templates }),
+      referenceRecords: [
+        {
+          reference_record_id: referenceId,
+          type_key: "set",
+          key: "synthetic-set",
+          name: "Synthetic set",
+          attributes: {},
+          relationships: [],
+          status: "active",
+        },
+      ],
+      fallback: {
+        async query<T>(sql: string, values: readonly unknown[] = []) {
+          const result = sql.includes(" AS id FROM catalog_")
+            ? [{ id: values[0] }]
+            : sql.includes("SELECT product_asset_sets FROM catalog_items")
+              ? [{ product_asset_sets: item.productAssetSets }]
+              : [];
+          return { rows: result as T[], rowCount: result.length };
+        },
+      },
+    });
+    const { fetcher, putObject } = await stubCatalogPictureIO();
+    const listProfileVersions = vi.fn(async (providerKey: string) =>
+      [...new Set(members.map(({ version }) => version))].filter((entry) => entry.providerKey === providerKey),
+    );
+    const ports = {
+      deps: { eventStore, db, promotionTargetExclusion, assetStorage: { putObject } },
+      referenceData: {},
+      profileVersions: { listProfileVersions },
+      rolloutControlPolicy: { assertAllowed: vi.fn() },
+      applyCandidateCommandAtVersion: async ({
+        command,
+      }: Parameters<CatalogMergeCandidateApplicationPorts["applyCandidateCommandAtVersion"]>[0]) =>
+        recordCandidate(command),
+    } as unknown as CatalogMergeCandidateApplicationPorts;
+    const apply = (jobId = "job_synthetic_picture") =>
+      applyCatalogMergeCandidatePromotion(ports, {
+        candidateId,
+        jobId,
+        unitId: candidateId,
+        approvalReason: "Synthetic approval.",
+        context,
+      });
+    return {
+      apply,
+      fetcher,
+      putObject,
+      readStream,
+      listProfileVersions,
+      plan: () => candidateState.promotionPlan!,
+      item: () => item,
+      itemEvents: () => itemEvents,
+    };
+  }
+
+  it("carries only the resolver's support-safe display identity evidence on a blocked plan", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")], null, [
+      {
+        key: "synthetic-matched-template",
+        target_kind: "blueprint",
+        target_id: "magic-card-print",
+        priority: 1,
+        title_template: "{item.unknown}",
+        subtitle_template: null,
+        required_field_keys: [],
+      },
+    ]);
+    const failure = await fixture.apply().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "promotion-plan-blocked:display-identity-unresolvable" });
+    expect(failure).toHaveProperty("displayIdentity", {
+      missingTokens: ["item.unknown"],
+      templateKey: "synthetic-matched-template",
+      templateReason: "unresolved-title-tokens",
+    });
+    expect(fixture.itemEvents()).toEqual([]);
+  });
+
+  function expectCatalogPicture(fixture: Awaited<ReturnType<typeof arrange>>, providerKey: string) {
+    const [asset] = fixture.item().productAssetSets;
+    expect(asset?.sourcePolicy).toMatchObject({
+      sourceProviderKey: providerKey,
+      approval: "catalog-owned-rehost-approved",
+    });
+    const detail = asset!.variants.find((variant) => variant.role === "catalog-detail" && variant.density === 1)!;
+    expect(detail.publicUrl).toMatch(/^https:\/\/assets\.example\//);
+    expect(fixture.plan().commands).toEqual(
+      expect.arrayContaining([
+        { type: "SetCatalogItemImageUrls", imageUrls: [detail.publicUrl] },
+        { type: "SetCatalogItemProductAssetSets", productAssetSets: [asset] },
+      ]),
+    );
+    expect(fixture.item().imageUrls).toEqual([detail.publicUrl]);
+  }
+
+  it.each<[string, ImageKind]>([
+    ["scryfall", "magic-card-print"],
+    ["scrydex", "one-piece-card-print"],
+    ["scrydex", "one-piece-sealed-product"],
+    ["ygoprodeck", "yugioh-card-print"],
+    ["ygojson", "yugioh-sealed-product"],
+  ])("rehosts %s %s evidence into a created Catalog Item", async (providerKey, kind) => {
+    const fixture = await arrange([member(providerKey, kind)]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    expectCatalogPicture(fixture, providerKey);
+    expect(fixture.fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<ImageKind>([
+    "one-piece-card-print",
+    "one-piece-sealed-product",
+    "yugioh-card-print",
+    "yugioh-sealed-product",
+  ])("does not fetch or publish a TCGplayer picture for %s", async (kind) => {
+    const fixture = await arrange([member("tcgplayer", kind)]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    expect(fixture.item().productAssetSets).toEqual([]);
+    expect(fixture.item().imageUrls).toEqual([]);
+    expect(fixture.fetcher).not.toHaveBeenCalled();
+    expect(fixture.putObject).not.toHaveBeenCalled();
+  });
+
+  it.each<string>(["ygojson", "ygoprodeck"])(
+    "ignores unapproved %s sealed-product image evidence",
+    async (provider) => {
+      const fixture = await arrange([member(provider, "yugioh-sealed-product", imageUrls.ygoprodeck)]);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toEqual([]);
+      expect(fixture.item().imageUrls).toEqual([]);
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+      expect(fixture.putObject).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", "https://images.example/unapproved.jpg"])(
+    "uses Scrydex when YGOJSON has no approved picture (%s)",
+    async (url) => {
+      const fixture = await arrange([
+        member("ygojson", "yugioh-sealed-product", url),
+        member("scrydex", "yugioh-sealed-product", scrydexYugiohImage),
+      ]);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expectCatalogPicture(fixture, "scrydex");
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
+        scrydexYugiohImage,
+        expect.objectContaining({ redirect: "error" }),
+      );
+    },
+  );
+
+  it("uses only YGOJSON when both members have pictures, regardless of member order", async () => {
+    const scrydex = member("scrydex", "yugioh-sealed-product", scrydexYugiohImage);
+    const ygojson = member("ygojson", "yugioh-sealed-product");
+    for (const members of [
+      [scrydex, ygojson],
+      [ygojson, scrydex],
+    ]) {
+      const fixture = await arrange(members);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expectCatalogPicture(fixture, "ygojson");
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
+        imageUrls.ygojson,
+        expect.objectContaining({ redirect: "error" }),
+      );
+    }
+  });
+
+  it("does not use Scrydex when the YGOJSON picture cannot be downloaded", async () => {
+    const fixture = await arrange([
+      member("scrydex", "yugioh-sealed-product", scrydexYugiohImage),
+      member("ygojson", "yugioh-sealed-product"),
+    ]);
+    fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(fixture.apply()).resolves.toMatchObject({
+      status: "promoted",
+      diagnosticCode: "asset-processing-failed",
+    });
+    expect(fixture.item().productAssetSets).toEqual([]);
+    expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(imageUrls.ygojson, expect.anything());
+    expect(fixture.putObject).not.toHaveBeenCalled();
+  });
+
+  it("never fetches an approved provider's non-image host", async () => {
+    const fixture = await arrange([member("scrydex", "one-piece-card-print", imageUrls.tcgplayer)]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.item().imageUrls).toEqual([]);
+    expect(fixture.fetcher).not.toHaveBeenCalled();
+  });
+
+  it("keeps the registered TCGplayer One Piece listing as evidence without using its picture or giving it Item authority", async () => {
+    const version = catalogProviderIntegrationProfileVersions.find(
+      (entry) => entry.providerKey === "tcgplayer" && entry.profileKey === "one-piece-single-card-product-sku",
+    )!;
+    const { observation, diagnostics } = normalizeCatalogProviderSourceObservation({
+      contract: requireSourceObservationMappingContract(version),
+      payload: { ...tcgplayerOnePieceCard, imageUrls: [imageUrls.tcgplayer!] },
+      observedAt: at,
+    });
+    expect(diagnostics).toEqual([]);
+    expect(observation?.normalized).toMatchObject({
+      kind: "provider-product",
+      tcg: "one-piece",
+      imageUrls: [imageUrls.tcgplayer],
+    });
+    const fixture = await arrange([
+      member("scrydex", "one-piece-card-print", ""),
+      { observation: observation!, version },
+    ]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.item().productAssetSets).toEqual([]);
+    expect(fixture.item().imageUrls).toEqual([]);
+    expect(fixture.fetcher).not.toHaveBeenCalled();
+    expect(fixture.putObject).not.toHaveBeenCalled();
+    expect(fixture.plan().profiles.map(({ providerKey }) => providerKey)).toEqual(["scrydex"]);
+  });
+
+  function itemWithoutPicture() {
+    const created = decideCatalogItem(initialCatalogItemState, {
+      type: "CreateCatalogItem",
+      itemId: existingId,
+      languageCode: "en",
+      title: { defaultLocale: "en", values: { en: "Fury Sliver" } },
+      subtitle: { defaultLocale: "en", values: { en: "" } },
+      description: { defaultLocale: "en", values: { en: "" } },
+    });
+    const assigned = decideCatalogItem(created.reduce(evolveCatalogItem, initialCatalogItemState), {
+      type: "AssignBlueprintToCatalogItem",
+      blueprintId: magic.profile.catalogFieldMapping.blueprintKey as BlueprintId,
+    });
+    return [...created, ...assigned];
+  }
+
+  it("adds a picture when application refreshes an existing Item without an asset set", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture());
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+    expectCatalogPicture(fixture, "scryfall");
+  });
+
+  it.each<[string, ImageKind, string]>([
+    ["scryfall", "magic-card-print", "https://cards.scryfall.io/normal/front/renamed.jpg"],
+    ["ygojson", "yugioh-sealed-product", "https://ms.yugipedia.com//placeholder/renamed.png"],
+  ])("leaves a stored %s source hash unchanged even when the evidence URL changes", async (provider, kind, newUrl) => {
+    const first = await arrange([member(provider, kind)], itemWithoutPicture());
+    await first.apply();
+    expectCatalogPicture(first, provider);
+    const second = await arrange([member(provider, kind, newUrl)], first.itemEvents());
+    await expect(second.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+    expect(second.item().productAssetSets).toEqual(first.item().productAssetSets);
+    expect(second.item().imageUrls).toEqual(first.item().imageUrls);
+    expect(second.plan().commands.map(({ type }) => type)).not.toContain("SetCatalogItemProductAssetSets");
+    expect(second.plan().commands.map(({ type }) => type)).not.toContain("SetCatalogItemImageUrls");
+    expect(second.putObject).not.toHaveBeenCalled();
+  });
+
+  it("blocks disagreeing approved picture evidence before download", async () => {
+    const first = member("scrydex", "one-piece-card-print");
+    const fixture = await arrange([
+      first,
+      {
+        ...first,
+        observation: {
+          ...member("scrydex", "one-piece-card-print", "https://images.scrydex.com/onepiece/different/large")
+            .observation,
+          observationId: `${first.observation.observationId}_different`,
+        },
+      },
+    ]);
+    await expect(fixture.apply()).rejects.toMatchObject({ code: "promotion-plan-blocked:asset-provenance-ambiguous" });
+    expect(fixture.fetcher).not.toHaveBeenCalled();
+    expect(fixture.plan()).toBeNull();
+  });
+
+  it("classifies a failed download without failing Catalog Item promotion", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
+    const outcome = await fixture.apply();
+    expect(outcome).toMatchObject({ status: "promoted", diagnosticCode: "asset-processing-failed" });
+    await expect(fixture.apply()).resolves.toEqual(outcome);
+    expect(fixture.item().id).not.toBeNull();
+    expect(fixture.item().productAssetSets).toEqual([]);
+    expect(fixture.putObject).not.toHaveBeenCalled();
+  });
+
+  it("does not count a failed picture retry as another Catalog Item promotion", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    fixture.fetcher.mockRejectedValue(new Error("synthetic transport failure"));
+    await expect(fixture.apply()).resolves.toMatchObject({
+      status: "promoted",
+      diagnosticCode: "asset-processing-failed",
+    });
+    const before = fixture.itemEvents();
+
+    await expect(fixture.apply("job_synthetic_picture_retry")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+      diagnosticCode: "asset-processing-failed",
+      appliedCatalogItemId: null,
+    });
+    expect(fixture.itemEvents()).toEqual(before);
+    expect(fixture.item().productAssetSets).toEqual([]);
+    expect(fixture.fetcher).toHaveBeenCalledTimes(2);
+    expect(fixture.putObject).not.toHaveBeenCalled();
+  });
+
+  it("fills an already-applied candidate's missing picture without rewriting its retained promotion", async () => {
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
+    const first = await fixture.apply();
+    const plan = fixture.plan();
+    const before = fixture.itemEvents().length;
+
+    const second = await fixture.apply("job_synthetic_picture_reapply");
+    expect(second).toMatchObject({ status: "promoted", planFingerprint: first.planFingerprint });
+    expect(second).not.toHaveProperty("diagnosticCode");
+    expect(fixture.plan()).toEqual(plan);
+    expect(
+      fixture
+        .itemEvents()
+        .slice(before)
+        .map(({ type }) => type),
+    ).toEqual(["catalog.catalog-item.image-urls-set", "catalog.catalog-item.product-asset-sets-set"]);
+    expect(fixture.item().productAssetSets).toHaveLength(1);
+    const writes = fixture.putObject.mock.calls.length;
+
+    await expect(fixture.apply("job_synthetic_picture_later")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+    expect(fixture.fetcher).toHaveBeenCalledTimes(2);
+    expect(fixture.putObject).toHaveBeenCalledTimes(writes);
+    await expect(fixture.apply()).resolves.toEqual(first);
+  });
+
+  it("skips an applied Lorcana candidate with no Item picture without reading its member", async () => {
+    const lorcana = member("scrydex", "lorcana-card-print", "");
+    const fixture = await arrange([lorcana]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.item().productAssetSets).toEqual([]);
+    fixture.readStream.mockClear();
+
+    await expect(fixture.apply("job_synthetic_lorcana_reapply")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+    });
+    expect(fixture.readStream).not.toHaveBeenCalledWith(
+      expect.objectContaining({ streamId: sourceObservationStreamId(lorcana.observation.observationId) }),
+    );
+  });
+
+  it("skips an applied Magic candidate's picture replay when its profile is inactive", async () => {
+    const scryfall = member("scryfall", "magic-card-print");
+    const fixture = await arrange([scryfall]);
+    fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
+    await expect(fixture.apply()).resolves.toMatchObject({
+      status: "promoted",
+      diagnosticCode: "asset-processing-failed",
+    });
+    const before = fixture.itemEvents().length;
+    fixture.listProfileVersions.mockClear();
+    fixture.listProfileVersions.mockResolvedValue([{ ...scryfall.version, lifecycle: "retired", active: false }]);
+
+    await expect(fixture.apply("job_synthetic_inactive_profile_reapply")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+      reason: "Catalog Merge Candidate application is already complete.",
+    });
+    expect(fixture.listProfileVersions).toHaveBeenCalledWith("scryfall");
+    expect(fixture.itemEvents()).toHaveLength(before);
+    expect(fixture.fetcher).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -770,6 +1529,7 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
     store = createPostgresEventStore({ pool });
   });
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+  afterEach(() => vi.unstubAllGlobals());
 
   function candidateCommands() {
     return createAggregateCommandHandler({
@@ -803,8 +1563,7 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
     return { candidateId, snapshot };
   }
 
-  // The production composition of the bulk runtime's application ports.
-  function ports(): CatalogMergeCandidateApplicationPorts {
+  function ports(assetStorage?: CatalogAssetStorage): CatalogMergeCandidateApplicationPorts {
     const commandHandler = candidateCommands();
     return {
       deps: {
@@ -812,6 +1571,7 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
         eventStore: store,
         checkpointStore: createPostgresProjectionStore({ db: pool }),
         promotionTargetExclusion: createPostgresPromotionTargetExclusion({ pool, eventStore: store }),
+        assetStorage,
       } as CatalogRuntimeDeps,
       referenceData: services.referenceData,
       profileVersions: services.providerIntegrationProfiles,
@@ -828,8 +1588,8 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
     };
   }
 
-  const apply = (candidateId: string, jobId = "job_time_spiral") =>
-    applyCatalogMergeCandidatePromotion(ports(), {
+  const apply = (candidateId: string, jobId = "job_time_spiral", assetStorage?: CatalogAssetStorage) =>
+    applyCatalogMergeCandidatePromotion(ports(assetStorage), {
       candidateId,
       jobId,
       unitId: candidateId,
@@ -856,8 +1616,10 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
     ]);
     expect(snapshot.membership.map((member) => member.providerKey)).toEqual(["mtgjson", "scryfall"]);
     const target = catalogMergeCandidateTargetId(candidateId);
+    const { fetcher, putObject } = await stubCatalogPictureIO();
+    const applyWithPicture = (jobId?: string) => apply(candidateId, jobId, { putObject });
 
-    const result = await apply(candidateId);
+    const result = await applyWithPicture();
 
     expect(result).toStrictEqual({
       candidateId,
@@ -911,16 +1673,31 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
         snapshot.proposedExternalCatalogItemReferences.map((reference) => expect.objectContaining(reference)),
       ),
     );
+    expect(item.productAssetSets).toMatchObject([
+      { sourcePolicy: { sourceProviderKey: "scryfall", approval: "catalog-owned-rehost-approved" } },
+    ]);
+    const detail = item.productAssetSets[0]!.variants.find(
+      (variant) => variant.role === "catalog-detail" && variant.density === 1,
+    );
+    expect(detail?.publicUrl).toMatch(/^https:\/\/assets\.example\//);
+    expect(item.imageUrls).toEqual([detail?.publicUrl]);
+    const writes = putObject.mock.calls.length;
+    expect(writes).toBeGreaterThan(0);
 
     // Recovering the applied candidate writes nothing; another unit skips it.
     const events = await eventCount();
-    await expect(apply(candidateId)).resolves.toStrictEqual(result);
-    await expect(apply(candidateId, "job_time_spiral_later")).resolves.toMatchObject({
+    await expect(applyWithPicture()).resolves.toStrictEqual(result);
+    await expect(applyWithPicture("job_time_spiral_later")).resolves.toMatchObject({
       status: "skipped-not-eligible",
       reason: "Catalog Merge Candidate application is already complete.",
     });
     expect(await eventCount()).toBe(events);
     expect(await itemCreations()).toBe(1);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^https:\/\/cards\.scryfall\.io\//),
+      expect.anything(),
+    );
+    expect(putObject).toHaveBeenCalledTimes(writes);
   });
 
   it("AC3: an optional rarity carried only by MTGJSON is omitted before the display-identity gate", async () => {
@@ -934,6 +1711,93 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
     });
     expect(await itemCreations()).toBe(0);
   });
+
+  it.each(["uncommon", "rare", ["uncommon"], ["uncommon", "mythic"]].map((chosenValue) => ({ chosenValue })))(
+    "applies or refuses a retained approval's chosen rarity $chosenValue before writing the existing Item",
+    async ({ chosenValue }) => {
+      const original = await candidateFrom([magicObservation("scryfall-card-print")]);
+      const first = await apply(original.candidateId);
+      const target = first.appliedCatalogItemId!;
+      const candidateId = `${original.candidateId}_resolved`;
+      const resolution = {
+        conflictCode: "rarity-mismatch",
+        fieldPath: "catalogItem.rarity",
+        chosenValue,
+        reason: "Use the operator's choice.",
+        observationIds: original.snapshot.membership.map((member) => member.observationId),
+      };
+      const commandHandler = candidateCommands();
+      await commandHandler({
+        streamId: catalogMergeCandidateStreamId(candidateId),
+        command: {
+          type: "CreateCatalogMergeCandidate",
+          candidateId,
+          createdAt: new Date().toISOString(),
+          snapshot: {
+            ...original.snapshot,
+            matches: { catalogItemId: target, productIds: [] },
+            promotionIntent: "update-catalog-item",
+            proposedCatalogItemFacts: { ...original.snapshot.proposedCatalogItemFacts, rarity: "rare" },
+            conflicts: [
+              {
+                code: resolution.conflictCode,
+                fieldPath: resolution.fieldPath,
+                severity: "blocking",
+                message: "Rarity differs.",
+                observationIds: resolution.observationIds,
+                existingValue: Array.isArray(chosenValue) ? chosenValue : ["uncommon"],
+                proposedValue: "rare",
+              },
+            ],
+          },
+        },
+        context,
+      });
+      await commandHandler({
+        streamId: catalogMergeCandidateStreamId(candidateId),
+        command: {
+          type: "PromoteCatalogMergeCandidate",
+          reason: resolution.reason,
+          actor: { userId: null, accountId: null },
+          promotedAt: new Date().toISOString(),
+          conflictResolutions: [resolution],
+        },
+        context,
+      });
+
+      if (Array.isArray(chosenValue) && chosenValue.length > 1) {
+        const events = await eventCount();
+        await expect(apply(candidateId)).rejects.toMatchObject({
+          code: "promotion-plan-blocked:ambiguous-conflict-resolution",
+        });
+        expect(await eventCount()).toBe(events);
+        expect((await loadCandidateApplication(store, candidateId)).state.promotionPlan).toBeNull();
+        return;
+      }
+      const expectedValue = Array.isArray(chosenValue) ? chosenValue[0] : chosenValue;
+      const result = await apply(candidateId);
+
+      expect(result).toMatchObject({ status: "promoted", appliedCatalogItemId: target, appliedMode: "refresh" });
+      const itemHistory = await readCompleteStream(store, { streamId: `catalog.item-${target}` });
+      const item = itemHistory
+        .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
+        .reduce(evolveCatalogItem, initialCatalogItemState);
+      const mapping = await loadCatalogItemPromotionProfile(
+        ports().deps,
+        registeredMagicProfile("scryfall-card-print").profile,
+      );
+      expect(item.fieldValues).toContainEqual(
+        expect.objectContaining({ fieldId: mapping.fieldIds.rarity, value: expectedValue }),
+      );
+      const { state } = await loadCandidateApplication(store, candidateId);
+      expect(state.promotionPlan?.commands).toContainEqual({
+        type: "SetCatalogItemFieldValue",
+        fieldId: mapping.fieldIds.rarity,
+        value: expectedValue,
+      });
+      await expect(apply(candidateId)).resolves.toEqual(result);
+    },
+  );
 
   it("AC2: an MTGJSON-only candidate with a Scryfall reference is reference-only with zero Item, Reference Record or candidate writes", async () => {
     const { candidateId, snapshot } = await candidateFrom([magicObservation("mtgjson-card")]);

@@ -8,11 +8,17 @@ import {
   composeSmokeComponentNames,
   composeSmokeInternalAuthSecret,
   composeSmokePlatformApiOrigin,
+  composeSmokePostgresHost,
   composeSmokePostgresUrl,
   renderComposeSmokeEnvFile,
 } from "./platform-compose-smoke.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
-import { buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
+import { buildPlatformHelmValues, platformHelmPreviewPostgresName } from "./render-platform-helm-values.mjs";
+import {
+  admitPostgresClientConnection,
+  composePreviewPostgresHost,
+  previewPostgresHostEnvName,
+} from "../infrastructure/event-core-postgres/pool.ts";
 
 function envValue(component, name) {
   return component.env.find((entry) => entry.name === name)?.value;
@@ -22,15 +28,11 @@ describe("platform-compose-smoke", () => {
   it("covers every enabled platform Helm component, matching the deployables the Dockerfile ships", () => {
     const names = composeSmokeComponentNames();
     expect(names).toEqual(
-      expect.arrayContaining([
-        "public-web",
-        "marketplace",
-        "admin-web",
-        "platform-api",
-        "platform-worker",
-        "platform-bootstrap",
-      ]),
+      expect.arrayContaining(["admin-web", "platform-api", "platform-worker", "platform-bootstrap"]),
     );
+    // The Corten apps serve the marketplace and the public site from their own images.
+    expect(names).not.toContain("marketplace");
+    expect(names).not.toContain("public-web");
   });
 
   it("substitutes every DATABASE_URL-shaped secret with the compose Postgres URL", () => {
@@ -43,6 +45,41 @@ describe("platform-compose-smoke", () => {
         }
       }
     }
+  });
+
+  it("renders a host the compose postgres service owns as a network alias", () => {
+    const compose = parseYaml(readFileSync("docker-compose.pr-smoke.yml", "utf8"));
+    expect(new URL(composeSmokePostgresUrl).hostname).toBe(composeSmokePostgresHost);
+    expect(composeSmokePostgresHost).toBe(platformHelmPreviewPostgresName());
+    // The runtime pool's fixed Compose alias is this host; no Compose component names a release host.
+    expect(composeSmokePostgresHost).toBe(composePreviewPostgresHost);
+    for (const component of Object.values(buildComposeSmokeValues().components)) {
+      expect(envValue(component, previewPostgresHostEnvName)).toBeUndefined();
+    }
+    expect(compose.services.postgres.networks.default.aliases).toContain(composeSmokePostgresHost);
+    for (const [name, service] of Object.entries(compose.services)) {
+      if (name === "postgres") continue;
+      expect(service.networks, name).toBeUndefined();
+    }
+    for (const dependent of ["platform-bootstrap", "platform-api", "platform-worker"]) {
+      expect(compose.services[dependent].depends_on.postgres, dependent).toEqual({ condition: "service_healthy" });
+    }
+  });
+
+  it("renders database URLs the runtime pool admits under the rendered preview environment only", () => {
+    const values = buildComposeSmokeValues();
+    for (const componentName of ["platform-bootstrap", "platform-api", "platform-worker"]) {
+      const component = values.components[componentName];
+      const deploymentEnvironment = envValue(component, "DEPLOYMENT_ENVIRONMENT");
+      expect(deploymentEnvironment, componentName).toBe("preview");
+      expect(
+        admitPostgresClientConnection(composeSmokePostgresUrl, { DEPLOYMENT_ENVIRONMENT: deploymentEnvironment })
+          .transport,
+      ).toBe("plaintext-preview");
+    }
+    expect(() => admitPostgresClientConnection(composeSmokePostgresUrl, { DEPLOYMENT_ENVIRONMENT: "staging" })).toThrow(
+      "remote-postgres-sslmode-downgraded",
+    );
   });
 
   it("provides a database URL for every context hosted by the public platform worker", () => {
@@ -73,9 +110,9 @@ describe("platform-compose-smoke", () => {
     // platform-worker talks to Postgres directly and never calls
     // platform-api over HTTP, so it (correctly) has no
     // CHASE_SETS_INTERNAL_API_ORIGIN entry in the Helm chart -- only
-    // platform-api itself and the three web deployables do.
+    // platform-api itself and the web deployable do.
     const values = buildComposeSmokeValues();
-    for (const componentName of ["public-web", "marketplace", "admin-web", "platform-api"]) {
+    for (const componentName of ["admin-web", "platform-api"]) {
       expect(envValue(values.components[componentName], "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
         composeSmokePlatformApiOrigin,
       );
@@ -121,12 +158,13 @@ describe("platform-compose-smoke", () => {
     expect(() => renderComposeSmokeEnvFile("does-not-exist")).toThrow(/Unknown platform Helm component/);
   });
 
-  it("gives the four ingress-fronted services the rendered forwarded-headers switch through their env files only", () => {
+  it("gives the two ingress-fronted services the rendered forwarded-headers switch through their env files only", () => {
     const switchName = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
     const rendered = buildPlatformHelmValues();
     const compose = parseYaml(readFileSync(new URL("../docker-compose.pr-smoke.yml", import.meta.url), "utf8"));
 
-    for (const componentName of ["public-web", "marketplace", "admin-web", "platform-api"]) {
+    expect(compose.services).not.toHaveProperty("public-web");
+    for (const componentName of ["admin-web", "platform-api"]) {
       const runtimeEntries = rendered.components[componentName].env.filter((entry) => entry.name === switchName);
       expect(runtimeEntries, componentName).toEqual([{ name: switchName, value: "true" }]);
       const switchLines = renderComposeSmokeEnvFile(componentName)

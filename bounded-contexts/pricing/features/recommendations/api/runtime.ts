@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import type {
+  MarketplaceApiClient,
+  MarketplaceCreateListingInput,
+} from "../../../support/request-support/marketplace-listings";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -6,6 +11,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isMarketEstimateCurrentAt } from "@chase-sets/market-estimate-display";
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import {
   createDurableJobExecutionContext,
@@ -51,9 +57,10 @@ type PricingRecommendationRuntimeDeps = Readonly<{
   db: PgQueryable;
 }>;
 
+/** `unknown` means the target's commit could not be established; only those targets are re-sent. */
 export type PricingMarketplaceListingOutcome = Readonly<{
   listingId: string;
-  outcome: "applied" | "no_op" | "conflict" | "error";
+  outcome: "applied" | "no_op" | "conflict" | "error" | "unknown";
   version: number;
   message?: string;
 }>;
@@ -69,19 +76,10 @@ export type PricingMarketplaceListingOutcome = Readonly<{
  */
 export type PricingMarketplaceListingGateway = Readonly<{
   applyBulkListingPriceUpdates: (
-    body: Readonly<{
-      updates: readonly Readonly<{ listingId: string; priceAmount: string; priceCurrencyCode: string }>[];
-    }>,
-    options?: Readonly<{ signal?: AbortSignal }>,
+    ...args: Parameters<MarketplaceApiClient["applyBulkListingPriceUpdates"]>
   ) => Promise<Readonly<{ items: readonly PricingMarketplaceListingOutcome[] }>>;
   createListing: (
-    body: Readonly<{
-      inventoryItemId: string;
-      priceAmount: string;
-      priceCurrencyCode: string;
-      quantityCap: number;
-      listingIdOverride?: string;
-    }>,
+    body: MarketplaceCreateListingInput,
     options?: Readonly<{ signal?: AbortSignal }>,
   ) => Promise<{ id?: string; listing_id?: string }>;
 }>;
@@ -271,7 +269,25 @@ export function recommendedAmount(candidate: RefreshCandidate):
   return { kind: "no-recommendation", reason: "no-anchor" };
 }
 
-async function listRefreshCandidates(db: PgQueryable, accountId: string): Promise<RefreshCandidate[]> {
+/** A stale estimate is withheld whole, so the candidate falls back to its next anchor. */
+function currentMarketEstimate(
+  row: Readonly<{
+    market_estimate_amount: string | null;
+    market_estimate_currency_code: string | null;
+    market_estimate_fresh_until: Date | null;
+  }>,
+  asOf: string,
+): Pick<RefreshCandidate, "marketEstimateAmount" | "marketEstimateCurrencyCode"> {
+  const current =
+    row.market_estimate_fresh_until !== null &&
+    isMarketEstimateCurrentAt(new Date(row.market_estimate_fresh_until).toISOString(), asOf);
+  return {
+    marketEstimateAmount: current ? row.market_estimate_amount : null,
+    marketEstimateCurrencyCode: current ? row.market_estimate_currency_code : null,
+  };
+}
+
+async function listRefreshCandidates(db: PgQueryable, accountId: string, asOf: string): Promise<RefreshCandidate[]> {
   const listingResult = await db.query<{
     action_type: RefreshCandidate["actionType"];
     seller_account_id: string;
@@ -285,6 +301,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
     quantity_cap: number;
     market_estimate_amount: string | null;
     market_estimate_currency_code: string | null;
+    market_estimate_fresh_until: Date | null;
     competitor_price_amount: string | null;
     competitor_price_currency_code: string | null;
     offer_price_amount: string | null;
@@ -306,6 +323,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
        listing.quantity_cap,
        estimate.amount::text AS market_estimate_amount,
        UPPER(estimate.currency_code) AS market_estimate_currency_code,
+       estimate.fresh_until AS market_estimate_fresh_until,
        competitor.amount AS competitor_price_amount,
        CASE WHEN competitor.amount IS NULL THEN NULL ELSE listing.price_currency_code END AS competitor_price_currency_code,
        offer.amount AS offer_price_amount,
@@ -315,9 +333,6 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
        ON estimate.catalog_catalog_item_id = listing.catalog_catalog_item_id
       AND estimate.product_id = listing.product_id
       AND UPPER(estimate.currency_code) = listing.price_currency_code
-      -- Mirror contracts/market-estimate-display classifyMarketEstimateForDisplay:
-      -- fresh_until >= asOf is current.
-      AND estimate.fresh_until >= CURRENT_TIMESTAMP
      LEFT JOIN LATERAL (
          SELECT MIN(other.price_amount)::text AS amount
          FROM pricing_market_listing_inputs AS other
@@ -350,6 +365,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
     available_quantity: number;
     market_estimate_amount: string | null;
     market_estimate_currency_code: string | null;
+    market_estimate_fresh_until: Date | null;
     competitor_price_amount: string | null;
     competitor_price_currency_code: string | null;
     offer_price_amount: string | null;
@@ -368,6 +384,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
        )::integer AS available_quantity,
        estimate.amount::text AS market_estimate_amount,
        UPPER(estimate.currency_code) AS market_estimate_currency_code,
+       estimate.fresh_until AS market_estimate_fresh_until,
        competitor.amount AS competitor_price_amount,
        competitor.currency_code AS competitor_price_currency_code,
        offer.amount AS offer_price_amount,
@@ -376,9 +393,6 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
      LEFT JOIN pricing_market_price_estimates AS estimate
        ON estimate.catalog_catalog_item_id = item.catalog_catalog_item_id
       AND estimate.product_id = item.product_id
-      -- Mirror contracts/market-estimate-display classifyMarketEstimateForDisplay:
-      -- fresh_until >= asOf is current.
-      AND estimate.fresh_until >= CURRENT_TIMESTAMP
      LEFT JOIN LATERAL (
          SELECT MIN(other.price_amount)::text AS amount,
                 MIN(other.price_currency_code) AS currency_code
@@ -431,8 +445,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
       currentPriceCurrencyCode: row.current_price_currency_code,
       currentPriceSourceVersion: row.current_price_source_version,
       quantityCap: row.quantity_cap,
-      marketEstimateAmount: row.market_estimate_amount,
-      marketEstimateCurrencyCode: row.market_estimate_currency_code,
+      ...currentMarketEstimate(row, asOf),
       competitorPriceAmount: row.competitor_price_amount,
       competitorPriceCurrencyCode: row.competitor_price_currency_code,
       offerPriceAmount: row.offer_price_amount,
@@ -451,8 +464,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string): Promis
         currentPriceCurrencyCode: null,
         currentPriceSourceVersion: null,
         quantityCap: row.available_quantity,
-        marketEstimateAmount: row.market_estimate_amount,
-        marketEstimateCurrencyCode: row.market_estimate_currency_code,
+        ...currentMarketEstimate(row, asOf),
         competitorPriceAmount: row.competitor_price_amount,
         competitorPriceCurrencyCode: row.competitor_price_currency_code,
         offerPriceAmount: row.offer_price_amount,
@@ -596,9 +608,9 @@ export function createPricingRecommendationRuntime(
     context,
     jobContext,
   ) => {
-    const candidates = await listRefreshCandidates(deps.db, params.accountId);
-    const progressCheckpoint = jobContext ? createPricingJobProgressCheckpoint(jobContext) : null;
     const observedAt = new Date().toISOString();
+    const candidates = await listRefreshCandidates(deps.db, params.accountId, observedAt);
+    const progressCheckpoint = jobContext ? createPricingJobProgressCheckpoint(jobContext) : null;
     let proposedCount = 0;
     let noRecommendationCount = 0;
     let completed = 0;
@@ -684,7 +696,9 @@ export function createPricingRecommendationRuntime(
     // internally).
     const priceUpdateOutcomeByRecommendationId = new Map<
       string,
-      Readonly<{ status: "applied"; appliedListingId: string }> | Readonly<{ status: "failed"; errorMessage: string }>
+      | Readonly<{ status: "applied"; appliedListingId: string }>
+      | Readonly<{ status: "failed"; errorMessage: string }>
+      | Readonly<{ status: "unknown" }>
     >();
     const bulkUpdates: Readonly<{
       recommendationId: string;
@@ -728,13 +742,20 @@ export function createPricingRecommendationRuntime(
 
     if (bulkUpdates.length > 0) {
       jobContext?.throwIfCancelled();
+      // One batch identity plus one target attempt per recommendation: a target whose commit cannot be
+      // established stays proposed, so a retry re-sends only it and its attempt replays any first receipt.
       const bulkResult = await runPricingJobSideEffect(jobContext, (signal) =>
         params.marketplaceListings.applyBulkListingPriceUpdates(
           {
-            updates: bulkUpdates.map(({ listingId, priceAmount, priceCurrencyCode }) => ({
+            batchId: pricingRecommendationBatchId(
+              params.accountId,
+              bulkUpdates.map((update) => update.recommendationId),
+            ),
+            updates: bulkUpdates.map(({ recommendationId, listingId, priceAmount, priceCurrencyCode }) => ({
               listingId,
               priceAmount,
               priceCurrencyCode,
+              idempotencyKey: pricingRecommendationAttemptKey(params.accountId, recommendationId),
             })),
           },
           { signal },
@@ -749,10 +770,12 @@ export function createPricingRecommendationRuntime(
             status: "applied",
             appliedListingId: update.listingId,
           });
+        } else if (!outcome || outcome.outcome === "unknown") {
+          priceUpdateOutcomeByRecommendationId.set(update.recommendationId, { status: "unknown" });
         } else {
           priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
             status: "failed",
-            errorMessage: outcome?.message ?? "Bulk listing price update did not run.",
+            errorMessage: outcome.message ?? "Bulk listing price update did not apply.",
           });
         }
       }
@@ -770,6 +793,14 @@ export function createPricingRecommendationRuntime(
 
         if (row.action_type === "active-listing-price-update" || row.action_type === "draft-listing-price-update") {
           const outcome = priceUpdateOutcomeByRecommendationId.get(row.recommendation_id);
+          if (outcome?.status === "unknown") {
+            completed += 1;
+            await progressCheckpoint?.checkpoint(
+              pricingJobProgress("processing", completed, selectedRows.length, "Recommendation outcome unknown."),
+              { appliedCount, failedCount },
+            );
+            continue;
+          }
           if (!outcome || outcome.status === "failed") {
             throw new Error(outcome?.status === "failed" ? outcome.errorMessage : "Recommendation apply failed.");
           }
@@ -787,6 +818,7 @@ export function createPricingRecommendationRuntime(
             params.marketplaceListings.createListing(
               {
                 inventoryItemId,
+                idempotencyKey: pricingRecommendationAttemptKey(params.accountId, row.recommendation_id),
                 priceAmount: price,
                 priceCurrencyCode: row.market_currency,
                 quantityCap,
@@ -1249,6 +1281,20 @@ function pricingRecommendationCommandSnapshot(
 
 function listingIdForPricingRecommendation(recommendationId: string): string {
   return `lst_pricing_${recommendationId.replace(/[^A-Za-z0-9_]+/g, "_")}`;
+}
+
+function pricingAttemptDigest(parts: readonly string[]): string {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 48);
+}
+
+/** One target attempt per recommendation: a resend of the same recommendation replays its first Listing receipt. */
+export function pricingRecommendationAttemptKey(accountId: string, recommendationId: string): string {
+  return `pricing_rec_${pricingAttemptDigest(["pricing-recommendation", accountId, recommendationId])}`;
+}
+
+/** One batch per account and recommendation set; a retry of only the unknown targets is its own batch. */
+export function pricingRecommendationBatchId(accountId: string, recommendationIds: readonly string[]): string {
+  return `pricing_batch_${pricingAttemptDigest(["pricing-recommendation-batch", accountId, ...[...recommendationIds].sort()])}`;
 }
 
 function createPricingRecommendationJobId(): string {

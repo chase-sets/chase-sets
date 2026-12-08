@@ -7,6 +7,7 @@ import type { EconomicsFact, EconomicsFacts, ResolveEconomicsRequest } from "../
 import type { EconomicsResolution } from "../../economics/domain/resolution";
 import { createForecastLedgerRuntime } from "../../forecast-ledger/api/runtime";
 import { createRepricingPolicyRuntime } from "../../repricing-policies/api/runtime";
+import { createRepricingConfigurationWriter } from "../../repricing-policies/api/configuration";
 import { pricingGoalDefinitions } from "../../repricing-policies/domain/domain";
 import { createRepricingDryRunServices, type RepricingDryRunBody } from "../../repricing-engine/api/dry-run";
 import {
@@ -16,7 +17,7 @@ import {
 } from "../../repricing-engine/api/health-summary";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
 import { dryRunBody, dryRunContext } from "../../repricing-engine/tests/dry-run-fixture";
-import { projectSyntheticPricingHealthPolicy } from "../../../support/runtime-support/pricing-health-browser-seed";
+import { projectSyntheticPricingHealthPolicy } from "../read-model/pricing-health-browser-seed";
 
 export const comparisonNow = "2026-10-20T00:00:00.000Z";
 export const comparisonPolicyId = "rpp_synthetic_comparison";
@@ -99,6 +100,7 @@ export function comparisonTestServices(
       throw new Error("Synthetic comparison fixture must not resolve live Economics.");
     },
   },
+  epochs?: Parameters<typeof createRepricingConfigurationWriter>[0]["epochs"],
 ) {
   const eventStore = createPostgresEventStore({ pool: db });
   const policies = createPolicyRuntime({ eventStore, db });
@@ -109,6 +111,7 @@ export function comparisonTestServices(
     goalDefinitions: pricingGoalDefinitions,
   });
   const repricingPolicies = createRepricingPolicyRuntime({
+    configuration: createRepricingConfigurationWriter({ pool: db, eventStore, ...(epochs && { epochs }) }),
     eventStore,
     db,
     goalAdoptions: forecastLedger.listGoalAdoptions,

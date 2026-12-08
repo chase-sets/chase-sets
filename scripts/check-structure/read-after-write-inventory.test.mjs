@@ -3,10 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  collectFreshWriteHelperUsage,
   collectMutationConsistencySurfaces,
   collectReadAfterWriteRouteIndexes,
   validateReadAfterWriteRouteInventory,
 } from "./read-after-write-inventory.mjs";
+import { findFeatureRouteReexports } from "./feature-route-reexports.mjs";
+import { METADATA_ONLY_WEB_HOSTS } from "../lib/repo.mjs";
 
 const tempRoots = [];
 
@@ -232,11 +235,14 @@ function createContextManifest(root, overrides = {}) {
   ]);
 }
 
+// The synthetic manifests contribute real route modules under marketplace-web,
+// so they validate with no metadata-only hosts unless a test opts in.
 async function validate(root, contextManifests, options = {}) {
   return validateReadAfterWriteRouteInventory({
     repoRoot: root,
     contextManifests,
     reportOutputPath: "artifacts/test-read-after-write-route-inventory.md",
+    metadataOnlyHosts: [],
     ...options,
   });
 }
@@ -248,6 +254,62 @@ afterEach(() => {
 });
 
 describe("read-after-write route inventory guard", () => {
+  it("attributes helpers and actions behind a same-context feature route re-export", async () => {
+    const root = createTempRepo();
+    const adapter = "bounded-contexts/checkout/routes/checkout-start.tsx";
+    const implementation = "bounded-contexts/checkout/features/sessions/ui/routes/checkout-start.tsx";
+    writeRoute(root, implementation, ["appendFreshWriteToken"]);
+    writeFileSync(
+      path.join(root, adapter),
+      'export { action } from "../features/sessions/ui/routes/checkout-start";\n',
+    );
+    const options = { repoRoot: root, contextManifests: createContextManifest(root) };
+    expect(await collectFreshWriteHelperUsage(options)).toContainEqual({
+      file: implementation,
+      helpers: ["appendFreshWriteToken"],
+      routeIds: ["buy-checkout-readiness"],
+    });
+    const routeActions = (await collectMutationConsistencySurfaces(options)).filter(
+      ({ kind }) => kind === "route-action",
+    );
+    expect(routeActions).toMatchObject([{ file: implementation, routeIds: ["buy-checkout-readiness"] }]);
+
+    writeRoute(root, "bounded-contexts/other/features/sessions/ui/routes/checkout-start.tsx", [
+      "appendFreshWriteToken",
+    ]);
+    const nonRouteExports = [
+      'export type { action } from "../features/sessions/ui/routes/checkout-start";',
+      'export { action } from "../features/sessions/api/route";',
+      'export { action } from "../../other/features/sessions/ui/routes/checkout-start";',
+      'export { action } from "../features/sessions/ui/routes/missing";',
+    ];
+    for (const content of nonRouteExports) expect(findFeatureRouteReexports(root, adapter, content)).toEqual([]);
+  });
+
+  it("discovers Review mutation POST forms alongside canonical forms without including GET forms", async () => {
+    const root = createTempRepo();
+    const relative = "bounded-contexts/checkout/routes/review.tsx";
+    writeFileSync(
+      path.join(root, relative),
+      [
+        '<Form spacing="none" method="post" />',
+        '<ReviewMutationForm spacing="none" method="post" />',
+        '<ReviewMutationForm method="get" />',
+      ].join("\n"),
+      "utf8",
+    );
+    const surfaces = await collectMutationConsistencySurfaces({
+      repoRoot: root,
+      contextManifests: createContextManifest(root),
+    });
+    expect(
+      surfaces
+        .filter((surface) => surface.kind === "post-form")
+        .map((surface) => surface.id)
+        .sort(),
+    ).toEqual([`post-form:${relative}:H14b7ab8ab869#1`, `post-form:${relative}:H2df726441e2a#1`]);
+  });
+
   it("issue-7171-complete-caller-census rejects added or removed raw fetches outside the shipped inventory", async () => {
     const root = createTempRepo();
     const relative = "bounded-contexts/checkout/features/sessions/ui/recovery.ts";
@@ -338,6 +400,63 @@ describe("read-after-write route inventory guard", () => {
     expect(result.violations).toEqual([]);
     expect(result.reportEntries[0].dependencies).toEqual(["checkout_session_pages"]);
   });
+
+  it.each(["valid", "unowned-table", "missing-route"])(
+    "validates a cross-context API freshness declaration against its API owner: %s",
+    async (scenario) => {
+      const root = createTempRepo();
+      writeRoute(root, "bounded-contexts/auth/routes/checkout-start.tsx", ["appendFreshWriteToken"]);
+      writeRoute(root, "bounded-contexts/auth/routes/checkout-session.tsx", ["loadFreshlyWrittenResource"]);
+      const contexts = createContextManifest(root);
+      const checkout = contexts.get("bounded-contexts/checkout");
+      contexts.set("bounded-contexts/auth", {
+        root: "bounded-contexts/auth",
+        rootAbs: path.join(root, "bounded-contexts/auth"),
+        packageName: "@chase-sets/auth",
+        manifest: {
+          ...checkout.manifest,
+          contextName: "auth",
+          packageName: "@chase-sets/auth",
+          apiMounts: [],
+          projectionGroups: [],
+          mutationConsistencyInventory: checkout.manifest.mutationConsistencyInventory.map((entry) => ({
+            ...entry,
+            surfaces: entry.surfaces.map((surface) =>
+              surface.replace("bounded-contexts/checkout/", "bounded-contexts/auth/"),
+            ),
+          })),
+        },
+      });
+      checkout.manifest = {
+        ...checkout.manifest,
+        deployableContributions: [],
+        readAfterWriteRouteInventory: [],
+        mutationConsistencyInventory: [],
+      };
+      if (scenario === "unowned-table") {
+        checkout.manifest.projectionGroups = [];
+      }
+      if (scenario === "missing-route") {
+        writeFileSync(
+          path.join(root, "bounded-contexts/checkout/features/sessions/api/route.ts"),
+          "export function sessionRoutes() { return new Hono(); }\n",
+          "utf8",
+        );
+      }
+
+      const result = await validate(root, contexts);
+
+      if (scenario === "valid") {
+        expect(result.violations).toEqual([]);
+      } else {
+        expect(result.violations).toContain(
+          scenario === "unowned-table"
+            ? "bounded-contexts/checkout/context.json readFreshnessRoutes /account/checkout-sessions/:sessionId dependencies[0]: readModelTable 'checkout.checkout_session_pages' is not owned by a declared projection group"
+            : "bounded-contexts/checkout/context.json readFreshnessRoutes /account/checkout-sessions/:sessionId: routePath '/account/checkout-sessions/:sessionId' does not match a discovered GET/HEAD API route",
+        );
+      }
+    },
+  );
 
   it("fails when a live freshness route omits runtime dependencies", async () => {
     const root = createTempRepo();
@@ -1590,6 +1709,61 @@ describe("read-after-write route inventory guard", () => {
     expect(result.violations).toContain(
       "bounded-contexts/checkout/context.json readAfterWriteRouteInventory[0]: destination.helperUses claims 'loadFreshlyWrittenResource' on route 'buy-checkout-session' but no production route module for that route uses it",
     );
+  });
+
+  describe("metadata-only hosts", () => {
+    const metadataOnly = { metadataOnlyHosts: ["marketplace-web"] };
+
+    it("defaults to the shared metadata-only host list", () => {
+      expect(METADATA_ONLY_WEB_HOSTS).toEqual(["marketplace-web", "public-web"]);
+      const root = createTempRepo();
+      const indexes = collectReadAfterWriteRouteIndexes(createContextManifest(root));
+      expect([...indexes.metadataOnlyRouteIds].sort()).toEqual(["buy-checkout-readiness", "buy-checkout-session"]);
+      expect(
+        collectReadAfterWriteRouteIndexes(createContextManifest(root), undefined, { metadataOnlyHosts: [] })
+          .metadataOnlyRouteIds.size,
+      ).toBe(0);
+    });
+
+    it("skips helper claims on routes only a metadata-only host contributes", async () => {
+      const root = createTempRepo();
+      for (const file of ["checkout-start.tsx", "checkout-session.tsx"]) {
+        writeFileSync(
+          path.join(root, "bounded-contexts", "checkout", "routes", file),
+          ["export async function loader() {", "  return { ok: true };", "}", ""].join("\n"),
+          "utf8",
+        );
+      }
+      const unclaimed = (violations) =>
+        violations.filter((violation) => violation.includes("but no production route module"));
+
+      const checked = await validate(root, createContextManifest(root));
+      const skipped = await validate(root, createContextManifest(root), metadataOnly);
+
+      expect(unclaimed(checked.violations).length).toBeGreaterThan(0);
+      expect(unclaimed(skipped.violations)).toEqual([]);
+    });
+    it("still checks helper claims on a route that another host serves with a module", async () => {
+      const root = createTempRepo();
+      writeRoute(root, "bounded-contexts/checkout/routes/checkout-start.tsx", ["appendFreshWriteToken"]);
+      writeFileSync(
+        path.join(root, "bounded-contexts", "checkout", "routes", "checkout-session.tsx"),
+        ["export async function loader() {", "  return { ok: true };", "}", ""].join("\n"),
+        "utf8",
+      );
+      const contextManifests = createContextManifest(root);
+      const { manifest } = contextManifests.get("bounded-contexts/checkout");
+      manifest.deployableContributions = [
+        { deployable: "marketplace-web", routes: [manifest.deployableContributions[0].routes[0]] },
+        { deployable: "admin-web", routes: [manifest.deployableContributions[0].routes[1]] },
+      ];
+
+      const result = await validate(root, contextManifests, metadataOnly);
+
+      expect(result.violations).toContain(
+        "bounded-contexts/checkout/context.json readAfterWriteRouteInventory[0]: destination.helperUses claims 'loadFreshlyWrittenResource' on route 'buy-checkout-session' but no production route module for that route uses it",
+      );
+    });
   });
 
   it("fails when a file-level exception claims a helper the file does not use", async () => {

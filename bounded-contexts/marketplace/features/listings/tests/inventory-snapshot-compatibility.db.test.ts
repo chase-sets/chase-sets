@@ -1,3 +1,4 @@
+import { listingTestCommand } from "./listing-attempt-test-support";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
@@ -8,20 +9,28 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { module as inventoryModule } from "@chase-sets/inventory";
+import {
+  createInventoryCurrentItemAuthority,
+  createInventoryItemGradedCardAuthority,
+} from "@chase-sets/inventory/server";
 import { normalizeAddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { MarketplaceApiEnv, CommercialTermsResolver } from "../../../api";
 import { module as marketplaceModule } from "../../../index";
-import { createMarketplaceServices } from "../../../support/runtime-support/services";
+import { createMarketplaceServices, type MarketplaceServiceOptions } from "../../../support/runtime-support/services";
 import { createAccountListingRoutes } from "../api/route";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { getInventoryItemSupply, listSellerInventoryItemSupply } from "../read-model/queries";
-import { directPortInput, draftContext, draftMessage } from "./issue-7169-c4-fixture";
+import { directPortInput, draftContext, draftMessage, draftProductMeasure } from "./issue-7169-c4-fixture";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
 if (!adminUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 const describeDb = adminUrl ? describe : describe.skip;
+type InventoryGradedCardPort = NonNullable<MarketplaceServiceOptions["inventoryItemGradedCardAuthority"]>;
+type InventoryCurrentItemPort = NonNullable<MarketplaceServiceOptions["inventoryCurrentItemAuthority"]>;
 const syntheticAddress: AddressSnapshot = {
   name: "Synthetic Seller",
   line1: "1 Test Way",
@@ -72,18 +81,71 @@ const terms: CommercialTermsResolver = {
 };
 
 describeDb("Inventory snapshot PostgreSQL compatibility", () => {
-  let pools: ReturnType<typeof createMultiContextTestPools<"marketplace">>;
+  let pools: ReturnType<typeof createMultiContextTestPools<"marketplace" | "inventory">>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(adminUrl!, ["marketplace"], "marketplace_snapshot_10599");
+    const urls = createMultiContextTestDatabaseUrls(
+      adminUrl!,
+      ["marketplace", "inventory"],
+      "marketplace_snapshot_10599",
+    );
     await ensureMultiContextTestDatabases(adminUrl!, urls);
     pools = createMultiContextTestPools(urls);
   });
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+    await pools.marketplace.query(
+      "INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, product_measure_snapshots) VALUES ('cat_c4', 'Draft card', 'published', $1)",
+      [JSON.stringify([draftProductMeasure()])],
+    );
   });
   afterAll(async () => closeMultiContextTestPools(pools));
-  const owner = () => createMarketplaceServices(pools.marketplace, { commercialTermsResolver: terms });
+  /**
+   * Inventory's answer for a raw item the account owns, recorded with the snapshot's selection; the cases that
+   * read Inventory's database pass its authority.
+   */
+  const rawInventoryItem: InventoryGradedCardPort = {
+    resolve: async () => ({ gradedCard: null, selectedOptions: snapshot().selectedOptions }),
+  };
+  /**
+   * Inventory's current record of the item, echoing a snapshot so that snapshot matches it; the cases that read
+   * Inventory's database pass its authority.
+   */
+  const recording = (
+    value: Readonly<{
+      catalogItemId: string;
+      productId: string;
+      storageLocationId: string;
+      storageLocationName: string;
+      shipFromCode: string;
+      shipFromAddress: AddressSnapshot;
+      totalQuantity: number;
+      acquisitionCostAmount: string | null;
+      acquisitionCostCurrencyCode: string | null;
+    }> = snapshot(),
+  ): InventoryCurrentItemPort => ({
+    resolve: async () => ({
+      catalogItemId: value.catalogItemId,
+      productId: value.productId,
+      storageLocation: {
+        storageLocationId: value.storageLocationId,
+        name: value.storageLocationName,
+        shipFromCode: value.shipFromCode,
+        shipFromAddress: value.shipFromAddress,
+        status: "active",
+      },
+      totalQuantity: value.totalQuantity,
+      availableQuantity: value.totalQuantity,
+      acquisitionCostAmount: value.acquisitionCostAmount,
+      acquisitionCostCurrencyCode: value.acquisitionCostCurrencyCode,
+    }),
+  });
+  const owner = (inventoryItemGradedCardAuthority = rawInventoryItem, inventoryCurrentItemAuthority = recording()) =>
+    createMarketplaceServices(pools.marketplace, {
+      commercialTermsResolver: terms,
+      inventoryItemGradedCardAuthority,
+      inventoryCurrentItemAuthority,
+    });
   const snapshot = () => ({
     ...directPortInput(),
     shipFromAddress: syntheticAddress,
@@ -98,8 +160,7 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
       (SELECT count(*)::int FROM event_store_events) AS events`)
     ).rows[0];
   }
-  function app() {
-    const services = owner();
+  function app(services = owner()) {
     const routes = new Hono<MarketplaceApiEnv>();
     routes.use("*", async (c, next) => {
       c.set("actor", {
@@ -117,8 +178,8 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     routes.route("/account", createAccountListingRoutes(services.listings));
     return { routes, services };
   }
-  async function post(inventorySnapshot: unknown) {
-    const { routes, services } = app();
+  async function post(inventorySnapshot: unknown, services = owner()) {
+    const { routes } = app(services);
     const response = await routes.request("/account/listings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -172,18 +233,20 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
   });
 
   it("keeps explicit nulls and legacy amount-only direct/batch/import inputs as unknown denomination", async () => {
+    const nullSnapshot = {
+      ...snapshot(),
+      inventoryItemId: "inv_null",
+      listingIdOverride: "lst_null" as never,
+      acquisitionCostAmount: null,
+      acquisitionCostCurrencyCode: null,
+      shipFromAddress: { ...syntheticAddress, verification: null },
+    };
+    // A direct snapshot create writes Inventory's record, so Inventory records the nulls here.
+    const nullResult = await owner(
+      rawInventoryItem,
+      recording(nullSnapshot),
+    ).listings.createListingFromInventorySnapshot(listingTestCommand("listing.create", nullSnapshot), draftContext);
     const services = owner();
-    const nullResult = await services.listings.createListingFromInventorySnapshot(
-      {
-        ...snapshot(),
-        inventoryItemId: "inv_null",
-        listingIdOverride: "lst_null" as never,
-        acquisitionCostAmount: null,
-        acquisitionCostCurrencyCode: null,
-        shipFromAddress: { ...syntheticAddress, verification: null },
-      },
-      draftContext,
-    );
     expect(nullResult.state.shipFromAddress?.verification).toBeNull();
     const legacy = { ...directPortInput(), acquisitionCostAmount: "5.00" };
     await services.listings.createBatchDraftListingFromInventorySnapshot(legacy, draftContext);
@@ -230,22 +293,27 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
   });
 
   it("rejects invalid shared creator cost/address before the first mirror write", async () => {
-    const services = owner();
-    for (const create of [
-      services.listings.createListingFromInventorySnapshot,
-      services.listings.createBatchDraftListingFromInventorySnapshot,
-    ]) {
-      for (const change of [
-        { acquisitionCostAmount: "-1.00" },
-        { acquisitionCostCurrencyCode: "usd" },
-        {
-          shipFromAddress: {
-            ...syntheticAddress,
-            verification: { ...syntheticAddress.verification!, checkedAt: "2026-10-28" },
-          },
+    for (const change of [
+      { acquisitionCostAmount: "-1.00" },
+      { acquisitionCostCurrencyCode: "usd" },
+      {
+        shipFromAddress: {
+          ...syntheticAddress,
+          verification: { ...syntheticAddress.verification!, checkedAt: "2026-10-28" },
         },
+      },
+    ]) {
+      const invalid = { ...snapshot(), ...change } as ReturnType<typeof snapshot>;
+      for (const create of [
+        // A direct snapshot create takes cost and address from Inventory's record, never the request.
+        () =>
+          owner(rawInventoryItem, recording(invalid)).listings.createListingFromInventorySnapshot(
+            { ...snapshot(), idempotencyKey: "snapshot_validation_attempt_0001" },
+            draftContext,
+          ),
+        () => owner().listings.createBatchDraftListingFromInventorySnapshot(invalid, draftContext),
       ]) {
-        await expect(create({ ...snapshot(), ...change }, draftContext)).rejects.toThrow();
+        await expect(create()).rejects.toThrow();
         expect(await counts()).toEqual({ items: 0, locations: 0, events: 0 });
       }
     }
@@ -284,5 +352,347 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     await project();
     await pool.query("TRUNCATE marketplace_supply_items, marketplace_supply_locations");
     await project();
+  });
+
+  describe("supply mirror rows the snapshot's account does not own", () => {
+    const otherAddress: AddressSnapshot = {
+      name: "Other Seller",
+      line1: "9 Other Rd",
+      city: "Albany",
+      state: "NY",
+      postalCode: "12207",
+      country: "US",
+    };
+    const seededAt = "2026-10-01T00:00:00.000Z";
+    async function seedLocation(accountId: string, isArchived: boolean) {
+      await pools.marketplace.query(
+        `INSERT INTO marketplace_supply_locations
+           (storage_location_id, account_id, name, ship_from_code, ship_from_address, is_archived, updated_at)
+         VALUES ($1, $2, 'Other shelf', 'US-NY', $3, $4, $5)`,
+        [snapshot().storageLocationId, accountId, JSON.stringify(otherAddress), isArchived, seededAt],
+      );
+    }
+    async function seedItem(accountId: string) {
+      await pools.marketplace.query(
+        `INSERT INTO marketplace_supply_items
+           (item_id, account_id, catalog_catalog_item_id, product_id, selected_options, graded_card,
+            storage_location_id, total_quantity, acquisition_cost_amount, acquisition_cost_currency_code,
+            last_stream_version, updated_at)
+         VALUES ($1, $2, 'cat_c4', 'cat_c4::', '[]'::jsonb, NULL, 'loc_other', 7, 3.00, 'USD', 4, $3)`,
+        [snapshot().inventoryItemId, accountId, seededAt],
+      );
+    }
+    const rows = async (table: "marketplace_supply_items" | "marketplace_supply_locations") =>
+      (await pools.marketplace.query(`SELECT * FROM ${table} ORDER BY 1`)).rows;
+    const eventCount = async () => (await counts()).events;
+    async function expectNotFound(response: Response) {
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "inventory_item_not_found" } });
+    }
+
+    it("answers inventory_item_not_found and leaves another account's item row unchanged", async () => {
+      await seedItem("acc_other");
+      const before = await rows("marketplace_supply_items");
+
+      await expectNotFound((await post(routeSnapshot())).response);
+
+      expect(await rows("marketplace_supply_items")).toEqual(before);
+      expect(await eventCount()).toBe(0);
+    });
+
+    it("answers inventory_item_not_found and leaves another account's archived storage location row unchanged", async () => {
+      await seedLocation("acc_other", true);
+      const before = await rows("marketplace_supply_locations");
+      expect(before).toMatchObject([{ account_id: "acc_other", is_archived: true }]);
+
+      await expectNotFound((await post(routeSnapshot())).response);
+
+      expect(await rows("marketplace_supply_locations")).toEqual(before);
+      expect(await rows("marketplace_supply_items")).toEqual([]);
+      expect(await eventCount()).toBe(0);
+    });
+
+    it.each(["item", "location"] as const)(
+      "both snapshot creators refuse a snapshot that names another account's %s row",
+      async (owned) => {
+        const services = owner();
+        if (owned === "item") await seedItem("acc_other");
+        else await seedLocation("acc_other", false);
+        const guarded = owned === "item" ? "marketplace_supply_items" : "marketplace_supply_locations";
+        const before = await rows(guarded);
+
+        for (const create of [
+          () =>
+            services.listings.createListingFromInventorySnapshot(
+              listingTestCommand("listing.create", snapshot()),
+              draftContext,
+            ),
+          () => services.listings.createBatchDraftListingFromInventorySnapshot(snapshot(), draftContext),
+        ]) {
+          await expect(create()).rejects.toMatchObject({ code: "inventory-item-not-found" });
+          expect(await rows(guarded)).toEqual(before);
+          if (owned === "location") {
+            expect(await rows("marketplace_supply_items")).toEqual([]);
+          } else {
+            // The location write comes first and names no existing row, so the account's own row is written.
+            expect(await rows("marketplace_supply_locations")).toMatchObject([{ account_id: "acc_c4" }]);
+          }
+          expect(await eventCount()).toBe(0);
+        }
+      },
+    );
+
+    it.each(["item", "location"] as const)(
+      "the Inventory draft consumer writes nothing when its message names another account's %s row",
+      async (owned) => {
+        const services = owner();
+        if (owned === "item") await seedItem("acc_other");
+        else await seedLocation("acc_other", false);
+        const before = {
+          items: await rows("marketplace_supply_items"),
+          locations: await rows("marketplace_supply_locations"),
+        };
+
+        await expect(services.inventoryDraftListingConsumer.accept(draftMessage(), draftContext)).rejects.toMatchObject(
+          { code: "inventory-draft-unavailable", diagnostic: "unexpected-failure" },
+        );
+
+        // The consumer runs both writes in its own transaction, so a refusal leaves neither table changed.
+        expect(await rows("marketplace_supply_items")).toEqual(before.items);
+        expect(await rows("marketplace_supply_locations")).toEqual(before.locations);
+        expect(await eventCount()).toBe(0);
+      },
+    );
+
+    it("still updates the account's own rows and creates the Listing", async () => {
+      await seedLocation("acc_c4", true);
+      await seedItem("acc_c4");
+
+      const { response, services } = await post(routeSnapshot());
+
+      expect(response.status).toBe(201);
+      const { id } = (await response.json()) as { id: string };
+      await expect(services.listings.loadListingState(id)).resolves.toMatchObject({ status: "draft" });
+      expect(await rows("marketplace_supply_locations")).toMatchObject([
+        {
+          account_id: "acc_c4",
+          name: snapshot().storageLocationName,
+          ship_from_code: snapshot().shipFromCode,
+          is_archived: false,
+        },
+      ]);
+      expect(await rows("marketplace_supply_items")).toMatchObject([
+        {
+          account_id: "acc_c4",
+          storage_location_id: snapshot().storageLocationId,
+          total_quantity: snapshot().totalQuantity,
+          acquisition_cost_currency_code: "CAD",
+          // The snapshot leaves the stream version alone.
+          last_stream_version: 4,
+        },
+      ]);
+    });
+
+    it("lets the first Inventory events replace rows a snapshot inserted, under whichever account they name", async () => {
+      expect((await post(routeSnapshot())).response.status).toBe(201);
+      expect(await rows("marketplace_supply_items")).toMatchObject([{ account_id: "acc_c4", last_stream_version: 0 }]);
+      const handlers = buildMarketplaceInventoryProjectionHandlers(pools.marketplace);
+      const data = snapshot();
+
+      for (const event of [
+        buildTransportEvent("inventory.storage-location.created", {
+          storageLocationId: data.storageLocationId,
+          accountId: "acc_other",
+          name: "Other shelf",
+          shipFromCode: "US-NY",
+          shipFromAddress: otherAddress,
+        }),
+        buildTransportEvent("inventory.item.created", {
+          ...data,
+          itemId: data.inventoryItemId,
+          accountId: "acc_other",
+          totalQuantity: 9,
+        }),
+      ]) {
+        await handlers[event.type]!(event);
+      }
+
+      expect(await rows("marketplace_supply_locations")).toMatchObject([
+        { account_id: "acc_other", name: "Other shelf", ship_from_code: "US-NY", ship_from_address: otherAddress },
+      ]);
+      expect(await rows("marketplace_supply_items")).toMatchObject([
+        { account_id: "acc_other", total_quantity: 9, last_stream_version: 1 },
+      ]);
+    });
+  });
+
+  describe("Graded Item Details held in the Inventory database", () => {
+    const graded = {
+      gradingCompany: "PSA",
+      grade: "10",
+      certificationNumber: "12345678",
+      population: null,
+      conditionDescriptors: ["Gem Mint"],
+    };
+    beforeEach(async () => {
+      await bootstrapContextDatabase(inventoryModule, pools.inventory);
+    });
+    /** Marketplace reading the item's first event from the Inventory database, as the platform API wires it. */
+    const inventoryBacked = () =>
+      owner({ resolve: createInventoryItemGradedCardAuthority(pools.inventory).resolveInventoryItemGradedCard });
+    /** The Options Inventory recorded for the item; the request's snapshot sends others. */
+    const recordedSelection = [
+      { dimensionId: "form", optionId: "graded" },
+      { dimensionId: "grading_company", optionId: "psa" },
+    ];
+    /** The creation event Inventory holds for the snapshot's item. */
+    async function recordInventoryItem(
+      accountId: string,
+      gradedCard: typeof graded | null,
+      selectedOptions: readonly { dimensionId: string; optionId: string }[] = snapshot().selectedOptions,
+    ) {
+      const data = snapshot();
+      await createPostgresEventStore({ pool: pools.inventory }).appendToStream({
+        streamId: `inventory.item-${data.inventoryItemId}`,
+        expectedVersion: "no_stream",
+        context: draftContext,
+        events: [
+          {
+            eventType: "inventory.item.created",
+            payload: {
+              itemId: data.inventoryItemId,
+              accountId,
+              catalogItemId: data.catalogItemId,
+              productId: data.productId,
+              selectedOptions,
+              gradedCard,
+              storageLocationId: data.storageLocationId,
+              totalQuantity: data.totalQuantity,
+              acquisitionCostAmount: data.acquisitionCostAmount,
+              acquisitionCostCurrencyCode: data.acquisitionCostCurrencyCode,
+            },
+          },
+        ],
+      });
+    }
+    const supplyRows = async () =>
+      (await pools.marketplace.query("SELECT item_id, account_id, graded_card FROM marketplace_supply_items")).rows;
+    const createdListingGradedCards = async () =>
+      (
+        await pools.marketplace.query<{ graded_card: unknown }>(
+          `SELECT payload -> 'gradedCard' AS graded_card
+             FROM event_store_events
+            WHERE event_type = 'marketplace.listing.created'`,
+        )
+      ).rows.map((row) => row.graded_card);
+    const inventoryEventCount = async () =>
+      (await pools.inventory.query<{ events: number }>("SELECT count(*)::int AS events FROM event_store_events"))
+        .rows[0]?.events;
+
+    it("creates a raw supply row and Listing when the request claims graded details for an item Inventory holds as raw", async () => {
+      await recordInventoryItem("acc_c4", null);
+
+      const { response, services } = await post({ ...routeSnapshot(), gradedCard: graded }, inventoryBacked());
+
+      expect(response.status).toBe(201);
+      const { id } = (await response.json()) as { id: string };
+      expect(await supplyRows()).toEqual([
+        { item_id: snapshot().inventoryItemId, account_id: "acc_c4", graded_card: null },
+      ]);
+      expect(await createdListingGradedCards()).toEqual([null]);
+      await expect(services.listings.loadListingState(id)).resolves.toMatchObject({
+        status: "draft",
+        gradedCard: null,
+      });
+      expect(await inventoryEventCount()).toBe(1);
+    });
+
+    it("creates a graded supply row and Listing from the details and selection Inventory holds when the request sends no details and another selection", async () => {
+      await recordInventoryItem("acc_c4", graded, recordedSelection);
+      expect(routeSnapshot().selectedOptions).not.toEqual(recordedSelection);
+
+      const { response, services } = await post(routeSnapshot(), inventoryBacked());
+
+      expect(response.status).toBe(201);
+      const { id } = (await response.json()) as { id: string };
+      expect(await supplyRows()).toEqual([
+        { item_id: snapshot().inventoryItemId, account_id: "acc_c4", graded_card: graded },
+      ]);
+      expect((await pools.marketplace.query("SELECT selected_options FROM marketplace_supply_items")).rows).toEqual([
+        { selected_options: recordedSelection },
+      ]);
+      expect(await createdListingGradedCards()).toEqual([graded]);
+      await expect(services.listings.loadListingState(id)).resolves.toMatchObject({
+        gradedCard: graded,
+        selectedOptions: recordedSelection,
+      });
+      expect(await inventoryEventCount()).toBe(1);
+    });
+
+    /** Marketplace also reading the item's current record from the Inventory database, as the platform API wires it. */
+    const currentInventoryBacked = () =>
+      owner(
+        { resolve: createInventoryItemGradedCardAuthority(pools.inventory).resolveInventoryItemGradedCard },
+        { resolve: createInventoryCurrentItemAuthority(pools.inventory).resolveInventoryCurrentItem },
+      );
+    async function recordStorageLocation(name: string) {
+      const data = snapshot();
+      await createPostgresEventStore({ pool: pools.inventory }).appendToStream({
+        streamId: `inventory.storage-location-${data.storageLocationId}`,
+        expectedVersion: "no_stream",
+        context: draftContext,
+        events: [
+          {
+            eventType: "inventory.storage-location.created",
+            payload: {
+              storageLocationId: data.storageLocationId,
+              accountId: "acc_c4",
+              name,
+              description: null,
+              shipFromCode: data.shipFromCode,
+              shipFromAddress: syntheticAddress,
+            },
+          },
+        ],
+      });
+    }
+
+    it("refuses a snapshot whose total Inventory no longer records, then writes the location name Inventory records", async () => {
+      await recordInventoryItem("acc_c4", null);
+      await recordStorageLocation("Back room");
+      expect(routeSnapshot().storageLocationName).not.toBe("Back room");
+
+      const stale = await post(
+        { ...routeSnapshot(), totalQuantity: snapshot().totalQuantity + 1 },
+        currentInventoryBacked(),
+      );
+      expect(stale.response.status).toBe(400);
+      await expect(stale.response.json()).resolves.toMatchObject({
+        error: { code: "listing_inventory_snapshot_invalid" },
+      });
+      expect(await counts()).toEqual({ items: 0, locations: 0, events: 0 });
+
+      const { response } = await post(routeSnapshot(), currentInventoryBacked());
+      expect(response.status).toBe(201);
+      expect((await pools.marketplace.query("SELECT name FROM marketplace_supply_locations")).rows).toEqual([
+        { name: "Back room" },
+      ]);
+      expect(await inventoryEventCount()).toBe(2);
+    });
+
+    it.each([
+      { label: "no such item", holder: null },
+      { label: "the item under another account", holder: "acc_other" },
+    ])("answers inventory_item_not_found and writes nothing when Inventory holds $label", async ({ holder }) => {
+      if (holder) await recordInventoryItem(holder, graded);
+      const before = await counts();
+
+      const { response } = await post({ ...routeSnapshot(), gradedCard: graded }, inventoryBacked());
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "inventory_item_not_found" } });
+      expect(await counts()).toEqual(before);
+      expect(before).toEqual({ items: 0, locations: 0, events: 0 });
+    });
   });
 });

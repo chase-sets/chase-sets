@@ -7,14 +7,14 @@
 //!
 //! | Route | Answers |
 //! |---|---|
-//! | `GET /commerce/recovered-items?item&status&after_write` | the page, with what the last action did |
+//! | `GET /commerce/recovered-items?item&status&afterWrite` | the page, with what the last action did |
 //! | `POST /commerce/recovered-items` | an action (`intent`: one of nine), then the page |
 //!
 //! The form posts what admin-web's does, field for field, so the API's answer is the same. A
 //! refused action draws the page again with the form as it was sent, as admin-web's form keeps its
 //! values.
 use corten::{
-    axum::http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     prelude::*,
 };
 use platform::receipt::Receipt;
@@ -56,7 +56,7 @@ pub mod url {
     pub struct Done {
         pub item: Option<String>,
         pub status: Option<String>,
-        #[serde(rename = "after_write")]
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }
 
@@ -111,7 +111,7 @@ struct List {
 }
 
 /// An action's fields (admin-web's form names).
-#[derive(Clone, Debug, Default, Deserialize, Serialize, Fields, ToJson)]
+#[derive(Clone, Debug, Default, Serialize, Fields, ToJson)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ActionForm {
     pub recovered_item_id: String,

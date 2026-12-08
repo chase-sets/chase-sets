@@ -1,26 +1,5 @@
 /* Element defaults, fonts and the shell. Each component's styles are next to it (src/views/*.css)
    and the tokens are tokens.json; Corten serves both as components.css, after this file. */
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400;
-  src: url(fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2");
-}
-@font-face {
-  font-family: "IBM Plex Sans";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url(fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2");
-}
-@font-face {
-  font-family: "Space Grotesk";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url(fonts/space-grotesk-latin-600-normal.woff2) format("woff2");
-}
 
 /* color-scheme is a property, not a token: the same selectors as the dark theme in tokens.json. */
 :root {
@@ -33,6 +12,12 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
   }
+}
+
+/* The design system's Stat label is uppercase (stat.tsx). The kit's Stats reads its case from
+   this property, which no design token type carries (corten-run/corten#1054). */
+:root {
+  --stat-label-text-transform: uppercase;
 }
 
 * {
@@ -53,9 +38,27 @@ body {
 body {
   --shell-bottom-nav-height: 0px;
 }
+/* The top bar's painted height (views/market_nav.css), as `MarketplaceShell` sets it: 4rem from
+   48rem; below it 7.75rem with the search row open and 4rem with it folded away, as the shell's
+   script publishes the row's state on <body> (`data-search-row-state`, views/header_search.js).
+   Without the script the row stays open. */
+body {
+  --shell-header-height: 4rem;
+}
+@media (max-width: 47.99rem) {
+  body[data-shell] {
+    --shell-header-height: 7.75rem;
+  }
+  body[data-shell][data-search-row-state="collapsed"] {
+    --shell-header-height: 4rem;
+  }
+}
 @media (max-width: 47.99rem) {
   body[data-shell] {
     --shell-bottom-nav-height: 5.25rem;
+    /* The kit's toaster (views::Frame) sits above the bar, not on it. It is set on <body>: the
+       kit's theme declares it on :root after this stylesheet. */
+    --toasts-inset-bottom: calc(1rem + var(--shell-bottom-nav-height));
   }
 }
 main {
@@ -63,6 +66,11 @@ main {
   margin: 0 auto;
   padding: var(--space-6);
   padding-bottom: calc(var(--space-6) + var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+}
+/* The error page's detail under corten dev: an API's long message wraps, not past a phone's edge. */
+main > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* Printed, a page is on white paper and its content uses the page's own margins. */
 @media print {

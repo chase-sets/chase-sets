@@ -10,7 +10,7 @@ const repo = fileURLToPath(new URL("../", import.meta.url));
 const entrypoint = "scripts/discovery-search-identity-terms-populate.mjs";
 const manifest = "scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest";
 const resolver = "infrastructure/platform-runtime/typescript-resolver.mjs";
-const control = "infrastructure/platform-runtime/control-plane.ts";
+const lease = "infrastructure/platform-runtime/worker-lease.ts";
 const adapter = "bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts";
 const transitive = "infrastructure/platform-runtime/control-dependency.ts";
 const pool = "infrastructure/event-core-postgres/pool.ts";
@@ -51,16 +51,16 @@ function fixture() {
   );
   put(
     root,
-    control,
+    lease,
     `import { marker } from './control-dependency';
     assertMarker(marker);
     function assertMarker(value: string) { if (value !== 'synthetic') throw new Error('transitive not loaded'); }
-    export function createPostgresPlatformControlPlane() { throw new Error('must not create control plane'); }`,
+    export function createPostgresWorkerLeasePort() { throw new Error('must not create lease port'); }`,
   );
   put(
     root,
     adapter,
-    `import '${path.posix.relative(path.posix.dirname(adapter), control)}';
+    `import '${path.posix.relative(path.posix.dirname(adapter), lease)}';
     export function populateDiscoverySearchIdentityTerms() { throw new Error('must not populate'); }`,
   );
   put(root, "node_modules/pg/package.json", '{"type":"module","exports":"./index.mjs"}');

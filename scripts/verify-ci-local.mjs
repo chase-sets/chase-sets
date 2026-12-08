@@ -89,16 +89,22 @@ function resolvePnpmCommand() {
   return "pnpm";
 }
 
-function command(commandName, args, { env = {}, clearEnv = [] } = {}) {
+// cwd, when given, is a repository-relative directory the command runs in (corten check reads the
+// workspace from its working directory and takes no path).
+function command(commandName, args, { env = {}, clearEnv = [], cwd } = {}) {
   if (
     typeof commandName !== "string" ||
     !commandName ||
     !Array.isArray(args) ||
-    args.some((arg) => typeof arg !== "string")
+    args.some((arg) => typeof arg !== "string") ||
+    (cwd !== undefined &&
+      (typeof cwd !== "string" || !cwd || path.isAbsolute(cwd) || cwd.split(/[\\/]/).includes("..")))
   ) {
     throw new Error("MISSING_LOCAL_COMMAND_SHAPE");
   }
-  return { command: commandName, args, env, clearEnv };
+  return cwd === undefined
+    ? { command: commandName, args, env, clearEnv }
+    : { command: commandName, args, env, clearEnv, cwd };
 }
 
 export function createLocalCommandPlan({ plan, baseSha, headSha, scope }) {
@@ -166,6 +172,144 @@ export function createLocalCommandPlan({ plan, baseSha, headSha, scope }) {
         ...plan.gates
           .find(({ id }) => id === "e2e-tests")
           .e2eBatches.map((batch) => command(pnpm, ["run", "test:e2e:suite", batch])),
+      ],
+    ],
+    [
+      "catalog-uat-synthetic",
+      [
+        command(pnpm, ["exec", "playwright", "install", "--with-deps", "chromium"]),
+        command(
+          pnpm,
+          [
+            "exec",
+            "playwright",
+            "test",
+            "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
+            "--project=admin-web-chromium",
+          ],
+          {
+            env: { CI: "true", PLAYWRIGHT_SKIP_WEB_SERVER: "true", ADMIN_WEB_URL: "http://127.0.0.1:9" },
+            clearEnv: [
+              "CATALOG_STAGING_PROVIDER_UAT",
+              "CATALOG_STAGING_PROVIDER_UAT_SCOPE",
+              "CATALOG_PREVIEW_PROBE_TRACE_CONTROL",
+            ],
+          },
+        ),
+      ],
+    ],
+    [
+      "corten-marketplace-browser",
+      [
+        command("node", ["--import", "tsx", "deployables/corten-pilot/scripts/export.mjs"]),
+        command("cargo", [
+          "build",
+          "--locked",
+          "--manifest-path",
+          "deployables/corten-pilot/Cargo.toml",
+          "-p",
+          "corten-pilot-marketplace",
+        ]),
+        command(pnpm, ["exec", "playwright", "install", "--with-deps", "chromium"]),
+        command(
+          pnpm,
+          [
+            "exec",
+            "playwright",
+            "test",
+            "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+            "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts",
+            "deployables/corten-pilot/e2e/marketplace-navigation.spec.ts",
+            "deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts",
+            "deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts",
+            "deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts",
+            "--project=marketplace-chromium",
+            "--project=marketplace-mobile",
+          ],
+          { env: { CI: "true", CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-marketplace" } },
+        ),
+      ],
+    ],
+    [
+      "corten-admin-browser",
+      [
+        command("node", ["--import", "tsx", "deployables/corten-pilot/scripts/export.mjs"]),
+        command("cargo", [
+          "build",
+          "--locked",
+          "--manifest-path",
+          "deployables/corten-pilot/Cargo.toml",
+          "-p",
+          "corten-pilot-admin",
+        ]),
+        command(pnpm, ["exec", "playwright", "install", "--with-deps", "chromium"]),
+        command(
+          pnpm,
+          [
+            "exec",
+            "playwright",
+            "test",
+            "deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts",
+            "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts",
+            "deployables/corten-pilot/e2e/admin/access-invitations.spec.ts",
+            "deployables/corten-pilot/e2e/admin/access-sessions.spec.ts",
+            "deployables/corten-pilot/e2e/admin/access-users-memberships.spec.ts",
+            "deployables/corten-pilot/e2e/admin/admin-cross-cutting-topology.spec.ts",
+            "deployables/corten-pilot/e2e/admin/admin-tablet-navigation.spec.ts",
+            "deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts",
+            "deployables/corten-pilot/e2e/admin/catalog-import-job-status-filter.spec.ts",
+            "deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts",
+            "deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts",
+            "deployables/corten-pilot/e2e/admin/catalog-provider-job-diagnostics.spec.ts",
+            "deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts",
+            "deployables/corten-pilot/e2e/admin/commerce-commercial-terms.spec.ts",
+            "deployables/corten-pilot/e2e/admin/commerce-postage-policies.spec.ts",
+            "deployables/corten-pilot/e2e/admin/commerce-wallet-adjustments.spec.ts",
+            "deployables/corten-pilot/e2e/admin/growth-google-shopping-waitlist.spec.ts",
+            "deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts",
+            "deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts",
+            "deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts",
+            "deployables/corten-pilot/e2e/admin/support-requests.spec.ts",
+            "--project=admin-web-chromium",
+            "--project=admin-web-tablet",
+          ],
+          { env: { CI: "true", CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin" } },
+        ),
+      ],
+    ],
+    [
+      "corten-public-browser",
+      [
+        command("node", ["--import", "tsx", "deployables/corten-pilot/scripts/export.mjs"]),
+        command("cargo", [
+          "build",
+          "--locked",
+          "--manifest-path",
+          "deployables/corten-pilot/Cargo.toml",
+          "-p",
+          "corten-pilot-public",
+        ]),
+        command(pnpm, ["exec", "playwright", "install", "--with-deps", "chromium"]),
+        command(
+          pnpm,
+          [
+            "exec",
+            "playwright",
+            "test",
+            "deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts",
+            "deployables/corten-pilot/e2e/public/privacy-policy.spec.ts",
+            "deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts",
+            "--project=public-web-chromium",
+          ],
+          { env: { CI: "true", CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-public" } },
+        ),
+      ],
+    ],
+    [
+      "corten-pilot-check",
+      [
+        command("node", ["--import", "tsx", "deployables/corten-pilot/scripts/export.mjs", "--check"]),
+        command("corten", ["check"], { cwd: "deployables/corten-pilot" }),
       ],
     ],
     [
@@ -260,7 +404,7 @@ export function defaultCommandExecutor(spec) {
   const env = { ...process.env, ...spec.env };
   for (const name of spec.clearEnv) delete env[name];
   const result = spawnSync(spec.command, spec.args, {
-    cwd: process.cwd(),
+    cwd: spec.cwd === undefined ? process.cwd() : path.resolve(process.cwd(), spec.cwd),
     env,
     encoding: "utf8",
     stdio: ["inherit", "pipe", "pipe"],

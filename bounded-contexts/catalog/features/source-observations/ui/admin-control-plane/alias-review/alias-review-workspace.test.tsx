@@ -104,6 +104,19 @@ function renderWorkspace(input: Parameters<typeof readModel>[0], canManageAliase
 }
 
 describe("CatalogIntegrationAliasReviewWorkspace", () => {
+  it("renders neither row nor bulk commands for unresolved item and reference targets", () => {
+    const { container } = renderWorkspace({
+      candidateRows: [
+        candidateRow({ target_id: null }),
+        candidateRow({ alias_hash: "unresolved_reference", target_kind: "reference-record", target_id: null }),
+      ],
+    });
+    expect(container.querySelectorAll("[data-alias-review-command]")).toHaveLength(0);
+    expect(container.querySelector('[data-alias-review-bulk-actions="true"]')).toBeNull();
+    for (const checkbox of container.querySelectorAll<HTMLInputElement>('tbody input[type="checkbox"]'))
+      expect(checkbox.disabled).toBe(true);
+  });
+
   it("displays each candidate's proposed alias, native printed name, type, and source", () => {
     renderWorkspace({ candidateRows: [candidateRow()] });
 
@@ -172,6 +185,29 @@ describe("CatalogIntegrationAliasReviewWorkspace", () => {
     const rejectForm = (bulkPanel as HTMLElement).querySelector('[data-alias-review-command="alias.reject"]');
     expect(rejectForm?.getAttribute("action")).toBe(ACTION_HREF);
     expect((rejectForm?.querySelector('input[name="aliasHashes"]') as HTMLInputElement)?.value).toBe("hash_official");
+  });
+
+  it("sends the selection as it is with eligibleOnly from Auto-accept eligible, and only from that form", () => {
+    const { container } = renderWorkspace({
+      candidateRows: [
+        candidateRow({ alias_hash: "hash_curated", source_category: "curated-operator-mapping" }),
+        candidateRow({ alias_hash: "hash_review" }),
+      ],
+    });
+    for (const checkbox of container.querySelectorAll('tbody input[type="checkbox"]')) {
+      fireEvent.click(checkbox);
+    }
+
+    const bulkPanel = container.querySelector('[data-alias-review-bulk-actions="true"]') as HTMLElement;
+    const eligibleButton = within(bulkPanel).getByRole("button", { name: "Auto-accept eligible (1)" });
+    const eligibleForm = eligibleButton.closest("form") as HTMLFormElement;
+    expect((eligibleForm.querySelector('input[name="aliasHashes"]') as HTMLInputElement).value).toBe(
+      "hash_curated,hash_review",
+    );
+    expect((eligibleForm.querySelector('input[name="eligibleOnly"]') as HTMLInputElement).value).toBe("true");
+
+    const acceptForm = within(bulkPanel).getByRole("button", { name: "Accept" }).closest("form") as HTMLFormElement;
+    expect(acceptForm.querySelector('input[name="eligibleOnly"]')).toBeNull();
   });
 
   it("renders coverage counters for promotion/search readiness", () => {

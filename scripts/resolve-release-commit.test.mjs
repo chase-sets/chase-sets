@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { normalizeDeliveryConclusion } from "./release-health-delivery-health.mjs";
 import {
   createLatestOnlyReleaseState,
   parseResolveReleaseCommitArgs,
@@ -163,8 +165,21 @@ describe("resolve release commit", () => {
       expect(step).not.toContain('git checkout --detach "$release_commit"');
     }
 
-    expect(resolveSteps[0]).toContain('--event-name "${{ github.event_name }}"');
-    expect(resolveSteps[0]).toContain('--github-output "$GITHUB_OUTPUT"');
+    const platformWorkflow = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+    const platformResolver = platformWorkflow.jobs["resolve-release"].steps.find((step) => step.id === "release");
+    expect(platformResolver.env.RELEASE_REF).toBe("${{ inputs.release_ref }}");
+    expect(
+      platformResolver.run
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim()),
+    ).toEqual([
+      "set -euo pipefail",
+      "node ./scripts/resolve-release-commit.mjs \\",
+      '--event-name "$GITHUB_EVENT_NAME" \\',
+      '--release-ref "$RELEASE_REF" \\',
+      '--github-output "$GITHUB_OUTPUT"',
+    ]);
     expect(resolveSteps[1]).toContain('--github-output "$GITHUB_OUTPUT"');
     expect(resolveSteps[5]).toContain('--github-env "$GITHUB_ENV"');
     for (const step of resolveSteps.slice(2)) {
@@ -191,7 +206,7 @@ describe("resolve release commit", () => {
     expect(dispatcher).toContain("--field dispatch_source=automatic");
     expect(dispatcher).toContain('--field dispatch_run_id="${{ github.run_id }}"');
     expect(dispatcher).toContain('--field dispatch_attempt="${{ github.run_attempt }}"');
-    expect(workflowJob(workflow, "resolve-release")).toContain("if: github.event_name == 'workflow_dispatch'");
+    expect(parse(workflow).jobs["resolve-release"].if).toMatch(/^github\.event_name == 'workflow_dispatch' &&/);
 
     const activationIndex = staging.indexOf("- name: Activate immutable release before staging mutation");
     const firstMutationIndex = staging.indexOf("- name: Terraform apply staging environment DNS");
@@ -225,6 +240,28 @@ describe("resolve release commit", () => {
     expect(deploy).not.toMatch(/^  push:$/m);
     expect(deploy.match(/^  workflow_dispatch:$/gm)).toHaveLength(1);
     expect(deploy).not.toContain("dispatch-release-candidate:");
+  });
+
+  it("records only removed-lineage candidates as superseded, not as pending-run coalescing", () => {
+    const workflow = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
+    const stagingHealth = workflowJob(workflow, "record-staging-release-health");
+    expect(stagingHealth).toContain('if [ "${STAGING_SUPERSEDED:-}" = "true" ]; then');
+    const supersededReason = "candidate-superseded-not-on-main-before-staging-mutation";
+    expect(stagingHealth).toContain(`attempt_reason="${supersededReason}"`);
+    expect(normalizeDeliveryConclusion({ conclusion: "skipped", reason: supersededReason })).toBe(
+      "intentional-superseded/coalesced",
+    );
+    expect(stagingHealth).toContain('{type:"superseded", commit:$commit, supersededByCommit:$pending, mode:$mode}');
+    expect(stagingHealth).not.toContain('{type:"coalesced", commit:$commit');
+    expect(stagingHealth).toContain('{type:"active", commit:$commit, imageDigest:$digest, mode:$mode}');
+    const incident = workflowStep(workflow, "Classify deploy outcome");
+    expect(incident).toContain("STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}");
+    expect(parse(workflow).jobs["deploy-production"].if.split(" && ")).toEqual([
+      "needs.deploy-staging.outputs.deployed == 'true'",
+      "needs.deploy-staging.outputs.corten_admin_image != ''",
+      "needs.deploy-staging.outputs.corten_marketplace_image != ''",
+      "needs.deploy-staging.outputs.corten_public_image != ''",
+    ]);
   });
 });
 

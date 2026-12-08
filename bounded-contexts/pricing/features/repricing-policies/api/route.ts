@@ -9,10 +9,22 @@ import {
   type ReviseRepricingPolicyCommand,
 } from "../domain/domain";
 import type { RepricingScopePreviewInput } from "../read-model/controls";
+import {
+  compilePresetBody,
+  repricingPresetAgeDays,
+  repricingPresetKnobs,
+  type RepricingPreset,
+} from "../domain/authoring-intent";
+import type { RepricingFloor, RepricingPolicyScope } from "../domain/domain";
+import { RepricingConfigurationConflict } from "./configuration";
 
-export function createRepricingPolicyRoutes(services: RepricingPolicyServices & RepricingPolicyActivationServices) {
+export function createRepricingPolicyRoutes(
+  services: Omit<RepricingPolicyServices, "commandHandler"> & RepricingPolicyActivationServices,
+) {
   const app = new Hono<PricingApiEnv>();
   app.onError((error, c) => {
+    if (error instanceof RepricingConfigurationConflict)
+      return c.json({ error: { code: "concurrency_conflict" } }, 409);
     if (error instanceof PolicyControlValidationError && error.cause instanceof RepricingPolicyValidationError)
       return c.json(validationFailedResponse("Invalid policy command.", [{ message: error.cause.message }]), 400);
     if (error instanceof SyntaxError || error instanceof PolicyControlValidationError)
@@ -33,17 +45,36 @@ export function createRepricingPolicyRoutes(services: RepricingPolicyServices & 
     const loaded = await Promise.all(
       policies.map(({ policyId }) => services.loadOwnedRepricingPolicy(policyId, accountId)),
     );
+    const states = loaded.flatMap((policy) => (policy ? [policy.state] : []));
     return c.json(
-      loaded.flatMap((policy) => (policy ? [{ ...policy.state, changesUsedToday: budget.changesUsed }] : [])),
+      await Promise.all(
+        states.map(async (state) => {
+          const configuration = await services.getPolicyConfigurationStatus(accountId, state.policyId!);
+          return { ...(configuration.installedState ?? state), changesUsedToday: budget.changesUsed, configuration };
+        }),
+      ),
     );
   });
-  app.get("/halt", async (c) => c.json(await services.getHalt(c.get("actor")!.accountId)));
+  app.get("/halt", async (c) => {
+    const accountId = c.get("actor")!.accountId;
+    const configuration = await services.getHaltConfigurationStatus(accountId);
+    return c.json({ ...configuration.installedState, configuration });
+  });
+  app.get("/configuration-requests", async (c) =>
+    c.json(await services.listConfigurationRequests(c.get("actor")!.accountId)),
+  );
   app.post("/halt", async (c) => {
     const context = c.get("context");
     if (!context) return c.json({ error: { code: "authentication_required" } }, 401);
     const body = await c.req.json<{ engaged: boolean }>();
     if (typeof body?.engaged !== "boolean") return c.json({ error: { code: "validation_failed" } }, 400);
-    return c.json(await services.setHalt(c.get("actor")!.accountId, body.engaged, context));
+    const result = await services.setHalt(
+      c.get("actor")!.accountId,
+      body.engaged,
+      context,
+      c.req.header("Idempotency-Key"),
+    );
+    return c.json(result, result.status === "accepted-pending" ? 202 : result.status === "applied" ? 200 : 409);
   });
   app.get("/budget", async (c) => {
     const day = c.req.query("day") ?? new Date().toISOString().slice(0, 10);
@@ -59,6 +90,10 @@ export function createRepricingPolicyRoutes(services: RepricingPolicyServices & 
   app.get("/authoring-prerequisites", async (c) => {
     if (new URL(c.req.url).searchParams.size > 0) return c.json({ error: { code: "validation_failed" } }, 400);
     return c.json(await services.getAuthoringPrerequisites(c.get("actor")!.accountId));
+  });
+  app.post("/presets/compile", async (c) => {
+    const input = presetInput(await c.req.json<unknown>());
+    return input ? c.json(compilePresetBody(input)) : c.json({ error: { code: "validation_failed" } }, 400);
   });
   app.post("/scope-preview", async (c) => {
     const accountId = c.get("actor")!.accountId;
@@ -84,10 +119,17 @@ export function createRepricingPolicyRoutes(services: RepricingPolicyServices & 
       return c.json({ error: { code: "validation_failed" } }, 400);
     try {
       const state = await services.activateRepricingPolicy(
-        { accountId: c.get("actor")!.accountId, dryRunId: body.dryRunId, name: body.name },
+        {
+          accountId: c.get("actor")!.accountId,
+          dryRunId: body.dryRunId,
+          name: body.name,
+          requestKey: c.req.header("Idempotency-Key"),
+        },
         context,
       );
-      return state ? c.json(state, 201) : c.json({ error: { code: "not_found" } }, 404);
+      return state
+        ? c.json(state, state.status === "accepted-pending" ? 202 : state.status === "applied" ? 201 : 409)
+        : c.json({ error: { code: "not_found" } }, 404);
     } catch (error) {
       if (error instanceof DryRunRequiredError) return c.json({ error: { code: "dry_run_required" } }, 409);
       throw error;
@@ -99,7 +141,9 @@ export function createRepricingPolicyRoutes(services: RepricingPolicyServices & 
     if (!(await services.getAccountRepricingPolicy({ accountId, policyId })))
       return c.json({ error: { code: "not_found" } }, 404);
     const loaded = await services.loadOwnedRepricingPolicy(policyId, accountId);
-    return loaded ? c.json(loaded.state) : c.json({ error: { code: "not_found" } }, 404);
+    if (!loaded) return c.json({ error: { code: "not_found" } }, 404);
+    const configuration = await services.getPolicyConfigurationStatus(accountId, policyId);
+    return c.json({ ...(configuration.installedState ?? loaded.state), configuration });
   });
   app.post("/:policyId/revise", async (c) => {
     const context = c.get("context");
@@ -113,9 +157,12 @@ export function createRepricingPolicyRoutes(services: RepricingPolicyServices & 
       policyId,
       accountId,
       context,
+      requestKey: c.req.header("Idempotency-Key"),
       command: { ...body, type: "ReviseRepricingPolicy", revisedAt: new Date().toISOString() },
     });
-    return state ? c.json(state) : c.json({ error: { code: "not_found" } }, 404);
+    return state
+      ? c.json(state, state.status === "accepted-pending" ? 202 : state.status === "applied" ? 200 : 409)
+      : c.json({ error: { code: "not_found" } }, 404);
   });
   const lifecycle =
     (action: "pause" | "resume" | "delete"): Handler<PricingApiEnv, `/:policyId/${"pause" | "resume" | "delete"}`> =>
@@ -133,14 +180,61 @@ export function createRepricingPolicyRoutes(services: RepricingPolicyServices & 
         policyId: c.req.param("policyId"),
         accountId: c.get("actor")!.accountId,
         context,
+        requestKey: c.req.header("Idempotency-Key"),
         command,
       });
-      return state ? c.json(state) : c.json({ error: { code: "not_found" } }, 404);
+      return state
+        ? c.json(state, state.status === "accepted-pending" ? 202 : state.status === "applied" ? 200 : 409)
+        : c.json({ error: { code: "not_found" } }, 404);
     };
   app.post("/:policyId/pause", lifecycle("pause"));
   app.post("/:policyId/resume", lifecycle("resume"));
   app.post("/:policyId/delete", lifecycle("delete"));
   return app;
+}
+
+/**
+ * A preset's controls as an editor holds them. The amounts, currency and scope
+ * are checked when the compiled body is previewed or saved, so a half-written
+ * policy still compiles.
+ */
+function presetInput(value: unknown): Parameters<typeof compilePresetBody>[0] | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { preset, knob, ageDays, name, currencyCode, floor, scope } = value as Record<string, unknown>;
+  if (typeof preset !== "string" || !Object.hasOwn(repricingPresetKnobs, preset)) return null;
+  const range = repricingPresetKnobs[preset as RepricingPreset];
+  if (typeof knob !== "number" || !Number.isFinite(knob) || knob < range.min || knob > range.max) return null;
+  if (
+    ageDays !== undefined &&
+    (preset !== "slow-stock" ||
+      !Number.isInteger(ageDays) ||
+      (ageDays as number) < repricingPresetAgeDays.min ||
+      (ageDays as number) > repricingPresetAgeDays.max)
+  )
+    return null;
+  if (typeof name !== "string" || typeof currencyCode !== "string") return null;
+  const floorMode = (floor as { mode?: unknown } | null)?.mode;
+  if (!floor || typeof floor !== "object" || (floorMode !== "absolute" && floorMode !== "cost-basis-plus-margin"))
+    return null;
+  const kind = (scope as { kind?: unknown } | null)?.kind;
+  const ids = (scope as { categoryIds?: unknown; listingIds?: unknown } | null) ?? {};
+  if (
+    !(
+      kind === "all-listings" ||
+      (kind === "catalog-filter" && Array.isArray(ids.categoryIds)) ||
+      (kind === "listing-set" && Array.isArray(ids.listingIds))
+    )
+  )
+    return null;
+  return {
+    preset: preset as RepricingPreset,
+    knob,
+    ...(ageDays === undefined ? {} : { ageDays: ageDays as number }),
+    name,
+    currencyCode,
+    floor: floor as RepricingFloor,
+    scope: scope as RepricingPolicyScope,
+  };
 }
 
 function idList(value: unknown): value is readonly string[] {

@@ -1,8 +1,8 @@
 //! The buyer's submitted offers (marketplace's `MarketplaceSubmittedOfferListPage`): the status
 //! filter with each status's count, what the change before did to each offer, and each offer's
 //! item, price, status, options, quantity, the accepting seller's reputation and when it changed,
-//! with Open and, for a reader with `offers.manage`, its Pause, Resume and Withdraw and a box to
-//! check it for the bulk bar.
+//! with Open and, for a reader who may change their offers, its Pause, Resume and Withdraw and a
+//! box to check it for the bulk bar.
 //!
 //! Every action is a form and works without JavaScript: Withdraw (one or the checked offers) asks
 //! first in a `<dialog>` its button opens (`command="show-modal"`). The page's script only counts
@@ -12,8 +12,12 @@ use corten::{
     i18n::{Currency, DateStyle, parse_timestamp},
     prelude::*,
 };
+use platform::{
+    theme::gap_3,
+    ui::stack::{Gap, Stack as KitStack},
+};
 
-use super::listing_page::options;
+use super::{MarketFollowing, listing_page::options};
 use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,
@@ -37,6 +41,8 @@ pub struct WithdrawTitleId<'a>(pub &'a str);
 /// The parts a change to the account's offers draws again.
 #[derive(Id)]
 pub struct OfferFiltersId;
+#[derive(Id)]
+struct OfferFilterId<'a>(&'a str);
 #[derive(Id)]
 pub struct SubmittedRowsId;
 
@@ -114,10 +120,20 @@ pub fn SubmittedOffersPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offe
         if let Some(outcomes) = &screen.outcomes {
             <Outcomes t={t} outcomes={outcomes} offers={&screen.offers.items} />
         }
+        if let Some(following) = &screen.following {
+            <MarketFollowing
+                t={t}
+                following={following}
+                offers={&screen.offers.items}
+                manage={screen.manage}
+                action={url::SubmittedOffersFollowing { place: screen.place.clone() }.href()}
+                opens={opens(following, |id| url::SubmittedOffers { place: Place { policy: Some(id.to_owned()), ..screen.place.clone() } }.href())}
+            />
+        }
         <section class={Section} aria-labelledby="submitted-offers-title">
             <h2 id="submitted-offers-title" class={PartTitle}>{t.list_submitted_offers_2()}</h2>
             <Filters t={t} screen={screen} />
-            if screen.manage {
+            if screen.change {
                 <OffersForm t={t} p={p} screen={screen} />
             } else {
                 <Rows t={t} p={p} screen={screen} />
@@ -201,10 +217,11 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
     html! {
         <div id={OfferFiltersId}>
             if let Some(counts) = &screen.offers.status_counts {
-                <nav class={Filter} aria-label={t.lifecycle_status_filter()}>
+                <nav class={Filter} aria-label={t.lifecycle_status_filter()} data-keep-place>
                     for status in statuses {
                         <a
                             class={Choice}
+                            id={OfferFilterId(status.unwrap_or("all"))}
                             href={url::SubmittedOffers { place: Place::of(status) }}
                             aria-current={if status == current { Some("page") } else { None }}
                         >
@@ -222,7 +239,7 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
 fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Patch {
     let items = &screen.offers.items;
     html! {
-        <div id={SubmittedRowsId} class={Stack}>
+        <div id={SubmittedRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             if items.is_empty() {
                 <div class={Card}>
                     match screen.place.status() {
@@ -230,7 +247,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
                             <p class={Strong}>{t.list_no_submitted_offers_yet()}</p>
                             <p class={Muted}>{t.list_submit_an_offer_from_any_item()}</p>
                             <p class={Row}>
-                                <a class={(Button, Secondary)} href="/">{t.list_browse_marketplace()}</a>
+                                <a class={(Button, Secondary)} href={url::Home::default()}>{t.list_browse_marketplace()}</a>
                             </p>
                         }
                         Some(status) => {
@@ -242,7 +259,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
             } else {
                 <ul class={Offers}>
                     for offer in items {
-                        <li class={Offer}><OfferRow t={t} p={p} offer={offer} manage={screen.manage} /></li>
+                        <li class={Offer}><OfferRow t={t} p={p} offer={offer} manage={screen.change} /></li>
                     }
                 </ul>
             }
@@ -370,7 +387,11 @@ fn Seller<'a>(t: SubmittedOffersMsg, p: Pilot, offer: &'a SubmittedOffer, seller
             <span class={Strong}>{seller}</span>
             match rating.filter(|_| reviews > 0) {
                 Some(r) => {
-                    <span class={Hint} aria-label={p.submitted_offers_rating(&format!("{r:.1}"), reviews).to_string()}>
+                    <span
+                        class={Hint}
+                        role="img"
+                        aria-label={p.submitted_offers_rating(crate::text::pilot::SubmittedOffersRating { rating: &format!("{r:.1}"), reviews }).to_string()}
+                    >
                         <span aria-hidden="true">"\u{2605} " {format!("{r:.1}")} " (" {reviews} ")"</span>
                     </span>
                 }
@@ -389,7 +410,9 @@ fn Outcomes<'a>(t: SubmittedOffersMsg, outcomes: &'a [LifecycleOutcome], offers:
     html! {
         <div class={Banner} data-tone={if rejected > 0 { "warning" } else { "success" }} role="status" tabindex="-1">
             <p class={Strong}>{t.lifecycle_outcomes_title()}</p>
-            <p>{t.lifecycle_outcomes_summary(count("changed"), count("unchanged"), rejected)}</p>
+            <p>
+                {t.lifecycle_outcomes_summary(crate::text::submitted_offers_msg::LifecycleOutcomesSummary { changed: count("changed"), unchanged: count("unchanged"), rejected })}
+            </p>
             <ul class={Outcome}>
                 for outcome in outcomes {
                     <li>{outcome_line(t, outcome, title(&outcome.offer_id))}</li>
@@ -402,14 +425,23 @@ fn Outcomes<'a>(t: SubmittedOffersMsg, outcomes: &'a [LifecycleOutcome], offers:
 fn outcome_line(t: SubmittedOffersMsg, outcome: &LifecycleOutcome, offer: &str) -> String {
     let status = status_label(t, outcome.status.as_deref().unwrap_or_default());
     match (outcome.outcome.as_str(), outcome.code.as_deref()) {
-        ("changed", _) => t.lifecycle_outcome_changed(offer, &status).to_string(),
-        ("unchanged", _) => t.lifecycle_outcome_unchanged(offer, &status).to_string(),
+        ("changed", _) => t
+            .lifecycle_outcome_changed(crate::text::submitted_offers_msg::LifecycleOutcomeChanged { offer, status: &status })
+            .to_string(),
+        ("unchanged", _) => t
+            .lifecycle_outcome_unchanged(crate::text::submitted_offers_msg::LifecycleOutcomeUnchanged { offer, status: &status })
+            .to_string(),
         (_, Some("not_found")) => t.lifecycle_outcome_not_found(offer).to_string(),
         (_, Some("offer_transition_rejected")) => t.lifecycle_outcome_offer_transition_rejected(offer).to_string(),
         (_, Some("offer_conflict")) => t.lifecycle_outcome_offer_conflict(offer).to_string(),
         (_, Some("offer_lifecycle_closed")) => t.lifecycle_outcome_offer_lifecycle_closed(offer).to_string(),
         _ => t.lifecycle_outcome_request_failed(offer).to_string(),
     }
+}
+
+/// Each policy's address, in the section's order (none for a policy without an id).
+fn opens(following: &crate::market_following::Following, href: impl Fn(&str) -> String) -> Vec<Option<String>> {
+    following.policies.iter().map(|p| p.policy_id.as_deref().map(&href)).collect()
 }
 
 /// A label written as a prefix (`Offer price: `) used as a term.
@@ -419,7 +451,7 @@ fn term(label: &str) -> &str {
 
 /// One offer's page (marketplace's `MarketplaceSubmittedOfferDetailPage`): the header with Back to
 /// submitted offers; Manage this Offer (the paused notice, what the change did, and Pause, Resume
-/// or Withdraw, Withdraw asking first) for a reader with `offers.manage`; and the overview: the
+/// or Withdraw, Withdraw asking first) for a reader who may change their offers; and the overview: the
 /// offer's card (price and status, options, quantity, that it is marketplace-wide, the accepting
 /// seller), the price lines, and where it is. Marketplace's protection module repeats the
 /// overview's own sentences and is left out. One column; the card and the price lines side by side
@@ -431,7 +463,7 @@ pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offer
     let id = offer.offer_id.as_str();
     let title = offer.item_title.as_str();
     let status = offer.status.as_str();
-    let available: &[&str] = if screen.manage { actions(status) } else { &[] };
+    let available: &[&str] = if screen.change { actions(status) } else { &[] };
     let seller = offer.accepted_seller_account_id.as_deref().filter(|_| status == "accepted");
     let price = money(t, offer);
     let open = matches!(status, "submitted" | "paused");
@@ -450,6 +482,16 @@ pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offer
                 <p class={Strong}>{t.list_offer_status_issue()}</p>
                 <p>{message}</p>
             </div>
+        }
+        if let Some(following) = &screen.following {
+            <MarketFollowing
+                t={t}
+                following={following}
+                offers={std::slice::from_ref(offer)}
+                manage={screen.manage}
+                action={url::SubmittedOfferFollowing { id }.href()}
+                opens={opens(following, |policy| url::SubmittedOffer { id, place: OfferPlace { after_write: None, policy: Some(policy.to_owned()) } }.href())}
+            />
         }
         if !available.is_empty() || screen.outcomes.is_some() {
             <section class={Section} aria-labelledby="offer-manage-title">

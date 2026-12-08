@@ -4,8 +4,12 @@ import {
   type PgQueryResult,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import type { PlatformControlPlane, PlatformLease } from "@chase-sets/platform-runtime/control-plane";
-import { createProjectionGroupRunnerLeaseName, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker";
+import {
+  createProjectionGroupRunnerLeaseName,
+  tryRunWithRenewedLease,
+  type PlatformLease,
+  type WorkerLeasePort,
+} from "@chase-sets/platform-runtime/worker-lease";
 import { aliasSearchContributionEnabled } from "../../features/search/domain/alias-rollout";
 import {
   buildDiscoverySearchIdentityTerms,
@@ -66,7 +70,7 @@ export async function verifyDiscoverySearchIdentityTerms(db: PgQueryable) {
 export async function populateDiscoverySearchIdentityTerms(
   input: Readonly<{
     pool: PgTransactionalPool;
-    controlPlane: PlatformControlPlane;
+    controlPlane: WorkerLeasePort;
     ownerId: string;
     writerSha: string;
     environment: "local" | "staging" | "production";

@@ -11,17 +11,18 @@ corten.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
 corten-ui.workspace = true
-platform.workspace = true
+platform = { workspace = true, features = ["web-ui"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+percent-encoding.workspace = true
 tokio.workspace = true
 time.workspace = true
 tracing.workspace = true
 ulid.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 http-body-util.workspace = true
-percent-encoding.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tower.workspace = true

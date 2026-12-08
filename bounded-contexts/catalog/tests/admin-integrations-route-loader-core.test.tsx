@@ -6,7 +6,7 @@ import { ApiError as CatalogApiError } from "../support/shell-support/api/client
 import IntegrationsRoute, { action, loader } from "../routes/admin/integrations";
 import { loader as providersLoader, action as providerDetailAction } from "../routes/admin/catalog-provider-detail";
 import { action as governanceAction } from "../routes/admin/integrations-governance";
-import type { CatalogIntegrationsCommandResult } from "../support/route-support/admin-integrations/integrations-command-result";
+import type { CatalogIntegrationsCommandResult } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../features/source-observations/ui/primary-workbench-read-model";
 import { parseCatalogPrimaryWorkbenchRouteContext } from "../features/source-observations/ui/primary-workbench-route-context";
 import { catalogPrimaryWorkbenchSourceOptionHref } from "../features/source-observations/ui/primary-workbench-source-option-refresh";
@@ -73,9 +73,15 @@ vi.mock("react-router", async () => {
   };
 });
 
-vi.mock("../support/request-support/api-client", () => ({
-  createCatalogRequestApiClient: mockCreateCatalogRequestApiClient,
-}));
+vi.mock("../support/request-support/api-client", async () => {
+  const { withCatalogSurfaceReads } = await vi.importActual<
+    typeof import("../features/source-observations/tests/integrations-surface-read-test-client")
+  >("../features/source-observations/tests/integrations-surface-read-test-client");
+  return {
+    createCatalogRequestApiClient: (request: Request) =>
+      withCatalogSurfaceReads(mockCreateCatalogRequestApiClient(request), request),
+  };
+});
 
 vi.mock("@chase-sets/platform-runtime/auth", () => ({
   isTransientAuthResolutionError: mockIsTransientAuthResolutionError,
@@ -320,6 +326,16 @@ describe("Catalog integrations route", () => {
         productLineId: "3",
         productLineName: "Pokemon",
         expansionName: "Base Set",
+      },
+      // The bodies the row's import and reapply post, as admin-web's handlers build them.
+      commandScopes: {
+        import: {
+          provider: "tcgplayer",
+          ingestionUnitKey: pokemonUnit,
+          productLineId: "3",
+          setName: "Base Set",
+        },
+        reapply: { provider: "tcgplayer", ingestionUnitKey: pokemonUnit, productLineId: "3" },
       },
     });
     expect(routeData.readModel.catalogSync.preview.units).toEqual([

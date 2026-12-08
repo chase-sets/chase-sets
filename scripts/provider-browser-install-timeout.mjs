@@ -54,7 +54,10 @@ export async function resolveInstallerIdentity(
     !env.GH_TOKEN ||
     typeof env.RUNNER_NAME !== "string" ||
     !env.RUNNER_NAME ||
-    !["Static Checks", "Synthetic browser installer timeout"].includes(jobName)
+    !(
+      ["Static Checks", "Synthetic browser installer timeout", "Seed Platform E2E Chromium Cache"].includes(jobName) ||
+      /^E2E Tests \([a-z0-9_,-]+\)$/.test(jobName)
+    )
   ) {
     throw refuse("invalid-environment");
   }
@@ -258,6 +261,7 @@ export function runInstaller({
   let cache = "not-applicable";
   let source = "provider-download";
   let failure;
+  let nativeRefusal;
   let complete = false;
   let stopping = false;
   let settled = false;
@@ -267,7 +271,6 @@ export function runInstaller({
   let released = false;
   let abortListener;
   let spawned = false;
-  // Set only when no installer child ever started; callers must not retry it.
   let startRefused = false;
 
   return new Promise((resolve) => {
@@ -277,15 +280,17 @@ export function runInstaller({
       clearTimeout(deadline);
       if (abortListener && cancelSignal) cancelSignal.removeEventListener("abort", abortListener);
       const endedAt = now().toISOString();
+      const nativeRefused = failure === "refused" && nativeRefusal;
       const record = {
         ...base,
         endedAt,
         elapsedMs: Math.max(0, Date.parse(endedAt) - Date.parse(startedAt)),
-        phase: failure ? phase : "terminal",
+        phase: nativeRefused ? "native-dependencies" : failure ? phase : "terminal",
         source,
         cache,
         terminalOutcome: failure ?? "success",
       };
+      if (nativeRefused) write(`provider-browser-install-native-refusal:${nativeRefusal}`);
       write(timingRecordLine(record));
       resolve({ status: failure ? 1 : status, record, ...(startRefused ? { startRefused } : {}) });
     };
@@ -338,23 +343,30 @@ export function runInstaller({
     const releaseIfComplete = () => {
       if (!released && !stopping && !settled && installerStatus === 0 && (!requireComplete || complete) && !failure) {
         released = true;
-        clearTimeout(deadline);
         child.send("release");
       }
     };
-    const consume = (stream) => {
+    const consume = (stream, readNativeRefusal = false) => {
       let pending = "";
       stream.on("data", (chunk) => {
-        if (stopping || settled) return;
+        // The supervisor's failure IPC can arrive before the shell's stderr.
+        if (settled || (stopping && !(readNativeRefusal && failure === "refused"))) return;
         // Only fixed classifications survive; raw provider output is neither
         // relayed nor accumulated without a bound.
         const text = pending + String(chunk);
+        const lines = text.split(/\r?\n/);
+        pending = lines.pop().slice(-4096);
+        if (readNativeRefusal) {
+          for (const line of lines) {
+            if (line === "provider-boundary-setup-refused:native-index-update") nativeRefusal ??= "index-update";
+            if (line === "provider-boundary-setup-refused:native-package-install") nativeRefusal ??= "package-install";
+          }
+        }
+        if (stopping) return;
         if (/checksum.*(fail|mismatch)|sha256.*mismatch/i.test(text)) failure = "checksum-failure";
         if (/cache.*restore.*fail/i.test(text)) failure = "cache-restore-failure";
         if (/partial.download|incomplete.download|download.*fail/i.test(text)) failure ??= "partial-download";
         if (/fallback.browser|executablePath.*\/usr\/bin/i.test(text)) failure = "refused";
-        const lines = text.split(/\r?\n/);
-        pending = lines.pop().slice(-4096);
         for (const line of lines) {
           if (line === "provider-boundary-setup-stage:runner-identity") phase = "runner-identity";
           if (line === "provider-boundary-setup-stage:install-chromium") {
@@ -366,7 +378,7 @@ export function runInstaller({
           if (line === "provider-boundary-setup-stage:install-boundary") phase = "boundary-install";
           if (line === "provider-boundary-setup-stage:complete") complete = true;
           if (/^provider-boundary-setup-refused:/.test(line))
-            failure ??= phase === "browser-download" ? "partial-download" : "refused";
+            failure ??= phase === "browser-download" && !nativeRefusal ? "partial-download" : "refused";
         }
         if (/Downloading (Chromium|Chrome|FFmpeg)/.test(text)) {
           source = "provider-download";
@@ -377,7 +389,7 @@ export function runInstaller({
       });
     };
     consume(child.stdout);
-    consume(child.stderr);
+    consume(child.stderr, requireComplete);
     deadline = setTimeout(() => stop("timeout"), timeoutSeconds * 1000);
     if (cancelSignal) {
       abortListener = () => stop("cancelled");
@@ -393,9 +405,6 @@ export function runInstaller({
       }
       releaseIfComplete();
     });
-    // A spawn error arrives before "spawn" and leaves no child to clean up. A later
-    // error belongs to a started child, which may still be live: it takes the same
-    // TERM, grace and KILL barrier, and an error while stopping changes nothing.
     child.once("spawn", () => {
       spawned = true;
     });

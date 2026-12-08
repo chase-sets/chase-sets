@@ -1,6 +1,7 @@
 import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { notificationOutboxSchemaSql } from "@chase-sets/notification-outbox";
 import { platformPolicySchemaSql } from "@chase-sets/platform-policy/schema";
+import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { platformFeedbackSchemaSql } from "../../features/platform-feedback/read-model/schema";
 import { publicDocReviewSchemaSql } from "../../features/public-doc-reviews/read-model/schema";
 import { commercialTermsEffectiveDateAttentionSchemaSql } from "../../features/commercial-terms-attention/read-model/schema";
@@ -8,6 +9,8 @@ import { platformOperationsOpsDashboardSchemaSql } from "../../features/insights
 import { reportedContentSchemaSql } from "../../features/reported-content/read-model/schema";
 import { riskAlertsSchemaSql } from "../../features/risk-alerts/read-model/schema";
 import { sellerComplianceSalesSchemaSql } from "../../features/seller-compliance-sales/read-model/schema";
+import { sellerComplianceCohortSchemaSql } from "../../features/seller-compliance-cohorts/read-model/cohort-schema";
+import { sellerComplianceRuntimeSchemaSql } from "../../features/seller-compliance-cohorts/read-model/runtime-schema";
 import { supportSourceProjectionSchemaSql } from "../../features/support-requests/integrations/source/source-schema";
 import { supportRequestSchemaSql } from "../../features/support-requests/read-model/schema";
 import { supportEvidenceCleanupLocatorSchemaSql } from "../../features/support-requests/read-model/cleanup-locator-schema";
@@ -16,6 +19,7 @@ import { accountAppealSchemaSql } from "../../features/account-appeals/read-mode
 export const platformOperationsSchemaSql = [
   eventCorePostgresSchemaSql,
   notificationOutboxSchemaSql,
+  realtimeOutboxSchemaSql,
   platformFeedbackSchemaSql,
   commercialTermsEffectiveDateAttentionSchemaSql,
   publicDocReviewSchemaSql,
@@ -23,6 +27,8 @@ export const platformOperationsSchemaSql = [
   reportedContentSchemaSql,
   riskAlertsSchemaSql,
   sellerComplianceSalesSchemaSql,
+  sellerComplianceCohortSchemaSql,
+  sellerComplianceRuntimeSchemaSql,
   supportSourceProjectionSchemaSql,
   supportRequestSchemaSql,
   supportEvidenceCleanupLocatorSchemaSql,

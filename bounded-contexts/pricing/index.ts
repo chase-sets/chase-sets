@@ -1,3 +1,9 @@
+import {
+  createPricingEvaluatedDecisionRecoveryRunners,
+  createPricingMarketRollupsCloserRunners,
+  createPricingJobRunners,
+  createBulkRepriceIngestionJobRunners,
+} from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import {
@@ -26,6 +32,7 @@ import {
   buildPricingMarketTradesSettlementIntegrityProjectionHandlers,
 } from "./features/market-trades/integrations/integrity/integrity-projection";
 import { pricingFeatureSchemaMigrations, pricingSchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { pricingUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { seedPricingDatabase } from "./support/runtime-support/seed";
 import type { PricingHostPorts, PricingServices } from "./support/runtime-support/services";
@@ -36,16 +43,22 @@ import {
   buildMarketPriceRepricingReactionHandlers,
 } from "./features/repricing-engine/integrations/signal-reactions";
 import { composePricingInventoryEconomicsProjectionHandlers } from "./features/economics/integrations/inventory/projection";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { pricingRealtimeManifest } from "./features/market-rollups/read-model/realtime-topics";
 
 const pricingContextManifest = contextManifest as BcContextManifest;
 
-export const module = defineBoundedContextModule<PricingServices, PgTransactionalPool, PricingHostPorts>({
+const contextModule = defineBoundedContextModule<PricingServices, PgTransactionalPool, PricingHostPorts>({
   manifest: pricingContextManifest,
   schemaSql: pricingSchemaSql,
   // Evolve feature tables before applying their physical replay posture. This
   // ordering matters on an upgrade where a newly introduced projection table
   // does not exist yet for its later SET UNLOGGED migration.
-  schemaMigrations: [...pricingFeatureSchemaMigrations, ...pricingUnloggedProjectionSchemaMigrations],
+  schemaMigrations: [
+    ...pricingFeatureSchemaMigrations,
+    ...pricingUnloggedProjectionSchemaMigrations,
+    ...platformPolicySchemaMigrations,
+  ],
   createServices: (pool, ports) => createPricingServices(pool, ports),
   buildApis: (services) => [
     { mountPath: "/api/marketplace", contextMountOrdinal: 1, router: buildPricingApi(services) },
@@ -102,3 +115,14 @@ export const module = defineBoundedContextModule<PricingServices, PgTransactiona
   },
   seed: seedPricingDatabase,
 });
+
+export const module = {
+  ...contextModule,
+  realtime: { store: pricingRealtimeManifest, wakeAndMaintenance: false } satisfies RealtimeContextOwner,
+  workerJobFactories: {
+    createPricingMarketRollupsCloserRunners,
+    createPricingEvaluatedDecisionRecoveryRunners,
+    createPricingJobRunners,
+    createBulkRepriceIngestionJobRunners,
+  },
+};

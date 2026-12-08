@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { OperatorAuthorityDecision } from "@chase-sets/auth-context";
+import { resolveRolePermissions, type OperatorAuthorityDecision } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { createMcpRoutes, type McpAuditRecord, type McpRequestProtocolContext } from "@chase-sets/platform-runtime/mcp";
 import { orderingService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/ordering";
@@ -85,7 +85,7 @@ function native(fakeServices: PostagePolicyServices) {
       kind: "granted",
       membershipId: actor.membershipId,
       roleKey: "platform-admin",
-      rolePermissions: actor.permissions,
+      rolePermissions: resolveRolePermissions("platform-admin"),
     },
   };
   const audits: McpAuditRecord[] = [];
@@ -259,7 +259,7 @@ describe("ordering postage policy MCP handlers", () => {
     expect(fake.listPolicies).toHaveBeenLastCalledWith({ limit: 250, offset: 250 });
     expect((await boundary.call("ordering.preview-postage-policy", { policy: payload })).result.isError).not.toBe(true);
     expect(fake.previewPolicy).toHaveBeenCalledWith(
-      expect.objectContaining({ quantity: 1, unitLengthInches: 3.5, physicalFlags: ["raw-card"] }),
+      expect.objectContaining({ quantity: 1, unitLengthInches: 3.5, physicalFlags: ["bendable"] }),
     );
     expect(
       (await boundary.call("ordering.create-postage-policy", { ...createArguments, effectiveUntil: null })).result
@@ -348,7 +348,7 @@ describe("ordering postage policy MCP handlers", () => {
         .map((tool: { name: string }) => tool.name)
         .sort(),
     ).toEqual(names);
-    const source = readFileSync(new URL("../../../routes/admin/postage-policies.tsx", import.meta.url), "utf8");
+    const source = readFileSync(new URL("../ui/routes/postage-policies.tsx", import.meta.url), "utf8");
     const calls = [...source.matchAll(/\.(\w+PostagePolic\w*)\(/g)].map((match) => match[1]).sort();
     expect(calls).toEqual(
       [
@@ -374,7 +374,7 @@ describe("ordering postage policy MCP handlers", () => {
         unitWidthInches: 2,
         unitHeightInches: 0.1,
         unitWeightOunces: 1,
-        physicalFlags: ["raw-card"],
+        physicalFlags: ["bendable"],
       }),
     );
     await handlers.toolHandlers["ordering.create-postage-policy"]?.(request(createArguments));
@@ -435,13 +435,17 @@ describe("ordering postage policy MCP handlers", () => {
     boundary.state.actor = { ...actor, roleKey: "owner" };
     boundary.state.authority = { kind: "denied", reason: "not-platform-admin" };
     expect((await boundary.call("ordering.create-postage-policy", createArguments)).result.isError).toBe(true);
+    await expect(
+      createOrderingPostagePolicyMcpHandlers(fake).toolHandlers["ordering.create-postage-policy"]!(
+        request(createArguments, { ...actor, permissions: ["postage-policies.view"] }),
+      ),
+    ).rejects.toThrow("Missing required permission: postage-policies.manage.");
     boundary.state.authority = {
       kind: "granted",
       membershipId: actor.membershipId,
       roleKey: "platform-admin",
-      rolePermissions: ["postage-policies.view"],
+      rolePermissions: resolveRolePermissions("platform-admin"),
     };
-    expect((await boundary.call("ordering.create-postage-policy", createArguments)).result.isError).toBe(true);
     boundary.state.actor = {
       ...actor,
       agentGrant: {
@@ -526,7 +530,7 @@ describe("ordering postage policy MCP handlers", () => {
         unitWidthInches: 2,
         unitHeightInches: 0.1,
         unitWeightOunces: 1,
-        physicalFlags: ["raw-card"],
+        physicalFlags: ["bendable"],
       }),
     );
     await handlers.toolHandlers["ordering.create-postage-policy"]?.(request(commandArgs));

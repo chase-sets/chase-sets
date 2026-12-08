@@ -1,7 +1,7 @@
 //! An inventory item's page (marketplace's `InventoryItemDetailPage`): the header with Create
 //! listing and Back to inventory, what the last write and the last sale did, the item, Record
 //! sale, Adjust Quantity, Create Hold, the hold history (a manual hold's Release) and the stock
-//! ledger with its filter as links.
+//! ledger with its filter as links that switch in place on a plain item read.
 //!
 //! Every action works without JavaScript; each form is a `data-patch` form, so with a script a
 //! refused one is drawn again in place. One column on a phone; from 64rem the writes are a column
@@ -13,6 +13,7 @@ use corten::{
     prelude::*,
     view::Id,
 };
+use platform::surface::{Elevation, Surface};
 
 use super::{
     WriteForm,
@@ -41,6 +42,12 @@ pub struct ReleaseFormId<'a>(pub &'a str);
 #[derive(Id)]
 pub struct ItemSaleId;
 
+#[derive(Id)]
+struct LedgerAll;
+
+#[derive(Id)]
+struct LedgerKind<'a>(&'a str);
+
 /// A hold's purpose (`holdPurposeLabel`).
 fn purpose(t: InventoryMsg, purpose: &str) -> String {
     match purpose {
@@ -65,17 +72,17 @@ fn reason(t: InventoryMsg, code: &str) -> String {
         "correction" => t.item_adjustment_reason_correction().to_owned(),
         "intake" => t.item_adjustment_reason_intake().to_owned(),
         "return-restocked" => t.item_adjustment_reason_return_restocked().to_owned(),
+        "sale-consumed" => t.item_adjustment_reason_sale_consumed().to_owned(),
         other => other.to_owned(),
     }
 }
 
-/// A movement's kind (`ledgerKindLabel`). Marketplace has no words for an offline sale and shows
-/// its code (chase-sets/chase-sets#10673); the pilot says the adjustment reason's "Sold offline".
-fn kind(t: InventoryMsg, p: Pilot, kind: &str) -> String {
+/// A movement's kind (`ledgerKindLabel`).
+fn kind(t: InventoryMsg, kind: &str) -> String {
     match kind {
         "created" => t.item_ledger_created().to_owned(),
         "adjusted" => t.item_ledger_adjusted().to_owned(),
-        "offline-sale" => p.inventory_ledger_offline_sale().to_owned(),
+        "offline-sale" => t.item_adjustment_reason_sold_offline().to_owned(),
         "hold-placed" => t.item_ledger_hold_placed().to_owned(),
         "hold-converted" => t.item_ledger_hold_converted().to_owned(),
         "hold-consumed" => t.item_ledger_hold_consumed().to_owned(),
@@ -132,7 +139,7 @@ fn facts(t: InventoryMsg, entry: &LedgerEntry) -> String {
 }
 
 /// The page.
-#[component(css)]
+#[component(css, js)]
 pub fn InventoryItemPage<'a>(
     t: InventoryMsg,
     p: Pilot,
@@ -176,7 +183,7 @@ pub fn InventoryItemPage<'a>(
             <div class={Main}>
                 <section class={Section} aria-labelledby="item-summary-title">
                     <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
-                    <dl class={(Card, Facts)}>
+                    <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
                         <div>
                             <dt>{t.item_catalog_item()}</dt>
                             <dd>{&item.catalog_catalog_item_id}</dd>
@@ -212,7 +219,9 @@ pub fn InventoryItemPage<'a>(
                 <section class={Section} aria-labelledby="item-holds-title">
                     <h2 id="item-holds-title" class={PartTitle}>{t.item_hold_history()}</h2>
                     if screen.item.holds.is_empty() {
-                        <p class={Card}>{t.item_no_holds_have_been_created_for()}</p>
+                        <p class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+                            {t.item_no_holds_have_been_created_for()}
+                        </p>
                     } else {
                         <ul class={Holds}>
                             for hold in &screen.item.holds {
@@ -221,13 +230,13 @@ pub fn InventoryItemPage<'a>(
                         </ul>
                     }
                 </section>
-                <Ledger t={t} p={p} screen={screen} />
+                <Ledger t={t} screen={screen} />
             </div>
             if screen.can_manage {
                 <div class={Aside}>
                     <section id={ItemSaleId} class={Section} aria-labelledby="item-sale-title">
                         <h2 id="item-sale-title" class={PartTitle}>{t.sale_title()}</h2>
-                        <div class={Card}>
+                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                             <SaleForm
                                 t={t}
                                 p={p}
@@ -240,13 +249,13 @@ pub fn InventoryItemPage<'a>(
                     </section>
                     <section class={Section} aria-labelledby="item-adjust-title">
                         <h2 id="item-adjust-title" class={PartTitle}>{t.item_adjust_quantity()}</h2>
-                        <div class={Card}>
+                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                             <AdjustForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
                         </div>
                     </section>
                     <section class={Section} aria-labelledby="item-hold-title">
                         <h2 id="item-hold-title" class={PartTitle}>{t.item_create_hold()}</h2>
-                        <div class={Card}>
+                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                             <HoldForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
                         </div>
                     </section>
@@ -267,7 +276,7 @@ pub fn AdjustForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a I
         <WriteForm
             t={m}
             id={AdjustFormId}
-            action={url::StockAdjust { id }}
+            action={url::StockItem { id, place: Default::default(), check: Default::default() }}
             viewer={viewer}
             family={Family::ItemAdjust}
             target={id}
@@ -390,7 +399,7 @@ fn HoldCard<'a>(
     let order = source_order(hold.source_ref.as_ref());
     let left = if active { hold.expires_at.as_deref().and_then(|at| countdown(t, at)) } else { None };
     html! {
-        <li class={(Card, HoldCard)}>
+        <li class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
             <p class={Strong}>{format!("{} ({})", hold.reason, hold.quantity)}</p>
             <p class={Row}>
                 <span class={Badge} data-tone={if hold.purpose == "manual" { "neutral" } else { "info" }}>
@@ -448,43 +457,65 @@ pub fn ReleaseForm<'a>(
 }
 
 /// The stock ledger: its kinds as links (All movements first), and the movements.
-#[component(css = InventoryItemPage)]
-fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render {
+#[component(css = InventoryItemPage, js = InventoryItemPage)]
+fn Ledger<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
+    let (filter, row, timeline, empty) = refs();
     let id = screen.item.item.item_id.as_str();
     let selected = screen.place.kind();
+    let local = screen.can_filter_ledger_in_place;
     let link = |kind: Option<&str>| url::StockItem { id, place: screen.place.filtered(kind), check: Check::default() };
-    let entries: Vec<&LedgerEntry> = screen.ledger().collect();
+    let visible = move |entry: &LedgerEntry| selected.is_none_or(|kind| entry.kind == kind);
+    let has_matches = screen.item.ledger.iter().any(visible);
     html! {
         <section class={Section} aria-labelledby="item-ledger-title">
             <h2 id="item-ledger-title" class={PartTitle}>{t.item_stock_ledger()}</h2>
-            <nav class={Row} aria-label={t.item_stock_ledger()}>
+            <nav
+                class={Row}
+                aria-label={t.item_stock_ledger()}
+                data-keep-place
+                data-no-prefetch={local}
+                on:click={js::filter(event, filter.closest(), filter, row, timeline, empty, local)}
+            >
                 <a
+                    id={LedgerAll}
                     class={(Button, Secondary, Small)}
                     href={link(None)}
                     aria-current={selected.is_none().then_some("page")}
+                    ref={filter.with("")}
                 >
                     {t.item_all_movements()}
                 </a>
                 for k in screen.kinds() {
                     <a
+                        id={LedgerKind(k)}
                         class={(Button, Secondary, Small)}
                         href={link(Some(k))}
                         aria-current={(selected == Some(k)).then_some("page")}
+                        ref={filter.with(k)}
                     >
-                        {kind(t, p, k)}
+                        {kind(t, k)}
                     </a>
                 }
             </nav>
-            if entries.is_empty() {
-                <p class={Card}>{t.item_no_stock_movements()}</p>
-            } else {
-                <ol class={Timeline}>
-                    for entry in entries {
+            <p
+                class={(Panel, Surface { elevation: Elevation::Tinted })}
+                data-elevation-role="furniture"
+                ref={empty}
+                hidden={has_matches}
+            >
+                {t.item_no_stock_movements()}
+            </p>
+            <ol class={Timeline} ref={timeline} hidden={!has_matches}>
+                for entry in &screen.item.ledger {
+                    let shown = visible(entry);
+                    if local || shown {
                         <li
                             class={Step}
+                            ref={row.with(entry.kind.as_str())}
+                            hidden={!shown}
                             data-status={if entry.kind == "hold-expired" || entry.reason == "written-off" { "issue" } else { "complete" }}
                         >
-                            <p class={Strong}>{kind(t, p, &entry.kind)}</p>
+                            <p class={Strong}>{kind(t, &entry.kind)}</p>
                             <p class={Hint}>{facts(t, entry)}</p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {
                                 <a class={(Button, Secondary, Small)} href={url::Sale { id: order, after: Default::default() }}>
@@ -493,8 +524,8 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                             }
                         </li>
                     }
-                </ol>
-            }
+                }
+            </ol>
         </section>
     }
 }

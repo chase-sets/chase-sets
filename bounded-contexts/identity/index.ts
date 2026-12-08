@@ -18,11 +18,13 @@ import { createMembershipMcpHandlers } from "./features/memberships/api/mcp";
 import { createApiKeyMcpHandlers } from "./features/api-keys/api/mcp";
 import { createIdentityServices } from "./support/runtime-support/services";
 import { identitySchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { identityUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { identityAccountSchemaMigrations } from "./features/accounts/read-model/schema";
 import { identityAgentGrantRevocationSchemaMigrations } from "./features/agent-grants/read-model/schema";
 import { inspectIdentitySeedState, seedIdentityDatabase } from "./support/runtime-support/seed";
 import { buildFounderClaimReactionHandlers } from "./features/founders-cohort/integrations/marketplace/founder-claim-reaction";
+import { buildProfileRedactionReactionHandlers } from "./features/account-profile-reports/integrations/moderation/profile-redaction-reaction";
 
 const identityContextManifest = contextManifest as BcContextManifest;
 
@@ -33,6 +35,7 @@ export const module = defineBoundedContextModule<IdentityServices, PgTransaction
     ...identityAccountSchemaMigrations,
     ...identityUnloggedProjectionSchemaMigrations,
     ...identityAgentGrantRevocationSchemaMigrations,
+    ...platformPolicySchemaMigrations,
   ],
   retentionExemptions: identityRetentionExemptions,
   createServices: (pool, options) => createIdentityServices(pool, options!),
@@ -72,6 +75,8 @@ export const module = defineBoundedContextModule<IdentityServices, PgTransaction
       contextName: "identity",
       manifest: identityContextManifest,
       handlers: {
+        "platform-operations.identity-profile-redaction-reaction": () =>
+          buildProfileRedactionReactionHandlers(services.mutationPersistence),
         "marketplace.identity-founder-claim-reaction": () =>
           buildFounderClaimReactionHandlers(services.foundersCohort.claimFounderNumber),
       },

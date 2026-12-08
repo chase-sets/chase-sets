@@ -10,7 +10,7 @@ This first version is **moderator-driven**, using the desktop browser tool and a
 
 ## Audit a surface
 
-Run `pnpm run ops browser:usability audit` to inspect advisory route coverage, or add `--surface guest`, `buyer`, `seller`, `operator-catalog`, or `operator-workspaces` to show one surface. The read-only command reads tracked files once with `git ls-files`. `unscoped` lists routes without an owner; `invalid` lists routes with multiple scopes or conflicting claims and exclusions. Each surface reports `inScope`, `claimed`, `excluded`, and the `unclaimed` route paths. Route coverage is a CI guard: hosted Static Checks fails for any unscoped, invalid or unclaimed route, while the audit command remains advisory. This audit does not visit routes or adjudicate outcomes.
+Run `pnpm run ops browser:usability audit` to inspect advisory route coverage, or add `--surface guest`, `buyer`, `seller`, `operator-catalog`, or `operator-workspaces` to show one surface. The read-only command reads tracked files once with `git ls-files`. `unscoped` lists routes without an owner; `invalid` lists routes with multiple scopes or conflicting claims and exclusions. Each surface reports `inScope`, `claimed`, `excluded`, and the `unclaimed` route paths. Route coverage is a CI guard: hosted Static Source Checks fails for any unscoped, invalid or unclaimed route, while the audit command remains advisory. This audit does not visit routes or adjudicate outcomes.
 
 After a sweep, run `pnpm run ops browser:usability audit --root artifacts/browser-usability/<sweep> --surface buyer [--not-run FILE]` for its read-only summary. Each immediate subdirectory with `manifest.json` is an attempt; other entries are ignored. All attempts must name one head and a catalog goal belonging to the surface. Receipts must still match their run and manifest bytes. `--not-run` accepts `[{"goalId":"<goal>","reason":"<fixture gap>"}]`; unknown goals and goals with both a not-run entry and an adjudicated attempt are rejected.
 
@@ -103,7 +103,7 @@ The wrapper is instrumentation, **not an adversarial security sandbox**. It cann
 
 The moderator reads `run.json`, reobserves the actual outcome, and creates separate adjudication evidence. Each goal names required checks. For seller-away, check exact dates, canonical command/event and fresh read-model state, a clean-route revisit without receipt parameters, and restoration. A toast is not evidence of persistence. For buyer-shipment, reaching generic instructions is not reaching the correct report form. For policy answers, compare against the authoritative policy, not just the participant's first page. Preserve an environment-invalid result separately from a product failure.
 
-Use deterministic assertions when the outcome is machine-checkable; retain their output alongside screenshots. The CLI validates that required evidence is supplied, **not its semantics**. Never have the participant generate its own independent checks. Existing Playwright remains the deterministic regression layer, including seller clean-route read-back in `deployables/marketplace/e2e/seller-time-away-capacity.spec.ts`.
+Use deterministic assertions when the outcome is machine-checkable; retain their output alongside screenshots. The CLI validates that required evidence is supplied, **not its semantics**. Never have the participant generate its own independent checks. Existing Playwright remains the deterministic regression layer.
 
 Adjudication JSON shape:
 

@@ -434,6 +434,19 @@ function isProductionChaseSetsUrl(value) {
   }
 }
 
+// Previews route only the API on their marketplace host, so their workflows say there is no
+// marketplace web app with STRIPE_MONEY_SMOKE_MARKETPLACE_WEB=absent. Any other set value is refused,
+// so a typo can never skip a web-page leg.
+export function marketplaceWebPresent(env = process.env) {
+  const value = readEnv("STRIPE_MONEY_SMOKE_MARKETPLACE_WEB", env);
+  if (value === null) return true;
+  assert(
+    value === "absent",
+    `STRIPE_MONEY_SMOKE_MARKETPLACE_WEB must be "absent" or unset, got ${JSON.stringify(value)}.`,
+  );
+  return false;
+}
+
 function resolveMarketplaceWebBaseUrl(apiBaseUrl, env = process.env) {
   return stripTrailingSlash(readEnv("MARKETPLACE_WEB_BASE_URL", env) ?? apiBaseUrl);
 }
@@ -441,8 +454,9 @@ function resolveMarketplaceWebBaseUrl(apiBaseUrl, env = process.env) {
 export async function runEdgeCheck(baseUrl, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const env = options.env ?? process.env;
-  const health = await requestJson(`${baseUrl}/health`, {}, fetchImpl);
-  assert(health.response.status === 200, `Expected /health to return 200, got ${health.response.status}.`);
+  // The API's own health, under /api so every host routes it to the API whichever web app serves "/".
+  const health = await requestJson(`${baseUrl}/api/health`, {}, fetchImpl);
+  assert(health.response.status === 200, `Expected /api/health to return 200, got ${health.response.status}.`);
 
   const paymentWebhookBody =
     '{"id":"evt_payment_smoke","type":"checkout.session.completed","data":{"object":{"id":"cs_smoke"}}}';
@@ -717,6 +731,12 @@ export async function runSellerFlow(baseUrl, options = {}) {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   const marketplaceWebBaseUrl = resolveMarketplaceWebBaseUrl(baseUrl, env);
+  const adminEmail = readEnv("PLATFORM_ADMIN_EMAIL", env) ?? readEnv("TF_VAR_platform_admin_email", env);
+  const adminPassword = readEnv("PLATFORM_ADMIN_PASSWORD", env) ?? readEnv("TF_VAR_platform_admin_password", env);
+  assert(
+    adminEmail && adminPassword,
+    "Missing PLATFORM_ADMIN_EMAIL or TF_VAR_platform_admin_email, PLATFORM_ADMIN_PASSWORD or TF_VAR_platform_admin_password. Both are required for platform-wide payout checks.",
+  );
   const headers = await resolveAuthHeaders(env, fetchImpl);
   assert(
     headers.has("Authorization") || headers.has("Cookie"),
@@ -742,10 +762,21 @@ export async function runSellerFlow(baseUrl, options = {}) {
     headers,
     "marketplace checkout fee policy",
   );
+  const adminSessionToken = await signInWithPassword(
+    {
+      authBaseUrl: readEnv("PLATFORM_AUTH_BASE_URL", env) ?? readEnv("PLATFORM_ADMIN_BASE_URL", env) ?? baseUrl,
+      email: adminEmail,
+      password: adminPassword,
+      accountId: readEnv("PLATFORM_ADMIN_ACCOUNT_ID", env),
+      label: "platform admin password sign-in",
+    },
+    fetchImpl,
+  );
+  const adminHeaders = new Headers({ Authorization: `Bearer ${adminSessionToken}` });
   const settlementProviderHealth = await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/provider-health`,
-    headers,
+    adminHeaders,
     "settlement provider health",
   );
   assert(
@@ -756,25 +787,22 @@ export async function runSellerFlow(baseUrl, options = {}) {
   await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/payouts/provider-idempotency`,
-    headers,
+    adminHeaders,
     "payout provider idempotency",
   );
   await getJsonOk(
     fetchImpl,
     `${baseUrl}/api/settlement/payouts/platform-balance-forecast`,
-    headers,
+    adminHeaders,
     "platform balance forecast",
   );
 
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
-  const setupPage = await getRouteOk(
-    fetchImpl,
-    `${marketplaceWebBaseUrl}/account/payouts/setup`,
-    headers,
-    "payout setup page",
-  );
+  const setupPage = !marketplaceWebPresent(env)
+    ? { status: "skipped", reason: "STRIPE_MONEY_SMOKE_MARKETPLACE_WEB=absent" }
+    : await getRouteOk(fetchImpl, `${marketplaceWebBaseUrl}/account/payouts/setup`, headers, "payout setup page");
 
   const setupHeaders = new Headers(headers);
   setupHeaders.set("Content-Type", "application/json");

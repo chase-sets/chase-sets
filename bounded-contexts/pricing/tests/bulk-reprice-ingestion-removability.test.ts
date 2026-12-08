@@ -24,13 +24,10 @@ const allowedReferencingFiles = new Set(
   [
     "bounded-contexts/pricing/api.ts",
     "bounded-contexts/pricing/server.ts",
+    "bounded-contexts/pricing/support/runtime-support/policy-console-source.ts",
     "bounded-contexts/pricing/support/runtime-support/services.ts",
     "bounded-contexts/pricing/support/runtime-support/schema.ts",
-    "bounded-contexts/pricing/support/request-support/inventory-sku-gateway.ts",
     "bounded-contexts/pricing/support/request-support/api-client.ts",
-    "bounded-contexts/pricing/routes/marketplace/bulk-reprice.tsx",
-    "bounded-contexts/pricing/support/route-support/bulk-reprice/loader.ts",
-    "bounded-contexts/pricing/support/route-support/bulk-reprice/action.ts",
   ].map((relativePath) => path.normalize(relativePath)),
 );
 

@@ -7,6 +7,7 @@ import {
   type AccountEnforcementReversalReasonCode,
 } from "@chase-sets/event-core";
 import { decideAccount, evolveAccount, initialAccountState } from "./domain";
+import { AccountProfileFieldError } from "./errors";
 
 const ENFORCEMENT_A = "enf_01ARYZ6S41TSV4RRFFQ69G5FAV" as const;
 const ENFORCEMENT_B = "enf_01ARYZ6S41TSV4RRFFQ69G5FAW" as const;
@@ -55,6 +56,34 @@ describe("account domain", () => {
 
     expect(createdState.displayName).toBe("North Store");
     expect(suspendedState.status).toBe("suspended");
+  });
+
+  it.each([
+    [{ name: "   ", displayName: "North Store" }, "name"],
+    [{ name: "North Store LLC", displayName: " \t " }, "displayName"],
+    [{ name: "" }, "name"],
+  ] as const)("refuses a profile update whose %j leaves %s blank", (names, field) => {
+    const refusal = (() => {
+      try {
+        decideAccount(rawCreatedAccountState(), { type: "UpdateAccountProfile", ...names });
+      } catch (error) {
+        return error;
+      }
+      return null;
+    })();
+    expect(refusal).toBeInstanceOf(AccountProfileFieldError);
+    expect(refusal).toMatchObject({ field, code: "required" });
+  });
+
+  it("trims a profile update's names and defaults the marketplace name to the legal name", () => {
+    expect(
+      decideAccount(rawCreatedAccountState(), { type: "UpdateAccountProfile", name: "  South Store LLC " }),
+    ).toEqual([
+      {
+        type: "identity.account.profile-updated",
+        data: { name: "South Store LLC", displayName: "South Store LLC" },
+      },
+    ]);
   });
 
   it("accepts enterprise accounts", () => {
@@ -131,7 +160,7 @@ describe("account domain", () => {
     expect(assignedAgain).toEqual([]);
   });
 
-  it("removes operator-managed account badges idempotently", () => {
+  it("refuses the retired manual payout review badge", () => {
     const createdState = decideAccount(initialAccountState, {
       type: "CreateAccount",
       accountId: "acc_founder" as never,
@@ -139,23 +168,9 @@ describe("account domain", () => {
       accountType: "business",
       displayName: "Founding Store",
     }).reduce(evolveAccount, initialAccountState);
-    const assignedState = decideAccount(createdState, {
-      type: "AssignAccountBadge",
-      badgeKey: "manual-payout-review",
-    }).reduce(evolveAccount, createdState);
-
-    const removed = decideAccount(assignedState, {
-      type: "RemoveAccountBadge",
-      badgeKey: "manual-payout-review",
-    });
-    const removedState = removed.reduce(evolveAccount, assignedState);
-    const removedAgain = decideAccount(removedState, {
-      type: "RemoveAccountBadge",
-      badgeKey: "manual-payout-review",
-    });
-
-    expect(removedState.badges).toEqual([]);
-    expect(removedAgain).toEqual([]);
+    expect(() => decideAccount(createdState, { type: "AssignAccountBadge", badgeKey: "manual-payout-review" })).toThrow(
+      "Settlement payout review hold",
+    );
   });
 
   it("keeps numbered founding account badges permanent", () => {
@@ -177,7 +192,7 @@ describe("account domain", () => {
     );
   });
 
-  it("assigns seller trust and manual payout review badges", () => {
+  it("assigns seller trust and refuses manual payout review", () => {
     const createdState = decideAccount(initialAccountState, {
       type: "CreateAccount",
       accountId: "acc_trust" as never,
@@ -190,12 +205,10 @@ describe("account domain", () => {
       type: "AssignAccountBadge",
       badgeKey: "trusted-seller",
     }).reduce(evolveAccount, createdState);
-    const reviewState = decideAccount(trustedState, {
-      type: "AssignAccountBadge",
-      badgeKey: "manual-payout-review",
-    }).reduce(evolveAccount, trustedState);
-
-    expect(reviewState.badges).toEqual(["manual-payout-review", "trusted-seller"]);
+    expect(() => decideAccount(trustedState, { type: "AssignAccountBadge", badgeKey: "manual-payout-review" })).toThrow(
+      "Settlement payout review hold",
+    );
+    expect(trustedState.badges).toEqual(["trusted-seller"]);
   });
 
   it.each([

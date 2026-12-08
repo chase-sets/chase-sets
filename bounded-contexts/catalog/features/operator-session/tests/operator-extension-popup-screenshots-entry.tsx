@@ -43,8 +43,8 @@ createRoot(document.getElementById("root")!).render(
   <ChaseRoot>
     <OperatorExtensionPopup
       request={async () => ({
-        paired: false,
-        state: "unpaired",
+        paired: true,
+        state: "idle",
         lastOutcome: null,
         lastPushedAt: null,
         serverRevision: 0,

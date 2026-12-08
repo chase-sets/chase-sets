@@ -3,6 +3,14 @@
   "rootDomain": "chasesets.com",
   "hosts": [
     {
+      "host": "admin-corten.staging.chasesets.com",
+      "status": "current",
+      "environment": "staging",
+      "class": "application",
+      "templated": false,
+      "authorityAnchor": "A3"
+    },
+    {
       "host": "admin.chasesets.com",
       "status": "current",
       "environment": "production",
@@ -83,6 +91,14 @@
       "authorityAnchor": "A10"
     },
     {
+      "host": "marketplace-corten.staging.chasesets.com",
+      "status": "current",
+      "environment": "staging",
+      "class": "application",
+      "templated": false,
+      "authorityAnchor": "A3"
+    },
+    {
       "host": "marketplace.chasesets.com",
       "status": "current",
       "environment": "production",
@@ -145,6 +161,14 @@
       "class": "service",
       "templated": false,
       "authorityAnchor": "A10"
+    },
+    {
+      "host": "public-corten.staging.chasesets.com",
+      "status": "current",
+      "environment": "staging",
+      "class": "application",
+      "templated": false,
+      "authorityAnchor": "A3"
     },
     {
       "host": "staging.chasesets.com",

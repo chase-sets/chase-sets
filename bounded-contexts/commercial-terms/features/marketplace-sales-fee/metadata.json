@@ -1,0 +1,11 @@
+{
+  "publicRoutes": [
+    {
+      "routeId": "sales-fees",
+      "routePath": "sales-fees",
+      "routeType": "route",
+      "sourceContext": "commercial-terms",
+      "placement": "root"
+    }
+  ]
+}

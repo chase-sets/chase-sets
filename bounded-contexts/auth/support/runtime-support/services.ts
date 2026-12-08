@@ -10,9 +10,12 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import {
   EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS,
   isSocialLoginProviderKey,
-  ROLE_PERMISSIONS,
+  isSyntheticAuthSessionId,
+  resolveRolePermissions,
+  type AuthBootstrapServices,
   type OperatorAuthority,
   type ResolvedActor,
+  type ResolvedActorWithheldPermission,
 } from "@chase-sets/auth-context";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, SessionId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -32,7 +35,6 @@ import {
   getAuthIdentityUser,
   getAuthIdentityUserByEmail,
   getAuthIdentityUserByPhone,
-  getAuthIdentityUserBySocialLogin,
   getActiveAuthMembershipForUserAccount,
   listActiveAuthAccountIds,
   listActiveAuthMembershipsForUser,
@@ -44,11 +46,20 @@ import {
   getMagicLinkDeliveryToken,
   insertAccountSelectionToken,
   upsertSessionToken,
+  upsertSessionTokenOnClient,
 } from "../auth-support/store";
 import { createSessionRuntime } from "../../features/sessions/api/runtime";
+import {
+  createAuthSessionEpochs,
+  createAuthSessionPersistence,
+  type AuthSessionEpochs,
+  type AuthSessionTopology,
+} from "../../features/sessions/api/owner-epochs";
+import { createAuthSessionAuthority } from "../../features/sessions/api/session-authority";
 import type { SessionRow } from "../../features/sessions/read-model/queries";
 import type { SessionState } from "../../features/sessions/domain/domain";
 import type { SocialLoginProvider } from "../social-login-support/providers";
+import { canReachAdminSocialDestination, type AdminSocialDestination } from "../social-login-support/admin-destination";
 import {
   DEFAULT_REGISTRATION_ADMISSION_CONFIG,
   type RegistrationAdmissionConfig,
@@ -58,6 +69,7 @@ import {
   type AgentWebhookOutbox,
   type AgentWebhookTarget,
 } from "../ucp-support/agent-webhooks";
+import type { ReadConsistencyWorkSignalGateway } from "@chase-sets/bounded-context-runtime";
 import {
   createAuthIdentityInvitationProjectionPositionReader,
   createInvitationProjectionFreshnessWaiter,
@@ -70,9 +82,6 @@ type AuthIdentityReadServices = Readonly<{
   getUser: (userId: string) => ReturnType<typeof getAuthIdentityUser>;
   getUserByEmail: (email: string) => ReturnType<typeof getAuthIdentityUserByEmail>;
   getUserByPhone: (phone: string) => ReturnType<typeof getAuthIdentityUserByPhone>;
-  getUserBySocialLogin: (
-    params: Parameters<typeof getAuthIdentityUserBySocialLogin>[1],
-  ) => ReturnType<typeof getAuthIdentityUserBySocialLogin>;
   listActiveMembershipsForUser: (userId: string) => ReturnType<typeof listActiveAuthMembershipsForUser>;
   getActiveMembershipForUserAccount: (
     userId: string,
@@ -116,22 +125,28 @@ export type AuthServices = Readonly<{
   auth: ReturnType<typeof createAuthSecretAdapters>;
   identity: AuthIdentityReadServices;
   /**
-   * Bounded, best-effort read-your-write settle for Auth's invitation
-   * projection. The acceptance-link handler consumes a forwarded fresh-write
-   * receipt through this before reading the invitation so a just-created or
-   * resent invitation is observed. Always populated by `createAuthServices`;
+   * Bounded read-your-write settle for Auth's invitation projection. The
+   * acceptance-link handler consumes a forwarded fresh-write receipt through
+   * this before reading the invitation so a just-created or resent invitation
+   * is observed, and learns whether the projection reached it. Always populated by `createAuthServices`;
    * optional on the type only so unit-test service doubles that stub a handful
    * of fields keep typechecking (a missing waiter degrades to today's
    * no-wait behavior).
    */
   awaitInvitationProjectionFreshness?: InvitationProjectionFreshnessWaiter;
   sessions: ReturnType<typeof createSessionRuntime>;
+  sessionEpochs?: AuthSessionEpochs;
+  /** Capped direct pool that holds a Pending Registration link's row lock; absent refuses only those consumes. */
+  pendingRegistrationLocks?: PgTransactionalPool;
+  sessionAuthority?: ReturnType<typeof createAuthSessionAuthority>;
   notificationOutbox: NotificationOutbox;
   agentWebhookOutbox: AgentWebhookOutbox;
   agentWebhookOrderResolvers: AgentWebhookOrderResolvers;
   socialLoginProviders: readonly SocialLoginProvider[];
   adminGoogleWorkspaceSso: AdminGoogleWorkspaceSsoConfig | null;
   registrationAdmission: RegistrationAdmissionHostConfig;
+  /** Staging-only SHA-256 verifier for the connector persona sign-in route. */
+  stagingPersonaMagicLinkVerifierSha256?: string;
   projectors: readonly ProjectionHandlerSet[];
   /**
    * Bounds-validated session/token lifetimes. Always populated by
@@ -142,11 +157,50 @@ export type AuthServices = Readonly<{
   securityLifetimes?: AuthSecurityLifetimesMs;
 }>;
 
+export function readAuthSessionAuthority(services: unknown): AuthServices["sessionAuthority"] {
+  if (!services || typeof services !== "object" || !("sessionAuthority" in services)) return undefined;
+  const authority = services.sessionAuthority;
+  return isSessionAuthority(authority) ? authority : undefined;
+}
+
+function readAuthIdentityServices(services: unknown): unknown {
+  return services && typeof services === "object" && "identity" in services ? services.identity : undefined;
+}
+
+export function readAuthBootstrapServices(services: unknown): AuthBootstrapServices | undefined {
+  const identity = readAuthIdentityServices(services);
+  if (!identity || typeof identity !== "object" || !("bootstrapTenantId" in identity)) return undefined;
+  const { bootstrapTenantId } = identity;
+  return typeof bootstrapTenantId === "string" ? { identity: { bootstrapTenantId } } : undefined;
+}
+
+export function readAuthOperatorAuthority(services: unknown): OperatorAuthority | undefined {
+  const identity = readAuthIdentityServices(services);
+  if (!identity || typeof identity !== "object" || !("operatorAuthority" in identity)) return undefined;
+  return isOperatorAuthority(identity.operatorAuthority) ? identity.operatorAuthority : undefined;
+}
+
+function isOperatorAuthority(value: unknown): value is OperatorAuthority {
+  return typeof value === "function";
+}
+
+function isSessionAuthority(value: unknown): value is NonNullable<AuthServices["sessionAuthority"]> {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "registerConsumer" in value &&
+    typeof value.registerConsumer === "function" &&
+    "capture" in value &&
+    typeof value.capture === "function"
+  );
+}
+
 export type AdminGoogleWorkspaceSsoConfig = Readonly<{
   allowedHostedDomains: readonly string[];
 }>;
 
 export type AuthHostPorts = Readonly<{
+  sessionConsumers?: AuthSessionTopology;
   notificationOutbox?: NotificationOutbox;
   agentWebhookOrderResolvers?: AgentWebhookOrderResolvers;
   socialLoginProviders?: readonly SocialLoginProvider[];
@@ -161,6 +215,19 @@ export type AuthHostPorts = Readonly<{
    */
   securityLifetimes?: Partial<AuthSecurityLifetimesMs>;
   operatorAuthority?: OperatorAuthority;
+  /** Staging-only SHA-256 verifier; never the raw bearer secret. */
+  stagingPersonaMagicLinkVerifierSha256?: string;
+  /**
+   * platform-api's separate, capped direct Auth pool. A Pending Registration
+   * consume holds its link's row lock on one of these connections through
+   * finalization, so the lock never occupies a transaction-pooled backend.
+   */
+  pendingRegistrationLocks?: PgTransactionalPool;
+  /**
+   * The host's projection wake gateway, the one its read-after-write middleware
+   * uses, so the acceptance-link wait wakes Auth's invitation projection.
+   */
+  readConsistencyWorkSignalGateway?: ReadConsistencyWorkSignalGateway;
 }>;
 
 export type AgentWebhookOrderResolvers = Readonly<{
@@ -175,6 +242,18 @@ const noopAgentWebhookOrderResolvers: AgentWebhookOrderResolvers = {
   resolveShipmentOrderId: async () => null,
   resolveWebhookTargets: async () => [],
 };
+
+export function createRegistrationAdmissionHostPort({
+  configured,
+  admittedWaitlistLookup,
+}: Readonly<{
+  configured: Partial<RegistrationAdmissionHostConfig> | undefined;
+  admittedWaitlistLookup:
+    | Required<Pick<RegistrationAdmissionHostConfig, "findAdmittedWaitlistSignupByEmail">>
+    | undefined;
+}>): Partial<RegistrationAdmissionHostConfig> {
+  return { ...configured, ...admittedWaitlistLookup };
+}
 
 function resolveRegistrationAdmissionConfig(
   config: RegistrationAdmissionHostConfig | undefined,
@@ -196,10 +275,12 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
   // Bounds-validated at host boot -- fails closed before any request is
   // served if a deployable's env override is out of range.
   const securityLifetimes = resolveAuthSecurityLifetimesMs(ports.securityLifetimes);
-  const eventStore = createPostgresEventStore({
+  const rawEventStore = createPostgresEventStore({
     pool,
     wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "auth" }),
   });
+  const sessionEpochs = createAuthSessionEpochs(pool, ports.sessionConsumers);
+  const eventStore = createAuthSessionPersistence(rawEventStore, sessionEpochs);
   const checkpointStore = createPostgresProjectionStore({ db: pool });
   const db = pool as PgQueryable;
   const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });
@@ -229,7 +310,6 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
       getUser: (userId) => getAuthIdentityUser(db, userId),
       getUserByEmail: (email) => getAuthIdentityUserByEmail(db, email),
       getUserByPhone: (phone) => getAuthIdentityUserByPhone(db, phone),
-      getUserBySocialLogin: (params) => getAuthIdentityUserBySocialLogin(db, params),
       listActiveMembershipsForUser: (userId) => listActiveAuthMembershipsForUser(db, userId),
       getActiveMembershipForUserAccount: (userId, accountId) =>
         getActiveAuthMembershipForUserAccount(db, userId, accountId),
@@ -241,14 +321,19 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
     },
     awaitInvitationProjectionFreshness: createInvitationProjectionFreshnessWaiter({
       readInvitationProjectionPosition: createAuthIdentityInvitationProjectionPositionReader(db),
+      workSignalGateway: ports.readConsistencyWorkSignalGateway,
     }),
     sessions,
+    sessionEpochs,
+    pendingRegistrationLocks: ports.pendingRegistrationLocks,
+    sessionAuthority: createAuthSessionAuthority(pool, rawEventStore, sessionEpochs),
     notificationOutbox,
     agentWebhookOutbox,
     agentWebhookOrderResolvers: ports.agentWebhookOrderResolvers ?? noopAgentWebhookOrderResolvers,
     socialLoginProviders: ports.socialLoginProviders ?? [],
     adminGoogleWorkspaceSso: ports.adminGoogleWorkspaceSso ?? null,
     registrationAdmission: resolveRegistrationAdmissionConfig(ports.registrationAdmission),
+    stagingPersonaMagicLinkVerifierSha256: ports.stagingPersonaMagicLinkVerifierSha256,
     projectors: [...sessions.projectors],
     securityLifetimes,
   };
@@ -296,16 +381,22 @@ function hasVerifiedEmailForCommerce(
   return authenticationMethod === "google" || authenticationMethod === "facebook";
 }
 
+/** The permissions an unverified primary email keeps, and those it withholds with the reason. */
 function restrictPermissionsForUnverifiedEmail(
   permissions: readonly string[],
   user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null,
   authenticationMethod: string | null,
-) {
+): Readonly<{ permissions: readonly string[]; withheld: readonly ResolvedActorWithheldPermission[] }> {
   if (hasVerifiedEmailForCommerce(user, authenticationMethod)) {
-    return permissions;
+    return { permissions, withheld: [] };
   }
 
-  return permissions.filter((permission) => !emailVerificationRestrictedPermissions.has(permission));
+  return {
+    permissions: permissions.filter((permission) => !emailVerificationRestrictedPermissions.has(permission)),
+    withheld: permissions
+      .filter((permission) => emailVerificationRestrictedPermissions.has(permission))
+      .map((permission) => ({ permission, reason: "email_verification_required" as const })),
+  };
 }
 
 export type AuthSessionStartResult =
@@ -353,7 +444,7 @@ export type InteractiveAuthResult =
  * `updated_at` may still be approximated: nothing gates on it.
  */
 function toSessionRowFromState(
-  state: SessionState,
+  state: Omit<SessionState, "sessionGeneration"> & Readonly<{ sessionGeneration?: SessionState["sessionGeneration"] }>,
   timestamps: Readonly<{ startedAt: string | null; updatedAt: string }>,
 ): SessionRow | null {
   if (
@@ -400,15 +491,39 @@ function isAuthMethod(value: unknown): value is AuthMethod {
   );
 }
 
-async function getSessionForAuth(services: AuthServices, sessionId: string): Promise<SessionRow | null> {
+export type AuthSessionActorServices = Readonly<{
+  sessions: Pick<AuthServices["sessions"], "readAuthenticatedSession" | "getSession">;
+  identity: Pick<
+    AuthServices["identity"],
+    "getActiveMembershipForUserAccount" | "getUser" | "listGrantedAccountCapabilities"
+  >;
+}>;
+
+async function getSessionForAuth(
+  services: Pick<AuthSessionActorServices, "sessions">,
+  sessionId: string,
+  requireAdminWorkspaceProof = false,
+): Promise<SessionRow | null> {
+  // A guest-checkout or linked-platform handle never names a Session stream.
+  if (isSyntheticAuthSessionId(sessionId)) {
+    return null;
+  }
   // The Session stream is the lifecycle and account authority. Consult it
   // before an active projection can grant an actor, and fail closed before
   // identity resolution when the aggregate is absent, malformed, inactive,
-  // or elapsed.
+  // elapsed, or outside its User's current Session Generation.
   const authenticatedSession = await services.sessions.readAuthenticatedSession(sessionId);
   if (!authenticatedSession || authenticatedSession.state.status !== "active") {
     return null;
   }
+  const { authenticationMethod, adminWorkspaceSso } = authenticatedSession.state;
+  if (
+    requireAdminWorkspaceProof &&
+    authenticationMethod &&
+    isSocialLoginProviderKey(authenticationMethod) &&
+    (authenticationMethod !== "google" || adminWorkspaceSso !== true)
+  )
+    return null;
 
   const authoritativeSession = toSessionRowFromState(authenticatedSession.state, {
     startedAt: authenticatedSession.authenticatedAt,
@@ -441,6 +556,37 @@ async function getSessionForAuth(services: AuthServices, sessionId: string): Pro
   };
 }
 
+async function resolveSessionMemberships(
+  services: AuthServices,
+  params: Readonly<{ userId: string; membershipsOverride?: readonly AuthSessionMembership[] }>,
+): Promise<readonly AuthSessionMembership[]> {
+  if (!params.membershipsOverride) {
+    return services.identity.listActiveMembershipsForUser(params.userId);
+  }
+  const activeAccountIds = await listActiveAuthAccountIds(
+    services.db,
+    params.membershipsOverride.map((membership) => membership.accountId),
+  );
+  return params.membershipsOverride.filter(
+    (membership) => membership.status === "active" && activeAccountIds.has(membership.accountId),
+  );
+}
+
+export class AdminWorkspaceEligibilityError extends Error {}
+
+export async function listEligibleAdminWorkspaceMemberships(
+  services: AuthServices,
+  userId: string,
+  destination: AdminSocialDestination,
+) {
+  const user = await services.identity.getUser(userId);
+  if (user?.status !== "active") return [];
+  const memberships = await services.identity.listActiveMembershipsForUser(userId);
+  return memberships.filter(
+    (membership) => membership.status === "active" && canReachAdminSocialDestination(membership.roleKey, destination),
+  );
+}
+
 async function startSessionForUser(
   services: AuthServices,
   params: Readonly<{
@@ -451,18 +597,14 @@ async function startSessionForUser(
     context: EventStoreContext;
     membershipsOverride?: readonly AuthSessionMembership[];
   }>,
+  adminDestination?: AdminSocialDestination,
 ): Promise<AuthSessionStartResult> {
-  let memberships = params.membershipsOverride ?? (await services.identity.listActiveMembershipsForUser(params.userId));
-  if (params.membershipsOverride) {
-    const activeAccountIds = await listActiveAuthAccountIds(
-      services.db,
-      memberships.map((membership) => membership.accountId),
-    );
-    memberships = memberships.filter(
-      (membership) => membership.status === "active" && activeAccountIds.has(membership.accountId),
-    );
-  }
+  // Resolve again here, not from the callback/selection-page snapshot, before appending a Session.
+  const memberships = adminDestination
+    ? await listEligibleAdminWorkspaceMemberships(services, params.userId, adminDestination)
+    : await resolveSessionMemberships(services, params);
   if (memberships.length === 0) {
+    if (adminDestination) throw new AdminWorkspaceEligibilityError();
     throw new Error("User has no active memberships.");
   }
 
@@ -477,6 +619,7 @@ async function startSessionForUser(
 
   const availableAccountIds = memberships.map((membership) => membership.accountId);
   if (!availableAccountIds.includes(selectedAccountId)) {
+    if (adminDestination) throw new AdminWorkspaceEligibilityError();
     throw new Error("Selected account is not available for this user.");
   }
 
@@ -492,6 +635,7 @@ async function startSessionForUser(
       accountId: selectedAccountId as AccountId,
       availableAccountIds,
       authenticationMethod: params.authenticationMethod,
+      ...(adminDestination && adminDestination.surface !== "legacy" ? { adminWorkspaceSso: true } : {}),
       expiresAt,
     },
     context: params.context,
@@ -523,11 +667,15 @@ async function issueSessionToken(
   }>,
 ) {
   const sessionToken = services.auth.issueOpaqueToken("session");
-  await upsertSessionToken(services.db, {
-    sessionId: params.sessionId,
-    tokenHash: services.auth.hashSecret(sessionToken),
-    expiresAt: params.expiresAt,
-  });
+  await upsertSessionToken(
+    services.pool,
+    {
+      sessionId: params.sessionId,
+      tokenHash: services.auth.hashSecret(sessionToken),
+      expiresAt: params.expiresAt,
+    },
+    services.sessionEpochs,
+  );
 
   return sessionToken;
 }
@@ -537,18 +685,21 @@ async function issueAccountSelectionToken(
   params: Readonly<{
     userId: string;
     authenticationMethod: AuthMethod;
+    adminDestination?: AdminSocialDestination;
   }>,
+  db: PgQueryable = services.db,
 ) {
   const tokenId = createId("cmd");
   const selectionToken = services.auth.issueOpaqueToken("acct");
   const selectionExpiresAt = createExpiryTimestamp(authSecurityLifetimesOf(services).accountSelectionTtlMs);
 
-  await insertAccountSelectionToken(services.db, {
+  await insertAccountSelectionToken(db, {
     tokenId,
     userId: params.userId,
     authenticationMethod: params.authenticationMethod,
     tokenHash: services.auth.hashSecret(selectionToken),
     expiresAt: selectionExpiresAt,
+    adminDestination: params.adminDestination,
   });
 
   return {
@@ -557,7 +708,7 @@ async function issueAccountSelectionToken(
   };
 }
 
-export async function startInteractiveAuth(
+export function startInteractiveAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
@@ -567,13 +718,35 @@ export async function startInteractiveAuth(
     context: EventStoreContext;
     membershipsOverride?: readonly AuthSessionMembership[];
   }>,
+) {
+  return startInteractiveAuthForJourney(services, params);
+}
+
+// Only a verified Google Workspace callback or its consumed Auth continuation can call this.
+export function startAdminWorkspaceAuth(
+  services: AuthServices,
+  params: Readonly<{
+    userId: string;
+    accountId?: string;
+    context: EventStoreContext;
+    destination: AdminSocialDestination;
+  }>,
+) {
+  return startInteractiveAuthForJourney(services, { ...params, authenticationMethod: "google" }, params.destination);
+}
+
+async function startInteractiveAuthForJourney(
+  services: AuthServices,
+  params: Parameters<typeof startSessionForUser>[1],
+  adminDestination?: AdminSocialDestination,
 ): Promise<InteractiveAuthResult> {
-  const sessionResult = await startSessionForUser(services, params);
+  const sessionResult = await startSessionForUser(services, params, adminDestination);
 
   if (sessionResult.requiresAccountSelection) {
     const selection = await issueAccountSelectionToken(services, {
       userId: params.userId,
       authenticationMethod: params.authenticationMethod,
+      adminDestination,
     });
 
     return {
@@ -600,8 +773,87 @@ export async function startInteractiveAuth(
   };
 }
 
-export async function revokeSession(
+/** The caller's open transaction, and the epochs that fence its Session Token write. */
+export type ReservedAuthTokenTransaction = Readonly<{
+  client: PgQueryable;
+  epochs: AuthSessionEpochs;
+}>;
+
+/**
+ * Interactive sign-in for a reserved Session id (Pending Registration). The id
+ * starts at most once, through the generation-guarded start. A retry resumes
+ * it only while it is this User's active, unexpired Session in the current
+ * Session Generation, keeping its account, method, expiry and authentication
+ * moment. Any other started Session returns null so the caller can leave its
+ * link retryable. Either bearer it issues, the Session Token or the Account
+ * Selection token, is written only on the caller's transaction, so neither
+ * outlives a rollback of that transaction.
+ */
+export async function startOrResumeReservedAuth(
   services: AuthServices,
+  params: Readonly<{
+    userId: string;
+    sessionId: string;
+    accountId?: string;
+    authenticationMethod: AuthMethod;
+    context: EventStoreContext;
+    membershipsOverride?: readonly AuthSessionMembership[];
+  }>,
+  tokens: ReservedAuthTokenTransaction,
+): Promise<InteractiveAuthResult | null> {
+  let sessionResult: AuthSessionStartResult;
+  if (await services.sessions.getSessionState(params.sessionId)) {
+    const session = await getSessionForAuth(services, params.sessionId);
+    if (!session || session.user_id !== params.userId || !session.started_at) {
+      return null;
+    }
+    sessionResult = {
+      requiresAccountSelection: false,
+      sessionId: session.session_id,
+      session,
+      memberships: await resolveSessionMemberships(services, params),
+    };
+  } else {
+    sessionResult = await startSessionForUser(services, params);
+  }
+
+  if (sessionResult.requiresAccountSelection) {
+    const selection = await issueAccountSelectionToken(
+      services,
+      { userId: params.userId, authenticationMethod: params.authenticationMethod },
+      tokens.client,
+    );
+    return {
+      type: "account-selection-required",
+      userId: params.userId,
+      selectionToken: selection.selectionToken,
+      selectionExpiresAt: selection.selectionExpiresAt,
+      memberships: sessionResult.memberships,
+    };
+  }
+
+  const sessionToken = services.auth.issueOpaqueToken("session");
+  await upsertSessionTokenOnClient(
+    tokens.client,
+    {
+      sessionId: sessionResult.sessionId,
+      tokenHash: services.auth.hashSecret(sessionToken),
+      expiresAt: sessionResult.session.expires_at,
+    },
+    tokens.epochs,
+  );
+  return {
+    type: "session-started",
+    userId: params.userId,
+    sessionId: sessionResult.sessionId,
+    sessionToken,
+    session: sessionResult.session,
+    memberships: sessionResult.memberships,
+  };
+}
+
+export async function revokeSession(
+  services: Pick<AuthServices, "sessions">,
   params: Readonly<{
     sessionId: string;
     context: EventStoreContext;
@@ -620,28 +872,31 @@ export async function revokeSession(
   };
 }
 
-function resolveRolePermissions(roleKey: string, storedPermissions: readonly string[]) {
-  const presetPermissions = ROLE_PERMISSIONS[roleKey as keyof typeof ROLE_PERMISSIONS] ?? [];
-  return Array.from(new Set([...storedPermissions, ...presetPermissions]));
-}
-
 export async function resolveActorFromSessionId(
-  services: AuthServices,
+  services: AuthSessionActorServices,
   sessionId: string,
 ): Promise<ResolvedActor | null> {
   const session = await getSessionForAuth(services, sessionId);
-  if (!session) {
-    return null;
-  }
+  return session ? resolveActorForSession(services, session) : null;
+}
 
+export async function resolveAdminActorFromSessionId(services: AuthServices, sessionId: string) {
+  const session = await getSessionForAuth(services, sessionId, true);
+  return session ? resolveActorForSession(services, session) : null;
+}
+
+async function resolveActorForSession(
+  services: Pick<AuthSessionActorServices, "identity">,
+  session: SessionRow,
+): Promise<ResolvedActor | null> {
   const membership = await services.identity.getActiveMembershipForUserAccount(session.user_id, session.account_id);
 
   if (!membership) {
     return null;
   }
   const user = await services.identity.getUser(session.user_id);
-  const permissions = restrictPermissionsForUnverifiedEmail(
-    resolveRolePermissions(membership.role_key, membership.role_permissions),
+  const { permissions, withheld } = restrictPermissionsForUnverifiedEmail(
+    resolveRolePermissions(membership.role_key),
     user,
     session.authentication_method,
   );
@@ -652,6 +907,7 @@ export async function resolveActorFromSessionId(
 
   return {
     sessionId: session.session_id,
+    sessionProvenance: "auth-session",
     tenantId: AUTH_BOOTSTRAP_TENANT_ID,
     userId: session.user_id,
     accountId: session.account_id,
@@ -660,5 +916,6 @@ export async function resolveActorFromSessionId(
     permissions,
     authenticatedAt: session.started_at ?? null,
     ...(capabilityAssignments.length > 0 ? { capabilityAssignments } : {}),
+    ...(withheld.length > 0 ? { withheldPermissions: withheld } : {}),
   };
 }

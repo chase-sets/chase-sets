@@ -18,14 +18,18 @@ import {
   ProgressiveDisclosure,
   TextInput,
   WorkbenchActionRow,
+  WorkbenchDataCell,
   WorkbenchDetailPanel,
   WorkbenchForm,
   WorkbenchFormGrid,
   WorkbenchStack,
   WorkbenchText,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
-import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
+import { t } from "../../localization/translator";
+import type {
+  CatalogPrimaryWorkbenchReadModel,
+  CatalogPrimaryWorkbenchGuidedScopeField,
+} from "../../../api/primary-workbench-admin-contracts";
 import { DeferredSupplementaryPanel } from "../../deferred-supplementary-panel";
 import {
   CATALOG_SOURCE_OPTION_ACTION_PARAM,
@@ -34,22 +38,19 @@ import {
   parseCatalogPrimaryWorkbenchSourceOptionIntent,
 } from "../../primary-workbench-source-option-refresh";
 import { catalogPrimaryWorkbenchScopeQueryKeys } from "../../primary-workbench-scope-context";
-import {
-  guidedSourceScopeFields,
-  sourceOptionPageStateTone,
-  sourceOptionsStatusTone,
-  type CatalogPrimaryWorkbenchGuidedScopeField,
-} from "../../primary-workbench-source-scope-fields";
+import { sourceOptionPageStateTone, sourceOptionsStatusTone } from "../../primary-workbench-source-scope-fields";
+import { useCatalogIntegrationCommandActionPath, useCatalogIntegrationHrefRebase } from "./command-action-context";
 
 // The import-context bar: "Step 0 / Choose import scope". The act of *choosing
 // what to import* (provider / unit / guided scope / profile selection + the
 // synced source-options status) is a distinct concern from the import -> promote
 // flow that follows, so it is extracted out of the shell into one cohesive,
-// collapsible component that decongests the top of the daily surface. It is
-// deliberately self-contained and prop-driven (`readModel` + the deferred
-// source-options promise) so the providers / governance / release surfaces — which
-// also need provider/unit context — could adopt it later without reaching back
-// into the shell.
+// collapsible component. It is self-contained and prop-driven (`readModel` + the
+// deferred source-options promise); its form and refresh controls target the
+// owning page's CatalogIntegrationCommandActionProvider path, so Scope Detail and
+// the daily surface each keep the selection on their own page. A page whose
+// address fixes part of the scope (Scope Detail's record hierarchy) names those
+// fields as `recordOwnedFieldNames`; they render as fixed values, not controls.
 //
 // Collapse policy: the bar opens when no scope is chosen yet (the operator must
 // pick one to do anything) and collapses to a one-line summary once a scope is set
@@ -62,12 +63,14 @@ import {
 export function CatalogImportContextBar({
   readModel,
   deferredSourceOptions = null,
+  recordOwnedFieldNames = [],
 }: Readonly<{
   readModel: CatalogPrimaryWorkbenchReadModel;
   deferredSourceOptions?: Promise<CatalogPrimaryWorkbenchReadModel["sourceOptions"]> | null;
+  recordOwnedFieldNames?: readonly string[];
 }>) {
   useSingleUseCardForceRefreshIntent(deferredSourceOptions);
-  const summary = importContextSummary(readModel);
+  const summary = readModel.sourceOptions.contextSummary ?? null;
   // Open by default until a scope is chosen; once one is, the operator lands on the
   // collapsed summary and expands deliberately to edit. State, not navigation, so
   // toggling never reloads.
@@ -92,7 +95,11 @@ export function CatalogImportContextBar({
       }
     >
       <WorkbenchStack>
-        <ProviderImportContextForm readModel={readModel} deferredSourceOptions={deferredSourceOptions} />
+        <ProviderImportContextForm
+          readModel={readModel}
+          deferredSourceOptions={deferredSourceOptions}
+          recordOwnedFieldNames={recordOwnedFieldNames}
+        />
         <DeferredSourceOptionsStatusPanel readModel={readModel} deferredSourceOptions={deferredSourceOptions} />
       </WorkbenchStack>
     </ProgressiveDisclosure>
@@ -128,54 +135,6 @@ function useSingleUseCardForceRefreshIntent(
   }, [deferredSourceOptions, submit]);
 }
 
-// Build the collapsed one-line import-context summary from the route context:
-// "provider · unit · scope · profile" (e.g. "tcgdex · pokemon:card:import ·
-// en/base/base1 · profile 2026.06.04"). Returns null when no scope is chosen yet —
-// the signal the bar uses to stay open. "Chosen" means at least one structured
-// scope level (or the transitional importScope string) is set, so picking only a
-// provider/unit does not prematurely collapse the bar before a scope exists.
-export function importContextSummary(readModel: CatalogPrimaryWorkbenchReadModel): string | null {
-  const { providerKey, unitKey, profileVersion, importScope, scope } = readModel.routeContext;
-  const scopeLabel = importContextScopeLabel(scope, importScope);
-  if (!scopeLabel) {
-    return null;
-  }
-
-  const parts = [
-    providerKey,
-    unitKey,
-    scopeLabel,
-    profileVersion
-      ? t("catalog.features.sourceObservations.ui.primaryWorkbench.importContext.step.profile", { profileVersion })
-      : null,
-  ].filter((part): part is string => Boolean(part));
-
-  return parts.join(" · ");
-}
-
-// Join the structured scope levels (language / product line / series / expansion)
-// the route context carries into a compact "en/base/base1" string, falling back to
-// a name-based set scope when a provider exposes set names instead of set ids, and
-// finally to the transitional free-text importScope for providers that declare no
-// guided scope. Returns null when no scope level is set at all.
-function importContextScopeLabel(
-  scope: CatalogPrimaryWorkbenchReadModel["routeContext"]["scope"],
-  importScope: string | null,
-): string | null {
-  const levels = [
-    scope?.languageCode,
-    scope?.productLineId,
-    scope?.seriesId,
-    scope?.expansionId ?? scope?.expansionName,
-    scope?.productId,
-  ].filter((level): level is string => Boolean(level));
-  if (levels.length > 0) {
-    return levels.join("/");
-  }
-
-  return importScope && importScope.length > 0 ? importScope : null;
-}
-
 // A context change submits the URL-backed import context as a CLIENT navigation
 // (`useSubmit`, method="get") rather than a full-document GET. The page stays
 // mounted, so the operator's open stage / scroll / selection survive, and the
@@ -200,11 +159,14 @@ const staleImportContextHiddenFieldNames = new Set([
 function ProviderImportContextForm({
   readModel,
   deferredSourceOptions,
+  recordOwnedFieldNames,
 }: {
   readModel: CatalogPrimaryWorkbenchReadModel;
   deferredSourceOptions: Promise<CatalogPrimaryWorkbenchReadModel["sourceOptions"]> | null;
+  recordOwnedFieldNames: readonly string[];
 }) {
   const submit = useSubmit();
+  const actionPath = useCatalogIntegrationCommandActionPath();
   const providerOptions = readModel.providerScope.providers.map((provider) => ({
     value: provider.providerKey,
     label: provider.displayName,
@@ -222,16 +184,10 @@ function ProviderImportContextForm({
   }));
   const selectedUnit = units.find(({ unit }) => unit.unitKey === readModel.routeContext.unitKey)?.unit;
   const profileVersion = readModel.routeContext.profileVersion ?? selectedUnit?.activeProfile?.profileVersion ?? "";
-  // Build the guided scope fields from the synchronous (skeleton) slice: the
-  // declared option kinds and the operator's current scope selection are present
-  // immediately (they derive from the active profile + route context, not the
-  // fan-out), so the raw-importScope-vs-guided gate is decided at first paint and
-  // each guided select renders preselected. The full per-group option lists stream
-  // in behind the same deferred slice the status panel awaits.
-  const skeletonScopeFields = guidedSourceScopeFields(readModel);
+  const skeletonScopeFields = readModel.sourceOptions.guidedFields ?? [];
 
   return (
-    <WorkbenchForm method="get" action="/catalog/integrations" onSubmit={(event) => submitImportContext(event, submit)}>
+    <WorkbenchForm method="get" action={actionPath} onSubmit={(event) => submitImportContext(event, submit)}>
       <WorkbenchFormGrid columns="three">
         <NativeSelect
           name="providerKey"
@@ -254,7 +210,7 @@ function ProviderImportContextForm({
             with option kinds get the structured selector below instead. As a
             free-text field it stays on the single confirming "Apply" path — the
             form's submit — rather than submitting per keystroke. */}
-        {skeletonScopeFields.length === 0 ? (
+        {readModel.sourceOptions.freeTextApplicable === true ? (
           <TextInput
             name="importScope"
             label={t("catalog.features.sourceObservations.ui.primaryWorkbench.importContext.scope")}
@@ -264,9 +220,9 @@ function ProviderImportContextForm({
       </WorkbenchFormGrid>
       {skeletonScopeFields.length > 0 ? (
         <DeferredGuidedSourceScopeFields
-          readModel={readModel}
           skeletonScopeFields={skeletonScopeFields}
           deferredSourceOptions={deferredSourceOptions}
+          recordOwnedFieldNames={recordOwnedFieldNames}
           submit={submit}
         />
       ) : null}
@@ -380,28 +336,36 @@ function clearStaleImportContextHiddenState(form: HTMLFormElement): void {
 // is supplied (the other surfaces, or a test with a fully-populated read model),
 // the fields render synchronously from the read model's own slice.
 function DeferredGuidedSourceScopeFields({
-  readModel,
   skeletonScopeFields,
   deferredSourceOptions,
+  recordOwnedFieldNames,
   submit,
 }: {
-  readModel: CatalogPrimaryWorkbenchReadModel;
   skeletonScopeFields: readonly CatalogPrimaryWorkbenchGuidedScopeField[];
   deferredSourceOptions: Promise<CatalogPrimaryWorkbenchReadModel["sourceOptions"]> | null;
+  recordOwnedFieldNames: readonly string[];
   submit: SubmitFunction;
 }) {
+  const skeleton = (
+    <GuidedSourceScopeFields
+      fields={skeletonScopeFields}
+      recordOwnedFieldNames={recordOwnedFieldNames}
+      submit={submit}
+    />
+  );
   if (!deferredSourceOptions) {
-    return <GuidedSourceScopeFields fields={skeletonScopeFields} submit={submit} />;
+    return skeleton;
   }
 
   return (
-    <Suspense fallback={<GuidedSourceScopeFields fields={skeletonScopeFields} submit={submit} />}>
-      <Await
-        resolve={deferredSourceOptions}
-        errorElement={<GuidedSourceScopeFields fields={skeletonScopeFields} submit={submit} />}
-      >
+    <Suspense fallback={skeleton}>
+      <Await resolve={deferredSourceOptions} errorElement={skeleton}>
         {(sourceOptions) => (
-          <GuidedSourceScopeFields fields={guidedSourceScopeFields({ ...readModel, sourceOptions })} submit={submit} />
+          <GuidedSourceScopeFields
+            fields={sourceOptions.guidedFields ?? skeletonScopeFields}
+            recordOwnedFieldNames={recordOwnedFieldNames}
+            submit={submit}
+          />
         )}
       </Await>
     </Suspense>
@@ -424,11 +388,16 @@ function DeferredGuidedSourceScopeFields({
 // revalidation the DOM would then keep showing whatever was selected at that
 // first mount forever, even though `field.selectedValue` (route-derived) moved on
 // — the exact blank-control defect this fixes.
+//
+// A record-owned field is the page's fixed identity: it renders its value with no
+// form control, so the form never submits, clears or hydrates it.
 function GuidedSourceScopeFields({
   fields,
+  recordOwnedFieldNames,
   submit,
 }: {
   fields: readonly CatalogPrimaryWorkbenchGuidedScopeField[];
+  recordOwnedFieldNames: readonly string[];
   submit: SubmitFunction;
 }) {
   return (
@@ -439,12 +408,22 @@ function GuidedSourceScopeFields({
       <WorkbenchFormGrid columns="three">
         {fields.map((field, index) => (
           <Fragment key={field.queryKind}>
-            <RouteControlledGuidedScopeSelect
-              field={field}
-              onChange={(event) =>
-                submitSourceScopeFilter(event, submit, fields.slice(0, index), field, fields.slice(index + 1))
-              }
-            />
+            {recordOwnedFieldNames.includes(field.fieldName) ? (
+              field.selectedValue ? (
+                <WorkbenchDataCell
+                  data-catalog-record-owned-scope-field={field.fieldName}
+                  title={field.selectedLabel || field.selectedValue}
+                  description={field.label}
+                />
+              ) : null
+            ) : (
+              <RouteControlledGuidedScopeSelect
+                field={field}
+                onChange={(event) =>
+                  submitSourceScopeFilter(event, submit, fields.slice(0, index), field, fields.slice(index + 1))
+                }
+              />
+            )}
           </Fragment>
         ))}
       </WorkbenchFormGrid>
@@ -702,6 +681,7 @@ function SourceOptionRefreshButton({
   children: ReactNode;
 }) {
   const submit = useSubmit();
+  const rebase = useCatalogIntegrationHrefRebase();
 
   return (
     <Button
@@ -710,7 +690,7 @@ function SourceOptionRefreshButton({
       tone={tone}
       leadingIcon={leadingIcon}
       disabled={disabled}
-      onClick={() => submitSourceOptionRefresh(href, submit)}
+      onClick={() => submitSourceOptionRefresh(rebase(href), submit)}
     >
       {children}
     </Button>
@@ -723,13 +703,12 @@ function submitSourceOptionRefresh(href: string, submit: SubmitFunction): void {
 }
 
 // A compact sync/status panel for the synced provider option groups, rendered next
-// to the context form on the daily surface. It names each option group with its
-// natural label, surfaces freshness/degraded/missing-parent state per group, and
-// exposes reload (cache) and force-refresh (live) controls. The controls navigate
-// back to the Catalog Integrations workbench with a source-option intent — never to
-// the raw provider-options API hrefs — so the operator stays in the workbench and
-// the loader re-fetches the option pages. Renders nothing when the selected
-// provider declares no option kinds.
+// to the context form. It names each option group with its natural label,
+// surfaces freshness/degraded/missing-parent state per group, and exposes reload
+// (cache) and force-refresh (live) controls. The controls navigate back to the
+// owning page with a source-option intent — never to the raw provider-options API
+// hrefs — so the operator stays on that page and its loader re-fetches the option
+// pages. Renders nothing when the selected provider declares no option kinds.
 function SourceOptionsStatusPanel({
   sourceOptions,
   routeContext,

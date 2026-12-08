@@ -22,6 +22,7 @@ import {
   previewWildcardTlsSecretName,
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
+import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
 
 const repoRoot = path.resolve(".");
 
@@ -290,7 +291,6 @@ describe("render platform Helm values", () => {
     const production = buildPlatformHelmProductionValues({ repoRoot });
     expect(componentEnvValue(values.components["platform-api"], "DEPLOYMENT_ENVIRONMENT")).toBe("preview");
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_CHECKOUT_CLOSED")).toBe("false");
-    expect(componentEnvKeys(values.components.marketplace)).not.toContain("CHASE_SETS_CHECKOUT_CLOSED");
     expect(values.global.envOverrides.CHASE_SETS_CHECKOUT_CLOSED).toBeUndefined();
     expect(
       staging.components["platform-api"].envOverrides?.CHASE_SETS_CHECKOUT_CLOSED ??
@@ -318,27 +318,49 @@ describe("render platform Helm values", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
 
-  it("generates only the seven interim memory requests and required preview stack isolation", () => {
-    const expected = {
-      global: { previewStackIsolation: true },
-      components: {
-        "public-web": { resources: { requests: { memory: "1024Mi" } } },
-        marketplace: { resources: { requests: { memory: "1152Mi" } } },
-        "admin-web": { resources: { requests: { memory: "832Mi" } } },
-        "platform-api": { resources: { requests: { memory: "640Mi" } } },
-        "platform-worker": { resources: { requests: { memory: "832Mi" } } },
-        "platform-bootstrap": { resources: { requests: { memory: "1152Mi" } } },
-      },
-      previewPostgres: { resources: { requests: { memory: "448Mi" } } },
+  it("pins the disposable preview database to the PostgreSQL 18 pgvector mirror", () => {
+    const { sources } = JSON.parse(readFileSync(path.join(repoRoot, "scripts/ci-image-sources.json"), "utf8"));
+    const { mirror, tag, digest } = sources.find(({ id }) => id === "pgvector-18");
+    expect(buildPlatformHelmPreviewValues().previewPostgres.image).toEqual({
+      repository: mirror,
+      tag: `${tag}@${digest}`,
+    });
+  });
+
+  // public-web left the preview with its retirement; the Corten public app serves the public site.
+  it("reserves the D5-R measured peaks with equal memory limits for all five preview workloads", () => {
+    const values = buildPlatformHelmPreviewValues();
+    const rendered = readFileSync(path.join(repoRoot, chartPreviewValuesRelativePath), "utf8");
+    expect(values.global).toEqual({ previewStackIsolation: true });
+    expect(parseYaml(rendered)).toEqual(values);
+    expect(rendered).toContain("43338035023");
+    const measuredBytes = {
+      "admin-web": 871866368,
+      "platform-api": 1248432128,
+      "platform-worker": 840187904,
+      "platform-bootstrap": 793718784,
+      previewPostgres: 407904256,
     };
-    expect(buildPlatformHelmPreviewValues()).toEqual(expected);
-    expect(parseYaml(readFileSync(path.join(repoRoot, chartPreviewValuesRelativePath), "utf8"))).toEqual(expected);
-    const runtimeRequest = Object.entries(expected.components)
+    const expectedMi = [960, 1408, 960, 896, 512];
+    for (const [index, [name, bytes]] of Object.entries(measuredBytes).entries()) {
+      const resources = (values.components[name] ?? values[name]).resources;
+      const floor = name === "admin-web" ? 256 : 512;
+      const memoryMi = Math.max(floor, Math.ceil((1.15 * bytes) / (1024 * 1024 * 64)) * 64);
+      expect(memoryMi).toBe(expectedMi[index]);
+      expect(resources).toEqual({
+        requests: { cpu: name === "platform-bootstrap" ? "250m" : "100m", memory: `${memoryMi}Mi` },
+        limits: { memory: `${memoryMi}Mi` },
+      });
+      expect(memoryMi % 64).toBe(0);
+      expect(memoryMi).toBeGreaterThanOrEqual(floor);
+    }
+    expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 4));
+    const runtimeRequest = Object.entries(values.components)
       .filter(([name]) => name !== "platform-bootstrap")
-      .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 448);
-    expect(runtimeRequest).toBe(4928);
-    expect(448 + mebibytes(expected.components["platform-bootstrap"].resources.requests.memory)).toBe(1600);
-    expect(runtimeRequest).toBeLessThanOrEqual(6002);
+      .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 512);
+    // Was 5056 with public-web's 1216Mi.
+    expect(runtimeRequest).toBe(3840);
+    expect(512 + mebibytes(values.components["platform-bootstrap"].resources.requests.memory)).toBe(1408);
   });
 
   it("checks both missing and stale generated preview values", () => {
@@ -452,19 +474,13 @@ describe("render platform Helm values", () => {
     }
   });
 
-  it("scaffolds the six current DOKS runtime components", () => {
+  it("scaffolds the four current DOKS runtime components", () => {
     const values = buildPlatformHelmValues({ repoRoot });
-    const expectedNames = [
-      "admin-web",
-      "marketplace",
-      "platform-api",
-      "platform-bootstrap",
-      "platform-worker",
-      "public-web",
-    ];
+    // The Corten apps are environment components; public-web is retired.
+    const expectedNames = ["admin-web", "platform-api", "platform-bootstrap", "platform-worker"];
 
     expect(Object.keys(values.components).sort()).toEqual(expectedNames);
-    expect(Object.values(values.components).filter((component) => component.kind === "service")).toHaveLength(4);
+    expect(Object.values(values.components).filter((component) => component.kind === "service")).toHaveLength(2);
     expect(Object.values(values.components).filter((component) => component.kind === "worker")).toHaveLength(1);
     expect(Object.values(values.components).filter((component) => component.kind === "job")).toHaveLength(1);
     expect(values.doksIngress).toMatchObject({
@@ -480,10 +496,10 @@ describe("render platform Helm values", () => {
     });
     expect(values.previewPostgres).toMatchObject({
       enabled: false,
-      // Must match local dev and CI DB-test containers: the discovery schema
-      // bootstrap requires the pgvector extension, which postgres:*-alpine
-      // images do not ship.
-      image: { repository: "pgvector/pgvector", tag: "pg16" },
+      image: {
+        repository: "pgvector/pgvector",
+        tag: "pg16",
+      },
       service: { port: 5432 },
       secretName: "chase-sets-preview-postgres",
       storage: { emptyDir: {} },
@@ -495,7 +511,7 @@ describe("render platform Helm values", () => {
         .filter(([, component]) => component.managedPostgresCa)
         .map(([name]) => name)
         .sort(),
-    ).toEqual(["marketplace", "platform-api", "platform-bootstrap", "platform-worker"]);
+    ).toEqual(["platform-api", "platform-bootstrap", "platform-worker"]);
   });
 
   it("auto-enrolls database Secret consumers and rejects unknown composer shapes", () => {
@@ -519,12 +535,12 @@ describe("render platform Helm values", () => {
   it("pins commands, ports, and source count expressions in the DOKS runtime values", () => {
     const values = buildPlatformHelmValues({ repoRoot });
 
-    expect(values.components["public-web"].command).toBe("pnpm --filter @chase-sets/app-public-web run start");
-    expect(values.components.marketplace.command).toBe("pnpm --filter @chase-sets/app-marketplace-web run start");
+    expect(values.components["admin-web"].command).toBe("pnpm --filter @chase-sets/app-admin-web run start");
+    expect(values.components["platform-api"].command).toBe(
+      "pnpm --filter @chase-sets/app-platform-api run start:production",
+    );
     expect(values.components["platform-api"].port).toBe(8080);
     expect(values.components["platform-worker"].port).toBe(8080);
-    expect(values.components["public-web"].source.instanceCountExpression).toBe("local.public_web_instances");
-    expect(values.components.marketplace.source.instanceCountExpression).toBe("local.marketplace_web_instances");
     expect(values.components["platform-api"].source.instanceCountExpression).toBe("local.api_instances");
     expect(values.components["platform-worker"].source.instanceCountExpression).toBe("local.worker_instances");
     expect(values.components["platform-bootstrap"].source.instanceCountExpression).toBe("1");
@@ -539,12 +555,6 @@ describe("render platform Helm values", () => {
     expect(platformHelmFullname()).toBe("chase-sets-platform-chase-sets-platform");
     expect(platformHelmComponentName("platform-api")).toBe("chase-sets-platform-chase-sets-platform-platform-api");
     expect(componentEnvValue(values.components["admin-web"], "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
-      "http://chase-sets-platform-chase-sets-platform-platform-api:8080",
-    );
-    expect(componentEnvValue(values.components.marketplace, "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
-      "http://chase-sets-platform-chase-sets-platform-platform-api:8080",
-    );
-    expect(componentEnvValue(values.components["public-web"], "CHASE_SETS_INTERNAL_API_ORIGIN")).toBe(
       "http://chase-sets-platform-chase-sets-platform-platform-api:8080",
     );
   });
@@ -676,11 +686,21 @@ describe("render platform Helm values", () => {
     expect(stagingValues.components["platform-api"]).toEqual({
       ...doksStagingApiOverrides,
       env: [
-        ...baselineValues.components["platform-api"].env,
+        ...baselineValues.components["platform-api"].env.map((entry) => ({
+          ...entry,
+          ...(entry.name === "EBAY_APPLICATION_CLIENT_ID" ? { secretKey: "EBAY_SANDBOX_APP_ID" } : {}),
+          ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
+        })),
+        { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
           secret: true,
           secretKey: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
+        },
+        {
+          name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+          secret: true,
+          secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
         },
       ],
     });
@@ -717,22 +737,12 @@ describe("render platform Helm values", () => {
     });
   });
 
-  it("reserves staging marketplace memory and preserves one Ready replica during rollout", () => {
-    const staging = buildPlatformHelmStagingValues();
-    const marketplace = staging.components.marketplace;
-    expect(marketplace.replicas).toBe(1);
-    expect(marketplace.resources).toEqual({
-      requests: { cpu: "200m", memory: "1280Mi" },
-      limits: { cpu: "1", memory: "1536Mi" },
-    });
-    expect(marketplace.rollout).toMatchObject({
-      enabled: true,
-      canary: { maxSurge: 1, maxUnavailable: 0 },
-    });
-    expect(marketplace.strategy).toEqual({
-      type: "RollingUpdate",
-      rollingUpdate: { maxSurge: 1, maxUnavailable: 0 },
-    });
+  it("has no marketplace-web component, and keeps the chart's one-Ready-replica rollout support", () => {
+    // The Corten marketplace serves the marketplace hosts and marketplace-web is gone, so no environment names it.
+    expect(buildPlatformHelmValues().components.marketplace).toBeUndefined();
+    expect(buildPlatformHelmStagingValues().components.marketplace).toBeUndefined();
+    expect(buildPlatformHelmProductionValues().components.marketplace).toBeUndefined();
+    expect(buildPlatformHelmPreviewValues().components.marketplace).toBeUndefined();
     const rolloutTemplate = readChartFiles(["templates/rollout.yaml"])[0];
     expect(rolloutTemplate).toContain('hasKey $component.rollout.canary "maxSurge"');
     expect(rolloutTemplate).toContain('hasKey $component.rollout.canary "maxUnavailable"');
@@ -771,8 +781,6 @@ spec:
       maxSurge: 1
       maxUnavailable: 0`;
     expect(stagingRolloutCapture).toContain("maxUnavailable: 0");
-    expect(buildPlatformHelmValues().components.marketplace.strategy).toBeUndefined();
-    expect(buildPlatformHelmProductionValues().components.marketplace.strategy).toBeUndefined();
   });
 
   it("merges base + staging platform-api values into the same tolerant-liveness/strict-readiness shape Helm would render", () => {
@@ -838,7 +846,7 @@ spec:
       failureThreshold: 6,
     };
 
-    for (const name of ["admin-web", "marketplace", "public-web"]) {
+    for (const name of ["admin-web"]) {
       const component = values.components[name];
       expect(component.livenessPath, `${name} should get the tolerant /health/live livenessPath`).toBe("/health/live");
       expect(component.livenessProbe, `${name} should get the tolerant livenessProbe timings`).toEqual(
@@ -850,11 +858,8 @@ spec:
     }
 
     // Readiness stays strict and unchanged: traffic gating and rollout
-    // behavior are not touched by the liveness fix (public-web's DigitalOcean
-    // health_check http_path is "/" today, predating this change; the other
-    // two use their own `health/ready` route).
-    expect(values.components["public-web"].healthPath).toBe("/");
-    expect(values.components.marketplace.healthPath).toBe("/health/ready");
+    // behavior are not touched by the liveness fix (admin-web uses its own
+    // `health/ready` route).
     expect(values.components["admin-web"].healthPath).toBe("/health/ready");
   });
 
@@ -939,12 +944,18 @@ spec:
       "www.staging.chasesets.com",
       "marketplace.staging.chasesets.com",
       "admin.staging.chasesets.com",
+      "admin-corten.staging.chasesets.com",
+      "marketplace-corten.staging.chasesets.com",
+      "public-corten.staging.chasesets.com",
     ]);
     expect(Object.fromEntries(doksIngress.hosts.map((host) => [host.host, host.paths.at(-1)]))).toEqual({
-      "staging.chasesets.com": { path: "/", service: "marketplace" },
-      "www.staging.chasesets.com": { path: "/", service: "public-web" },
-      "marketplace.staging.chasesets.com": { path: "/", service: "marketplace" },
-      "admin.staging.chasesets.com": { path: "/", service: "admin-web" },
+      "staging.chasesets.com": { path: "/", service: "marketplace-corten" },
+      "www.staging.chasesets.com": { path: "/", service: "public-corten" },
+      "marketplace.staging.chasesets.com": { path: "/", service: "marketplace-corten" },
+      "admin.staging.chasesets.com": { path: "/", service: "admin-corten" },
+      "admin-corten.staging.chasesets.com": { path: "/", service: "admin-corten" },
+      "marketplace-corten.staging.chasesets.com": { path: "/", service: "marketplace-corten" },
+      "public-corten.staging.chasesets.com": { path: "/", service: "public-corten" },
     });
     expect(doksIngress.hosts[0].paths.map((route) => route.path)).toEqual([
       "/.well-known",
@@ -959,6 +970,39 @@ spec:
       "/",
     ]);
     expect(doksIngress.hosts[0].paths.slice(0, -1).every((route) => route.service === "platform-api")).toBe(true);
+  });
+
+  it("serves admin.staging and admin.chasesets.com from admin-corten, whatever a leftover variable says", () => {
+    const adminServing = (environment, env) =>
+      Object.fromEntries(
+        buildDoksIngressValues({
+          environment,
+          env: { DOKS_INGRESS_TARGET: "203.0.113.10", PRODUCTION_DOKS_INGRESS_TARGET: "203.0.113.20", ...env },
+        })
+          .hosts.filter(({ host }) => host.startsWith("admin"))
+          .map(({ host, paths }) => [host, paths.at(-1).service]),
+      );
+    const leftovers = [
+      {},
+      { STAGING_ADMIN_APP: "admin-web" },
+      { PRODUCTION_ADMIN_APP: "admin-web" },
+      { STAGING_ADMIN_APP: "not-an-app", PRODUCTION_ADMIN_APP: "not-an-app" },
+    ];
+    for (const env of leftovers) {
+      expect(adminServing("staging", env)).toEqual({
+        "admin.staging.chasesets.com": "admin-corten",
+        "admin-corten.staging.chasesets.com": "admin-corten",
+      });
+      expect(adminServing("production", env)).toEqual({ "admin.chasesets.com": "admin-corten" });
+    }
+    // No ingress path on staging or production routes to admin-web any more.
+    for (const environment of ["staging", "production"]) {
+      const services = buildDoksIngressValues({
+        environment,
+        env: { DOKS_INGRESS_TARGET: "203.0.113.10", PRODUCTION_DOKS_INGRESS_TARGET: "203.0.113.20" },
+      }).hosts.flatMap(({ paths }) => paths.map(({ service }) => service));
+      expect(services, environment).not.toContain("admin-web");
+    }
   });
 
   // #9985: the browser extension's connector credential mount
@@ -1014,15 +1058,19 @@ spec:
       "www.staging.chasesets.com",
       "marketplace.staging.chasesets.com",
       "admin.staging.chasesets.com",
+      "admin-corten.staging.chasesets.com",
+      "marketplace-corten.staging.chasesets.com",
+      "public-corten.staging.chasesets.com",
     ]);
 
-    // #5564: this is the canonical DOKS-served staging topology — exactly 4
-    // hosts, none of them the legacy landing-/marketplace-/admin-staging
+    // The staging pilots add a fifth, sixth and seventh host, none of them the legacy landing-/marketplace-/admin-staging
     // redirect hostnames (those were retired outright, not rewired to DOKS;
     // see #5568). The deploy-blocking ingress-wait gate in
-    // .github/workflows/platform-production.yml probes exactly this host set
-    // (guarded in digitalocean-platform-config.test.mjs) and must never
-    // regress to including a legacy hostname.
+    // .github/workflows/platform-production.yml probes this host set
+    // (guarded in digitalocean-platform-config.test.mjs), with the
+    // admin-corten, marketplace-corten and public-corten hosts read through
+    // their /health/ready paths.
+    // It must never regress to including a legacy hostname.
     for (const host of stagingValues.doksIngress.hosts.map((entry) => entry.host)) {
       expect(host).not.toMatch(/^(landing|marketplace|admin)-staging\./);
     }
@@ -1050,7 +1098,7 @@ spec:
     });
     expect(doksIngress.hosts.find((host) => host.host === "chasesets.com").paths.at(-1)).toEqual({
       path: "/",
-      service: "public-web",
+      service: "public-corten",
     });
     expect(doksIngress.hosts.some((host) => host.host.startsWith("marketplace."))).toBe(false);
   });
@@ -1105,10 +1153,34 @@ spec:
       "pr-123-admin.preview.chasesets.com",
     ]);
     expect(Object.fromEntries(previewIngress.hosts.map((host) => [host.host, host.paths.at(-1)]))).toEqual({
-      "pr-123.preview.chasesets.com": { path: "/", service: "public-web" },
-      "pr-123-marketplace.preview.chasesets.com": { path: "/", service: "marketplace" },
+      // No public web app runs in a preview: the public host is an API origin, like the marketplace host.
+      "pr-123.preview.chasesets.com": { path: "/", service: "platform-api" },
+      "pr-123-marketplace.preview.chasesets.com": { path: "/", service: "platform-api" },
       "pr-123-admin.preview.chasesets.com": { path: "/", service: "admin-web" },
     });
+  });
+
+  it("keeps each preview's marketplace host as its API origin, so its provider webhook URLs do not change", () => {
+    // No marketplace app runs in a preview, but the provider webhooks, the Stripe and Auth base URLs and cleanup
+    // all name https://<preview>-marketplace.preview.chasesets.com. The host stays, and every path on it reaches
+    // platform-api.
+    for (const previewIdentifier of ["pr-123", "gate-123456-2"]) {
+      const host = buildPreviewDoksIngressValues({ previewIdentifier }).hosts.find(
+        (entry) => entry.host === `${previewIdentifier}-marketplace.preview.chasesets.com`,
+      );
+      expect(host, previewIdentifier).toBeDefined();
+      expect(new Set(host.paths.map((entry) => entry.service))).toEqual(new Set(["platform-api"]));
+    }
+    expect(
+      PROVIDER_WEBHOOK_PATHS.map((webhookPath) => `https://pr-123-marketplace.preview.chasesets.com${webhookPath}`),
+    ).toEqual([
+      "https://pr-123-marketplace.preview.chasesets.com/api/payments/provider/webhooks",
+      "https://pr-123-marketplace.preview.chasesets.com/api/settlement/provider/money-movement/webhooks",
+      "https://pr-123-marketplace.preview.chasesets.com/api/fulfillment/provider/postage/webhooks",
+      "https://pr-123-marketplace.preview.chasesets.com/api/notifications/provider/email/webhooks",
+      "https://pr-123-marketplace.preview.chasesets.com/api/notifications/provider/mobile-messaging/webhooks",
+      "https://pr-123-marketplace.preview.chasesets.com/api/channels-webhooks/ebay/account-deletion",
+    ]);
   });
 
   it("every preview namespace references the same shared wildcard TLS secret name (#4857)", () => {
@@ -1217,7 +1289,7 @@ spec:
     // Scoped to platform-api: the worker's readiness only gates its rollout,
     // and other components keep the Kubernetes default readiness timing.
     const values = buildPlatformHelmValues({ repoRoot });
-    for (const name of ["platform-worker", "admin-web", "marketplace", "public-web", "platform-bootstrap"]) {
+    for (const name of ["platform-worker", "admin-web", "platform-bootstrap"]) {
       expect(
         values.components[name].readinessProbe,
         `${name} should not get a readinessProbe override`,
@@ -1239,7 +1311,7 @@ spec:
   it("scaffolds Rollouts for public traffic owners and keeps them disabled by default", () => {
     const values = buildPlatformHelmValues({ repoRoot });
 
-    expect(values.components["public-web"].rollout).toMatchObject({
+    expect(values.components["platform-api"].rollout).toMatchObject({
       enabled: false,
       canary: {
         canaryServiceSuffix: "canary",
@@ -1253,8 +1325,6 @@ spec:
       },
       analysis: { enabled: false, path: "/health/ready", count: 5, failureLimit: 2 },
     });
-    expect(values.components.marketplace.rollout).toEqual(values.components["public-web"].rollout);
-    expect(values.components["platform-api"].rollout).toEqual(values.components["public-web"].rollout);
 
     expect(values.components["admin-web"].rollout).toBeUndefined();
     expect(values.components["platform-worker"].rollout).toBeUndefined();
@@ -1268,11 +1338,9 @@ spec:
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
       "admin-web": 5,
-      marketplace: 12,
-      "platform-api": 132,
+      "platform-api": 133,
       "platform-bootstrap": 59,
-      "platform-worker": 134,
-      "public-web": 13,
+      "platform-worker": 133,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
@@ -1321,7 +1389,7 @@ spec:
     expect(chartText).toContain("kind: Certificate");
     expect(chartText).not.toContain("ExternalSecret");
     expect(chartText).not.toContain("SecretProviderClass");
-    expect(rolloutStates).toEqual([false, false, false]);
+    expect(rolloutStates).toEqual([false]);
     expect(chartText).toContain("helm.sh/hook");
     expect(chartText).toContain("activeDeadlineSeconds");
     expect(chartText).toContain("bootstrap-quiesce.mjs");
@@ -1353,8 +1421,6 @@ spec:
 
     expect(values.global.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
     expect(privateComponents).toEqual([
-      { name: "public-web", kind: "service" },
-      { name: "marketplace", kind: "service" },
       { name: "admin-web", kind: "service" },
       { name: "platform-api", kind: "service" },
       { name: "platform-worker", kind: "worker" },
@@ -1449,19 +1515,36 @@ spec:
     // and the add-ons were restarted under the pressure.
     const production = buildPlatformHelmProductionValues({ repoRoot });
     const expectedRequests = {
-      "admin-web": { cpu: "100m", memory: "256Mi" },
-      marketplace: { cpu: "200m", memory: "256Mi" },
       "platform-api": { cpu: "250m", memory: "512Mi" },
       "platform-worker": { cpu: "200m", memory: "512Mi" },
-      "public-web": { cpu: "200m", memory: "256Mi" },
     };
 
     expect(production.components, "production overlay must carry per-component resources").toBeDefined();
-    // Exactly the five long-lived app components. platform-bootstrap is a
+    // Exactly the two long-lived platform app components. platform-bootstrap is a
     // short pre-rollout hook that finishes before the cutover it guards, so
     // reserving a node share for it would only shrink what the app pods can
     // land on.
-    expect(Object.keys(production.components).sort()).toEqual(Object.keys(expectedRequests).sort());
+    // The Corten admin, marketplace and public apps are the only other running components, each with its own
+    // Burstable 100m / 128Mi request. They always serve admin.chasesets.com, marketplace.chasesets.com and the apex
+    // and www, so admin-web is rendered disabled; the base values carry no public-web.
+    expect(Object.keys(production.components).sort()).toEqual(
+      [...Object.keys(expectedRequests), "admin-corten", "admin-web", "marketplace-corten", "public-corten"].sort(),
+    );
+    expect(production.components["admin-web"]).toEqual({ enabled: false });
+    expect(production.components).not.toHaveProperty("public-web");
+    for (const pilot of ["admin-corten", "marketplace-corten", "public-corten"]) {
+      expect(production.components[pilot].resources).toEqual({
+        requests: { cpu: "100m", memory: "128Mi" },
+        limits: { cpu: "1", memory: "512Mi" },
+      });
+    }
+    const summed = Object.values(production.components).reduce(
+      (total, { resources }) => total + (resources ? millicores(resources.requests.cpu) : 0),
+      0,
+    );
+    // Every app pod and the three Corten apps together still fit one 1900m-allocatable runtime node.
+    expect(summed).toBe(750);
+    expect(summed).toBeLessThan(1900);
 
     for (const [name, requests] of Object.entries(expectedRequests)) {
       const { resources } = production.components[name];
@@ -1497,9 +1580,9 @@ spec:
       0,
     );
 
-    expect(totalMillicores).toBe(950);
-    expect(totalMemoryKi).toBe(1835008);
-    // Headroom left on that node for the add-ons: 950m CPU and 1239884Ki.
+    expect(totalMillicores).toBe(450);
+    expect(totalMemoryKi).toBe(1048576);
+    // Headroom left on that node for the add-ons: 1450m CPU and 2026316Ki.
     expect(1900 - totalMillicores).toBeGreaterThanOrEqual(900);
     expect(3074892 - totalMemoryKi).toBeGreaterThanOrEqual(1024 * 1024);
 
@@ -1529,7 +1612,7 @@ spec:
 
     expect(production.components, "production overlay must carry per-component spread").toBeDefined();
 
-    for (const name of ["admin-web", "marketplace", "platform-api", "platform-worker", "public-web"]) {
+    for (const name of ["platform-api", "platform-worker"]) {
       // ScheduleAnyway, not DoNotSchedule: a rolling cutover with one
       // schedulable node must still place the replacement pod rather than hang
       // Pending. The exact-equality also pins the absence of `labelSelector` --
@@ -1565,7 +1648,8 @@ spec:
     );
 
     const [generated] = readChartFiles(["values.production.yaml"]);
-    expect(generated.split("\n").filter((line) => line.trim() === "topologySpreadConstraints:")).toHaveLength(5);
+    // admin-web is disabled in production, and marketplace-web and public-web are gone, so they carry no spread.
+    expect(generated.split("\n").filter((line) => line.trim() === "topologySpreadConstraints:")).toHaveLength(2);
     expect(generated).toContain(
       [
         "    topologySpreadConstraints:",

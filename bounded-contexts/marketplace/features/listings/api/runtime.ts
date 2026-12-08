@@ -1,4 +1,6 @@
 import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { createListingTargetRuntime } from "./target-runtime";
+import type { ListingTargetServices } from "./target-contracts";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
@@ -7,7 +9,7 @@ import { createPassthroughDomainEventCodec, type DomainEventCodec } from "@chase
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { applyEvents, type DomainEvent } from "@chase-sets/event-core/domain";
-import type { EventStoreError } from "@chase-sets/event-core/event-store";
+import { createEventStoreError, type EventStoreError } from "@chase-sets/event-core/event-store";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext, GlobalPosition } from "@chase-sets/event-core/storage";
@@ -44,6 +46,8 @@ import type {
   MarketplaceAnonymousListingDraftIntent,
   MarketplaceBulkListingPriceUpdateInput,
   MarketplaceBulkListingPriceUpdateOutcome,
+  MarketplaceListingBatchFamily,
+  MarketplaceListingBatchResult,
   MarketplaceListingFeeLockReportEntry,
   MarketplaceListingFeeHistoryEntry,
   MarketplaceListingTermsPreview,
@@ -51,6 +55,8 @@ import type {
 } from "../ui/contracts";
 import {
   activeListingPhotos,
+  assertListingCertificationNumberForPublication,
+  assertListingShippingMeasure,
   assertNativeListingCommand,
   decideMarketplaceListing,
   evolveMarketplaceListing,
@@ -64,7 +70,8 @@ import {
   type InventoryCapacityRecoveryBlock,
 } from "../domain/domain";
 import { evaluateListingEvidenceReadiness } from "../domain/listing-evidence-readiness";
-import { resolveListingEvidenceRequirements } from "./evidence-requirement-resolver";
+import { createListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
+import { resolveListingEvidenceEvaluation, resolveListingEvidenceRequirements } from "./evidence-requirement-resolver";
 import {
   assertEvidenceCountAndBytesWithinBudget,
   DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
@@ -75,7 +82,6 @@ import {
   selectEvidenceGarbageCollectionTargets,
   type EvidenceGarbageCollectionEntry,
 } from "../domain/evidence-garbage-collection";
-import { createListingPublishedCsatOutcomeFact } from "./request-support/customer-feedback-outcome-fact";
 import { marketplaceListingGatePolicy, type MarketplaceListingGatePolicyValue } from "../domain/listing-gate-policy";
 import { marketplaceListingBulkPriceUpdatePolicy } from "../domain/bulk-price-update-policy";
 import { assertSafeAuthoredText } from "../../reviews/domain/authored-text-safeguard";
@@ -93,7 +99,7 @@ import {
   marketplaceListingEvidencePolicy,
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
-import { normalizeListingPhoto } from "./listing-photo-normalization";
+import { listingPhotoStorageBaseKey, normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   decideSellerListingAvailability,
@@ -105,6 +111,7 @@ import {
   type SellerListingAvailabilityEvent,
   type SellerListingAvailabilityReasonCategory,
   type SellerListingAvailabilityState,
+  type AwayScope,
 } from "../domain/seller-listing-availability";
 import {
   decideSellerOrderCapacity,
@@ -122,10 +129,21 @@ import {
   listingAttempt,
   listingAttemptMetadata,
   readListingAttemptReceipt,
-  runListingAttempt,
   stampListingAttemptEvents,
   type ListingAttempt,
 } from "./listing-attempt";
+import {
+  assertListingBatchId,
+  assertPreparedListingAttempt,
+  lookupListingBatch as lookupPersistedListingBatch,
+  runBoundListingAttempt as runListingAttempt,
+  runListingBatch,
+  type ListingBatchDecision,
+  type ListingBatchTarget,
+} from "./listing-batch";
+import { createListingRecovery } from "./listing-recovery";
+import { MarketplaceListingRequestError } from "./listing-request-error";
+import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import {
   getInventoryItemSupply,
   getMarketplaceAccountRisk,
@@ -156,7 +174,7 @@ const LISTING_PHOTO_JPEG_MAX_BYTES = 15_000_000;
  * snapshot with a different schema version is ignored -- load() falls back
  * to full replay, exactly as if no snapshot existed.
  */
-const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 9;
+const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 10;
 /**
  * Marketplace listings are m113's proven-hot aggregate: reprice-heavy
  * listings accumulate hundreds of `UpdateListingPrice` events, and every
@@ -182,6 +200,40 @@ function assert(condition: unknown, message: string): asserts condition {
   }
 }
 
+/** At most this many Listing targets per lifecycle batch. */
+export const MARKETPLACE_LISTING_BATCH_MAX_TARGETS = 500;
+
+const listingBatchUnknownDecision: ListingBatchDecision = {
+  outcome: "unknown",
+  version: 0,
+  message: "The target's outcome is unknown; retry the batch.",
+};
+
+/**
+ * A failed batch target is terminal only when the failure provably wrote nothing: a changed request or a stale
+ * stream version is `conflict`, a domain or request rejection is `error`. Anything else (infrastructure, an
+ * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives.
+ */
+function listingBatchFailure(error: unknown, version = 0): ListingBatchDecision {
+  const message = error instanceof Error ? error.message : "Listing batch target failed.";
+  if (error instanceof MarketplaceAttemptError) {
+    const outcome =
+      error.code === "attempt_conflict" ? "conflict" : error.code === "invalid_attempt" ? "error" : "unknown";
+    return { outcome, version, message };
+  }
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  const rejected =
+    error instanceof MarketplaceListingDomainError ||
+    error instanceof MarketplaceListingRequestError ||
+    error instanceof TypedIdBoundaryDomainError ||
+    error instanceof MarketplaceSalesFeeQuoteStaleError ||
+    error instanceof MarketplaceListingEvidenceIncompleteError ||
+    // The runtime's own precondition asserts throw plain errors before any append.
+    (error instanceof Error && error.constructor === Error && code === undefined);
+  return { outcome: rejected ? "error" : "unknown", version, message };
+}
+
 export class MarketplaceSalesFeeQuoteStaleError extends Error {
   public constructor(public readonly currentQuote: MarketplaceListingTermsPreview) {
     super("Fee quote is stale. Refresh the fee preview before continuing.");
@@ -203,7 +255,40 @@ export { marketplaceListingCommandTypes as marketplaceListingCommandInventory } 
  * The shipped Listing carrier: `idempotencyKey` stamps the command's owner-stream events and
  * `requestHash`, when supplied, must equal the canonical request. Omitted only by proved internal exemptions.
  */
-export type MarketplaceListingAttemptParams = Readonly<{ idempotencyKey?: string; requestHash?: string }>;
+export type MarketplaceListingAttemptParams = Readonly<{ idempotencyKey: string; requestHash?: string }>;
+
+/** One bulk lifecycle or seller batch; seller families carry exactly one target, the seller account. */
+export type MarketplaceListingBatchInput = Readonly<{ accountId: string; batchId: string }> &
+  (
+    | Readonly<{ family: "listing.pause" | "listing.withdraw"; listingIds: readonly string[] }>
+    | Readonly<{
+        family: "seller.availability";
+        availability:
+          | Readonly<{ status: "available" }>
+          | Readonly<{
+              status: "unavailable";
+              reasonCategory: SellerListingAvailabilityReasonCategory | null;
+              availableAgainOn: string | null;
+              availableAgainAt?: string | null;
+            }>;
+      }>
+    | Readonly<{
+        family: "seller.away";
+        away:
+          | Readonly<{ action: "cancel" }>
+          | Readonly<{
+              action: "schedule";
+              reasonCategory: SellerListingAvailabilityReasonCategory;
+              startsAt: string;
+              endsAt: string | null;
+            }>;
+      }>
+    | Readonly<{ family: "seller.order-capacity"; maxOpenOrders: number | null }>
+  );
+
+export type MarketplaceAuthoritativeListing =
+  | Readonly<{ kind: "absent" }>
+  | Readonly<{ kind: "present"; state: MarketplaceListingState; version: number }>;
 
 type MarketplaceCreateListingParams = MarketplaceListingAttemptParams &
   Readonly<{
@@ -235,7 +320,11 @@ type MarketplaceCreateListing = {
   (params: MarketplaceCreateListingParams, context: EventStoreContext): Promise<MarketplaceCreateListingResult>;
 };
 
-export type MarketplaceListingServices = Readonly<{
+export type MarketplaceListingServices = MarketplaceListingCoreServices &
+  ListingTargetServices &
+  ReturnType<typeof createListingRecovery>;
+
+type MarketplaceListingCoreServices = Readonly<{
   operatorUnlistListing: (
     params: Readonly<{
       listingId: ListingId;
@@ -274,7 +363,6 @@ export type MarketplaceListingServices = Readonly<{
       catalogItemId: string;
       productId: string;
       selectedOptions: readonly { dimensionId: string; optionId: string }[];
-      gradedCard?: MarketplaceListingState["gradedCard"];
       storageLocationId: string;
       storageLocationName: string;
       shipFromCode: string;
@@ -290,7 +378,12 @@ export type MarketplaceListingServices = Readonly<{
       listingPhotoUploads?: readonly MarketplaceListingPhotoUpload[] | null;
     }>,
     context: EventStoreContext,
-  ) => Promise<{ listingId: ListingId; version: number; feeQuoteFingerprint: string }>;
+  ) => Promise<{
+    listingId: ListingId;
+    version: number;
+    feeQuoteFingerprint: string;
+    recordedGradedCard?: NonNullable<MarketplaceListingState["gradedCard"]> & { certificationNumber: null };
+  }>;
   createListingFromInventorySnapshot: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
@@ -430,6 +523,8 @@ export type MarketplaceListingServices = Readonly<{
         priceAmount: string;
         priceCurrencyCode: string;
         feeQuoteFingerprint?: string | null;
+        /** System callers bind the repair to the stream version they decided from; a moved stream conflicts. */
+        expectedVersion?: number;
       }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
@@ -461,10 +556,36 @@ export type MarketplaceListingServices = Readonly<{
   applyBulkListingPriceUpdates: (
     params: Readonly<{
       accountId: string;
+      /**
+       * The batch identity whose terminal vector Marketplace persists; each update's attempt defaults to it.
+       * Omitted only by the exempt repricing engine (`repricing:` keys) and keyless internal callers.
+       */
+      batchId?: string;
       updates: readonly MarketplaceBulkListingPriceUpdateInput[];
     }>,
     context: EventStoreContext,
   ) => Promise<readonly MarketplaceBulkListingPriceUpdateOutcome[]>;
+  /**
+   * One bulk lifecycle or seller batch: one batch id, one target attempt per target (the batch id bound to that
+   * target), and a persisted terminal vector. A retry returns every terminal target as recorded and re-drives only
+   * the targets the vector holds as `unknown`.
+   */
+  applyListingBatch: (
+    params: MarketplaceListingBatchInput,
+    context: EventStoreContext,
+  ) => Promise<MarketplaceListingBatchResult>;
+  /** The persisted terminal vector of a batch, or null when it never recorded one; read-only. */
+  lookupListingBatch: (
+    params: Readonly<{ accountId: string; family: MarketplaceListingBatchFamily; batchId: string }>,
+  ) => Promise<MarketplaceListingBatchResult | null>;
+  /**
+   * A Listing's complete authoritative stream for seed and clamp decisions that must never trust a projection.
+   * An empty stream is `absent`; a history that does not open with this Listing's creation for this owner, or
+   * cannot be folded, throws `history_incomplete` so the caller writes nothing.
+   */
+  readAuthoritativeListing: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<MarketplaceAuthoritativeListing>;
   updateListingQuantityCap: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
@@ -485,12 +606,23 @@ export type MarketplaceListingServices = Readonly<{
       }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
+  setListingCertificationNumber: (
+    params: MarketplaceListingAttemptParams &
+      Readonly<{
+        accountId: string;
+        listingId: string;
+        certificationNumber: string;
+      }>,
+    context: EventStoreContext,
+  ) => Promise<{ listingId: string; version: number }>;
   publishListing: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
         accountId: string;
         listingId: string;
         feeQuoteFingerprint?: string | null;
+        /** System callers bind the publication to the stream version they decided from; a moved stream conflicts. */
+        expectedVersion?: number;
       }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
@@ -499,19 +631,29 @@ export type MarketplaceListingServices = Readonly<{
       Readonly<{
         accountId: string;
         listingId: string;
-        reason?: "seller" | "policy-input-missing";
+        reason?: "seller" | "policy-input-missing" | "channel-inbound-dark";
+        /** System callers bind the pause to the stream version they decided from; a moved stream conflicts. */
+        expectedVersion?: number;
       }>,
     context: EventStoreContext,
-  ) => Promise<{ listingId: string; version: number }>;
+  ) => Promise<{ listingId: string; version: number; noOp?: true }>;
   withdrawListing: (
-    params: MarketplaceListingAttemptParams & Readonly<{ accountId: string; listingId: string }>,
+    params: MarketplaceListingAttemptParams &
+      Readonly<{
+        accountId: string;
+        listingId: string;
+        /** System callers bind the withdrawal to the stream version they decided from; a moved stream conflicts. */
+        expectedVersion?: number;
+      }>,
     context: EventStoreContext,
-  ) => Promise<{ listingId: string; version: number }>;
+  ) => Promise<{ listingId: string; version: number; noOp?: true }>;
   getSellerListingAvailability: (accountId: string) => ReturnType<typeof getSellerListingAvailability>;
   disableSellerListingAvailability: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
         accountId: string;
+        scope?: AwayScope;
+        preserveOtherSide?: boolean;
         reasonCategory: SellerListingAvailabilityReasonCategory | null;
         availableAgainOn: string | null;
         /**
@@ -574,6 +716,7 @@ export type MarketplaceListingServices = Readonly<{
         startsAt: string;
         endsAt: string | null;
         reasonCategory: SellerListingAvailabilityReasonCategory;
+        scope?: AwayScope;
       }>,
     context: EventStoreContext,
   ) => Promise<{ accountId: string; version: number }>;
@@ -743,7 +886,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     codec: listingCodec,
     initialState: () => initialMarketplaceListingState,
     evolve: evolveMarketplaceListing,
-    decide: decideMarketplaceListing,
+    decide: decideUnfencedMarketplaceListing,
     snapshots: {
       store: createPostgresAggregateSnapshotStore<MarketplaceListingState>({ db: deps.db }),
       schemaVersion: MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION,
@@ -779,14 +922,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
   function attemptFor(
     mutationKind: MarketplaceListingMutationKind,
-    params: MarketplaceListingAttemptParams & Readonly<{ accountId: string }>,
+    params: Readonly<{ idempotencyKey?: string; requestHash?: string; accountId: string }>,
     request: Record<string, unknown>,
     targetId?: string,
     listingIdOverride?: string | null,
   ): ListingAttempt | null {
-    if (params.idempotencyKey === undefined) return null;
     return listingAttempt({
-      idempotencyKey: params.idempotencyKey,
+      idempotencyKey: params.idempotencyKey ?? "",
       requestHash: params.requestHash,
       mutationKind,
       accountId: params.accountId,
@@ -805,11 +947,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       evolve: (state: State, event: Event) => State;
       codec: DomainEventCodec<Event>;
     }>,
-    input: Readonly<{ streamId: string; command: Command; context: EventStoreContext }>,
+    input: Readonly<{ streamId: string; command: Command; context: EventStoreContext; expectedVersion?: number }>,
     attempt: ListingAttempt | null,
   ): Promise<Readonly<{ state: State; version: number; newEvents: readonly Event[] }>> {
     if (!attempt) return owner.handler(input);
     const loaded = await owner.repository.load(input.streamId);
+    assertExpectedListingVersion(input.streamId, input.expectedVersion, loaded.version);
     const newEvents = owner.decide(loaded.state, input.command);
     if (newEvents.length === 0) return { state: loaded.state, version: loaded.version, newEvents };
     const storedEvents = await deps.eventStore.appendToStream({
@@ -823,6 +966,14 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     const version = storedEvents.at(-1)?.streamVersion ?? loaded.version;
     owner.repository.scheduleSnapshot?.({ streamId: input.streamId, priorVersion: loaded.version, version, state });
     return { state, version, newEvents };
+  }
+  function assertExpectedListingVersion(streamId: string, expected: number | undefined, actual: number) {
+    if (expected !== undefined && actual !== expected)
+      throw createEventStoreError("concurrency_conflict", "The Listing changed after the caller decided.", {
+        streamId,
+        expectedVersion: expected,
+        actualVersion: actual,
+      });
   }
   const listingOwner = {
     handler: commandHandler,
@@ -906,6 +1057,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     command: Extract<MarketplaceListingCommand, { type: "CreateListing" }>,
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
+    creationSource?: "inventory-import-draft",
   ): Promise<{ version: number; state: MarketplaceListingState }> {
     const appendToStreams = deps.eventStore.appendToStreams;
     assert(appendToStreams, "Atomic inventory listing registration is unavailable.");
@@ -926,7 +1078,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       }
       const discoveredListingIds =
         capacity.state.listingIds.length === 0 ? await discoverInventoryListingIds(inventoryItemId) : [];
-      const listingEvents = decideMarketplaceListing(listing.state, command);
+      const listingEvents = decideMarketplaceListing(listing.state, command, creationSource);
       const capacityEvents = decideInventoryListingCapacity(capacity.state, {
         type: "RegisterInventoryListings",
         inventoryItemId,
@@ -972,6 +1124,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         }>,
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
+    expectedListingVersion?: number,
   ): Promise<number> {
     const appendToStreams = deps.eventStore.appendToStreams;
     assert(appendToStreams, "Atomic inventory listing capacity writes are unavailable.");
@@ -982,6 +1135,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       if (listing.state.listingId === null || listing.state.accountId !== accountId) {
         throw new MarketplaceListingDomainError("listing-not-found", "Listing not found.");
       }
+      assertExpectedListingVersion(listingStreamId, expectedListingVersion, listing.version);
       assert(listing.state.inventoryItemId, "Listing inventory item is missing.");
       const inventoryItemId = listing.state.inventoryItemId;
       const capacityStreamId = inventoryListingCapacityStreamId(inventoryItemId);
@@ -1169,6 +1323,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         ...decideMarketplaceListing(applyEvents(listing, evolveMarketplaceListing, refreshed), {
           type: "PublishListing",
           readiness,
+          publishedAt: now,
         }),
       ];
     } catch {
@@ -1500,7 +1655,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       photos.push(
         await normalizeListingPhoto({
           sourceBody: upload.body,
-          storageBaseKey: `marketplace/listings/${params.accountId}/${params.listingId}/${photoId}`,
+          storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
           photoId,
           originalFilename: upload.originalFilename,
           altText: upload.altText ?? null,
@@ -1544,7 +1699,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     const cost = parseAcquisitionCostSnapshot(params.acquisitionCostAmount, params.acquisitionCostCurrencyCode);
     const address = parseShipFromAddressSnapshot(params.shipFromAddress);
     assert(address, "Ship-from address is required.");
-    await deps.db.query(
+    // A snapshot bridges projection lag for the account's own stock. Each statement changes an existing row
+    // only when that row already belongs to the snapshot's account; the condition is in the write, so a row
+    // the projection puts under another account first is not overwritten. The location goes first because
+    // an item row must never point at a location row its account does not own.
+    const location = await deps.db.query(
       `INSERT INTO marketplace_supply_locations (
          storage_location_id,
          account_id,
@@ -1555,12 +1714,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          updated_at
        ) VALUES ($1, $2, $3, $4, $5, false, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
-         account_id = EXCLUDED.account_id,
          name = EXCLUDED.name,
          ship_from_code = EXCLUDED.ship_from_code,
          ship_from_address = EXCLUDED.ship_from_address,
          is_archived = false,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at
+       WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
+       RETURNING storage_location_id`,
       [
         params.storageLocationId,
         params.accountId,
@@ -1569,7 +1729,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         JSON.stringify(address),
       ],
     );
-    await deps.db.query(
+    if (location.rows.length === 0) {
+      throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
+    }
+    const item = await deps.db.query(
       `INSERT INTO marketplace_supply_items (
          item_id,
          account_id,
@@ -1585,7 +1748,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          updated_at
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, now())
        ON CONFLICT (item_id) DO UPDATE SET
-         account_id = EXCLUDED.account_id,
          catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
          product_id = EXCLUDED.product_id,
          selected_options = EXCLUDED.selected_options,
@@ -1594,7 +1756,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          total_quantity = EXCLUDED.total_quantity,
          acquisition_cost_amount = EXCLUDED.acquisition_cost_amount,
          acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at
+       WHERE marketplace_supply_items.account_id = EXCLUDED.account_id
+       RETURNING item_id`,
       [
         params.inventoryItemId,
         params.accountId,
@@ -1608,6 +1772,47 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         cost.acquisitionCostCurrencyCode,
       ],
     );
+    if (item.rows.length === 0) {
+      throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
+    }
+  }
+
+  /** Inventory alone says how an item is graded and what it selects; a create request's own values are never written. */
+  async function resolveInventoryRecordedItem(params: Readonly<{ accountId: string; inventoryItemId: string }>) {
+    const authority = deps.inventoryItemGradedCardAuthority;
+    if (!authority) throw new Error("Inventory graded item details are unavailable.");
+    let recorded;
+    try {
+      recorded = await authority.resolve({ accountId: params.accountId, inventoryItemId: params.inventoryItemId });
+    } catch {
+      throw new Error("Inventory graded item details are unavailable.");
+    }
+    if (!recorded) {
+      throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
+    }
+    return recorded;
+  }
+
+  /** What Inventory records for the item now; a snapshot create writes these values, never the request's. */
+  async function resolveInventoryCurrentItem(
+    params: Readonly<{ accountId: string; inventoryItemId: string }>,
+    context: EventStoreContext,
+  ) {
+    const authority = deps.inventoryCurrentItemAuthority;
+    if (!authority) throw new Error("Inventory item details are unavailable.");
+    let current;
+    try {
+      current = await authority.resolve(
+        { accountId: params.accountId, inventoryItemId: params.inventoryItemId },
+        context,
+      );
+    } catch {
+      throw new Error("Inventory item details are unavailable.");
+    }
+    if (!current) {
+      throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
+    }
+    return current;
   }
 
   function stringField(data: Readonly<Record<string, unknown>>, key: string) {
@@ -1670,6 +1875,19 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     params: Parameters<MarketplaceListingServices["createListing"]>[0],
     context: EventStoreContext,
   ): Promise<MarketplaceCreateListingResult> {
+    return createListingWithSource(params, context);
+  }
+
+  /**
+   * `prepare` runs only on an attempt's first run, never on a replay, so a retry of a create that already
+   * succeeded answers its Listing even when the facts `prepare` checks have since changed.
+   */
+  async function createListingWithSource(
+    params: MarketplaceCreateListingParams,
+    context: EventStoreContext,
+    options: Readonly<{ creationSource?: "inventory-import-draft"; prepare?: () => Promise<void> }> = {},
+  ): Promise<MarketplaceCreateListingResult> {
+    const { creationSource, prepare } = options;
     const attempt = attemptFor(
       "listing.create",
       params,
@@ -1699,6 +1917,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         };
       },
       async () => {
+        await prepare?.();
         // The attempt owns this Listing id; a Listing already on it under another inventory item or kind is a
         // changed request under the same key, never a resume (only an explicit override may resume a draft).
         if (attempt && !params.listingIdOverride) {
@@ -1709,7 +1928,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               "Marketplace attempt identity was already used for a different command.",
             );
         }
-        return createListingOnce(params, listingId, attempt, context);
+        return createListingOnce(params, listingId, attempt, context, creationSource);
       },
     );
   }
@@ -1719,6 +1938,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     listingId: ListingId,
     attempt: ListingAttempt | null,
     context: EventStoreContext,
+    creationSource?: "inventory-import-draft",
   ): Promise<MarketplaceCreateListingResult> {
     const streamId = `marketplace.listing-${listingId}`;
     const existing = await repository.load(streamId);
@@ -1760,6 +1980,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (!supply) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
+    if (params.publicationScope !== "channel-only") assertListingShippingMeasure(supply.product_measure_snapshot);
     const quote =
       params.publicationScope === "channel-only" ? null : await quoteListingTerms(params.accountId, params.priceAmount);
     const evidence = await normalizePhotoUploads({
@@ -1768,10 +1989,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       listingPhotoUploads: params.listingPhotoUploads ?? [],
     });
     const evaluatedAt = new Date().toISOString();
-    let evidenceRequirements = null;
-    if (params.publicationScope !== "channel-only") {
+    const native = params.publicationScope !== "channel-only";
+    // A channel-only Listing carries no requirement snapshot, but graded supply still takes its Certificate
+    // Number Formats from the policy.
+    let evaluation = null;
+    if (native || supply.graded_card !== null) {
       try {
-        evidenceRequirements = await resolveListingEvidenceRequirements(deps, {
+        evaluation = await resolveListingEvidenceEvaluation(deps, {
           accountId: params.accountId,
           catalogItemId: supply.catalog_catalog_item_id,
           productId: supply.product_id,
@@ -1784,6 +2008,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         throw new Error("Listing evidence requirements are unavailable.");
       }
     }
+    const evidenceRequirements =
+      native && evaluation ? createListingEvidenceRequirementSnapshot(evaluation, evaluatedAt) : null;
 
     const committed = await commitListingCreation(
       streamId,
@@ -1803,6 +2029,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         productSummary: supply.product_summary,
         productMeasureSnapshot: supply.product_measure_snapshot,
         gradedCard: supply.graded_card,
+        certificateNumberFormats: evaluation?.certificateNumberFormats ?? [],
         storageLocationName: supply.storage_location_name,
         shipFromCode: supply.ship_from_code,
         shipFromAddress: supply.ship_from_address,
@@ -1816,6 +2043,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       },
       context,
       attempt,
+      creationSource,
     );
 
     return {
@@ -1854,7 +2082,235 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return { listingId: params.listingId, version: result.version, state: result.state };
   }
 
-  return {
+  type BulkPriceTarget = Readonly<{
+    targetId: string;
+    update: MarketplaceBulkListingPriceUpdateInput;
+    attempt: ListingAttempt | null;
+  }>;
+
+  /**
+   * Drives price targets through the chunked lane, wave by wave. A recorded target attempt returns its first
+   * receipt; a lane failure leaves its wave `unknown`; a non-applied lane outcome re-reads the target's receipt so
+   * an identical concurrent retry that won the append is reported as the success it is.
+   */
+  async function driveBulkPriceUpdates(
+    accountId: string,
+    targets: readonly BulkPriceTarget[],
+    context: EventStoreContext,
+  ): Promise<ReadonlyMap<string, ListingBatchDecision>> {
+    const decided = new Map<string, ListingBatchDecision>();
+    if (targets.length === 0) return decided;
+    const policy = await resolveBulkPriceUpdatePolicy();
+    let termsSession: Awaited<ReturnType<typeof openMarketplaceListingTermsSession>> | undefined;
+    const waves = chunkItems(targets, policy.chunkSize);
+    const attemptsByListingId = new Map(targets.map((target) => [target.targetId, target.attempt] as const));
+
+    for (let waveIndex = 0; waveIndex < waves.length; waveIndex += 1) {
+      const laneItems: BulkAppendLaneItem<MarketplaceListingCommand>[] = [];
+      for (const { update, attempt } of waves[waveIndex]!) {
+        try {
+          await assertPreparedListingAttempt(deps.eventStore, attempt);
+          const first = await readListingAttemptReceipt(deps.eventStore, attempt);
+          if (first) {
+            decided.set(update.listingId, { outcome: "succeeded", version: first.version });
+            continue;
+          }
+          const listing = await loadOwnedListingState(update.listingId, accountId);
+          assertNativeListingCommand(listing);
+          assert(listing.priceAmount !== null, "Listing price is missing.");
+          termsSession ??= await openMarketplaceListingTermsSession(deps.commercialTermsResolver, { accountId });
+          const quote = termsSession.quote(update.priceAmount);
+          if (update.feeQuoteFingerprint) {
+            assertConfirmedFeeQuote(update.feeQuoteFingerprint, quote);
+          }
+          const feeLocks = listing.feeLocks.map((lock) => requoteMarketplaceListingFeeLock(lock, update.priceAmount));
+          laneItems.push({
+            streamId: `marketplace.listing-${update.listingId}`,
+            expectedVersion: update.expectedVersion,
+            eventIdPrefix: attempt?.eventIdPrefix,
+            eventMetadata: attempt ? listingAttemptMetadata(attempt) : undefined,
+            command: {
+              type: "UpdateListingPrice",
+              priceAmount: update.priceAmount,
+              priceCurrencyCode: update.priceCurrencyCode,
+              feeLocks,
+              minimumChange: update.minimumChange,
+              changeSource: isRepricingEngineKey(update.idempotencyKey) ? "repricing-engine" : undefined,
+            },
+            context,
+          });
+        } catch (error) {
+          decided.set(update.listingId, listingBatchFailure(error));
+        }
+      }
+
+      if (laneItems.length > 0) {
+        // One chunk's worth of items per lane call -- the lane's own internal chunking degenerates to a single
+        // chunk here since `laneItems.length <= policy.chunkSize`, preserving the "one advisory-lock window and
+        // one multi-row event INSERT per chunk" invariant. The inter-chunk yield happens below, between waves.
+        const lane = createBulkAppendLane({
+          eventStore: deps.eventStore,
+          repository,
+          codec: createPassthroughDomainEventCodec<MarketplaceListingEvent>(),
+          evolve: evolveMarketplaceListing,
+          decide: decideMarketplaceListing,
+          chunkSize: laneItems.length,
+          yieldIntervalMs: 0,
+          telemetry: { holderKind: "bulk_listing_price_update", sourceContextName: "marketplace" },
+        });
+        let laneOutcomes: Awaited<ReturnType<typeof lane>>;
+        try {
+          laneOutcomes = await lane(laneItems);
+        } catch {
+          // The chunk's one transaction may have committed: every target in it is unknown.
+          laneOutcomes = [];
+        }
+        for (const laneOutcome of laneOutcomes) {
+          const listingId = laneOutcome.streamId.slice("marketplace.listing-".length);
+          if (laneOutcome.outcome === "applied" || laneOutcome.outcome === "no_op") {
+            decided.set(listingId, {
+              outcome: "succeeded",
+              version: laneOutcome.version,
+              ...(laneOutcome.outcome === "no_op" ? { noOp: true as const } : {}),
+            });
+            continue;
+          }
+          const raced = await readListingAttemptReceipt(deps.eventStore, attemptsByListingId.get(listingId)).catch(
+            () => null,
+          );
+          if (raced) decided.set(listingId, { outcome: "succeeded", version: raced.version });
+          else if (laneOutcome.outcome === "conflict")
+            decided.set(listingId, {
+              outcome: "conflict",
+              version: laneOutcome.version,
+              message: laneOutcome.error?.message ?? "The Listing changed before this price update applied.",
+            });
+          else decided.set(listingId, listingBatchFailure(laneOutcome.error, laneOutcome.version));
+        }
+      }
+
+      if (waveIndex < waves.length - 1) {
+        await defaultLaneYield(policy.yieldIntervalMs);
+      }
+    }
+    return decided;
+  }
+
+  type ListingBatchRunTarget = ListingBatchTarget &
+    Readonly<{ run: () => Promise<Readonly<{ version: number; noOp?: true }>> }>;
+
+  /** Each target's attempt is the batch id bound to that target, exactly as the single command derives it. */
+  function listingBatchTargets(
+    params: MarketplaceListingBatchInput,
+    context: EventStoreContext,
+  ): readonly ListingBatchRunTarget[] {
+    const keyed = { accountId: params.accountId, idempotencyKey: params.batchId };
+    const seller = (
+      mutationKind: MarketplaceListingMutationKind,
+      request: Record<string, unknown>,
+      run: () => Promise<Readonly<{ version: number }>>,
+    ): readonly ListingBatchRunTarget[] => [
+      { targetId: params.accountId, attempt: attemptFor(mutationKind, keyed, request)!, run },
+    ];
+    switch (params.family) {
+      case "listing.pause":
+      case "listing.withdraw": {
+        if (params.listingIds.length > MARKETPLACE_LISTING_BATCH_MAX_TARGETS)
+          throw new MarketplaceAttemptError("invalid_attempt", "A Listing batch has too many targets.");
+        const pause = params.family === "listing.pause";
+        return params.listingIds.map((listingId) => ({
+          targetId: listingId,
+          attempt: attemptFor(
+            params.family,
+            keyed,
+            pause ? { listingId, reason: "seller" } : { listingId },
+            listingId,
+          )!,
+          run: () =>
+            pause
+              ? services.pauseListing({ ...keyed, listingId }, context)
+              : services.withdrawListing({ ...keyed, listingId }, context),
+        }));
+      }
+      case "seller.availability": {
+        const availability = params.availability;
+        if (availability.status === "available")
+          return seller("seller.availability", { status: "available" }, () =>
+            services.enableSellerListingAvailability(keyed, context),
+          );
+        return seller(
+          "seller.availability",
+          {
+            status: "unavailable",
+            reasonCategory: availability.reasonCategory,
+            availableAgainOn: availability.availableAgainOn,
+            availableAgainAt: availability.availableAgainAt ?? null,
+          },
+          () => services.disableSellerListingAvailability({ ...keyed, ...availability }, context),
+        );
+      }
+      case "seller.away": {
+        const away = params.away;
+        if (away.action === "cancel")
+          return seller("seller.away", { action: "cancel" }, () => services.cancelScheduledAwayWindow(keyed, context));
+        return seller(
+          "seller.away",
+          { action: "schedule", startsAt: away.startsAt, endsAt: away.endsAt, reasonCategory: away.reasonCategory },
+          () =>
+            services.scheduleSellerAwayWindow(
+              { ...keyed, startsAt: away.startsAt, endsAt: away.endsAt, reasonCategory: away.reasonCategory },
+              context,
+            ),
+        );
+      }
+      case "seller.order-capacity": {
+        const maxOpenOrders = params.maxOpenOrders;
+        return seller("seller.order-capacity", { maxOpenOrders }, () =>
+          maxOpenOrders === null
+            ? services.clearSellerOrderCapacity(keyed, context)
+            : services.setSellerOrderCapacity({ ...keyed, maxOpenOrders }, context),
+        );
+      }
+    }
+  }
+
+  function unusableListingHistory(reason: string): never {
+    throw new MarketplaceAttemptError("history_incomplete", `Listing history is unusable: ${reason}.`, "unsafe");
+  }
+
+  async function readAuthoritativeListing(
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ): Promise<MarketplaceAuthoritativeListing> {
+    const streamId = `marketplace.listing-${params.listingId}`;
+    let history: Awaited<ReturnType<typeof readCompleteStream>>;
+    try {
+      history = await readCompleteStream(deps.eventStore, { streamId });
+    } catch {
+      throw new MarketplaceAttemptError("history_incomplete", "Listing history is unusable: history incomplete.");
+    }
+    if (history.length === 0) return { kind: "absent" };
+    const created = history[0]!;
+    // A history must open with this Listing's own creation: a later fact alone is a promoted-only history.
+    if (
+      created.eventType !== "marketplace.listing.created" ||
+      (created.payload as Record<string, unknown>).listingId !== params.listingId
+    )
+      unusableListingHistory("history does not open with this Listing's creation");
+    let state = initialMarketplaceListingState;
+    for (const event of history) {
+      if (event.streamId !== streamId) unusableListingHistory("history changed stream identity");
+      try {
+        state = evolveMarketplaceListing(state, listingCodec.decode(event));
+      } catch {
+        unusableListingHistory("history cannot be folded");
+      }
+    }
+    if (state.listingId !== params.listingId || state.accountId !== params.accountId)
+      unusableListingHistory("history names another Listing or owner");
+    return { kind: "present", state, version: history.at(-1)!.streamVersion };
+  }
+
+  const services: MarketplaceListingServices = {
     commandHandler,
     sellerAvailabilityCommandHandler,
     orderCapacityCommandHandler,
@@ -1864,9 +2320,14 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         params.quantityCap <= params.totalQuantity,
         "Listing quantity caps cannot exceed created available inventory.",
       );
-      await upsertBatchInventorySnapshot(params);
-      return createListing(
+      const recorded = await resolveInventoryRecordedItem(params);
+      const gradedCard = recorded.gradedCard && { ...recorded.gradedCard, certificationNumber: null };
+      await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
+      const result = await createListingWithSource(
         {
+          idempotencyKey: createHash("sha256")
+            .update(JSON.stringify(["inventory-draft", params.accountId, params.importBatchId, params.importRowId]))
+            .digest("hex"),
           accountId: params.accountId as AccountId,
           inventoryItemId: params.inventoryItemId,
           priceAmount: params.priceAmount,
@@ -1877,15 +2338,57 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           listingPhotoUploads: params.listingPhotoUploads,
         },
         context,
+        { creationSource: "inventory-import-draft" },
       );
+      assert(result.feeQuoteFingerprint, "Listing fee quote fingerprint is missing.");
+      return {
+        listingId: result.listingId,
+        version: result.version,
+        feeQuoteFingerprint: result.feeQuoteFingerprint,
+        ...(gradedCard ? { recordedGradedCard: gradedCard } : {}),
+      };
     },
     createListingFromInventorySnapshot: async (params, context) => {
-      assert(
-        params.quantityCap <= (params.availableQuantity ?? params.totalQuantity),
-        "Listing quantity caps cannot exceed available listing stock.",
-      );
-      await upsertBatchInventorySnapshot(params);
-      return createListing(
+      attemptFor("listing.create", params, { ...params }, params.inventoryItemId, params.listingIdOverride);
+      const prepare = async () => {
+        const { gradedCard, selectedOptions } = await resolveInventoryRecordedItem(params);
+        const current = await resolveInventoryCurrentItem(params, context);
+        // The snapshot only bridges projection lag; a page showing anything other than what Inventory records
+        // now is told so rather than listing something else.
+        if (
+          current.catalogItemId !== params.catalogItemId ||
+          current.productId !== params.productId ||
+          current.storageLocation.storageLocationId !== params.storageLocationId ||
+          current.storageLocation.status !== "active" ||
+          current.totalQuantity !== params.totalQuantity ||
+          (params.availableQuantity !== undefined && current.availableQuantity !== params.availableQuantity)
+        ) {
+          throw new MarketplaceListingRequestError(
+            "inventory-snapshot-invalid",
+            "Inventory snapshot does not match the item Inventory records.",
+          );
+        }
+        assert(
+          params.quantityCap <= current.availableQuantity,
+          "Listing quantity caps cannot exceed available listing stock.",
+        );
+        await upsertBatchInventorySnapshot({
+          accountId: params.accountId,
+          inventoryItemId: params.inventoryItemId,
+          catalogItemId: current.catalogItemId,
+          productId: current.productId,
+          selectedOptions,
+          gradedCard,
+          storageLocationId: current.storageLocation.storageLocationId,
+          storageLocationName: current.storageLocation.name,
+          shipFromCode: current.storageLocation.shipFromCode,
+          shipFromAddress: current.storageLocation.shipFromAddress,
+          totalQuantity: current.totalQuantity,
+          acquisitionCostAmount: current.acquisitionCostAmount,
+          acquisitionCostCurrencyCode: current.acquisitionCostCurrencyCode,
+        });
+      };
+      return createListingWithSource(
         {
           accountId: params.accountId as AccountId,
           inventoryItemId: params.inventoryItemId,
@@ -1900,6 +2403,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           requestHash: params.requestHash,
         },
         context,
+        { prepare },
       );
     },
     addListingPhotos,
@@ -1962,7 +2466,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       const photoId = createId("lpho");
       const replacement = await normalizeListingPhoto({
         sourceBody: params.upload.body,
-        storageBaseKey: `marketplace/listings/${params.accountId}/${params.listingId}/${photoId}`,
+        storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
         photoId,
         originalFilename: params.upload.originalFilename,
         altText: params.upload.altText ?? target.altText,
@@ -2164,6 +2668,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 feeLocks,
               },
               context,
+              ...(params.expectedVersion === undefined ? {} : { expectedVersion: params.expectedVersion }),
             },
             attempt,
           );
@@ -2175,123 +2680,121 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       if (params.updates.length === 0) {
         return [];
       }
+      if (params.batchId !== undefined) assertListingBatchId(params.batchId);
 
-      const policy = await resolveBulkPriceUpdatePolicy();
-      let termsSession: Awaited<ReturnType<typeof openMarketplaceListingTermsSession>> | undefined;
-      const waves = chunkItems(params.updates, policy.chunkSize);
-      const outcomesByListingId = new Map<string, MarketplaceBulkListingPriceUpdateOutcome>();
-
-      for (let waveIndex = 0; waveIndex < waves.length; waveIndex += 1) {
-        const wave = waves[waveIndex]!;
-
-        const laneItems: BulkAppendLaneItem<MarketplaceListingCommand>[] = [];
-        for (const update of wave) {
-          try {
-            // One target attempt per Listing: a recorded target replays its first receipt and never re-runs.
-            const attempt = attemptFor(
-              "listing.update-price",
-              { ...update, accountId: params.accountId },
-              {
-                listingId: update.listingId,
-                priceAmount: update.priceAmount,
-                priceCurrencyCode: update.priceCurrencyCode,
-              },
-              update.listingId,
-            );
-            const first = await readListingAttemptReceipt(deps.eventStore, attempt);
-            if (first) {
-              outcomesByListingId.set(update.listingId, {
-                listingId: update.listingId,
-                outcome: "applied",
-                version: first.version,
-              });
-              continue;
-            }
-            const listing = await loadOwnedListingState(update.listingId, params.accountId);
-            assertNativeListingCommand(listing);
-            assert(listing.priceAmount !== null, "Listing price is missing.");
-            termsSession ??= await openMarketplaceListingTermsSession(deps.commercialTermsResolver, {
-              accountId: params.accountId,
-            });
-            const quote = termsSession.quote(update.priceAmount);
-            if (update.feeQuoteFingerprint) {
-              assertConfirmedFeeQuote(update.feeQuoteFingerprint, quote);
-            }
-            const feeLocks = listing.feeLocks.map((lock) => requoteMarketplaceListingFeeLock(lock, update.priceAmount));
-
-            laneItems.push({
-              streamId: `marketplace.listing-${update.listingId}`,
-              expectedVersion: update.expectedVersion,
-              eventIdPrefix: attempt?.eventIdPrefix,
-              eventMetadata: attempt ? listingAttemptMetadata(attempt) : undefined,
-              command: {
-                type: "UpdateListingPrice",
-                priceAmount: update.priceAmount,
-                priceCurrencyCode: update.priceCurrencyCode,
-                feeLocks,
-                minimumChange: update.minimumChange,
-                changeSource: update.idempotencyKey?.startsWith("repricing:") ? "repricing-engine" : undefined,
-              },
-              context,
-            });
-          } catch (error) {
-            outcomesByListingId.set(update.listingId, {
+      // One target attempt per Listing: the batch id, or a caller-owned target attempt, bound to that Listing.
+      type PreparedPriceTarget =
+        | Readonly<{ kind: "runnable"; target: BulkPriceTarget }>
+        | Readonly<{ kind: "rejected"; targetId: string; decision: ListingBatchDecision }>;
+      const prepared = params.updates.map((update): PreparedPriceTarget => {
+        try {
+          const attempt = attemptFor(
+            "listing.update-price",
+            { ...update, idempotencyKey: update.idempotencyKey ?? params.batchId, accountId: params.accountId },
+            {
               listingId: update.listingId,
-              outcome:
-                error instanceof MarketplaceAttemptError && error.code === "attempt_conflict" ? "conflict" : "error",
-              version: 0,
-              message: error instanceof Error ? error.message : "Bulk listing price update failed.",
-            });
-          }
+              priceAmount: update.priceAmount,
+              priceCurrencyCode: update.priceCurrencyCode,
+            },
+            update.listingId,
+          );
+          return { kind: "runnable", target: { targetId: update.listingId, update, attempt } };
+        } catch (error) {
+          return { kind: "rejected", targetId: update.listingId, decision: listingBatchFailure(error) };
         }
+      });
+      const runnable = prepared.flatMap((entry) => (entry.kind === "runnable" ? [entry.target] : []));
+      const priceOutcome = (
+        listingId: string,
+        decision: ListingBatchDecision,
+      ): MarketplaceBulkListingPriceUpdateOutcome => ({
+        listingId,
+        outcome: decision.outcome === "succeeded" ? (decision.noOp ? "no_op" : "applied") : decision.outcome,
+        version: decision.version,
+        ...(decision.outcome === "succeeded" || decision.message === undefined ? {} : { message: decision.message }),
+      });
 
-        if (laneItems.length > 0) {
-          // One chunk's worth of items per lane call -- the lane's own
-          // internal chunking degenerates to a single chunk here since
-          // `laneItems.length <= policy.chunkSize`, preserving the "one
-          // advisory-lock window and one multi-row event INSERT per
-          // chunk" invariant the chunked multi-listing append path
-          // established. The inter-chunk yield happens below, between
-          // waves, instead of inside the lane.
-          const lane = createBulkAppendLane({
-            eventStore: deps.eventStore,
-            repository,
-            codec: createPassthroughDomainEventCodec<MarketplaceListingEvent>(),
-            evolve: evolveMarketplaceListing,
-            decide: decideMarketplaceListing,
-            chunkSize: laneItems.length,
-            yieldIntervalMs: 0,
-            telemetry: { holderKind: "bulk_listing_price_update", sourceContextName: "marketplace" },
-          });
-          const laneOutcomes = await lane(laneItems);
-          for (const laneOutcome of laneOutcomes) {
-            const listingId = laneOutcome.streamId.slice("marketplace.listing-".length);
-            outcomesByListingId.set(listingId, {
-              listingId,
-              outcome: laneOutcome.outcome,
-              version: laneOutcome.version,
-              ...(laneOutcome.error ? { message: laneOutcome.error.message } : {}),
-            });
-          }
-        }
-
-        const isLastWave = waveIndex === waves.length - 1;
-        if (!isLastWave) {
-          await defaultLaneYield(policy.yieldIntervalMs);
-        }
+      if (params.batchId === undefined) {
+        // Exempt engine and keyless internal callers carry no batch vector.
+        const decided = await driveBulkPriceUpdates(params.accountId, runnable, context);
+        return prepared.map((entry) =>
+          entry.kind === "rejected"
+            ? priceOutcome(entry.targetId, entry.decision)
+            : priceOutcome(entry.target.targetId, decided.get(entry.target.targetId) ?? listingBatchUnknownDecision),
+        );
       }
 
-      return params.updates.map((update) => {
-        return (
-          outcomesByListingId.get(update.listingId) ?? {
-            listingId: update.listingId,
-            outcome: "error" as const,
-            version: 0,
-            message: "Bulk listing price update did not run.",
-          }
+      // Decisions return in target order, so each input row keeps its own decision even for a repeated Listing.
+      const vectorTargets: (BulkPriceTarget & ListingBatchTarget)[] = [];
+      const vectorIndexByInput = new Map<number, number>();
+      prepared.forEach((entry, inputIndex) => {
+        if (entry.kind !== "runnable" || entry.target.attempt === null) return;
+        vectorIndexByInput.set(inputIndex, vectorTargets.length);
+        vectorTargets.push({ ...entry.target, attempt: entry.target.attempt });
+      });
+      const decisions = await runListingBatch({
+        store: deps.eventStore,
+        batch: { accountId: params.accountId, family: "listing.update-price", batchId: params.batchId },
+        context,
+        targets: vectorTargets,
+        drive: (pending) => driveBulkPriceUpdates(params.accountId, pending, context),
+      });
+      return prepared.map((entry, inputIndex) => {
+        if (entry.kind === "rejected") return priceOutcome(entry.targetId, entry.decision);
+        const vectorIndex = vectorIndexByInput.get(inputIndex);
+        return priceOutcome(
+          entry.target.targetId,
+          (vectorIndex === undefined ? undefined : decisions[vectorIndex]) ?? listingBatchUnknownDecision,
         );
       });
     },
+    applyListingBatch: async (params, context) => {
+      assertListingBatchId(params.batchId);
+      const targets = listingBatchTargets(params, context);
+      const decisions = await runListingBatch({
+        store: deps.eventStore,
+        batch: { accountId: params.accountId, family: params.family, batchId: params.batchId },
+        context,
+        targets,
+        drive: async (pending) => {
+          const decided = new Map<string, ListingBatchDecision>();
+          for (const target of pending) {
+            try {
+              const result = await target.run();
+              decided.set(target.targetId, {
+                outcome: "succeeded",
+                version: result.version,
+                ...(result.noOp ? { noOp: true as const } : {}),
+              });
+            } catch (error) {
+              decided.set(target.targetId, listingBatchFailure(error));
+            }
+          }
+          return decided;
+        },
+      });
+      return {
+        batchId: params.batchId,
+        family: params.family,
+        items: targets.map((target, index) => {
+          const decision = decisions[index]!;
+          return {
+            targetId: target.targetId,
+            outcome: decision.outcome,
+            version: decision.version,
+            ...(decision.message === undefined ? {} : { message: decision.message }),
+          };
+        }),
+      };
+    },
+    ...createListingRecovery(deps.eventStore),
+    lookupListingBatch: (params) =>
+      lookupPersistedListingBatch(deps.eventStore, {
+        accountId: params.accountId,
+        family: params.family,
+        batchId: params.batchId,
+      }),
+    readAuthoritativeListing,
     updateListingQuantityCap: async (params, context) => {
       const attempt = attemptFor(
         "listing.update-quantity",
@@ -2360,6 +2863,67 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         },
       );
     },
+    setListingCertificationNumber: async (params, context) => {
+      const attempt = attemptFor(
+        "listing.set-certification-number",
+        params,
+        { listingId: params.listingId, certificationNumber: params.certificationNumber },
+        params.listingId,
+      );
+      const streamId = `marketplace.listing-${params.listingId}`;
+      const setOnce = () =>
+        runListingAttempt(
+          deps.eventStore,
+          attempt,
+          (receipt) => ({ listingId: params.listingId, version: receipt.version }),
+          async () => {
+            const { state: listing, version } = await repository.load(streamId);
+            if (listing.listingId === null || listing.accountId !== params.accountId) {
+              throw new MarketplaceListingDomainError("listing-not-found", "Listing not found.");
+            }
+            let evaluation = null;
+            if (listing.gradedCard && !listing.hasBeenPublished && listing.status !== "withdrawn") {
+              assert(
+                listing.catalogItemId && listing.productId && listing.priceAmount,
+                "Listing evidence facts are missing.",
+              );
+              evaluation = await resolveListingEvidenceEvaluation(deps, {
+                accountId: params.accountId,
+                catalogItemId: listing.catalogItemId,
+                productId: listing.productId,
+                selectedOptions: listing.selectedOptions,
+                gradedItem: true,
+                priceAmount: listing.priceAmount,
+                evaluatedAt: new Date().toISOString(),
+              });
+            }
+            const result = await appendAttemptCommand(
+              listingOwner,
+              {
+                streamId,
+                expectedVersion: version,
+                context,
+                command: {
+                  type: "SetListingCertificationNumber",
+                  certificationNumber: params.certificationNumber,
+                  certificateNumberFormats: evaluation?.certificateNumberFormats ?? [],
+                },
+              },
+              attempt,
+            );
+            return { listingId: params.listingId, version: result.version };
+          },
+        );
+      // The formats are resolved for the Listing as read, so a Listing that moved is read and decided again.
+      // Each pass starts from the attempt's own receipt, so a send that already committed is answered, not repeated.
+      for (let pass = 0; ; pass += 1) {
+        try {
+          return await setOnce();
+        } catch (error) {
+          if (!isConcurrencyConflict(error) || pass === 4) throw error;
+        }
+      }
+    },
     publishListing: async (params, context) => {
       // Repricing-engine keys keep their shipped already-active no-op and carry no attempt.
       const repricing = isRepricingEngineKey(params.idempotencyKey);
@@ -2373,17 +2937,25 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         async () => {
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
+          assertListingCertificationNumberForPublication(listing);
           assert(listing.inventoryItemId, "Listing inventory item is missing.");
           assert(listing.priceAmount, "Listing price is missing.");
           assert(listing.productMeasureSnapshot, "Listings require a resolved shipping measure before publication.");
           const evaluatedAt = new Date().toISOString();
           const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, evaluatedAt);
           // The refresh is a preliminary fact, not the attempt's decisive write; only the publish append is stamped.
-          await commandHandler({
+          const refreshed = await commandHandler({
             streamId: `marketplace.listing-${params.listingId}`,
             command: { type: "RefreshListingEvidenceRequirements", evidenceRequirements },
             context,
+            ...(params.expectedVersion === undefined ? {} : { expectedVersion: params.expectedVersion }),
           });
+          if (params.expectedVersion !== undefined && refreshed.newEvents.length === 0)
+            assertExpectedListingVersion(
+              `marketplace.listing-${params.listingId}`,
+              params.expectedVersion,
+              refreshed.version,
+            );
           const readiness = await evaluateListingReadiness(listing, evidenceRequirements, evaluatedAt);
           if (!readiness.ready) {
             const evidenceReadiness = buildMarketplaceListingEvidenceReadiness(
@@ -2399,14 +2971,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             {
               type: "PublishListing",
               readiness,
+              publishedAt: evaluatedAt,
               allowAlreadyActiveNoOp: repricing,
-              csatOutcomeFact: createListingPublishedCsatOutcomeFact({
-                accountId: params.accountId,
-                listingId: params.listingId,
-              }),
             },
             context,
             attempt,
+            params.expectedVersion === undefined ? undefined : refreshed.version,
           );
 
           return { listingId: params.listingId, version };
@@ -2432,10 +3002,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               streamId: `marketplace.listing-${params.listingId}`,
               command: { type: "PauseListing", reason: params.reason },
               context,
+              ...(params.expectedVersion === undefined ? {} : { expectedVersion: params.expectedVersion }),
             },
             attempt,
           );
-          return { listingId: params.listingId, version: result.version };
+          return {
+            listingId: params.listingId,
+            version: result.version,
+            ...(result.newEvents.length === 0 ? { noOp: true as const } : {}),
+          };
         },
       );
     },
@@ -2462,10 +3037,19 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           await loadOwnedListingState(params.listingId, params.accountId);
           const result = await appendAttemptCommand(
             listingOwner,
-            { streamId: `marketplace.listing-${params.listingId}`, command: { type: "WithdrawListing" }, context },
+            {
+              streamId: `marketplace.listing-${params.listingId}`,
+              command: { type: "WithdrawListing" },
+              context,
+              ...(params.expectedVersion === undefined ? {} : { expectedVersion: params.expectedVersion }),
+            },
             attempt,
           );
-          return { listingId: params.listingId, version: result.version };
+          return {
+            listingId: params.listingId,
+            version: result.version,
+            ...(result.newEvents.length === 0 ? { noOp: true as const } : {}),
+          };
         },
       );
     },
@@ -2476,6 +3060,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         reasonCategory: params.reasonCategory,
         availableAgainOn: params.availableAgainOn,
         availableAgainAt: params.availableAgainAt ?? null,
+        scope: params.scope,
       });
       const done = (version: number) => ({ accountId: params.accountId, version, status: "unavailable" as const });
       return runListingAttempt(
@@ -2498,6 +3083,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 // calls the command handler directly with "scheduled" instead of
                 // routing through this public method.
                 disabledBy: "seller",
+                scope: params.scope,
+                preserveOtherSide: params.preserveOtherSide,
               },
               context,
             },
@@ -2584,33 +3171,42 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     sweepDueSellerAvailabilityRestores: async (params, context) => {
       const now = params?.now ?? new Date().toISOString();
       const candidates = await listDueSellerAvailabilityRestores(deps.db, { now, limit: params?.limit });
+      let checked = 0;
       let restored = 0;
       let skipped = 0;
 
       for (const candidate of candidates) {
-        const result = await sellerAvailabilityCommandHandler({
-          streamId: `marketplace.seller-listing-availability-${candidate.account_id}`,
-          command: {
-            type: "EnableSellerListingAvailability",
-            accountId: candidate.account_id,
-            enabledAt: now,
-            enabledBy: "scheduled",
-            dueBy: candidate.available_again_at,
-          },
-          context,
-        });
+        for (const [scope, dueBy] of [
+          ["listings", candidate.available_again_at],
+          ["offers", candidate.offers_available_again_at],
+        ] as const) {
+          if (dueBy == null) continue;
+          checked += 1;
+          const result = await sellerAvailabilityCommandHandler({
+            streamId: `marketplace.seller-listing-availability-${candidate.account_id}`,
+            command: {
+              type: "EnableSellerListingAvailability",
+              accountId: candidate.account_id,
+              enabledAt: now,
+              enabledBy: "scheduled",
+              dueBy,
+              scope,
+            },
+            context,
+          });
 
-        if (result.newEvents.length > 0) {
-          restored += 1;
-        } else {
-          // The seller enabled, or pushed the resume instant forward,
-          // between the due-query read above and this command -- the
-          // decider's compare-and-swap already no-opped it cleanly.
-          skipped += 1;
+          if (result.newEvents.length > 0) {
+            restored += 1;
+          } else {
+            // The seller enabled, or pushed the resume instant forward,
+            // between the due-query read above and this command -- the
+            // decider's compare-and-swap already no-opped it cleanly.
+            skipped += 1;
+          }
         }
       }
 
-      return { checked: candidates.length, restored, skipped };
+      return { checked, restored, skipped };
     },
     scheduleSellerAwayWindow: async (params, context) => {
       const attempt = attemptFor("seller.away", params, {
@@ -2618,6 +3214,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         startsAt: params.startsAt,
         endsAt: params.endsAt,
         reasonCategory: params.reasonCategory,
+        scope: params.scope,
       });
       return runListingAttempt(
         deps.eventStore,
@@ -2635,6 +3232,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 endsAt: params.endsAt,
                 reasonCategory: params.reasonCategory,
                 scheduledAt: new Date().toISOString(),
+                scope: params.scope,
               },
               context,
             },
@@ -2691,6 +3289,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             disabledAt: candidate.away_window_starts_at,
             disabledBy: "scheduled" satisfies SellerListingAvailabilityDisabledBy,
             dueBy: candidate.away_window_starts_at,
+            scope: candidate.away_window_scope ?? "listings",
           },
           context,
         });
@@ -2790,6 +3389,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     getMarketSummaryForItem: (itemId) => getMarketSummaryForItem(deps.db, itemId),
     listItemListings: (itemId) => listItemListings(deps.db, itemId),
     getInventoryItemSupply: (itemId, accountId) => getInventoryItemSupply(deps.db, itemId, accountId),
+    ...createListingTargetRuntime({ eventStore: deps.eventStore, authority: deps.listingTargetAuthority }),
     loadListingState: async (listingId) => (await repository.load(`marketplace.listing-${listingId}`)).state,
     reconcileInventoryCapacity,
     projectors: [
@@ -2799,4 +3399,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       }),
     ],
   };
+  return services;
 }
+
+const decideUnfencedMarketplaceListing: typeof decideMarketplaceListing = (state, command) => {
+  assert(
+    command.type !== "AcceptListingTargetPrice" && command.type !== "ActivateListingForChannel",
+    "Target commands require owner-fenced Listing services.",
+  );
+  return decideMarketplaceListing(state, command);
+};

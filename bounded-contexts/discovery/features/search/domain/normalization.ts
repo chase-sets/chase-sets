@@ -16,6 +16,15 @@ const HAS_CJK_PATTERN = new RegExp(`[${CJK_CLASS}]`, "u");
  */
 export const DISCOVERY_SEARCH_QUERY_MAX_CODE_POINTS = 256;
 export const DISCOVERY_SEARCH_SUGGESTION_QUERY_MAX_CODE_POINTS = 80;
+const DISCOVERY_SEARCH_SUGGESTION_LIMIT = 8;
+
+export function clampDiscoverySearchSuggestionLimit(value = DISCOVERY_SEARCH_SUGGESTION_LIMIT): number {
+  if (!Number.isFinite(value)) {
+    return DISCOVERY_SEARCH_SUGGESTION_LIMIT;
+  }
+
+  return Math.max(1, Math.min(Math.trunc(value), DISCOVERY_SEARCH_SUGGESTION_LIMIT));
+}
 
 export function truncateDiscoverySearchQuery(value: string): string {
   return [...value].slice(0, DISCOVERY_SEARCH_QUERY_MAX_CODE_POINTS).join("");

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.mjs";
 import {
   CI_GATE_CATEGORIES,
@@ -18,10 +19,16 @@ import {
   createCiGatePlan,
   validateCiGatePlan,
 } from "./ci-gate-plan.mjs";
-import { batchBrowserE2eSuiteIds, batchE2eSuiteIds, e2eSuites } from "./e2e-suites.mjs";
+import {
+  batchBrowserE2eSuiteIds,
+  batchE2eSuiteIds,
+  cortenMarketplaceBrowserSelection,
+  e2eSuites,
+} from "./e2e-suites.mjs";
 import { renderedCopyTuples } from "../infrastructure/playwright-evidence/rendered-copy.ts";
 import { listWorkspacePackages } from "./lib/repo.mjs";
 import { ALWAYS_RUN, VERIFY_STATIC_SURFACES } from "./verify-static-surfaces.mjs";
+import { prepareHostedResponsiveEvidenceArtifact } from "./validate-responsive-evidence-artifacts.mjs";
 
 const REPOSITORY_SCAN_TEST_TIMEOUT_MS = 120_000;
 const selectionFixture = JSON.parse(readFileSync("scripts/fixtures/ci-e2e-selection.json", "utf8"));
@@ -47,6 +54,12 @@ const scopedCases = selectionFixture.cases.map((entry) => ({
 
 function expectedRenderedCopyBatches(ordinaryBatches) {
   const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
+  // A selection that names rendered_copy itself (a seed whose owning suites hold no sweep tuple) runs it in
+  // its dedicated batch, and the other suites balance without it.
+  const ids = ordinaryBatches.flatMap((batch) => batch.split(","));
+  if (ids.includes("rendered_copy")) {
+    return [...batchE2eSuiteIds(ids.filter((id) => id !== "rendered_copy")), "rendered_copy"];
+  }
   return [
     ...ordinaryBatches,
     ...(ordinaryBatches.some((batch) => batch.split(",").some((id) => owners.has(id))) ? ["rendered_copy"] : []),
@@ -134,11 +147,17 @@ function assertExecutableParity(planner = createCiGatePlan) {
 function assertPreservedSelection(planner = createCiGatePlan) {
   for (const entry of scopedCases) {
     expect(entry.scope.e2eSuiteIds).toEqual(entry.suiteIds);
+    expect(entry.scope.cortenMarketplaceBrowserRequired, JSON.stringify(entry.changedFiles)).toBe(
+      entry.cortenMarketplaceBrowser,
+    );
     for (const scenario of scenarios) {
       const inputs = { ...scenario, scope: entry.scope };
       const prior = priorCreateCiGatePlan(inputs);
       const candidate = planner(inputs);
-      const expected = structuredClone(prior);
+      const expected = withPostBaseGates(structuredClone(prior), entry.scope);
+      const staticGate = expected.gates.find(({ id }) => id === "static");
+      expect(staticGate.name).toBe("Static Checks");
+      staticGate.name = "Static Source Checks";
       const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
       expect(e2e.e2eBatches).toEqual(entry.batches);
       e2e.e2eBatches = expectedRenderedCopyBatches(entry.batches);
@@ -153,6 +172,52 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       );
     }
   }
+}
+
+// The gates added after both parity bases, in order right after E2E Tests, each selected only by its
+// own classifier flag: the Catalog UAT spec's synthetic tests, marketplace-web's kept browser specs
+// against the Corten marketplace, admin-web's kept browser specs against the Corten admin, and the
+// Corten pilot check.
+const postBaseGates = [
+  { id: "catalog-uat-synthetic", name: "Catalog UAT Synthetic Tests", capability: "catalogUatSyntheticRequired" },
+  {
+    id: "corten-marketplace-browser",
+    name: "Corten Marketplace Browser Tests",
+    capability: "cortenMarketplaceBrowserRequired",
+  },
+  { id: "corten-admin-browser", name: "Corten Admin Browser Tests", capability: "cortenAdminBrowserRequired" },
+  { id: "corten-public-browser", name: "Corten Public Browser Tests", capability: "cortenPublicBrowserRequired" },
+  { id: "corten-pilot-check", name: "Corten Pilot Check", capability: "cortenPilotCheckRequired" },
+];
+
+function expectedPostBaseGate(id, scope) {
+  const { name, capability } = postBaseGates.find((gate) => gate.id === id);
+  return {
+    id,
+    name,
+    category: "scope-gated",
+    selection: scope[capability] ? "REQUIRED" : "NOT_REQUIRED",
+    executability: "REPOSITORY_LOCAL",
+    reason: scope[capability] ? "scope" : "not-affected",
+    hostedOnlyReason: null,
+    affectedWorkspaces: [...scope.affectedWorkspaces],
+    e2eBatches: [],
+  };
+}
+
+function expectedCatalogUatSyntheticGate(scope) {
+  return expectedPostBaseGate("catalog-uat-synthetic", scope);
+}
+
+function withPostBaseGates(plan, scope) {
+  const index = plan.gates.findIndex(({ id }) => id === "e2e-tests");
+  plan.gates.splice(index + 1, 0, ...postBaseGates.map(({ id }) => expectedPostBaseGate(id, scope)));
+  return plan;
+}
+
+function withPostBaseNeeds(ids) {
+  const index = ids.indexOf("e2e-tests");
+  return [...ids.slice(0, index + 1), ...postBaseGates.map(({ id }) => id), ...ids.slice(index + 1)];
 }
 
 const IMPLEMENTATION_BASE_SHA = "0b4bf3adde0adda5bae2060dd898443cb4dcdb21";
@@ -343,6 +408,282 @@ const scenarios = [
   { mode: "merge-group", labels: [], provenance: undefined },
 ];
 
+describe("shared E2E setup regression and enforcement", () => {
+  const baseSha = "4e22cd5906069f661bc129e7e15f4b43b3cdf780";
+  const workflowPath = ".github/workflows/platform-pr.yml";
+  const helperPath = "scripts/playwright-chromium-install.mjs";
+  const acquisitionRows = [
+    "M\t.github/workflows/platform-pr.yml",
+    "D\t.github/workflows/playwright-chromium-install-diagnostics.yml",
+    "M\tscripts/check-github-actions-runtime.mjs",
+    "M\tscripts/check-github-actions-runtime.test.mjs",
+    "D\tscripts/check-structure/playwright-chromium-install-diagnostics.test.mjs",
+    "D\tscripts/playwright-chromium-install-diagnostics.mjs",
+    "D\tscripts/playwright-chromium-install-diagnostics.test.mjs",
+    "M\tscripts/playwright-chromium-install.mjs",
+    "M\tscripts/playwright-chromium-install.test.mjs",
+    "M\tscripts/provider-browser-install-timeout.mjs",
+    "M\tscripts/provider-browser-install-timeout.test.mjs",
+    "M\tscripts/release-qualification-scope.mjs",
+  ];
+
+  it("turns the head-bound installation and revert regressions from unselected into required Chromium", async () => {
+    const historical = [
+      { sha: "6ffb36ec1cf50544038869348542157ad256f721", status: "A" },
+      { sha: "909dd142ae54a67f97be0b411ce7698b0b45a1b0", status: "D" },
+    ].map(({ sha, status }) => {
+      const rows = execFileSync(
+        "git",
+        ["diff-tree", "--no-commit-id", "--no-renames", "--name-status", "-r", `${sha}^`, sha],
+        { encoding: "utf8" },
+      )
+        .trim()
+        .split(/\r?\n/);
+      expect(rows).toEqual([
+        `M\t${workflowPath}`,
+        `${status}\tscripts/install-playwright-chromium.sh`,
+        `${status}\tscripts/install-playwright-chromium.test.mjs`,
+      ]);
+      return { head: sha, rows };
+    });
+    // The acquisition head is squash-prone: retain its independently captured rows, not a Git-object dependency.
+    expect(
+      createHash("sha256")
+        .update(`${acquisitionRows.join("\n")}\n`)
+        .digest("hex"),
+    ).toBe("8a526750040eb9cd9046f0d3f532b848e44d8bd25aacf4dd89158a330c8cba74");
+    const directory = mkdtempSync(path.join(os.tmpdir(), "setup-e2e-regression-"));
+    try {
+      const selectorFile = path.join(directory, "e2e-suites.mjs");
+      const classifierFile = path.join(directory, "change-scope.mjs");
+      writeFileSync(
+        selectorFile,
+        execFileSync("git", ["show", `${baseSha}:scripts/e2e-suites.mjs`], { encoding: "utf8" }).replace(
+          '"./lib/risk-policy-v1.mjs"',
+          JSON.stringify(pathToFileURL(path.resolve("scripts/lib/risk-policy-v1.mjs")).href),
+        ),
+      );
+      let source = execFileSync("git", ["show", `${baseSha}:scripts/change-scope.mjs`], { encoding: "utf8" });
+      for (const specifier of ["./lib/repo.mjs", "./lib/risk-policy-v1.mjs", "./lib/context-proof-sets.mjs"]) {
+        source = source.replace(
+          JSON.stringify(specifier),
+          JSON.stringify(pathToFileURL(path.resolve("scripts", specifier)).href),
+        );
+      }
+      source = source.replace(
+        'const rootDir = fileURLToPath(new URL("../", import.meta.url));',
+        `const rootDir = ${JSON.stringify(process.cwd())};`,
+      );
+      writeFileSync(
+        classifierFile,
+        source.replace('"./e2e-suites.mjs"', JSON.stringify(pathToFileURL(selectorFile).href)),
+      );
+      const baseline = await import(pathToFileURL(classifierFile).href);
+      const regressions = [...historical, { head: "31a3165b1c9ef49a1a0a903930a7a60f1b0314b9", rows: acquisitionRows }];
+      for (const { head, rows } of regressions) {
+        expect(
+          rows.every((row) => /^[AMD]\t[^\r\n]+$/.test(row)),
+          head,
+        ).toBe(true);
+        const files = rows.map((row) => row.split("\t")[1]);
+        for (const changedFiles of [files, [workflowPath]]) {
+          const previous = baseline.classifyChanges({ changedFiles, workspaces });
+          const scope = classifyChanges({ changedFiles, workspaces });
+          expect(previous.e2eSuiteIds, head).toEqual([]);
+          expect(baseline.toOutputMap(previous).e2e_suite_batches_json).toBe("[]");
+          // #11230 also drops the base's W1-W5 Platform API unit selection.
+          expect(scope).toEqual({
+            ...previous,
+            e2eSuiteIds: ["admin_auth"],
+            e2eTestsRequired: true,
+            unitTestsRequired: previous.affectedWorkspaces.length > 0,
+            catalogUatSyntheticRequired: false,
+            cortenMarketplaceBrowserRequired: false,
+            cortenAdminBrowserRequired: false,
+            cortenPublicBrowserRequired: false,
+            cortenPilotCheckRequired: false,
+          });
+          for (const mode of ["pull-request", "merge-group"]) {
+            const inputs = { mode, labels: [], provenance: "same-repository" };
+            expect(
+              createCiGatePlan({
+                ...inputs,
+                scope: {
+                  ...previous,
+                  catalogUatSyntheticRequired: false,
+                  cortenMarketplaceBrowserRequired: false,
+                  cortenAdminBrowserRequired: false,
+                  cortenPublicBrowserRequired: false,
+                  cortenPilotCheckRequired: false,
+                },
+              }).gates.find(({ id }) => id === "e2e-tests"),
+            ).toMatchObject({ selection: "NOT_REQUIRED", e2eBatches: [] });
+            const plan = createCiGatePlan({ ...inputs, scope });
+            expect(plan.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
+              selection: "REQUIRED",
+              e2eBatches: ["admin_auth"],
+            });
+            expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
+            expect(executedSuiteIds(plan)).toEqual(["admin_auth"]);
+          }
+        }
+      }
+      for (const changedFiles of [
+        ["scripts/install-playwright-chromium.sh", "scripts/install-playwright-chromium.test.mjs"],
+        [helperPath],
+      ]) {
+        expect(classifyChanges({ changedFiles }).e2eSuiteIds).toEqual(
+          changedFiles.includes(helperPath) ? ["admin_auth"] : [],
+        );
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each(
+    [[workflowPath], [helperPath], [workflowPath, helperPath], ["README.md"]].flatMap((changedFiles) =>
+      ["pull-request", "merge-group"].map((mode) => ({ changedFiles, mode })),
+    ),
+  )(
+    "enforces actual Required bash for $changedFiles in $mode, with unselected skip neutral",
+    ({ changedFiles, mode }) => {
+      const workflow = parseYaml(headWorkflow);
+      const gate = workflow.jobs["pr-required"].steps.find(({ name }) => name === "Verify required jobs");
+      const bash =
+        process.platform === "win32"
+          ? path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+          : "bash";
+      const scope = classifyChanges({ changedFiles, workspaces });
+      const outputs = ciGatePlanOutputMap(createCiGatePlan({ mode, labels: [], provenance: "same-repository", scope }));
+      const selected = changedFiles.includes(workflowPath) || changedFiles.includes(helperPath);
+      expect(outputs.e2e_tests_required).toBe(String(selected));
+      for (const result of ["success", "failure", "skipped"]) {
+        const run = gate.run.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression) => {
+          if (expression === "needs['e2e-tests'].result") return result;
+          if (expression.endsWith(".result")) return "success";
+          const key = expression.match(/^needs\['change-scope'\]\.outputs\.(\w+)$/)?.[1];
+          if (key && key in outputs) return outputs[key];
+          throw new Error(`Unexpected Required expression: ${expression}`);
+        });
+        const execution = spawnSync(bash, ["-c", run], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            AC4_E2E_REQUIRED: outputs.e2e_tests_required,
+            AC4_E2E_SUITES_JSON: toOutputMap(scope).e2e_suites_json,
+          },
+        });
+        if (execution.error) throw execution.error;
+        expect(execution.status, execution.stdout + execution.stderr).toBe(
+          result === "success" || (!selected && result === "skipped") ? 0 : 1,
+        );
+        if (selected && result !== "success")
+          expect(execution.stderr).toContain(`E2E Tests was required but finished with result '${result}'`);
+      }
+    },
+  );
+
+  it("preserves matrix, budgets, retries and success-only publication wiring", () => {
+    const workflow = parseYaml(headWorkflow);
+    const job = workflow.jobs["e2e-tests"];
+    expect(job.name).toBe("E2E Tests (${{ matrix.suite_batch }})");
+    expect(job["timeout-minutes"]).toBe(25);
+    expect(job.strategy).toEqual({
+      "fail-fast": false,
+      matrix: { suite_batch: "${{ fromJson(needs['change-scope'].outputs.e2e_suite_batches_json) }}" },
+    });
+    expect(job.steps.find(({ id }) => id === "e2e-producer")["continue-on-error"]).toBeUndefined();
+    expect(job.steps.find(({ name }) => name === "Upload successful responsive evidence").if).toBe(
+      "steps.responsive-evidence.outputs.publish == 'true'",
+    );
+
+    const pinned = {
+      landing: "ff0d9dba9bec81852185bf0a76caac58e2eeb102",
+      parent: "8f227bbda3c2a3379c694d41f3c2a6b4286a7193",
+      baseline: baseSha,
+    };
+    for (const [role, sha] of Object.entries(pinned)) {
+      expect(sha, `E2E_NEUTRALITY_PINNED_ROLE_INVALID: ${role}`).toMatch(/^[a-f0-9]{40}$/);
+      expect(
+        spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { encoding: "utf8" }).status,
+        `E2E_NEUTRALITY_OBJECT_MISSING: ${role}`,
+      ).toBe(0);
+    }
+    const parents = execFileSync("git", ["show", "-s", "--format=%P", pinned.landing], { encoding: "utf8" })
+      .trim()
+      .split(" ");
+    expect(parents, "E2E_NEUTRALITY_PARENTAGE_MISMATCH").toEqual([pinned.parent]);
+    const rows = execFileSync("git", ["diff", "--no-renames", "--name-status", pinned.parent, pinned.landing], {
+      encoding: "utf8",
+      maxBuffer: GIT_LISTING_MAX_BUFFER,
+    })
+      .trim()
+      .split(/\r?\n/);
+    expect(rows, "E2E_NEUTRALITY_CHANGED_ROWS_MISMATCH").toEqual([
+      "M\tscripts/change-scope.test.mjs",
+      "M\tscripts/ci-gate-plan.test.mjs",
+      "M\tscripts/e2e-suites.mjs",
+      "M\tscripts/fixtures/ci-e2e-selection.json",
+    ]);
+    for (const [role, sha] of Object.entries(pinned)) {
+      const blob = execFileSync("git", ["rev-parse", `${sha}:${workflowPath}`], { encoding: "utf8" }).trim();
+      expect(blob, `E2E_NEUTRALITY_WORKFLOW_BLOB_MISMATCH: ${role}`).toBe("849088b6d52a1dd508985ec337c4a83ff19988ae");
+    }
+  });
+
+  it.each(["failure", "skipped"])("publishes no responsive evidence for a selected %s producer", async (outcome) => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "setup-e2e-publication-"));
+    const sha = "a".repeat(40);
+    try {
+      const result = await prepareHostedResponsiveEvidenceArtifact({
+        repoRoot: directory,
+        selectedGreps: ["@admin-auth"],
+        outputRoot: "synthetic-hosted-output",
+        producer: {
+          outcome,
+          repository: "synthetic/example",
+          workflow: "Synthetic PR",
+          workflowRef: "synthetic/ref",
+          eventName: "pull_request",
+          job: "e2e-tests",
+          suiteBatch: "admin_auth",
+          runId: 1,
+          runAttempt: 1,
+          jobIndex: 0,
+          workflowSha: sha,
+          checkoutSha: sha,
+          checkoutTreeSha: sha,
+          checkoutParentShas: [sha, sha],
+          executedBaseSha: sha,
+          executedBaseTreeSha: sha,
+          sourceHeadSha: sha,
+          sourceHeadTreeSha: sha,
+          eventBaseSha: sha,
+        },
+        gitIdentity: {
+          checkoutCommit: sha,
+          checkoutTree: sha,
+          checkoutParents: [sha, sha],
+          executedBase: sha,
+          executedBaseTree: sha,
+          sourceHead: sha,
+          sourceHeadTree: sha,
+          shallow: false,
+        },
+      });
+      expect(result).toEqual({
+        publish: false,
+        violations: [`responsive evidence producer outcome must be 'success', got '${outcome}'.`],
+        expectedClaimIds: [],
+        files: [],
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("shared CI gate plan", () => {
   it("incident #8493 executes the complete 29-path suite set before merge queue admission", () => {
     expect(selectionFixture.incidentHead).toBe("6ad07d20f93f9e6fa5baef975583b71d9b4a1aac");
@@ -356,19 +697,22 @@ describe("shared CI gate plan", () => {
     expect(selectionFixture.incident).toHaveLength(25);
     const scope = classifyChanges({ changedFiles: selectionFixture.incident, workspaces });
     expect(scope.integrationRiskRequired).toBe(false);
-    expect(scope.e2eSuiteIds).toEqual(["marketplace_browse", "catalog_admin_integrations"]);
+    // marketplace_browse retired with marketplace-web; the same Catalog ownership selects the Corten job.
+    expect(scope.e2eSuiteIds).toEqual(["catalog_admin_integrations"]);
+    expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
     const inputs = { mode: "pull-request", provenance: "same-repository", labels: [], scope };
     const baseline = priorCreateCiGatePlan(inputs);
     expect(baseline.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
       selection: "NOT_REQUIRED",
       reason: "pr-fast-lane",
-      e2eBatches: ["marketplace_browse,catalog_admin_integrations"],
+      e2eBatches: ["catalog_admin_integrations"],
     });
     expect(executedSuiteIds(baseline, priorOutputMap)).toEqual([]);
     for (const mode of ["pull-request", "merge-group"]) {
       const plan = createCiGatePlan({ ...inputs, mode });
       expect(plan.gates.find(({ id }) => id === "e2e-tests").selection).toBe("REQUIRED");
-      expect(executedSuiteIds(plan)).toEqual(["catalog_admin_integrations", "marketplace_browse", "rendered_copy"]);
+      expect(plan.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
+      expect(executedSuiteIds(plan)).toEqual(["catalog_admin_integrations", "rendered_copy"]);
     }
   });
 
@@ -383,8 +727,11 @@ describe("shared CI gate plan", () => {
       ],
       workspaces,
     });
-    const batches = ["marketplace_account,marketplace_seller", "tcgplayer_connector_extension", "rendered_copy"];
-    expect(scope.e2eSuiteIds).toEqual(["marketplace_account", "marketplace_seller", "tcgplayer_connector_extension"]);
+    // The account and seller coverage moved to the Corten Marketplace Browser Tests job with marketplace-web's
+    // retirement, so the extension runs alone in the E2E matrix.
+    const batches = ["tcgplayer_connector_extension"];
+    expect(scope.e2eSuiteIds).toEqual(["tcgplayer_connector_extension"]);
+    expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
     expect(JSON.parse(toOutputMap(scope).e2e_suite_batches_json)).toEqual(batches);
     for (const scenario of scenarios) {
       const plan = createCiGatePlan({ ...scenario, scope });
@@ -397,12 +744,8 @@ describe("shared CI gate plan", () => {
         e2eBatches: batches,
       });
       expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
-      expect(executedSuiteIds(plan)).toEqual([
-        "marketplace_account",
-        "marketplace_seller",
-        "rendered_copy",
-        "tcgplayer_connector_extension",
-      ]);
+      expect(executedSuiteIds(plan)).toEqual(["tcgplayer_connector_extension"]);
+      expect(plan.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
     }
   });
 
@@ -415,7 +758,6 @@ describe("shared CI gate plan", () => {
       "adminContextRouteSuiteOwnership",
       "e2eSpecSuiteOwnership",
       "e2eNoSuiteExclusions",
-      "marketplaceRouteSuiteOwnership",
       "boundedContextRouteSuiteOwnership",
     ];
     // Inspect ownership data only; the real classifier remains the sole selector.
@@ -423,7 +765,7 @@ describe("shared CI gate plan", () => {
       source
         .slice(source.indexOf("const suiteOrder"), source.indexOf("function normalizeFilePath"))
         .replaceAll("export const", "const") + `\n({${names.join(",")}})`,
-      { e2eSuites },
+      { e2eSuites, marketplaceBrowser: cortenMarketplaceBrowserSelection },
     );
     const families = Object.entries(inventory).flatMap(([name, entries]) =>
       [...entries].map((entry, index) => {
@@ -455,11 +797,9 @@ describe("shared CI gate plan", () => {
       expect(selectionFixture.cases.some(({ changedFiles }) => changedFiles.includes(family.path))).toBe(true);
       if (!family.synthetic) expect(tracked.has(family.path), family.family).toBe(true);
     }
-    // The registered SDK suite has no path ownership in the production selector.
-    // This change preserves that mapping rather than inventing a new one.
-    expect(new Set(scopedCases.flatMap(({ suiteIds }) => suiteIds))).toEqual(
-      new Set(e2eSuites.filter(({ id }) => !["platform_mcp_sdk", "rendered_copy"].includes(id)).map(({ id }) => id)),
-    );
+    // Every registered suite is reached by some case; rendered_copy only through a seed whose owning suites
+    // hold no sweep tuple, since its own corpus covers the rest.
+    expect(new Set(scopedCases.flatMap(({ suiteIds }) => suiteIds))).toEqual(new Set(e2eSuites.map(({ id }) => id)));
     const prefixes = [...source.matchAll(/normalized\.startsWith\("([^"]+)"\)/g)].map((match) => match[1]);
     expect(prefixes).toEqual([
       "deployables/tcgplayer-operator-extension/",
@@ -468,10 +808,10 @@ describe("shared CI gate plan", () => {
       "bounded-contexts/catalog/features/operator-session/tests/extension/",
       "deployables/tcgplayer-connector-extension/",
       "bounded-contexts/channels/features/connector-client/",
-      "deployables/marketplace/",
       "deployables/admin-web/",
       "deployables/platform-api/",
       "packages/design-system/",
+      "deployables/agent-apps/",
     ]);
     for (const prefix of prefixes)
       expect(scopedCases.some(({ changedFiles }) => changedFiles.some((file) => file.startsWith(prefix)))).toBe(true);
@@ -483,7 +823,10 @@ describe("shared CI gate plan", () => {
         file,
       ).toBe(true);
     }
-    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(6);
+    // Three synthetic families named marketplace-web route paths and left with it; 28 more named the
+    // bounded-context marketplace route modules deleted with marketplace-web, four the route modules deleted
+    // with public-web, and two the feature UI only public-web rendered. They keep their ownership patterns.
+    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(37);
   });
 
   it("selects identical executable E2E sets across modes, provenance and labels", () => {
@@ -576,7 +919,7 @@ describe("shared CI gate plan", () => {
     },
   );
 
-  it("locks baseline-versus-candidate selection with only enumerated E2E deltas", () => {
+  it("locks baseline-versus-candidate selection with enumerated E2E and static label deltas", () => {
     expect(selectionFixture.baseSha).toBe(E2E_SELECTION_BASE_SHA);
     assertPreservedSelection();
   });
@@ -641,11 +984,8 @@ describe("shared CI gate plan", () => {
       expect(outputs.e2e_tests_required).toBe("true");
       expect(outputs.full_battery_required).toBe("false");
       expect(outputs.targeted_heavy_required).toBe("false");
-      expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual([
-        "catalog_admin_integrations",
-        "marketplace_browse",
-        "rendered_copy",
-      ]);
+      expect(executedSuiteIds(JSON.parse(outputs.plan_json))).toEqual(["catalog_admin_integrations", "rendered_copy"]);
+      expect(outputs.corten_marketplace_browser_required).toBe("true");
       expect(workflowCondition(headWorkflow, "e2e-tests")).toBe(
         "needs['change-scope'].outputs.e2e_tests_required == 'true'",
       );
@@ -723,9 +1063,14 @@ describe("shared CI gate plan", () => {
       for (const scenario of scenarios) {
         const plan = createCiGatePlan({ ...scenario, scope });
         for (const gate of plan.gates) {
-          const expectedRequired = baseSelection(gate.id, { ...scenario, scope });
-          const category = gate.id === "e2e-tests" ? "scope-gated" : baseCategories.get(gate.id);
-          const required = gate.id === "e2e-tests" ? scope.e2eTestsRequired : expectedRequired;
+          // E2E Tests moved to scope-gated, and the post-base gates are new; each follows the scope alone.
+          const scopeOnly = {
+            "e2e-tests": "e2eTestsRequired",
+            ...Object.fromEntries(postBaseGates.map(({ id, capability }) => [id, capability])),
+          };
+          const category = gate.id in scopeOnly ? "scope-gated" : baseCategories.get(gate.id);
+          const required =
+            gate.id in scopeOnly ? scope[scopeOnly[gate.id]] : baseSelection(gate.id, { ...scenario, scope });
           const expected = required ? "REQUIRED" : "NOT_REQUIRED";
           const reason = expectedReason(gate.id, category, required, { ...scenario, scope });
           if (gate.selection !== expected || gate.reason !== reason) {
@@ -800,20 +1145,34 @@ describe("shared CI gate plan", () => {
     ).toThrow("UNKNOWN_OR_MISSING_GATE_IDS");
   });
 
-  it("closes executability over exactly the same seventeen gates", () => {
-    const universe = [...requiredNeeds(baseWorkflow), "pr-required"];
+  it("closes executability over the base's seventeen gates plus the two post-base gates", () => {
+    const universe = [...withPostBaseNeeds(requiredNeeds(baseWorkflow)), "pr-required"];
     expect(CI_GATE_DEFINITIONS.map(({ id }) => id)).toEqual(universe);
+    expect([...requiredNeeds(headWorkflow), "pr-required"].filter((id) => universe.includes(id))).toEqual(universe);
     expect(CI_GATE_DEFINITIONS.every(({ executability }) => CI_GATE_EXECUTABILITY.includes(executability))).toBe(true);
     expect(
       CI_GATE_DEFINITIONS.filter(({ executability }) => executability === "REPOSITORY_LOCAL").map(({ id }) => id),
-    ).toEqual(["change-scope", "static", "typecheck", "unit-tests", "db-tests", "e2e-tests", "build"]);
+    ).toEqual([
+      "change-scope",
+      "static",
+      "typecheck",
+      "unit-tests",
+      "db-tests",
+      "e2e-tests",
+      "catalog-uat-synthetic",
+      "corten-marketplace-browser",
+      "corten-admin-browser",
+      "corten-public-browser",
+      "corten-pilot-check",
+      "build",
+    ]);
     expect(
       CI_GATE_DEFINITIONS.filter(({ executability, hostedOnlyReason }) =>
         executability === "HOSTED_ONLY"
           ? typeof hostedOnlyReason === "string" && hostedOnlyReason.length > 0
           : hostedOnlyReason === null,
       ),
-    ).toHaveLength(17);
+    ).toHaveLength(22);
 
     const scope = classifyChanges({ changedFiles: ["README.md"] });
     const plan = createCiGatePlan({ mode: "merge-group", scope });
@@ -824,10 +1183,12 @@ describe("shared CI gate plan", () => {
     expect(() => validateCiGatePlan(executeHostedOnlyGate)).toThrow("GATE_EXECUTABILITY_MISMATCH");
   });
 
-  it("keeps DB and E2E scope-gated without broadening the targeted-heavy lane", () => {
+  it("keeps DB and marketplace browser coverage scope-gated without broadening the targeted-heavy lane", () => {
     const scope = classifyChanges({ changedFiles: ["bounded-contexts/checkout/features/cart/ui/cart-page.tsx"] });
     expect(scope.dbTestsRequired).toBe(true);
-    expect(scope.e2eTestsRequired).toBe(true);
+    // Checkout's browser coverage is the Corten Marketplace Browser Tests job, not an E2E matrix suite.
+    expect(scope.e2eTestsRequired).toBe(false);
+    expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
     const arms = [
       { mode: "pull-request", labels: [], provenance: "same-repository" },
       {
@@ -844,17 +1205,384 @@ describe("shared CI gate plan", () => {
       expect(plan.gates.find(({ id }) => id === "db-tests")).toMatchObject({ selection: "REQUIRED", reason: "scope" });
     }
     const fast = createCiGatePlan({ mode: "pull-request", labels: [], provenance: "same-repository", scope });
-    expect(fast.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
+    expect(fast.gates.find(({ id }) => id === "corten-marketplace-browser")).toMatchObject({
       selection: "REQUIRED",
       reason: "scope",
     });
+    expect(fast.gates.find(({ id }) => id === "e2e-tests").selection).toBe("NOT_REQUIRED");
     const mergeGroup = createCiGatePlan({ mode: "merge-group", scope });
-    expect(mergeGroup.gates.find(({ id }) => id === "e2e-tests").selection).toBe("REQUIRED");
+    expect(mergeGroup.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
 
     const shippedDbSelection = fast.gates.find(({ id }) => id === "db-tests").selection;
     const bypassDbWithHeavyLane = fast.targetedHeavyRequired && scope.dbTestsRequired ? "REQUIRED" : "NOT_REQUIRED";
     expect(bypassDbWithHeavyLane).not.toBe(shippedDbSelection);
     expect(shippedDbSelection).toBe("REQUIRED");
+  });
+
+  it("selects Catalog UAT Synthetic Tests from the spec, its support modules, the Playwright config and the Corten admin catalog", () => {
+    const triggers = [
+      "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
+      "deployables/admin-web/e2e/support/whole-game-rehearsal.ts",
+      "deployables/admin-web/e2e/support/whole-game-credential-probe-test-support.ts",
+      "deployables/admin-web/e2e/support/representative-catalog-evidence.ts",
+      "playwright.config.ts",
+      "deployables/corten-pilot/admin/src/catalog/sync_batches.rs",
+    ];
+    const nearMisses = [
+      "README.md",
+      "deployables/admin-web/e2e/admin-auth.spec.ts",
+      "deployables/admin-web/e2e/support/other-support.ts",
+      "deployables/corten-pilot/admin/src/app.rs",
+      "deployables/corten-pilot/admin/src/catalog.rs",
+      ".github/workflows/catalog-staging-provider-uat.yml",
+    ];
+    for (const [changedFiles, required] of [
+      ...triggers.map((file) => [[file], true]),
+      ...nearMisses.map((file) => [[file], false]),
+    ]) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope.catalogUatSyntheticRequired, changedFiles[0]).toBe(required);
+      for (const scenario of scenarios) {
+        const plan = createCiGatePlan({ ...scenario, scope });
+        expect(
+          plan.gates.find(({ id }) => id === "catalog-uat-synthetic"),
+          changedFiles[0],
+        ).toEqual(expectedCatalogUatSyntheticGate(scope));
+        expect(ciGatePlanOutputMap(plan).catalog_uat_synthetic_required).toBe(String(required));
+      }
+    }
+  });
+
+  it("runs Catalog UAT Synthetic Tests only on its scope output, with no secret and the live journey off", () => {
+    const job = workflowJob(headWorkflow, "catalog-uat-synthetic").text;
+    expect(job).toContain("    name: Catalog UAT Synthetic Tests\n");
+    expect(workflowCondition(headWorkflow, "catalog-uat-synthetic")).toBe(
+      "needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'",
+    );
+    expect(job).not.toMatch(/secrets\./);
+    expect(job).not.toMatch(/CATALOG_STAGING_PROVIDER_UAT:/);
+    expect(job).toContain("unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE");
+    expect(job).toContain('PLAYWRIGHT_SKIP_WEB_SERVER: "true"');
+    expect(job).toContain(
+      "pnpm exec playwright test deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium",
+    );
+    expect(requiredNeeds(headWorkflow)).toContain("catalog-uat-synthetic");
+    expect(requiredCalls(headWorkflow)).toContainEqual({
+      helper: "require_job",
+      name: "Catalog UAT Synthetic Tests",
+      result: "${{ needs['catalog-uat-synthetic'].result }}",
+      required: "${{ needs['change-scope'].outputs.catalog_uat_synthetic_required }}",
+    });
+  });
+
+  it("selects Corten Marketplace Browser Tests from the pilot's marketplace and platform, its build inputs, the kept specs and the dev-system target", () => {
+    const triggers = [
+      "deployables/corten-pilot/marketplace/src/checkout.rs",
+      "deployables/corten-pilot/marketplace/static/app.css",
+      "deployables/corten-pilot/platform/src/api.rs",
+      "deployables/corten-pilot/Cargo.toml",
+      "deployables/corten-pilot/Cargo.lock",
+      "deployables/corten-pilot/scripts/export.mjs",
+      "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+      "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts",
+      "deployables/corten-pilot/e2e/marketplace-navigation.spec.ts",
+      "deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts",
+      "deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts",
+      "deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts",
+      "deployables/corten-pilot/e2e/support/auth.ts",
+      "deployables/corten-pilot/e2e/support/system.ts",
+      "scripts/dev-system.mjs",
+      "scripts/dev-system-config.mjs",
+      "scripts/platform-compose-ingress.mjs",
+    ];
+    const nearMisses = [
+      "README.md",
+      "deployables/corten-pilot/README.md",
+      "deployables/corten-pilot/marketplace/NOTES.md",
+      "deployables/corten-pilot/admin/src/app.rs",
+      "deployables/corten-pilot/public/src/home.rs",
+      "deployables/corten-pilot/scripts/other.mjs",
+      "deployables/marketplace/e2e/item-detail.spec.ts",
+      "deployables/marketplace/e2e/account-payment-stripe-embed.uat.spec.ts",
+      "deployables/marketplace/e2e/support/auth.ts",
+      "scripts/dev-system-config.test.mjs",
+    ];
+    for (const [changedFiles, required] of [
+      ...triggers.map((file) => [[file], true]),
+      ...nearMisses.map((file) => [[file], false]),
+    ]) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope.cortenMarketplaceBrowserRequired, changedFiles[0]).toBe(required);
+      for (const scenario of scenarios) {
+        const plan = createCiGatePlan({ ...scenario, scope });
+        expect(
+          plan.gates.find(({ id }) => id === "corten-marketplace-browser"),
+          changedFiles[0],
+        ).toEqual(expectedPostBaseGate("corten-marketplace-browser", scope));
+        expect(ciGatePlanOutputMap(plan).corten_marketplace_browser_required).toBe(String(required));
+      }
+    }
+  });
+
+  it("runs Corten Marketplace Browser Tests only on its scope output, with no secret, on the pilot check's Rust cache", () => {
+    const job = workflowJob(headWorkflow, "corten-marketplace-browser").text;
+    expect(job).toContain("    name: Corten Marketplace Browser Tests\n");
+    expect(workflowCondition(headWorkflow, "corten-marketplace-browser")).toBe(
+      "needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'",
+    );
+    expect(job).not.toMatch(/secrets\./);
+    // Playwright has no Chromium build for a newer Ubuntu, and the installer refuses its fallback.
+    expect(job).toContain("    runs-on: ubuntu-24.04\n");
+    expect(job).toContain(
+      "key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}",
+    );
+    // The same key and image as the pilot check, which saves the cache from main.
+    expect(readFileSync(".github/actions/corten-pilot-check/action.yml", "utf8")).toContain(
+      "key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}",
+    );
+    expect(readFileSync(".github/workflows/corten-pilot.yml", "utf8")).toContain("    runs-on: ubuntu-24.04\n");
+    expect(job).toContain("run: cargo build --locked -p corten-pilot-marketplace");
+    expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace");
+    expect(job).not.toContain("PLAYWRIGHT_SKIP_WEB_SERVER");
+    expect(job).toContain("--project=marketplace-chromium --project=marketplace-mobile");
+    expect(requiredNeeds(headWorkflow)).toContain("corten-marketplace-browser");
+    expect(requiredCalls(headWorkflow)).toContainEqual({
+      helper: "require_job",
+      name: "Corten Marketplace Browser Tests",
+      result: "${{ needs['corten-marketplace-browser'].result }}",
+      required: "${{ needs['change-scope'].outputs.corten_marketplace_browser_required }}",
+    });
+  });
+
+  it("selects Corten Admin Browser Tests from the pilot's admin and platform, its build inputs, admin-web's kept specs and the dev-system target", () => {
+    const triggers = [
+      "deployables/corten-pilot/admin/src/app.rs",
+      "deployables/corten-pilot/admin/static/admin.css",
+      "deployables/corten-pilot/platform/src/api.rs",
+      "deployables/corten-pilot/Cargo.toml",
+      "deployables/corten-pilot/Cargo.lock",
+      "deployables/corten-pilot/scripts/export.mjs",
+      "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts",
+      "deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts",
+      "deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts",
+      "deployables/corten-pilot/e2e/admin/support-requests.spec.ts",
+      "deployables/corten-pilot/e2e/admin/support/admin-e2e.ts",
+      "deployables/corten-pilot/e2e/admin/support/seed-contract-gap.ts",
+      "scripts/dev-system.mjs",
+      "scripts/dev-system-config.mjs",
+      "scripts/platform-compose-ingress.mjs",
+      "scripts/browser-e2e-readiness.mjs",
+    ];
+    const nearMisses = [
+      "README.md",
+      "deployables/corten-pilot/README.md",
+      "deployables/corten-pilot/admin/NOTES.md",
+      "deployables/corten-pilot/marketplace/src/checkout.rs",
+      "deployables/corten-pilot/public/src/home.rs",
+      "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+      "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts",
+      "deployables/admin-web/e2e/rendered-copy-sweep.spec.ts",
+      "deployables/admin-web/e2e/ink-foil-visual-identity.evidence.spec.ts",
+      "deployables/admin-web/e2e/support/whole-game-rehearsal.ts",
+      "deployables/admin-web/app/root.tsx",
+      "scripts/dev-system-config.test.mjs",
+    ];
+    for (const [changedFiles, required] of [
+      ...triggers.map((file) => [[file], true]),
+      ...nearMisses.map((file) => [[file], false]),
+    ]) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope.cortenAdminBrowserRequired, changedFiles[0]).toBe(required);
+      for (const scenario of scenarios) {
+        const plan = createCiGatePlan({ ...scenario, scope });
+        expect(
+          plan.gates.find(({ id }) => id === "corten-admin-browser"),
+          changedFiles[0],
+        ).toEqual(expectedPostBaseGate("corten-admin-browser", scope));
+        expect(ciGatePlanOutputMap(plan).corten_admin_browser_required).toBe(String(required));
+      }
+    }
+  });
+
+  it("runs Corten Admin Browser Tests only on its scope output, with no secret, on the pilot check's Rust cache", () => {
+    const job = workflowJob(headWorkflow, "corten-admin-browser").text;
+    expect(job).toContain("    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)\n");
+    expect(workflowCondition(headWorkflow, "corten-admin-browser")).toBe(
+      "needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
+    );
+    expect(job).not.toMatch(/secrets\./);
+    expect(job).toContain("    runs-on: ubuntu-24.04\n");
+    expect(job).toContain(
+      "key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}",
+    );
+    expect(job).toContain("run: cargo build --locked -p corten-pilot-admin");
+    expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin");
+    expect(job).not.toContain("PLAYWRIGHT_SKIP_WEB_SERVER");
+    expect(job).toContain("--project=admin-web-chromium --project=admin-web-tablet");
+    expect(job).toContain("--shard=${{ matrix.shard }}/3");
+    expect(requiredNeeds(headWorkflow)).toContain("corten-admin-browser");
+    expect(requiredCalls(headWorkflow)).toContainEqual({
+      helper: "require_job",
+      name: "Corten Admin Browser Tests",
+      result: "${{ needs['corten-admin-browser'].result }}",
+      required: "${{ needs['change-scope'].outputs.corten_admin_browser_required }}",
+    });
+  });
+
+  it("selects Corten Public Browser Tests from the pilot's public and platform, its build inputs, public-web's kept specs and the dev-system target", () => {
+    const triggers = [
+      "deployables/corten-pilot/public/src/app.rs",
+      "deployables/corten-pilot/public/static/style.css",
+      "deployables/corten-pilot/platform/src/api.rs",
+      "deployables/corten-pilot/Cargo.toml",
+      "deployables/corten-pilot/Cargo.lock",
+      "deployables/corten-pilot/scripts/export.mjs",
+      "deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts",
+      "deployables/corten-pilot/e2e/public/privacy-policy.spec.ts",
+      "deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts",
+      "scripts/dev-system.mjs",
+      "scripts/dev-system-config.mjs",
+      "scripts/platform-compose-ingress.mjs",
+      "scripts/browser-e2e-readiness.mjs",
+    ];
+    const nearMisses = [
+      "README.md",
+      "deployables/corten-pilot/README.md",
+      "deployables/corten-pilot/public/NOTES.md",
+      "deployables/corten-pilot/admin/src/app.rs",
+      "deployables/corten-pilot/marketplace/src/checkout.rs",
+      "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+      "deployables/public-web/app/root.tsx",
+      "deployables/admin-web/e2e/access-api-keys.spec.ts",
+      "scripts/dev-system-config.test.mjs",
+    ];
+    for (const [changedFiles, required] of [
+      ...triggers.map((file) => [[file], true]),
+      ...nearMisses.map((file) => [[file], false]),
+    ]) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope.cortenPublicBrowserRequired, changedFiles[0]).toBe(required);
+      for (const scenario of scenarios) {
+        const plan = createCiGatePlan({ ...scenario, scope });
+        expect(
+          plan.gates.find(({ id }) => id === "corten-public-browser"),
+          changedFiles[0],
+        ).toEqual(expectedPostBaseGate("corten-public-browser", scope));
+        expect(ciGatePlanOutputMap(plan).corten_public_browser_required).toBe(String(required));
+      }
+    }
+  });
+
+  it("runs Corten Public Browser Tests only on its scope output, with no secret, on the pilot check's Rust cache", () => {
+    const job = workflowJob(headWorkflow, "corten-public-browser").text;
+    expect(job).toContain("    name: Corten Public Browser Tests\n");
+    expect(workflowCondition(headWorkflow, "corten-public-browser")).toBe(
+      "needs['change-scope'].outputs.corten_public_browser_required == 'true'",
+    );
+    expect(job).not.toMatch(/secrets\./);
+    expect(job).toContain("    runs-on: ubuntu-24.04\n");
+    expect(job).toContain(
+      "key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}",
+    );
+    expect(job).toContain("run: cargo build --locked -p corten-pilot-public");
+    expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-public");
+    expect(job).not.toContain("PLAYWRIGHT_SKIP_WEB_SERVER");
+    expect(job).toContain("--project=public-web-chromium");
+    expect(job).not.toContain("--shard=");
+    expect(requiredNeeds(headWorkflow)).toContain("corten-public-browser");
+    expect(requiredCalls(headWorkflow)).toContainEqual({
+      helper: "require_job",
+      name: "Corten Public Browser Tests",
+      result: "${{ needs['corten-public-browser'].result }}",
+      required: "${{ needs['change-scope'].outputs.corten_public_browser_required }}",
+    });
+  });
+
+  it("selects Corten Pilot Check from the pilot's code, its build and export files, its action and bounded context manifests", () => {
+    const triggers = [
+      "deployables/corten-pilot/marketplace/src/checkout.rs",
+      "deployables/corten-pilot/marketplace/static/app.css",
+      "deployables/corten-pilot/platform/src/api.rs",
+      "deployables/corten-pilot/admin/src/app.rs",
+      "deployables/corten-pilot/admin/static/style.css",
+      "deployables/corten-pilot/public/src/home.rs",
+      "deployables/corten-pilot/Cargo.toml",
+      "deployables/corten-pilot/Cargo.lock",
+      "deployables/corten-pilot/scripts/export.mjs",
+      ".github/actions/corten-pilot-check/action.yml",
+      "bounded-contexts/discovery/context.json",
+      "bounded-contexts/new-context/context.json",
+    ];
+    const nearMisses = [
+      "README.md",
+      "deployables/corten-pilot/README.md",
+      "deployables/corten-pilot/marketplace/NOTES.md",
+      "deployables/corten-pilot/admin/NOTES.md",
+      "deployables/corten-pilot/public/NOTES.md",
+      "deployables/corten-pilot/workarounds/open/chase-sets-10245.md",
+      "deployables/corten-pilot/scripts/other.mjs",
+      "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+      "scripts/dev-system.mjs",
+      ".github/actions/setup-pnpm-workspace/action.yml",
+    ];
+    for (const [changedFiles, required] of [
+      ...triggers.map((file) => [[file], true]),
+      ...nearMisses.map((file) => [[file], false]),
+    ]) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope.cortenPilotCheckRequired, changedFiles[0]).toBe(required);
+      for (const scenario of scenarios) {
+        const plan = createCiGatePlan({ ...scenario, scope });
+        expect(
+          plan.gates.find(({ id }) => id === "corten-pilot-check"),
+          changedFiles[0],
+        ).toEqual(expectedPostBaseGate("corten-pilot-check", scope));
+        expect(ciGatePlanOutputMap(plan).corten_pilot_check_required).toBe(String(required));
+      }
+    }
+  });
+
+  it("runs Corten Pilot Check only on its scope output, through the same action as the advisory pilot check", () => {
+    const job = workflowJob(headWorkflow, "corten-pilot-check").text;
+    expect(job).toContain("    name: Corten Pilot Check\n");
+    expect(workflowCondition(headWorkflow, "corten-pilot-check")).toBe(
+      "needs['change-scope'].outputs.corten_pilot_check_required == 'true'",
+    );
+    expect(job).not.toMatch(/secrets\./);
+    expect(job).toContain("    runs-on: ubuntu-24.04\n");
+    // One sequence for both workflows, so the pin, the cache key and the steps cannot drift apart.
+    const pilot = readFileSync(".github/workflows/corten-pilot.yml", "utf8");
+    for (const text of [job, pilot]) {
+      expect(text).toContain("      - uses: ./.github/actions/corten-pilot-check\n");
+      expect(text).not.toContain("corten check");
+      expect(text).not.toContain("cargo install");
+      expect(text).not.toContain("actions/cache@");
+    }
+    const action = readFileSync(".github/actions/corten-pilot-check/action.yml", "utf8");
+    expect(action).toContain("        corten check 2>&1 | tee corten-check.log\n");
+    expect(action).toContain('        ! grep -q "were not type-checked" corten-check.log\n');
+    expect(action).toContain('cargo install --locked --git "$git" --rev "$rev" corten-cli');
+    expect(action).toContain("run: node --import=tsx deployables/corten-pilot/scripts/export.mjs --check");
+    // The advisory check skips pull requests that touch only these pilot-specific inputs.
+    for (const ignored of [
+      "deployables/corten-pilot/admin/**",
+      "deployables/corten-pilot/marketplace/**",
+      "deployables/corten-pilot/platform/**",
+      "deployables/corten-pilot/public/**",
+      "deployables/corten-pilot/Cargo.toml",
+      "deployables/corten-pilot/Cargo.lock",
+      "deployables/corten-pilot/scripts/export.mjs",
+      ".github/actions/corten-pilot-check/**",
+    ]) {
+      expect(pilot).toContain(`      - "${ignored}"\n`);
+    }
+    expect(requiredNeeds(headWorkflow)).toContain("corten-pilot-check");
+    expect(requiredCalls(headWorkflow)).toContainEqual({
+      helper: "require_job",
+      name: "Corten Pilot Check",
+      result: "${{ needs['corten-pilot-check'].result }}",
+      required: "${{ needs['change-scope'].outputs.corten_pilot_check_required }}",
+    });
   });
 
   it("keeps provenance explicit and affects only the preview complement", () => {
@@ -928,15 +1656,34 @@ describe("shared CI gate plan", () => {
     }
   });
 
+  it("labels local static evidence after the source job, not the installed browser boundary", () => {
+    const scope = classifyChanges({ changedFiles: ["scripts/ci-gate-plan.mjs"] });
+    const plan = createCiGatePlan({ mode: "merge-group", scope });
+    expect(plan.gates.find(({ id }) => id === "static")).toMatchObject({
+      name: "Static Source Checks",
+      selection: "REQUIRED",
+      executability: "REPOSITORY_LOCAL",
+    });
+    expect(ciGatePlanOutputMap(plan).static_required).toBe("true");
+    expect(workflowJob(headWorkflow, "static-source").text).toContain(
+      "- phase: checks\n            name: Static Source Checks",
+    );
+    expect(workflowJob(headWorkflow, "static").text).toContain("name: Static Checks");
+  });
+
   it("runs the TCGplayer boundary guard in static checks before preview deployment", () => {
     const staticSource = workflowJob(headWorkflow, "static-source").text;
     const preview = workflowJob(headWorkflow, "preview-deploy-smoke").text;
+    const compose = workflowJob(headWorkflow, "compose-preview-smoke").text;
     const rootPackage = JSON.parse(readFileSync("package.json", "utf8"));
     const structureEntrypoint = readFileSync("scripts/check-structure.mjs", "utf8");
     const structureRun = readFileSync("scripts/check-structure/run.mjs", "utf8");
-    expect(staticSource).toContain("run: pnpm run verify:static");
+    expect(staticSource).toContain("run: pnpm run check:static -- --checks-only\n");
     expect(staticSource).toContain("Run static checks");
-    expect(preview).toContain("needs.static.result == 'success'");
+    for (const consumer of [preview, compose]) {
+      expect(consumer).toContain("      - static-source\n      - static\n");
+      expect(consumer).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
+    }
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");
     expect(rootPackage.scripts["check:structure"]).toMatch(/^node \.\/scripts\/check-structure\.mjs/);

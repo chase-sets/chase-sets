@@ -16,7 +16,7 @@ import {
 } from "@chase-sets/seller-attention-queue";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
-import type { RepricingPolicyServices } from "../../repricing-policies/api/runtime";
+import type { PricingServices } from "../../../support/runtime-support/services";
 import { createRepricingActivityServices } from "../api/activity-route";
 import type { getRepricingAttentionSummary } from "../api/activity";
 
@@ -102,15 +102,20 @@ export function createRepricingAttentionSource(
 
 export function createRepricingAttentionSourceFromReadModel(
   db: PgQueryable,
-  halt: Pick<RepricingPolicyServices, "getHalt">,
+  getPricingServices: () => unknown,
   policies: Pick<PolicyRuntime, "resolvePolicy"> = createPolicyResolver({ db }),
 ): SellerAttentionSource {
   const services = createRepricingActivityServices({ db, policies });
+  async function readHalt(accountId: string) {
+    const halt = (getPricingServices() as Pick<PricingServices, "repricingPolicies"> | undefined)?.repricingPolicies;
+    if (!halt) throw new Error("Pricing services are not composed on this host.");
+    return halt.getHalt(accountId);
+  }
   return createRepricingAttentionSource({
     loadSummary: async (context) => {
       const [summary, haltState] = await Promise.all([
         services.attention(context.accountId, context.now),
-        halt.getHalt(context.accountId),
+        readHalt(context.accountId),
       ]);
       return { ...summary, haltEngaged: haltState.engaged };
     },

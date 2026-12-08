@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useDimensionList(query: string, initialData?: ListResponse<Dimension> | null) {
@@ -23,13 +24,20 @@ export function createDimension(body: {
   name: LocalizedTextMap;
   description?: LocalizedTextMap;
   valueKind?: string;
+  optionMatching?: string;
 }) {
   return api.createDimension<CommandResponse>(body);
 }
 
 export function reviseDimension(
   id: string,
-  body: { key: string; name: LocalizedTextMap; description?: LocalizedTextMap; valueKind?: string },
+  body: {
+    key: string;
+    name: LocalizedTextMap;
+    description?: LocalizedTextMap;
+    valueKind?: string;
+    optionMatching?: string;
+  },
 ) {
   return api.reviseDimension<CommandResponse>(id, body);
 }
@@ -46,13 +54,13 @@ export function archiveDimension(id: string) {
   return api.archiveDimension<CommandResponse>(id);
 }
 
-export function previewBulkDimensionLifecycle(action: string, selection: unknown) {
+export function previewBulkDimensionLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkDimensionLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkDimensionLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkDimensionLifecycle<BulkLifecycleResult>(action, selection, options);

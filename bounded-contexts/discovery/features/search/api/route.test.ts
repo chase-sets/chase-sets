@@ -2,9 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createDiscoveryItemSearchRuntime, type DiscoveryItemSearchServices } from "./runtime";
 import { discoveryItemSearchRoutes } from "./route";
+import { createDiscoverySuggestionReader } from "./suggestion-reader-client";
 import { DISCOVERY_SEARCH_QUERY_MAX_CODE_POINTS } from "../domain/normalization";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { Hono } from "hono";
+import { queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
+
+const resolveQueryVocabulary = async () => queryVocabularyPolicy.defaultValue;
 
 // Plays the Search Index for one relevance Result Set: an exact first row and one other,
 // applying the emitted keyset and LIMIT/OFFSET bindings.
@@ -83,6 +87,38 @@ function createServices(): DiscoveryItemSearchServices {
 }
 
 describe("discovery item search routes", () => {
+  it("skips vocabulary for a bounded blank suggestion, but propagates its failure on every nonblank request", async () => {
+    const unavailable = new Error("fixture policy unavailable");
+    const policy = vi.fn(async () => {
+      throw unavailable;
+    });
+    const projection = vi.fn(async () => {
+      throw new Error("the failed policy must not reach the projection");
+    });
+    const app = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(
+        { db: { query: projection }, eventStore: {} as never, checkpointStore: {} as never },
+        { resolveQueryVocabulary: policy },
+      ),
+    );
+    app.onError((error, c) => {
+      expect(error).toBe(unavailable);
+      return c.text("fixture policy unavailable", 500);
+    });
+    for (const path of ["/suggest", "/suggest?q=%EF%BB%BF&q=ember", "/suggest?q=" + "+".repeat(80) + "ember"]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ items: [], count: 0 });
+    }
+    expect(policy).not.toHaveBeenCalled();
+    for (const q of ["ember", "%21", "OP+123"]) {
+      policy.mockClear();
+      expect((await app.request("/suggest?q=" + q)).status).toBe(500);
+      expect(policy).toHaveBeenCalledTimes(1);
+    }
+    expect(projection).not.toHaveBeenCalled();
+  });
+
   it("exposes corrected mode through the real runtime and HTTP route without raw query telemetry", async () => {
     const statements: string[] = [];
     const db: PgQueryable = {
@@ -109,7 +145,7 @@ describe("discovery item search routes", () => {
     const recordSearchQuery = vi.fn();
     const runtime = createDiscoveryItemSearchRuntime(
       { db, eventStore: {} as never, checkpointStore: {} as never },
-      { recordSearchQuery },
+      { resolveQueryVocabulary, recordSearchQuery },
     );
     const response = await discoveryItemSearchRoutes(runtime).request("/?search=chraizard&limit=1");
     expect(response.status).toBe(200);
@@ -152,7 +188,10 @@ describe("discovery item search routes", () => {
         },
       };
       const app = discoveryItemSearchRoutes(
-        createDiscoveryItemSearchRuntime({ db, eventStore: {} as never, checkpointStore: {} as never }),
+        createDiscoveryItemSearchRuntime(
+          { db, eventStore: {} as never, checkpointStore: {} as never },
+          { resolveQueryVocabulary },
+        ),
       );
       const query = `sort=${sort}&dimension.finish=foil&limit=1`;
       const legacy = Buffer.from(JSON.stringify({ id: "old", lowestPriceAmount: "2" })).toString("base64url");
@@ -249,7 +288,10 @@ describe("discovery item search routes", () => {
         },
       };
       const app = discoveryItemSearchRoutes(
-        createDiscoveryItemSearchRuntime({ db, eventStore: {} as never, checkpointStore: {} as never }),
+        createDiscoveryItemSearchRuntime(
+          { db, eventStore: {} as never, checkpointStore: {} as never },
+          { resolveQueryVocabulary },
+        ),
       );
 
       const direct = await (await app.request(`/?${new URLSearchParams({ search, limit: "24" })}`)).json();
@@ -339,7 +381,7 @@ describe("discovery item search routes", () => {
     const app = discoveryItemSearchRoutes(
       createDiscoveryItemSearchRuntime(
         { db, eventStore: {} as never, checkpointStore: {} as never },
-        { recordSearchQuery },
+        { resolveQueryVocabulary, recordSearchQuery },
       ),
     );
     const response = await app.request("/?search=Charizard%20ex&includeTotal=true");
@@ -379,7 +421,7 @@ describe("discovery item search routes", () => {
     const response = await app.request("/suggest?q=char&limit=1000");
 
     expect(response.status).toBe(200);
-    expect(services.suggestItems).toHaveBeenCalledWith("char", 1000);
+    expect(services.suggestItems).toHaveBeenCalledWith("char", 1000, { signal: expect.any(AbortSignal) });
     expect(await response.json()).toEqual({
       items: [
         {
@@ -394,12 +436,110 @@ describe("discovery item search routes", () => {
     });
   });
 
+  it("runs an injected suggestion reader through the incumbent GET and HEAD contracts", async () => {
+    const item = { catalogItemId: "cat_rust", title: "Mew", subtitle: null, slug: "mew", category: null };
+    const send = vi.fn(async (_request: Request) => Response.json({ items: [item], count: 1 }));
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const policy = vi.fn(resolveQueryVocabulary);
+    const app = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(
+        { db: { query }, eventStore: {} as never, checkpointStore: {} as never },
+        {
+          resolveQueryVocabulary: policy,
+          suggestionReader: createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000),
+        },
+      ),
+    );
+    const path = "/suggest?q=mew&q=ignored&limit=1000000000000000000000&limit=1";
+    const headers = { authorization: "Bearer synthetic-actor", cookie: "synthetic=session" };
+    const get = await app.request(path, { headers });
+    expect(get.status).toBe(200);
+    expect(await get.json()).toEqual({ items: [item], count: 1 });
+    const head = await app.request(path, { method: "HEAD", headers });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect((await app.request("/suggest?q=%20")).status).toBe(200);
+    expect((await app.request(path, { method: "POST" })).status).toBe(404);
+
+    expect(
+      send.mock.calls.map(([request]) => [request.method, new URL(request.url).search, [...request.headers]]),
+    ).toEqual([
+      ["GET", "?q=mew&limit=8", [["accept", "application/json"]]],
+      ["GET", "?q=mew&limit=8", [["accept", "application/json"]]],
+    ]);
+    expect(query).not.toHaveBeenCalled();
+    expect(policy).not.toHaveBeenCalled();
+  });
+
+  it("uses the incumbent without a reader port but does not retry there after a candidate refusal", async () => {
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+    const policy = vi.fn(resolveQueryVocabulary);
+    const deps = { db: { query }, eventStore: {} as never, checkpointStore: {} as never };
+    const send = vi.fn(async () => new Response(null, { status: 503 }));
+    const selected = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(deps, {
+        resolveQueryVocabulary: policy,
+        suggestionReader: createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000),
+      }),
+    );
+    const failure = vi.fn((_error: Error) => new Response(null, { status: 500 }));
+    selected.onError(failure);
+    const path = "/suggest?q=mew";
+
+    expect((await selected.request(path)).status).toBe(500);
+    expect(failure.mock.calls[0]?.[0].message).toBe("Discovery suggestion reader returned no usable response");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(query).not.toHaveBeenCalled();
+    expect(policy).not.toHaveBeenCalled();
+
+    const incumbent = discoveryItemSearchRoutes(
+      createDiscoveryItemSearchRuntime(deps, { resolveQueryVocabulary: policy }),
+    );
+    const result = await incumbent.request(path);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ items: [], count: 0 });
+    expect(policy).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the selected transport when the incoming suggestion request aborts", async () => {
+    let resolveStarted!: (signal: AbortSignal) => void;
+    const started = new Promise<AbortSignal>((resolve) => {
+      resolveStarted = resolve;
+    });
+    const send = vi.fn((request: Request) => {
+      resolveStarted(request.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      });
+    });
+    const services = createServices();
+    const app = discoveryItemSearchRoutes({
+      ...services,
+      suggestItems: createDiscoverySuggestionReader("http://discovery-reader.invalid", send, 5_000),
+    });
+    const failure = vi.fn((_error: Error) => new Response(null, { status: 500 }));
+    app.onError(failure);
+    const controller = new AbortController();
+    const request = new Request("http://platform.invalid/suggest?q=mew", { signal: controller.signal });
+    const result = app.fetch(request);
+
+    const downstream = await started;
+    const reason = new Error("private caller diagnostic");
+    controller.abort(reason);
+    expect(downstream.reason).toBe(reason);
+    expect((await result).status).toBe(500);
+    expect(failure.mock.calls[0]?.[0].message).toBe("Discovery suggestion reader returned no usable response");
+    expect(services.suggestItems).not.toHaveBeenCalled();
+  });
+
   it("forwards synonym suggestion text unchanged", async () => {
     const services = createServices();
     const app = discoveryItemSearchRoutes(services);
     const response = await app.request("/suggest?q=zard%204%2F102");
     expect(response.status).toBe(200);
-    expect(services.suggestItems).toHaveBeenCalledWith("zard 4/102", undefined);
+    expect(services.suggestItems).toHaveBeenCalledWith("zard 4/102", undefined, { signal: expect.any(AbortSignal) });
   });
 
   it("returns an empty suggestion list for an empty query", async () => {
@@ -522,11 +662,16 @@ describe("discovery item search routes", () => {
     ["an unversioned legacy cursor", legacyRelevanceCursor, ""],
     ["an unversioned legacy cursor with an offset", legacyRelevanceCursor, "&offset=1"],
     ["a malformed cursor", "not-a-cursor", ""],
+    ["former hybrid cursor restarts result set", "eyJraW5kIjoiaHlicmlkIiwib2Zmc2V0IjoyNH0", "&offset=24"],
     ["array JSON", Buffer.from(JSON.stringify([0, 1, 0.9, "Old", "cat_old"])).toString("base64url"), ""],
   ])("legacy or invalid relevance cursor restarts with metadata over HTTP: %s", async (_, rejectedCursor, extra) => {
     const { db, listCalls } = scriptedSearchDb();
+    const recordSearchQuery = vi.fn();
     const app = discoveryItemSearchRoutes(
-      createDiscoveryItemSearchRuntime({ db, eventStore: {} as never, checkpointStore: {} as never }),
+      createDiscoveryItemSearchRuntime(
+        { db, eventStore: {} as never, checkpointStore: {} as never },
+        { resolveQueryVocabulary, recordSearchQuery },
+      ),
     );
 
     // A load-more request: a cursor and no includeTotal.
@@ -546,6 +691,7 @@ describe("discovery item search routes", () => {
     expect(restarted.items[0]).not.toHaveProperty("search_title_identity");
     expect(decodeCursorJson(restarted.nextCursor)).toMatchObject({ v: 2, id: "cat_exact", tier: 1 });
     expect(listCalls[0]).toEqual(["active", "Charizard ex", "Charizard ex", "Charizard ex", 2]);
+    expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cursorState: "restarted" }));
 
     // The v2 continuation pages on without a restart marker or first-page metadata.
     const next = await (await app.request(`/?search=Charizard%20ex&limit=1&cursor=${restarted.nextCursor}`)).json();
@@ -570,7 +716,10 @@ describe("discovery item search routes", () => {
   it("keeps an intentional offset page without a cursor or restart marker", async () => {
     const { db, listCalls } = scriptedSearchDb();
     const app = discoveryItemSearchRoutes(
-      createDiscoveryItemSearchRuntime({ db, eventStore: {} as never, checkpointStore: {} as never }),
+      createDiscoveryItemSearchRuntime(
+        { db, eventStore: {} as never, checkpointStore: {} as never },
+        { resolveQueryVocabulary },
+      ),
     );
 
     const page = await (await app.request("/?search=Charizard%20ex&limit=1&offset=1")).json();
@@ -584,7 +733,10 @@ describe("discovery item search routes", () => {
   it("omits cursorRestarted from fresh first pages", async () => {
     const { db } = scriptedSearchDb();
     const app = discoveryItemSearchRoutes(
-      createDiscoveryItemSearchRuntime({ db, eventStore: {} as never, checkpointStore: {} as never }),
+      createDiscoveryItemSearchRuntime(
+        { db, eventStore: {} as never, checkpointStore: {} as never },
+        { resolveQueryVocabulary },
+      ),
     );
 
     const fresh = await (await app.request("/?search=Charizard%20ex&limit=1&includeTotal=true")).json();

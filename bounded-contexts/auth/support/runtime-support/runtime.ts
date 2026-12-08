@@ -1,15 +1,18 @@
 import {
   AUTH_GUEST_CHECKOUT_COOKIE_NAME,
+  GUEST_CHECKOUT_SESSION_ID_PREFIX,
+  LINKED_PLATFORM_SESSION_ID_PREFIX,
   normalizeAgentOAuthScopes,
+  resolveRolePermissions,
   type PermissionKey,
   type ResolvedActor,
 } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { readAuthSessionToken, readCookie } from "../auth-support/http";
-import type { AuthServices } from "./services";
+import type { AuthServices, AuthSessionActorServices } from "./services";
 import { createAuthBootstrapContext as createAuthBootstrapEventContext } from "../auth-support/identity-projection";
 import { getGuestCheckoutTokenByHash, getSessionByTokenHash } from "../auth-support/store";
-import { resolveActorFromSessionId } from "./services";
+import { resolveActorFromSessionId, resolveAdminActorFromSessionId } from "./services";
 import { resolveUcpScopedPermissions } from "../ucp-support/oauth";
 export { readAuthSessionToken } from "../auth-support/http";
 
@@ -35,21 +38,43 @@ export type AuthRequestActorResolverOptions = Readonly<{
   linkedPlatformAuthorizations?: AuthLinkedPlatformAuthorizationResolver | null;
 }>;
 
+type AuthSessionTokenServices = Pick<AuthServices, "db"> &
+  Readonly<{
+    auth: Pick<AuthServices["auth"], "hashSecret">;
+  }>;
+type GuestCheckoutActorServices = Readonly<{
+  identity: Pick<AuthServices["identity"], "bootstrapTenantId">;
+}>;
+type AuthRequestActorServices = AuthSessionTokenServices & AuthSessionActorServices & GuestCheckoutActorServices;
+
 export function createAuthBootstrapContext(_services: AuthServices): EventStoreContext {
   return createAuthBootstrapEventContext();
 }
 
 export async function resolveActorFromSessionToken(
-  services: AuthServices,
+  services: AuthSessionTokenServices & AuthSessionActorServices,
   sessionToken: string,
 ): Promise<ResolvedActor | null> {
+  const sessionId = await resolveSessionTokenId(services, sessionToken);
+  return sessionId ? resolveActorFromSessionId(services, sessionId) : null;
+}
+
+export async function resolveAdminActorFromRequest(services: AuthServices, request: Request) {
+  if (readBearerToken(request)?.startsWith("cc_")) return null;
+  const sessionToken = readAuthSessionToken(request);
+  if (!sessionToken) return null;
+  const sessionId = await resolveSessionTokenId(services, sessionToken);
+  return sessionId ? resolveAdminActorFromSessionId(services, sessionId) : null;
+}
+
+async function resolveSessionTokenId(services: AuthSessionTokenServices, sessionToken: string) {
   const tokenRecord = await getSessionByTokenHash(services.db, services.auth.hashSecret(sessionToken));
 
   if (!tokenRecord || new Date(tokenRecord.expires_at).getTime() <= Date.now()) {
     return null;
   }
 
-  return resolveActorFromSessionId(services, tokenRecord.session_id);
+  return tokenRecord.session_id;
 }
 
 export function isGuestCheckoutActor(actor: ResolvedActor | null | undefined): actor is ResolvedActor {
@@ -57,11 +82,12 @@ export function isGuestCheckoutActor(actor: ResolvedActor | null | undefined): a
 }
 
 export function createGuestCheckoutActor(
-  services: AuthServices,
+  services: GuestCheckoutActorServices,
   tokenRecord: Readonly<{ token_id: string; account_id: string }>,
 ): ResolvedActor {
   return {
-    sessionId: `guest:${tokenRecord.token_id}`,
+    sessionId: `${GUEST_CHECKOUT_SESSION_ID_PREFIX}${tokenRecord.token_id}`,
+    sessionProvenance: "guest-checkout",
     tenantId: services.identity.bootstrapTenantId,
     userId: AUTH_GUEST_CHECKOUT_USER_ID,
     accountId: tokenRecord.account_id,
@@ -72,7 +98,7 @@ export function createGuestCheckoutActor(
 }
 
 export async function resolveGuestCheckoutActor(
-  services: AuthServices,
+  services: AuthSessionTokenServices & GuestCheckoutActorServices,
   request: Request,
 ): Promise<ResolvedActor | null> {
   const guestToken = readCookie(request, AUTH_GUEST_CHECKOUT_COOKIE_NAME);
@@ -89,7 +115,7 @@ export async function resolveGuestCheckoutActor(
 }
 
 export async function resolveActorFromRequest(
-  services: AuthServices,
+  services: AuthRequestActorServices,
   request: Request,
   options: AuthRequestActorResolverOptions = {},
 ): Promise<ResolvedActor | null> {
@@ -119,7 +145,7 @@ function readBearerToken(request: Request) {
 }
 
 async function resolveLinkedPlatformActor(
-  services: AuthServices,
+  services: AuthRequestActorServices,
   request: Request,
   linkedPlatformAuthorizations: AuthLinkedPlatformAuthorizationResolver | null,
 ): Promise<ResolvedActor | null> {
@@ -151,11 +177,12 @@ async function resolveLinkedPlatformActor(
   )
     return null;
 
-  const rolePermissions = membership.role_permissions as readonly string[];
+  const rolePermissions = resolveRolePermissions(membership.role_key);
   const scopes = normalizeAgentOAuthScopes(linked.scopes);
 
   return {
-    sessionId: `ucp:${linked.authorization_id}`,
+    sessionId: `${LINKED_PLATFORM_SESSION_ID_PREFIX}${linked.authorization_id}`,
+    sessionProvenance: "linked-platform",
     tenantId: services.identity.bootstrapTenantId,
     userId: linked.user_id,
     accountId: linked.account_id,

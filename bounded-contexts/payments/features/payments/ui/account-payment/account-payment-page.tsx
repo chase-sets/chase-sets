@@ -25,6 +25,7 @@ import {
 import type { AccountPaymentOrderView, AccountPaymentPageProps } from "./account-payment-contracts";
 import { formatPaymentTimestamp, paymentStatusCopy, providerEventLabel, statusTone } from "./account-payment-display";
 import { StripeConfirmationCard } from "./stripe-confirmation-card";
+import { isDeferredCheckoutPayment } from "../../domain/deferred-checkout-payment";
 
 function PaymentTimestamp({ value }: { value: string }) {
   return <time dateTime={value}>{formatPaymentTimestamp(value)}</time>;
@@ -121,6 +122,8 @@ export function AccountPaymentPage({
             </LinkButton>
           </Stack>
         </Surface>
+      ) : isDeferredCheckoutPayment(payment) ? (
+        <StripeConfirmationCard payment={payment} defaultValues={null} statusOnly />
       ) : (
         <Surface tone="subtle" elevation="tinted">
           <Text>{t("payments.routes.marketplace.accountPayment.secure.payment.confirmation.is.not.configured")}</Text>
@@ -296,10 +299,12 @@ export function AccountPaymentPage({
                         {t("payments.routes.marketplace.accountPayment.account")}
                         {payment.buyer_account_id}
                       </Text>
-                      <Text size="sm" tone="secondary">
-                        {t("payments.routes.marketplace.accountPayment.processor.reference")}
-                        {payment.processor_payment_reference}
-                      </Text>
+                      {payment.processor_payment_reference !== null && (
+                        <Text size="sm" tone="secondary">
+                          {t("payments.routes.marketplace.accountPayment.processor.reference")}
+                          {payment.processor_payment_reference}
+                        </Text>
+                      )}
                       <Text size="sm" tone="secondary">
                         {t("payments.routes.marketplace.accountPayment.processor.status")}
                         {payment.processor_status}

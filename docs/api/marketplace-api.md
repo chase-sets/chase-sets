@@ -136,9 +136,17 @@ Listing publication:
 8. `GET /api/marketplace/account/listings/fee-lock-report`
 9. `GET /api/marketplace/account/listings/{id}/fee-history`
 
+For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certification-number` accepts `certificationNumber` and an `idempotencyKey` (and an optional `requestHash`). It requires `listings.manage` and validates against the active Listing Evidence Policy. It returns `certification-number-set` with the Listing id and version. Invalid values return `400 listing_certification_number_invalid`; ungraded or previously published Listings refuse the command. Publishing a graded draft without a number returns `409 listing_certification_number_required`. Seller-initiated Listing creation still requires a number for graded items. Certification entry is HTTP-only; it has no MCP tool.
+
 Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item.
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
+
+Listing command recovery:
+
+1. With `listings.manage`, post the command to `POST /api/marketplace/account/listings/batch/prepare`. For example, use `{"intent":"bulk-pause-listings","idempotencyKey":"seller_form_attempt_0001","listingId":null,"listingIds":["lst_1","lst_2"],"fields":{}}`. Use `listingId` for a single Listing. For seller settings, send `listingId: null` and `listingIds: []`. Send the command's raw form fields in `fields`. Marketplace computes the request hashes and returns `{"reference":{"batchId":...,"mutationKind":...,"bulk":...}}` without executing the command.
+2. Keep the reference before sending the command. Read `GET /api/marketplace/account/listings/batch/{batchId}?family={mutationKind}&bulk={bulk}` with `listings.view` to get the phase, each target's outcome, `retryTargetIds`, and a re-entry hint when the original command can be re-entered. This is a read, not a retry; unavailable or unbound history never grants retry eligibility.
+3. For bulk pause or withdraw, post the reference alone to `POST /api/marketplace/account/listings/batch/retry` with `listings.manage`. Marketplace rechecks owner history and sends only targets still eligible. For a single command, use the reference's `batchId` as the command idempotency key. Pass the original reference as `retained` when preparing a re-entered command; changed requests cannot replace the vector.
 
 Agent listing import:
 
@@ -153,6 +161,10 @@ Sale shipment printing:
 
 1. `GET /api/marketplace/account/sales/shipments`
 2. `GET /api/marketplace/account/sales/shipments/packing-slips?shipmentIds=shp_1,shp_2`
+
+Seller fulfillment command center:
+
+1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
 
 Notification center:
 

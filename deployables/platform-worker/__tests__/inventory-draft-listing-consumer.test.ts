@@ -4,7 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryDraftListingConsumer, MarketplaceServices } from "@chase-sets/marketplace/server";
 import { createPlatformWorkerInventoryDraftListingConsumer } from "../src/inventory-draft-listing-consumer";
 import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
-import { workerContextRegistry } from "../src/generated/worker-context-registry";
+import { workerContextRegistry } from "../src/context-registry";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
 import {
@@ -33,7 +33,6 @@ describe("issue-7169-c4-consumer-rollout platform-worker", () => {
         moneyMovementGateway: createFakeMoneyMovementGateway(),
         operationsRecorder: { record: () => undefined },
         postageLabelProvider: createSandboxPostageLabelProvider(),
-        draftListingCreator: { createDraftListings: async () => [] },
         notificationAdapter: { send: async () => undefined },
         agentWebhookOrderResolvers: {
           resolveOrderRecipient: async () => null,
@@ -92,6 +91,14 @@ describe("issue-7169-c4-consumer-rollout platform-worker", () => {
     expect(/hostPorts:\s*\{\s*inventoryDraftListingConsumer,/.test(source)).toBe(true);
     expect(source).toContain("draftListingDelivery: inventoryDraftListingConsumer");
     expect(source).toContain("runtime?.services.marketplace as MarketplaceServices | undefined");
-    expect(source).toContain("draftListingCreator,");
+    expect(source).not.toContain("draftListingCreator");
+    expect(source).not.toContain("createBatchDraftListingFromInventorySnapshot");
+  });
+
+  it("gives Marketplace the Inventory grading read its draft consumer makes before creating a draft", () => {
+    const source = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    expect(source).toMatch(
+      /inventoryItemGradedCardAuthority: \{\s*resolve: createInventoryItemGradedCardAuthority\(pools\.inventory\)\.resolveInventoryItemGradedCard,/,
+    );
   });
 });

@@ -108,7 +108,7 @@ Triage:
 
 1. Review lifecycle impact and readiness diagnostics.
 2. Resolve active import/reapply/promotion jobs first.
-3. Confirm fixture coverage, dry-run status, credential readiness, rollout controls, and migration/reset evidence.
+3. Confirm fixture coverage, dry-run status, credential readiness, rollout controls, and migration evidence.
 4. Re-run readiness after remediation.
 5. Activate only when blocking diagnostics are cleared or an explicit release exception is documented.
 
@@ -151,6 +151,16 @@ Triage:
 Do not manually patch Catalog Items outside the engine-generated promotion/reapply plan unless the release lead records a break-glass exception.
 
 A failed promotion outcome carries an optional `diagnosticCode` beside its free-text `reason`. `asset-processing-failed` means the Catalog asset download, processing, or storage write failed ([Catalog Asset Storage](./catalog-asset-storage.md) Failure Policy); retry the promotion once storage is healthy. A failed outcome without a code has no classified cause.
+
+## Freeze Catalog Completion Manifest
+
+Dispatch `Production Catalog Completion Manifest` from `main` in the protected `production` environment. Supply the existing production Scope Sync Batch ID and the agreed UTC `launch_cutoff` and `expires_at`. The manifest is batch-bound: this workflow neither creates a batch nor replaces the pre-confirm preview. For partitioned coverage, reconcile the batch manifests against the approved full selection before signing off.
+
+The workflow reads Catalog in one `REPEATABLE READ READ ONLY` transaction using the Catalog context connection. It compares the batch's stored plan with active Catalog Scope Records, accepted Provider Scope Mappings, and production-capable provider profile versions. A missing, ambiguous, or changed expected pair stops the freeze. The workflow does not run provider previews, check credentials or spend, or pull Source Observations. TCGplayer units appear only as `browser-extension-only` exclusions; browser-extension approvals remain separate.
+
+Download `catalog-completion-manifest-<run_id>-<run_attempt>` and verify the exact JSON bytes with `sha256sum -c catalog-completion-manifest.json.sha256` from the download directory. Bind the host's approval to that SHA-256 and the exact main commit, batch ID, and plan fingerprint in the manifest. The artifact records source versions and coverage counts, not live provider authority. Re-preview and freeze again if it expires or if the release, scope, mapping, profile, rollout, provider authority, or cost changes. Do not hand-edit the artifact or treat it as execution approval.
+
+Use the artifact name and run ID in the production **Catalog Completion Report**. Its database mode refreshes outcome facts, including any unknown at freeze time, against the frozen universe. Do not use the freeze snapshot alone as completion proof.
 
 ## Catalog Completion Report
 
@@ -199,41 +209,13 @@ For each Catalog integration incident or release hardening pass, record:
 - redaction check result;
 - remediation and verification date.
 
-For pre-launch data reset/drop runs, also record:
+### Retired Catalog Integration Reset
 
-- environment plan from `catalogIntegrationDataResetEnvironmentPlans`;
-- backup/snapshot/export decision or accepted data-loss approval;
-- approval reference for staging or production/prelaunch;
-- dry-run counts and before/after `collectCatalogIntegrationDataVerificationReport` output;
-- non-empty exact target tables from `catalogIntegrationDataResetTargetTables`;
-- forced active-job cleanup decision when queued/running jobs are intentionally wiped;
-- `evaluateCatalogIntegrationDataResetEvidence` result;
-- successful staging rehearsal reference for production/prelaunch resets;
-- staging or production smoke verification reference.
+Production apply was **NOT RUN** and will not be applied. See the [archived disposition and retained-data checks](../../bounded-contexts/catalog/docs/catalog-integration-verification-and-cleanup.md#production-disposition). The historical dry-run and staging rehearsal are not deployed-release signoff. After deploy, the release verifier records read-only retained-data and job status checks, staging and private production smoke, and the removal audit. A reset or backup/restore operation is not part of closeout.
 
-Use `pnpm run ops catalog:integration-reset -- --action dry-run` through the
-`Catalog Integration Staging Reset` workflow to collect staging counts without
-mutation. The workflow resolves the staging Catalog database from reviewed
-Terraform state, verifies the connected database is exactly
-`chase_sets_staging_catalog`, and emits the exact non-empty policy target scope.
+### Separate Merge Candidate Reset
 
-Destructive staging apply requires the exact confirmation phrase
-`reset staging catalog integration data`, a support-safe operator, an approval
-reference, and either complete backup evidence or a complete accepted-data-loss
-decision. The command runs the staging-refresh overlap-only gate immediately
-before mutation, derives repository/run identity from authenticated `gh`
-responses, and shares `platform-staging-mutating-operations` concurrency with
-every workflow in that overlap policy. The reset transaction takes a
-write-conflicting lock on both Catalog integration job tables before rechecking
-the zero-active-jobs condition, and always invokes the policy with active-job
-reset disabled. The wipe deletes both `catalog_source_observations` and the
-authoritative `catalog.source-observation-*` event streams; postconditions count
-both stream and event rows. Any P0 evidence finding produces `result: failed`,
-an exact remaining-row report, and a non-zero command exit.
-`production-prelaunch` is recognized but refused; production requires separate
-reviewed machinery after a successful staging rehearsal.
-
-For the Catalog Scope Registry / Merge Candidate v2 destructive reset (`catalog-scope-merge-candidate-reset.ts`, #3807, required before #3794/#3799 deploy), also record:
+For the Catalog Scope Registry / Merge Candidate v2 destructive reset (`catalog-scope-merge-candidate-reset.ts`, #3807, required before #3794/#3799 deploy), record:
 
 - dry-run and before/after counts from `collectCatalogScopeMergeCandidateVerificationReport`, covering Merge Candidates, Merge Candidate observations, `catalog.merge-candidate-*` event streams/events, and unreviewed Provider Scope Mapping proposals;
 - after migration `20260713_catalog_merge_candidate_scope_identity_v2`, the unfiltered `POST /merge-candidates/generate` response's `observationCount`, `matchedObservationCount`, `excludedObservationCount`, and `candidateCount`; every exclusion must carry `unmapped-provider-scope` or `ambiguous-provider-scope` evidence and be routed to Provider Scope Mapping review before it can enter a candidate;

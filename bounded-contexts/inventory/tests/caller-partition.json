@@ -63,14 +63,6 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
-  "bounded-contexts/discovery/support/route-support/item-detail/action.ts": {
-    "families": ["listing-stock-ensure", "location-create"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "discovery",
-    "status": "cutover"
-  },
   "bounded-contexts/inventory/client.ts": {
     "families": [
       "hold-create",
@@ -83,9 +75,6 @@
       "item-create",
       "item-read",
       "listing-stock-ensure",
-      "location-create",
-      "location-read",
-      "location-update",
       "restock-record",
       "attempt-read"
     ],
@@ -207,6 +196,14 @@
     "consumer": "Inventory restock HTTP",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/features/storage-locations/api/client.ts": {
+    "families": ["location-create", "location-read", "location-update"],
+    "authority": "authenticated request headers, never payload account",
+    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
+    "read": "retained account-scoped queries",
+    "consumer": "request callers",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/features/storage-locations/api/route.ts": {
     "families": ["location-create", "location-read", "location-update"],
     "authority": "authenticated request actor/account; checkout targets require server authority",
@@ -231,47 +228,7 @@
     "consumer": "Ordering",
     "status": "cutover"
   },
-  "bounded-contexts/inventory/routes/marketplace/account-inventory-imports.tsx": {
-    "families": ["import-commit", "import-create", "import-resolve", "location-read"],
-    "authority": "existing Inventory account authority",
-    "attempt": "create-batch and resolve-row forward the form's persisted attempt (import-create, import-resolve-row) and resolve-row forwards the rendered row facts; commit retained until #9503",
-    "read": "existing Inventory reader retained",
-    "consumer": "pending later-family cutover",
-    "status": "pending"
-  },
-  "bounded-contexts/inventory/routes/marketplace/account-inventory-item.tsx": {
-    "families": ["hold-create", "hold-release", "item-adjust", "item-read"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "inventory",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/routes/marketplace/account-inventory-locations.tsx": {
-    "families": ["location-create", "location-read", "location-update"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "inventory",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/routes/marketplace/account-inventory-restock-decisions.tsx": {
-    "families": ["restock-record"],
-    "authority": "authenticated request actor/account",
-    "attempt": "form-persisted caller UUID forwarded unchanged with the expected decision version",
-    "read": "private actor/account-bound first mutation receipt; restore never resubmits",
-    "consumer": "Inventory restock browser",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/routes/marketplace/account-inventory.tsx": {
-    "families": ["item-create", "item-read", "location-read"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "inventory",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/support/request-support/mutation-form.tsx": {
+  "bounded-contexts/inventory/support/ui-support/mutation-recovery.tsx": {
     "families": ["attempt-read"],
     "authority": "authenticated acting User and requesting account; no payload scope",
     "attempt": "exact original caller UUID; read-only restore",
@@ -313,6 +270,14 @@
     "consumer": "Inventory recovery composition",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/support/runtime-support/services.ts": {
+    "families": ["import-create"],
+    "authority": "Collections owner-authorized Saved List snapshot and Inventory trusted actor context",
+    "attempt": "caller requestId through recovered Inventory import-create service",
+    "read": "private first acceptance receipt and durable validation job",
+    "consumer": "Collections to Inventory host port",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/support/runtime-support/seed.ts": {
     "families": [
       "hold-create",
@@ -345,22 +310,6 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
-  "bounded-contexts/marketplace/routes/account-listings-new.tsx": {
-    "families": ["listing-stock-ensure"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "marketplace",
-    "status": "cutover"
-  },
-  "bounded-contexts/pricing/support/request-support/inventory-sku-gateway.ts": {
-    "families": ["item-read"],
-    "authority": "trusted account-scoped reader",
-    "attempt": "no mutation",
-    "read": "existing Inventory reader",
-    "consumer": "pricing",
-    "status": "retained-reader"
-  },
   "contracts/catalog-seed/representative-commerce-state.ts": {
     "families": ["listing-stock-ensure"],
     "authority": "trusted seed context",
@@ -368,6 +317,14 @@
     "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
     "consumer": "bootstrap",
     "status": "cutover"
+  },
+  "deployables/corten-pilot/marketplace/src/views/header_search.js": {
+    "families": ["item-read"],
+    "authority": "not Inventory: browser storage",
+    "attempt": "not applicable",
+    "read": "browser storage.getItem",
+    "consumer": "not Inventory",
+    "status": "unrelated"
   },
   "deployables/corten-pilot/marketplace/src/views/packing.js": {
     "families": ["item-read"],
@@ -385,6 +342,22 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
+  "deployables/corten-pilot/marketplace/src/views/order_review_draft.js": {
+    "families": ["item-read"],
+    "authority": "not Inventory: browser storage",
+    "attempt": "not applicable",
+    "read": "browser storage.getItem",
+    "consumer": "not Inventory",
+    "status": "unrelated"
+  },
+  "deployables/corten-pilot/marketplace/src/views/register_analytics.js": {
+    "families": ["item-read"],
+    "authority": "not Inventory: browser storage",
+    "attempt": "not applicable",
+    "read": "browser storage.getItem",
+    "consumer": "not Inventory",
+    "status": "unrelated"
+  },
   "deployables/corten-pilot/scripts/smoke-marketplace.mjs": {
     "families": ["item-read"],
     "authority": "not Inventory: browser storage",
@@ -393,15 +366,7 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
-  "deployables/platform-api/src/app.ts": {
-    "families": ["import-create"],
-    "authority": "Collections owner-authorized Saved List snapshot and Inventory trusted actor context",
-    "attempt": "caller requestId through recovered Inventory import-create service",
-    "read": "private first acceptance receipt and durable validation job",
-    "consumer": "Collections to Inventory host port",
-    "status": "cutover"
-  },
-  "deployables/platform-worker/src/main.ts": {
+  "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts": {
     "families": ["item-read"],
     "authority": "trusted account-scoped reader",
     "attempt": "no mutation",

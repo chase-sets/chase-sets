@@ -11,8 +11,10 @@ import { countCaptureGitHubLimits, createCountCaptureGitHubReader } from "./cata
 // incomplete listing, refuses. Every refusal is one bounded stop code.
 
 const repository = "chase-sets/chase-sets";
+const repositoryApi = `https://api.github.com/repos/${repository}`;
 const workflowFile = "platform-production.yml";
 const workflowName = "Platform Deploy";
+const recoveryWorkflowName = "Platform Deploy (staging recovery only)";
 const jobName = "Deploy Staging";
 // G1, G2 and G3 of the Deploy Staging job, which are also their order by name.
 const governedSteps = [
@@ -61,6 +63,7 @@ const isInstant = (value) =>
 const inRange = (value, minimum, maximum) => Number.isInteger(value) && value >= minimum && value <= maximum;
 const isDecimalId = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
+const isWorkflowName = (name) => name === workflowName || name === recoveryWorkflowName;
 const toSecond = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
 
 // Complete, total-closed paging: the total stays stable, ids never repeat, and a
@@ -87,12 +90,14 @@ async function closedPages(first, readPage, key, incomplete) {
   }
 }
 
-// Only these fields of a listed run are ever read; its conclusion, pull requests
-// and head SHA grant nothing.
+// GitHub exposes recovery's run-name as the run name. Only a manual main run
+// from this same workflow can use it; staging authority still comes from the job.
+// The run conclusion, pull requests and head SHA grant nothing.
 function readRun(value) {
   if (
     value.path !== `.github/workflows/${workflowFile}` ||
     typeof value.name !== "string" ||
+    (value.name === recoveryWorkflowName && (value.event !== "workflow_dispatch" || value.head_branch !== "main")) ||
     typeof value.status !== "string" ||
     !inRange(value.run_number, 1, 1_000_000) ||
     !inRange(value.run_attempt, 1, 100) ||
@@ -116,7 +121,7 @@ function readRun(value) {
 async function listRuns(read, inventory) {
   const incomplete = "deploy-run-inventory-incomplete";
   const page = (from, to, number) =>
-    read((reader) =>
+    read("workflow-runs", (reader) =>
       reader.json(
         `/actions/workflows/${workflowFile}/runs?per_page=${perPage}&page=${number}&created=${toSecond(from * 1000)}..${toSecond(to * 1000)}`,
       ),
@@ -147,7 +152,7 @@ async function listRuns(read, inventory) {
 async function listJobs(read, run, attempt) {
   const incomplete = "deploy-job-inventory-incomplete";
   const page = (number) =>
-    read((reader) =>
+    read("attempt-jobs", (reader) =>
       reader.json(`/actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=${perPage}&page=${number}`),
     );
   const jobs = await closedPages(await page(1), page, "jobs", incomplete);
@@ -187,19 +192,101 @@ function classify(job) {
   return { outcome: "indeterminate", completedAt };
 }
 
-// The applied job with the latest completed_at. Skipped jobs' placeholder times
-// never order: only applied and indeterminate jobs carry a completion.
-function newestApplied(executions, nowMs, windowStartMs) {
+// Date.parse can roll over invalid local calendar values and truncate fractions.
+function isCarryInstant(value) {
+  if (!isInstant(value) || /\.\d{4}/.test(value)) return false;
+  const local = value.slice(0, 19);
+  const utc = new Date(local + "Z");
+  return Number.isFinite(utc.getTime()) && utc.toISOString().slice(0, 19) === local;
+}
+
+// Check the governed steps as execution evidence, not just equal labels.
+function governedStepsFitJob(steps, startedAt, completedAt) {
+  let previousNumber = 0;
+  let previousEnd = startedAt;
+  for (const step of steps) {
+    if (
+      !inRange(step.number, previousNumber + 1, 200) ||
+      step.status !== "completed" ||
+      !isCarryInstant(step.started_at) ||
+      !isCarryInstant(step.completed_at)
+    )
+      return false;
+    const stepStart = Date.parse(step.started_at);
+    const stepEnd = Date.parse(step.completed_at);
+    if (stepStart < previousEnd || stepEnd < stepStart || stepEnd > completedAt) return false;
+    previousNumber = step.number;
+    previousEnd = stepEnd;
+  }
+  return true;
+}
+
+// Partial reruns may list the same earlier job under new job and attempt IDs.
+// Resolve only a same-run tie whose first row belongs to its own interval and
+// whose other rows reproduce its execution before their listing attempts began.
+async function carriedJobOrigin(read, tied) {
+  const ambiguous = "deploy-staging-job-ambiguous";
+  const [origin, ...carries] = [...tied].sort((left, right) => left.attempt - right.attempt);
+  const { run, job, steps, completedAt } = origin;
+  if (!isCarryInstant(job.started_at) || !isCarryInstant(job.completed_at) || !matches(/^[a-f0-9]{40}$/, job.head_sha))
+    throw stop(ambiguous);
+  const startedAt = Date.parse(job.started_at);
+  const stepFields = ["name", "number", "status", "conclusion", "started_at", "completed_at"];
+  if (
+    startedAt >= completedAt ||
+    new Set(tied.map(({ job }) => job.id)).size !== tied.length ||
+    !governedStepsFitJob(steps, startedAt, completedAt) ||
+    carries.some(
+      (carry) =>
+        carry.job.head_sha !== job.head_sha ||
+        carry.job.started_at !== job.started_at ||
+        carry.job.completed_at !== job.completed_at ||
+        carry.steps.some((step, index) => stepFields.some((field) => step[field] !== steps[index][field])),
+    )
+  )
+    throw stop(ambiguous);
+
+  const attemptPath = `/actions/runs/${run.id}/attempts/`;
+  const lastAttempt = carries.at(-1).attempt;
+  let previousStart = Number.NEGATIVE_INFINITY;
+  for (let attempt = origin.attempt; attempt <= lastAttempt; attempt++) {
+    const detail = await read("attempt-metadata", (reader) => reader.json(attemptPath + attempt));
+    if (
+      !isRecord(detail) ||
+      detail.id !== run.id ||
+      detail.run_attempt !== attempt ||
+      detail.status !== "completed" ||
+      detail.path !== `.github/workflows/${workflowFile}` ||
+      detail.head_sha !== job.head_sha ||
+      detail.previous_attempt_url !== (attempt === 1 ? null : repositoryApi + attemptPath + (attempt - 1)) ||
+      !isCarryInstant(detail.run_started_at)
+    )
+      throw stop(ambiguous);
+    const attemptStart = Date.parse(detail.run_started_at);
+    // Walk intervening attempts, even when no tied row was listed in one.
+    if (
+      attemptStart <= previousStart ||
+      (attempt === origin.attempt ? attemptStart >= startedAt : attemptStart <= completedAt)
+    )
+      throw stop(ambiguous);
+    previousStart = attemptStart;
+  }
+  return origin;
+}
+
+// Skipped jobs' placeholder times never order: only applied and indeterminate
+// jobs carry a completion.
+async function newestApplied(read, executions, nowMs, windowStartMs) {
   const applied = executions.filter(({ outcome }) => outcome === "applied");
   const newest = Math.max(...applied.map(({ completedAt }) => completedAt));
   if (executions.some(({ outcome, completedAt }) => outcome === "indeterminate" && !(completedAt < newest)))
     throw stop("deploy-outcome-indeterminate");
   if (applied.length === 0) throw stop("no-applied-deploy-found");
   const latest = applied.filter(({ completedAt }) => completedAt === newest);
-  if (latest.length !== 1) throw stop("deploy-staging-job-ambiguous");
+  if (latest.some(({ run }) => run.id !== latest[0].run.id)) throw stop("deploy-staging-job-ambiguous");
   if (newest > nowMs) throw stop("future-instant-refused");
   if (newest < windowStartMs) throw stop("deploy-too-stale");
-  return latest[0];
+  return latest.length === 1 ? latest[0] : carriedJobOrigin(read, latest);
 }
 
 const rejection = ({ run, attempt, job, outcome }) => ({
@@ -237,7 +324,7 @@ function isDeployment(deployment) {
   const { steps, inventory, rejectedRuns } = deployment;
   return (
     deployment.workflowFile === workflowFile &&
-    deployment.workflowName === workflowName &&
+    isWorkflowName(deployment.workflowName) &&
     deployment.jobName === jobName &&
     isDecimalId(deployment.runId) &&
     isDecimalId(deployment.jobId) &&
@@ -313,6 +400,7 @@ export async function selectStagingDeployGeneration({
   now,
   maxAgeSeconds,
   windowStart,
+  readGitHub = (_phase, request) => request(),
 }) {
   const ageBounded = maxAgeSeconds !== undefined;
   if (
@@ -333,9 +421,9 @@ export async function selectStagingDeployGeneration({
     transport,
     limits: { ...countCaptureGitHubLimits, deadlineMs: requestTimeoutMs },
   });
-  const read = async (operation) => {
+  const read = async (phase, operation) => {
     try {
-      return await operation(reader);
+      return await readGitHub(phase, () => operation(reader));
     } catch {
       throw stop("github-request-failed");
     }
@@ -372,10 +460,11 @@ export async function selectStagingDeployGeneration({
         executions.push({ run, attempt, job, ...classify(job) });
       }
 
-    const selected = newestApplied(executions, nowMs, windowStartMs);
+    const selected = await newestApplied(read, executions, nowMs, windowStartMs);
     const { run, attempt, job, steps, completedAt } = selected;
+    if (!isWorkflowName(run.name)) throw stop("closed-schema-shallow-validation");
     const [, deployStep] = steps;
-    const log = await read((reader) => reader.jobLog(String(job.id)));
+    const log = await read("deploy-job-log", (reader) => reader.jobLog(String(job.id)));
     let bound;
     try {
       bound = readCountCaptureDeploymentLog(log, deployStep);

@@ -1,7 +1,10 @@
 export { deriveProjectionTriage } from "./features/projection-operations/read-model/contracts";
-export { normalizeProjectionOperationsSnapshot } from "./features/projection-operations/read-model/contracts";
 export { deriveWakeAttentionItems } from "./features/projection-operations/read-model/wake-status-contracts";
-export { normalizeWakeStatusSnapshot } from "./features/projection-operations/read-model/wake-status-contracts";
+export { createOperationsAttentionRuntimeReads } from "./features/operations-attention-queue/api/runtime-reads";
+export {
+  platformOperationsRealtimeManifest,
+  platformOperationsRealtimeTopicPolicyManifest,
+} from "./features/operations-attention-queue/api/realtime-topics";
 export type {
   PlatformFeedbackDetail,
   PlatformFeedbackListItem,
@@ -59,19 +62,22 @@ export type {
   SupportEvidenceCleanupStorage,
 } from "./features/support-requests/api/attachment-cleanup";
 export type { PlatformOperationsHostPorts, PlatformOperationsServices } from "./support/runtime-support/services";
+export { createPlatformOperationsPublicPolicySources } from "./support/runtime-support/public-policy-sources";
 export {
   createNoopRateLimitPolicyResolver,
   createRateLimitPolicyResolver,
 } from "./features/rate-limit-policy/api/rate-limit-policy-resolver";
 export { rateLimitPolicy } from "./features/rate-limit-policy/domain/rate-limit-policy";
-export { supportDeadlinePolicy } from "./features/support-requests/domain/support-deadline-policy";
+export { supportDeadlinePublicPolicy } from "./features/support-requests/domain/support-deadline-policy";
 export { createSupportEvidenceSeedContext } from "./features/support-requests/domain/common";
 export { platformRemedyPolicy } from "./features/support-requests/domain/platform-remedy-policy";
+export { readPolicyConsoleWritePort } from "@chase-sets/platform-policy/runtime";
 export type {
   PolicyConsoleCrossContextPort,
   PolicyConsoleCrossContextSource,
   PolicyConsoleWritePort,
 } from "./features/policy-console/api/contracts";
+export { createSupportReferenceLookupCrossContext } from "./features/support-reference-lookup/api/cross-context";
 export type {
   SupportReferenceLookupCrossContextPort,
   SupportReferenceLookupResult,
@@ -85,6 +91,7 @@ export type {
   OpsMarketAnalyticsCrossContextPort,
   OpsTopCatalogItem,
 } from "./features/insights-dashboards/api/ops-contracts";
+export { createOfferEconomicsCrossContext } from "./features/offer-economics/api/cross-context";
 export type {
   OfferEconomicsCrossContextPort,
   OfferEconomicsLockedFeeCohortSummary,
@@ -94,4 +101,13 @@ export type {
   OfferEconomicsStandardScheduleTerms,
 } from "./features/offer-economics/api/offer-economics-contracts";
 export type { OfferEconomicsSnapshot } from "./features/offer-economics/read-model/offer-economics-policy";
+export { createProviderConnectionsCrossContext } from "./features/provider-connections/api/cross-context";
 export type { ProviderConnectionsCrossContextPort } from "./features/provider-connections/api/contracts";
+export type { PayoutReviewHoldCrossContextPort } from "./features/risk-alerts/api/cross-context";
+
+export {
+  createPlatformOperationsSellerComplianceCohortSweepRunners,
+  createPlatformOperationsSupportRequestDeadlineSweepRunners,
+  createPlatformOperationsSupportEvidenceCleanupRunners,
+  createPlatformOperationsGmvReconciliationRunners,
+} from "./support/runtime-support/worker-jobs";

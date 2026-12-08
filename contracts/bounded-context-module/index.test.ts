@@ -12,12 +12,50 @@ import {
   type BcContextManifest,
   type BcShellContribution,
   type BcShellContributionItem,
+  type BcEventReactionDeclaration,
   type BcEventReactionHandlerRegistrations,
   type BcEventSubscriptionHandler,
   type BcEventSubscriptionHandlerRegistrations,
 } from "./index";
 
 const NO_API_ENTRIES: readonly BcApiEntry[] = [];
+
+describe("named host port deferral declarations", () => {
+  const subscription = {
+    sourceContextName: "source",
+    projectionName: "facts",
+    subscriptionVersion: 1,
+    projectionHandlerSetNames: ["facts"],
+    deferUntilHostPort: "activation",
+  };
+  const manifest = {
+    contextName: "target",
+    apiBasePath: "/target",
+    streamPrefix: "target.",
+    hostPorts: [{ portName: "activation" }],
+    eventSubscriptions: [subscription],
+  };
+  const moduleInput = { manifest, schemaSql: "", createServices: () => ({}), buildApis: () => [] };
+
+  it("carries the declared port and resolver without evaluating it during module definition", () => {
+    const hasHostPort = vi.fn(() => false);
+    const module = defineBoundedContextModule({ ...moduleInput, hasHostPort });
+    expect(module.hostPorts).toEqual(manifest.hostPorts);
+    expect(module.eventSubscriptions?.[0]?.deferUntilHostPort).toBe("activation");
+    expect(module.hasHostPort).toBe(hasHostPort);
+    expect(hasHostPort).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "unknown", " activation "])("rejects invalid or unknown port '%s'", (deferUntilHostPort) => {
+    expect(() =>
+      normalizeContextManifest({ ...manifest, eventSubscriptions: [{ ...subscription, deferUntilHostPort }] }),
+    ).toThrow(/deferUntilHostPort/);
+  });
+
+  it("rejects a declaration without a resolver", () => {
+    expect(() => defineBoundedContextModule(moduleInput)).toThrow("no hasHostPort resolver");
+  });
+});
 
 describe("shell contribution contract", () => {
   const base = {
@@ -125,9 +163,6 @@ const manifest: BcContextManifest = {
       reactionHandlerSetNames: ["inventory-order-reservation-workflow"],
       sourceContextMount: "when-mounted",
       eventTypes: ["ordering.order.created"],
-      idempotencyPolicy: "idempotent-command-dispatch",
-      retryPolicy: "retry-from-last-checkpoint",
-      failurePolicy: "surface-as-reaction-failure",
       order: 20,
     },
   ],
@@ -342,7 +377,7 @@ describe("buildEventSubscriptionsFromManifest", () => {
 });
 
 describe("buildEventReactionsFromManifest", () => {
-  it("copies reaction semantics and registers reaction-kind subscriptions", () => {
+  it("registers reaction-kind subscriptions from the declaration identity, events and order", () => {
     const handler = vi.fn(async () => undefined);
     const reactions = buildEventReactionsFromManifest({
       contextName: "inventory",
@@ -367,15 +402,33 @@ describe("buildEventReactionsFromManifest", () => {
         handlers: {
           "ordering.order.created": handler,
         },
-        idempotencyPolicy: "idempotent-command-dispatch",
-        retryPolicy: "retry-from-last-checkpoint",
-        failurePolicy: "surface-as-reaction-failure",
         eventTypes: ["ordering.order.created"],
         streamPrefixes: undefined,
         errorPolicy: undefined,
         order: 20,
       },
     ]);
+  });
+
+  it("builds reaction subscriptions without the retired per-reaction policy properties", () => {
+    const [declared] = manifest.eventReactions ?? [];
+    if (!declared) throw new Error("the fixture manifest declares one reaction");
+    const staleDeclaration = { ...declared, idempotencyPolicy: "stale", retryPolicy: "stale", failurePolicy: "stale" };
+    const buildReaction = (declaration: BcEventReactionDeclaration) =>
+      buildEventReactionsFromManifest({
+        contextName: "inventory",
+        manifest: { eventReactions: [declaration] },
+        handlers: {
+          "ordering.inventory-order-reservation-workflow": () => ({}),
+        },
+      })[0];
+
+    for (const reaction of [buildReaction(declared), buildReaction(staleDeclaration)]) {
+      expect(reaction).toMatchObject({ handlerKind: "reaction", subscriptionVersion: 1, order: 20 });
+      for (const retiredKey of ["idempotencyPolicy", "retryPolicy", "failurePolicy"]) {
+        expect(reaction, retiredKey).not.toHaveProperty(retiredKey);
+      }
+    }
   });
 
   it("uses one canonical missing reaction declaration error", () => {
@@ -750,9 +803,6 @@ describe("defineBoundedContextModule", () => {
             reactionName: "inventory-order-reservation-workflow",
             subscriptionVersion: 1,
             reactionHandlerSetNames: ["inventory-order-reservation-workflow"],
-            idempotencyPolicy: "idempotent-command-dispatch",
-            retryPolicy: "retry-from-last-checkpoint",
-            failurePolicy: "surface-as-reaction-failure",
           },
         ],
       },

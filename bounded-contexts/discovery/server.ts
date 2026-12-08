@@ -1,4 +1,5 @@
 export { createDiscoveryRequestApiClient } from "./support/request-support/api-client";
+export { createDiscoverySuggestionReader } from "./features/search/api/suggestion-reader-client";
 export { DISCOVERY_SITEMAP_ENTITY_KINDS, DISCOVERY_SITEMAP_PAGE_SIZE } from "./support/market-support/queries";
 export type { DiscoverySitemapEntityKind, DiscoverySitemapEntityCounts } from "./support/client-support/contracts";
 export {
@@ -14,6 +15,7 @@ export type {
 } from "./features/google-shopping-operations/api/sync-job";
 export type { GoogleShoppingSyncMode } from "./features/google-shopping-operations/api/sync-job";
 export { createDiscoveryUcpHandlers } from "./support/ucp-support/catalog";
+export { createDiscoveryPublicListingLookup } from "./support/market-support/runtime";
 export {
   discoveryRealtimeManifest,
   discoveryRealtimeRegistration,
@@ -21,3 +23,10 @@ export {
   discoveryRealtimeTopicPolicyManifest,
   discoveryRealtimeTopics,
 } from "./support/realtime-support/topics";
+
+export type { DiscoveryServices } from "./support/runtime-support/services";
+
+export { queryVocabularyPolicy } from "./features/search/domain/query-vocabulary-policy";
+
+export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
+export { createDiscoveryPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

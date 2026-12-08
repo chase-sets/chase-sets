@@ -73,40 +73,48 @@
 //   as select.*).
 // - marketplace/locales/sell_list.en.json: the Sell List page's English catalog
 //   (checkout.features.sellList.ui.sellListPage.* as page.*, checkout.routes.accountSellList.* as route.*,
-//   marketplace.features.listings.evidenceCoverage.* as coverage.*).
+//   checkout.sellList.attempt.* as attempt.*, marketplace.features.listings.evidenceCoverage.* as coverage.*).
 // - marketplace/locales/sell_checkout.en.json: seller checkout's English catalog
 //   (checkout.features.sellList.ui.signedInSellCheckoutPage.* as signed.*, .guestSellCheckoutPage.* as guest.*,
-//   checkout.routes.sellCheckoutSession.* as route.*, and checkout.shared.policyLinks.* as policy.*).
+//   checkout.routes.sellCheckoutSession.* as route.*, checkout.shared.policyLinks.* as policy.*, and the link to
+//   shipping setup, fulfillment.shippingSetup.title as shipping_setup).
 // - marketplace/locales/checkout.en.json: the buy checkout page's English catalog
 //   (checkout.features.sessions.ui.checkoutPage.* as page.*, checkout.routes.checkoutSession.* as
 //   route.*, checkout.routes.checkoutRecovery.* as recovery.*, checkout.shared.policyLinks.* as policy.*, and checkout
 //   start's checkout.routes.checkoutStart.* as start.*).
 // - marketplace/locales/item.en.json: the item page's English catalog (discovery.features.itemDetail.ui.itemDetailPage.*,
-//   its page view's, product selector's, similar items' and market panel's, discovery.routes.itemDetail.*, the language
-//   labels the details list uses, an item's display identity, and Collections' Add to List words,
-//   collections.features.savedLists.ui.addToList.* and .api.route.*).
+//   its page view's, product selector's, similar items' and market panel's, discovery.routes.itemDetail.*, the account
+//   badges' words as badges.*, the language
+//   labels the details list uses, an item's display identity, Collections' Add to List words,
+//   collections.features.savedLists.ui.addToList.* and .api.route.*, and a Sell List add's attempt words,
+//   checkout.sellList.attempt.* as sell_attempt.*).
 // - marketplace/locales/search.en.json: marketplace search's English catalog (discovery.features.search.ui.searchPage.*,
 //   discovery.routes.search.*, the home page's discovery.features.home.ui.homeMerchandising.*, a set's page's
-//   discovery.routes.set.*, and the listing card's, language labels' and display identity's words).
+//   discovery.routes.set.*, the shell's header search's discovery.features.search.ui.headerSearch.*, and the listing card's, language labels' and display identity's words).
 // - marketplace/locales/listing.en.json: a listing's public page's English catalog (discovery.routes.publicListing.*,
 //   and the item page's words for a price without a currency).
 // - marketplace/locales/account.en.json: an account's public page's English catalog (discovery.routes.publicAccount.*,
 //   the account badges' words, and Reputation's review report and scoring context,
 //   reputation.features.reviews.ui.reviewReportAction.* and .reviewScoringContext.*).
 // - marketplace/locales/notifications.en.json: the notification center's English catalog
-//   (notifications.features.notificationCenter.ui.page.* and .shell.*, and notifications.routes.accountNotifications.*).
+//   (notifications.features.notificationCenter.ui.page.* and .shell.*, and notifications.routes.accountNotifications.*,
+//   which the notification center's own catalog holds).
 // - marketplace/locales/orders.en.json: the account's order pages' English catalog
 //   (ordering.features.orders.ui.orderListPage.*, .orderDetailPage.*, .moneyTimeline.*, .orderOutcome.* and
 //   .orderReviewOpportunityCallout.*, and ordering.routes.accountPurchases.*, .accountPurchase.*, .accountSales.* and .accountSale.*).
 // - marketplace/locales/imports.en.json: the inventory import page's English catalog
 //   (inventory.features.importBatches.ui.importBatchPage.* as page.*, .api.route.* as api.*,
-//   inventory.routes.marketplace.accountInventoryImports.* as route.*, and inventory.import.* as import.*).
+//   inventory.routes.marketplace.accountInventoryImports.* as route.*, inventory.import.* as import.*,
+//   and Check original result, inventory.recovery.check, as recovery.check).
 // - marketplace/locales/shipments.en.json: the shipment pages' English catalog
 //   (fulfillment.features.shipments.ui.shipmentListPage.* and .shipmentDetailPage.*, and
 //   fulfillment.routes.marketplace.accountShipments.*, .accountShipment.* and .accountSaleShipment.*;
 //   the packing page's .shipmentPackingPage.* as packing.* and .accountSaleShipmentPacking.* as
 //   pack_route.*, and the packing slips' .packingSlipPage.* as slip.* and
 //   .accountSaleShipmentPackingSlips.* as slips_route.*).
+// - marketplace/locales/shipping_setup.en.json: seller shipping setup's English catalog
+//   (fulfillment.shippingSetup.*, and its label choices, Checkout's
+//   checkout.features.sellList.ui.guestSellCheckoutPage.label.prepaid and .later as label_prepaid and label_later).
 // - marketplace/locales/addresses.en.json: the shipping addresses page's English catalog
 //   (identity.features.shippingAddresses.ui.shippingAddressPage.* and .errors.*, Identity's account-management
 //   states and address choice, identity.accountManagement.*, the route's words,
@@ -149,8 +157,10 @@
 // - marketplace/locales/seller-listing.en.json: the seller's listing page's English catalog
 //   (marketplace.features.listings.ui.listingCreatePage.* as page.*, marketplace.routes.accountListingsNew.* as
 //   route.*, the evidence checklist's marketplace.features.listings.ui.evidence.* and the API's coverage words
-//   marketplace.features.listings.evidenceCoverage.* as coverage.*, and the authored-text guidance,
-//   marketplace.features.reviews.ui.authoredTextGuidance.*, as guidance.*).
+//   marketplace.features.listings.evidenceCoverage.* as coverage.*, the authored-text guidance,
+//   marketplace.features.reviews.ui.authoredTextGuidance.*, as guidance.*, and Create listing's notice for
+//   inventory without a shipping measure, the create's own refusal
+//   marketplace.features.listings.api.route.error.shippingMeasureMissing, as error.shipping_measure_missing).
 // - marketplace/locales/seller-listings.en.json: the seller's list of listings' English catalog
 //   (marketplace.features.listings.ui.listingListPage.* as list.*, marketplace.routes.accountListings.* as
 //   route.*, the listing API's refusals marketplace.features.listings.api.route.error.* as error.*, the seller
@@ -163,12 +173,13 @@
 //   adjustment's account-facing status, direction and reason as adjustment_status.*, adjustment_direction.*
 //   and reason.*, and contracts/http's money status labels as status.*, their codes' dashes as underscores).
 // - marketplace/locales/payment.en.json: a buyer's payment page's English catalog
-//   (payments.routes.marketplace.accountPayment.*, at the root).
+//   (payments.routes.marketplace.accountPayment.* and auth.routes.marketplace.guestPaymentClaim.*,
+//   at the root).
 // - marketplace/locales/payment_start.en.json: starting a payment for a buyer's orders again
 //   (payments.routes.marketplace.accountPaymentNew.*, at the root).
 // - marketplace/locales/payment_methods.en.json: the saved payment methods page's English catalog
 //   (payments.routes.marketplace.accountPaymentMethods.*, at the root, and the secure step's words from
-//   payments.routes.marketplace.accountPayment.* as step.*).
+//   payments.routes.marketplace.accountPayment.* and auth.routes.marketplace.guestPaymentClaim.* as step.*).
 // - marketplace/locales/support.en.json: a Support Request participant page's English catalog
 //   (support.features.supportRequests.ui.supportRequestDetailPage.* as page.*, the route's words as route.*,
 //   the support operations page's deadline words as deadline.* and not_applicable, and
@@ -183,7 +194,8 @@
 //   bulk_route.*, the recommendations' page and route as recs.* and recs_route.*, and Pricing
 //   Health's title).
 // - marketplace/locales/channels.en.json: the channel screens' English catalog
-//   (channels.connections.*, channels.publication.* and channels.manualSync.* as manual_sync.*).
+//   (channels.connections.*, channels.publication.*, channels.manualSync.* as manual_sync.* and
+//   the eBay Sandbox connection's channels.ebay.*).
 // - marketplace/locales/offer-matches.en.json: the seller's offer matches' English catalog
 // - marketplace/locales/submitted-offers.en.json: the buyer's submitted offers' English catalog
 //   (marketplace.features.offers.ui.offerMatchListPage.* as list.*, .offerMatchDetailPage.* as detail.*,
@@ -208,8 +220,8 @@
 // - public/locales/help.en.json: the help center's English catalog (publicPresence.help.*).
 // - public/developers.json: the developer portal (features/developer-portal's generated articles and
 //   MCP tool catalog, the supported MCP protocol versions and the Agent Connector Terms' address).
-// - public/locales/developers.en.json: the developer portal's English catalog
-//   (publicPresence.developers.*).
+// - public/locales/developers.en.json: the developer portal's feature-owned English catalog
+//   (features/developer-portal/ui/localization/locales/en.ts; publicPresence.developers.*).
 // - public/locales/compare.en.json: the compare pages' and Contact's English catalog
 //   (publicPresence.compare.*, each compare route's meta as meta.tcgplayer.* and meta.ebay.*,
 //   .info.contact.* as contact.*, and Contact's meta as meta.contact.*).
@@ -219,22 +231,25 @@
 // - marketplace/locales/site.en.json: marketplace-web's offline page and its web app manifest's
 //   description (marketplace.app.routes.offline.* as offline.*, and
 //   marketplace.app.routes.manifest.description as manifest_description).
-// - marketplace/static/icons/: marketplace-web's four app icons (public/icons), which its manifest names.
 // - admin/favicon.svg: the same logo, admin-web's favicon. Not committed (see GENERATED).
-// - admin/locales/site.en.json: admin-web's offline page and its web app manifest's description
-//   (adminWeb.app.routes.offline.* as offline.*, and adminWeb.app.routes.manifest.description as
-//   manifest_description).
-// - admin/static/icons/: admin-web's four app icons (public/icons), which its manifest names.
+// - admin/locales/site.en.json: admin-web's offline page, its home (the sections), its web app
+//   manifest's description and its root error page (adminWeb.app.routes.offline.* as offline.*,
+//   adminWeb.app.routes.index.* as index.*, adminWeb.app.routes.manifest.description as
+//   manifest_description, and adminWeb.app.root.* as root.*).
 // - public/static/home/: public-web's home page's hero picture (three widths) and social cards.
 // - marketplace/nav.json: marketplace-web's top-nav contributions, each group with its children.
 // - marketplace/nav.bottom.json, marketplace/nav.account.json: its bottom-nav (the phone bar, with
 //   each entry's packing priority and badge) and account-menu contributions, composed the same way.
-// - marketplace/nav-icons.json: the inner markup of the design system's `Icon` for each icon those
-//   entries name, and the menu's, as its lucide glyph draws it (the pilot draws the `<svg>` around it).
+// - marketplace/link-routes.json: the retired marketplace-web host's route records for the parity test.
+// - marketplace/rail-analytics-vocabulary.rs: Discovery's rail and search analytics event and label names.
+// - platform/src/glyphs.rs: the inner markup of the design system's `Icon` for each icon those
+//   entries name, the menu's and the public pages', as its lucide glyph draws it: a kit `Glyph` each
+//   (`platform::glyphs`), made with `Glyph::filled` for the ones `Icon` fills, and `named` for a nav
+//   entry's name.
 // - platform/tokens/: the design system's light and dark values (packages/design-system styles.css)
 //   for the tokens the pilot uses, as W3C Design Tokens files and a resolver (DTCG 2025.10), which
 //   Corten's `tokens!` reads. Not committed (see GENERATED).
-// - <app>/static/fonts/: the three @fontsource files the screens use, in each app's static folder.
+// - <app>/static/fonts.css and fonts/: the Latin faces imported by the design system.
 //
 // <app>/locales/pilot.en.json is each app's own text (its shell and input checks) and is not exported.
 //
@@ -249,18 +264,22 @@ const pilot = path.resolve(here, "..");
 const repo = path.resolve(pilot, "../..");
 const check = process.argv.includes("--check");
 const apps = ["admin", "marketplace", "public"];
+const catalogLocaleFile = "bounded-contexts/catalog/support/shell-support/localization/catalog.ts";
+const policiesCatalogFile = "bounded-contexts/public-presence/features/policies/ui/localization/locales/en.ts";
 
 const snake = (text) => text.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+
+function catalog(file, exportName, rules) {
+  return catalogFrom(`contracts/localization/locales/en/${file}`, exportName, rules);
+}
 
 /**
  * The entries of a localization catalog the rules pick, renamed: a rule is [prefix, name] for
  * every key under `prefix` (named `name.<rest>`, or `<rest>` for an empty name) or [key, name]
  * for one key.
  */
-async function catalog(file, exportName, rules) {
-  const all = (await import(pathToFileURL(path.join(repo, "contracts/localization/locales/en", file)).href))[
-    exportName
-  ];
+async function catalogFrom(file, exportName, rules) {
+  const all = (await import(pathToFileURL(path.join(repo, file)).href))[exportName];
   const out = {};
   for (const [key, text] of Object.entries(all)) {
     let name;
@@ -281,19 +300,58 @@ async function catalog(file, exportName, rules) {
   return out;
 }
 
-/** Every bounded context's shell contributions to `deployable`'s `slot`. */
-function contributions(deployable, slot) {
+async function channelsMarketplaceCatalog() {
+  const channels = Object.entries(
+    await catalog("channels.ts", "channelsEnglishTranslations", [
+      ["channels.connections.", "connections"],
+      ["channels.manualSync.", "manual_sync"],
+      ["channels.ebay.", "ebay"],
+    ]),
+  );
+  const publication = await catalogFrom(
+    "bounded-contexts/channels/features/listing-composition/ui/localization/locales/en.ts",
+    "listingCompositionEnglishTranslations",
+    [["channels.publication.", "publication"]],
+  );
+  // Preserve the export order from before publication had its own catalog.
+  const boundary = channels.findIndex(([key]) => key === "connections.eyebrow");
+  return Object.fromEntries([
+    ...channels.slice(0, boundary),
+    ...Object.entries(publication),
+    ...channels.slice(boundary),
+  ]);
+}
+
+function* contextManifests() {
   const contexts = path.join(repo, "bounded-contexts");
-  const items = [];
   for (const name of readdirSync(contexts).sort()) {
     const file = path.join(contexts, name, "context.json");
-    if (!existsSync(file)) continue;
-    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    if (existsSync(file)) yield { context: name, manifest: JSON.parse(readFileSync(file, "utf8")) };
+  }
+}
+
+/** Every bounded context's shell contributions to `deployable`'s `slot`. */
+function contributions(deployable, slot) {
+  const items = [];
+  for (const { context, manifest } of contextManifests()) {
     for (const item of manifest.shellContributions ?? []) {
-      if (item.deployable === deployable && item.slot === slot) items.push({ context: name, item });
+      if (item.deployable === deployable && item.slot === slot) items.push({ context, item });
     }
   }
   return items;
+}
+
+function marketplaceLinkRoutes() {
+  const routes = [];
+  for (const { manifest } of contextManifests()) {
+    for (const contribution of manifest.deployableContributions ?? []) {
+      if (contribution.deployable !== "marketplace-web") continue;
+      for (const { routeId, routePath, authorization } of contribution.routes ?? []) {
+        routes.push({ routeId, routePath, authorization });
+      }
+    }
+  }
+  return routes.sort((a, b) => (a.routeId < b.routeId ? -1 : a.routeId > b.routeId ? 1 : 0));
 }
 
 const keep = (item) => ({
@@ -338,12 +396,12 @@ function marketplaceNav(slot = "top-nav") {
 }
 
 /** The inner markup of the design system's `Icon` for each icon `items` name, and the menu's. */
-async function navIcons(...slots) {
+async function designIcons(extra, ...slots) {
   const need = createRequire(path.join(repo, "packages/design-system/package.json"));
   const { createElement } = need("react");
   const { renderToStaticMarkup } = need("react-dom/server");
   const { Icon } = await import(pathToFileURL(path.join(repo, "packages/design-system/src/icons/index.tsx")).href);
-  const names = new Set(["menu"]);
+  const names = new Set(["menu", ...extra]);
   const walk = (item) => {
     if (item.icon) names.add(item.icon);
     (item.children ?? []).forEach(walk);
@@ -359,11 +417,69 @@ async function navIcons(...slots) {
   return icons;
 }
 
+// The design system's icons the public pages draw (public/src/views/home_page.rs's `IconName`).
+const PAGE_ICONS = [
+  "cart",
+  "check",
+  "chevronDown",
+  "chevronLeft",
+  "chevronRight",
+  "grid",
+  "image",
+  "info",
+  "message",
+  "pause",
+  "rocket",
+  "shield",
+  "store",
+  "tag",
+  "users",
+  "warning",
+];
+
+/** `icons` as kit glyphs (platform/src/glyphs.rs), the ones the design system's `Icon` fills made filled. */
+function glyphsModule(icons) {
+  const source = readFileSync(path.join(repo, "packages/design-system/src/icons/index.tsx"), "utf8");
+  const rule = source.match(/const filled = ([^;]+);/)?.[1];
+  if (!rule) throw new Error("design-system Icon: no filled rule");
+  const filled = [...rule.matchAll(/name === "(\w+)"/g)].map((m) => m[1]);
+  const constant = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+  const lines = [
+    "// Written by deployables/corten-pilot/scripts/export.mjs from the design system's `Icon`",
+    "// (packages/design-system/src/icons): each glyph the pilot draws, as Lucide draws it. Do not edit.",
+    "use crate::ui::icon::Glyph;",
+    "",
+  ];
+  for (const [name, inner] of Object.entries(icons)) {
+    if (inner.includes('"##')) throw new Error(`icon ${name}: its markup closes the raw string`);
+    const make = filled.includes(name) ? "Glyph::filled" : "Glyph::new";
+    lines.push(
+      `/// \`${name}\`${filled.includes(name) ? ", filled" : ""}.`,
+      `pub const ${constant(name)}: Glyph = ${make}(r##"${inner}"##);`,
+    );
+  }
+  lines.push(
+    "",
+    "/// The glyph a nav entry names, by the design system's name.",
+    "pub fn named(name: &str) -> Option<Glyph> {",
+    "    match name {",
+    ...Object.keys(icons).map((name) => `        "${name}" => Some(${constant(name)}),`),
+    "        _ => None,",
+    "    }",
+    "}",
+    "",
+  );
+  return lines.join("\n");
+}
+
 // Token name in the pilot -> custom property in the design system. Dark values are the same
 // property with a --dark- prefix.
 const colors = {
   background: "background",
+  "spotlight-a": "page-spotlight-a",
+  "spotlight-b": "page-spotlight-b",
   surface: "card",
+  "surface-elevated": "elevated",
   "surface-2": "surface-2",
   "surface-3": "surface-3",
   border: "border",
@@ -381,14 +497,17 @@ const colors = {
   "secondary-foreground": "secondary-foreground",
   success: "success",
   "success-soft": "success-soft",
+  "success-contrast": "success-contrast",
   warning: "warning",
   "warning-soft": "warning-soft",
+  "warning-contrast": "warning-contrast",
   danger: "danger",
   "danger-soft": "danger-soft",
   "danger-hover": "danger-hover",
   "danger-contrast": "danger-contrast",
   info: "info",
   "info-soft": "info-soft",
+  "info-contrast": "info-contrast",
   overlay: "overlay",
   // The brand foil (BrandFoilText, the logo): public-web's home page title.
   "logo-start": "chase-logo-start",
@@ -411,6 +530,13 @@ function dtcgColor(text) {
     ...(alpha === 1 ? {} : { alpha }),
     hex: `#${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
   };
+}
+// A letter spacing in ems as the number the kit's tracking tokens are (`0.025em` is 0.025).
+function ems(text) {
+  if (text === "0") return 0;
+  const match = /^(-?[\d.]+)em$/.exec(text);
+  if (!match) throw new Error(`styles.css: ${text} is not a letter spacing in em`);
+  return Number(match[1]);
 }
 function dtcgDimension(text) {
   if (text === "0") return { value: 0, unit: "rem" };
@@ -449,7 +575,7 @@ const dtcgGroup = (group, values, typed) => ({
 // system's when the page chose none.
 // The UI kit's theme (Corten's shadcn names, platform/src/ui), each a reference to the design
 // system's token, so the dark theme's changes reach the kit's components with no second set of
-// values. The status tones are the pilot's additions to the kit's names.
+// values.
 const kitTheme = {
   background: "color.background",
   foreground: "color.text",
@@ -467,14 +593,12 @@ const kitTheme = {
   "accent-foreground": "color.text",
   destructive: "color.danger",
   "destructive-foreground": "color.danger-contrast",
-  "destructive-soft": "color.danger-soft",
   success: "color.success",
-  "success-soft": "color.success-soft",
+  "success-foreground": "color.success-contrast",
   warning: "color.warning",
-  "warning-soft": "color.warning-soft",
+  "warning-foreground": "color.warning-contrast",
   info: "color.info",
-  "info-soft": "color.info-soft",
-  "primary-soft": "color.primary-soft",
+  "info-foreground": "color.info-contrast",
   border: "color.border",
   input: "color.input",
   ring: "color.ring",
@@ -501,7 +625,17 @@ function tokens() {
     radius: { md: value("radius"), lg: value("radius-lg"), xl: value("radius-xl"), full: value("radius-full") },
     shadow: scale(shadows),
     font: { display: value("display-font"), body: value("body-font"), mono: value("mono-font") },
-    control: { height: value("control-md-height"), px: value("control-md-px"), py: value("control-md-py") },
+    // The kit's control sizes are the design system's: every button and field a 44 px touch target
+    // (`--control-height` and its `-sm`), a large one 3rem, and a field's inline padding its small one's.
+    control: {
+      height: value("control-md-height"),
+      "height-sm": value("control-sm-height"),
+      "height-lg": value("control-lg-height"),
+      padding: value("control-sm-px"),
+      "font-size": value("font-size-sm"),
+      px: value("control-md-px"),
+      py: value("control-md-py"),
+    },
   };
   const dark = { color: scale(colors, "dark-"), shadow: scale(shadows, "dark-") };
   const groups = Object.fromEntries(
@@ -513,14 +647,50 @@ function tokens() {
     ...groups,
     $extensions: {
       "run.corten": {
-        breakpoints: { md: dtcgDimension("48rem"), lg: dtcgDimension("64rem") },
+        // Tailwind's names and widths, the design system's. The kit's phone layouts (NavBar, Stats,
+        // Steps, Table) switch at `wide`, which is `md`: the design system's DataTable stacks, the
+        // nav's bar and the sheets change at 48rem, and so do the pilot's own `(--md)` rules.
+        breakpoints: {
+          sm: dtcgDimension("40rem"),
+          md: dtcgDimension("48rem"),
+          lg: dtcgDimension("64rem"),
+          wide: "{md}",
+        },
         utilities: { gap: { property: "gap", group: "space" } },
       },
     },
   };
-  const kit = Object.fromEntries(
-    Object.entries(kitTheme).map(([name, token]) => [name, { $type: "color", $value: `{${token}}` }]),
-  );
+  // The kit's card sizes sit beside its colors, flat: a `card` group in the base set and the kit's
+  // `card` color would clash, which `tokens!` refuses to compile.
+  const kit = {
+    ...Object.fromEntries(
+      Object.entries(kitTheme).map(([name, token]) => [name, { $type: "color", $value: `{${token}}` }]),
+    ),
+    "card-padding": { $type: "dimension", $value: "{space.6}" },
+    "card-heading-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-base")) },
+    // The toaster's gap from the bottom, the kit's 1rem; marketplace lifts it above its phone bar on <body>.
+    "toasts-inset-bottom": { $type: "dimension", $value: dtcgDimension("1rem") },
+    // The design system's Stat (stat.tsx): the label text-xs, semibold and tracking-wide, the value
+    // font-heading text-3xl semibold with no tracking (text-2xl on a phone, where two sit in a row).
+    "stat-label-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-xs")) },
+    "stat-label-font-weight": { $type: "fontWeight", $value: 600 },
+    "stat-label-tracking": { $type: "number", $value: ems(value("letter-spacing-wide")) },
+    "stat-value-font-family": { $type: "fontFamily", $value: "{font.display}" },
+    "stat-value-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-3xl")) },
+    "stat-value-font-size-narrow": { $type: "dimension", $value: dtcgDimension(value("font-size-2xl")) },
+    "stat-value-font-weight": { $type: "fontWeight", $value: 600 },
+    "stat-value-tracking": { $type: "number", $value: ems(value("letter-spacing-none")) },
+    // The design system's CheckboxGroup and RadioGroup (checkbox.tsx, radio-group.tsx): the legend
+    // mb-2 over the choices, which are space-y-2 apart.
+    "choice-list-gap": { $type: "dimension", $value: "{space.2}" },
+    "choice-list-legend-gap": { $type: "dimension", $value: "{space.2}" },
+    // The design system's Tabs and SegmentedControl (tabs.tsx, segmented-control.tsx): every choice
+    // font-semibold, the chosen one text-accent, the kit's --primary.
+    "tab-font-weight": { $type: "fontWeight", $value: 600 },
+    "tab-selected-color": { $type: "color", $value: "{primary}" },
+    // The design system's status dot, h-1.5 w-1.5 (ConnectionStatusIndicator).
+    "status-dot-size": { $type: "dimension", $value: dtcgDimension("0.375rem") },
+  };
   return {
     base,
     kit,
@@ -540,11 +710,34 @@ function tokens() {
     },
   };
 }
-const fonts = [
-  ["@fontsource/ibm-plex-sans", "ibm-plex-sans-latin-400-normal.woff2"],
-  ["@fontsource/ibm-plex-sans", "ibm-plex-sans-latin-600-normal.woff2"],
-  ["@fontsource/space-grotesk", "space-grotesk-latin-600-normal.woff2"],
-];
+const require = createRequire(path.join(repo, "packages/design-system/package.json"));
+const designCss = readFileSync(path.join(repo, "packages/design-system/src/styles/styles.css"), "utf8");
+const fonts = Array.from(designCss.matchAll(/^@import\s+["'](@fontsource\/[^"']+)["'];/gm), ([, specifier]) => {
+  const match = /^(@fontsource\/([\w-]+))\/latin-(\d+)\.css$/.exec(specifier);
+  if (!match) throw new Error(`Unsupported design-system font import: ${specifier}`);
+  const [, pkg, slug, weight] = match;
+  const dir = path.dirname(require.resolve(`${pkg}/package.json`));
+  const { family } = JSON.parse(readFileSync(path.join(dir, "metadata.json"), "utf8"));
+  const name = `${slug}-latin-${weight}-normal.woff2`;
+  return { family, slug, dir, weight, name, source: path.join(dir, "files", name) };
+});
+if (!fonts.length) throw new Error("No design-system font faces to export");
+const fontNotices = Array.from(new Map(fonts.map(({ slug, dir }) => [slug, dir])), ([slug, dir]) => ({
+  name: `${slug}-LICENSE.txt`,
+  source: path.join(dir, "LICENSE"),
+}));
+const fontCss = fonts
+  .map(
+    ({ family, weight, name }) => `@font-face {
+  font-family: "${family}";
+  font-style: normal;
+  font-display: swap;
+  font-weight: ${weight};
+  src: url(fonts/${name}) format("woff2");
+}
+`,
+  )
+  .join("");
 
 // public-web's home page's pictures (features/waitlist/ui/assets): the hero in its three widths
 // and the social cards, in public/static/home/.
@@ -561,25 +754,10 @@ const homeAssets = [
   "chase-sets-og-founders.png",
 ];
 
-// marketplace-web's and admin-web's app icons (deployables/<app>/public/icons), which their web app
-// manifests name, in each pilot app's static/icons/.
-const appIcons = [
-  [
-    "marketplace",
-    "marketplace",
-    ["chase-sets-192.png", "chase-sets-512.png", "chase-sets-maskable-192.png", "chase-sets-maskable-512.png"],
-  ],
-  [
-    "admin-web",
-    "admin",
-    [
-      "chase-sets-admin-192.png",
-      "chase-sets-admin-512.png",
-      "chase-sets-admin-maskable-192.png",
-      "chase-sets-admin-maskable-512.png",
-    ],
-  ],
-];
+// The apps' web app icons (admin/static/icons, marketplace/static/icons) and marketplace's fallback
+// pictures (marketplace/fake-cdn/assets: the card backs Catalog stores and the product placeholder)
+// are committed and owned in the pilot, so the export reads nothing from admin-web or
+// marketplace-web for them.
 
 /** An article as the help center and the developer portal draw it. */
 const article = (a) => ({
@@ -658,10 +836,9 @@ async function help() {
 }
 
 /**
- * The policy corpus as policy-artifact-page.tsx draws it. Two of its rules are in that UI module,
- * which imports pictures Node cannot load, so they are repeated here: a document is published
- * only when it is ready and carries a valid effective date (resolvePolicyArtifactPublicationPosture),
- * and a section's text links its mentions of the sibling pages (linkPolicyReferences).
+ * The policy corpus as the policy pages draw it. Two of its rules are applied here: a document is
+ * published only when it is ready and carries a valid effective date, and a section's text links
+ * its mentions of the sibling pages.
  */
 async function policies() {
   const domain = (file) =>
@@ -709,6 +886,31 @@ async function policies() {
 }
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+
+function railAnalyticsVocabulary() {
+  const source = "bounded-contexts/discovery/features/item-detail/domain/rail-analytics-vocabulary.json";
+  const { events, labels } = JSON.parse(readFileSync(path.join(repo, source), "utf8"));
+  const rustNames = (names) => {
+    const entries = names && typeof names === "object" && !Array.isArray(names) ? Object.entries(names) : [];
+    if (
+      entries.length === 0 ||
+      entries.some(
+        ([name, enabled]) => enabled !== true || name.length < 1 || name.length > 80 || /[^a-zA-Z0-9_.-]/.test(name),
+      )
+    ) {
+      throw new Error("Discovery rail analytics vocabulary must contain bounded names set to true");
+    }
+    return entries.map(([name]) => JSON.stringify(name));
+  };
+  return [
+    "// Generated from Discovery by deployables/corten-pilot/scripts/export.mjs.",
+    "const RAIL_EVENTS: &[&str] = &[",
+    ...rustNames(events).map((name) => `    ${name},`),
+    "];",
+    `const RAIL_LABELS: &[&str] = &[${rustNames(labels).join(", ")}];`,
+    "",
+  ].join("\n");
+}
 const { catalogScopeProductDomains } = await import(
   pathToFileURL(path.join(repo, "bounded-contexts/catalog/features/scope-registry/domain/contract.ts")).href
 );
@@ -733,20 +935,34 @@ const { adminAuthHostConfig } = await import(
 );
 const { moneyStatusLabels } = await import(pathToFileURL(path.join(repo, "contracts/http/money-status.ts")).href);
 const designTokens = tokens();
+const paymentStartAndMethodsCatalog = "bounded-contexts/payments/features/payments/ui/localization/locales/en.ts";
+const paymentMethodStep = Object.entries(
+  await catalog("payments.ts", "paymentsEnglishTranslations", [
+    ["payments.routes.marketplace.accountPayment.", "step"],
+  ]),
+);
+// Keep the published key order from the former combined Payments catalog.
+const paymentMethodStepTail = paymentMethodStep.findIndex(([key]) => key === "step.continue.shopping");
+if (paymentMethodStepTail === -1) throw new Error("Missing payment methods catalog order boundary");
 const outputs = [
+  ...apps.map((app) => [`${app}/static/fonts.css`, fontCss]),
   [
     "admin/locales/en.json",
     json(
-      await catalog("ordering.ts", "orderingEnglishTranslations", [
-        ["ordering.features.postagePolicies.ui.", ""],
-        ["ordering.routes.admin.postagePolicies.title", "route.title"],
-      ]),
+      await catalogFrom(
+        "bounded-contexts/ordering/features/postage-policies/ui/localization/locales/en.ts",
+        "postagePoliciesEnglishTranslations",
+        [
+          ["ordering.features.postagePolicies.ui.", ""],
+          ["ordering.routes.admin.postagePolicies.title", "route.title"],
+        ],
+      ),
     ),
   ],
   [
     "admin/locales/catalog.en.json",
     json(
-      await catalog("catalog.ts", "catalogEnglishTranslations", [
+      await catalogFrom(catalogLocaleFile, "catalogEnglishTranslations", [
         ["catalog.features.dimensions.ui.dimensionListPage.", "dimension_list"],
         ["catalog.features.dimensions.ui.dimensionDetailPage.", "dimension"],
         ["catalog.features.fields.ui.fieldListPage.", "field_list"],
@@ -782,8 +998,62 @@ const outputs = [
         ["catalog.features.scopeSyncBatches.count.", "ssb.count"],
         ["catalog.features.scopeSyncBatches.routes.", "ssb.routes"],
         ["catalog.features.sourceObservations.ui.aliasReview.action.", "alias_action"],
+        ["catalog.features.sourceObservations.ui.aliasReview.allScopes.", "alias_all"],
+        ["catalog.features.sourceObservations.ui.aliasReview.metric.", "alias_metric"],
+        ["catalog.features.sourceObservations.ui.aliasReview.coverage.", "alias_coverage"],
+        ["catalog.features.sourceObservations.ui.aliasReview.table.", "alias_table"],
+        ["catalog.features.sourceObservations.ui.aliasReview.empty.", "alias_empty"],
+        ["catalog.features.sourceObservations.ui.aliasReview.warning.", "alias_warning"],
+        ["catalog.features.sourceObservations.ui.aliasReview.evidence.", "alias_evidence"],
+        ["catalog.features.sourceObservations.ui.aliasReview.selection.", "alias_selection"],
+        ["catalog.features.sourceObservations.ui.aliasReview.bulk.", "alias_bulk"],
+        ["catalog.features.sourceObservations.ui.aliasReview.title", "alias_review.title"],
+        ["catalog.features.sourceObservations.ui.aliasReview.description", "alias_review.description"],
+        ["catalog.features.sourceObservations.ui.aliasReview.status.count", "alias_review.count"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.copy.label.unavailable", "alias_review.unavailable"],
         ["catalog.features.attentionQueue.", "attention"],
         ["catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.", "feedback"],
+        ["catalog.features.sourceObservations.ui.healthFacts.", "health_facts"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.health.", "wb_health"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.metric.", "wb_metric"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.copy.label.", "wb_copy"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.stage.", "wb_stage"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.catalogSync.", "wb_sync"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.import.jobs.", "wb_jobs"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.", "wb_import_preview"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.import.operations.", "wb_import_operations"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.", "wb_merge"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.review.", "wb_review"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.table.", "wb_table"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.governanceStatus.", "wb_gov_status"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.healthStatus.", "wb_health_status"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.eyebrow", "wb.eyebrow"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.title", "wb.title"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.description", "wb.description"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.returnToWorkbench", "wb.return"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.not.selected", "wb.not_selected"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.none", "wb.none"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.evidence.close", "wb.evidence_close"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.evidence", "wb.evidence"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.blocked", "wb.blocked"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.preview.promotion", "wb.preview_promotion"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.command.count.catalogItemUpdates", "wb.item_updates"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.command.scope", "wb.command_scope"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.command.plan", "wb.command_plan"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.eligible.observations", "wb.eligible_observations"],
+        ["catalog.features.sourceObservations.ui.governanceControls.", "wb_gov"],
+        ["catalog.features.sourceObservations.ui.auditEvidence.", "wb_audit"],
+        ["catalog.features.sourceObservations.ui.providerDetail.", "pd"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.profile.", "wb_profile"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.validation.", "wb_validation"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.key.", "wb_key"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.command.count.", "wb_count"],
+        ["catalog.features.sourceObservations.ui.lifecycleRecovery.", "recovery"],
+        ["catalog.features.operatorSession.ui.adminPanel.", "os"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.importContext.", "wb_ctx"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.sourceOptions.", "wb_options"],
+        ["catalog.features.sourceObservations.ui.primaryWorkbench.sourceScopeWorkset.", "wb_workset"],
+        ["catalog.features.providerScopeDiscovery.ui.schedulePanel.", "schedule"],
         ["catalog.features.catalogItems.ui.catalogItemListPage.", "item_list"],
         ["catalog.features.catalogItems.ui.catalogItemDetailPage.", "item"],
         ["catalog.routes.admin.dimensions.dimensions.catalog.admin", "route.dimensions"],
@@ -808,6 +1078,11 @@ const outputs = [
         ["catalog.routes.admin.scopeDetail.scope.catalog.admin", "route.scope"],
         ["catalog.routes.admin.sourceObservationsDetail.named.title", "route.obs_named"],
         ["catalog.routes.admin.sourceObservationsDetail.source.observation.catalog.admin", "route.obs"],
+        ["catalog.routes.admin.integrations.catalog.integrations.catalog.admin", "route.integrations"],
+        ["catalog.routes.admin.integrationsGovernance.governance.catalog.admin", "route.integrations_governance"],
+        ["catalog.routes.admin.integrationsSettings.settings.catalog.admin", "route.integrations_settings"],
+        ["catalog.routes.admin.integrationsHealth.health.catalog.admin", "route.integrations_health"],
+        ["catalog.routes.admin.catalogProviderDetail.provider.catalog.admin", "route.provider"],
       ]),
     ),
   ],
@@ -853,9 +1128,11 @@ const outputs = [
         ["support.features.supportRequests.ui.attachments.", "att"],
       ])),
       ...(await catalog("channels.ts", "channelsEnglishTranslations", [["channels.ebayDeletion.", "ebay"]])),
-      ...(await catalog("customer-feedback.ts", "customerFeedbackEnglishTranslations", [
-        ["customer-feedback.attention.", "cfa"],
-      ])),
+      ...(await catalogFrom(
+        "bounded-contexts/customer-feedback/features/attention/ui/localization/locales/en.ts",
+        "feedbackAttentionEnglishTranslations",
+        [["customer-feedback.attention.", "cfa"]],
+      )),
     }),
   ],
   [
@@ -931,7 +1208,11 @@ const outputs = [
   [
     "admin/locales/commerce.en.json",
     json({
-      ...(await catalog("fulfillment.ts", "fulfillmentEnglishTranslations", [["fulfillment.returnIntake.", "ri"]])),
+      ...(await catalogFrom(
+        "bounded-contexts/fulfillment/features/return-shipments/ui/localization/locales/en.ts",
+        "returnShipmentsEnglishTranslations",
+        [["fulfillment.returnIntake.", "ri"]],
+      )),
       ...(await catalog("inventory.ts", "inventoryEnglishTranslations", [
         ["inventory.features.recoveredItems.ui.page.", "rr"],
         ["inventory.routes.admin.recoveredItems.title", "rr.route_title"],
@@ -986,17 +1267,21 @@ const outputs = [
   ["admin/reported-content-actions.json", json(platformOperationsReportedContentActionsByTargetType)],
   [
     "marketplace/locales/en.json",
-    json(
-      await catalog("inventory.ts", "inventoryEnglishTranslations", [
-        ["inventory.features.storageLocations.ui.storageLocationPage.", "page"],
-        ["inventory.recovery.", "recovery"],
-        ["inventory.routes.marketplace.accountInventoryLocations.inventory.locations.marketplace", "route.title"],
+    json({
+      ...(await catalog("inventory.ts", "inventoryEnglishTranslations", [["inventory.recovery.", "recovery"]])),
+      ...(await catalogFrom(
+        "bounded-contexts/inventory/features/storage-locations/ui/localization/locales/en.ts",
+        "storageLocationsEnglishTranslations",
         [
-          "inventory.routes.marketplace.accountInventoryLocations.manage.the.storage.locations.and.ship",
-          "route.description",
+          ["inventory.features.storageLocations.ui.storageLocationPage.", "page"],
+          ["inventory.routes.marketplace.accountInventoryLocations.inventory.locations.marketplace", "route.title"],
+          [
+            "inventory.routes.marketplace.accountInventoryLocations.manage.the.storage.locations.and.ship",
+            "route.description",
+          ],
         ],
-      ]),
-    ),
+      )),
+    }),
   ],
   [
     "marketplace/locales/restock.en.json",
@@ -1007,9 +1292,11 @@ const outputs = [
         ["inventory.routes.marketplace.accountInventoryRestockDecisions.description", "route.description"],
       ])),
       // What marketplace's resource route says when the read after a write fails for good.
-      ...(await catalog("localization.ts", "localizationEnglishTranslations", [
-        ["localization.routeResource.unverified", "unverified"],
-      ])),
+      ...(await catalogFrom(
+        "infrastructure/platform-runtime/localization/locales/en.ts",
+        "platformRuntimeEnglishTranslations",
+        [["localization.routeResource.unverified", "unverified"]],
+      )),
     }),
   ],
   [
@@ -1036,6 +1323,7 @@ const outputs = [
         ["inventory.import.", "import"],
         ["inventory.features.importBatches.api.route.", "api"],
         ["inventory.features.inventoryItems.ui.inventoryItemListPage.create.listing", "list.create.listing"],
+        ["inventory.recovery.check", "recovery.check"],
       ]),
     ),
   ],
@@ -1058,6 +1346,8 @@ const outputs = [
       ...(await catalog("checkout.ts", "checkoutEnglishTranslations", [
         ["checkout.features.sellList.ui.sellListPage.", "page"],
         ["checkout.routes.accountSellList.", "route"],
+        // A line write that did not fully apply (`SellListAttemptBoundary`).
+        ["checkout.sellList.attempt.", "attempt"],
       ])),
       // A listing's unmet evidence codes (`evidenceCoverageCodeLocaleKey`).
       ...(await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
@@ -1074,6 +1364,11 @@ const outputs = [
         ["checkout.routes.sellCheckoutSession.", "route"],
         ["checkout.shared.policyLinks.", "policy"],
       ])),
+      ...(await catalogFrom(
+        "bounded-contexts/fulfillment/features/seller-checkout-readiness/ui/localization/locales/en.ts",
+        "sellerCheckoutReadinessEnglishTranslations",
+        [["fulfillment.shippingSetup.title", "shipping_setup"]],
+      )),
     }),
   ],
   [
@@ -1114,6 +1409,11 @@ const outputs = [
         ["checkout.features.sessions.ui.buyCheckoutConfirmationPage.", "confirmation"],
         ["checkout.routes.buyCheckoutConfirmation.", "confirmation_route"],
         ["checkout.routes.checkoutStart.", "start"],
+        // Checkout's refusal of Pay now for a buyer who cannot start a payment, which the page
+        // gives before it writes anything.
+        ["checkout.features.sessions.api.route.payment.", "payment"],
+        // Checkout's refusal of Pay now for a guest whose contact Auth does not hold yet.
+        ["checkout.features.sessions.api.route.guest.contact.", "guest_contact"],
       ]),
     ),
   ],
@@ -1127,6 +1427,8 @@ const outputs = [
         ["discovery.features.itemDetail.ui.similarItems.", "similar"],
         ["discovery.features.itemDetail.ui.marketPanel.", "panel"],
         ["discovery.routes.itemDetail.", "route"],
+        // The chosen listing's seller's trusted seller and founder badges.
+        ["discovery.features.itemDetail.ui.accountBadges.", "badges"],
       ])),
       ...(await catalog("localization.ts", "localizationEnglishTranslations", [
         ["localization.languageCode.", "language"],
@@ -1134,9 +1436,19 @@ const outputs = [
         ["localization.displayIdentity.", "identity"],
       ])),
       // Add to List (`AddToSavedListControl`) and the Collections API's refusals.
-      ...(await catalog("collections.ts", "collectionsEnglishTranslations", [
-        ["collections.features.savedLists.ui.addToList.", "saved"],
-        ["collections.features.savedLists.api.route.", "saved_api"],
+      ...(await catalogFrom(
+        "bounded-contexts/collections/features/saved-lists/api/localization/locales/en.ts",
+        "savedListsApiEnglishTranslations",
+        [["collections.features.savedLists.api.route.", "saved_api"]],
+      )),
+      ...(await catalogFrom(
+        "bounded-contexts/discovery/features/saved-list-addition/ui/localization/locales/en.ts",
+        "savedListAdditionEnglishTranslations",
+        [["collections.features.savedLists.ui.addToList.", "saved"]],
+      )),
+      // A sell form's Sell List add that did not fully apply (`SellListAttemptBoundary`).
+      ...(await catalog("checkout.ts", "checkoutEnglishTranslations", [
+        ["checkout.sellList.attempt.", "sell_attempt"],
       ])),
     }),
   ],
@@ -1150,31 +1462,41 @@ const outputs = [
         ["discovery.features.home.ui.homeMerchandising.", "home"],
         // A set's page (`routes/set.tsx`), whose cards are search's.
         ["discovery.routes.set.", "set"],
+        // The shell's header search (`HeaderSearch`), on every page with the shell.
+        ["discovery.features.search.ui.headerSearch.", "header"],
       ])),
+      // A result's language badge, its picture's words and its card (`ListingCard`).
       ...(await catalog("localization.ts", "localizationEnglishTranslations", [
-        // A result's card (`ListingCard`), its language badge and its picture's words.
-        ["localization.listingCard.", "card"],
         ["localization.languageCode.", "language"],
         ["localization.displayIdentity.", "identity"],
       ])),
+      ...(await catalogFrom(
+        "packages/design-system/src/localization/locales/en.ts",
+        "designSystemEnglishTranslations",
+        [["localization.listingCard.", "card"]],
+      )),
     }),
   ],
   [
     "marketplace/locales/listing.en.json",
-    json(
-      await catalog("discovery.ts", "discoveryEnglishTranslations", [
+    json({
+      ...(await catalog("discovery.ts", "discoveryEnglishTranslations", [
         ["discovery.routes.publicListing.", "page"],
         // A listing without a currency's price (the item page's words, which the listing page uses).
         ["discovery.features.itemDetail.ui.itemDetailPageView.market.price.unavailable", "price_unavailable"],
-      ]),
-    ),
+      ])),
+      // What a report whose answer was lost came to (marketplace's `ReviewMutationForm`).
+      ...(await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
+        ["marketplace.reviewRecovery.", "attempt"],
+      ])),
+    }),
   ],
   [
     "marketplace/locales/account.en.json",
     json({
       ...(await catalog("discovery.ts", "discoveryEnglishTranslations", [
         ["discovery.routes.publicAccount.", "page"],
-        // The trusted seller and founder badges (`features/item-detail/ui/account-badges.tsx`).
+        // The trusted seller and founder badges.
         ["discovery.features.itemDetail.ui.accountBadges.", "badges"],
         // A listing without a currency's price (the item page's words).
         ["discovery.features.itemDetail.ui.itemDetailPageView.market.price.unavailable", "price_unavailable"],
@@ -1184,17 +1506,38 @@ const outputs = [
         ["reputation.features.reviews.ui.reviewReportAction.", "report"],
         ["reputation.features.reviews.ui.reviewScoringContext.", "scoring"],
       ])),
+      ...(await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
+        ["marketplace.reviewRecovery.", "attempt"],
+      ])),
     }),
   ],
   [
     "marketplace/locales/notifications.en.json",
-    json(
-      await catalog("notifications.ts", "notificationsEnglishTranslations", [
-        ["notifications.features.notificationCenter.ui.page.", "page"],
-        ["notifications.features.notificationCenter.ui.shell.", "shell"],
-        ["notifications.routes.accountNotifications.", "route"],
-      ]),
-    ),
+    json({
+      // Keep the legacy export order across the two feature catalogs.
+      ...(await catalogFrom(
+        "bounded-contexts/notifications/features/notification-center/ui/localization/locales/en.ts",
+        "notificationCenterEnglishTranslations",
+        [
+          ["notifications.features.notificationCenter.ui.page.", "page"],
+          ["notifications.features.notificationCenter.ui.shell.open", "shell.open"],
+        ],
+      )),
+      ...(await catalogFrom(
+        "bounded-contexts/notifications/features/preferences/ui/localization/locales/en.ts",
+        "notificationPreferencesEnglishTranslations",
+        [["notifications.features.notificationCenter.ui.shell.preference.", "shell.preference"]],
+      )),
+      ...(await catalogFrom(
+        "bounded-contexts/notifications/features/notification-center/ui/localization/locales/en.ts",
+        "notificationCenterEnglishTranslations",
+        [
+          ["notifications.features.notificationCenter.ui.shell.productAlerts.", "shell.productAlerts"],
+          ["notifications.features.notificationCenter.ui.shell.source.", "shell.source"],
+          ["notifications.routes.accountNotifications.", "route"],
+        ],
+      )),
+    }),
   ],
   [
     "marketplace/locales/orders.en.json",
@@ -1215,18 +1558,38 @@ const outputs = [
   [
     "marketplace/locales/shipments.en.json",
     json(
-      await catalog("fulfillment.ts", "fulfillmentEnglishTranslations", [
-        ["fulfillment.features.shipments.ui.shipmentListPage.", "list"],
-        ["fulfillment.features.shipments.ui.shipmentDetailPage.", "detail"],
-        ["fulfillment.routes.marketplace.accountShipments.", "shipments"],
-        ["fulfillment.routes.marketplace.accountShipment.", "shipment"],
-        ["fulfillment.routes.marketplace.accountSaleShipment.", "sale_shipment"],
-        ["fulfillment.features.shipments.ui.shipmentPackingPage.", "packing"],
-        ["fulfillment.routes.marketplace.accountSaleShipmentPacking.", "pack_route"],
-        ["fulfillment.features.shipments.ui.packingSlipPage.", "slip"],
-        ["fulfillment.routes.marketplace.accountSaleShipmentPackingSlips.", "slips_route"],
-      ]),
+      await catalogFrom(
+        "bounded-contexts/fulfillment/features/shipments/ui/localization/locales/en.ts",
+        "shipmentsEnglishTranslations",
+        [
+          ["fulfillment.features.shipments.ui.shipmentListPage.", "list"],
+          ["fulfillment.features.shipments.ui.shipmentDetailPage.", "detail"],
+          ["fulfillment.routes.marketplace.accountShipments.", "shipments"],
+          ["fulfillment.routes.marketplace.accountShipment.", "shipment"],
+          ["fulfillment.routes.marketplace.accountSaleShipment.", "sale_shipment"],
+          ["fulfillment.features.shipments.ui.shipmentPackingPage.", "packing"],
+          ["fulfillment.routes.marketplace.accountSaleShipmentPacking.", "pack_route"],
+          ["fulfillment.features.shipments.ui.packingSlipPage.", "slip"],
+          ["fulfillment.routes.marketplace.accountSaleShipmentPackingSlips.", "slips_route"],
+          ["fulfillment.features.shipments.ui.commandCenter.", "center"],
+          ["fulfillment.routes.marketplace.accountSaleShipments.", "sales_route"],
+        ],
+      ),
     ),
+  ],
+  [
+    "marketplace/locales/shipping_setup.en.json",
+    json({
+      ...(await catalogFrom(
+        "bounded-contexts/fulfillment/features/seller-checkout-readiness/ui/localization/locales/en.ts",
+        "sellerCheckoutReadinessEnglishTranslations",
+        [["fulfillment.shippingSetup.", ""]],
+      )),
+      ...(await catalog("checkout.ts", "checkoutEnglishTranslations", [
+        ["checkout.features.sellList.ui.guestSellCheckoutPage.label.prepaid", "label_prepaid"],
+        ["checkout.features.sellList.ui.guestSellCheckoutPage.label.later", "label_later"],
+      ])),
+    }),
   ],
   [
     "marketplace/locales/addresses.en.json",
@@ -1245,6 +1608,7 @@ const outputs = [
     json(
       await catalog("identity.ts", "identityEnglishTranslations", [
         ["identity.features.accounts.ui.accountProfilePage.", "page"],
+        ["identity.features.accounts.errors.", "errors"],
         ["identity.features.accounts.ui.currentActorDisplayCue.", "actor"],
         ["identity.features.accounts.ui.accountBadges.", "badges"],
         ["identity.values.accountType.", "account_type"],
@@ -1274,6 +1638,7 @@ const outputs = [
         ["identity.features.users.ui.userDetailPage.display.name", "user.display_name"],
         ["identity.features.users.ui.userDetailPage.given.name", "user.given_name"],
         ["identity.features.users.ui.userDetailPage.family.name", "user.family_name"],
+        ["identity.features.users.errors.", "errors"],
         ["identity.values.authenticationMethod.", "method"],
         ["identity.values.family.apiKeyStatus", "family.api_key_status"],
         ["identity.values.family.authenticationMethod", "family.authentication_method"],
@@ -1308,6 +1673,8 @@ const outputs = [
       ...(await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
         ["marketplace.features.reviews.ui.authoredTextGuidance.", "guidance"],
         ["marketplace.features.reviews.ui.authoredTextRecovery.", "recovery"],
+        // What a review, a reply or a report whose answer was lost came to (`ReviewMutationForm`).
+        ["marketplace.reviewRecovery.", "attempt"],
       ])),
     }),
   ],
@@ -1399,6 +1766,7 @@ const outputs = [
       await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
         ["marketplace.features.listings.ui.listingCreatePage.", "page"],
         ["marketplace.routes.accountListingsNew.", "route"],
+        ["marketplace.features.listings.api.route.error.shippingMeasureMissing", "error.shipping_measure_missing"],
         ["marketplace.features.listings.ui.evidence.", "evidence"],
         ["marketplace.features.listings.evidenceCoverage.", "coverage"],
         ["marketplace.features.reviews.ui.authoredTextGuidance.", "guidance"],
@@ -1429,6 +1797,10 @@ const outputs = [
         ["marketplace.features.listings.ui.listingListPage.", "list"],
         ["marketplace.routes.accountListings.", "route"],
         ["marketplace.features.listings.api.route.error.", "error"],
+        // The Listing attempt refusals' words (listingErrorContract's attempt entries).
+        ["marketplace.listingRecovery.ambiguous", "error.history_incomplete"],
+        ["marketplace.listingRecovery.attemptInvalid", "error.attempt_invalid"],
+        ["marketplace.listingRecovery.attemptConflict", "error.attempt_conflict"],
         ["marketplace.features.sellerDesk.degraded.title", "degraded"],
       ])),
       ...(await catalog("localization.ts", "localizationEnglishTranslations", [
@@ -1437,16 +1809,33 @@ const outputs = [
     }),
   ],
   [
+    "marketplace/locales/listing-recovery.en.json",
+    json(
+      await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
+        // `continue` is a Rust keyword, so not a message's name.
+        ["marketplace.listingRecovery.continue", "start_another"],
+        ["marketplace.listingRecovery.", ""],
+      ]),
+    ),
+  ],
+  [
     "marketplace/locales/desk.en.json",
     json({
       ...(await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
         ["marketplace.features.sellerDesk.", ""],
       ])),
       ...(await catalog("channels.ts", "channelsEnglishTranslations", [
-        ["channels.manualSync.attention.", "manual"],
-        ["channels.attention.reason.", "channel_reason"],
         ["channels.attention.ordersCount", "orders_count"],
         ["channels.attention.ordersOverflow", "orders_overflow"],
+      ])),
+      ...(await catalogFrom(
+        "contracts/seller-attention-queue/localization/locales/en.ts",
+        "sellerAttentionQueueEnglishTranslations",
+        [["channels.attention.reason.", "channel_reason"]],
+      )),
+      ...(await catalog("channels.ts", "channelsEnglishTranslations", [
+        ["channels.attention.reason.", "channel_reason"],
+        ["channels.manualSync.attention.", "manual"],
       ])),
     }),
   ],
@@ -1480,28 +1869,33 @@ const outputs = [
   ],
   [
     "marketplace/locales/payment.en.json",
-    json(
-      await catalog("payments.ts", "paymentsEnglishTranslations", [
+    json({
+      ...(await catalog("payments.ts", "paymentsEnglishTranslations", [
         ["payments.routes.marketplace.accountPayment.", ""],
-      ]),
-    ),
+      ])),
+      ...(await catalog("auth.ts", "authEnglishTranslations", [["auth.routes.marketplace.guestPaymentClaim.", ""]])),
+    }),
   ],
   [
     "marketplace/locales/payment_start.en.json",
     json(
-      await catalog("payments.ts", "paymentsEnglishTranslations", [
+      await catalogFrom(paymentStartAndMethodsCatalog, "paymentStartAndMethodsEnglishTranslations", [
         ["payments.routes.marketplace.accountPaymentNew.", ""],
       ]),
     ),
   ],
   [
     "marketplace/locales/payment_methods.en.json",
-    json(
-      await catalog("payments.ts", "paymentsEnglishTranslations", [
+    json({
+      ...Object.fromEntries(paymentMethodStep.slice(0, paymentMethodStepTail)),
+      ...(await catalogFrom(paymentStartAndMethodsCatalog, "paymentStartAndMethodsEnglishTranslations", [
         ["payments.routes.marketplace.accountPaymentMethods.", ""],
-        ["payments.routes.marketplace.accountPayment.", "step"],
-      ]),
-    ),
+      ])),
+      ...Object.fromEntries(paymentMethodStep.slice(paymentMethodStepTail)),
+      ...(await catalog("auth.ts", "authEnglishTranslations", [
+        ["auth.routes.marketplace.guestPaymentClaim.", "step"],
+      ])),
+    }),
   ],
   [
     "marketplace/locales/support.en.json",
@@ -1554,16 +1948,7 @@ const outputs = [
       ])),
     }),
   ],
-  [
-    "marketplace/locales/channels.en.json",
-    json(
-      await catalog("channels.ts", "channelsEnglishTranslations", [
-        ["channels.connections.", "connections"],
-        ["channels.publication.", "publication"],
-        ["channels.manualSync.", "manual_sync"],
-      ]),
-    ),
-  ],
+  ["marketplace/locales/channels.en.json", json(await channelsMarketplaceCatalog())],
   [
     "marketplace/locales/offer-matches.en.json",
     json(
@@ -1571,6 +1956,7 @@ const outputs = [
         ["marketplace.features.offers.ui.offerMatchListPage.", "list"],
         ["marketplace.features.offers.ui.offerMatchDetailPage.", "detail"],
         ["marketplace.features.offers.ui.priceGap.", "gap"],
+        ["marketplace.features.offers.ui.matchSource.", "source"],
         ["marketplace.routes.accountOfferMatch.", "route"],
         ["marketplace.routes.accountOfferMatches.", "routes"],
         ["marketplace.marketFollowing.seller.", "managed"],
@@ -1588,6 +1974,8 @@ const outputs = [
         ["marketplace.features.offers.ui.submittedOfferDetailPage.", "detail"],
         ["marketplace.routes.accountOfferSubmitted.", "detail_route"],
         ["marketplace.features.offers.ui.offerDetailRecoveryPage.", "recovery"],
+        ["marketplace.marketFollowing.", "following"],
+        ["marketplace.recovery.", "command"],
       ]),
     ),
   ],
@@ -1605,28 +1993,32 @@ const outputs = [
   ],
   [
     "public/locales/home.en.json",
-    json(
-      await catalog("public-presence.ts", "publicPresenceEnglishTranslations", [
-        ["publicPresence.home.", "home"],
-        ["publicPresence.waitlist.", "waitlist"],
-        ["publicPresence.nav.", "nav"],
-        ["publicPresence.footer.", "footer"],
-        ["publicPresence.faq.", "faq"],
-        ["publicPresence.routes.home.", "route"],
-        ["publicPresence.welcome.", "welcome"],
-        ["publicPresence.routes.welcome.", "route_welcome"],
+    json({
+      ...(await catalog("public-presence.ts", "publicPresenceEnglishTranslations", [
         ["publicPresence.brand", "brand"],
+        ["publicPresence.faq.", "faq"],
+        ["publicPresence.footer.", "footer"],
+        ["publicPresence.home.", "home"],
+      ])),
+      ...(await catalogFrom(policiesCatalogFile, "policiesEnglishTranslations", [
         ["publicPresence.info.sellerAgreement.eyebrow", "info.seller_agreement"],
         ["publicPresence.info.paymentsTerms.eyebrow", "info.payments_terms"],
         ["publicPresence.info.authenticityTerms.eyebrow", "info.authenticity_terms"],
         ["publicPresence.info.agentTerms.eyebrow", "info.agent_terms"],
-      ]),
-    ),
+      ])),
+      ...(await catalog("public-presence.ts", "publicPresenceEnglishTranslations", [
+        ["publicPresence.waitlist.", "waitlist"],
+        ["publicPresence.nav.", "nav"],
+        ["publicPresence.routes.home.", "route"],
+        ["publicPresence.welcome.", "welcome"],
+        ["publicPresence.routes.welcome.", "route_welcome"],
+      ])),
+    }),
   ],
   [
     "public/locales/policy.en.json",
     json(
-      await catalog("public-presence.ts", "publicPresenceEnglishTranslations", [
+      await catalogFrom(policiesCatalogFile, "policiesEnglishTranslations", [
         ["publicPresence.info.policies.", "policies"],
         ["publicPresence.info.terms.", "terms"],
         ["publicPresence.info.privacy.eyebrow", "eyebrow.privacy"],
@@ -1651,7 +2043,11 @@ const outputs = [
   [
     "public/locales/developers.en.json",
     json(
-      await catalog("public-presence.ts", "publicPresenceEnglishTranslations", [["publicPresence.developers.", ""]]),
+      await catalogFrom(
+        "bounded-contexts/public-presence/features/developer-portal/ui/localization/locales/en.ts",
+        "developerPortalEnglishTranslations",
+        [["publicPresence.developers.", ""]],
+      ),
     ),
   ],
   [
@@ -1699,14 +2095,21 @@ const outputs = [
     json(
       await catalog("admin-web.ts", "adminWebEnglishTranslations", [
         ["adminWeb.app.routes.offline.", "offline"],
+        ["adminWeb.app.routes.index.", "index"],
         ["adminWeb.app.routes.manifest.description", "manifest_description"],
+        ["adminWeb.app.root.", "root"],
       ]),
     ),
   ],
   ["marketplace/nav.json", json(marketplaceNav())],
+  ["marketplace/link-routes.json", json(marketplaceLinkRoutes())],
+  ["marketplace/rail-analytics-vocabulary.rs", railAnalyticsVocabulary()],
   ["marketplace/nav.bottom.json", json(marketplaceNav("bottom-nav"))],
   ["marketplace/nav.account.json", json(marketplaceNav("account-menu"))],
-  ["marketplace/nav-icons.json", json(await navIcons(marketplaceNav("bottom-nav"), marketplaceNav("account-menu")))],
+  [
+    "platform/src/glyphs.rs",
+    glyphsModule(await designIcons(PAGE_ICONS, marketplaceNav("bottom-nav"), marketplaceNav("account-menu"))),
+  ],
   ["platform/tokens/base.tokens.json", json(designTokens.base)],
   ["platform/tokens/dark.tokens.json", json(designTokens.dark)],
   ["platform/tokens/ui.tokens.json", json(designTokens.kit)],
@@ -1724,7 +2127,6 @@ const GENERATED = new Set([
   "platform/tokens/ui.tokens.json",
   "platform/tokens/tokens.resolver.json",
 ]);
-const require = createRequire(path.join(repo, "packages/design-system/package.json"));
 let stale = 0;
 for (const [file, text] of outputs) {
   const target = path.join(pilot, file);
@@ -1740,8 +2142,7 @@ for (const [file, text] of outputs) {
 }
 for (const app of apps) {
   mkdirSync(path.join(pilot, app, "static/fonts"), { recursive: true });
-  for (const [pkg, name] of fonts) {
-    const source = path.join(path.dirname(require.resolve(`${pkg}/package.json`)), "files", name);
+  for (const { name, source } of [...fonts, ...fontNotices]) {
     const target = path.join(pilot, app, "static/fonts", name);
     if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) continue;
     if (check) {
@@ -1764,21 +2165,6 @@ for (const name of homeAssets) {
   } else {
     copyFileSync(source, target);
     console.log(`wrote public/static/home/${name}`);
-  }
-}
-for (const [deployable, app, names] of appIcons) {
-  mkdirSync(path.join(pilot, app, "static/icons"), { recursive: true });
-  for (const name of names) {
-    const source = path.join(repo, "deployables", deployable, "public/icons", name);
-    const target = path.join(pilot, app, "static/icons", name);
-    if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) continue;
-    if (check) {
-      console.error(`${app}/static/icons/${name} is out of date`);
-      stale += 1;
-    } else {
-      copyFileSync(source, target);
-      console.log(`wrote ${app}/static/icons/${name}`);
-    }
   }
 }
 process.exit(stale ? 1 : 0);

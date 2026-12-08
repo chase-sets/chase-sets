@@ -197,7 +197,7 @@
   border-bottom: 0;
 }
 
-@media (max-width: 40rem) {
+@media not (--md) {
   .part {
     padding: var(--space-3);
   }
@@ -242,5 +242,12 @@
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--color-text-secondary);
+  }
+}
+
+/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
+@media not (--wide) {
+  .small {
+    min-height: var(--control-height-sm);
   }
 }

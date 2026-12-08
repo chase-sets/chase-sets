@@ -5,10 +5,117 @@ import type {
   ProjectionRunContext,
   ProjectorHandlerContext,
   ProjectorHandlerMap,
+  ProjectorRunResult,
 } from "@chase-sets/event-core/projector";
 import type { LinkParameterSchema } from "./link-intents";
-export type * from "./link-intents";
 import type { TransportEvent, TypedTransportEvent } from "@chase-sets/event-core/transport";
+export type * from "./link-intents";
+
+export type WorkerRunner<TProjectionStatus = never> = Readonly<{
+  name: string;
+  kind: "projector" | "projection-group" | "subscription" | "job";
+  /**
+   * Overrides the single-flight lease identity for this runner. Defaults to
+   * `${kind}:${name}`. Use this when two runners that share a `name` (for
+   * stable observability/metrics) must NOT share one platform-wide lease
+   * because they cover different work scopes. The projection wake lane runners
+   * set this to their hosted-context cohort so a lane held by a worker that
+   * does not host a given target context can never starve that context's
+   * intents platform-wide (see `createProjectionWakeSchedulerRunners`).
+   */
+  leaseName?: string;
+  runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
+  priority?: () => bigint | number;
+  rescheduleOnCompletion?: (result: ProjectorRunResult) => boolean;
+  /**
+   * Reserved-capacity runners belong to the loop's critical class: only they
+   * may occupy the loop's reserved slots (`reservedRunnerSlots`), which fill
+   * before the shared slots on every scheduling pass. Beyond the reservation
+   * they compete fairly in the shared rotation. Hot-lane wake runners use
+   * this so critical read-after-write wakes are not starved by standard/bulk
+   * passes.
+   */
+  reservedCapacity?: boolean;
+  /**
+   * Refreshes this runner's cached backlog so a subsequent `priority()` call
+   * reflects the live source head. The loop invokes this on idle runners whose
+   * cached `priority()` reads 0 so a group that fell behind WITHOUT running
+   * (e.g. backlog appended during a wake-relay outage, which leaves no wake
+   * intent and no runner pass to update the cache) surfaces a positive
+   * priority and re-enters the fair rotation instead of starving behind an
+   * always-positive high-backlog group (the discovery cascade). Read-only: it
+   * must never process events, acquire the run lease, or advance a checkpoint,
+   * so exactly-once and the idle-lease yield stay intact.
+   */
+  refreshPriority?: () => Promise<void>;
+  projectionStatusSnapshot?: () => TProjectionStatus;
+}>;
+
+export type ScheduledJobDeclaration = Readonly<{
+  id: string;
+  runnerExport: string;
+  group: "jobs" | "inventory-jobs" | "dispatch" | "scheduled";
+  order: number;
+  runtimeProfiles: readonly ("landing" | "proof" | "public")[];
+  schedule: Readonly<
+    | { kind: "interval"; intervalMs: number }
+    | { kind: "configured-interval"; configKey: string }
+    | { kind: "durable"; laneCount: number | string }
+    | { kind: "dispatch" }
+  >;
+  lockScope: string;
+}>;
+
+export type ScheduledJobManifestDeclaration = Omit<ScheduledJobDeclaration, "group" | "runtimeProfiles" | "schedule"> &
+  Readonly<{
+    group: string;
+    runtimeProfiles: readonly string[];
+    schedule: Readonly<{ kind: string; intervalMs?: number; configKey?: string; laneCount?: string | number }>;
+  }>;
+
+export function normalizeScheduledJobs(
+  contextName: string,
+  jobs: readonly ScheduledJobManifestDeclaration[],
+): readonly ScheduledJobDeclaration[] {
+  return jobs.map((job) => {
+    const label = `${contextName}/${job.id}`;
+    if (
+      typeof job.id !== "string" ||
+      !job.id.trim() ||
+      typeof job.runnerExport !== "string" ||
+      !job.runnerExport.trim() ||
+      !Number.isFinite(job.order) ||
+      typeof job.lockScope !== "string" ||
+      !job.lockScope.trim() ||
+      !["jobs", "inventory-jobs", "dispatch", "scheduled"].includes(job.group) ||
+      !Array.isArray(job.runtimeProfiles) ||
+      !job.runtimeProfiles.length ||
+      job.runtimeProfiles.some((profile) => !["landing", "proof", "public"].includes(profile))
+    ) {
+      throw new Error(`${label}: invalid scheduled job declaration`);
+    }
+    const schedule = job.schedule;
+    if (
+      !schedule ||
+      !(
+        schedule.kind === "dispatch" ||
+        (schedule.kind === "interval" &&
+          typeof schedule.intervalMs === "number" &&
+          Number.isFinite(schedule.intervalMs) &&
+          schedule.intervalMs > 0) ||
+        (schedule.kind === "configured-interval" &&
+          typeof schedule.configKey === "string" &&
+          schedule.configKey.length > 0) ||
+        (schedule.kind === "durable" &&
+          ((typeof schedule.laneCount === "string" && schedule.laneCount.trim().length > 0) ||
+            (typeof schedule.laneCount === "number" && Number.isInteger(schedule.laneCount) && schedule.laneCount > 0)))
+      )
+    ) {
+      throw new Error(`${label}: invalid schedule`);
+    }
+    return job as ScheduledJobDeclaration;
+  });
+}
 
 /**
  * Framework-agnostic contract for a bounded-context module.
@@ -65,6 +172,19 @@ export type BcRouteModule = Readonly<{
   readonly section?: string;
 }>;
 
+/**
+ * A contributed route's metadata without a route module, for a host that
+ * serves the route outside TypeScript. Owners keep publishing its path,
+ * authorization and canonical-link metadata.
+ */
+export type BcRouteMetadata = Readonly<
+  Omit<BcRouteModule, "fileExport"> & {
+    readonly fileExport?: never;
+  }
+>;
+
+export type BcContributedRoute = BcRouteModule | BcRouteMetadata;
+
 export type RouteDelivery = "portable" | "web-resource-only" | "server-only";
 
 export type RouteAuthorization = Readonly<
@@ -103,29 +223,29 @@ export type UnsupportedMobileRoute = Readonly<{
   readonly reason: string;
 }>;
 
-export type BcPortableRouteModule = BcRouteModule &
+export type BcPortableRouteModule = BcRouteMetadata &
   Readonly<{
     readonly delivery: "portable";
     readonly authorization: RouteAuthorization;
     readonly canonicalLink: RouteCanonicalLinkIntent;
     readonly availability: Readonly<{ web: true; mobile: true }>;
-    readonly pageComponentExport: string;
+    readonly pageComponentExport?: never;
     readonly portableDataOperations: PortableDataOperations;
     readonly unsupportedMobile?: never;
   }>;
 
-export type BcServerOnlyRouteModule = BcRouteModule &
+export type BcServerOnlyRouteModule = BcRouteMetadata &
   Readonly<{
     readonly delivery: "server-only";
     readonly authorization: RouteAuthorization;
     readonly canonicalLink: RouteCanonicalLinkIntent;
     readonly availability: Readonly<{ web: true; mobile: false }>;
-    readonly pageComponentExport: string;
+    readonly pageComponentExport?: never;
     readonly portableDataOperations?: never;
     readonly unsupportedMobile: UnsupportedMobileRoute;
   }>;
 
-export type BcWebResourceOnlyRouteModule = BcRouteModule &
+export type BcWebResourceOnlyRouteModule = BcRouteMetadata &
   Readonly<{
     readonly delivery: "web-resource-only";
     readonly authorization: RouteAuthorization;
@@ -202,7 +322,7 @@ export type PortableContextRegistryEntry<
 
 export type BcDeployableContribution = Readonly<{
   readonly deployable: string;
-  readonly routes: readonly BcRouteModule[];
+  readonly routes: readonly BcContributedRoute[];
 }>;
 
 export type BcShellContributionSlot = "primary-nav" | "top-nav" | "bottom-nav" | "account-menu";
@@ -372,6 +492,8 @@ export type BcAnonymousRoute = Readonly<{
 }>;
 
 export type BcEventSubscriptionDeclaration = Readonly<{
+  /** Defer the whole non-required projection group when this declared host port is absent. */
+  readonly deferUntilHostPort?: string;
   readonly sourceContextName: string;
   readonly projectionName: string;
   readonly subscriptionVersion: number;
@@ -397,7 +519,9 @@ export type BcEventSubscriptionDeclaration = Readonly<{
    * Maximum number of dependent rows this projection's cascade may refresh in one
    * event transaction before the runtime commits the chunk and resumes the same
    * event on a later pass. Bounds fan-out so a structural event cannot exceed its
-   * transaction budget. Omitted/`0` uses the runtime default.
+   * transaction budget. Omitted/`0` uses the runtime default. When both this
+   * setting and `checkpointBatchSize > 1` are explicit, the runtime tries a
+   * batch first and retries in per-event transactions if a cascade cannot fit.
    */
   readonly projectionCascadeChunkSize?: number;
   readonly order?: number;
@@ -407,10 +531,21 @@ export const BC_SOURCE_CONTEXT_MOUNTS = ["required", "when-mounted", "when-all-s
 export type BcSourceContextMount = (typeof BC_SOURCE_CONTEXT_MOUNTS)[number];
 
 export type BcSubscriptionHandlerKind = "projection" | "reaction";
-export type BcReactionIdempotencyPolicy = "idempotent-command-dispatch";
-export type BcReactionRetryPolicy = "retry-from-last-checkpoint";
-export type BcReactionFailurePolicy = "surface-as-reaction-failure";
 
+/**
+ * A reaction declares which facts it consumes and which handler set runs. It
+ * carries no retry or idempotency setting; its only failure setting is the
+ * optional `errorPolicy` it shares with projections.
+ *
+ * - Failure follows the subscription `errorPolicy`, which defaults to
+ *   `strict-per-stream`: the first poison (non-transient) event blocks its
+ *   stream, later events on that stream are deferred, other streams keep
+ *   draining, and a retry replays the blocked stream from its first blocked
+ *   version. A transient failure halts the reaction at that event, which is
+ *   retried on the next pass.
+ * - The applied ledger skips already-applied events on redelivery.
+ * - The handler author owns idempotency of the dispatched command.
+ */
 export type BcEventReactionDeclaration = Readonly<{
   readonly sourceContextName: string;
   readonly reactionName: string;
@@ -419,9 +554,6 @@ export type BcEventReactionDeclaration = Readonly<{
   readonly filterToEventTypes?: boolean;
   readonly reactionHandlerSetNames: readonly string[];
   readonly sourceContextMount?: BcSourceContextMount;
-  readonly idempotencyPolicy: BcReactionIdempotencyPolicy;
-  readonly retryPolicy: BcReactionRetryPolicy;
-  readonly failurePolicy: BcReactionFailurePolicy;
   readonly eventTypes?: readonly string[];
   readonly streamPrefixes?: readonly string[];
   readonly errorPolicy?: ProjectionErrorPolicy;
@@ -481,9 +613,6 @@ export type BcEventSubscription = Readonly<{
   readonly handlers: ProjectorHandlerMap;
   /** Runtime-derived from the matching local projection handler set. */
   readonly inlineApply?: boolean;
-  readonly idempotencyPolicy?: BcReactionIdempotencyPolicy | undefined;
-  readonly retryPolicy?: BcReactionRetryPolicy | undefined;
-  readonly failurePolicy?: BcReactionFailurePolicy | undefined;
   readonly eventTypes?: readonly string[] | undefined;
   readonly streamPrefixes?: readonly string[] | undefined;
   readonly errorPolicy?: ProjectionErrorPolicy | undefined;
@@ -498,6 +627,8 @@ export type BcEventSubscription = Readonly<{
 
 export type BcContextManifest = Readonly<{
   readonly contextName: string;
+  readonly hostPorts?: readonly BcHostPort[];
+  readonly scheduledJobs?: readonly ScheduledJobDeclaration[];
   readonly apiBasePath: string;
   readonly streamPrefix: string;
   readonly apiMounts?: readonly BcApiMount[];
@@ -522,6 +653,7 @@ export type BcContextManifestInput = Omit<
   | "projectionGroups"
   | "apiRuntimeProfiles"
   | "workerRuntimeProfiles"
+  | "scheduledJobs"
 > &
   Readonly<{
     readonly apiMounts?: readonly unknown[];
@@ -532,6 +664,7 @@ export type BcContextManifestInput = Omit<
     readonly projectionGroups?: readonly BcProjectionGroupManifestDeclaration[];
     readonly apiRuntimeProfiles?: readonly string[];
     readonly workerRuntimeProfiles?: readonly string[];
+    readonly scheduledJobs?: readonly ScheduledJobManifestDeclaration[];
   }>;
 
 export function defineBoundedContextManifest(manifest: BcContextManifestInput): BcContextManifest {
@@ -657,9 +790,6 @@ export function buildEventReactionsFromManifest<TEventPayloads extends EventPayl
         (normalizedDeclaration.filterToEventTypes ?? false)
           ? selectEventSubscriptionHandlers(handlerMap, normalizedDeclaration.eventTypes)
           : handlerMap,
-      idempotencyPolicy: normalizedDeclaration.idempotencyPolicy,
-      retryPolicy: normalizedDeclaration.retryPolicy,
-      failurePolicy: normalizedDeclaration.failurePolicy,
       eventTypes: normalizedDeclaration.eventTypes,
       streamPrefixes: normalizedDeclaration.streamPrefixes,
       errorPolicy: normalizedDeclaration.errorPolicy,
@@ -731,6 +861,10 @@ export type BcSchemaMigrationClient = Readonly<{
     text: string,
     values?: readonly unknown[],
   ): Promise<Readonly<{ rows: Row[]; rowCount?: number | null }>>;
+  /** Optional event-store append bound to the migration transaction. */
+  readonly appendToStreamsInTransaction?: (
+    inputs: readonly import("@chase-sets/event-core/storage").AppendToStreamInput[],
+  ) => Promise<readonly import("@chase-sets/event-core/event-store").AppendToStreamsResult[]>;
 }>;
 
 export type BcSchemaMigration = Readonly<{
@@ -770,6 +904,7 @@ export type BcRetentionExemption = Readonly<{
 export type BcSeedOptions = Readonly<{
   enabledDataProfiles: readonly EnvironmentDataProfile[];
   environmentName?: string | null;
+  signal?: AbortSignal;
 }>;
 
 /**
@@ -813,6 +948,8 @@ export interface BcApiModule<
   TProjectionHandlerSet extends BcProjectionHandlerSet = BcProjectionHandlerSet,
 > {
   readonly contextName: string;
+  readonly hostPorts?: readonly BcHostPort[];
+  hasHostPort?(services: TServices, portName: string): boolean;
   readonly routePrefix: string;
   readonly streamPrefix: string;
   readonly schemaSql: string;
@@ -864,6 +1001,7 @@ export type DefineBoundedContextModuleInput<
 > = Readonly<{
   manifest: BcContextManifestInput;
   schemaSql: string;
+  hasHostPort?: BcApiModule<TServices, TPool, THostPorts, TRouter, TProjectionHandlerSet>["hasHostPort"];
   schemaMigrations?: readonly BcSchemaMigration[];
   retentionSweeps?: readonly BcRetentionSweep[];
   retentionExemptions?: readonly BcRetentionExemption[];
@@ -908,8 +1046,17 @@ export function defineBoundedContextModule<
 ): BcApiModule<TServices, TPool, THostPorts, TRouter, TProjectionHandlerSet> {
   const manifest = normalizeContextManifest(input.manifest);
 
+  if (
+    manifest.eventSubscriptions?.some((declaration) => declaration.deferUntilHostPort !== undefined) &&
+    typeof input.hasHostPort !== "function"
+  ) {
+    throw new Error(`Context '${manifest.contextName}' declares deferUntilHostPort but has no hasHostPort resolver.`);
+  }
+
   return {
     contextName: manifest.contextName,
+    ...(manifest.hostPorts ? { hostPorts: manifest.hostPorts } : {}),
+    ...(input.hasHostPort ? { hasHostPort: input.hasHostPort } : {}),
     routePrefix: manifest.apiBasePath,
     streamPrefix: manifest.streamPrefix,
     schemaSql: input.schemaSql,
@@ -937,8 +1084,20 @@ export function defineBoundedContextModule<
 }
 
 export function normalizeContextManifest(manifest: BcContextManifestInput): BcContextManifest {
+  const eventSubscriptions = manifest.eventSubscriptions?.map((declaration) => {
+    const normalized = normalizeEventSubscriptionDeclaration(manifest.contextName, declaration);
+    const portName = normalized.deferUntilHostPort;
+    if (portName !== undefined && !manifest.hostPorts?.some((port) => port.portName === portName)) {
+      throw new Error(`Context '${manifest.contextName}' declares unknown deferUntilHostPort '${portName}'.`);
+    }
+    return normalized;
+  });
   return {
     contextName: manifest.contextName,
+    ...(manifest.hostPorts ? { hostPorts: manifest.hostPorts } : {}),
+    ...(manifest.scheduledJobs
+      ? { scheduledJobs: normalizeScheduledJobs(manifest.contextName, manifest.scheduledJobs) }
+      : {}),
     apiBasePath: manifest.apiBasePath,
     streamPrefix: manifest.streamPrefix,
     ...(manifest.apiMounts ? { apiMounts: manifest.apiMounts as readonly BcApiMount[] } : {}),
@@ -953,13 +1112,7 @@ export function normalizeContextManifest(manifest: BcContextManifestInput): BcCo
           ),
         }
       : {}),
-    ...(manifest.eventSubscriptions
-      ? {
-          eventSubscriptions: manifest.eventSubscriptions.map((declaration) =>
-            normalizeEventSubscriptionDeclaration(manifest.contextName, declaration),
-          ),
-        }
-      : {}),
+    ...(eventSubscriptions ? { eventSubscriptions } : {}),
     ...(manifest.eventReactions
       ? {
           eventReactions: manifest.eventReactions.map((declaration) =>
@@ -1097,6 +1250,10 @@ function normalizeEventSubscriptionDeclaration(
   contextName: string,
   declaration: BcEventSubscriptionManifestDeclaration,
 ): BcEventSubscriptionDeclaration {
+  const portName = declaration.deferUntilHostPort;
+  if (portName !== undefined && (typeof portName !== "string" || !portName || portName !== portName.trim())) {
+    throw new Error(`Context '${contextName}' declares an invalid deferUntilHostPort.`);
+  }
   const { sourceContextMount: rawSourceContextMount, ...rest } = declaration;
   const sourceContextMount = normalizeOptionalSourceContextMount(
     contextName,

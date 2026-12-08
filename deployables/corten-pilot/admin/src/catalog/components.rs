@@ -7,31 +7,30 @@
 //! |---|---|
 //! | `GET /catalog/components?search&status&has_field_rules&has_dimension_rules&page` | the list; `POST` creates |
 //! | `GET /catalog/components/live?...` | the list's rows, again on each change (`<corten-live>`) |
-//! | `POST /catalog/components/bulk?...`, `.../bulk/confirm?...` | a bulk change's preview; starts it |
+//! | `GET /catalog/components/bulk?...`, `POST .../bulk/confirm?...` | a bulk change's preview; starts it |
 //! | `GET /catalog/components/{id}`, `POST .../edit`, `.../lifecycle` | the component; revise it; its status |
 //! | `POST /catalog/components/{id}/field-rules`, `.../field-rules/{field_id}/remove` | add or remove a field rule |
 //! | `POST /catalog/components/{id}/dimension-rules`, `.../dimension-rules/{dimension_id}/remove` | add or remove a dimension rule |
 //!
 //! A rule names its field or dimension by id, typed in, as admin-web's dialogs do; the API checks
-//! it. The edit restates the rules the API has when it is posted, from the list, which reads the
-//! component's own table: the page's read can miss a rule (chase-sets/chase-sets#10823), and a
-//! rule it missed would be deleted (chase-sets/chase-sets#10824).
-use corten::{LiveResponse, LiveSince, axum::http::HeaderMap, prelude::*};
+//! it. The edit sends the key, name and description only, as admin-web's does: the API's revise
+//! leaves the rules as they are (chase-sets/chase-sets#10824).
+use corten::{LiveResponse, LiveSince, http::HeaderMap, prelude::*};
 use platform::receipt::Receipt;
 use serde_json::Value;
 
 use super::{
     Confirming, Done, Previewing, Sent, action_label, answer_preview,
-    api::{Catalog as _, Component, ComponentDetail, ComponentRules, Kind, Written, under},
+    api::{Catalog as _, Component, ComponentDetail, Kind, Written, under},
     bulk, command, confirm, filter_query, follow,
     form::{ActionInput, BulkInput, ComponentInput, DimensionRuleInput, FieldRuleInput},
-    list_query, listed, manages, not_offered, preview, receipt, screen,
+    list_query, manages, not_offered, preview, receipt, screen,
     views::{self, ComponentForms, Draft, Previewed, ids},
 };
 use crate::{
-    api::{ApiError, Caller, Method},
+    api::Method,
     app::{Shared, live_rows, read_failed},
-    auth::{CatalogAccess, Staff, Viewer},
+    auth::{CatalogAccess, CatalogManage, Staff, Viewer},
     text::{Cat, Pilot},
 };
 
@@ -56,13 +55,12 @@ fn api_query(query: &url::ComponentQuery, page: u32) -> String {
 #[corten::routes(state = crate::app::Shared, area = crate::catalog::url::Catalog, caller = crate::auth::Staff<crate::auth::CatalogAccess>)]
 pub mod url {
     use corten::{Fields, Route};
-    use serde::Deserialize;
 
     pub use crate::catalog::url::ListNotice;
 
     /// The list's filters (the filter form's fields) and page (from 1); the rule filters are
     /// `true` or `false`.
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct ComponentQuery {
         pub search: Option<String>,
@@ -102,12 +100,7 @@ pub mod url {
         pub query: ComponentQuery,
     }
 
-    /// A bulk change's preview.
-    #[route("/catalog/components/bulk", post = preview_bulk)]
-    pub struct ComponentsBulk {
-        #[route(query)]
-        pub query: ComponentQuery,
-    }
+    pub use crate::catalog::previews::url::ComponentsBulk;
 
     /// The preview's confirm: it starts the change.
     #[route("/catalog/components/bulk/confirm", post = confirm_bulk)]
@@ -120,6 +113,7 @@ pub mod url {
     #[route("/catalog/components/{id}", get = component)]
     pub struct Component<'a> {
         pub id: &'a str,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
         pub done: Option<crate::catalog::Done>,
     }
@@ -201,9 +195,9 @@ async fn page_list(
     req.screen(
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_components()} head="">
+            <crate::views::OwnToastLayout req={req} viewer={Some(viewer)} title={t.route_components()} head="">
                 {view}
-            </crate::views::Layout>
+            </crate::views::OwnToastLayout>
         },
     )
 }
@@ -302,9 +296,9 @@ async fn component_page(
     req.screen(
         &component,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_component()} head="">
+            <crate::views::OwnToastLayout req={req} viewer={Some(viewer)} title={t.route_component()} head="">
                 {view}
-            </crate::views::Layout>
+            </crate::views::OwnToastLayout>
         },
     )
 }
@@ -339,23 +333,10 @@ async fn revise(
 ) -> HtmlResult {
     let id = route.id;
     let caller = config.platform.caller(&headers, config.proto, None);
-    // The API replaces the rules with the body's: read them now, from the component's own table,
-    // rather than restating the page's (chase-sets/chase-sets#10824).
-    let errors = match current_rules(&caller, &id).await {
-        Ok(Some(current)) => {
-            let body = input.revise_body(&current);
-            match command(&caller, Method::PUT, Kind::Components, &under(&id, &[]), Some(&body)).await {
-                Sent::Written(written) => return to_component(&req, &id, &written, Done::Revised),
-                Sent::Refused(errors) => errors,
-                Sent::Denied(denied) => return denied.answer(&req),
-            }
-        }
-        Ok(None) => {
-            let mut errors = Errors::new();
-            errors.add_form(req.t::<Pilot>().catalog_rules_unread());
-            errors
-        }
-        Err(error) => return read_failed(&req, error, false),
+    let errors = match command(&caller, Method::PUT, Kind::Components, &under(&id, &[]), Some(&input.revise_body())).await {
+        Sent::Written(written) => return to_component(&req, &id, &written, Done::Revised),
+        Sent::Refused(errors) => errors,
+        Sent::Denied(denied) => return denied.answer(&req),
     };
     let draft = Draft { input, errors };
     let action = url::ComponentEdit { id: &id }.href();
@@ -364,11 +345,6 @@ async fn revise(
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
 }
 
-/// The component's rules as the list has them (the component's own table); none when the list
-/// does not have it.
-async fn current_rules(caller: &Caller<'_>, id: &str) -> Result<Option<ComponentRules>, ApiError> {
-    listed(caller, Kind::Components, id, |row: &ComponentRules| row.component_id.as_str()).await
-}
 async fn lifecycle(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -509,9 +485,9 @@ fn selection_filter(query: &url::ComponentQuery) -> Value {
     filter_query(&filters(query))
 }
 
-async fn preview_bulk(
+pub(crate) async fn preview_bulk(
     req: Req,
-    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    corten::Caller(staff): corten::Caller<Staff<CatalogManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<crate::catalog::components::url::ComponentsBulk>,

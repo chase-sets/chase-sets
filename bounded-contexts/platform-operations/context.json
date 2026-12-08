@@ -1,4 +1,66 @@
 {
+  "scheduledJobs": [
+    {
+      "id": "platform-operations.seller-compliance-cohort-sweep",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createPlatformOperationsSellerComplianceCohortSweepRunners",
+      "group": "scheduled",
+      "order": 106,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:platform-operations.seller-compliance-cohort-sweep"
+    },
+    {
+      "id": "platform-operations.support-request-deadline-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "supportRequestDeadlineSweepIntervalMs"
+      },
+      "runnerExport": "createPlatformOperationsSupportRequestDeadlineSweepRunners",
+      "group": "scheduled",
+      "order": 107,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:platform-operations.support-request-deadline-sweep"
+    },
+    {
+      "id": "support-evidence-operation-cleanup",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "supportEvidenceCleanupIntervalMs"
+      },
+      "runnerExport": "createPlatformOperationsSupportEvidenceCleanupRunners",
+      "group": "scheduled",
+      "order": 108,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:support-evidence-operation-cleanup"
+    },
+    {
+      "id": "platform-operations.gmv-reconciliation",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "gmvReconciliationIntervalMs"
+      },
+      "runnerExport": "createPlatformOperationsGmvReconciliationRunners",
+      "group": "scheduled",
+      "order": 116,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:platform-operations.gmv-reconciliation"
+    }
+  ],
   "contextName": "platform-operations",
   "packageName": "@chase-sets/platform-operations",
   "localeCatalogs": ["contracts/localization/locales/en/platform-operations.ts"],
@@ -24,6 +86,7 @@
     "platform-remedy-policy",
     "remedy-approval",
     "seller-compliance-sale",
+    "seller-compliance-cohort",
     "appealable-enforcement-action"
   ],
   "streamPrefix": "platform-operations.",
@@ -60,7 +123,8 @@
     "support-requests",
     "csat-dashboard",
     "seller-compliance-sales",
-    "account-appeals"
+    "account-appeals",
+    "seller-compliance-cohorts"
   ],
   "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support", "ui-support"],
   "publicExports": [
@@ -72,7 +136,7 @@
     "./web",
     "./integration/link-intents"
   ],
-  "allowedContextDependencies": ["@chase-sets/customer-feedback"],
+  "allowedContextDependencies": ["@chase-sets/customer-feedback", "@chase-sets/pricing", "@chase-sets/settlement"],
   "seedRequirements": ["identity", "ordering", "fulfillment", "payments", "settlement"],
   "eventSubscriptions": [
     {
@@ -132,7 +196,7 @@
       "projectionName": "reported-content-queue-projection",
       "subscriptionVersion": 1,
       "subscriptionName": "platform-operations.reported-content-queue-projection",
-      "eventTypes": ["platform-operations.reported-content.action-recorded"],
+      "eventTypes": ["platform-operations.reported-content.action-recorded", "platform-operations.reported-content.acknowledged"],
       "order": 61,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
@@ -306,10 +370,7 @@
       "sourceContextMount": "when-mounted",
       "eventTypes": ["inventory.reservation.released"],
       "order": 75,
-      "reactionHandlerSetNames": ["support-inventory-hold-collision"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["support-inventory-hold-collision"]
     }
   ],
   "projectionGroups": [
@@ -413,7 +474,7 @@
       "sourceContextNames": ["platform-operations"],
       "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
       "requiredDuringBootstrap": false,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     },
     {
       "projectionName": "seller-compliance-sales-projection",
@@ -541,13 +602,17 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts",
-          "bounded-contexts/platform-operations/features/support-requests/ui/participant-router.test.tsx"
+          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
         ]
       }
     }
   ],
   "hostPorts": [
+    {
+      "portName": "payoutReviewHoldCrossContext",
+      "providedBy": "platform-api",
+      "purpose": "Settlement-owned payout review hold command port used by the risk-alert action before recording its action fact."
+    },
     {
       "portName": "providerConnectionsCrossContext",
       "providedBy": "platform-api",
@@ -591,7 +656,7 @@
     {
       "portName": "offerEconomicsCrossContext",
       "providedBy": "platform-api",
-      "purpose": "Marketplace's 0%-locked-fee listing cohort summary, Pricing's cohort-scoped GMV/weekly-trade reads, Commercial Terms' published standard fee schedule terms, and Settlement's protection-reserve summary, each bound to its owning context's database pool and assembled once in the platform-api composition root."
+      "purpose": "Offer Economics assembles this port only when platform-api supplies all four pool-bound sources: Marketplace's 0%-locked-fee listing cohort, Pricing's cohort and platform GMV reads, Commercial Terms' published standard fee schedule, and Settlement's protection-reserve summary."
     },
     {
       "portName": "operationsAttentionRuntimeReads",
@@ -757,17 +822,20 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-client:bounded-contexts/platform-operations/support/request-support/reported-content-client.ts:POST H59fa1e9ad454#1",
+        "api-client:bounded-contexts/platform-operations/support/request-support/reported-content-client.ts:POST H712a0c99453d#1",
+        "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/acknowledge",
         "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/actions",
         "post-form:bounded-contexts/platform-operations/features/reported-content/ui/admin-pages.tsx:H901edc92b88e#1",
         "route-action:bounded-contexts/platform-operations/routes/admin/reported-content-detail.tsx"
       ],
       "visibleDestination": {
-        "description": "Reported content moderation actions return the recorded action id and timestamp; the detail route redirects back to the same queue item so the loader refetches the projected action status and audit fields."
+        "description": "Reported content moderation actions return the recorded action id and timestamp; acknowledgement returns its authoritative timestamp, including on retries. The detail route redirects back to the same queue item for projected response state."
       },
       "proof": {
         "authoritativeResponse": "Reported content action recording appends a platform-operations action event and returns the action id with recorded timestamp; the action projection updates the queue row status and latest action audit fields.",
         "tests": [
           "bounded-contexts/platform-operations/features/reported-content/read-model/projection.test.ts",
+          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts",
           "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
         ]
       }
@@ -837,7 +905,6 @@
         "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-list-page.tsx:Hb08a81ecfd73#1",
         "route-action:bounded-contexts/platform-operations/routes/admin/request-detail.tsx",
         "route-action:bounded-contexts/platform-operations/routes/admin/requests.tsx",
-        "route-action:bounded-contexts/platform-operations/routes/marketplace/account-support.tsx",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hd0c3e2d71ea3#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H4959c5e7dcf3#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H745be35ff7eb#1",
@@ -870,8 +937,7 @@
         "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#3",
         "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#4",
         "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#5",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#6",
-        "route-action:bounded-contexts/platform-operations/routes/marketplace/account-support-detail.tsx"
+        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#6"
       ],
       "visibleDestination": {
         "routeId": "account-support-detail",
@@ -886,8 +952,7 @@
       "proof": {
         "tests": [
           "bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.test.tsx",
-          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts",
-          "bounded-contexts/platform-operations/features/support-requests/ui/participant-router.test.tsx"
+          "bounded-contexts/platform-operations/tests/mutation-consistency-route-actions.test.ts"
         ]
       }
     },
@@ -1013,7 +1078,6 @@
         {
           "routeId": "account-support",
           "routePath": "account/support",
-          "fileExport": "./routes/marketplace/account-support",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "delivery": "server-only",
@@ -1029,7 +1093,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "platform-operations",
             "followUp": "#5238",
@@ -1039,7 +1102,6 @@
         {
           "routeId": "account-support-detail",
           "routePath": "account/support/:id",
-          "fileExport": "./routes/marketplace/account-support-detail",
           "routeType": "route",
           "sourceContext": "platform-operations",
           "delivery": "server-only",
@@ -1054,7 +1116,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "platform-operations",
             "followUp": "#5238",
@@ -1425,7 +1486,7 @@
     },
     "policy-console": {
       "classification": "slice",
-      "purpose": "Own the policy-console slice for platform-operations (#4291): lists every policy declared with definePolicy across the contexts that have migrated onto the shared platform-policy machinery, grouped by owning context, with history and scheduled-revision support. Reads query each owning context's own platform_policy_documents table directly; writes delegate to that context's own PolicyRuntime via the policyConsoleCrossContext host port.",
+      "purpose": "Own the policy-console slice for platform-operations (#4291): lists every policy registered with it (this context's own definitions and each cross-context source's definitions), grouped by owning context, with history and scheduled-revision support. Reads query each owning context's own platform_policy_documents table directly; writes delegate to that context's own PolicyRuntime via the policyConsoleCrossContext host port.",
       "expectedConsumers": ["Internal platform-operations module composition", "Admin web route contribution"]
     },
     "public-doc-reviews": {
@@ -1501,6 +1562,11 @@
       "classification": "slice",
       "purpose": "Own the private Account Appeal lifecycle and the Appealable Enforcement Action registry: branded seller/operator/action capabilities, deterministic state decisions, expected-version command appends, and the owner-attributed immutable tuple each source enforcement fact records.",
       "expectedConsumers": ["Internal platform-operations module composition", "Future seller and operator appeal routes"]
+    },
+    "seller-compliance-cohorts": {
+      "classification": "slice",
+      "purpose": "Own the seller-compliance-cohorts evaluator, complete policy-history replay, durable evaluation failures and sweep checkpoint, guarded cohort state and immutable transition ledger: compute and persist causal rolling-window verdicts without resolving statutory applicability.",
+      "expectedConsumers": ["Internal platform-operations module composition", "Platform worker scheduled cohort replay"]
     }
   },
   "runtimeDeployables": ["platform-worker"],

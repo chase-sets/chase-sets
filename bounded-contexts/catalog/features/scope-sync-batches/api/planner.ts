@@ -1,8 +1,10 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
+import { catalogIsoUtcTimestamp } from "../../../support/runtime-support/iso-utc-timestamp";
 import {
   catalogSyncAcceptedScopeMappingFromRow,
+  catalogSetNamesUnitKeyForProductDomain,
   type CatalogSyncAcceptedScopeMapping,
   type CatalogSyncProviderParticipationPreview,
   type CatalogSyncScope,
@@ -211,7 +213,7 @@ async function resolveAcceptedMappings(
 ): Promise<readonly ProviderScopeMappingRow[]> {
   if (scopeRecordIds.length === 0) return [];
   const result = await db.query<ProviderScopeMappingRow>(
-    `SELECT *
+    `SELECT *, ${catalogIsoUtcTimestamp("updated_at")}
      FROM catalog_provider_scope_mappings
      WHERE scope_record_id = ANY($1::text[])
        AND review_status IN ('accepted', 'auto-accepted')
@@ -239,6 +241,8 @@ function catalogSyncScopeFromRecord(
   selection: ScopeSyncBatchSelection,
 ): CatalogSyncScope {
   const languageCode = selection.mode === "matching-scope" ? selection.query.languageCode : null;
+  const refreshUnit =
+    record.scope_kind === "product-line" ? catalogSetNamesUnitKeyForProductDomain(record.product_domain) : undefined;
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: record.product_domain,
@@ -248,7 +252,7 @@ function catalogSyncScopeFromRecord(
       scopeRecordId: record.scope_record_id,
     },
     providerParticipation: {
-      selectedUnitKeys: mappings.map((mapping) => mapping.unit_key),
+      selectedUnitKeys: [...mappings.map((mapping) => mapping.unit_key), ...(refreshUnit ? [refreshUnit] : [])],
     },
   };
 }
@@ -267,7 +271,10 @@ function scopePlanBlockers(
       message: t("catalog.features.scopeSyncBatches.api.planner.catalog.scope.record.not.active"),
     });
   }
-  if (mappings.length === 0) {
+  if (
+    mappings.length === 0 &&
+    !preview.units.some((unit) => unit.selected && unit.childExecutionScope?.execution === "extension-set-names")
+  ) {
     blockers.push({
       code: "mapping-missing",
       scopeRecordId: record.scope_record_id,

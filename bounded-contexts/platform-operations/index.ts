@@ -1,3 +1,9 @@
+import {
+  createPlatformOperationsSellerComplianceCohortSweepRunners,
+  createPlatformOperationsSupportRequestDeadlineSweepRunners,
+  createPlatformOperationsSupportEvidenceCleanupRunners,
+  createPlatformOperationsGmvReconciliationRunners,
+} from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import {
@@ -42,16 +48,26 @@ import {
 import { buildSupportReturnLabelSourceProjectionHandlers } from "./features/support-requests/integrations/source/return-label-source-projection";
 import { buildInventoryCollisionSupportReactionHandlers } from "./features/support-requests/integrations/inventory-collision/inventory-collision-reaction";
 import { platformOperationsSchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
+import { publishOperationsAttentionSubscriptionChanges } from "./support/runtime-support/operations-attention-realtime";
 import { supportRequestSchemaMigrations } from "./features/support-requests/read-model/schema";
 import { riskAlertsSchemaMigrations } from "./features/risk-alerts/read-model/schema";
 import { sellerComplianceSalesSchemaMigrations } from "./features/seller-compliance-sales/read-model/schema";
+import { sellerComplianceCohortSchemaMigrations } from "./features/seller-compliance-cohorts/read-model/cohort-schema";
+import { sellerComplianceRuntimeSchemaMigrations } from "./features/seller-compliance-cohorts/read-model/runtime-schema";
 import { accountAppealSchemaMigrations } from "./features/account-appeals/read-model/schema";
 import {
   buildAccountAppealInterestProjectionHandlers,
   buildAccountAppealProjectionHandlers,
 } from "./features/account-appeals/read-model/projection";
 import { platformOperationsUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
+import { reportedContentResponseSchemaMigrations } from "./features/reported-content/read-model/schema";
 import { inspectPlatformOperationsSeedState, seedPlatformOperationsDatabase } from "./support/runtime-support/seed";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import {
+  platformOperationsRealtimeManifest,
+  platformOperationsRealtimeTopicPolicyManifest,
+} from "./features/operations-attention-queue/api/realtime-topics";
 import {
   createPlatformOperationsServices,
   type PlatformOperationsHostPorts,
@@ -60,7 +76,19 @@ import {
 
 const platformOperationsContextManifest = contextManifest as BcContextManifest;
 
-export const module = defineBoundedContextModule<
+function publishReportedContentQueueChanges(
+  handlers: Parameters<typeof publishOperationsAttentionSubscriptionChanges>[0],
+  db: Parameters<typeof publishOperationsAttentionSubscriptionChanges>[1],
+  sourceContextName: string,
+) {
+  return publishOperationsAttentionSubscriptionChanges(handlers, db, {
+    sourceContextName,
+    projectionName: "reported-content-queue-projection",
+    source: "reported-content-response",
+  });
+}
+
+const contextModule = defineBoundedContextModule<
   PlatformOperationsServices,
   PgTransactionalPool,
   PlatformOperationsHostPorts
@@ -69,10 +97,14 @@ export const module = defineBoundedContextModule<
   schemaSql: platformOperationsSchemaSql,
   schemaMigrations: [
     ...platformOperationsUnloggedProjectionSchemaMigrations,
+    ...reportedContentResponseSchemaMigrations,
     ...riskAlertsSchemaMigrations,
     ...supportRequestSchemaMigrations,
     ...sellerComplianceSalesSchemaMigrations,
+    ...sellerComplianceCohortSchemaMigrations,
+    ...sellerComplianceRuntimeSchemaMigrations,
     ...accountAppealSchemaMigrations,
+    ...platformPolicySchemaMigrations,
   ],
   createServices: (pool, ports) => createPlatformOperationsServices(pool, ports),
   buildApis: (services) => [
@@ -121,11 +153,24 @@ export const module = defineBoundedContextModule<
           buildSupportShipmentSourceProjectionHandlers(services.db, services.supportRequests),
         "fulfillment.support-return-label-source-projection": () =>
           buildSupportReturnLabelSourceProjectionHandlers(services.db),
-        "identity.reported-content-queue-projection": () => buildIdentityReportedContentProjectionHandlers(services.db),
+        "identity.reported-content-queue-projection": () =>
+          publishReportedContentQueueChanges(
+            buildIdentityReportedContentProjectionHandlers(services.db),
+            services.db,
+            "identity",
+          ),
         "marketplace.reported-content-queue-projection": () =>
-          buildMarketplaceReportedContentProjectionHandlers(services.db),
+          publishReportedContentQueueChanges(
+            buildMarketplaceReportedContentProjectionHandlers(services.db),
+            services.db,
+            "marketplace",
+          ),
         "platform-operations.reported-content-queue-projection": () =>
-          buildPlatformOperationsReportedContentProjectionHandlers(services.db),
+          publishReportedContentQueueChanges(
+            buildPlatformOperationsReportedContentProjectionHandlers(services.db),
+            services.db,
+            "platform-operations",
+          ),
         "commercial-terms.public-doc-review-queue-projection": () =>
           buildCommercialTermsPublicDocReviewProjectionHandlers(services.db),
         "commercial-terms.commercial-terms-effective-date-attention-projection": () =>
@@ -166,3 +211,18 @@ export const module = defineBoundedContextModule<
   seed: seedPlatformOperationsDatabase,
   inspectSeedState: (pool) => inspectPlatformOperationsSeedState(pool),
 });
+
+export const module = {
+  ...contextModule,
+  realtime: {
+    store: platformOperationsRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: platformOperationsRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
+  workerJobFactories: {
+    createPlatformOperationsSellerComplianceCohortSweepRunners,
+    createPlatformOperationsSupportRequestDeadlineSweepRunners,
+    createPlatformOperationsSupportEvidenceCleanupRunners,
+    createPlatformOperationsGmvReconciliationRunners,
+  },
+};

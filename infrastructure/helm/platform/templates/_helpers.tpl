@@ -117,11 +117,20 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
   value: {{ index $componentEnvOverrides .name | quote }}
   {{- else if hasKey $envOverrides .name }}
   value: {{ index $envOverrides .name | quote }}
-  {{- else if eq .name "CHASE_SETS_INTERNAL_API_ORIGIN" }}
+  {{- else if or (eq .name "CHASE_SETS_INTERNAL_API_ORIGIN") (eq .name "PLATFORM_API_ORIGIN") }}
   value: {{ printf "http://%s:8080" (include "chase-sets-platform.componentName" (dict "root" $root "name" "platform-api")) | quote }}
   {{- else }}
   value: {{ default "" .value | quote }}
   {{- end }}
+{{- end }}
+{{- /*
+  The runtime pool admits plaintext preview Postgres only for this exact host,
+  the Service preview-postgres.yaml names for this release. It is chart-derived
+  so no values or envOverride can widen it.
+*/ -}}
+{{- if $root.Values.previewPostgres.enabled }}
+- name: "CHASE_SETS_PREVIEW_POSTGRES_HOST"
+  value: {{ include "chase-sets-platform.previewPostgresName" $root | quote }}
 {{- end }}
 {{- if and (eq .component.kind "job") .component.job.quiesce.enabled }}
 - name: "CHASE_SETS_QUIESCE_MODE"
@@ -216,12 +225,29 @@ affinity:
 {{- define "chase-sets-platform.podSpec" -}}
 {{- $root := .root -}}
 {{- $component := .component -}}
+{{- with $root.Values.global.requiredReleaseName -}}
+{{- if ne $root.Release.Name . -}}
+{{- fail (printf "these values require the separate Helm release %s" .) -}}
+{{- end -}}
+{{- end -}}
 {{- $managedPostgresCa := and $component.managedPostgresCa $root.Values.global.managedPostgresCaSha256 -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
+{{- if and (hasKey $component "useImageDefaultCommand") (not (kindIs "bool" $component.useImageDefaultCommand)) -}}
+{{- fail "useImageDefaultCommand must be a boolean" -}}
+{{- end -}}
+{{- if and $component.useImageDefaultCommand (or (ne $component.kind "service") (not (kindIs "string" $component.image)) (not (trim $component.image)) (hasKey $component "command")) -}}
+{{- fail "useImageDefaultCommand requires a service with its own image and no command override" -}}
+{{- end -}}
 {{- if $isQuiesceJob }}
 serviceAccountName: {{ include "chase-sets-platform.bootstrapQuiesceServiceAccountName" $root }}
 {{- else }}
 serviceAccountName: {{ include "chase-sets-platform.serviceAccountName" $root }}
+{{- end }}
+{{- if hasKey $component "automountServiceAccountToken" }}
+{{- if not (kindIs "bool" $component.automountServiceAccountToken) }}
+{{- fail "automountServiceAccountToken must be a boolean" }}
+{{- end }}
+automountServiceAccountToken: {{ $component.automountServiceAccountToken }}
 {{- end }}
 {{ include "chase-sets-platform.imagePullSecrets" $root }}
 {{- with $root.Values.global.nodeSelector }}
@@ -243,17 +269,23 @@ tolerations:
 {{- include "chase-sets-platform.topologySpreadConstraints" . }}
 containers:
   - name: {{ .name | quote }}
+    {{- if hasKey $component "image" }}
+    image: {{ required "component.image is required for separately built components" $component.image | quote }}
+    {{- else }}
     image: {{ include "chase-sets-platform.image" $root | quote }}
+    {{- end }}
     imagePullPolicy: {{ $root.Values.global.image.pullPolicy | quote }}
+    {{- if not $component.useImageDefaultCommand }}
     command:
       - "sh"
       - "-lc"
     args:
-      {{- if and (eq $component.kind "job") $component.job.quiesce.enabled }}
+      {{- if $isQuiesceJob }}
       - {{ printf "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- %s" $component.command | quote }}
       {{- else }}
       - {{ $component.command | quote }}
       {{- end }}
+    {{- end }}
     {{- if $component.port }}
     ports:
       - name: http

@@ -13,6 +13,8 @@ const DURABLE_DATABASE_DESTRUCTIVE_RESOURCE_NAMES = new Map([
 
 const DESTRUCTIVE_APPROVAL_STATE_ACTIVE = "active";
 const DESTRUCTIVE_APPROVAL_STATE_NONE = "no-active-approval";
+const POSTGRES_CLUSTER_ADDRESS = "digitalocean_database_cluster.postgres";
+const STAGING_PREVIEW_POOL_ADDRESS = "digitalocean_kubernetes_node_pool.preview[0]";
 
 function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
@@ -138,6 +140,114 @@ export function postgresClusterIdFromPlan(plan) {
   );
 }
 
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPostgresClusterAddress(resource) {
+  const address = resource?.address;
+  return (
+    address === POSTGRES_CLUSTER_ADDRESS ||
+    (typeof address === "string" && address.startsWith(`${POSTGRES_CLUSTER_ADDRESS}[`))
+  );
+}
+
+function excludesPostgresCluster(rows) {
+  return (
+    Array.isArray(rows) &&
+    rows.every(
+      (row) =>
+        isObject(row) &&
+        typeof row.address === "string" &&
+        row.address.length > 0 &&
+        row.address === row.address.trim() &&
+        !isPostgresClusterAddress(row),
+    )
+  );
+}
+
+export function assertPostgresMajorUnchanged(plan) {
+  const fail = (reason) => {
+    throw new Error(`Cannot apply Terraform plan for ${POSTGRES_CLUSTER_ADDRESS}: ${reason}.`);
+  };
+  if (
+    typeof plan?.format_version !== "string" ||
+    !/^1\.\d+$/.test(plan.format_version) ||
+    plan.complete !== true ||
+    plan.errored !== false ||
+    !Array.isArray(plan.resource_changes)
+  ) {
+    fail("expected a complete Terraform JSON plan");
+  }
+
+  const [cluster, duplicate] = plan.resource_changes.filter(isPostgresClusterAddress);
+  if (
+    duplicate ||
+    cluster?.mode !== "managed" ||
+    cluster.type !== "digitalocean_database_cluster" ||
+    cluster.name !== "postgres" ||
+    cluster.module_address !== undefined ||
+    ![POSTGRES_CLUSTER_ADDRESS, `${POSTGRES_CLUSTER_ADDRESS}[0]`].includes(cluster.address)
+  ) {
+    fail("expected exactly one managed Postgres cluster change");
+  }
+
+  const { actions, before, after, after_unknown: unknown, importing } = cluster.change ?? {};
+  if (!Array.isArray(actions)) {
+    fail("unsupported cluster action");
+  }
+  if (
+    (actions.length === 1 && actions[0] === "delete") ||
+    (actions.length === 2 && actions.includes("delete") && actions.includes("create"))
+  ) {
+    return; // The existing destructive-change guard owns deletion and replacement approvals.
+  }
+  const [action] = actions;
+  if (
+    actions.length !== 1 ||
+    !["no-op", "update", "create"].includes(action) ||
+    importing !== undefined ||
+    cluster.deposed !== undefined
+  ) {
+    fail("unsupported cluster action");
+  }
+
+  // The provider calls UpgradeMajorVersion on a raw version string change, so do not normalize it.
+  const isMajor = (value) => typeof value === "string" && /^[1-9]\d*$/.test(value);
+  const knownAfter = (key) => isObject(unknown) && (!Object.hasOwn(unknown, key) || unknown[key] === false);
+  if (!isMajor(after?.version) || !knownAfter("version")) {
+    fail("planned PostgreSQL major version is missing, unknown, or invalid");
+  }
+  if (action === "create") {
+    const priorRoot = plan.prior_state?.values?.root_module;
+    const { resources: prior = [] } = priorRoot ?? {};
+    const { resource_drift: drift = [] } = plan;
+    if (
+      before !== null ||
+      cluster.previous_address !== undefined ||
+      (plan.prior_state !== undefined && !isObject(priorRoot)) ||
+      ![prior, drift].every(excludesPostgresCluster)
+    ) {
+      fail("cluster creation does not prove a fresh bootstrap");
+    }
+    return;
+  }
+  if (!isMajor(before?.version)) {
+    fail("existing PostgreSQL major version is missing or invalid");
+  }
+  if (before.version !== after.version) {
+    fail("in-place PostgreSQL major version changes are not allowed in Platform Deploy");
+  }
+  if (
+    typeof before.id !== "string" ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(before.id) ||
+    before.id !== after.id ||
+    !knownAfter("id")
+  ) {
+    fail("existing cluster identity is missing, unknown, invalid, or changed");
+  }
+}
+
 export function destructiveResourceChanges(plan) {
   return (plan.resource_changes ?? [])
     .filter((resourceChange) => {
@@ -232,6 +342,19 @@ export function assertNoDestructiveChanges(plan, options = {}) {
     return destructiveChanges;
   }
 
+  if (
+    options.environment === "staging" &&
+    destructiveChanges.every(
+      (change) =>
+        change.address === STAGING_PREVIEW_POOL_ADDRESS &&
+        change.actions.length === 2 &&
+        change.actions.includes("create"),
+    )
+  ) {
+    console.warn("The only destructive change in this staging plan is replacement of the disposable preview pool.");
+    return destructiveChanges;
+  }
+
   const durableDatabaseChanges = destructiveChanges.filter(durableDatabaseDestructiveResource);
   const approval = options.destructiveChangeApproval;
   const allowedDestructiveAddresses = approval?.addresses ?? options.allowedDestructiveAddresses ?? [];
@@ -296,18 +419,123 @@ export async function assertTerraformPlanSafe(tfplanPath, options = {}) {
   return assertNoDestructiveChanges(JSON.parse(output), options);
 }
 
+export function assertStagingPreviewPoolOnly(plan) {
+  if (
+    plan?.variables?.environment?.value !== "staging" ||
+    plan.complete !== true ||
+    plan.errored !== false ||
+    plan.applyable !== true ||
+    !Array.isArray(plan.resource_changes) ||
+    (plan.action_invocations !== undefined &&
+      (!Array.isArray(plan.action_invocations) || plan.action_invocations.length > 0))
+  ) {
+    throw new Error("Expected a complete, applyable staging preview-pool plan with no action invocations.");
+  }
+
+  let replacement;
+  for (const resource of plan.resource_changes) {
+    const change = resource?.change;
+    const address = resource?.address;
+    const actions = change?.actions;
+    if (
+      typeof address !== "string" ||
+      !address ||
+      !Array.isArray(actions) ||
+      resource.previous_address !== undefined ||
+      resource.deposed !== undefined ||
+      change.importing !== undefined
+    ) {
+      throw new Error("Preview-pool-only plan contains an incomplete or state-changing resource entry.");
+    }
+
+    if (address === STAGING_PREVIEW_POOL_ADDRESS) {
+      const replacesPool =
+        resource.mode === "managed" && actions.length === 2 && actions.includes("create") && actions.includes("delete");
+      if (replacement || !replacesPool) {
+        throw new Error("Expected exactly one replacement of the staging preview pool.");
+      }
+      replacement = change;
+      continue;
+    }
+
+    const readOnly =
+      actions.length === 1 && (actions[0] === "no-op" || (actions[0] === "read" && resource.mode === "data"));
+    if (!readOnly) {
+      throw new Error("Preview-pool-only plan would also change another resource.");
+    }
+  }
+
+  if (!replacement) {
+    throw new Error("Expected exactly one replacement of the staging preview pool.");
+  }
+
+  const outputs = plan.output_changes === undefined ? {} : plan.output_changes;
+  if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
+    throw new Error("Preview-pool-only plan contains unreadable output changes.");
+  }
+  for (const [name, change] of Object.entries(outputs)) {
+    const actions = change?.actions;
+    if (
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      (actions[0] !== "no-op" && !(name === "preview_node_pool" && actions[0] === "update"))
+    ) {
+      throw new Error("Preview-pool-only plan would also change an unrelated output.");
+    }
+  }
+
+  const drift = plan.resource_drift === undefined ? [] : plan.resource_drift;
+  if (!Array.isArray(drift)) {
+    throw new Error("Preview-pool-only plan contains unreadable resource drift.");
+  }
+  for (const resource of drift) {
+    const actions = resource?.change?.actions;
+    if (
+      resource?.address !== STAGING_PREVIEW_POOL_ADDRESS ||
+      resource.mode !== "managed" ||
+      resource.previous_address !== undefined ||
+      resource.deposed !== undefined ||
+      resource.change?.importing !== undefined ||
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      actions[0] !== "update"
+    ) {
+      throw new Error("Preview-pool-only plan would also record unrelated resource drift.");
+    }
+  }
+}
+
+function readTerraformPlanJson(tfplanJsonPath) {
+  try {
+    return JSON.parse(readFileSync(tfplanJsonPath, "utf8"));
+  } catch {
+    // JSON parse errors can include excerpts from the plan, which may contain secrets.
+    throw new Error("Could not read Terraform plan JSON.");
+  }
+}
+
 export function readTerraformPlanSummaryMarkdown(tfplanJsonPath, options = {}) {
-  return renderTerraformPlanSummaryMarkdown(JSON.parse(readFileSync(tfplanJsonPath, "utf8")), options);
+  return renderTerraformPlanSummaryMarkdown(readTerraformPlanJson(tfplanJsonPath), options);
 }
 
 async function main(argv) {
   const [command, ...args] = argv;
 
+  if (command === "assert-staging-preview-pool-only") {
+    if (args.length !== 1) {
+      throw new Error(
+        "Usage: node ./scripts/terraform-plan-inspection.mjs assert-staging-preview-pool-only <plan.json>",
+      );
+    }
+    assertStagingPreviewPoolOnly(readTerraformPlanJson(args[0]));
+    return;
+  }
+
   if (command === "assert-no-destructive-changes") {
     const [tfplanPath, ...options] = args;
     if (!tfplanPath) {
       throw new Error(
-        "Usage: node ./scripts/terraform-plan-inspection.mjs assert-no-destructive-changes <tfplan> [--allow-file=<path>]",
+        "Usage: node ./scripts/terraform-plan-inspection.mjs assert-no-destructive-changes <tfplan> [--allow-file=<path>] [--environment=<environment>]",
       );
     }
 
@@ -315,7 +543,21 @@ async function main(argv) {
     const destructiveChangeApproval =
       allowFilePath && existsSync(allowFilePath) ? readDestructiveChangeAllowFile(allowFilePath) : undefined;
 
-    await assertTerraformPlanSafe(tfplanPath, { destructiveChangeApproval });
+    await assertTerraformPlanSafe(tfplanPath, {
+      destructiveChangeApproval,
+      environment: readStringOption(options, "--environment"),
+    });
+    return;
+  }
+
+  if (command === "assert-postgres-major-unchanged") {
+    const [tfplanJsonPath] = args;
+    if (!tfplanJsonPath || args.length !== 1) {
+      throw new Error(
+        "Usage: node ./scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged <tfplan-json>",
+      );
+    }
+    assertPostgresMajorUnchanged(readTerraformPlanJson(tfplanJsonPath));
     return;
   }
 
@@ -374,7 +616,7 @@ async function main(argv) {
   }
 
   throw new Error(
-    "Usage: node ./scripts/terraform-plan-inspection.mjs <assert-no-destructive-changes|list-destructive-changes|fingerprint-destructive-changes|postgres-cluster-id|summarize-plan>",
+    "Usage: node ./scripts/terraform-plan-inspection.mjs <assert-no-destructive-changes|assert-staging-preview-pool-only|assert-postgres-major-unchanged|list-destructive-changes|fingerprint-destructive-changes|postgres-cluster-id|summarize-plan>",
   );
 }
 

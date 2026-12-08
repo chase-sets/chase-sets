@@ -20,6 +20,8 @@ import {
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
+  lockOwnerStreamInvalidationsInTransaction,
+  ownerPredicateKey,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -28,7 +30,7 @@ import {
 import type { ListingId } from "@chase-sets/primitives/typed-ids";
 import { normalizeAddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { MarketplaceListingServices } from "./runtime";
-import { normalizePurchaseLimits } from "../domain/domain";
+import { normalizePurchaseLimits, type MarketplaceGradedCardDetails } from "../domain/domain";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { inventoryListingCapacityStreamId } from "../domain/inventory-listing-capacity";
 import { INVENTORY_DRAFT_RECEIPT_MIGRATION_ID } from "../read-model/inventory-draft-receipt-schema";
@@ -133,6 +135,7 @@ async function inspectDraft(
   db: PgQueryable,
   eventStore: EventStore,
   message: InventoryDraftListingMessage,
+  gradedCard: MarketplaceGradedCardDetails | null = null,
 ): Promise<{ version: number; feeQuoteFingerprint: string | null }> {
   const listingId = listingIdForInventoryDraftRow(message.snapshot.importRowId);
   const streamId = `marketplace.listing-${listingId}`;
@@ -148,7 +151,7 @@ async function inspectDraft(
     throw new InventoryDraftListingConflict();
   }
   if (events.length === 0) return { version: 0, feeQuoteFingerprint: null };
-  // Only an untouched, owner-attributed legacy draft can acquire its first receipt.
+  // Only an untouched, owner-attributed draft can acquire its first receipt.
   const event = events[0]!;
   if (
     events.length !== 1 ||
@@ -166,7 +169,7 @@ async function inspectDraft(
     catalogItemId: snapshot.catalogItemId,
     productId: snapshot.productId,
     selectedOptions: snapshot.selectedOptions,
-    gradedCard: null,
+    gradedCard,
     storageLocationName: snapshot.storageLocationName,
     shipFromCode: snapshot.shipFromCode,
     shipFromAddress: normalizeAddressSnapshot(snapshot.shipFromAddress, "Ship-from address"),
@@ -230,7 +233,8 @@ export function createInventoryDraftListingConsumer(
       const listingId = listingIdForInventoryDraftRow(message.snapshot.importRowId);
       try {
         const accepted = await runWithEventCommitMetadata(async () => {
-          const receipt = await withPgTransaction(deps.pool, async (client) => {
+          const transaction = deps.eventStore.withOwnerPredicateWrite ?? ((work) => withPgTransaction(deps.pool, work));
+          const receipt = await transaction(async (client) => {
             await assertReceiptSchemaReady(client);
             await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
               `inventory-draft:${listingId}`,
@@ -254,6 +258,10 @@ export function createInventoryDraftListingConsumer(
               appendToStream: (input) => deps.eventStore.appendToStreamInTransaction(client, input),
               appendToStreams: (inputs) => deps.eventStore.appendToStreamsInTransaction(client, inputs),
             };
+            if (deps.eventStore.withOwnerPredicateWrite)
+              await lockOwnerStreamInvalidationsInTransaction(client, [
+                ownerPredicateKey("repricing-listing", listingId),
+              ]);
             await deps.eventStore.appendToStreamsInTransaction(client, [
               {
                 streamId: inventoryListingCapacityStreamId(message.snapshot.inventoryItemId),
@@ -270,6 +278,7 @@ export function createInventoryDraftListingConsumer(
                     listingId,
                     version: legacy.version,
                     feeQuoteFingerprint: legacy.feeQuoteFingerprint,
+                    recordedGradedCard: undefined,
                   }
                 : await deps.createListings(client, eventStore).createBatchDraftListingFromInventorySnapshot(
                     {
@@ -295,7 +304,7 @@ export function createInventoryDraftListingConsumer(
                     },
                     context,
                   );
-            const acceptedDraft = await inspectDraft(client, eventStore, message);
+            const acceptedDraft = await inspectDraft(client, eventStore, message, result.recordedGradedCard ?? null);
             const { version } = acceptedDraft;
             if (
               result.listingId !== listingId ||
@@ -342,7 +351,10 @@ export function createInventoryDraftListingConsumer(
       } catch (error) {
         if (error instanceof InventoryDraftListingConflict) throw error;
         if (error instanceof InventoryDraftListingUnavailable) throw error;
-        if (error instanceof MarketplaceListingDomainError && error.code === "command-rejected")
+        if (
+          error instanceof MarketplaceListingDomainError &&
+          (error.code === "command-rejected" || error.code === "shipping-measure-missing")
+        )
           throw new InventoryDraftListingUnavailable("listing-rejected");
         throw new InventoryDraftListingUnavailable("unexpected-failure");
       }

@@ -1,7 +1,19 @@
+import {
+  createMarketplaceReviewOpportunityPublicationRunners,
+  createMarketplaceManagedOfferWorkRunners,
+  createMarketplaceReviewWindowSweepRunners,
+  createMarketplaceReviewOpportunityReminderSweepRunners,
+  createMarketplaceSellerAvailabilityRestoreSweepRunners,
+  createMarketplaceSellerAwayWindowStartSweepRunners,
+} from "./support/runtime-support/worker-jobs";
 import { assertSqlIdentifier } from "@chase-sets/event-core-postgres/sql-identifier";
 import { defineBcProjectionGroupReset, type BcProjectionGroup } from "@chase-sets/bounded-context-module";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
-import { resetProductMeasurePublicationParts, type PgQueryable } from "@chase-sets/event-core-postgres";
+import {
+  requestTerminalWitnessSchemaSql,
+  resetProductMeasurePublicationParts,
+  type PgQueryable,
+} from "@chase-sets/event-core-postgres";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import {
@@ -48,6 +60,7 @@ import { buildReviewApi } from "./features/reviews/api/http";
 import { buildSellerMetricsApi } from "./features/seller-metrics/api/http";
 import { createMarketplaceServices } from "./support/runtime-support/services";
 import { marketplaceSchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { marketplaceUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { marketplaceSupplyProjectionSchemaMigrations } from "./features/listings/integrations/supply/supply-schema";
 import { marketplaceListingSchemaMigrations } from "./features/listings/read-model/schema";
@@ -58,10 +71,22 @@ import { reviewOpportunityPublicationMigrations } from "./features/reviews/integ
 import { inspectMarketplaceSeedState, seedMarketplaceContextDatabase } from "./support/runtime-support/seed";
 import { marketplaceChannelInboundClampSchemaMigrations } from "./features/channel-inbound-clamp/read-model/schema";
 import { marketplaceBuyerOfferPolicySchemaMigrations } from "./features/offer-policy/read-model/schema";
+import { offerPaymentAuthorizationMigrations } from "./features/offer-payment-authorization/read-model/schema";
+import {
+  buildInstrumentProjection,
+  buyerPaymentInstrumentProjectionName,
+} from "./features/offer-payment-authorization/integrations/payments/instrument-projection";
+import { buildBuyerInstrumentReconciliation } from "./features/offer-payment-authorization/integrations/payments/reconcile";
+import {
+  authorizationProjectionName,
+  buildAuthorizationProjection,
+} from "./features/offer-payment-authorization/read-model/projection";
 import { marketplaceManagedOfferSchemaMigrations } from "./features/offers/read-model/managed-schema";
 import { inventoryDraftReceiptMigrations } from "./features/listings/read-model/inventory-draft-receipt-schema";
 import { buildManagedOfferMarketPriceReactions } from "./features/offers/integrations/managed-work";
 import { emitBuyerAccountOfferMatchPatches } from "./features/offers/read-model/projection";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { marketplaceRealtimeManifest, marketplaceRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 
 const marketplaceContextManifest = contextManifest as BcContextManifest;
 
@@ -70,18 +95,25 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
   schemaSql: marketplaceSchemaSql,
   schemaMigrations: [
     ...inventoryDraftReceiptMigrations,
+    {
+      migrationId: "20261123_marketplace_request_terminal_witness",
+      description: "Record actual first inserts and fence never-opened terminal recovery.",
+      statements: [requestTerminalWitnessSchemaSql],
+    },
     ...marketplaceUnloggedProjectionSchemaMigrations,
     ...marketplaceSupplyProjectionSchemaMigrations,
     ...marketplaceListingSchemaMigrations,
     ...marketplaceListingReadModelSchemaMigrations,
     ...marketplaceOfferSchemaMigrations,
     ...marketplaceBuyerOfferPolicySchemaMigrations,
+    ...offerPaymentAuthorizationMigrations,
     ...marketplaceManagedOfferSchemaMigrations,
     ...reviewSchemaMigrations,
     ...reviewOpportunityPublicationMigrations,
     ...marketplaceSellerMetricsSourceSchemaMigrations,
     ...marketplaceSellerMetricsSummarySchemaMigrations,
     ...marketplaceChannelInboundClampSchemaMigrations,
+    ...platformPolicySchemaMigrations,
   ],
   retentionSweeps: marketplaceRetentionSweeps,
   retentionExemptions: marketplaceRetentionExemptions,
@@ -161,12 +193,17 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
             }),
           "settlement.marketplace-settlement-negative-balance-projection": () =>
             buildMarketplaceSettlementNegativeBalanceProjectionHandlers(services.listings),
+          [`payments.${buyerPaymentInstrumentProjectionName}`]: () =>
+            buildInstrumentProjection(services.recordBuyerInstrumentHandoff),
+          [`marketplace.${authorizationProjectionName}`]: () => buildAuthorizationProjection(services.db),
         },
       }),
       ...buildEventReactionsFromManifest({
         contextName: "marketplace",
         manifest: marketplaceContextManifest,
         handlers: {
+          "marketplace.marketplace.offer-payment-authorization-reconcile": () =>
+            buildBuyerInstrumentReconciliation(services.offerPaymentAuthorization.reconcile),
           "pricing.marketplace-managed-offer-reaction": () =>
             buildManagedOfferMarketPriceReactions(services.managedOfferWork),
           "platform-operations.marketplace-listing-moderation-reaction": () =>
@@ -194,7 +231,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
   inspectSeedState: (pool) => inspectMarketplaceSeedState(pool),
 });
 
-export const module = {
+const contextModule = {
   ...baseModule,
   buildProjectionGroups: (): readonly BcProjectionGroup[] =>
     (baseModule.projectionGroups ?? []).map((group) =>
@@ -220,4 +257,21 @@ export const module = {
           }
         : group,
     ),
+};
+
+export const module = {
+  ...contextModule,
+  realtime: {
+    store: marketplaceRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: marketplaceRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
+  workerJobFactories: {
+    createMarketplaceReviewOpportunityPublicationRunners,
+    createMarketplaceManagedOfferWorkRunners,
+    createMarketplaceReviewWindowSweepRunners,
+    createMarketplaceReviewOpportunityReminderSweepRunners,
+    createMarketplaceSellerAvailabilityRestoreSweepRunners,
+    createMarketplaceSellerAwayWindowStartSweepRunners,
+  },
 };

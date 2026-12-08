@@ -2,9 +2,11 @@ import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-set
 import type {
   InventoryAdjustmentReason,
   InventoryAdjustmentSourceRef,
+  InventoryProducerAdjustmentReason,
   AcquisitionOccurrence,
   InventoryItemCreatedPayload,
   InventoryItemOfflineSaleRecordedPayload,
+  InventoryItemStockAuthorityClaimedPayload,
   InventoryOfflineSaleChannel,
 } from "@chase-sets/event-core/public-event-payloads";
 import { inventoryOfflineSaleChannels } from "@chase-sets/event-core/public-event-payloads";
@@ -64,7 +66,6 @@ export const initialInventoryItemState: InventoryItemState = {
 
 export type CreateInventoryItemCommand = Readonly<{
   type: "CreateInventoryItem";
-  csatOutcomeFact?: JsonObject;
   itemId: InventoryItemId;
   accountId: AccountId;
   catalogItemId: CatalogItemId;
@@ -81,7 +82,7 @@ export type CreateInventoryItemCommand = Readonly<{
 
 export type AdjustInventoryItemQuantityCommand = Readonly<{
   type: "AdjustInventoryItemQuantity";
-  csatOutcomeFact?: JsonObject;
+  requestIdempotencyKey?: string;
   quantityDelta: number;
   heldQuantity: number;
   reason: string;
@@ -94,7 +95,7 @@ export type AdjustInventoryItemQuantityCommand = Readonly<{
 
 export type RecordOfflineSaleCommand = Readonly<{
   type: "RecordOfflineSale";
-  csatOutcomeFact?: JsonObject;
+  requestIdempotencyKey?: string;
   quantity: number;
   heldQuantity: number;
   salePriceAmount?: string | null;
@@ -144,22 +145,18 @@ export type InventoryItemAdjustedEvent = DomainEvent<
     itemId: InventoryItemId;
     quantityDelta: number;
     reason: string;
-    reasonCode?: InventoryAdjustmentReason;
+    reasonCode?: InventoryAdjustmentReason | InventoryProducerAdjustmentReason;
     note?: string | null;
     sourceRef?: InventoryAdjustmentSourceRef;
     acquisitionOccurrence?: AcquisitionOccurrence;
     csatOutcomeFact?: JsonObject;
+    requestIdempotencyKey?: string;
   }>
 >;
 
 export type InventoryItemStockAuthorityClaimedEvent = DomainEvent<
   "inventory.item.stock-authority-claimed",
-  Readonly<{
-    itemId: InventoryItemId;
-    authorityRef: string;
-    operation: "hold-placement" | "stock-reduction";
-    quantity: number;
-  }>
+  InventoryItemStockAuthorityClaimedPayload
 >;
 
 export type InventoryItemOfflineSaleRecordedEvent = DomainEvent<
@@ -207,7 +204,6 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             acquisitionCostAmount: acquisitionCost.amount,
             acquisitionCostCurrencyCode: acquisitionCost.currencyCode,
             acquisitionOccurrence: createAcquisitionOccurrence,
-            ...(command.csatOutcomeFact ? { csatOutcomeFact: command.csatOutcomeFact } : {}),
           },
         },
       ];
@@ -245,7 +241,9 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             ...(command.note !== undefined ? { note: normalizeOptionalText(command.note) } : {}),
             sourceRef: command.sourceRef ?? null,
             ...(adjustmentAcquisitionOccurrence ? { acquisitionOccurrence: adjustmentAcquisitionOccurrence } : {}),
-            ...(command.csatOutcomeFact ? { csatOutcomeFact: command.csatOutcomeFact } : {}),
+            ...(command.requestIdempotencyKey !== undefined
+              ? { requestIdempotencyKey: command.requestIdempotencyKey }
+              : {}),
           },
         },
       ];
@@ -299,7 +297,9 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             reasonCode: "sold-offline",
             ...(command.note !== undefined ? { note: normalizeOptionalText(command.note) } : {}),
             sourceRef: null,
-            ...(command.csatOutcomeFact ? { csatOutcomeFact: command.csatOutcomeFact } : {}),
+            ...(command.requestIdempotencyKey !== undefined
+              ? { requestIdempotencyKey: command.requestIdempotencyKey }
+              : {}),
           },
         },
         {

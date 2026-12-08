@@ -10,7 +10,7 @@ It owns five cluster-scoped concerns:
   `LoadBalancer` Service provisions the DigitalOcean Load Balancer that fronts DOKS
   ingress and terminates TLS with cert-manager certificates.
 - **cert-manager** — the upstream `jetstack/cert-manager` chart, installed with CRDs.
-- **Argo Rollouts** — the upstream `argo/argo-rollouts` chart, installed with CRDs and a private two-replica controller; no dashboard is exposed.
+- **Argo Rollouts** — the [pinned upstream chart](../vendor/argo-rollouts/README.md), installed with CRDs and a private two-replica controller; no dashboard is exposed.
 - **ACME `ClusterIssuer`s** — rendered by this chart (`letsencrypt-staging` and
   `letsencrypt-production`, HTTP-01 solver via the nginx ingress class; the
   production issuer also carries a DNS-01 solver scoped by `selector.dnsZones`
@@ -65,10 +65,12 @@ The ingress controller uses pathname-only access formats:
 request method, URI pathname, status, timing and bounded upstream/request IDs are
 retained, while request arguments and referrers are excluded. Ingress request-scoped
 error output is discarded with `error-log-path: /dev/null`; access fields and
-controller logs continue to classify failures. The maintenance default backend is
-not part of the current chart; any future restoration is restoration-owned and
-must define a pathname-only access format and `error_log /dev/null` before
-reintroduction. Re-enabling the controller error stream or adding a query-bearing
+controller logs continue to classify failures. When present, the ratified maintenance
+default backend logs only method, URI pathname, status, `X-Code` and `X-Request-ID`,
+with `error_log /dev/null`. The AC5 probe qualifies either the absent topology or
+that ratified backend (`defaultBackend.enabled: true`) and its separate log sink;
+controller default-backend access logging remains disabled in both. Re-enabling
+the controller error stream or adding a query-bearing
 token requires a new security decision.
 
 ## Rendering

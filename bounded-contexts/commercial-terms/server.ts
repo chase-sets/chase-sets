@@ -20,6 +20,8 @@ export type {
   ResolvedListingTermsSession,
 } from "./features/resolutions/read-model/resolve";
 export type { CommercialTermsAccountSource } from "./features/resolutions/read-model/resolve";
+export { createIdentityCommercialTermsAccountSource } from "./features/resolutions/integrations/account-source/identity-account-source";
+export { createCommercialTermsPublicPolicySources } from "./support/runtime-support/public-policy-sources";
 
 export function createCommercialTermsServer(deps: Readonly<{ db: PgQueryable }>) {
   return createCommercialTermsResolver(deps);
@@ -49,12 +51,13 @@ export type CheckoutProcessingFeePolicyResolver = Readonly<{
  * without ever querying Commercial Terms' storage directly. Unlike
  * `createCommercialTermsResolver`, this constructs a fresh
  * `PolicyResolver` (and therefore a fresh, unpopulated cache) on every
- * call rather than reusing one long-lived instance: Payments does not run
- * Commercial Terms' own projector, so it has no way to receive that
- * resolver's push-based cache invalidation, and a stale money policy is a
- * worse failure mode than one extra indexed read per quote. This matches
- * the existing cross-context resolver precedent (`createCommercialTermsResolver`
- * also queries fresh, uncached, on every call).
+ * call rather than reusing one long-lived instance: a long-lived resolver
+ * follows a revision only within its cache's one-second age bound and keeps
+ * serving the set it last loaded while a refresh fails, and a stale money
+ * policy is a worse failure mode than one extra indexed read per quote. A
+ * failed read here rejects. This matches the existing cross-context resolver
+ * precedent (`createCommercialTermsResolver` also queries fresh, uncached,
+ * on every call).
  */
 export function createCheckoutProcessingFeePolicyResolver(db: PgQueryable): CheckoutProcessingFeePolicyResolver {
   return {
@@ -189,21 +192,9 @@ export function createNoopAuthenticityFeePolicyResolver(): AuthenticityFeePolicy
   };
 }
 
-export type {
-  AuthenticityFeePolicyValue,
-  AuthenticityFeeBand,
-  AuthenticityFeeCategory,
-} from "./features/authenticity-fee/domain/policy";
+export type { AuthenticityFeePolicyValue, AuthenticityFeeBand } from "./features/authenticity-fee/domain/policy";
 
-/**
- * Policy definitions for the platform policy console: Platform
- * Operations imports these (via `policyConsoleCrossContext`, assembled in
- * the `platform-api` composition root) to list, show history for, and
- * revise these policies through the shared machinery -- without ever
- * importing Commercial Terms' domain code directly. Schedules and
- * agreements deliberately stay off this list -- they keep their own
- * `/terms` admin surface, which has richer, account-targeted semantics.
- */
 export { checkoutProcessingFeePolicy } from "./features/checkout-processing-fee/domain/policy";
 export { authenticityFeePolicy } from "./features/authenticity-fee/domain/policy";
 export { marketplaceSalesFeeSchedulePolicy } from "./features/marketplace-sales-fee/domain/policy";
+export { createCommercialTermsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

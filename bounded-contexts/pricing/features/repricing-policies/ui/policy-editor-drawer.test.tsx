@@ -5,8 +5,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createRepricingPolicyRuntime } from "../api/runtime";
+import {
+  createMemoryRepricingConfigurationWriter,
+  withMemoryConfigurationTransactions,
+} from "../tests/configuration-fixture";
 import { createRepricingPolicyRoutes } from "../api/route";
-import { bindAuthoringIntent, bindGoalAuthoringIntent, compilePresetBody } from "../domain/authoring-intent";
+import {
+  bindAuthoringIntent,
+  bindGoalAuthoringIntent,
+  compilePresetBody,
+  repricingEditorDefaults,
+  repricingPresetControls,
+} from "../domain/authoring-intent";
 import { resolvePricingGoal, type RepricingPolicyState } from "../domain/domain";
 import { subscribeDurableJobStatus } from "@chase-sets/platform-runtime/durable-job-web";
 import { createPricingApiClient, PricingApiError } from "../../../support/request-support/api-client";
@@ -50,6 +60,8 @@ function apiFixture(): EditorApi {
     getRepricingAuthoringPrerequisites: vi.fn<EditorApi["getRepricingAuthoringPrerequisites"]>(async () => ({
       listingCurrencyCodes: ["CAD"],
       hasCostBasis: false,
+      presets: repricingPresetControls(),
+      editorDefaults: repricingEditorDefaults({ listingCurrencyCodes: ["CAD"], hasCostBasis: false }),
       goalAdoption: [
         {
           goalId: "fixed-percentile",
@@ -121,7 +133,8 @@ describe("policy editor prerequisites and gates", () => {
           : compiled;
       const { eventStore } = createInMemoryEventStore();
       const runtime = createRepricingPolicyRuntime({
-        eventStore,
+        configuration: createMemoryRepricingConfigurationWriter(eventStore),
+        eventStore: withMemoryConfigurationTransactions(eventStore),
         db: { query: async () => ({ rows: [] }) },
         goalAdoptions: async () => [],
       });
@@ -169,8 +182,12 @@ describe("policy editor prerequisites and gates", () => {
         createRepricingPolicyRoutes({
           ...runtime,
           getAccountRepricingPolicy: async ({ accountId }) => (accountId === "acc_7910" ? record : null),
-          activateRepricingPolicy: async ({ name }, context) =>
-            (
+          activateRepricingPolicy: async ({ name }, context) => ({
+            status: "applied",
+            requestKey: "synthetic_activate",
+            requestedRevision: 1,
+            installedRevision: 1,
+            state: (
               await runtime.commandHandler({
                 streamId: runtime.streamIdForPolicy("rpp_8340"),
                 context,
@@ -184,6 +201,7 @@ describe("policy editor prerequisites and gates", () => {
                 },
               })
             ).state,
+          }),
         }),
       );
       const client = createPricingApiClient({
@@ -202,7 +220,9 @@ describe("policy editor prerequisites and gates", () => {
           initialBody={authored}
           onClose={vi.fn()}
           onSave={async ({ body: next, dryRunId }) => {
-            saved = await client.createRepricingPolicy({ name: next.name, dryRunId: dryRunId! });
+            const receipt = await client.createRepricingPolicy({ name: next.name, dryRunId: dryRunId! });
+            if (receipt.status !== "applied") throw new Error("Expected installed activation.");
+            saved = receipt.state;
           }}
         />,
       );
@@ -230,7 +250,9 @@ describe("policy editor prerequisites and gates", () => {
           }}
           onClose={vi.fn()}
           onSave={async ({ body: next }) => {
-            saved = await client.reviseRepricingPolicy("rpp_8340", next);
+            const receipt = await client.reviseRepricingPolicy("rpp_8340", next);
+            if (receipt.status !== "applied") throw new Error("Expected installed revision.");
+            saved = receipt.state;
           }}
         />,
       );
@@ -403,6 +425,8 @@ describe("policy editor prerequisites and gates", () => {
         listingCurrencyCodes,
         hasCostBasis: false,
         goalAdoption: [],
+        presets: repricingPresetControls(),
+        editorDefaults: repricingEditorDefaults({ listingCurrencyCodes, hasCostBasis: false }),
       });
       render(<PolicyEditorDrawer api={api} onSave={vi.fn()} onClose={vi.fn()} />);
       expect(screen.getByText("Loading listing currencies and cost availability")).toBeTruthy();
@@ -428,6 +452,8 @@ describe("policy editor prerequisites and gates", () => {
       listingCurrencyCodes: ["CAD"],
       hasCostBasis: true,
       goalAdoption: [],
+      presets: repricingPresetControls(),
+      editorDefaults: repricingEditorDefaults({ listingCurrencyCodes: ["CAD"], hasCostBasis: true }),
     });
     render(<PolicyEditorDrawer api={api} onSave={vi.fn()} onClose={vi.fn()} />);
     await screen.findByLabelText("Margin above cost (%)");
@@ -480,7 +506,14 @@ describe("policy editor prerequisites and gates", () => {
       expect((screen.getByRole("button", { name: "Activate policy" }) as HTMLButtonElement).disabled).toBe(false),
     );
     fireEvent.click(screen.getByRole("button", { name: "Activate policy" }));
-    expect(onSave).toHaveBeenCalledWith({ body, dryRunId: "synthetic-run" });
+    expect(onSave).toHaveBeenCalledWith({
+      body,
+      dryRunId: "synthetic-run",
+      requestKey: expect.stringMatching(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i),
+    });
+    const firstSubmission = onSave.mock.calls[0]![0];
+    fireEvent.click(screen.getByRole("button", { name: "Activate policy" }));
+    expect(onSave).toHaveBeenNthCalledWith(2, firstSubmission);
     fill("Policy name", "Changed");
     expect((screen.getByRole("button", { name: "Activate policy" }) as HTMLButtonElement).disabled).toBe(true);
     let resolve!: (run: RepricingDryRun) => void;

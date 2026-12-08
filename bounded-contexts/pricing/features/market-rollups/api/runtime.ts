@@ -72,6 +72,20 @@ export type MarketRollupsServices = Readonly<{
   ) => Promise<readonly TopCatalogItemGmv[]>;
 }>;
 
+type PlatformMarketAnalyticsReads = Pick<
+  MarketRollupsServices,
+  "getPlatformGmvSeries" | "getPlatformKpiSummary" | "getPlatformLiquiditySummary" | "getTopCatalogItemsByGmv"
+>;
+
+export function createPlatformMarketAnalyticsReads(db: PgQueryable): PlatformMarketAnalyticsReads {
+  return {
+    getPlatformGmvSeries: (params) => getPlatformGmvSeries(db, params),
+    getPlatformKpiSummary: (params) => getPlatformKpiSummary(db, params),
+    getPlatformLiquiditySummary: (params) => getPlatformLiquiditySummary(db, params),
+    getTopCatalogItemsByGmv: (params) => getTopCatalogItemsByGmv(db, params),
+  };
+}
+
 export function createMarketRollupsRuntime(deps: MarketRollupsRuntimeDeps): MarketRollupsServices {
   async function resolveStatHygienePolicy() {
     return (await deps.policies.resolvePolicy(marketStatHygienePolicy)).value;
@@ -98,10 +112,7 @@ export function createMarketRollupsRuntime(deps: MarketRollupsRuntimeDeps): Mark
         displayPolicy: { showVerifiedMarkers: display.showVerifiedMarkers },
       };
     },
-    getPlatformGmvSeries: (params) => getPlatformGmvSeries(deps.db, params),
+    ...createPlatformMarketAnalyticsReads(deps.db),
     getPlatformGmvForMonth: (params) => getPlatformGmvForMonth(deps.db, params),
-    getPlatformKpiSummary: (params) => getPlatformKpiSummary(deps.db, params),
-    getPlatformLiquiditySummary: (params) => getPlatformLiquiditySummary(deps.db, params),
-    getTopCatalogItemsByGmv: (params) => getTopCatalogItemsByGmv(deps.db, params),
   };
 }

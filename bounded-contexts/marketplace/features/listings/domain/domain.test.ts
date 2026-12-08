@@ -65,6 +65,7 @@ const evidenceRequirements = {
 
 const publishListingCommand = {
   type: "PublishListing",
+  publishedAt: "2026-05-09T14:00:00.000Z",
   readiness: {
     ready: true,
     requirementHash: evidenceRequirements.requirementHash,
@@ -100,7 +101,7 @@ const createListingCommand = {
     unitWidthInches: 2.5,
     unitHeightInches: 0.01,
     unitWeightOunces: 0.1,
-    physicalFlags: ["raw-card"],
+    physicalFlags: ["bendable"],
     stackBehavior: "stackable-thickness",
     source: "profile",
     confidence: "measured",
@@ -684,13 +685,50 @@ describe("marketplace listing photos", () => {
     ).toThrow("Listing evidence requirements changed.");
   });
 
-  it("requires a resolved shipping measure before publishing", () => {
-    const draft = decideMarketplaceListing(initialMarketplaceListingState, {
+  it("refuses a native Listing without a resolved shipping measure and emits nothing", () => {
+    const { productMeasureSnapshot: _omittedMeasure, ...commandWithoutMeasure } = createListingCommand;
+    for (const command of [commandWithoutMeasure, { ...createListingCommand, productMeasureSnapshot: null }]) {
+      const emitted: MarketplaceListingEvent[] = [];
+      let rejection: unknown;
+      try {
+        emitted.push(...decideMarketplaceListing(initialMarketplaceListingState, command));
+      } catch (error) {
+        rejection = error;
+      }
+      expect(rejection).toBeInstanceOf(MarketplaceListingDomainError);
+      expect(rejection).toMatchObject({
+        code: "shipping-measure-missing",
+        message: "Listings require a resolved shipping measure before creation.",
+      });
+      expect(emitted).toEqual([]);
+    }
+  });
+
+  it("records the resolved shipping measure on the created native Listing", () => {
+    const events = decideMarketplaceListing(initialMarketplaceListingState, createListingCommand);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "marketplace.listing.created",
+      data: { productMeasureSnapshot: createListingCommand.productMeasureSnapshot },
+    });
+  });
+
+  it("still folds a stored creation without a shipping measure and refuses to publish it", () => {
+    const [created] = decideMarketplaceListing(initialMarketplaceListingState, {
       ...createListingCommand,
       listingId: "lst_missing_measure" as never,
-      productMeasureSnapshot: null,
-    }).reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+    });
+    if (created?.type !== "marketplace.listing.created") {
+      throw new Error("Expected a listing-created event.");
+    }
 
+    const draft = evolveMarketplaceListing(initialMarketplaceListingState, {
+      ...created,
+      data: { ...created.data, productMeasureSnapshot: null },
+    });
+
+    expect(draft).toMatchObject({ listingId: "lst_missing_measure", status: "draft", productMeasureSnapshot: null });
     expect(() => decideMarketplaceListing(draft, publishListingCommand)).toThrow(
       "Listings require a resolved shipping measure before publication.",
     );
@@ -820,132 +858,291 @@ describe("marketplace listing evidence lifecycle", () => {
   });
 });
 
-describe("marketplace graded-card validation", () => {
-  it.each([
-    ["PSA", "12345678", "10.0", "10"],
-    ["PSA", "12345678", "Gem Mint 10", "10"],
-    ["PSA", "12345678", "NM-MT 8", "8"],
-    ["BGS", "1234567890", "9.5", "9.5"],
-    ["BGS", "1234567890", "Mint 9.5", "9.5"],
-    ["CGC", "1234567", "Authentic", "Authentic"],
-    ["SGC", "123456", " authentic ", "Authentic"],
-  ])(
-    "accepts %s certification numbers and normalizes grades",
-    (gradingCompany, certificationNumber, grade, expected) => {
-      const events = decideMarketplaceListing(initialMarketplaceListingState, {
-        ...createListingCommand,
-        gradedCard: {
-          gradingCompany,
-          grade,
-          certificationNumber,
-          population: null,
-          conditionDescriptors: [" slabbed ", "slabbed"],
-        },
-      });
+describe("marketplace Graded Item Details on a created Listing", () => {
+  type GradedCard = NonNullable<CreateListingCommand["gradedCard"]>;
 
-      expect(events[0]?.type).toBe("marketplace.listing.created");
-      const [created] = events;
-      if (created?.type !== "marketplace.listing.created") {
-        throw new Error("Expected listing created event.");
-      }
-      expect(created.data.gradedCard).toMatchObject({
-        gradingCompany,
-        grade: expected,
-        certificationNumber,
-        conditionDescriptors: ["slabbed"],
-      });
-    },
-  );
+  function gradedCard(overrides: Partial<GradedCard> = {}): GradedCard {
+    return {
+      gradingCompany: "PSA",
+      grade: "Gem Mint 10",
+      certificationNumber: "12345678",
+      population: null,
+      conditionDescriptors: [],
+      ...overrides,
+    };
+  }
 
-  it("normalizes the BGS catalog seed label alias to the supported grading company code", () => {
-    const events = decideMarketplaceListing(initialMarketplaceListingState, {
-      ...createListingCommand,
-      gradedCard: {
-        gradingCompany: "BGS/Beckett",
-        grade: "Mint 9.5",
-        certificationNumber: "0012345678",
-        population: null,
-        conditionDescriptors: ["Encapsulated"],
-      },
-    });
-
-    expect(events[0]?.type).toBe("marketplace.listing.created");
-    const [created] = events;
+  function createdGradedCard(command: Partial<CreateListingCommand>) {
+    const [created] = decideMarketplaceListing(initialMarketplaceListingState, { ...createListingCommand, ...command });
     if (created?.type !== "marketplace.listing.created") {
       throw new Error("Expected listing created event.");
     }
-    expect(created.data.gradedCard).toMatchObject({
-      gradingCompany: "BGS",
-      grade: "9.5",
-      certificationNumber: "0012345678",
-      conditionDescriptors: ["Encapsulated"],
+    return created.data.gradedCard;
+  }
+
+  const psaFormat = { minimumDigits: 8, maximumDigits: 10 };
+
+  function importedGradedDraft() {
+    return decideMarketplaceListing(
+      initialMarketplaceListingState,
+      { ...createListingCommand, gradedCard: gradedCard({ certificationNumber: null }) },
+      "inventory-import-draft",
+    ).reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+  }
+
+  const setCertification = {
+    type: "SetListingCertificationNumber",
+    certificationNumber: " 1234 5678 ",
+    certificateNumberFormats: [psaFormat],
+  } as const;
+
+  it("refuses to publish a graded draft without emitting a publication event", () => {
+    const draft = importedGradedDraft();
+    const events: MarketplaceListingEvent[] = [];
+    expect(() => events.push(...decideMarketplaceListing(draft, publishListingCommand))).toThrow(
+      "Add a certification number before publishing this Listing.",
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("sets the number on a never-published graded Listing without changing its grade", () => {
+    const draft = importedGradedDraft();
+    const events = decideMarketplaceListing(draft, setCertification);
+    expect(events).toEqual([
+      { type: "marketplace.listing.certification-number-set", data: { certificationNumber: "12345678" } },
+    ]);
+    expect(events.reduce(evolveMarketplaceListing, draft).gradedCard).toEqual(gradedCard({}));
+  });
+
+  it("refuses a certification number that breaks a matched format", () => {
+    expect(() =>
+      decideMarketplaceListing(importedGradedDraft(), { ...setCertification, certificationNumber: "123" }),
+    ).toThrow("PSA certification numbers must use 8 to 10 digits.");
+  });
+
+  const setWithNoFormat = (certificationNumber: string) =>
+    decideMarketplaceListing(importedGradedDraft(), {
+      ...setCertification,
+      certificationNumber,
+      certificateNumberFormats: [],
+    });
+
+  it.each([
+    ["a control character", "AB\u0000C"],
+    ["an unpaired surrogate", "AB\uD800C"],
+    ["surrogate halves that only whitespace keeps apart", "AB\uD83C \uDCCFC"],
+  ])("refuses %s when no format matched, on the draft and on the seller's own create", (_case, unstorable) => {
+    const refusal = "Certification numbers cannot contain control characters.";
+    expect(() => setWithNoFormat(unstorable)).toThrow(refusal);
+    expect(() => createdGradedCard({ gradedCard: gradedCard({ certificationNumber: unstorable }) })).toThrow(refusal);
+  });
+
+  it("refuses more than 64 characters typed on the draft and keeps a longer number Inventory recorded", () => {
+    expect(() => setWithNoFormat("A".repeat(65))).toThrow("Certification numbers must be 64 characters or fewer.");
+    expect(() => setWithNoFormat("\u{1F0CF}".repeat(65))).toThrow(
+      "Certification numbers must be 64 characters or fewer.",
+    );
+    const recorded = "A".repeat(65);
+    expect(createdGradedCard({ gradedCard: gradedCard({ certificationNumber: recorded }) })).toEqual(
+      gradedCard({ certificationNumber: recorded }),
+    );
+  });
+
+  it("accepts 64 characters, counted as characters, and paired surrogates when no format matched", () => {
+    for (const certificationNumber of ["A".repeat(64), "\u{1F0CF}".repeat(64), "AB\u{1F0CF}C"])
+      expect(setWithNoFormat(certificationNumber)).toEqual([
+        { type: "marketplace.listing.certification-number-set", data: { certificationNumber } },
+      ]);
+  });
+
+  it("creates an import draft without a number even when the item's supply holds one", () => {
+    const [created] = decideMarketplaceListing(
+      initialMarketplaceListingState,
+      { ...createListingCommand, gradedCard: gradedCard({ certificationNumber: "12345678" }) },
+      "inventory-import-draft",
+    );
+    expect(created).toMatchObject({
+      type: "marketplace.listing.created",
+      data: { gradedCard: gradedCard({ certificationNumber: null }) },
     });
   });
 
+  it("refuses to set a certification number on an ungraded Listing", () => {
+    const raw = decideMarketplaceListing(initialMarketplaceListingState, createListingCommand).reduce(
+      evolveMarketplaceListing,
+      initialMarketplaceListingState,
+    );
+    expect(() => decideMarketplaceListing(raw, setCertification)).toThrow("Only graded Listings");
+  });
+
+  it("refuses to change the number after a Listing was published and then paused", () => {
+    const draft = importedGradedDraft();
+    const certified = decideMarketplaceListing(draft, setCertification).reduce(evolveMarketplaceListing, draft);
+    const active = decideMarketplaceListing(certified, publishListingCommand).reduce(
+      evolveMarketplaceListing,
+      certified,
+    );
+    const paused = decideMarketplaceListing(active, { type: "PauseListing" }).reduce(evolveMarketplaceListing, active);
+    expect(paused.status).toBe("paused");
+    expect(() => decideMarketplaceListing(paused, setCertification)).toThrow("Listing already published.");
+  });
+
+  it("publishes the same graded draft after its number is set", () => {
+    const draft = importedGradedDraft();
+    const certified = decideMarketplaceListing(draft, setCertification).reduce(evolveMarketplaceListing, draft);
+    expect(decideMarketplaceListing(certified, publishListingCommand)).toEqual([
+      expect.objectContaining({
+        type: "marketplace.listing.published",
+        data: expect.objectContaining({ listingId: draft.listingId }),
+      }),
+    ]);
+  });
+
   it.each([
-    ["PSA", "ABC12345", "PSA certification numbers must use 8 to 10 digits."],
-    ["BGS", "1234567", "BGS certification numbers must use 8 to 10 digits."],
-    ["CGC", "123456", "CGC certification numbers must use 7 to 10 digits."],
-    ["SGC", "12345", "SGC certification numbers must use 6 to 10 digits."],
-  ])("rejects malformed %s certification numbers", (gradingCompany, certificationNumber, message) => {
-    expect(() =>
-      decideMarketplaceListing(initialMarketplaceListingState, {
-        ...createListingCommand,
-        gradedCard: {
-          gradingCompany,
-          grade: "9",
-          certificationNumber,
-          population: null,
-          conditionDescriptors: [],
-        },
+    ["ACE", "Pristine 10"],
+    ["TAG", "Gem Mint 10"],
+    ["PSA", "Gem Mint 10"],
+    ["PSA", "Pristine 10"],
+    ["BGS/Beckett", "Mint 9.5"],
+    ["PSA", "10.0"],
+    ["SGC", "authentic"],
+    ["A company Catalog added today", "A grade no table lists"],
+  ])("records grading company %j and grade %j exactly as given", (gradingCompany, grade) => {
+    expect(
+      createdGradedCard({
+        gradedCard: gradedCard({ gradingCompany, grade, conditionDescriptors: [" slabbed ", "slabbed"] }),
       }),
-    ).toThrow(message);
+    ).toEqual({
+      gradingCompany,
+      grade,
+      certificationNumber: "12345678",
+      population: null,
+      conditionDescriptors: ["slabbed"],
+    });
   });
 
-  it("requires certification numbers for graded cards", () => {
-    expect(() =>
-      decideMarketplaceListing(initialMarketplaceListingState, {
-        ...createListingCommand,
-        gradedCard: {
-          gradingCompany: "PSA",
-          grade: "9",
-          certificationNumber: null,
-          population: null,
-          conditionDescriptors: [],
-        },
-      }),
-    ).toThrow("Graded cards require a certification number.");
+  it("no longer exports a grading company table", async () => {
+    expect(Object.keys(await import("./domain"))).not.toContain("marketplaceGradingCompanyPolicies");
   });
 
-  it.each(["0.5", "10.5", "9.3", "Gem Mint"])("rejects unsupported grade value %s", (grade) => {
-    expect(() =>
-      decideMarketplaceListing(initialMarketplaceListingState, {
-        ...createListingCommand,
-        gradedCard: {
-          gradingCompany: "PSA",
-          grade,
-          certificationNumber: "12345678",
-          population: null,
-          conditionDescriptors: [],
-        },
-      }),
-    ).toThrow("PSA grades must be 1 through 10 in 0.5-point steps or an allowed label.");
+  it.each([
+    ["no formats", undefined],
+    ["an empty format list", []],
+    ["a format", [psaFormat]],
+  ])("refuses a graded Listing without a certification number when the command carries %s", (_label, formats) => {
+    for (const certificationNumber of [null, "", " \t "]) {
+      for (const gradingCompany of ["PSA", "ACE"]) {
+        expect(() =>
+          createdGradedCard({
+            gradedCard: gradedCard({ gradingCompany, certificationNumber }),
+            certificateNumberFormats: formats,
+          }),
+        ).toThrow("Graded cards require a certification number.");
+      }
+    }
   });
 
-  it("rejects unsupported grading companies", () => {
+  it.each([
+    ["letters", "ABC12345"],
+    ["too few digits", "1234567"],
+    ["too many digits", "12345678901"],
+    ["a separator between digits", "1234-5678"],
+  ])("refuses a certification number with %s under a format on the command", (_label, certificationNumber) => {
     expect(() =>
-      decideMarketplaceListing(initialMarketplaceListingState, {
-        ...createListingCommand,
-        gradedCard: {
-          gradingCompany: "ACE",
-          grade: "10",
-          certificationNumber: "12345678",
-          population: null,
-          conditionDescriptors: [],
-        },
-      }),
-    ).toThrow("Grading company must be one of PSA, BGS, CGC, SGC.");
+      createdGradedCard({ gradedCard: gradedCard({ certificationNumber }), certificateNumberFormats: [psaFormat] }),
+    ).toThrow("PSA certification numbers must use 8 to 10 digits.");
   });
+
+  it("refuses a certification number that breaks any one of several formats", () => {
+    const nineDigits = { minimumDigits: 9, maximumDigits: 9 };
+    const eightDigits = gradedCard({ certificationNumber: "12345678" });
+
+    expect(() =>
+      createdGradedCard({ gradedCard: eightDigits, certificateNumberFormats: [psaFormat, nineDigits] }),
+    ).toThrow("PSA certification numbers must use 9 to 9 digits.");
+    expect(() =>
+      createdGradedCard({ gradedCard: eightDigits, certificateNumberFormats: [nineDigits, psaFormat] }),
+    ).toThrow("PSA certification numbers must use 9 to 9 digits.");
+    expect(
+      createdGradedCard({
+        gradedCard: gradedCard({ certificationNumber: "123456789" }),
+        certificateNumberFormats: [psaFormat, nineDigits],
+      }),
+    ).toMatchObject({ certificationNumber: "123456789" });
+  });
+
+  it("names the company in the refusal from the display copy", () => {
+    expect(() =>
+      createdGradedCard({
+        gradedCard: gradedCard({ gradingCompany: "BGS/Beckett", certificationNumber: "1234567" }),
+        certificateNumberFormats: [psaFormat],
+      }),
+    ).toThrow("BGS/Beckett certification numbers must use 8 to 10 digits.");
+  });
+
+  it.each(["12345678", "1234567890", " 1234 5678 "])(
+    "accepts %j under a format it holds and records it without whitespace",
+    (certificationNumber) => {
+      expect(
+        createdGradedCard({ gradedCard: gradedCard({ certificationNumber }), certificateNumberFormats: [psaFormat] }),
+      ).toMatchObject({ certificationNumber: certificationNumber.replaceAll(" ", "") });
+    },
+  );
+
+  it.each([
+    ["no formats", undefined],
+    ["an empty format list", []],
+  ])("accepts any non-empty certification number when the command carries %s", (_label, formats) => {
+    for (const [certificationNumber, recorded] of [
+      ["1", "1"],
+      ["ABC-123", "ABC-123"],
+      ["ACE 00 12", "ACE0012"],
+      ["12345678901234567890123456789012345", "12345678901234567890123456789012345"],
+    ] as const) {
+      expect(
+        createdGradedCard({
+          gradedCard: gradedCard({ gradingCompany: "ACE", certificationNumber }),
+          certificateNumberFormats: formats,
+        }),
+      ).toMatchObject({ gradingCompany: "ACE", certificationNumber: recorded });
+    }
+  });
+
+  it("ignores formats on a Listing that is not graded", () => {
+    expect(createdGradedCard({ certificateNumberFormats: [psaFormat] })).toBeNull();
+    expect(createdGradedCard({ gradedCard: null, certificateNumberFormats: [psaFormat] })).toBeNull();
+  });
+
+  const blankTexts = [
+    ["an empty", ""],
+    ["a whitespace-only", " \t "],
+    ["a leading-padded", " PSA"],
+    ["a trailing-padded", "PSA "],
+  ] as const;
+  const channelOnly = { publicationScope: "channel-only", feeLock: null, evidenceRequirements: null } as const;
+
+  it.each(blankTexts)(
+    "refuses %s grading company or grade on a channel-only Listing, from the created-payload parser in contracts",
+    (_label, text) => {
+      expect(createdGradedCard({ ...channelOnly, gradedCard: gradedCard() })).toMatchObject({ gradingCompany: "PSA" });
+      expect(() => createdGradedCard({ ...channelOnly, gradedCard: gradedCard({ gradingCompany: text }) })).toThrow(
+        "Listing graded card gradingCompany must be a nonempty, unpadded string.",
+      );
+      expect(() => createdGradedCard({ ...channelOnly, gradedCard: gradedCard({ grade: text }) })).toThrow(
+        "Listing graded card grade must be a nonempty, unpadded string.",
+      );
+    },
+  );
+
+  it.each(blankTexts)(
+    "records %s grading company or grade as given on a native Listing, whose creation record that parser does not check",
+    (_label, text) => {
+      expect(createdGradedCard({ gradedCard: gradedCard({ gradingCompany: text }) })).toMatchObject({
+        gradingCompany: text,
+      });
+      expect(createdGradedCard({ gradedCard: gradedCard({ grade: text }) })).toMatchObject({ grade: text });
+    },
+  );
 });
 
 describe("listing enforcement actions", () => {

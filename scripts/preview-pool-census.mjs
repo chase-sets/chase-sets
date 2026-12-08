@@ -17,12 +17,12 @@ export const PREVIEW_NAMESPACE_PREFIXES = Object.freeze({
   gate: "chase-sets-gate-",
   verify: "chase-sets-verify-",
 });
+const previewDeployments = ["admin-web", "platform-api", "platform-worker"];
 export const PREVIEW_COMPONENTS = Object.freeze([
+  // Keep recognizing historical pods even though these two apps no longer run in new previews.
   "public-web",
   "marketplace",
-  "admin-web",
-  "platform-api",
-  "platform-worker",
+  ...previewDeployments,
   "preview-postgres",
   "platform-bootstrap",
 ]);
@@ -197,31 +197,54 @@ function podContainerStatuses(pod, containerName) {
 
 export function computeSizing(values, nodes, maxNodes) {
   const components = values?.components ?? {};
+  // The generated preview overlay supplies the steady-state reservations. Require the
+  // current deployments, and count any additional ones present in an older or extended overlay.
+  const deploymentNames = new Set([...previewDeployments, ...Object.keys(components)]);
+  deploymentNames.delete("platform-bootstrap");
+  const deploymentRequests = [...deploymentNames].map((name) => [
+    `components.${name}`,
+    components[name]?.resources?.requests?.memory,
+  ]);
   const requestSources = [
-    ...PREVIEW_COMPONENTS.slice(0, 5).map((name) => [
-      `components.${name}`,
-      components[name]?.resources?.requests?.memory,
-    ]),
+    ...deploymentRequests,
     ["previewPostgres", values?.previewPostgres?.resources?.requests?.memory],
     ["components.platform-bootstrap", components["platform-bootstrap"]?.resources?.requests?.memory],
   ];
   const missing = requestSources.filter(([, value]) => !(parseMemoryMib(value) > 0)).map(([name]) => name);
-  if (missing.length) throw new Error(`seven preview workload memory requests must be positive: ${missing.join(", ")}`);
-  const namespaceRequestMi = requestSources.reduce((sum, [, value]) => sum + parseMemoryMib(value), 0);
+  if (missing.length) throw new Error(`preview workload memory requests must be positive: ${missing.join(", ")}`);
+  const requests = Object.fromEntries(requestSources.map(([name, value]) => [name, parseMemoryMib(value)]));
+  const deploymentsMi = [...deploymentNames].reduce((sum, name) => {
+    // The reservation-only overlay inherits one replica for the current deployments.
+    const declaredReplicas = components[name]?.replicas;
+    const replicas = declaredReplicas === undefined ? 1 : declaredReplicas;
+    if (!Number.isInteger(replicas) || replicas < 0 || replicas > 2_147_483_647) {
+      throw new Error(`preview deployment replica count must be a nonnegative int32: components.${name}.replicas`);
+    }
+    return sum + replicas * requests[`components.${name}`];
+  }, 0);
+  // Fresh installs run postgres throughout and bootstrap before the steady-state Deployments.
+  const namespaceRequestMi =
+    requests.previewPostgres + Math.max(requests["components.platform-bootstrap"], deploymentsMi);
   const previewNodes = asArray(nodes).filter(
     (node) => node?.pool === PREVIEW_POOL_VALUE || node?.metadata?.labels?.[PREVIEW_POOL_LABEL] === PREVIEW_POOL_VALUE,
   );
   const perNode = previewNodes.map((node) => {
     const available = node.allocatable.memoryMi - (node.nonPreviewRequests?.memoryMi ?? 0);
-    return Math.max(0, Math.floor(available / namespaceRequestMi));
+    return node.ready === true && available >= namespaceRequestMi ? 1 : 0;
   });
-  const liveN = perNode.reduce((sum, value) => sum + value, 0);
   const maxNodeCount = Number.isInteger(maxNodes) ? maxNodes : Number(maxNodes);
+  const liveN = perNode.reduce(
+    (sum, value, index) => sum + (asArray(previewNodes[index].previewNamespaces).length ? 0 : value),
+    0,
+  );
   const maxPerNode = perNode.length ? Math.min(...perNode) : 0;
   return {
     namespaceRequestMi,
     perNode,
-    N: { live: liveN, maxNodes: Number.isInteger(maxNodeCount) ? maxPerNode * maxNodeCount : liveN },
+    N: {
+      live: Number.isInteger(maxNodeCount) ? Math.min(liveN, maxNodeCount) : liveN,
+      maxNodes: Number.isInteger(maxNodeCount) ? maxPerNode * maxNodeCount : liveN,
+    },
   };
 }
 
@@ -304,6 +327,15 @@ function buildNodeRecords(snapshot) {
   return asArray(snapshot.nodes).map((node) => {
     const record = nodeRecord(node);
     if (!nodeIsPreview(node)) return record;
+    record.previewNamespaces = [
+      ...new Set(
+        asArray(snapshot.pods)
+          .filter(
+            (pod) => pod?.spec?.nodeName === record.name && previewNames.has(podNamespace(pod)) && !isTerminalPod(pod),
+          )
+          .map(podNamespace),
+      ),
+    ].sort();
     const nonPreviewPods = asArray(snapshot.pods).filter(
       (pod) => pod?.spec?.nodeName === record.name && !previewNames.has(podNamespace(pod)) && !isTerminalPod(pod),
     );

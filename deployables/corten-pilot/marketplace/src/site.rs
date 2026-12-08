@@ -2,9 +2,10 @@
 //! (`sitemap.ts`, `sitemap-entity.ts`: the static pages, then Discovery's public pages of each kind
 //! in pages of 5,000), the favicon at both addresses (`favicon-svg.ts`, `favicon.ts`, the design
 //! system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which scripts/export.mjs writes),
-//! Chrome's devtools probe, and the offline page the service worker keeps (`offline.tsx`). The web
-//! app manifest and the service worker are Corten's (`App::pwa`, see `app::pwa`); `/health/live`
-//! and `/health/ready` are Corten's own.
+//! marketplace's fallback pictures under `/fake-cdn/assets/` (committed in `fake-cdn/assets`, as
+//! marketplace-web's `public/fake-cdn/assets`), Chrome's devtools probe, and the offline page the service worker
+//! keeps (`offline.tsx`). The web app manifest and the service worker are Corten's (`App::pwa`,
+//! see `app::pwa`); `/health/live` and `/health/ready` are Corten's own.
 //!
 //! Each is the same for everyone (`Public`): the handlers read no session, and call the API with
 //! none, for marketplace's own host.
@@ -16,23 +17,19 @@
 //! does (marketplace's `robots.txt` closes the site then, but its sitemaps still list it).
 //!
 //! `POST /analytics/item-detail-rail` takes the item page's and search's analytics events
-//! (`views/rail_analytics.js`, marketplace's `trackItemDetailRailEvent` and its root's bridge): it
-//! refuses what marketplace's refuses, a name it does not know or a label that is not one, with a
-//! 400, and logs the rest with marketplace's fields (`marketplace.item_detail_rail.analytics_event`,
-//! leaving out the position and the keys, as its log does). Marketplace also counts them in an
-//! OpenTelemetry metric (`chase_sets_marketplace_item_detail_rail_events_total`); the pilot has no
-//! metrics, so the log is the record until it gets an OpenTelemetry layer (Corten leaves metrics to
-//! the app's `tracing` subscriber). The endpoint and its vocabulary are Discovery's to own, not a
-//! web host's (chase-sets/chase-sets#3494); the pilot keeps marketplace's copy until Discovery
-//! contributes it.
-use std::time::Duration;
+//! (`views/rail_analytics.js`). Discovery supplies the accepted event and label names. An unknown
+//! event or an invalid value for a declared label returns 400. Unrelated keys are ignored. The
+//! `marketplace.item_detail_rail.analytics_event` log and
+//! `chase_sets_marketplace_item_detail_rail_events_total` metric omit search correlation fields.
+use std::{sync::OnceLock, time::Duration};
 
 use corten::{
-    Media, NoStore,
-    axum::{body::Bytes, http::StatusCode},
+    Media,
+    http::{Bytes, StatusCode},
     prelude::*,
     seo,
 };
+use platform::telemetry::{Counter, KeyValue};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -143,33 +140,39 @@ pub(crate) async fn favicon() -> Public<Media> {
     Public::new(FAVICON_LIFE, Media::new("image/svg+xml; charset=utf-8", FAVICON))
 }
 
-/// `/.well-known/appspecific/com.chrome.devtools.json`: nothing, so Chrome stops asking and the
-/// log has no 404 for it.
-pub(crate) async fn devtools() -> NoStore<StatusCode> {
-    NoStore(StatusCode::NO_CONTENT)
-}
+/// How long a browser or cache keeps a fallback picture (a day, as the favicon).
+const FAKE_CDN_LIFE: Duration = Duration::from_secs(86_400);
 
-/// The rail and search events marketplace takes (`itemDetailRailAnalyticsEventNames`).
-const RAIL_EVENTS: [&str; 15] = [
-    "rail_intent_selected",
-    "workflow_selected",
-    "similar_item_selected",
-    "search_result_selected",
-    "reference_info_opened",
-    "payout_preview_shown",
-    "standard_preview_unavailable",
-    "registration_gate_shown",
-    "registration_started",
-    "registration_return_completed",
-    "term_delta_reviewed",
-    "intent_persisted",
-    "commit_gate_reached",
-    "intent_submit_started",
-    "validation_failed",
+/// The pictures committed in `fake-cdn/assets/` (marketplace-web's `public/fake-cdn/assets/`):
+/// the card backs Catalog stores as an item's fallback picture
+/// (`contracts/catalog-seed/fallback-assets.ts`) and the product placeholder (`views::DEFAULT_PRODUCT_IMAGE`).
+/// Catalog's paths are relative, so the pilot builds them on marketplace's origin, which is the
+/// pilot's own once it serves marketplace.
+static FAKE_CDN: [(&str, &str, &[u8]); 7] = [
+    ("lorcana-card-back.png", "image/png", include_bytes!("../fake-cdn/assets/lorcana-card-back.png")),
+    ("magic-card-back.svg", "image/svg+xml", include_bytes!("../fake-cdn/assets/magic-card-back.svg")),
+    ("one-piece-card-back.png", "image/png", include_bytes!("../fake-cdn/assets/one-piece-card-back.png")),
+    ("pokemon-card-back.png", "image/png", include_bytes!("../fake-cdn/assets/pokemon-card-back.png")),
+    ("pokemon_tcg_back.png", "image/png", include_bytes!("../fake-cdn/assets/pokemon_tcg_back.png")),
+    ("product-image-placeholder.svg", "image/svg+xml", include_bytes!("../fake-cdn/assets/product-image-placeholder.svg")),
+    ("yugioh-card-back.svg", "image/svg+xml", include_bytes!("../fake-cdn/assets/yugioh-card-back.svg")),
 ];
 
-/// The labels an event may carry, each a bounded name or nothing.
-const RAIL_LABELS: [&str; 8] = ["intent", "workflow", "selection", "topic", "outcome", "gate", "viewer", "surface"];
+/// `/fake-cdn/assets/{name}`: one of marketplace-web's fallback pictures, the same for everyone; any
+/// other name is a 404.
+pub(crate) async fn fake_cdn(Params(route): Params<url::FakeCdnAsset<'_>>) -> Result<Public<Media>, corten::Error> {
+    let &(_, media_type, bytes) =
+        FAKE_CDN.iter().find(|(name, _, _)| *name == route.name).ok_or_else(|| corten::Error::status(StatusCode::NOT_FOUND))?;
+    Ok(Public::new(FAKE_CDN_LIFE, Media::new(media_type, bytes)))
+}
+
+/// `/.well-known/appspecific/com.chrome.devtools.json`: nothing, so Chrome stops asking and the
+/// log has no 404 for it.
+pub(crate) async fn devtools() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+include!("../rail-analytics-vocabulary.rs");
 
 /// An analytics event marketplace's endpoint takes: its name and labels, the search result's
 /// position and keys.
@@ -185,9 +188,9 @@ pub struct RailEvent {
 /// `POST /analytics/item-detail-rail`: the event logged and a 204, or a 400 for one marketplace
 /// would refuse (Corten's error answer, where marketplace's is a line of text no beacon reads). It
 /// reads no session, and nothing keeps the answer.
-pub(crate) async fn rail_analytics(body: Bytes) -> NoStore<Result<StatusCode, corten::Error>> {
+pub(crate) async fn rail_analytics(body: Bytes) -> Result<StatusCode, corten::Error> {
     let Some(event) = rail_event(&body) else {
-        return NoStore(Err(corten::Error::status(StatusCode::BAD_REQUEST)));
+        return Err(corten::Error::status(StatusCode::BAD_REQUEST));
     };
     let label = |name: &str| event.labels.iter().find(|(key, _)| *key == name).and_then(|(_, value)| value.as_deref());
     tracing::info!(
@@ -203,7 +206,18 @@ pub(crate) async fn rail_analytics(body: Bytes) -> NoStore<Result<StatusCode, co
         surface = label("surface"),
         "Item detail rail analytics event captured."
     );
-    NoStore(Ok(StatusCode::NO_CONTENT))
+    static EVENTS: OnceLock<Counter<u64>> = OnceLock::new();
+    platform::telemetry::counter(&EVENTS, "chase_sets_marketplace_item_detail_rail_events_total").add(1, &rail_labels(&event));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The metric's labels for `event`, as marketplace-web's `itemDetailRailAnalyticsAttributes`
+/// gives them: the context, the event and each label, `none` where it has none.
+pub fn rail_labels(event: &RailEvent) -> Vec<KeyValue> {
+    let mut labels =
+        vec![KeyValue::new("context", "marketplace"), KeyValue::new("event", platform::telemetry::label(Some(&event.event)))];
+    labels.extend(event.labels.iter().map(|(key, value)| KeyValue::new(*key, platform::telemetry::label(value.as_deref()))));
+    labels
 }
 
 /// The event in `body`, as marketplace's `parsePayload` reads it: a JSON object whose `event` is
@@ -256,14 +270,14 @@ fn sha256(value: &Value) -> Option<String> {
 /// deploy's worker keeps the page that names the deploy's stylesheet.
 pub(crate) async fn offline(req: Req) -> Public<HtmlResult> {
     // The same page for everyone (the service worker keeps it), so no cart count.
-    Public::new(Duration::ZERO, offline_page(&req, None))
+    Public::new(Duration::ZERO, offline_page(&req))
 }
 
-fn offline_page<For>(req: &Req, cart: Option<u64>) -> corten::Result<corten::HtmlResponse<For>> {
+fn offline_page<For>(req: &Req) -> corten::Result<corten::HtmlResponse<For>> {
     let t: SiteMsg = req.t();
     let head = html! { <meta name="robots" content="noindex"> };
     req.page(html! {
-        <views::Frame req={req} viewer={None} cart={cart} shell={false} title={t.offline_title()} head={head}>
+        <views::Frame req={req} viewer={None} shell={false} title={t.offline_title()} head={head}>
             <views::OfflinePage t={t} />
         </views::Frame>
     })
@@ -271,7 +285,7 @@ fn offline_page<For>(req: &Req, cart: Option<u64>) -> corten::Result<corten::Htm
 
 #[cfg(test)]
 mod tests {
-    use super::{page_number, rail_event};
+    use super::{page_number, rail_event, rail_labels};
 
     #[test]
     fn a_sitemap_page_is_a_whole_number_from_one() {
@@ -311,5 +325,86 @@ mod tests {
         ] {
             assert_eq!(rail_event(body.as_bytes()), None, "{body}");
         }
+    }
+
+    #[test]
+    fn a_rail_event_is_counted_with_marketplace_web_s_labels() {
+        let body = br#"{"event":"workflow_selected","workflow":"sell","viewer":"guest","unrelated":"ignored"}"#;
+        let event = rail_event(body).expect("taken");
+        let labels: Vec<(String, String)> =
+            rail_labels(&event).iter().map(|kv| (kv.key.to_string(), kv.value.to_string())).collect();
+        let expected = [
+            ("context", "marketplace"),
+            ("event", "workflow_selected"),
+            ("intent", "none"),
+            ("workflow", "sell"),
+            ("selection", "none"),
+            ("topic", "none"),
+            ("outcome", "none"),
+            ("gate", "none"),
+            ("viewer", "guest"),
+            ("surface", "none"),
+        ];
+        assert_eq!(labels, expected.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    }
+
+    #[tokio::test]
+    async fn a_rail_event_logs_only_the_existing_bounded_fields() {
+        use std::collections::BTreeMap;
+        use std::sync::{Arc, Mutex};
+        use tracing::field::{Field, Visit};
+        use tracing::subscriber::NoSubscriber;
+        use tracing::{Event, Subscriber};
+        use tracing_subscriber::Layer;
+        use tracing_subscriber::layer::{Context, SubscriberExt};
+
+        #[derive(Default)]
+        struct Fields(BTreeMap<String, String>);
+        impl Visit for Fields {
+            fn record_str(&mut self, field: &Field, value: &str) {
+                self.0.insert(field.name().trim_start_matches("r#").to_owned(), value.to_owned());
+            }
+
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                self.record_str(field, &format!("{value:?}"));
+            }
+        }
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<BTreeMap<String, String>>>>);
+        impl<S: Subscriber> Layer<S> for Captured {
+            fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+                let mut fields = Fields::default();
+                event.record(&mut fields);
+                if fields.0.contains_key("type") {
+                    self.0.lock().unwrap().push(fields.0);
+                }
+            }
+        }
+
+        let captured = Captured::default();
+        // Keep the callsite from caching another test thread's no-subscriber answer.
+        let _other = tracing::Dispatch::new(NoSubscriber::default());
+        let _sub = tracing::subscriber::set_default(tracing_subscriber::registry().with(captured.clone()));
+        tracing::callsite::rebuild_interest_cache();
+        let body = bytes::Bytes::from_static(br#"{"event":"search_result_selected","intent":"buy","workflow":"selected_listing","selection":"explicit","topic":"listing_checkout","outcome":"opened","gate":"buyer_registration","viewer":"guest","surface":"search_results","position":1,"unrelated":"ignored"}"#);
+        assert_eq!(super::rail_analytics(body).await.ok(), Some(super::StatusCode::NO_CONTENT));
+        let mut events = captured.0.lock().unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        let mut fields = events.pop().unwrap();
+        assert!(fields.remove("message").is_some());
+        let expected = [
+            ("type", "marketplace.item_detail_rail.analytics_event"),
+            ("event", "search_result_selected"),
+            ("intent", "buy"),
+            ("workflow", "selected_listing"),
+            ("selection", "explicit"),
+            ("topic", "listing_checkout"),
+            ("outcome", "opened"),
+            ("gate", "buyer_registration"),
+            ("viewer", "guest"),
+            ("surface", "search_results"),
+        ];
+        let expected: BTreeMap<_, _> = expected.into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect();
+        assert_eq!(fields, expected);
     }
 }

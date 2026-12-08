@@ -22,6 +22,14 @@ import {
 describe("source-context wake registry", () => {
   const inventory = loadBoundedContextInventory();
 
+  it("wakes Customer Feedback for each commerce native source", () => {
+    for (const source of ["fulfillment", "payments", "settlement", "platform-operations", "marketplace", "inventory"]) {
+      expect(requireSourceContextWakeRegistryEntry(source).affectedProjectionNames).toContain(
+        "customer-feedback:customer-feedback-csat-outcome-fact-projection",
+      );
+    }
+  });
+
   it("includes listing directive delivery without replacing review moderation wake interest", () => {
     const entry = requireSourceContextWakeRegistryEntry("platform-operations");
     expect(entry.affectedProjectionNames).toContain("marketplace:marketplace-listing-moderation-reaction");
@@ -218,6 +226,26 @@ describe("source-context wake registry", () => {
       ]);
       expect(payments.affectedProjectionNames.filter((projectionKey) => projectionKey === key)).toHaveLength(1);
     }
+  });
+
+  it("registers Discovery's policy projection only under its Discovery source, as its manifest declares", () => {
+    const key = "discovery:platform-policy-document-projection";
+    const discovery = requireSourceContextWakeRegistryEntry("discovery");
+    expect(inventory.projectionsBySource.get("discovery")).toContain(key);
+    expect(sourceContextWakeRegistry.filter((entry) => entry.affectedProjectionNames.includes(key))).toEqual([
+      discovery,
+    ]);
+    expect(discovery.affectedProjectionNames.filter((projectionKey) => projectionKey === key)).toHaveLength(1);
+  });
+
+  it("registers Ordering's policy projection only under its Ordering source, as its manifest declares", () => {
+    const key = "ordering:platform-policy-document-projection";
+    const ordering = requireSourceContextWakeRegistryEntry("ordering");
+    expect(inventory.projectionsBySource.get("ordering")).toContain(key);
+    expect(sourceContextWakeRegistry.filter((entry) => entry.affectedProjectionNames.includes(key))).toEqual([
+      ordering,
+    ]);
+    expect(ordering.affectedProjectionNames.filter((projectionKey) => projectionKey === key)).toHaveLength(1);
   });
 
   it("creates write-side and relay configs from the same source-context entry", () => {

@@ -5,6 +5,7 @@
   "ownedNouns": [
     "user",
     "account",
+    "account-profile-report",
     "account-capability",
     "membership",
     "invitation",
@@ -23,6 +24,7 @@
     "agent-grants",
     "access-hub",
     "accounts",
+    "account-profile-reports",
     "account-capabilities",
     "account-management",
     "users",
@@ -43,7 +45,7 @@
     "ucp-support",
     "ui-support"
   ],
-  "publicExports": [".", "./context", "./routes/*", "./seed-support/*", "./server", "./web"],
+  "publicExports": [".", "./context", "./routes/*", "./seed-support/*", "./server", "./web", "./test-support"],
   "allowedContextDependencies": [],
   "seedRequirements": [],
   "eventReactions": [
@@ -54,10 +56,16 @@
       "filterToEventTypes": true,
       "eventTypes": ["marketplace.listing.created", "marketplace.offer.submitted"],
       "order": 10,
-      "reactionHandlerSetNames": ["identity-founder-claim-reaction"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["identity-founder-claim-reaction"]
+    },
+    {
+      "sourceContextName": "platform-operations",
+      "reactionName": "identity-profile-redaction-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["platform-operations.reported-content.action-recorded"],
+      "order": 20,
+      "reactionHandlerSetNames": ["identity-profile-redaction-reaction"]
     }
   ],
   "projectionGroups": [
@@ -79,6 +87,14 @@
       "projectionName": "identity-founder-claim-reaction",
       "handlerKind": "reaction",
       "sourceContextNames": ["marketplace"],
+      "ownedTables": [],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "identity-profile-redaction-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["platform-operations"],
       "ownedTables": [],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
@@ -149,10 +165,15 @@
       "sourceContextNames": ["identity"],
       "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
       "requiredDuringBootstrap": false,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     }
   ],
   "hostPorts": [
+    {
+      "portName": "identitySourceTopology",
+      "providedBy": "platform-api",
+      "purpose": "Routes acknowledged class-C closure to registered consumer store incarnations. Required membership is retained in canonical source history; unavailable routes leave writers blocked."
+    },
     {
       "portName": "capabilityAdministrationAuthority",
       "providedBy": "platform-api",
@@ -442,6 +463,14 @@
         "ownerSlice": "memberships"
       },
       {
+        "name": "identity.get-api-key",
+        "ownerSlice": "api-keys"
+      },
+      {
+        "name": "identity.list-api-keys",
+        "ownerSlice": "api-keys"
+      },
+      {
         "name": "identity.revoke-api-key",
         "ownerSlice": "api-keys"
       }
@@ -582,8 +611,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts",
-          "bounded-contexts/identity/tests/account-route-loader.test.ts"
+          "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts"
         ]
       }
     },
@@ -1052,6 +1080,23 @@
   ],
   "mutationConsistencyInventory": [
     {
+      "id": "identity.account-profile-report-acknowledgement",
+      "owner": "identity",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/identity/features/account-profile-reports/api/route.ts:POST /:accountId/profile-reports"],
+      "visibleDestination": {
+        "description": "The caller receives only the generic received acknowledgement; there is no follow-up read or disclosure of target eligibility or whether a report was appended."
+      },
+      "proof": {
+        "authoritativeResponse": "submitAccountProfileReport returns the same acknowledgement after the transaction for a new report, an identical replay, a duplicate or an ineligible target, without reading a projection.",
+        "tests": [
+          "bounded-contexts/identity/features/account-profile-reports/api/route.test.ts",
+          "bounded-contexts/identity/features/account-profile-reports/api/account-profile-reports.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "identity.invitation-acceptance-authority-snapshot",
       "owner": "identity",
       "risk": "critical",
@@ -1099,8 +1144,7 @@
         "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#4",
         "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#5",
         "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:Hb573b8e06471#1",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-profile-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/identity/routes/marketplace/account.tsx"
+        "post-form:bounded-contexts/identity/features/accounts/ui/account-profile-page.tsx:H2df726441e2a#1"
       ],
       "portableSurfaces": [
         "bounded-contexts/identity/features/accounts/ui/portable-route.ts#mutatePortableAccountRoute"
@@ -1210,8 +1254,7 @@
         "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#6",
         "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#7",
         "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#8",
-        "route-action:bounded-contexts/identity/routes/admin/users-detail.tsx",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-security.tsx"
+        "route-action:bounded-contexts/identity/routes/admin/users-detail.tsx"
       ],
       "visibleDestination": {
         "routeId": "users-detail",
@@ -1301,8 +1344,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#3",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-security.tsx"
+        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#3"
       ],
       "visibleDestination": {
         "routeId": "account-security",
@@ -1314,8 +1356,7 @@
           "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
           "bounded-contexts/identity/tests/mutation-consistency-route-actions.test.ts",
           "bounded-contexts/identity/tests/account-security-page.test.tsx",
-          "bounded-contexts/identity/features/account-management/api/account-management.db.test.ts",
-          "deployables/marketplace/e2e/account-management-interruption.spec.ts"
+          "bounded-contexts/identity/features/account-management/api/account-management.db.test.ts"
         ]
       }
     },
@@ -1325,8 +1366,7 @@
       "risk": "critical",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#4",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-security.tsx"
+        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#4"
       ],
       "visibleDestination": {
         "routeId": "account-security",
@@ -1398,7 +1438,7 @@
       "surfaces": [
         "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#5",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-team.tsx"
+        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#6"
       ],
       "visibleDestination": {
         "routeId": "account-team",
@@ -1407,7 +1447,7 @@
         "readModelTables": ["identity_invitations"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "Account team invitation forms redirect with Identity command receipts and reload team invitations through the invitation projection freshness route."
+          "behavior": "Account team invitation forms (invite, resend, cancel) redirect with Identity command receipts and reload team invitations through the invitation projection freshness route."
         }
       },
       "proof": {
@@ -1447,8 +1487,7 @@
       "surfaces": [
         "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#4",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-team.tsx"
+        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#4"
       ],
       "visibleDestination": {
         "routeId": "account-team",
@@ -1473,8 +1512,7 @@
         "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#4",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-shipping-addresses.tsx"
+        "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#4"
       ],
       "visibleDestination": {
         "routeId": "account-shipping-addresses",
@@ -1496,8 +1534,7 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/identity/features/consents/ui/consent-history-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/identity/routes/marketplace/account-consents.tsx"
+        "post-form:bounded-contexts/identity/features/consents/ui/consent-history-page.tsx:H2df726441e2a#1"
       ],
       "visibleDestination": {
         "routeId": "account-consents",
@@ -1562,7 +1599,6 @@
         "tests": [
           "bounded-contexts/identity/features/preferences/api/route.test.ts proves closed request validation and authenticated User isolation.",
           "bounded-contexts/identity/features/preferences/api/runtime.db.test.ts proves atomic receipt/business writes, complete-history replay and bounded concurrency.",
-          "deployables/marketplace/app/routes/layout.test.tsx proves the real preference recovery states; bounded-contexts/identity/support/shell-support/ui/user-preferences-account-menu.test.tsx proves User generation isolation.",
           "bounded-contexts/identity/support/shell-support/api/client.test.ts proves identity-preference-write-caller-inventory over tracked and unignored production callers, separately from the shipped app.put census."
         ]
       }
@@ -1593,7 +1629,25 @@
       "proof": {
         "authoritativeResponse": "buildIdentityApi now returns a scoped snapshots array from the command handler results for internal Auth mutations, and createIdentityAuthRequestClient forwards those response snapshots instead of swallowing credential/link results.",
         "tests": [
-          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts proves internal Auth mutation routes return committed aggregate snapshots with id, version, and status."
+          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts proves internal Auth mutation routes return committed aggregate snapshots with id, version, and status.",
+          "bounded-contexts/identity/features/users/api/social-login-ownership.db.test.ts proves the Social Login link route returns the committed User snapshot from its ownership-claim transaction."
+        ]
+      }
+    },
+    {
+      "id": "identity.social-login-subject-resolution",
+      "owner": "identity",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/identity/api.ts:POST /internal/auth/social-login-subjects/resolve"],
+      "visibleDestination": {
+        "description": "Auth receives the Social Login Ownership Claim decision for one provider subject (unclaimed, owned with its User id, or repair-required) from Identity's claim stream after a bounded horizon catch-up; no projection is read and the response grants no Session authority."
+      },
+      "proof": {
+        "authoritativeResponse": "resolveSocialLoginSubject catches up event-store link history past the recorded horizon only when a lock-free probe finds any, then folds the subject's claim stream and returns only the claim decision.",
+        "tests": [
+          "bounded-contexts/identity/features/users/api/social-login-ownership.db.test.ts",
+          "bounded-contexts/auth/support/api-support/social-login-routes.test.ts"
         ]
       }
     },
@@ -1762,8 +1816,10 @@
         "identity.disable-user-auth-method"
       ]
     },
-    "api-keys": { "pending": "#9238" },
-    "api-keys-detail": { "pending": "#9238" },
+    "api-keys": { "tools": ["identity.list-api-keys", "identity.list-users"] },
+    "api-keys-detail": {
+      "tools": ["identity.get-api-key", "identity.get-user-account-link", "identity.revoke-api-key"]
+    },
     "invitations": {
       "tools": [
         "identity.create-and-send-invitation",
@@ -1898,7 +1954,6 @@
         {
           "routeId": "account",
           "routePath": "account",
-          "fileExport": "./routes/marketplace/account",
           "routeType": "route",
           "sourceContext": "identity",
           "delivery": "portable",
@@ -1914,7 +1969,6 @@
             "web": true,
             "mobile": true
           },
-          "pageComponentExport": "AccountProfilePage",
           "portableDataOperations": {
             "load": true,
             "mutation": true
@@ -1923,7 +1977,6 @@
         {
           "routeId": "account-consents",
           "routePath": "account/consents",
-          "fileExport": "./routes/marketplace/account-consents",
           "routeType": "route",
           "sourceContext": "identity",
           "delivery": "server-only",
@@ -1939,7 +1992,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "identity",
             "followUp": "#5238",
@@ -1949,7 +2001,6 @@
         {
           "routeId": "account-shipping-addresses",
           "routePath": "account/shipping-addresses",
-          "fileExport": "./routes/marketplace/account-shipping-addresses",
           "routeType": "route",
           "sourceContext": "identity",
           "delivery": "server-only",
@@ -1965,7 +2016,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "identity",
             "followUp": "#5238",
@@ -1975,7 +2025,6 @@
         {
           "routeId": "account-security",
           "routePath": "account/security",
-          "fileExport": "./routes/marketplace/account-security",
           "routeType": "route",
           "sourceContext": "identity",
           "delivery": "server-only",
@@ -1991,7 +2040,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "identity",
             "followUp": "#5238",
@@ -2001,7 +2049,6 @@
         {
           "routeId": "account-team",
           "routePath": "account/team",
-          "fileExport": "./routes/marketplace/account-team",
           "routeType": "route",
           "sourceContext": "identity",
           "delivery": "server-only",
@@ -2017,7 +2064,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "identity",
             "followUp": "#5238",
@@ -2165,6 +2211,11 @@
       "purpose": "Own private interruption-safe mutation receipts, read-only owner-history lookup, eligibility fences, and the five marketplace form controllers; business facts remain with their existing owners.",
       "expectedConsumers": ["Identity owner APIs", "Identity marketplace account routes"]
     },
+    "account-profile-reports": {
+      "classification": "slice",
+      "purpose": "Own Account Profile Report submission and react to authorized profile display-name redaction actions.",
+      "expectedConsumers": ["Identity API composition", "Identity worker composition"]
+    },
     "access-hub": {
       "classification": "slice",
       "purpose": "Own the account-centric Access home, account hub read model, route behavior, and UI composition across Identity aggregates.",
@@ -2229,7 +2280,7 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide reusable route-support assets shared by identity-owned features and composition seams.",
-      "expectedConsumers": ["accounts", "api-keys", "invitations", "memberships", "users"]
+      "expectedConsumers": ["access-hub", "accounts", "api-keys", "invitations", "memberships", "users"]
     },
     "runtime-support": {
       "classification": "support",
@@ -2238,6 +2289,7 @@
         "access-hub",
         "account-capabilities",
         "account-management",
+        "account-profile-reports",
         "accounts",
         "api-keys",
         "consents",
@@ -2263,7 +2315,7 @@
     "ucp-support": {
       "classification": "support",
       "purpose": "Provide Identity-owned durable Linked Platform Authorization storage while Auth owns the UCP OAuth journey.",
-      "expectedConsumers": ["Auth UCP OAuth routes", "Platform actor resolution"]
+      "expectedConsumers": ["accounts"]
     },
     "ui-support": {
       "classification": "support",

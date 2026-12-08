@@ -35,6 +35,8 @@ on:
           - m50-final-proof
           - scope-sync-batch-preview-probe
           - full-game-start
+          - full-game-preview
+          - full-game-confirm
           - full-game-settle
           - scope-sync-count-lifecycle
           - scrydex-cache-capture
@@ -47,7 +49,7 @@ on:
         default: ""
         type: string
       capture_dispatch_id:
-        description: Count lifecycle only. Canonical host dispatch with server-bound spend and review authority.
+        description: Count lifecycle or bounded refresh. Canonical host dispatch bound to this run's authority/reserve.
         required: false
         default: ""
         type: string
@@ -61,18 +63,28 @@ on:
         required: false
         default: ""
         type: string
+      scrydex_refresh_period_reserve:
+        description: Refresh only. JSON period/run-bound dispatch-log cross-path credit reserve; missing or unknown refuses spend.
+        required: false
+        default: ""
+        type: string
       product_domain:
-        description: full-game-start only. Catalog Scope product domain to batch, e.g. one-piece.
+        description: Whole-game start, preview or confirm. Catalog Scope product domain to batch, e.g. one-piece.
         required: false
         default: ""
         type: string
       language_code:
-        description: full-game-start only. Optional language code; blank batches every language.
+        description: Whole-game start, preview or confirm. Optional language code; blank batches every language.
         required: false
         default: ""
         type: string
       budget:
-        description: full-game-start only. Comma-separated key=value overrides of maxScopesPerTurn, tcgdexRequestLimit, scrydexRateRequestLimit, scrydexRequestLimit, providerFailureThreshold.
+        description: Whole-game start, preview or confirm. Comma-separated key=value overrides of maxScopesPerTurn, tcgdexRequestLimit, scrydexRateRequestLimit, scrydexRequestLimit, providerFailureThreshold. For paid confirm, scrydexRequestLimit must equal the approved L.
+        required: false
+        default: ""
+        type: string
+      approved_preview_fingerprint:
+        description: full-game-confirm only. Exact fingerprint from a confirmable full-game-preview with the approved budget.
         required: false
         default: ""
         type: string
@@ -111,6 +123,7 @@ jobs:
           RUN_SHA: ${{ github.sha }}
           CONFIRMATION: ${{ inputs.confirm }}
           JOURNEY_SCOPE: ${{ inputs.journey_scope }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           ADMIN_WEB_URL: ${{ inputs.admin_web_url }}
           SCRATCH_PARENT: ${{ inputs.scratch_parent }}
         with:
@@ -121,9 +134,13 @@ jobs:
                 expected.toLowerCase() !== process.env.RUN_SHA) {
               core.setFailed('Confirmation and exact immutable expected_sha are required.');
             }
-            if (['full-game-start', 'full-game-settle', 'scope-sync-count-lifecycle', 'scrydex-cache-capture', 'scrydex-coordinate-preview', 'scrydex-force-refresh-bounded'].includes(process.env.JOURNEY_SCOPE) &&
+            if ((process.env.JOURNEY_SCOPE?.startsWith('full-game-') ||
+                ['scope-sync-count-lifecycle', 'scrydex-cache-capture', 'scrydex-coordinate-preview', 'scrydex-force-refresh-bounded'].includes(process.env.JOURNEY_SCOPE)) &&
                 process.env.ADMIN_WEB_URL !== 'https://admin.staging.chasesets.com') {
               core.setFailed('Whole-game and capture journeys require the exact staging origin.');
+            }
+            if (process.env.JOURNEY_SCOPE === 'full-game-confirm' && process.env.RUN_ATTEMPT !== '1') {
+              core.setFailed('Paid whole-game confirmation requires a fresh dispatch, not a rerun.');
             }
             if (process.env.JOURNEY_SCOPE === 'admin-origin-generate-probe') {
               if (process.env.ADMIN_WEB_URL !== 'https://admin.staging.chasesets.com') {
@@ -166,7 +183,7 @@ jobs:
             full-matrix-uat)
               journey_matrix='{"include":[{"journey_scope":"pokemon-matrix"},{"journey_scope":"mtg-matrix"},{"journey_scope":"yugioh-matrix"},{"journey_scope":"one-piece-matrix"},{"journey_scope":"lorcana-matrix"}]}'
               ;;
-            one-piece-launch|lorcana-launch|all-provider-regression|staging-representative-catalog|pokemon-matrix|mtg-matrix|yugioh-matrix|one-piece-matrix|lorcana-matrix|full-game-start|full-game-settle|scope-sync-batch-preview-probe|admin-origin-generate-probe)
+            one-piece-launch|lorcana-launch|all-provider-regression|staging-representative-catalog|pokemon-matrix|mtg-matrix|yugioh-matrix|one-piece-matrix|lorcana-matrix|full-game-start|full-game-preview|full-game-confirm|full-game-settle|scope-sync-batch-preview-probe|admin-origin-generate-probe)
               journey_matrix='{"include":[{"journey_scope":"${{ inputs.journey_scope }}"}]}'
               ;;
             *)
@@ -179,7 +196,7 @@ jobs:
   staging-provider-uat:
     name: Staging Provider Sync UAT (${{ matrix.journey_scope }})
     needs: [admit-reviewed-sha, resolve-provider-uat-plan]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 61
     environment: staging
     if: needs.admit-reviewed-sha.result == 'success' && needs.resolve-provider-uat-plan.result == 'success' && inputs.journey_scope != 'scope-sync-count-lifecycle' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'
@@ -201,6 +218,7 @@ jobs:
       CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: ${{ inputs.product_domain }}
       CATALOG_WHOLE_GAME_LANGUAGE_CODE: ${{ inputs.language_code }}
       CATALOG_WHOLE_GAME_BUDGET: ${{ inputs.budget }}
+      CATALOG_WHOLE_GAME_APPROVED_PREVIEW_FINGERPRINT: ${{ inputs.approved_preview_fingerprint }}
       CATALOG_WHOLE_GAME_BATCH_ID: ${{ inputs.batch_id }}
       CATALOG_WHOLE_GAME_RETRY_FAILED: ${{ inputs.retry_failed }}
       CATALOG_WHOLE_GAME_RESUME_CANCELLED: ${{ inputs.resume_cancelled }}
@@ -286,9 +304,9 @@ jobs:
           retention-days: 30
 
       # Whole-game journeys write one schema-validated, support-safe receipt; it
-      # publishes only when the producing step succeeded and the exact file exists.
+      # preserves failure diagnostics without publishing traces or provider bodies.
       - name: Upload whole-game rehearsal receipt
-        if: steps.provider-uat.outcome == 'success' && startsWith(matrix.journey_scope, 'full-game-')
+        if: ${{ always() && startsWith(matrix.journey_scope, 'full-game-') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: catalog-whole-game-rehearsal-${{ matrix.journey_scope }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -300,7 +318,7 @@ jobs:
     name: Scope Sync Count Lifecycle
     needs: admit-reviewed-sha
     if: needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scope-sync-count-lifecycle'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: staging
     permissions:
@@ -361,7 +379,7 @@ jobs:
     name: Scrydex Coordinate Preview
     needs: admit-reviewed-sha
     if: needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scrydex-coordinate-preview'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: staging
     permissions:
@@ -437,7 +455,7 @@ jobs:
     name: Scrydex Cache Capture
     needs: [admit-reviewed-sha, scrydex-force-refresh-bounded]
     if: ${{ !cancelled() && needs.admit-reviewed-sha.result == 'success' && (inputs.journey_scope == 'scrydex-cache-capture' || (inputs.journey_scope == 'scrydex-force-refresh-bounded' && needs.scrydex-force-refresh-bounded.result == 'success' && needs.scrydex-force-refresh-bounded.outputs.refresh_outcome == 'complete')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: staging
     permissions:
@@ -500,7 +518,7 @@ jobs:
     name: Scrydex Force Refresh (bounded)
     needs: admit-reviewed-sha
     if: needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scrydex-force-refresh-bounded'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: staging
     permissions:
@@ -531,6 +549,8 @@ jobs:
         id: refresh
         timeout-minutes: 9
         env:
+          SCRYDEX_REFRESH_PERIOD_RESERVE: ${{ inputs.scrydex_refresh_period_reserve }}
+          SCRYDEX_REFRESH_DISPATCH_ID: ${{ inputs.capture_dispatch_id }}
           CATALOG_ADMIN_E2E_EMAIL: ${{ vars.CATALOG_ADMIN_E2E_EMAIL || secrets.PLATFORM_ADMIN_EMAIL || '' }}
           CATALOG_ADMIN_E2E_PASSWORD: ${{ secrets.CATALOG_ADMIN_E2E_PASSWORD || secrets.PLATFORM_ADMIN_PASSWORD || '' }}
           GH_TOKEN: ${{ github.token }}
@@ -539,8 +559,7 @@ jobs:
       - name: Validate bounded refresh receipt
         id: refresh-receipt
         if: ${{ always() && steps.refresh.outcome != 'skipped' }}
-        run: |
-          node --input-type=module -e "import fs from 'node:fs'; import { validateScrydexOptionRefreshReceipt } from './bounded-contexts/catalog/features/scope-sync-batches/domain/scrydex-option-refresh.ts'; const p = fs.existsSync('artifacts/catalog-scrydex-option-refresh/receipt.json') ? 'artifacts/catalog-scrydex-option-refresh/receipt.json' : 'artifacts/catalog-scrydex-option-refresh-diagnostic/receipt.json'; const r = JSON.parse(fs.readFileSync(p)); const e = validateScrydexOptionRefreshReceipt(r); if (e.length) throw new Error(e.join(';')); fs.appendFileSync(process.env.GITHUB_OUTPUT, 'refresh_outcome=' + r.outcome + '\\n');"
+        run: pnpm exec tsx scripts/catalog-staging-scrydex-option-refresh.mjs validate
       - name: Upload complete bounded refresh receipt
         if: ${{ always() && steps.refresh-receipt.outcome == 'success' && steps.refresh-receipt.outputs.refresh_outcome == 'complete' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

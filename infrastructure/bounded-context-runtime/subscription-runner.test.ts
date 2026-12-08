@@ -455,9 +455,6 @@ describe("bounded context subscription runner", () => {
       reactionName: "send-welcome-email",
       subscriptionVersion: 3,
       reactionHandlerSetNames: ["send-welcome-email"],
-      idempotencyPolicy: "idempotent-command-dispatch",
-      retryPolicy: "retry-from-last-checkpoint",
-      failurePolicy: "surface-as-reaction-failure",
     } as const satisfies BcEventReactionDeclaration;
     const notificationModule = Object.assign(
       {
@@ -1053,6 +1050,72 @@ describe("bounded context subscription runner", () => {
     expect(getBlockedStreamStore(targetPool).get(`${projectionKey}:${streamId}`)?.state).toBe("resolved");
   });
 
+  it("window B: returns its own durable checkpoint when an older refresh finishes during its source-head read", async () => {
+    const sourcePool = createMockPool();
+    const targetPool = createMockPool();
+    const subscription = {
+      subscriptionName: "synthetic.target-projection",
+      sourceContextName: "synthetic-source",
+      projectionName: "synthetic-target-projection",
+      subscriptionVersion: 1,
+      handlers: {},
+      eventTypes: ["synthetic.event"],
+    };
+    const checkpointKey = createCheckpointKey(subscription);
+    getCheckpointStore(targetPool).set(checkpointKey, "0");
+    sourceHeadByPool.set(sourcePool, "9");
+    const olderErrorSummary = createPassBarrier();
+    const decisionSourceHead = createPassBarrier();
+    const targetQuery = targetPool.query.bind(targetPool);
+    let summaryReads = 0;
+    vi.spyOn(targetPool, "query").mockImplementation(async (sql, params) => {
+      const result = await targetQuery(sql, params);
+      if (sql.includes("AS blocked_stream_count") && ++summaryReads === 1) {
+        await olderErrorSummary.wait();
+      }
+      return result;
+    });
+    const sourceQuery = sourcePool.query.bind(sourcePool);
+    let headReads = 0;
+    vi.spyOn(sourcePool, "query").mockImplementation(async (sql, params) => {
+      const result = await sourceQuery(sql, params);
+      if (sql.includes("pg_sequence_last_value") && ++headReads === 1) {
+        await decisionSourceHead.wait();
+      }
+      return result;
+    });
+    const runner = createSubscriptionRunner("synthetic-target", targetPool as never, sourcePool as never, subscription);
+
+    const olderRefresh = runner.refreshStatus();
+    await olderErrorSummary.entered;
+    getCheckpointStore(targetPool).set(checkpointKey, "4");
+    const decisionRefresh = runner.refreshStatus();
+    await decisionSourceHead.entered;
+    olderErrorSummary.release();
+    const olderStatus = await olderRefresh;
+    decisionSourceHead.release();
+    const decisionStatus = await decisionRefresh;
+
+    expect(olderStatus).toMatchObject({
+      lastGlobalPosition: "0",
+      sourceHeadGlobalPosition: "9",
+      outstandingEventCount: "9",
+    });
+    expect(decisionStatus).toMatchObject({
+      checkpointKey,
+      initialized: true,
+      recoveryRequired: false,
+      lastGlobalPosition: "4",
+      sourceHeadGlobalPosition: "9",
+      outstandingEventCount: "5",
+      sourceLagEventCount: "5",
+      blockedStreamCount: 0,
+      poisonEventCount: 0,
+    });
+    expect(summaryReads).toBe(2);
+    expect(headReads).toBe(2);
+  });
+
   it("refreshes source lag without scanning applicable event lag", async () => {
     const sourcePool = createMockPool();
     const targetPool = createMockPool();
@@ -1094,16 +1157,19 @@ describe("bounded context subscription runner", () => {
         "inventory.reservation.confirmed": async () => undefined,
       },
       eventTypes: ["inventory.reservation.confirmed"],
-      idempotencyPolicy: "idempotent-command-dispatch",
-      retryPolicy: "retry-from-last-checkpoint",
-      failurePolicy: "surface-as-reaction-failure",
     });
 
     expect(runner.handlerKind).toBe("reaction");
     expect(runner.checkpointKey).toBe("ordering-inventory-reservation-outcomes:inventory:v1");
     expect(runner.getStatus()).toMatchObject({
+      checkpointKey: "ordering-inventory-reservation-outcomes:inventory:v1",
+      subscriptionName: "ordering.inventory-reservation-outcomes",
       handlerKind: "reaction",
       projectionName: "ordering-inventory-reservation-outcomes",
+      sourceContextName: "inventory",
+      targetContextName: "ordering",
+      subscriptionVersion: 1,
+      state: "idle",
     });
   });
 
@@ -2597,7 +2663,7 @@ describe("bounded context subscription runner", () => {
     expect(getCheckpointStore(targetPool).get(runner.checkpointKey)).toBe("0");
   });
 
-  it("revokes initialized status when a persisted zero loses its recovery marker without repairing it", async () => {
+  it("keeps a markerless zero checkpoint initialized without rewriting it while idle", async () => {
     const sourcePool = createMockPool();
     const targetPool = createMockPool();
     const runner = createSubscriptionRunner("target", targetPool as never, sourcePool as never, {
@@ -2617,8 +2683,12 @@ describe("bounded context subscription runner", () => {
       }
       return query(sql, params);
     });
-    await expect(runner.runOnce()).rejects.toThrow("committed projection group reset");
-    expect(runner.getStatus()).toMatchObject({ initialized: false, recoveryRequired: true });
+    await expect(runner.runOnce()).resolves.toMatchObject({
+      processed: 0,
+      lastGlobalPosition: "0",
+      state: "caught-up",
+    });
+    expect(runner.getStatus()).toMatchObject({ initialized: true, recoveryRequired: false });
     expect(getCheckpointWriteCountStore(targetPool).get(runner.checkpointKey)).toBe(1);
   });
 

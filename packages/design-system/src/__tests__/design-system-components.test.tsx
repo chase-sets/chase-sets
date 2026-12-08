@@ -37,7 +37,6 @@ import {
 import { CheckoutConfirmationPanel, CheckoutStateNotice, CheckoutSummaryPanel } from "../components/checkout";
 import {
   Accordion,
-  AccordionOptionTrigger,
   Badge,
   Banner,
   Dialog,
@@ -73,13 +72,10 @@ import { Reveal, Stagger, ViewTransition } from "../motion/primitives";
 import { ChaseSetsLogo, chaseSetsLogoSvg } from "../brand/chase-sets-logo";
 import {
   AdminShell,
-  CommerceActionBar,
-  CommerceBottomSheet,
   CommerceSheet,
   MarketStatusBadge,
   MarketplaceFacetRail,
   MarketplaceFacetStrip,
-  MarketplaceMarketSummary,
   MarketplaceProductCard,
   MarketplaceShell,
   NotificationCenterSheet,
@@ -1617,73 +1613,6 @@ describe("design system components", () => {
     expect(badgeMarkup).toContain("<svg");
   });
 
-  it("renders marketplace market summaries as compact buyer signals", () => {
-    const markup = renderToString(
-      <MarketplaceMarketSummary
-        price="$21.50"
-        note="Raw / Excellent"
-        facts={[
-          { label: "Available", value: "3" },
-          { label: "Sellers", value: "1" },
-        ]}
-      />,
-    );
-
-    expect(markup).toContain("$21.50");
-    expect(markup).toContain("Raw / Excellent");
-    expect(markup).toContain("Available");
-    expect(markup).toContain("Sellers");
-  });
-
-  it("renders commerce action bars with optional intent controls", () => {
-    const markup = renderToString(
-      <CommerceActionBar
-        intentControl={
-          <SegmentedControl
-            fullWidth
-            aria-label="Choose intent"
-            items={[
-              { value: "buy", label: "Buy" },
-              { value: "sell", label: "Sell" },
-            ]}
-            value="buy"
-          />
-        }
-        summary="Raw / Near Mint"
-        primaryAction={<button type="button">Buy</button>}
-        secondaryAction={<button type="button">Make offer</button>}
-      />,
-    );
-
-    expect(markup).toContain("Choose intent");
-    expect(markup).toContain("Raw / Near Mint");
-    expect(markup).toContain("Make offer");
-  });
-
-  it("renders commerce bottom sheets with form footer actions", () => {
-    render(
-      <ChaseRoot>
-        <CommerceBottomSheet
-          open
-          title="Buy selected product"
-          description="Raw / Near Mint"
-          footer={
-            <Button form="commerce-form" type="submit">
-              Buy now
-            </Button>
-          }
-        >
-          <form id="commerce-form">Quantity</form>
-        </CommerceBottomSheet>
-      </ChaseRoot>,
-    );
-
-    const bottomSheet = screen.getByRole("dialog", { name: "Buy selected product" });
-    expect(within(bottomSheet).getByText("Quantity")).toBeTruthy();
-    expect(within(bottomSheet).getByRole("button", { name: "Buy now" })).toBeTruthy();
-    expect(within(bottomSheet).getByText("Quantity").parentElement?.className).toContain("panel-edge-scroll-area");
-  });
-
   it("renders responsive commerce and edit sheets", () => {
     const { unmount } = render(
       <ChaseRoot>
@@ -1970,10 +1899,22 @@ describe("design system components", () => {
   it("renders Rating with correct number of stars", () => {
     const markup = renderToString(<Rating value={3} max={5} label="Product rating" />);
 
-    expect(markup).toContain('aria-label="Product rating"');
+    expect(markup).toContain('role="img" aria-label="Product rating: 3 out of 5"');
     // 3 filled stars have fill="currentColor", 2 empty stars do not
     const filledCount = (markup.match(/fill="currentColor"/g) || []).length;
     expect(filledCount).toBe(3);
+  });
+
+  it("says a read-only Rating's value to assistive technology", () => {
+    render(
+      <ChaseRoot>
+        <Rating value={4} />
+        <Rating value={2} valueText="2 von 5 Sternen" />
+      </ChaseRoot>,
+    );
+
+    expect(screen.getByRole("img", { name: "Rating: 4 out of 5" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "2 von 5 Sternen" })).toBeTruthy();
   });
 
   it("renders interactive Rating with radio role", () => {
@@ -2164,26 +2105,6 @@ describe("design system components", () => {
     } finally {
       rect.mockRestore();
     }
-  });
-
-  it("aligns section-list option icons with the trigger title", () => {
-    const { container } = render(
-      <ChaseRoot>
-        <AccordionOptionTrigger
-          icon="cart"
-          title="Add to cart"
-          description="Save this exact selection and continue shopping."
-          active
-        />
-      </ChaseRoot>,
-    );
-
-    expect(screen.getByText("Add to cart")).toBeTruthy();
-    const classNames = Array.from(container.querySelectorAll("span"))
-      .map((element) => element.className)
-      .join(" ");
-    expect(classNames).toContain("grid-cols-[1rem_minmax(0,1fr)]");
-    expect(classNames).toContain("mt-0.5");
   });
 
   it("renders progressive disclosure with a visible summary and controlled state", async () => {

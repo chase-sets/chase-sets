@@ -12,10 +12,10 @@ claimCategories: ["fees", "protection"]
 promiseTable:
   - claim: Published fee figures resolve from the current ratified policy documents.
     issues: ["#4353"]
-    tests: ["bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx"]
+    tests: ["bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts", "bounded-contexts/public-presence/features/help/domain/resolve-article-policy-values.test.ts"]
   - claim: Access follows the waitlist, numbered beta invite waves, then open signup, with no promised dates.
     issues: ["#8371"]
-    tests: ["bounded-contexts/public-presence/features/waitlist/ui/public-pages.test.tsx"]
+    tests: ["bounded-contexts/public-presence/features/waitlist/domain/wave-policy.test.ts", "bounded-contexts/auth/support/api-support/register-routes.test.ts"]
   - claim: Every order includes a 1% Order Protection reserve contribution without a separate buyer fee line.
     issues: ["#4098"]
     tests: ["bounded-contexts/ordering/features/orders/domain/policies.test.ts", "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.test.ts"]
@@ -54,7 +54,7 @@ Every order includes Order Protection — funded at 1% of item value and never i
 
 ## Graded cards
 
-Beta supports graded-card listings — PSA, BGS, CGC, and SGC certification numbers, validated, with slab photos required.
+Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company.
 
 ## Open offers
 

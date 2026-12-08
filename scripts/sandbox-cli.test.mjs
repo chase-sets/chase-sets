@@ -468,29 +468,32 @@ describe("sandbox garbage collection", () => {
     expect(destructiveCalls()).toEqual([]);
   });
 
-  it("removes fully owned detached resources by canonical volume name and exact network ID", async () => {
-    const volume = resourceRecord({
-      type: "volume",
-      projectName: "chase-sets-orphan",
-      worktree: "c:/repos/deleted",
-      kind: "chase-sets-postgres-dev-data",
-    });
-    const network = resourceRecord({
-      type: "network",
-      projectName: "chase-sets-orphan",
-      worktree: "c:/repos/deleted",
-      kind: "default",
-      id: hexId("6"),
-    });
-    installSandboxHarness({ volumes: [volume], networks: [network] });
+  it.each(["gc", "clean-all"])(
+    "%s removes fully owned detached resources by canonical volume name and exact network ID",
+    async (command) => {
+      const projectName = "chase-sets-orphan";
+      const worktree = "c:/repos/deleted";
+      const volumes = ["chase-sets-postgres-dev-data", "chase-sets-postgres-18-dev-data"].map((kind) =>
+        resourceRecord({ type: "volume", projectName, worktree, kind }),
+      );
+      const network = resourceRecord({
+        type: "network",
+        projectName,
+        worktree,
+        kind: "default",
+        id: hexId("6"),
+      });
+      installSandboxHarness({ volumes, networks: [network] });
 
-    await runSandboxCommand("gc");
+      await runSandboxCommand(command);
 
-    expect(destructiveCalls().map(({ args }) => args)).toEqual([
-      ["volume", "rm", volume.name],
-      ["network", "rm", network.id],
-    ]);
-  });
+      expect(destructiveCalls().map(({ args }) => args)).toEqual([
+        ...volumes.map(({ name }) => ["volume", "rm", name]),
+        ["network", "rm", network.id],
+      ]);
+      expect(process.exitCode).toBe(originalExitCode);
+    },
+  );
 
   it("does not authorize project-label-only resources", async () => {
     const volume = resourceRecord({

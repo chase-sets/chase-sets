@@ -73,9 +73,6 @@ const canonicalReserveZeroConsumerExports = [
   "layoutWidthClasses",
   "MarketplaceActionSheet",
   "MarketplaceFacetStrip",
-  "MarketplaceProductCard",
-  "MarketplaceProductCommerceRail",
-  "MarketplaceProductMobileActionDock",
   "Menu",
   "MessageThreadPreview",
   "NavigationDrawer",
@@ -148,8 +145,34 @@ const canonicalReserveZeroConsumerExports = [
   reason: "canonical design-system reserve surface; no production consumer yet",
 }));
 
+// The item page was these exports' only consumer; it left with marketplace-web and the
+// Corten marketplace draws its own markup. They are queued for deletion with the
+// other React code only marketplace-web reached.
+const retiredConsumerZeroConsumerExports = ["OrderProtectionBadge", "TrustBadge"].map((symbol) => ({
+  symbol,
+  reason: "only consumer was marketplace-web's item page, removed with that deployable; queued for deletion in #12102",
+}));
+
+const retiredPublicWebZeroConsumerExports = [
+  "HoneypotInput",
+  "MarketingImageHero",
+  "MobileStickyBar",
+  "MobileStickyInset",
+  "SkipLink",
+  "SplitPane",
+  "Stagger",
+  "StickyBar",
+  "ToneIcon",
+].map((symbol) => ({
+  symbol,
+  reason:
+    "only consumer was the public-presence feature UI public-web rendered, removed after that deployable; queued for deletion in #12141",
+}));
+
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
+  ...retiredConsumerZeroConsumerExports,
+  ...retiredPublicWebZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:
@@ -175,6 +198,21 @@ const defaultAllowedZeroConsumerExports = [
   {
     symbol: "Sparkline",
     reason: "m111 chart primitive (#4306); first consumer is the item-detail market panel (#4307), landing after this",
+  },
+  {
+    symbol: "embeddedSurfaceThemeSnapshot",
+    reason:
+      "#11183 removed custom Stripe appearance, its last production consumer; the neutral embedded-surface-theme/v1 snapshot stays per that issue's AC-03/AC-04 scope until a separate removal",
+  },
+  {
+    symbol: "observeEmbeddedSurfaceTheme",
+    reason:
+      "#11183 removed custom Stripe appearance, its last production consumer; the neutral embedded-surface-theme/v1 scope observer stays per that issue's AC-03/AC-04 scope until a separate removal",
+  },
+  {
+    symbol: "resolveEmbeddedSurfaceTheme",
+    reason:
+      "#11183 removed custom Stripe appearance, its last production consumer; the neutral embedded-surface-theme/v1 resolver stays per that issue's AC-03/AC-04 scope until a separate removal",
   },
 ];
 

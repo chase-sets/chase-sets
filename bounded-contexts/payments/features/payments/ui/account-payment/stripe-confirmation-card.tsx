@@ -23,11 +23,7 @@ import {
   Stack,
   Surface,
   Text,
-  resolveEmbeddedSurfaceTheme,
-  observeEmbeddedSurfaceTheme,
-  embeddedSurfaceThemeSnapshot,
 } from "@chase-sets/design-system";
-import { createStripeElementsAppearance } from "@chase-sets/stripe-appearance";
 import { createPaymentsApiClient } from "../../../../client";
 import type { PaymentElementDefaultValues } from "./account-payment-contracts";
 
@@ -51,9 +47,8 @@ const POLL_MAX_DURATION_MS = 5 * 60_000;
 
 // Stripe attaches no deadline of its own to `loadStripe()` or
 // `loadActions()`, so a provider-side stall leaves this surface busy forever.
-// The account-payment UAT holds the embed to a fixed 60-second readiness
-// ceiling (`deployables/marketplace/e2e/account-payment-stripe-embed.uat.spec.ts`);
-// terminate initialization at half of it — far longer than any healthy
+// The account-payment UAT held the embed to a fixed 60-second readiness
+// ceiling; terminate initialization at half of it — far longer than any healthy
 // Stripe.js load, and early enough that the safe error is on screen well
 // inside the ceiling instead of an indefinite skeleton.
 export const STRIPE_INITIALIZATION_DEADLINE_MS = 30_000;
@@ -73,9 +68,11 @@ type ConfirmPhase = "idle" | "confirming" | "processing";
 export function StripeConfirmationCard({
   payment,
   defaultValues,
+  statusOnly = false,
 }: {
   payment: StripeConfirmablePayment;
   defaultValues: PaymentElementDefaultValues | null;
+  statusOnly?: boolean;
 }) {
   const revalidator = useRevalidator();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -87,36 +84,17 @@ export function StripeConfirmationCard({
   // refused the defaultValues email; the confirm must then not resend it.
   const sessionOwnsEmailRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [appearanceVersion, setAppearanceVersion] = useState(0);
   const [isReady, setIsReady] = useState(false);
   const [confirmPhase, setConfirmPhase] = useState<ConfirmPhase>("idle");
   const buyerEmail = defaultValues?.billingDetails.email.trim() || null;
   const defaultValuesKey = JSON.stringify(defaultValues);
-  const missingBuyerEmail = payment.status === "pending-confirmation" && !buyerEmail;
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) {
-      return;
-    }
-
-    let currentSnapshot = embeddedSurfaceThemeSnapshot({ scope: container });
-
-    return observeEmbeddedSurfaceTheme({ scope: container }, () => {
-      const nextSnapshot = embeddedSurfaceThemeSnapshot({ scope: container });
-      if (nextSnapshot === currentSnapshot) {
-        return;
-      }
-
-      currentSnapshot = nextSnapshot;
-      setAppearanceVersion((version) => version + 1);
-    });
-  }, []);
+  const missingBuyerEmail = !statusOnly && payment.status === "pending-confirmation" && !buyerEmail;
 
   useEffect(() => {
     const container = containerRef.current;
     if (
       payment.status !== "pending-confirmation" ||
+      statusOnly ||
       !payment.processor_client_secret ||
       !payment.processor_publishable_key ||
       missingBuyerEmail ||
@@ -181,21 +159,11 @@ export function StripeConfirmationCard({
         }
 
         const clientSecret = payment.processor_client_secret!;
-        const stripeElementsAppearance = createStripeElementsAppearance({
-          theme: resolveEmbeddedSurfaceTheme({ scope: container }),
-        });
-        const checkoutElementsAppearance = createStripeElementsAppearance({
-          includeRules: false,
-          theme: resolveEmbeddedSurfaceTheme({ scope: container }),
-        });
         // Custom Checkout (Checkout Session client secrets, prefixed `cs_`) carries buyer
         // defaultValues on the SDK itself; the Payment Element path carries them per-element.
         let checkout = clientSecret.startsWith("cs_")
           ? stripe.initCheckoutElementsSdk({
               clientSecret,
-              elementsOptions: {
-                appearance: checkoutElementsAppearance,
-              },
               defaultValues: buyerEmail ? { email: buyerEmail } : undefined,
             })
           : null;
@@ -207,7 +175,6 @@ export function StripeConfirmationCard({
           ? null
           : stripe.elements({
               clientSecret,
-              appearance: stripeElementsAppearance,
             });
         const wallets: StripePaymentElementOptions["wallets"] = {
           applePay: "auto",
@@ -259,9 +226,6 @@ export function StripeConfirmationCard({
           destroyMountedElement();
           checkout = stripe.initCheckoutElementsSdk({
             clientSecret,
-            elementsOptions: {
-              appearance: checkoutElementsAppearance,
-            },
           });
           paymentElement = checkout.createPaymentElement({ wallets });
           paymentElement.mount(container);
@@ -328,34 +292,8 @@ export function StripeConfirmationCard({
     payment.processor_client_secret,
     payment.processor_publishable_key,
     payment.status,
+    statusOnly,
   ]);
-
-  // Theme changes restyle the mounted Payment Element in place. Remounting here
-  // would destroy whatever the buyer has already typed.
-  useEffect(() => {
-    if (appearanceVersion === 0 || !isReady) {
-      return;
-    }
-
-    const container = containerRef.current;
-    if (!container) {
-      return;
-    }
-
-    if (checkoutRef.current) {
-      checkoutRef.current.changeAppearance(
-        createStripeElementsAppearance({
-          includeRules: false,
-          theme: resolveEmbeddedSurfaceTheme({ scope: container }),
-        }),
-      );
-      return;
-    }
-
-    void elementsRef.current?.update({
-      appearance: createStripeElementsAppearance({ theme: resolveEmbeddedSurfaceTheme({ scope: container }) }),
-    });
-  }, [appearanceVersion, isReady]);
 
   useEffect(() => {
     if (payment.status !== "pending-confirmation") {
@@ -475,6 +413,16 @@ export function StripeConfirmationCard({
   // renders. Tying the skeleton and `aria-busy` to "not ready" alone left a
   // stalled provider advertising work still in progress with no way out.
   const isInitializingProvider = !isReady && !errorMessage;
+
+  if (statusOnly) {
+    return (
+      <Banner
+        tone="info"
+        title={t("payments.routes.marketplace.accountPayment.payment.in.progress")}
+        description={t("payments.routes.marketplace.accountPayment.the.payment.is.being.updated.by")}
+      />
+    );
+  }
 
   const confirmButtonLabel =
     confirmPhase === "processing"

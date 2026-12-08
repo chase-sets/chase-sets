@@ -51,7 +51,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts:4-15 (payout-setup requirement groups, including identity-and-business)",
           "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts:83,186 (identity-and-business requirement id)",
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:75-77,186-189 (SuspendAccount command and active-only precondition)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:82-85,220-222 (SuspendAccount command and active-only precondition)",
           "bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.ts:113-195,200-283 (partial velocity/threshold signals, per #5685's INFORM findings)",
         ],
         openQuestions: [
@@ -74,7 +74,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
             assertion:
               "An account-level suspend/reactivate capability exists and is available as the mechanism behind any verification-driven suspension.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:75-82,186-207 (SuspendAccount/ReactivateAccount commands and preconditions)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:82-89,220-245 (SuspendAccount/ReactivateAccount commands and preconditions)",
           },
           {
             assertion:
@@ -88,17 +88,17 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
       id: "listing-obligations",
       title: "Listing obligations",
       draftText:
-        "Every listing you publish must describe a specific item you are offering for sale accurately, including its condition, using the condition scale and photo-evidence requirements in Chase Sets' Condition and photo standards help article and the listing composer's active evidence policy. A listing may only be created against an existing Chase Sets catalog entry for the product being sold; Chase Sets does not support free-text or off-catalog listings, and you are responsible for selecting the catalog entry that correctly matches the item.\n\nIf your item is professionally graded, you must list it as a graded item and provide accurate grading-company, grade, and certification details; Chase Sets validates certification numbers against the format published by supported grading companies but does not independently authenticate the card or the grading company's assessment. Listings above the price and evidence thresholds in the active Listing Evidence Policy carry additional photo and seller-trust requirements before they may go live, and the listing composer will not let you publish until those requirements are met.\n\nYou represent that you own or otherwise have the legal right to sell each item you list, that you currently possess it or have immediate access to it, and that you are not listing an item you do not yet have in hand or expect to acquire only after a sale. You are responsible for keeping your listed quantities in step with what you actually hold, and for promptly pausing or withdrawing a listing you can no longer fulfill.",
+        "Every listing you publish must describe a specific item you are offering for sale accurately, including its condition, using the condition scale and photo-evidence requirements in Chase Sets' Condition and photo standards help article and the listing composer's active evidence policy. A listing may only be created against an existing Chase Sets catalog entry for the product being sold; Chase Sets does not support free-text or off-catalog listings, and you are responsible for selecting the catalog entry that correctly matches the item.\n\nIf your item is professionally graded, you must list it as a graded item and provide accurate grading-company, grade, and certification details; a certification number is required for a graded listing, and Chase Sets may check it against a format set in the active Listing Evidence Policy, but Chase Sets does not independently authenticate the card or the grading company's assessment. Listings above the price and evidence thresholds in the active Listing Evidence Policy carry additional photo and seller-trust requirements before they may go live, and the listing composer will not let you publish until those requirements are met.\n\nYou represent that you own or otherwise have the legal right to sell each item you list, that you currently possess it or have immediate access to it, and that you are not listing an item you do not yet have in hand or expect to acquire only after a sale. You are responsible for keeping your listed quantities in step with what you actually hold, and for promptly pausing or withdrawing a listing you can no longer fulfill.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
           "Incorporate condition-standard and Listing Evidence Policy accuracy requirements by reference, state the closed-catalog listing rule, and state a physical-possession/no-drop-shipping representation as a seller warranty rather than a platform-verified control.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts:478-588 (photo requirements for top raw conditions and graded listings; seller-trust price gating)",
+          "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts:535-646 (photo requirements for top raw conditions and graded listings; seller-trust price gating)",
           "bounded-contexts/marketplace/features/listings/domain/listing-evidence-readiness.test.ts (publication blocked until evidence/seller-trust requirements are satisfied)",
-          'bounded-contexts/marketplace/features/listings/api/runtime.ts:818,1420,1651 (assert(supply, "Inventory item not found.") — a listing requires an existing catalog-linked inventory row)',
-          "bounded-contexts/marketplace/features/listings/api/runtime.ts:1302-1316 (catalog_catalog_item_id persisted per listing)",
+          'bounded-contexts/marketplace/features/listings/api/runtime.ts:1979-1982 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
+          "bounded-contexts/marketplace/features/listings/api/runtime.ts:1735-1765 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
           "bounded-contexts/public-presence/features/help/domain/articles/condition-and-photo-standards.en.md",
         ],
         openQuestions: [],
@@ -106,7 +106,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           {
             assertion:
               "Listings can only be created against an existing catalog entry; there is no free-text or off-catalog listing path.",
-            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:818,1420,1651,1302-1316",
+            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:1979-1982,1735-1765",
           },
           {
             assertion:
@@ -203,7 +203,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/help/domain/articles/getting-paid.en.md",
-          "infrastructure/stripe-payments/index.ts:1669-1693",
+          "infrastructure/stripe-payments/index.ts:1681-1697",
           "infrastructure/stripe-connect/index.ts:1100-1160",
           "bounded-contexts/public-presence/features/help/domain/articles/order-protection.en.md",
           "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:681-694 (payout requests blocked while readiness is not ready)",
@@ -309,7 +309,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           "Describe the shipped account-suspension/reactivation/closure state machine and the shipped listing-report moderation ladder as platform enforcement capabilities, and state a support-contact reconsideration path while flagging the absence of a structured in-product appeal workflow.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:34-42,75-85,133-135,186-218,301-306,403-440 (Account enforcement commands, events, retained action state, and active/suspended/closed lifecycle)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:32-43,82-93,159-161,220-256,345-350,454-492 (Account enforcement commands, events, retained action state, and active/suspended/closed lifecycle)",
           "bounded-contexts/platform-operations/features/reported-content/api/contracts.ts:1-39 (dismiss/contact-seller/unlist/escalate-account-suspension moderation actions)",
           "bounded-contexts/platform-operations/features/reported-content/read-model/projection.ts:141-166 (statusByAction projection)",
           "bounded-contexts/marketplace/GLOSSARY.md (Seller Listing Availability)",
@@ -324,7 +324,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
             assertion:
               "Account suspension, reactivation, and closure are separate event-sourced facts with a closed provenance reason and stable action identity; this recording does not add an appeal workflow or change who may enforce.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:4,75-85,133-135 (AccountSuspendedEvent/AccountReactivatedEvent/AccountClosedEvent publish AccountEnforcementData)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:82-93,159-161,220-256 (AccountSuspendedEvent/AccountReactivatedEvent/AccountClosedEvent publish AccountEnforcementData)",
           },
           {
             assertion:
@@ -370,15 +370,18 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
       id: "governing-law",
       title: "Governing law and dispute forum",
       draftText:
-        "This Agreement is between you and Chase Sets Limited, registered in Wichita, Kansas, and is governed by the laws of the State of Kansas, without regard to conflict-of-law rules, except that the Dispute resolution subject above governs how disputes are resolved. Any small-claims or court action permitted by that subject must be brought in the state and federal courts located in Kansas.\n\nNotices under this Agreement, including the informal-dispute notice and arbitration opt-out described in the Dispute resolution subject, must be sent in writing to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to [NOTICE-EMAIL].",
+        "This Agreement is between you and Chase Sets Limited, registered in Wichita, Kansas, and is governed by the laws of the State of Kansas, without regard to conflict-of-law rules, except that the Dispute resolution subject above governs how disputes are resolved. Any small-claims or court action permitted by that subject must be brought in the state and federal courts located in Kansas.\n\nNotices under this Agreement, including the informal-dispute notice and arbitration opt-out described in the Dispute resolution subject, must be sent in writing to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to legal@chasesets.com.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
-          "Align the entity, governing-law state, courts and mailing notice address with the Terms of Service and #5677, retaining [NOTICE-EMAIL] because that fact remains pending.",
-        decisionRefs: [5677],
-        productTruthRefs: [],
+          "Align the entity, governing-law state, courts and mailing notice address with the Terms of Service and the ratified contracting decision, and the legal-notice email with Todd's recorded selection.",
+        decisionRefs: [5677, 8668, 10299],
+        productTruthRefs: [
+          "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+          "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
+        ],
         openQuestions: [
-          "#5677 did not supply a dedicated legal-notice email; [NOTICE-EMAIL] remains pending, as in the Terms of Service. Counsel must confirm the final governing-law and forum language before publication.",
+          "Counsel must confirm the final governing-law and forum language before publication.",
           "Initial rollout jurisdictions (#5678: US, all 50 states + DC) are carried in the artifact's rolloutJurisdictionsOrProductLimits metadata field at publication time, not in this subject's prose.",
         ],
         assumptions: [

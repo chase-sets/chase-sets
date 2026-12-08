@@ -86,29 +86,34 @@ import {
   assertWholeGameOrigin,
   readBeforeWholeGameDeadline,
   wholeGameStagingOrigin,
+  assertPaidWholeGameConfirmation,
+  assertPaidWholeGamePreview,
   assertPublishPreviewGuard,
   assertRequestedBatch,
+  parseApprovedWholeGameFingerprint,
   parseProviderParticipation,
   parseWholeGameSettleInput,
   parseWholeGameStartInput,
   planScopePromotion,
   planWholeGameSettle,
+  scopePromotionCheckpoint,
   promotedCatalogItems,
-  publishFilters,
   readAllCompletedPromoteJobs,
   startConfirmationRefusal,
   validateWholeGameReceipt,
   wholeGameJourneyScopes,
   wholeGameReceiptPath,
   wholeGameReceiptSchemaVersion,
+  wholeGamePromotionFailure,
   type WholeGameBatchView,
   type WholeGameJobPage,
   type WholeGameJourneyScope,
   type WholeGamePreviewRecord,
   type WholeGamePromoteJob,
-  type WholeGamePublishFilter,
+  type WholeGamePublishDraft,
   type WholeGamePublishPreview,
   type WholeGameReceipt,
+  type WholeGameScopeProgress,
   type WholeGameSettleInput,
   type WholeGameStartInput,
 } from "./support/whole-game-rehearsal";
@@ -3587,6 +3592,9 @@ test.describe("catalog staging provider sync UAT", () => {
 
     if (isWholeGameJourneyScope(providerUatJourneyScope)) {
       if (testInfo.retry > 0) throw new WholeGameRehearsalRefusal("automatic-retry-refused");
+      if (providerUatJourneyScope === "full-game-confirm" && process.env.GITHUB_RUN_ATTEMPT !== "1") {
+        throw new WholeGameRehearsalRefusal("paid-confirm-rerun-refused");
+      }
       await signInWholeGame(page, process.env.ADMIN_WEB_URL ?? "");
       // Live-run boundary receipts (#9957): emitted only here, never from shared sign-in helpers.
       const boundary = `[catalog-staging-provider-uat] journey=${providerUatJourneyScope} run=${process.env.GITHUB_RUN_ID ?? ""} sha=${process.env.GITHUB_SHA ?? ""}`;
@@ -3596,6 +3604,7 @@ test.describe("catalog staging provider sync UAT", () => {
         page,
         providerUatJourneyScope,
         startedAt + testInfo.timeout - wholeGameDeadlineMarginMs,
+        writeWholeGameReceipt,
       );
       writeWholeGameReceipt(receipt);
       return;
@@ -4195,7 +4204,7 @@ async function openCatalogImporter(page: Page, assertOrigin?: (url: string) => v
   while (Date.now() < deadline) {
     assertOrigin?.(page.url());
     if (await isImporterVisible(page, 2_000)) {
-      await expect(page.locator("html")).toHaveAttribute("data-admin-web-hydrated", "true", { timeout: 30_000 });
+      await expectAdminPageReady(page, 30_000);
       return;
     }
 
@@ -4217,7 +4226,7 @@ async function openCatalogImporter(page: Page, assertOrigin?: (url: string) => v
     await page.goto("/catalog/integrations", { waitUntil: "domcontentloaded", timeout: pageReadyTimeoutMs });
   }
   await expectImporterVisible(page);
-  await expect(page.locator("html")).toHaveAttribute("data-admin-web-hydrated", "true", { timeout: 30_000 });
+  await expectAdminPageReady(page, 30_000);
 }
 
 async function assertSharedImporterSurface(page: Page): Promise<void> {
@@ -4731,6 +4740,17 @@ const workflowStageNames: Record<WorkflowStageKey, RegExp> = {
 };
 
 async function expandWorkflowStage(page: Page, stage: WorkflowStageKey, timeoutMs?: number): Promise<void> {
+  // The Corten admin draws each stage as a <details>; it is open when its summary has been pressed.
+  if (await isCortenAdminPage(page)) {
+    const timeout = timeoutMs ?? pageReadyTimeoutMs;
+    const details = page.locator(`details[data-catalog-import-workflow-stage="${stage}"]`);
+    await expect(details).toHaveCount(1, { timeout });
+    if ((await details.getAttribute("open", { timeout })) === null) {
+      await details.locator(":scope > summary").click({ timeout });
+    }
+    await expect(details).toHaveAttribute("open", /.*/, { timeout });
+    return;
+  }
   const trigger = page
     .locator(`[data-catalog-import-workflow-stage="${stage}"]`)
     .or(page.getByRole("heading", { name: workflowStageNames[stage] }).getByRole("button"))
@@ -4931,7 +4951,7 @@ async function promoteSelectedScopeFromSharedImporter(
   const promotionPreviewId = await tryPromotionPreviewReady(page, 15_000);
   if (!promotionPreviewId) {
     console.log(
-      `[catalog-staging-provider-uat] ${lorcanaDownstreamCatalogItemsJourney.unitKey} source-scope promotion preview did not produce a routable preview id for ${selectedScope.displayLabel}; trying to execute any fresh visible preview before row-level or reapply fallback.`,
+      `[catalog-staging-provider-uat] ${lorcanaDownstreamCatalogItemsJourney.unitKey} source-scope promotion preview did not produce an action-bound preview id for ${selectedScope.displayLabel}; trying to execute any fresh visible preview before row-level or reapply fallback.`,
     );
   }
   const freshPreview = await executePromotionFromFreshPreview(page, selectedScope, {
@@ -4948,7 +4968,7 @@ async function promoteSelectedScopeFromSharedImporter(
     unitKey: lorcanaDownstreamCatalogItemsJourney.unitKey,
     selectedScope: selectedScope.displayLabel,
     selectedObservationIds: [],
-    promotionPreviewId: promotionPreviewId ?? currentSearchParam(page, "promotionPreviewId"),
+    promotionPreviewId,
     jobId,
   };
 }
@@ -5089,7 +5109,9 @@ async function clickCommandFormButtonIfEnabled(form: Locator): Promise<boolean> 
 async function expectPromotionPreviewReady(page: Page): Promise<string> {
   const promotionPreviewId = await tryPromotionPreviewReady(page, syncTimeoutMs);
   if (!promotionPreviewId) {
-    throw new Error("Expected promotion preview to be ready with a routable promotionPreviewId before the timeout.");
+    throw new Error(
+      "Expected promotion preview to be ready with an action-bound promotionPreviewId before the timeout.",
+    );
   }
 
   return promotionPreviewId;
@@ -5111,7 +5133,16 @@ async function tryPromotionPreviewReady(page: Page, timeout: number): Promise<st
       .first(),
   ).toBeVisible({ timeout });
 
-  return waitForSearchParamOrNull(page, "promotionPreviewId", timeout);
+  const executeForm = page
+    .locator('form[data-catalog-primary-workbench-command="observation.promote"]')
+    .filter({
+      has: page.locator('input[name="promotionPhase"][value="execute"]'),
+    })
+    .first();
+  await expect
+    .poll(() => hiddenInputValue(executeForm, "promotionPreviewId").then(emptyToNull), { timeout })
+    .not.toBeNull();
+  return hiddenInputValue(executeForm, "promotionPreviewId").then(emptyToNull);
 }
 
 async function waitForFreshPromotionPreviewOrOperatorBlocker(
@@ -6687,6 +6718,23 @@ function syntheticPreviewProbeProfile(
     migrationEvidence: null,
     authoringAudit: null,
     validation: { status: "valid", diagnostics: [] },
+    sectionFingerprints: {
+      basics: "sha256:basics-read",
+      "provider-options": "sha256:provider-options-read",
+      connector: "sha256:connector-read",
+      "catalog-field-mapping": "sha256:catalog-field-mapping-read",
+      "source-contract": "sha256:source-contract-read",
+      fixtures: "sha256:fixtures-read",
+      "source-observation": "sha256:source-observation-read",
+      "normalized-observation": "sha256:normalized-observation-read",
+      "external-references": "sha256:external-references-read",
+      "selected-options": "sha256:selected-options-read",
+      "reference-hierarchy": "sha256:reference-hierarchy-read",
+      "duplicate-prevention": "sha256:duplicate-prevention-read",
+      "promotion-plan": "sha256:promotion-plan-read",
+      "retirement-plan": "sha256:retirement-plan-read",
+      "migration-evidence": "sha256:migration-evidence-read",
+    },
     ...overrides,
   };
 }
@@ -7308,8 +7356,8 @@ function previewProbeScopeSkipsMutatingJourney(scope: string): boolean {
   return scope === scopeSyncBatchPreviewProbeJourneyScope;
 }
 
-// Whole-game rehearsal (#9220): `full-game-start` previews and confirms one
-// matching-scope Scope Sync Batch; `full-game-settle` advances exactly the
+// Whole-game rehearsal (#9220): start previews and confirms without Scrydex;
+// paid preview and confirm are separate dispatches. Settle advances exactly the
 // requested batch through retry/resume, scope promotion and bulk publish. Every
 // decision lives in ./support/whole-game-rehearsal and progress is read back
 // from the server, so a killed dispatch is rerun with the same batch id.
@@ -7321,12 +7369,16 @@ type WholeGameRuntime = Readonly<{ deadlineAt: number; pollMs: number }>;
 type WholeGameBatchSnapshot = WholeGameBatchView & Readonly<{ planFingerprint: string }>;
 
 type WholeGameRunIdentity = Pick<WholeGameReceipt, "sha" | "runId" | "runAttempt">;
+type WholeGameReceiptSink = (receipt: WholeGameReceipt) => void;
+type WholeGameStartMode =
+  | Readonly<{ scope: "full-game-start" | "full-game-preview" }>
+  | Readonly<{ scope: "full-game-confirm"; approvedFingerprint: string }>;
 
 type WholeGameSettleCounts = {
   -readonly [Key in Exclude<
     keyof NonNullable<WholeGameReceipt["settle"]>,
-    "batchStatus" | "units" | "resumed"
-  >]: number;
+    "batchStatus" | "units" | "resumed" | "scopeProgress"
+  >]: NonNullable<WholeGameReceipt["settle"]>[Key];
 };
 
 function isWholeGameJourneyScope(scope: string): scope is WholeGameJourneyScope {
@@ -7345,12 +7397,22 @@ async function runWholeGameJourney(
   page: Page,
   scope: WholeGameJourneyScope,
   deadlineAt: number,
+  receiptSink: WholeGameReceiptSink,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<WholeGameReceipt> {
   const run = wholeGameRunIdentity(env);
-  return scope === "full-game-start"
-    ? wholeGameStart(page, parseWholeGameStartInput(env), run)
-    : wholeGameSettle(page, parseWholeGameSettleInput(env), run, { deadlineAt, pollMs: wholeGamePollMs });
+  if (scope === "full-game-settle") {
+    return wholeGameSettle(
+      page,
+      parseWholeGameSettleInput(env),
+      run,
+      { deadlineAt, pollMs: wholeGamePollMs },
+      receiptSink,
+    );
+  }
+  const mode: WholeGameStartMode =
+    scope === "full-game-confirm" ? { scope, approvedFingerprint: parseApprovedWholeGameFingerprint(env) } : { scope };
+  return wholeGameStart(page, parseWholeGameStartInput(env), run, mode);
 }
 
 async function signInWholeGame(
@@ -7429,9 +7491,31 @@ async function gotoWholeGamePage(page: Page, path: string, runtime?: WholeGameRu
   const timeout = wholeGameRemainingMs(runtime, pageReadyTimeoutMs);
   await page.goto(`${wholeGameStagingOrigin}${path}`, { waitUntil: "domcontentloaded", timeout });
   assertWholeGameOrigin(page.url());
-  await expect(page.locator("html")).toHaveAttribute("data-admin-web-hydrated", "true", {
-    timeout: wholeGameRemainingMs(runtime, pageReadyTimeoutMs),
-  });
+  await expectAdminPageReady(page, wholeGameRemainingMs(runtime, pageReadyTimeoutMs));
+}
+
+// admin-web marks <html data-admin-web-hydrated="true"> once React has hydrated. The Corten admin
+// (a page carrying Corten's `corten-shell` meta) draws plain forms on the server, so its page is
+// ready once parsed: its module scripts run before DOMContentLoaded.
+async function expectAdminPageReady(page: Page, timeout: number): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      document.documentElement.dataset.adminWebHydrated === "true" ||
+      (document.readyState !== "loading" && document.querySelector('meta[name="corten-shell"]') !== null),
+    undefined,
+    { timeout },
+  );
+}
+
+async function isCortenAdminPage(page: Page): Promise<boolean> {
+  return (await page.locator('meta[name="corten-shell"]').count()) > 0;
+}
+
+// admin-web's design-system Select keeps its value in a hidden input; the Corten admin draws a
+// native <select> under the same name.
+async function namedFormControl(form: Locator, name: string): Promise<Locator> {
+  const input = form.locator(`input[name=${cssString(name)}]`);
+  return (await input.count()) > 0 ? input : form.locator(`select[name=${cssString(name)}]`);
 }
 
 // Reads through the signed-in page so the admin-web proxy, session and any
@@ -7485,14 +7569,6 @@ async function readWholeGameJson<T>(page: Page, path: string, runtime?: WholeGam
   return result.body as T;
 }
 
-async function readWholeGameTotal(page: Page, path: string, runtime?: WholeGameRuntime): Promise<number> {
-  const result = await readWholeGameJson<{ total?: unknown }>(page, path, runtime);
-  if (typeof result.total !== "number" || !Number.isInteger(result.total) || result.total < 0) {
-    throw new WholeGameRehearsalRefusal("catalog-total-unreadable");
-  }
-  return result.total;
-}
-
 async function readWholeGameBatch(
   page: Page,
   batchId: string,
@@ -7524,6 +7600,19 @@ async function chooseDesignSystemSelect(
   name: string,
   value: string,
 ): Promise<void> {
+  const selectSelector = `select[name=${cssString(name)}]`;
+  const native = form.locator(selectSelector);
+  if (
+    (await form.locator(`input[type="hidden"][name=${cssString(name)}]`).count()) === 0 &&
+    (await native.count()) === 1
+  ) {
+    // A filter's `has` locator is matched from inside each label, so it names only the select;
+    // rooting it at the form would ask for the form below the label and match nothing.
+    await expect(form.locator("label").filter({ has: page.locator(selectSelector) })).toContainText(label);
+    await native.selectOption(value);
+    await expect(native).toHaveValue(value);
+    return;
+  }
   await form.getByLabel(label, { exact: true }).click();
   await page.getByRole("option", { name: value, exact: true }).click();
   await expect(form.locator(`input[type="hidden"][name=${cssString(name)}]`)).toHaveValue(value);
@@ -7533,12 +7622,13 @@ async function wholeGameStart(
   page: Page,
   input: WholeGameStartInput,
   run: WholeGameRunIdentity,
+  mode: WholeGameStartMode = { scope: "full-game-start" },
 ): Promise<WholeGameReceipt> {
   await gotoWholeGamePage(page, "/catalog/scopes/sync-batches");
   const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Preview batch", exact: true }) });
   await expect(form).toHaveCount(1, { timeout: pageReadyTimeoutMs });
-  await expect(form.locator('input[name="selectionMode"]')).toHaveValue("matching-scope");
-  await expect(form.locator('input[name="scopeKind"]')).toHaveValue("set");
+  await expect(await namedFormControl(form, "selectionMode")).toHaveValue("matching-scope");
+  await expect(await namedFormControl(form, "scopeKind")).toHaveValue("set");
   await chooseDesignSystemSelect(page, form, "Product domain", "productDomain", input.productDomain);
   if (input.productDomain === "pokemon") {
     await chooseDesignSystemSelect(page, form, "Scope kind", "scopeKind", "expansion");
@@ -7552,13 +7642,61 @@ async function wholeGameStart(
     ["Circuit-breaker failures", input.budget.providerFailureThreshold],
   ];
   for (const [label, value] of budgetFields) await form.getByLabel(label, { exact: true }).fill(String(value));
-  await form.getByRole("button", { name: "Preview batch", exact: true }).click();
+  await clickWholeGameControl(page, form.getByRole("button", { name: "Preview batch", exact: true }));
 
-  const preview = await readRenderedBatchPreview(page);
-  const refusal = startConfirmationRefusal(preview, input.budget);
-  if (refusal) throw new WholeGameRehearsalRefusal(refusal);
   assertWholeGameOrigin(page.url());
-  await clickWholeGameControl(page, page.getByRole("button", { name: "Confirm and enqueue", exact: true }));
+  const preview = await readRenderedBatchPreview(page);
+  const { planFingerprint, scopeCount, providers, confirmAllowed } = preview;
+  const { scrydexRequestLimit } = input.budget;
+  const receipt = {
+    schemaVersion: wholeGameReceiptSchemaVersion,
+    journeyScope: mode.scope,
+    ...run,
+    preview: { planFingerprint, scopeCount, providers },
+    settle: null,
+  } as const;
+  const previewEvidence = { ...receipt.preview, confirmAllowed, scrydexRequestLimit };
+  const refusal = mode.scope === "full-game-confirm" ? null : startConfirmationRefusal(preview, input.budget);
+  if (refusal === "preview-not-confirmable" || (mode.scope === "full-game-preview" && !confirmAllowed)) {
+    const blockerCodes = await readWholeGamePreviewBlockerCodes(page);
+    const safeScopeCount = Number.isSafeInteger(scopeCount) && scopeCount <= 5000 ? scopeCount : "unavailable";
+    const message = mode.scope === "full-game-preview" ? "preview not confirmable" : "start refused before confirm";
+    console.log(
+      `Catalog whole-game ${message}: scope count=${safeScopeCount}; blocker codes=${blockerCodes.join(",") || "unavailable"}.`,
+    );
+  }
+  if (mode.scope === "full-game-preview") {
+    const scrydex = providers.filter(({ providerKey }) => providerKey === "scrydex");
+    const zeroSpend =
+      scrydexRequestLimit === 0 &&
+      scrydex.length <= 1 &&
+      scrydex.every(({ units, plannedRequests }) => units === 0 && plannedRequests === 0);
+    if (zeroSpend) {
+      const emptyBlockedPreview = refusal === "preview-empty" && scopeCount === 0 && !confirmAllowed;
+      if (refusal && refusal !== "preview-not-confirmable" && !emptyBlockedPreview) {
+        throw new WholeGameRehearsalRefusal(refusal);
+      }
+    } else {
+      assertPaidWholeGamePreview(preview);
+    }
+    return { ...receipt, batchId: null, state: "previewed", preview: previewEvidence };
+  }
+
+  let confirm = page.getByRole("button", { name: "Confirm and enqueue", exact: true });
+  if (mode.scope === "full-game-confirm") {
+    assertPaidWholeGameConfirmation(preview, mode.approvedFingerprint, scrydexRequestLimit);
+    const confirmationForm = page.locator("form").filter({ has: confirm });
+    if (
+      (await confirmationForm.count()) !== 1 ||
+      (await confirmationForm.locator('input[name="planFingerprint"]').inputValue()) !== planFingerprint ||
+      (await confirmationForm.locator('input[name="scrydexRequestLimit"]').inputValue()) !== String(scrydexRequestLimit)
+    ) {
+      throw new WholeGameRehearsalRefusal("scrydex-confirm-form-mismatch");
+    }
+    confirm = confirmationForm.getByRole("button", { name: "Confirm and enqueue", exact: true });
+  } else if (refusal) throw new WholeGameRehearsalRefusal(refusal);
+  assertWholeGameOrigin(page.url());
+  await clickWholeGameControl(page, confirm);
   await page.waitForURL(/[?&]batchId=/, { timeout: syncTimeoutMs });
   const batchId = new URL(page.url()).searchParams.get("batchId") ?? "";
   const batch = await readWholeGameBatch(page, batchId);
@@ -7566,14 +7704,43 @@ async function wholeGameStart(
     throw new WholeGameRehearsalRefusal("confirmed-fingerprint-mismatch");
   }
   return {
-    schemaVersion: wholeGameReceiptSchemaVersion,
-    journeyScope: "full-game-start",
-    ...run,
+    ...receipt,
     batchId,
     state: "confirmed",
-    preview: { planFingerprint: preview.planFingerprint, scopeCount: preview.scopeCount, providers: preview.providers },
-    settle: null,
+    preview: mode.scope === "full-game-confirm" ? previewEvidence : receipt.preview,
   };
+}
+
+async function readWholeGamePreviewBlockerCodes(page: Page): Promise<readonly string[]> {
+  // Log only known Catalog codes, never the adjacent blocker descriptions or HTML.
+  const codes = [
+    "empty-selection",
+    "scope-inactive",
+    "mapping-missing",
+    "scope-planning-blocked",
+    "provider-request-budget-exceeded",
+    "credited-provider-estimate-unavailable",
+    "credited-provider-budget-exceeded",
+    "provider-circuit-open",
+  ];
+  try {
+    const heading = page.getByRole("heading", { name: "Preview", exact: true });
+    if ((await heading.count()) !== 1) return [];
+    const banners = heading.locator("xpath=ancestor::section[1]").locator('[role="alert"], [role="status"]');
+    const titles = banners.locator("xpath=(.//p)[1]");
+    const present = await Promise.all(
+      codes.map(
+        async (code) =>
+          (await titles
+            .and(page.getByText(code, { exact: true }))
+            .filter({ visible: true })
+            .count()) > 0,
+      ),
+    );
+    return codes.filter((_, index) => present[index]);
+  } catch {
+    return [];
+  }
 }
 
 async function readRenderedBatchPreview(page: Page): Promise<WholeGamePreviewRecord> {
@@ -7606,6 +7773,7 @@ async function wholeGameSettle(
   input: WholeGameSettleInput,
   run: WholeGameRunIdentity,
   runtime: WholeGameRuntime,
+  receiptSink: WholeGameReceiptSink,
 ): Promise<WholeGameReceipt> {
   const batchPath = `/catalog/scopes/sync-batches?${wholeGameQuery({ batchId: input.batchId })}`;
   let batch: WholeGameBatchSnapshot;
@@ -7643,9 +7811,10 @@ async function wholeGameSettle(
     publishPreviewed: 0,
     published: 0,
     readyRemaining: 0,
-    draftsRemaining: 0,
+    draftsRemaining: null,
   };
   let resumed = false;
+  const scopeProgress: WholeGameScopeProgress[] = [];
   const unitCount = (state: WholeGameBatchView["units"][number]["state"]) =>
     batch.units.filter((unit) => unit.state === state).length;
   const receipt = (state: WholeGameReceipt["state"]): WholeGameReceipt => ({
@@ -7666,6 +7835,7 @@ async function wholeGameSettle(
       },
       resumed,
       ...counts,
+      scopeProgress,
     },
   });
 
@@ -7687,17 +7857,65 @@ async function wholeGameSettle(
     }
 
     const observedJobs: WholeGamePromoteJob[] = [];
+    const convergedJobs = new Map<string, WholeGamePromoteJob[]>();
+    const history = new Map<string, readonly WholeGamePromoteJob[]>();
     for (const scopeRecordId of step.scopeRecordIds) {
+      const progress: WholeGameScopeProgress = {
+        scopeRecordId,
+        state: "pending",
+        completedJobsObserved: 0,
+        promotedOutcomes: 0,
+        jobIds: [],
+        startedAt: new Date().toISOString(),
+        waitStartedAt: null,
+        finishedAt: null,
+        deadlineAt: new Date(runtime.deadlineAt).toISOString(),
+        readyRemaining: null,
+        changedPromotedRemaining: null,
+      };
+      scopeProgress.push(progress);
+      const completed = [
+        ...(await readAllCompletedPromoteJobs(scopeRecordId, (cursor) =>
+          readWholeGameJson<WholeGameJobPage>(page, promoteJobsPath(scopeRecordId, "completed", cursor), runtime),
+        )),
+      ];
+      history.set(scopeRecordId, completed);
+      progress.completedJobsObserved = completed.length;
+      progress.promotedOutcomes = promotedCatalogItems(completed).promotedOutcomes;
+      counts.promotedOutcomes = promotedCatalogItems([...history.values()].flat()).promotedOutcomes;
       let converged = false;
       while (!converged) {
+        const passJobs: WholeGamePromoteJob[] = [];
         const active = await readActivePromoteJobs(page, scopeRecordId, runtime);
-        const plan = planScopePromotion(scopeRecordId, active);
+        const checkpoint = scopePromotionCheckpoint(scopeRecordId, completed);
+        let changedCandidates = 1;
+        if (active.length === 0 && checkpoint) {
+          progress.readyRemaining = await readReadyCandidateCount(page, scopeRecordId, [checkpoint], runtime);
+          progress.changedPromotedRemaining = await readReadyCandidateCount(
+            page,
+            scopeRecordId,
+            [checkpoint],
+            runtime,
+            "promoted",
+          );
+          changedCandidates = progress.readyRemaining + progress.changedPromotedRemaining;
+        }
+        const plan = planScopePromotion(scopeRecordId, active, completed, changedCandidates);
+        if (plan.kind === "reuse-completed-job") {
+          progress.jobIds = plan.jobIds;
+          convergedJobs.set(scopeRecordId, [checkpoint!]);
+          converged = true;
+          break;
+        }
         const jobIds =
           plan.kind === "adopt-active-job"
             ? plan.jobIds
             : [await submitPromoteAllReady(page, scopeRecordId, active, runtime)];
         if (plan.kind === "adopt-active-job") counts.promoteJobsAdopted += jobIds.length;
         else counts.promoteJobsSubmitted += 1;
+        progress.state = "promotion-running";
+        progress.jobIds = jobIds;
+        progress.waitStartedAt = new Date().toISOString();
         for (const jobId of jobIds) {
           const job = await waitForPromoteJob(page, jobId, runtime);
           if (!job) return receipt("running");
@@ -7707,15 +7925,24 @@ async function wholeGameSettle(
             job.result.failed ||
             job.result.outcomes.some((outcome) => outcome.status === "failed")
           ) {
+            receiptSink({ ...receipt("failed"), promotionFailure: wholeGamePromotionFailure(job) });
             throw new WholeGameRehearsalRefusal("scope-promotion-failed");
           }
           if (job.promotionApplicationVersion !== 1)
             throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
           observedJobs.push(job);
+          passJobs.push(job);
+          completed.push(job);
+          progress.completedJobsObserved = new Set(completed.map((entry) => entry.jobId)).size;
+          progress.promotedOutcomes = promotedCatalogItems(completed).promotedOutcomes;
+          counts.promotedOutcomes = promotedCatalogItems([...history.values()].flat()).promotedOutcomes;
           counts.promotedThisDispatch = promotedCatalogItems(observedJobs).promotedOutcomes;
-          converged = job.result.promoted === 0;
         }
+        converged = passJobs.every((job) => job.result?.promoted === 0);
+        if (converged) convergedJobs.set(scopeRecordId, passJobs);
       }
+      progress.state = "converged";
+      progress.finishedAt = new Date().toISOString();
       counts.scopesPromoted += 1;
     }
 
@@ -7733,36 +7960,46 @@ async function wholeGameSettle(
     counts.promotedOutcomes = promoted.promotedOutcomes;
     counts.promotedWithoutCatalogItem = promoted.promotedWithoutCatalogItem;
     if (counts.promotedWithoutCatalogItem > 0) throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
-    const items: { blueprintId: string | null; languageCode: string | null }[] = [];
+    const blueprintIds = new Set<string>();
+    const createdDrafts: WholeGamePublishDraft[] = [];
+    let draftsRemaining = 0;
     for (const catalogItemId of promoted.catalogItemIds) {
-      const item = await readWholeGameJson<{
-        catalog_item_id: string;
-        blueprint_id: string | null;
-        language_code: string | null;
-      }>(page, `/api/catalog/items/${encodeURIComponent(catalogItemId)}`, runtime);
-      if (item.catalog_item_id !== catalogItemId) throw new WholeGameRehearsalRefusal("catalog-item-mismatch");
-      if (!item.blueprint_id || !item.language_code)
-        throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
-      items.push({ blueprintId: item.blueprint_id, languageCode: item.language_code });
+      const item = await readPromotedCatalogItem(page, catalogItemId, runtime);
+      blueprintIds.add(item.blueprint_id);
+      if (item.status !== "draft") continue;
+      draftsRemaining += 1;
+      if (promoted.createdCatalogItemIds.has(catalogItemId)) {
+        createdDrafts.push({ catalogItemId, blueprintId: item.blueprint_id });
+      }
     }
-    const blueprintIds = new Set(items.flatMap((item) => (item.blueprintId ? [item.blueprintId] : [])));
-    const filters = publishFilters(items, [...new Set(batch.units.flatMap((unit) => unit.providerKeys))]);
     counts.blueprints = blueprintIds.size;
-    counts.publishFilters = filters.length;
-    for (const filter of filters) {
-      if (Date.now() >= runtime.deadlineAt) return receipt("running");
-      const drafts = await readWholeGameTotal(page, draftItemsPath(filter), runtime);
-      if (drafts === 0) continue;
-      await publishThroughCatalogItems(page, filter, blueprintIds, runtime);
+    counts.draftsRemaining = draftsRemaining;
+    // Keep Corten's form-encoded GET preview below ordinary request-line limits (232 IDs will not fit).
+    const publishBatchSize = 40;
+    // Retain the receipt field name for existing readers; it now counts explicit-ID selections.
+    counts.publishFilters = Math.ceil(createdDrafts.length / publishBatchSize);
+    for (let offset = 0; offset < createdDrafts.length; offset += publishBatchSize) {
+      const drafts = createdDrafts.slice(offset, offset + publishBatchSize);
+      const jobId = await publishThroughCatalogItems(page, drafts, runtime);
       counts.publishPreviewed += 1;
-      counts.published += Math.max(0, drafts - (await readWholeGameTotal(page, draftItemsPath(filter), runtime)));
+      await waitForWholeGamePublishJob(page, jobId, runtime);
+      for (const { catalogItemId } of drafts) {
+        const item = await readPublishedCatalogItem(page, catalogItemId, runtime);
+        if (item.status !== "active") throw new WholeGameRehearsalRefusal("promoted-draft-not-published");
+        counts.published += 1;
+        counts.draftsRemaining -= 1;
+      }
     }
+    if (counts.draftsRemaining > 0) throw new WholeGameRehearsalRefusal("preexisting-promoted-drafts-not-selected");
 
     for (const scopeRecordId of step.scopeRecordIds) {
-      counts.readyRemaining += await readReadyCandidateCount(page, scopeRecordId, runtime);
+      counts.readyRemaining += await readReadyCandidateCount(
+        page,
+        scopeRecordId,
+        convergedJobs.get(scopeRecordId) ?? [],
+        runtime,
+      );
     }
-    for (const filter of filters)
-      counts.draftsRemaining += await readWholeGameTotal(page, draftItemsPath(filter), runtime);
     return receipt(counts.readyRemaining === 0 && counts.draftsRemaining === 0 ? "settled" : "running");
   } catch (error) {
     if (
@@ -7783,10 +8020,31 @@ function promoteJobsPath(scopeRecordId: string, status: "active" | "completed", 
   })}`;
 }
 
-function draftItemsPath(filter: WholeGamePublishFilter): string {
-  return `/api/catalog/items?${wholeGameQuery({ ...filter, limit: "1" })}`;
+async function readPromotedCatalogItem(page: Page, catalogItemId: string, runtime: WholeGameRuntime) {
+  const item = await readWholeGameJson<{ catalog_item_id: string; blueprint_id: string | null; status: string }>(
+    page,
+    `/api/catalog/items/${encodeURIComponent(catalogItemId)}`,
+    runtime,
+  );
+  if (item.catalog_item_id !== catalogItemId) throw new WholeGameRehearsalRefusal("catalog-item-mismatch");
+  if (!item.blueprint_id || !["draft", "active", "archived", "removed"].includes(item.status)) {
+    throw new WholeGameRehearsalRefusal("promoted-catalog-item-unresolved");
+  }
+  return { blueprint_id: item.blueprint_id, status: item.status };
 }
 
+// A completed publish job can finish before the item read reflects it, so a
+// draft gets a bounded number of re-reads, each still held to the settle
+// deadline by readWholeGameJson; any other status answers at once.
+async function readPublishedCatalogItem(page: Page, catalogItemId: string, runtime: WholeGameRuntime) {
+  const attempts = 24;
+  let item = await readPromotedCatalogItem(page, catalogItemId, runtime);
+  for (let attempt = 1; item.status === "draft" && attempt < attempts; attempt += 1) {
+    await page.waitForTimeout(runtime.pollMs);
+    item = await readPromotedCatalogItem(page, catalogItemId, runtime);
+  }
+  return item;
+}
 async function readActivePromoteJobs(
   page: Page,
   scopeRecordId: string,
@@ -7795,12 +8053,65 @@ async function readActivePromoteJobs(
   return (await readWholeGameJson<WholeGameJobPage>(page, promoteJobsPath(scopeRecordId, "active"), runtime)).items;
 }
 
-async function readReadyCandidateCount(page: Page, scopeRecordId: string, runtime?: WholeGameRuntime): Promise<number> {
-  return readWholeGameTotal(
-    page,
-    `/api/catalog/source-observations/merge-candidates?${wholeGameQuery({ scopeRecordId, status: "ready", limit: "1" })}`,
-    runtime,
+async function readReadyCandidateCount(
+  page: Page,
+  scopeRecordId: string,
+  convergedJobs: readonly WholeGamePromoteJob[],
+  runtime?: WholeGameRuntime,
+  status: "ready" | "promoted" = "ready",
+): Promise<number> {
+  // Historical dispositions are reusable only until the candidate changes.
+  // Approved candidates use the stored `promoted` status, including unapplied approvals.
+  const checkpoint = scopePromotionCheckpoint(scopeRecordId, convergedJobs);
+  const checkpointAt = Date.parse(checkpoint?.createdAt ?? "");
+  const checkpointCandidates = new Set(checkpoint?.result?.outcomes.map((outcome) => outcome.candidateId) ?? []);
+  const referenceOnly = new Map(
+    convergedJobs.flatMap((job) =>
+      job.scopeRecordId === scopeRecordId &&
+      job.kind === "merge-candidate-promote" &&
+      job.status === "completed" &&
+      job.promotionApplicationVersion === 1 &&
+      job.result?.promoted === 0 &&
+      !job.result.failed
+        ? job.result.outcomes.flatMap((outcome) =>
+            outcome.status === "skipped-not-eligible" && outcome.disposition === "reference-only" && outcome.candidateId
+              ? [[outcome.candidateId, Date.parse(job.createdAt ?? "")] as const]
+              : [],
+          )
+        : [],
+    ),
   );
+  const seen = new Set<string>();
+  let total: number | undefined;
+  let remaining = 0;
+  for (let offset = 0; ; ) {
+    const result = await readWholeGameJson<{
+      total: number;
+      items: readonly { candidate_id: string; updated_at: string }[];
+    }>(
+      page,
+      `/api/catalog/source-observations/merge-candidates?${wholeGameQuery({ scopeRecordId, status, limit: "100", offset: String(offset) })}`,
+      runtime,
+    );
+    if (!Number.isSafeInteger(result.total) || result.total < 0 || (total !== undefined && total !== result.total))
+      throw new WholeGameRehearsalRefusal("ready-candidates-incomplete");
+    total = result.total;
+    for (const candidate of result.items) {
+      if (!candidate.candidate_id || seen.has(candidate.candidate_id))
+        throw new WholeGameRehearsalRefusal("ready-candidates-incomplete");
+      seen.add(candidate.candidate_id);
+      // An edit after job creation invalidates its disposition; unknown dates fail closed.
+      const unchanged =
+        status === "promoted"
+          ? checkpointCandidates.has(candidate.candidate_id) && Date.parse(candidate.updated_at) < checkpointAt
+          : Date.parse(candidate.updated_at) <= (referenceOnly.get(candidate.candidate_id) ?? Number.NEGATIVE_INFINITY);
+      if (!unchanged) remaining += 1;
+    }
+    offset += result.items.length;
+    if (offset > total || (offset < total && result.items.length === 0))
+      throw new WholeGameRehearsalRefusal("ready-candidates-incomplete");
+    if (offset === total) return remaining;
+  }
 }
 
 // Acts only through the form carrying the requested batch id, so another batch
@@ -7817,6 +8128,8 @@ async function submitBatchCommand(
   for (const [name, value] of Object.entries(fields)) {
     form = form.filter({ has: page.locator(`input[name=${cssString(name)}][value=${cssString(value)}]`) });
   }
+  // The batch DataTable renders a desktop and a mobile copy; act on the one shown.
+  form = form.filter({ visible: true });
   await expect(form).toHaveCount(1, { timeout: pageReadyTimeoutMs });
   assertWholeGameOrigin(page.url());
   const [response] = await Promise.all([
@@ -7889,61 +8202,141 @@ async function waitForPromoteJob(
 
 async function publishThroughCatalogItems(
   page: Page,
-  filter: WholeGamePublishFilter,
-  blueprintIds: ReadonlySet<string>,
+  drafts: readonly WholeGamePublishDraft[],
   runtime?: WholeGameRuntime,
-): Promise<void> {
-  await gotoWholeGamePage(page, `/catalog/catalog-items?${wholeGameQuery(filter)}`, runtime);
-  await clickWholeGameControl(page, page.getByRole("button", { name: "Actions", exact: true }).first(), runtime);
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (candidate) =>
-        candidate.request().method() === "POST" &&
-        /\/items\/bulk-publish\/preview$/.test(new URL(candidate.url()).pathname),
-      { timeout: wholeGameRemainingMs(runtime) },
-    ),
-    clickWholeGameControl(page, page.getByRole("button", { name: "Preview publish", exact: true }), runtime),
-  ]);
-  if (!response.ok()) throw new WholeGameRehearsalRefusal(`publish-preview-${response.status()}`);
-  const body = response.request().postDataJSON() as { selection?: { mode?: unknown; query?: unknown } } | null;
-  const query = (body?.selection?.query ?? {}) as Record<string, unknown>;
-  if (
-    body?.selection?.mode !== "filter" ||
-    query.blueprintId !== filter.blueprintId ||
-    query.source !== filter.source ||
-    query.language !== filter.language ||
-    query.status !== filter.status
-  ) {
-    throw new WholeGameRehearsalRefusal("publish-preview-selection-mismatch");
-  }
-  // The dialog renders at most 20 rows; the guard reads every candidate the UI received.
-  assertPublishPreviewGuard(
-    await readBeforeWholeGameDeadline(
-      Date.now() + wholeGameRemainingMs(runtime),
-      async () => (await response.json()) as WholeGamePublishPreview,
-    ),
-    filter,
-    blueprintIds,
-  );
-  await expect(page.getByText("Bulk Publish Preview", { exact: true })).toBeVisible({
-    timeout: wholeGameRemainingMs(runtime),
-  });
-  wholeGameRemainingMs(runtime);
-  assertWholeGameOrigin(page.url());
-  await clickWholeGameControl(
+): Promise<string> {
+  await gotoWholeGamePage(page, "/catalog/catalog-items?status=draft", runtime);
+  const preview = await postWholeGamePublish<WholeGamePublishPreview>(
     page,
-    page.getByRole("button", { name: "Publish or recheck items", exact: true }),
+    "preview",
+    { selection: { mode: "ids", ids: drafts.map((draft) => draft.catalogItemId) } },
     runtime,
   );
-  await expect(page.getByText("Bulk Publish Result", { exact: true })).toBeVisible({
-    timeout: wholeGameRemainingMs(runtime, terminalSyncTimeoutMs),
-  });
+  assertPublishPreviewGuard(preview, drafts);
+  if (await isCortenAdminPage(page)) return publishThroughCortenItems(page, preview.item_ids, runtime);
+  // The React list can select only rendered rows. Use its existing API with the guarded IDs.
+  const job = await postWholeGamePublish<{ jobId: string }>(page, "confirm", { itemIds: preview.item_ids }, runtime);
+  if (typeof job.jobId !== "string" || !job.jobId) throw new WholeGameRehearsalRefusal("publish-job-not-observed");
+  return job.jobId;
+}
+
+// The pilot's server-rendered confirm form must carry exactly the fully guarded preview IDs.
+async function publishThroughCortenItems(
+  page: Page,
+  itemIds: readonly string[],
+  runtime?: WholeGameRuntime,
+): Promise<string> {
+  const query = new URLSearchParams({ status: "draft", action: "publish", mode: "ids" });
+  for (const id of itemIds) query.append("ids", id);
+  await gotoWholeGamePage(page, `/catalog/catalog-items/bulk?${query}`, runtime);
+  const form = page.locator('form[method="post"][action^="/catalog/catalog-items/bulk/confirm"]');
+  await expect(form).toHaveCount(1, { timeout: wholeGameRemainingMs(runtime, pageReadyTimeoutMs) });
+  const action = await form.getAttribute("action", { timeout: wholeGameRemainingMs(runtime) });
+  if (
+    !action ||
+    new URL(action, page.url()).pathname !== "/catalog/catalog-items/bulk/confirm" ||
+    (await form.locator('input[type="hidden"][name="action"][value="publish"]').count()) !== 1 ||
+    (await form.locator('input[type="hidden"][name="mode"][value="ids"]').count()) !== 1
+  ) {
+    throw new WholeGameRehearsalRefusal("publish-confirm-selection-mismatch");
+  }
+  const carried = await form
+    .locator('input[type="hidden"][name="ids"]')
+    .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+  const guarded = [...itemIds].sort();
+  if (carried.length !== guarded.length || [...carried].sort().some((id, index) => id !== guarded[index])) {
+    throw new WholeGameRehearsalRefusal("publish-confirm-selection-mismatch");
+  }
+  wholeGameRemainingMs(runtime);
+  assertWholeGameOrigin(page.url());
+  const confirm = form.getByRole("button", { name: "Publish or recheck items", exact: true });
+  if (!(await confirm.isEnabled({ timeout: wholeGameRemainingMs(runtime, pageReadyTimeoutMs) }))) {
+    throw new WholeGameRehearsalRefusal("publish-confirm-unavailable");
+  }
+  await clickWholeGameControl(page, confirm, runtime);
+  // The pilot answers a started publish with the list following its job.
+  try {
+    await page.waitForURL((url) => url.pathname === "/catalog/catalog-items" && Boolean(url.searchParams.get("job")), {
+      timeout: wholeGameRemainingMs(runtime, terminalSyncTimeoutMs),
+    });
+  } catch (error) {
+    wholeGameRemainingMs(runtime);
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new WholeGameRehearsalRefusal("publish-job-not-observed");
+    }
+    throw error;
+  }
+  assertWholeGameOrigin(page.url());
+  return new URL(page.url()).searchParams.get("job")!;
+}
+
+async function postWholeGamePublish<T>(
+  page: Page,
+  action: "preview" | "confirm",
+  body: unknown,
+  runtime?: WholeGameRuntime,
+): Promise<T> {
+  assertWholeGameOrigin(page.url());
+  const remaining = wholeGameRemainingMs(runtime);
+  const result = await readBeforeWholeGameDeadline(Date.now() + remaining, () =>
+    page.evaluate(
+      async ({ action, body, remaining }) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), remaining);
+        try {
+          const response = await fetch(`/api/catalog/items/bulk-publish/${action}`, {
+            method: "POST",
+            credentials: "same-origin",
+            redirect: "error",
+            signal: controller.signal,
+            headers: { accept: "application/json", "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          return {
+            ok: response.ok,
+            status: response.status,
+            body: response.ok ? ((await response.json()) as unknown) : null,
+          };
+        } catch (error) {
+          if (controller.signal.aborted) return { ok: false, status: 0, body: null };
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+      { action, body, remaining },
+    ),
+  );
+  if (result.status === 0) throw new WholeGameDeadlineReached();
+  if (!result.ok) throw new WholeGameRehearsalRefusal(`publish-${action}-${result.status}`);
+  return result.body as T;
+}
+
+async function waitForWholeGamePublishJob(page: Page, jobId: string, runtime: WholeGameRuntime): Promise<void> {
+  for (;;) {
+    const job = await readWholeGameJson<{ jobId: string; kind: string; status: string }>(
+      page,
+      `/api/catalog/bulk-authoring-jobs/${encodeURIComponent(jobId)}`,
+      runtime,
+    );
+    if (job.jobId !== jobId || job.kind !== "catalog.authoring.items.publish") {
+      throw new WholeGameRehearsalRefusal("publish-job-mismatch");
+    }
+    if (job.status === "completed") return;
+    if (job.status !== "queued" && job.status !== "running") {
+      throw new WholeGameRehearsalRefusal("publish-job-failed");
+    }
+    await page.waitForTimeout(Math.min(runtime.pollMs, wholeGameRemainingMs(runtime)));
+  }
 }
 
 // Fixture Admin: the whole-game journeys run against fulfilled Admin pages and
 // admin API reads, so every decision path is exercised without staging.
 type WholeGameFixtureRequest = Readonly<{ method: string; path: string; search: URLSearchParams; body: string }>;
-type WholeGameFixtureReply = Readonly<{ html: string }> | Readonly<{ json: unknown }> | Readonly<{ abort: true }>;
+type WholeGameFixtureReply =
+  | Readonly<{ html: string; corten?: true }>
+  | Readonly<{ json: unknown }>
+  | Readonly<{ abort: true }>;
 
 async function serveWholeGameFixture(
   page: Page,
@@ -7967,7 +8360,9 @@ async function serveWholeGameFixture(
       return route.fulfill({
         status: 200,
         contentType: "text/html",
-        body: `<!doctype html><html data-admin-web-hydrated="true"><body><main>${reply.html}</main></body></html>`,
+        body: reply.corten
+          ? `<!doctype html><html lang="en"><head><meta name="corten-shell" content="fixture"></head><body><main>${reply.html}</main></body></html>`
+          : `<!doctype html><html data-admin-web-hydrated="true"><body><main>${reply.html}</main></body></html>`,
       });
     }
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(reply.json) });
@@ -8039,30 +8434,66 @@ function fixtureBatch(overrides: Partial<WholeGameBatchSnapshot>): WholeGameBatc
   };
 }
 
-const fixtureCatalogItemsPage = `<button type="button" onclick="document.getElementById('panel').hidden = false">Actions</button>
-  <div id="panel" hidden><button type="button" id="preview">Preview publish</button></div>
-  <div id="dialog" hidden><h2>Bulk Publish Preview</h2><button type="button" id="confirm">Publish or recheck items</button></div>
-  <div id="result" hidden><h2>Bulk Publish Result</h2></div>
-  <script>
-    const query = Object.fromEntries(new URLSearchParams(location.search));
-    document.getElementById("preview").onclick = async () => {
-      const response = await fetch("/api/catalog/items/bulk-publish/preview", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ selection: { mode: "filter", query } }),
-      });
-      window.fixturePreview = await response.json();
-      document.getElementById("dialog").hidden = false;
-    };
-    document.getElementById("confirm").onclick = async () => {
-      await fetch("/api/catalog/items/bulk-publish/confirm", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ itemIds: window.fixturePreview.item_ids }),
-      });
-      document.getElementById("result").hidden = false;
-    };
-  </script>`;
+// The Corten admin's New batch form as it draws it: labels wrap native selects and inputs.
+function cortenFixtureField(label: string, name: string, value: string, kind = "number"): string {
+  return `<label><span>${label}</span><input type="${kind}" name="${name}" value="${value}"></label>`;
+}
+
+function cortenFixtureChoice(label: string, name: string, value: string, options: readonly string[]): string {
+  const choices = options
+    .map((option) => `<option value="${option}"${option === value ? " selected" : ""}>${option}</option>`)
+    .join("");
+  return `<label><span>${label}</span><select name="${name}">${choices}</select></label>`;
+}
+
+function cortenFixtureNewBatchForm(): string {
+  return `<section><h2>New batch</h2><form method="post" action="/catalog/scopes/sync-batches">
+    ${cortenFixtureChoice("Selection", "selectionMode", "matching-scope", ["matching-scope", "ids"])}
+    ${cortenFixtureChoice("Product domain", "productDomain", "pokemon", ["pokemon", "magic", "yugioh", "one-piece", "lorcana"])}
+    ${cortenFixtureChoice("Scope kind", "scopeKind", "set", ["product-line", "series", "expansion", "set"])}
+    ${cortenFixtureField("Language", "languageCode", "en", "text")}
+    <label><span>Scope record IDs</span><input type="text" name="scopeRecordIds" value=""><span>Comma-separated</span></label>
+    ${cortenFixtureField("Scopes per worker turn", "maxScopesPerTurn", "1")}
+    ${cortenFixtureField("TCGdex request limit", "tcgdexRequestLimit", "1000")}
+    ${cortenFixtureField("Scrydex rate request limit", "scrydexRateRequestLimit", "1000")}
+    ${cortenFixtureField("Scrydex credit limit", "scrydexRequestLimit", "0")}
+    ${cortenFixtureField("Circuit-breaker failures", "providerFailureThreshold", "3")}
+    <button type="submit" name="intent" value="preview">Preview batch</button>
+    ${cortenFixtureField("Count cap", "countCap", "0")}
+    <button type="submit" name="intent" value="count-quote">Quote count acquisition</button>
+  </form></section>`;
+}
+
+/** The page after Preview batch: the form again, the plan, and the confirm form carrying the batch. */
+function cortenFixturePreview(
+  fingerprint: string,
+  providers: readonly (readonly [string, number, number])[],
+  sent: URLSearchParams,
+): string {
+  const values = (rows: readonly (readonly [string, string])[]) =>
+    `<dl>${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+  const carried = ["selectionMode", "productDomain", "scopeKind", "languageCode", "scrydexRequestLimit"]
+    .map((name) => `<input type="hidden" name="${name}" value="${sent.get(name) ?? ""}">`)
+    .join("");
+  return `${cortenFixtureNewBatchForm()}<section><h2>Preview</h2>
+    ${values([
+      ["Plan fingerprint", fingerprint],
+      ["Resolved at", "2026-11-24T00:00:00Z"],
+      ["Scope count", "3"],
+    ])}
+    ${values(providers.map(([key, units, requests]) => [`${key} units / requests`, `${units} / ${requests}`] as const))}
+    <form method="post" action="/catalog/scopes/sync-batches">
+      <input type="hidden" name="intent" value="confirm"><input type="hidden" name="planFingerprint" value="${fingerprint}">
+      ${carried}<button type="submit">Confirm and enqueue</button>
+    </form></section>`;
+}
+
+const fixtureCatalogItemsPage = "<h1>Catalog Items</h1>";
+const fixtureCompletedPublish = (jobId: string) => ({
+  jobId,
+  kind: "catalog.authoring.items.publish",
+  status: "completed",
+});
 
 function fixturePublishPreview(
   count: number,
@@ -8071,13 +8502,19 @@ function fixturePublishPreview(
   const candidates = Array.from({ length: count }, (_, index) => ({
     catalog_item_id: `item-${index + 1}`,
     blueprint_id: "blueprint-1",
+    status: "draft",
     source_providers: ["scrydex"],
     ...mutate(index),
   }));
   return { item_ids: candidates.map((candidate) => candidate.catalog_item_id), total: count, candidates };
 }
 
+function fixturePublishDrafts(preview: WholeGamePublishPreview): WholeGamePublishDraft[] {
+  return preview.item_ids.map((catalogItemId) => ({ catalogItemId, blueprintId: "blueprint-1" }));
+}
+
 const fixtureRun: WholeGameRunIdentity = { sha: "a".repeat(40), runId: "9220", runAttempt: "1" };
+const fixtureReceiptSink: WholeGameReceiptSink = () => {};
 const fixtureRuntime = (): WholeGameRuntime => ({ deadlineAt: Date.now() + 60_000, pollMs: 10 });
 
 const fixtureAppliedOutcome = (candidateId = "candidate-create", itemId = "created-item") => ({
@@ -8167,11 +8604,16 @@ async function serveWholeGameApplicationFixture(
     }
     if (request.path === "/api/catalog/source-observations/merge-candidates") return { json: { total: 0, items: [] } };
     if (request.path === "/catalog/catalog-items") return { html: fixtureCatalogItemsPage };
-    if (request.path === "/api/catalog/items") return { json: { total: drafts, items: [] } };
-    if (request.path === "/api/catalog/items/bulk-publish/preview") return { json: fixturePublishPreview(drafts) };
+    if (request.path === "/api/catalog/items/bulk-publish/preview") {
+      const id = (options.recoveredOutcome ?? fixtureAppliedOutcome()).appliedCatalogItemId;
+      return { json: fixturePublishPreview(drafts, () => ({ catalog_item_id: id })) };
+    }
     if (request.path === "/api/catalog/items/bulk-publish/confirm") {
       drafts = 0;
       return { json: { jobId: "publish-job" } };
+    }
+    if (request.path === "/api/catalog/bulk-authoring-jobs/publish-job") {
+      return { json: fixtureCompletedPublish("publish-job") };
     }
     if (request.path.startsWith("/api/catalog/items/")) {
       if (abortPending && options.abortAt === "completed-before-publication") {
@@ -8179,7 +8621,11 @@ async function serveWholeGameApplicationFixture(
         return { abort: true };
       }
       return {
-        json: { catalog_item_id: request.path.split("/").at(-1), blueprint_id: "blueprint-1", language_code: "en" },
+        json: {
+          catalog_item_id: request.path.split("/").at(-1),
+          blueprint_id: "blueprint-1",
+          status: drafts ? "draft" : "active",
+        },
       };
     }
     return undefined;
@@ -8524,7 +8970,9 @@ credentialProbeTest.describe("catalog staging sign-in settlement", () => {
 });
 
 test.describe("catalog whole-game rehearsal journeys", () => {
-  test.use({ offline: true, serviceWorkers: "block" });
+  // These offline journeys assert the staging origin, and sign-in opens its page relative to baseURL,
+  // so pin baseURL here rather than inherit ADMIN_WEB_URL (the live workflow sets the same origin).
+  test.use({ offline: true, serviceWorkers: "block", baseURL: wholeGameStagingOrigin });
   for (const target of [
     "https://production.invalid",
     "http://admin.staging.chasesets.com",
@@ -8602,8 +9050,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
               : () =>
                   publishThroughCatalogItems(
                     page,
-                    { blueprintId: "blueprint-1", source: "scrydex", language: "en", status: "draft" },
-                    new Set(["blueprint-1"]),
+                    [{ catalogItemId: "item-1", blueprintId: "blueprint-1" }],
                     fixtureRuntime(),
                   );
       await expect(invoke()).rejects.toMatchObject({ code: "staging-origin-required" });
@@ -8700,6 +9147,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
         { batchId: requested.batchId, retryFailed, resumeCancelled },
         fixtureRun,
         fixtureRuntime(),
+        fixtureReceiptSink,
       );
       expect(result.state).toBe(expectedState);
       expect(result.settle).toMatchObject({
@@ -8748,6 +9196,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
           { batchId: requested.batchId, retryFailed: intent === "retry-unit", resumeCancelled: intent === "resume" },
           fixtureRun,
           fixtureRuntime(),
+          fixtureReceiptSink,
         ).then((receipt) => receipts.push(receipt)),
       ).rejects.toMatchObject({ code: "batch-command-refused" });
       expect(receipts).toEqual([]);
@@ -8764,21 +9213,21 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       const recoveredOutcome = fixtureAppliedOutcome("candidate-create", "recovered-item");
       const admin = await serveWholeGameApplicationFixture(page, { abortAt, recoveredOutcome });
       const input = { batchId: "batch-requested", retryFailed: false, resumeCancelled: false };
-      await expect(wholeGameSettle(page, input, fixtureRun, fixtureRuntime())).rejects.toThrow();
+      await expect(wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).rejects.toThrow();
       expect(admin.applicationComplete()).toBe(true);
       expect(admin.terminalComplete()).toBe(abortAt === "completed-before-publication");
       expect(admin.calls.filter((call) => call.startsWith("POST /catalog/scopes/scope-1"))).toHaveLength(
         abortAt === "active-after-application" ? 1 : 2,
       );
       expect(admin.calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/confirm"))).toEqual([]);
-      const recovered = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime());
+      const recovered = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink);
       expect(recovered).toMatchObject({
         state: "settled",
         settle: { published: 1, promotedOutcomes: 1, promotedWithoutCatalogItem: 0 },
       });
       expect(admin.calls.some((call) => call.startsWith("GET /api/catalog/items/recovered-item"))).toBe(true);
       expect(admin.calls.some((call) => call.includes("/api/catalog/items/null"))).toBe(false);
-      const rerun = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime());
+      const rerun = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink);
       expect(rerun).toMatchObject({ state: "settled", settle: { promotedThisDispatch: 0, published: 0 } });
       expect(
         admin.calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/confirm")),
@@ -8809,11 +9258,11 @@ test.describe("catalog whole-game rehearsal journeys", () => {
         history: historyKind === "mixed" ? [legacy, applied] : [legacy],
       });
       const input = { batchId: "batch-requested", retryFailed: false, resumeCancelled: false };
-      expect(await wholeGameSettle(page, input, fixtureRun, fixtureRuntime())).toMatchObject({
+      expect(await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).toMatchObject({
         state: "settled",
         settle: { promotedOutcomes: 1, published: 1 },
       });
-      expect(await wholeGameSettle(page, input, fixtureRun, fixtureRuntime())).toMatchObject({
+      expect(await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).toMatchObject({
         state: "settled",
         settle: { promotedThisDispatch: 0, published: 0 },
       });
@@ -8847,6 +9296,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
           { batchId: "batch-requested", retryFailed: false, resumeCancelled: false },
           fixtureRun,
           fixtureRuntime(),
+          fixtureReceiptSink,
         ),
       ).rejects.toMatchObject({
         code: defect === "failed-catch-up" ? "scope-promotion-failed" : "promoted-catalog-item-unresolved",
@@ -8854,9 +9304,30 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       expect(admin.calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/confirm"))).toEqual([]);
     });
   }
-  test("AC1 start records fingerprint, scope count and planned requests, returns batch_id, and refuses a zero Scrydex limit", async ({
-    page,
-  }) => {
+  for (const noticeRole of ["alert", "status"]) {
+    test(`AC1 blocked preview diagnostics read only visible Catalog codes in the Preview ${noticeRole}`, async ({
+      page,
+    }) => {
+      await page.setContent(`
+        <section><h2>New batch</h2><div role="${noticeRole}"><p>scope-inactive</p></div></section>
+        <section><h2>Preview</h2>
+          <div role="${noticeRole}"><p>provider-circuit-open</p><p>scope-planning-blocked</p></div>
+          <div role="${noticeRole}"><div><div><p>mapping-missing</p><p>synthetic blocker detail</p></div></div></div>
+          <div role="${noticeRole}"><p>mapping-missing</p><p>repeated on another scope</p></div>
+          <div role="${noticeRole}"><p hidden>credited-provider-budget-exceeded</p><p>scope-inactive</p></div>
+          <div role="${noticeRole}"><p>unrecognized-fixture-code</p></div>
+          <p>empty-selection</p>
+        </section>`);
+      expect(await readWholeGamePreviewBlockerCodes(page)).toEqual(["mapping-missing", "provider-circuit-open"]);
+
+      await page.setContent(`
+        <section><h2>Preview</h2><div role="${noticeRole}"><p>mapping-missing</p></div></section>
+        <section><h2>Preview</h2></section>`);
+      expect(await readWholeGamePreviewBlockerCodes(page)).toEqual([]);
+    });
+  }
+
+  test("AC1 start refuses Scrydex and records the no-Scrydex preview and batch ID", async ({ page }) => {
     const providers = [
       ["tcgdex", 3, 120],
       ["scrydex", 2, 40],
@@ -8866,7 +9337,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
         return { html: fixtureNewBatchForm() };
       }
       if (request.path === "/catalog/scopes/sync-batches" && request.body.includes("intent=preview")) {
-        return { html: fixturePreview(providers) };
+        return { html: fixturePreview(request.body.includes("productDomain=pokemon") ? [providers[0]] : providers) };
       }
       if (request.path === "/catalog/scopes/sync-batches" && request.body.includes("intent=confirm")) {
         return {
@@ -8883,37 +9354,42 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     });
     expect(calls.filter((call) => call.includes("intent=confirm"))).toEqual([]);
 
-    const receipt = await wholeGameStart(
-      page,
-      parseWholeGameStartInput({
-        CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "one-piece",
-        CATALOG_WHOLE_GAME_LANGUAGE_CODE: "ja",
-        CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=40,maxScopesPerTurn=2",
-      }),
-      fixtureRun,
-    );
+    const paid = parseWholeGameStartInput({
+      CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "one-piece",
+      CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=50",
+    });
+    await expect(wholeGameStart(page, paid, fixtureRun)).rejects.toMatchObject({
+      code: "scrydex-host-decision-required",
+    });
+    expect(calls.filter((call) => call.includes("intent=confirm"))).toEqual([]);
+
+    const noScrydex = parseWholeGameStartInput({
+      CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "pokemon",
+      CATALOG_WHOLE_GAME_LANGUAGE_CODE: "ja",
+      CATALOG_WHOLE_GAME_BUDGET: "maxScopesPerTurn=2",
+    });
+    const receipt = await wholeGameStart(page, noScrydex, fixtureRun);
     expect(receipt).toMatchObject({
       batchId: "batch-requested",
       state: "confirmed",
       preview: {
         planFingerprint: "sha256:fixture-plan",
         scopeCount: 3,
-        providers: [
-          { providerKey: "tcgdex", units: 3, plannedRequests: 120 },
-          { providerKey: "scrydex", units: 2, plannedRequests: 40 },
-        ],
+        providers: [{ providerKey: "tcgdex", units: 3, plannedRequests: 120 }],
       },
     });
     expect(validateWholeGameReceipt(receipt)).toEqual([]);
     const previewCall = calls.filter((call) => call.includes("intent=preview")).at(-1) ?? "";
     for (const field of [
-      "productDomain=one-piece",
+      "productDomain=pokemon",
+      "scopeKind=expansion",
       "languageCode=ja",
-      "scrydexRequestLimit=40",
+      "scrydexRequestLimit=0",
       "maxScopesPerTurn=2",
     ]) {
       expect(previewCall).toContain(field);
     }
+    expect(calls.filter((call) => call.includes("intent=confirm"))).toHaveLength(1);
   });
 
   test("AC1 Pokemon start selects canonical expansion scopes before preview", async ({ page }) => {
@@ -8933,6 +9409,320 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     expect(previews[0]).toContain("productDomain=pokemon");
     expect(previews[0]).toContain("scopeKind=expansion");
     expect(calls.filter((call) => call.includes("intent=confirm"))).toEqual([]);
+  });
+
+  const cortenFingerprint = "c".repeat(64);
+  async function serveCortenStartFixture(page: Page): Promise<string[]> {
+    return await serveWholeGameFixture(page, (request) => {
+      if (request.path !== "/catalog/scopes/sync-batches") {
+        return request.path === "/api/catalog/scope-sync-batches/batch-requested"
+          ? { json: fixtureBatch({ planFingerprint: cortenFingerprint }) }
+          : undefined;
+      }
+      if (request.method === "GET") return { html: cortenFixtureNewBatchForm(), corten: true };
+      const sent = new URLSearchParams(request.body);
+      if (sent.get("intent") === "preview") {
+        return { html: cortenFixturePreview(cortenFingerprint, [["scrydex", 2, 40]], sent), corten: true };
+      }
+      // The Corten admin answers a confirm with 303 See Other to the batch's address. A route only
+      // handles a redirect's first request, so the fixture draws the batch and moves the address.
+      if (sent.get("intent") === "confirm") {
+        return {
+          html: `${fixtureBatchSection(fixtureBatch({}))}<script>history.replaceState(null, "", "/catalog/scopes/sync-batches?batchId=batch-requested")</script>`,
+          corten: true,
+        };
+      }
+      return undefined;
+    });
+  }
+
+  // Each POST's intent, in order; a count quote or acquire would show up here.
+  const postIntents = (calls: readonly string[]) =>
+    calls
+      .filter((call) => call.startsWith("POST "))
+      .map((call) => new URLSearchParams(call.slice(call.indexOf(" ", 5) + 1)).get("intent"));
+
+  test("Corten admin: a paid preview reads the native New batch form and never confirms", async ({ page }) => {
+    const calls = await serveCortenStartFixture(page);
+    const receipt = await wholeGameStart(
+      page,
+      parseWholeGameStartInput({ CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "one-piece" }),
+      fixtureRun,
+      { scope: "full-game-preview" },
+    );
+    expect(receipt).toMatchObject({
+      batchId: null,
+      state: "previewed",
+      preview: {
+        planFingerprint: cortenFingerprint,
+        scopeCount: 3,
+        providers: [{ providerKey: "scrydex", units: 2, plannedRequests: 40 }],
+        confirmAllowed: true,
+        scrydexRequestLimit: 0,
+      },
+    });
+    expect(validateWholeGameReceipt(receipt)).toEqual([]);
+    const previews = calls.filter((call) => call.includes("intent=preview"));
+    expect(previews).toHaveLength(1);
+    for (const field of ["productDomain=one-piece", "scopeKind=set", "languageCode=&", "scrydexRequestLimit=0"]) {
+      expect(previews[0]).toContain(field);
+    }
+    expect(calls.filter((call) => call.includes("intent=confirm"))).toEqual([]);
+    expect(postIntents(calls)).toEqual(["preview"]);
+
+    await expect(
+      wholeGameStart(page, parseWholeGameStartInput({ CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "pokemon" }), fixtureRun),
+    ).rejects.toMatchObject({ code: "scrydex-credit-limit-zero" });
+    const pokemon = calls.filter((call) => call.includes("intent=preview")).at(-1) ?? "";
+    expect(pokemon).toContain("productDomain=pokemon");
+    expect(pokemon).toContain("scopeKind=expansion");
+    expect(postIntents(calls)).toEqual(["preview", "preview"]);
+  });
+
+  test("Corten admin: a paid confirm checks the confirmation form and follows the batchId address", async ({
+    page,
+  }) => {
+    const calls = await serveCortenStartFixture(page);
+    const input = parseWholeGameStartInput({
+      CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "one-piece",
+      CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=50",
+    });
+    const receipt = await wholeGameStart(page, input, fixtureRun, {
+      scope: "full-game-confirm",
+      approvedFingerprint: cortenFingerprint,
+    });
+    expect(receipt).toMatchObject({ batchId: "batch-requested", state: "confirmed" });
+    const confirms = calls.filter((call) => call.includes("intent=confirm"));
+    expect(confirms).toHaveLength(1);
+    expect(confirms[0]).toContain(`planFingerprint=${cortenFingerprint}`);
+    expect(confirms[0]).toContain("scrydexRequestLimit=50");
+    expect(postIntents(calls)).toEqual(["preview", "confirm"]);
+    const at = new URL(page.url());
+    expect(`${at.pathname}${at.search}`).toBe("/catalog/scopes/sync-batches?batchId=batch-requested");
+    expect(calls).toContain("GET /api/catalog/scope-sync-batches/batch-requested");
+  });
+
+  // The Corten admin's scope page: Review changes is a closed <details> holding the scope's form.
+  const cortenScopeReview =
+    '<details data-catalog-import-workflow-stage="review-changes"><summary>Review changes</summary><form method="post" action="/catalog/integrations/candidates?home=scope-1" data-catalog-merge-candidate-bulk-promote="true"><input type="hidden" name="intent" value="promote"><input type="hidden" name="scopeRecordId" value="scope-1"><button type="submit">Promote all ready</button></form></details>';
+
+  test("Corten admin: Promote all ready opens Review changes and posts the scope's form once", async ({ page }) => {
+    let posted = false;
+    const calls = await serveWholeGameFixture(page, (request) => {
+      if (request.path === "/catalog/scopes/scope-1") return { html: cortenScopeReview, corten: true };
+      if (request.method === "POST" && request.path === "/catalog/integrations/candidates") {
+        posted = true;
+        return { html: cortenScopeReview, corten: true };
+      }
+      if (request.path === "/api/catalog/source-observations/bulk-jobs/active") {
+        const active = posted && request.search.get("status") !== "completed";
+        return {
+          json: {
+            items: active
+              ? [
+                  {
+                    jobId: "job-new",
+                    kind: "merge-candidate-promote",
+                    scopeRecordId: "scope-1",
+                    status: "running",
+                    result: null,
+                  },
+                ]
+              : [],
+            nextCursor: null,
+          },
+        };
+      }
+      return undefined;
+    });
+    // The journey reaches Promote all ready already on admin.staging; it reads the scope's jobs
+    // before it loads the scope page, so the page starts there rather than on about:blank.
+    await page.goto(`${wholeGameStagingOrigin}/catalog/scopes/scope-1`);
+    await expect(submitPromoteAllReady(page, "scope-1", [], fixtureRuntime())).resolves.toBe("job-new");
+    expect(calls.filter((call) => call.startsWith("POST "))).toEqual([
+      "POST /catalog/integrations/candidates?home=scope-1 intent=promote&scopeRecordId=scope-1",
+    ]);
+  });
+
+  async function serveCortenPublishFixture(
+    page: Page,
+    preview: WholeGamePublishPreview,
+    carried: readonly string[],
+  ): Promise<string[]> {
+    return await serveWholeGameFixture(page, (request) => {
+      if (request.path === "/catalog/catalog-items") return { html: "<h1>Catalog Items</h1>", corten: true };
+      if (request.path === "/api/catalog/items/bulk-publish/preview") return { json: preview };
+      if (request.path === "/catalog/catalog-items/bulk") {
+        const ids = carried.map((id) => '<input type="hidden" name="ids" value="' + id + '">').join("");
+        return {
+          html:
+            '<h2>Bulk Publish Preview</h2><form method="post" action="/catalog/catalog-items/bulk/confirm?blueprintId=blueprint-1"><input type="hidden" name="action" value="publish"><input type="hidden" name="mode" value="ids">' +
+            ids +
+            '<button type="submit">Publish or recheck items</button></form>',
+          corten: true,
+        };
+      }
+      if (request.path === "/catalog/catalog-items/bulk/confirm") {
+        // The pilot answers with 303 to the list following the job; a route only handles a
+        // redirect's first request, so the fixture moves the address itself.
+        return {
+          html: '<script>history.replaceState(null, "", "/catalog/catalog-items?blueprintId=blueprint-1&job=job-publish")</script>',
+          corten: true,
+        };
+      }
+      return undefined;
+    });
+  }
+
+  test("Corten admin: publish guards the API's whole preview, then confirms exactly its items", async ({ page }) => {
+    const preview = fixturePublishPreview(25);
+    const calls = await serveCortenPublishFixture(page, preview, preview.item_ids);
+    expect(await publishThroughCatalogItems(page, fixturePublishDrafts(preview), fixtureRuntime())).toBe("job-publish");
+
+    const previews = calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/preview "));
+    expect(previews).toHaveLength(1);
+    expect(JSON.parse(previews[0]!.slice(previews[0]!.indexOf("{")))).toEqual({
+      selection: { mode: "ids", ids: preview.item_ids },
+    });
+    expect(calls).toContain(
+      `GET /catalog/catalog-items/bulk?${new URLSearchParams([
+        ["status", "draft"],
+        ["action", "publish"],
+        ["mode", "ids"],
+        ...preview.item_ids.map((id) => ["ids", id]),
+      ])}`,
+    );
+    const confirms = calls.filter((call) => call.startsWith("POST /catalog/catalog-items/bulk/confirm"));
+    expect(confirms).toHaveLength(1);
+    const sent = new URLSearchParams(confirms[0]!.slice(confirms[0]!.lastIndexOf(" ") + 1));
+    expect(sent.getAll("ids")).toEqual(preview.item_ids);
+    expect(sent.get("action")).toBe("publish");
+    const at = new URL(page.url());
+    expect(at.pathname).toBe("/catalog/catalog-items");
+    expect(at.searchParams.get("job")).toBe("job-publish");
+  });
+
+  test("Corten admin: publish refuses before confirm when the guard or the pilot's selection disagrees", async ({
+    page,
+  }) => {
+    const preview = fixturePublishPreview(25);
+    const cases: readonly (readonly [WholeGamePublishPreview, readonly string[], string, boolean])[] = [
+      [preview, preview.item_ids.slice(1), "publish-confirm-selection-mismatch", true],
+      [preview, [...preview.item_ids.slice(1), "item-other"], "publish-confirm-selection-mismatch", true],
+      [
+        fixturePublishPreview(25, (index) => (index === 21 ? { blueprint_id: "blueprint-other-game" } : {})),
+        preview.item_ids,
+        "publish-preview-row-22-foreign-blueprint",
+        false,
+      ],
+    ];
+    for (const [answer, carried, code, opened] of cases) {
+      await page.unrouteAll();
+      const calls = await serveCortenPublishFixture(page, answer, carried);
+      await expect(
+        publishThroughCatalogItems(page, fixturePublishDrafts(preview), fixtureRuntime()),
+      ).rejects.toMatchObject({ code });
+      expect(calls.some((call) => call.startsWith("GET /catalog/catalog-items/bulk?"))).toBe(opened);
+      expect(calls.filter((call) => call.startsWith("POST /catalog/catalog-items/bulk/confirm"))).toEqual([]);
+    }
+  });
+
+  test("Corten settle publishes only promoted drafts when their source is not a batch provider", async ({ page }) => {
+    const promotedDraftId = "synthetic_promoted_draft";
+    const promotedActiveId = "synthetic_promoted_active";
+    const unrelatedDraftId = "synthetic_unrelated_draft";
+    const items = new Map([
+      [promotedDraftId, "draft"],
+      [promotedActiveId, "active"],
+      [unrelatedDraftId, "draft"],
+    ]);
+    const batch = fixtureBatch({
+      units: [{ scopeRecordId: "scope-1", state: "completed", providerKeys: ["lorcanajson", "scrydex"] }],
+    });
+    const promotedJob = {
+      jobId: "synthetic_promotion",
+      kind: "merge-candidate-promote",
+      scopeRecordId: "scope-1",
+      status: "completed",
+      promotionApplicationVersion: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      result: {
+        promoted: 2,
+        outcomes: [
+          fixtureAppliedOutcome("draft-candidate", promotedDraftId),
+          fixtureAppliedOutcome("active-candidate", promotedActiveId),
+        ],
+      },
+    };
+    const checkpoint = {
+      ...promotedJob,
+      jobId: "synthetic_checkpoint",
+      createdAt: "2026-01-01T00:01:00.000Z",
+      result: { promoted: 0, outcomes: [] },
+    };
+    let publishSucceeds = false;
+    const calls = await serveWholeGameFixture(page, (request) => {
+      if (request.path === "/catalog/scopes/sync-batches") return { html: fixtureBatchSection(batch), corten: true };
+      if (request.path === "/api/catalog/scope-sync-batches/batch-requested") return { json: batch };
+      if (request.path === "/api/catalog/source-observations/bulk-jobs/active") {
+        return { json: { items: request.search.get("status") === "completed" ? [checkpoint, promotedJob] : [] } };
+      }
+      if (request.path === "/api/catalog/source-observations/merge-candidates" || request.path === "/api/catalog/items")
+        return { json: { items: [], total: 0 } };
+      if (request.path === "/api/catalog/items/bulk-publish/preview") {
+        const { selection } = JSON.parse(request.body);
+        expect(selection).toEqual({ mode: "ids", ids: [promotedDraftId] });
+        return {
+          json: fixturePublishPreview(1, () => ({ catalog_item_id: promotedDraftId, source_providers: ["tcgplayer"] })),
+        };
+      }
+      if (request.path === "/api/catalog/bulk-authoring-jobs/synthetic_publish") {
+        return { json: fixtureCompletedPublish("synthetic_publish") };
+      }
+      if (request.path.startsWith("/api/catalog/items/")) {
+        const id = request.path.split("/").at(-1)!;
+        return {
+          json: { catalog_item_id: id, blueprint_id: "blueprint-1", language_code: "en", status: items.get(id) },
+        };
+      }
+      if (request.path === "/catalog/catalog-items") return { html: "<h1>Catalog Items</h1>", corten: true };
+      if (request.path === "/catalog/catalog-items/bulk") {
+        const ids = request.search.getAll("ids");
+        expect(ids).toEqual([promotedDraftId]);
+        return {
+          html: `<form method="post" action="/catalog/catalog-items/bulk/confirm"><input type="hidden" name="action" value="publish"><input type="hidden" name="mode" value="ids"><input type="hidden" name="ids" value="${ids[0]}"><button type="submit">Publish or recheck items</button></form>`,
+          corten: true,
+        };
+      }
+      if (request.path === "/catalog/catalog-items/bulk/confirm") {
+        const ids = new URLSearchParams(request.body).getAll("ids");
+        expect(ids).toEqual([promotedDraftId]);
+        if (publishSucceeds) for (const id of ids) items.set(id, "active");
+        return {
+          html: '<script>history.replaceState(null, "", "/catalog/catalog-items?job=synthetic_publish")</script>',
+          corten: true,
+        };
+      }
+      return undefined;
+    });
+    const input = { batchId: batch.batchId, retryFailed: false, resumeCancelled: false };
+    await expect(wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).rejects.toMatchObject({
+      code: "promoted-draft-not-published",
+    });
+    expect(items.get(promotedDraftId)).toBe("draft");
+    publishSucceeds = true;
+    expect(await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).toMatchObject({
+      state: "settled",
+      settle: { promotedOutcomes: 2, publishPreviewed: 1, published: 1, draftsRemaining: 0 },
+    });
+    expect(items.get(promotedDraftId)).toBe("active");
+    expect(items.get(unrelatedDraftId)).toBe("draft");
+    expect(calls.filter((call) => call.startsWith("POST ")).map((call) => call.split(" ")[1])).toEqual([
+      "/api/catalog/items/bulk-publish/preview",
+      "/catalog/catalog-items/bulk/confirm",
+      "/api/catalog/items/bulk-publish/preview",
+      "/catalog/catalog-items/bulk/confirm",
+    ]);
   });
 
   test("AC2 settle retries only the requested batch's failed unit and refuses a different batch_id", async ({
@@ -8966,7 +9756,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     });
     const input = { batchId: "batch-requested", retryFailed: true, resumeCancelled: false };
 
-    const receipt = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime());
+    const receipt = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink);
     expect(receipt).toMatchObject({ state: "running", settle: { batchStatus: "partial", retriedUnits: 1 } });
     const posts = calls.filter((call) => call.startsWith("POST "));
     expect(posts).toHaveLength(1);
@@ -8974,7 +9764,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     expect(posts[0]).toContain("scopeRecordId=scope-2");
 
     apiBatch = other;
-    await expect(wholeGameSettle(page, input, fixtureRun, fixtureRuntime())).rejects.toMatchObject({
+    await expect(wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink)).rejects.toMatchObject({
       code: "batch-id-mismatch",
     });
     expect(calls.filter((call) => call.startsWith("POST "))).toHaveLength(1);
@@ -8996,7 +9786,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     });
     let killedJobPolls = 0;
     const zeroJobs: WholeGamePromoteJob[] = [];
-    let drafts = 25;
+    let drafts = 2;
     const calls = await serveWholeGameFixture(page, (request) => {
       const killedJob = promoteJob("job-killed", "item-1", killedJobPolls > 1 ? "completed" : "running");
       if (request.path === "/catalog/scopes/sync-batches") return { html: fixtureBatchSection(fixtureBatch({})) };
@@ -9037,19 +9827,24 @@ test.describe("catalog whole-game rehearsal journeys", () => {
         return { json: { items: [], total: 0 } };
       if (request.path.startsWith("/api/catalog/items/") && request.method === "GET") {
         const catalogItemId = decodeURIComponent(request.path.slice("/api/catalog/items/".length));
-        return { json: { catalog_item_id: catalogItemId, blueprint_id: "blueprint-1", language_code: "en" } };
+        return {
+          json: { catalog_item_id: catalogItemId, blueprint_id: "blueprint-1", status: drafts ? "draft" : "active" },
+        };
       }
-      if (request.path === "/api/catalog/items") return { json: { items: [], total: drafts } };
       if (request.path === "/api/catalog/items/bulk-publish/preview") return { json: fixturePublishPreview(drafts) };
       if (request.path === "/api/catalog/items/bulk-publish/confirm") {
+        expect(JSON.parse(request.body)).toEqual({ itemIds: ["item-1", "item-2"] });
         drafts = 0;
         return { json: { jobId: "publish-job" } };
+      }
+      if (request.path === "/api/catalog/bulk-authoring-jobs/publish-job") {
+        return { json: fixtureCompletedPublish("publish-job") };
       }
       return undefined;
     });
     const input = { batchId: "batch-requested", retryFailed: false, resumeCancelled: false };
 
-    const rerun = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime());
+    const rerun = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink);
     expect(rerun).toMatchObject({
       state: "settled",
       settle: {
@@ -9060,14 +9855,14 @@ test.describe("catalog whole-game rehearsal journeys", () => {
         blueprints: 1,
         publishFilters: 1,
         publishPreviewed: 1,
-        published: 25,
+        published: 2,
         readyRemaining: 0,
         draftsRemaining: 0,
       },
     });
     expect(validateWholeGameReceipt(rerun)).toEqual([]);
 
-    const further = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime());
+    const further = await wholeGameSettle(page, input, fixtureRun, fixtureRuntime(), fixtureReceiptSink);
     expect(further).toMatchObject({
       state: "settled",
       settle: { promotedThisDispatch: 0, published: 0, promoteJobsSubmitted: 1, promoteJobsAdopted: 0 },
@@ -9076,27 +9871,20 @@ test.describe("catalog whole-game rehearsal journeys", () => {
     expect(calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/confirm"))).toHaveLength(1);
   });
 
-  test("AC4 publication aborts when an item beyond the 20th preview row lacks the provider source or another game's blueprint appears", async ({
+  test("AC4 publication refuses a foreign item, a foreign blueprint or a non-draft beyond the 20th preview row", async ({
     page,
   }) => {
-    const filter: WholeGamePublishFilter = {
-      blueprintId: "blueprint-1",
-      source: "scrydex",
-      language: "en",
-      status: "draft",
-    };
+    const drafts = fixturePublishDrafts(fixturePublishPreview(25));
     const cases: readonly (readonly [
       (index: number) => Partial<WholeGamePublishPreview["candidates"][number]>,
       string,
     ])[] = [
-      [
-        (index) => (index === 22 ? { source_providers: ["tcgdex"] } : {}),
-        "publish-preview-row-23-missing-provider-source",
-      ],
+      [(index) => (index === 22 ? { catalog_item_id: "item-other" } : {}), "publish-preview-row-23-foreign-item"],
       [
         (index) => (index === 21 ? { blueprint_id: "blueprint-other-game" } : {}),
         "publish-preview-row-22-foreign-blueprint",
       ],
+      [(index) => (index === 23 ? { status: "active" } : {}), "publish-preview-row-24-not-draft"],
     ];
     for (const [mutate, code] of cases) {
       await page.unrouteAll();
@@ -9107,7 +9895,7 @@ test.describe("catalog whole-game rehearsal journeys", () => {
         }
         return undefined;
       });
-      await expect(publishThroughCatalogItems(page, filter, new Set(["blueprint-1"]))).rejects.toMatchObject({ code });
+      await expect(publishThroughCatalogItems(page, drafts)).rejects.toMatchObject({ code });
       expect(calls.filter((call) => call.includes("bulk-publish/confirm"))).toEqual([]);
     }
   });

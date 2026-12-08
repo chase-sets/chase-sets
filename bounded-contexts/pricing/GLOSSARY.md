@@ -419,7 +419,11 @@ A **Historical Price Trend** is an analysis view over prior Market Price Snapsho
 
 ## Trades Tape
 
-The **Trades Tape** is the normalized, ordered history of completed marketplace trades used as pricing evidence: one row per order line that reaches a sale, backfilled in full by projection replay over Ordering, Payments, and Fulfillment events. Each entry carries the sale channel, the payment (`sold_at`) and delivery (`settled_at`) timestamps, a verified-sale marker, and an exclusion flag with reason. Refunded and cancelled exclusions come from order/shipment facts; fraud-flagged exclusions come from m107 risk-flag events (Identity's `manual-payout-review` badge assignment, Payments' Stripe early-fraud-warning receipt) reacting retroactively against every historical trade for the flagged account or order (#4304); the verified marker is set by an m109 authenticity case's "passed" verdict on the trade's order. Ordering still hard-blocks literal same-account trades; `self-dealing` is the broader pair-scoped proxy-self-dealing reason written when both counterparties belong to the same active Settlement account-linkage cluster. One-sided trades remain included. A clear restores only `self-dealing` rows whose pair is no longer covered by any active cluster; terminal `refunded`, `cancelled`, and `fraud-flagged` reasons always win. Retroactive exclusion and restoration enqueue affected sold-day tuples for bounded asynchronous rollup re-derivation. See [ADR 0026: Market-Price Methodology](../../docs/adr/0026-market-price-methodology.md) for the full exclusion-reason precedence table.
+The **Trades Tape** is the normalized, ordered history of completed marketplace trades used as pricing evidence: one row per order line that reaches a sale, backfilled in full by projection replay over Ordering, Payments, and Fulfillment events. Each entry carries the sale channel, the payment (`sold_at`) and delivery (`settled_at`) timestamps, a verified-sale marker, and an exclusion flag with reason. Refunded and cancelled exclusions come from order/shipment facts; the verified marker is set by an authenticity case's "passed" verdict on the trade's order.
+
+Settlement Payout Review Hold placement marks trades on either side `fraud-flagged` when their orders were recorded as created at or before the placement. Hold release does not restore them. A Payments Stripe early-fraud warning excludes trades for the flagged order. Identity's `manual-payout-review` badge assignments are replayed only as frozen history.
+
+Ordering still hard-blocks literal same-account trades; `self-dealing` is the broader pair-scoped proxy-self-dealing reason written when both counterparties belong to the same active Settlement account-linkage cluster. One-sided trades remain included. A clear restores only `self-dealing` rows whose pair is no longer covered by any active cluster; terminal `refunded`, `cancelled`, and `fraud-flagged` reasons always win. Retroactive exclusion and restoration enqueue affected sold-day tuples for bounded asynchronous rollup re-derivation. See [ADR 0026: Market-Price Methodology](../../docs/adr/0026-market-price-methodology.md) for the full exclusion-reason precedence table.
 
 Each trade's currency is denominated only by Payments' capture fact for its order; without that fact the currency remains unknown, never inferred from a listing or account.
 
@@ -599,3 +603,37 @@ A **Pricing Alert** is the planned notification-worthy pricing condition produce
 ### Market Movement
 
 **Market Movement** is the planned material change in pricing inputs over a defined window.
+
+## Configuration Request Receipt
+
+A **Configuration Request Receipt** identifies one immutable `requestedRevision` and
+idempotency key for a policy or halt command. `accepted-pending` means the request
+is durable but not installed. `applied` means the configuration epoch and its
+policy or halt events were installed atomically; it carries the installed state
+and `installedRevision`. `superseded-by-revision` is terminal and names the
+`replacingRevision`. Retrying an idempotency key returns that request's durable
+outcome, never the latest request's outcome. Reusing it for a different command
+conflicts.
+
+**Installed Revision and Value** are the last applied policy or halt, separate
+from the latest requested revision and receipt. Reads bind `installedState` to
+`installedRevision` from the retained applied receipt. Pending release never disengages
+an installed halt. Pending creation never creates an active policy. Closure
+receipts, not time or projection catch-up, permit installation. HTTP 200/201
+requires `applied`; pending is HTTP 202 and supersession is a typed HTTP 409.
+The contract is `features/repricing-policies/domain/configuration-receipt.ts`.
+
+## Pricing Evaluation Authority
+
+The Pricing-owned port that prepares an **Evaluated Decision** for one exact
+Marketplace Listing target acceptance. It binds the installed seller standing,
+base Listing revision, evaluated Product, channel and price pair to the original
+Marketplace request and its database-time window. An evaluation fact, dry run or
+projection is not authority.
+
+An **Evaluated Decision** retains the captured inputs and original-terminal
+binding alongside one share of the existing account/UTC-day change budget.
+Neither a pending configuration value nor a competitor update can substitute
+authority into an existing decision. Only the original Marketplace terminal
+can commit or release the preparation; an unknown terminal keeps the charge
+reserved. The accepted channel price is a derived leaf, not a market anchor.

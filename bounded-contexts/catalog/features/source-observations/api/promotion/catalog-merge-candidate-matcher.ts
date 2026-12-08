@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type {
   CatalogMergeCandidateConflict,

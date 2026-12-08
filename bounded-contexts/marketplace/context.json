@@ -1,7 +1,135 @@
 {
+  "scheduledJobs": [
+    {
+      "id": "marketplace.review-opportunity-publication",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 1000
+      },
+      "runnerExport": "createMarketplaceReviewOpportunityPublicationRunners",
+      "group": "scheduled",
+      "order": 102,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.review-opportunity-publication"
+    },
+    {
+      "id": "marketplace.review-opportunity-backfill",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createMarketplaceReviewOpportunityPublicationRunners",
+      "group": "scheduled",
+      "order": 102,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.review-opportunity-backfill"
+    },
+    {
+      "id": "marketplace.managed-offer-work",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 1000
+      },
+      "runnerExport": "createMarketplaceManagedOfferWorkRunners",
+      "group": "scheduled",
+      "order": 103,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.managed-offer-work"
+    },
+    {
+      "id": "marketplace.managed-offer-recovery",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createMarketplaceManagedOfferWorkRunners",
+      "group": "scheduled",
+      "order": 103,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.managed-offer-recovery"
+    },
+    {
+      "id": "marketplace.review-window-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "reviewWindowSweepIntervalMs"
+      },
+      "runnerExport": "createMarketplaceReviewWindowSweepRunners",
+      "group": "scheduled",
+      "order": 110,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.review-window-sweep"
+    },
+    {
+      "id": "marketplace.review-opportunity-reminder-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "reviewOpportunityReminderSweepIntervalMs"
+      },
+      "runnerExport": "createMarketplaceReviewOpportunityReminderSweepRunners",
+      "group": "scheduled",
+      "order": 111,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.review-opportunity-reminder-sweep"
+    },
+    {
+      "id": "marketplace.seller-availability-restore-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "sellerAvailabilityRestoreSweepIntervalMs"
+      },
+      "runnerExport": "createMarketplaceSellerAvailabilityRestoreSweepRunners",
+      "group": "scheduled",
+      "order": 112,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.seller-availability-restore-sweep"
+    },
+    {
+      "id": "marketplace.seller-away-window-start-sweep",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "sellerAwayWindowStartSweepIntervalMs"
+      },
+      "runnerExport": "createMarketplaceSellerAwayWindowStartSweepRunners",
+      "group": "scheduled",
+      "order": 113,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.seller-away-window-start-sweep"
+    }
+  ],
   "contextName": "marketplace",
   "packageName": "@chase-sets/marketplace",
-  "localeCatalogs": ["contracts/localization/locales/en/marketplace.ts"],
+  "localeCatalogs": [
+    "bounded-contexts/marketplace/features/reviews/api/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/integrations/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/read-model/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/ui/localization/locales/en.ts",
+    "contracts/localization/locales/en/marketplace.ts"
+  ],
   "ownedNouns": [
     "offer-policy",
     "channel-inbound-clamp",
@@ -21,6 +149,8 @@
   "slices": [
     "mutation-recovery",
     "offer-policy",
+    "offer-payment-consent",
+    "offer-payment-authorization",
     "channel-inbound-clamp",
     "listing-evidence-policy",
     "listings",
@@ -49,11 +179,39 @@
   ],
   "allowedContextDependencies": [
     "@chase-sets/commercial-terms",
-    "@chase-sets/customer-feedback",
     "@chase-sets/inventory"
   ],
   "seedRequirements": ["catalog", "commercial-terms", "identity", "inventory"],
   "eventSubscriptions": [
+    {
+      "sourceContextName": "payments",
+      "projectionName": "marketplace.buyer-payment-instrument-projection",
+      "subscriptionName": "marketplace.buyer-payment-instrument-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["payments.checkout-affordances-published"],
+      "order": 98,
+      "projectionHandlerSetNames": ["marketplace.buyer-payment-instrument-projection"]
+    },
+    {
+      "sourceContextName": "marketplace",
+      "projectionName": "marketplace.offer-payment-authorization-projection",
+      "subscriptionName": "marketplace.offer-payment-authorization-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.offer-payment-authorization.previewed",
+        "marketplace.offer-payment-authorization.authorized",
+        "marketplace.offer-payment-authorization.resumed",
+        "marketplace.offer-payment-authorization.revoked",
+        "marketplace.offer-payment-authorization.held",
+        "marketplace.offer-payment-authorization.payment-method-unavailable",
+        "marketplace.offer-payment-authorization.marked-required"
+      ],
+      "streamPrefixes": ["marketplace.offer-payment-authorization-"],
+      "order": 99,
+      "projectionHandlerSetNames": ["marketplace.offer-payment-authorization-projection"]
+    },
     {
       "sourceContextName": "catalog",
       "projectionName": "marketplace-catalog-item-projection",
@@ -135,6 +293,7 @@
         "marketplace.listing.price-updated",
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.purchase-limits-updated",
+        "marketplace.listing.certification-number-set",
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.auto-unlisted",
@@ -142,6 +301,8 @@
         "marketplace.listing.withdrawn",
         "marketplace.seller-listing-availability.disabled",
         "marketplace.seller-listing-availability.enabled",
+        "marketplace.seller-listing-availability.offers-disabled",
+        "marketplace.seller-listing-availability.offers-enabled",
         "marketplace.seller-listing-availability.away-window-scheduled",
         "marketplace.seller-listing-availability.away-window-cancelled",
         "marketplace.seller-order-capacity.set",
@@ -292,16 +453,27 @@
   ],
   "eventReactions": [
     {
+      "sourceContextName": "marketplace",
+      "reactionName": "marketplace.offer-payment-authorization-reconcile",
+      "subscriptionName": "marketplace.offer-payment-authorization-reconcile",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.buyer-payment-instrument.mirrored",
+        "marketplace.offer-payment-authorization.authorized",
+        "marketplace.offer-payment-authorization.resumed"
+      ],
+      "order": 100,
+      "reactionHandlerSetNames": ["marketplace.offer-payment-authorization-reconcile"]
+    },
+    {
       "sourceContextName": "platform-operations",
       "reactionName": "marketplace-listing-moderation-reaction",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
       "eventTypes": ["platform-operations.reported-content.listing-removal-directed"],
       "order": 95,
-      "reactionHandlerSetNames": ["marketplace-listing-moderation-reaction"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["marketplace-listing-moderation-reaction"]
     },
     {
       "sourceContextName": "pricing",
@@ -310,10 +482,7 @@
       "filterToEventTypes": true,
       "eventTypes": ["pricing.market-price.estimated"],
       "order": 94,
-      "reactionHandlerSetNames": ["marketplace-managed-offer-reaction"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["marketplace-managed-offer-reaction"]
     },
     {
       "sourceContextName": "platform-operations",
@@ -326,10 +495,7 @@
         "support.support-request.cancelled"
       ],
       "order": 91,
-      "reactionHandlerSetNames": ["marketplace-review-hold-reaction"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["marketplace-review-hold-reaction"]
     },
     {
       "sourceContextName": "platform-operations",
@@ -338,10 +504,7 @@
       "filterToEventTypes": true,
       "eventTypes": ["platform-operations.reported-content.action-recorded"],
       "order": 92,
-      "reactionHandlerSetNames": ["marketplace-review-moderation-reaction"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["marketplace-review-moderation-reaction"]
     },
     {
       "sourceContextName": "platform-operations",
@@ -354,13 +517,32 @@
         "support.support-request.cancelled"
       ],
       "order": 93,
-      "reactionHandlerSetNames": ["marketplace-review-scoring-reaction"],
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure"
+      "reactionHandlerSetNames": ["marketplace-review-scoring-reaction"]
     }
   ],
   "projectionGroups": [
+    {
+      "projectionName": "marketplace.buyer-payment-instrument-projection",
+      "sourceContextNames": ["payments"],
+      "ownedTables": ["marketplace_buyer_payment_instrument_snapshots", "marketplace_buyer_payment_instruments"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace.offer-payment-authorization-projection",
+      "sourceContextNames": ["marketplace"],
+      "ownedTables": ["marketplace_offer_payment_authorizations"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
+    },
+    {
+      "projectionName": "marketplace.offer-payment-authorization-reconcile",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["marketplace"],
+      "ownedTables": [],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
     {
       "projectionName": "marketplace-listing-moderation-reaction",
       "handlerKind": "reaction",
@@ -517,7 +699,7 @@
       "sourceContextNames": ["marketplace"],
       "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
       "requiredDuringBootstrap": false,
-      "resetStrategy": "truncate-owned-tables"
+      "resetStrategy": "replay-only"
     },
     {
       "projectionName": "marketplace-review-hold-reaction",
@@ -561,6 +743,26 @@
     }
   ],
   "hostPorts": [
+    {
+      "portName": "deploymentEnvironment",
+      "providedBy": "platform-api",
+      "purpose": "Trusted deployment environment; only test and staging may activate pending Offer payment consent."
+    },
+    {
+      "portName": "listingTargetAuthority",
+      "providedBy": "platform-api",
+      "purpose": "Compose Auth Session, Identity Membership, Channels configuration grants and Inventory reservations for channel-only Listing target commands."
+    },
+    {
+      "portName": "inventoryItemGradedCardAuthority",
+      "providedBy": "inventory",
+      "purpose": "Read the Graded Item Details Inventory recorded for an account's item so Listing creation from an Inventory snapshot never takes them from the request."
+    },
+    {
+      "portName": "inventoryCurrentItemAuthority",
+      "providedBy": "inventory",
+      "purpose": "Read the catalog item, product, storage location, ship-from details, quantities and acquisition cost Inventory records now for an account's item so Listing creation from an Inventory snapshot refuses a stale snapshot and writes Inventory's values."
+    },
     {
       "portName": "managedOfferPricing",
       "providedBy": "pricing",
@@ -730,6 +932,18 @@
               "readModelTable": "marketplace_review_pages"
             }
           ]
+        },
+        {
+          "routePath": "/listing-evidence-policy",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_policy_documents"
+            },
+            {
+              "readModelTable": "platform_policy_document_history"
+            }
+          ]
         }
       ]
     },
@@ -853,12 +1067,43 @@
         "ownerSlice": "reviews"
       },
       {
-        "uriTemplate": "ui://chase-sets/product-cards/v1.html",
+        "uriTemplate": "ui://chase-sets/product-cards/v2.html",
         "ownerSlice": "listings"
       }
     ]
   },
   "readAfterWriteRouteInventory": [
+    {
+      "id": "marketplace.listing-evidence-policy-write-to-overview",
+      "owner": "marketplace",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "listing-evidence-policy",
+        "actions": [
+          "Create Listing Evidence Policy draft",
+          "Reject Listing Evidence Policy draft",
+          "Activate Listing Evidence Policy draft",
+          "Create Listing Evidence Policy rollback draft"
+        ],
+        "command": "CreatePolicyDocument, RevisePolicyDocument",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "listing-evidence-policy",
+        "apiContextName": "marketplace",
+        "apiRoutePath": "/listing-evidence-policy",
+        "readModelTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Policy writes redirect back to the overview with the write's marketplace receipt; the overview read waits for the policy document projection, and a projection freshness timeout reaches the admin error boundary, and reloading the page reads the caught-up overview."
+        }
+      }
+    },
     {
       "id": "marketplace.listing-create-to-detail",
       "owner": "marketplace",
@@ -1249,6 +1494,80 @@
   ],
   "mutationConsistencyInventory": [
     {
+      "id": "marketplace.offer-payment-authorization-command-snapshots",
+      "owner": "marketplace",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/marketplace/features/offer-payment-authorization/api/route.ts:POST /commands",
+        "api-client:bounded-contexts/marketplace/client.ts:POST Hfa64bb525130#1"
+      ],
+      "visibleDestination": {
+        "description": "The buyer receives the committed command result, including the exact Preview or authorization and its version. The self read shows projected standing separately."
+      },
+      "proof": {
+        "authoritativeResponse": "The buyer facts and attempt receipt commit atomically. A committed recovery lookup triggers an exact retry that returns the original result, never a latest-state read.",
+        "tests": ["bounded-contexts/marketplace/features/offer-payment-authorization/api/route.test.ts"]
+      }
+    },
+    {
+      "id": "marketplace.offer-payment-consent-activation",
+      "owner": "marketplace",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/marketplace/features/offer-payment-consent/api/activation-route.ts:POST /policies/offer-payment-consent/activate"
+      ],
+      "visibleDestination": {
+        "description": "The authenticated operator receives the authoritative Offer payment consent activation snapshot without waiting for a policy document projection."
+      },
+      "proof": {
+        "authoritativeResponse": "The activate route returns the validated Consent Activation Authority snapshot after the document and authority revisions are guarded in the atomic append.",
+        "tests": ["bounded-contexts/marketplace/features/offer-payment-consent/api/activation-route.db.test.ts"]
+      }
+    },
+    {
+      "id": "marketplace.listing-recovery-preparation",
+      "owner": "marketplace",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-client:bounded-contexts/marketplace/client.ts:POST H967996563c95#1",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch/prepare"
+      ],
+      "visibleDestination": {
+        "description": "The browser installs the opaque recovery reference after Marketplace prepares the Listing vector. The authorized loader renders Marketplace's classified recovery response before a Listing command is sent."
+      },
+      "proof": {
+        "authoritativeResponse": "Marketplace derives each request hash from the command and persists a durable owner-bound vector. Preparation cannot overwrite terminal outcomes, execute a Listing command, or persist request bytes.",
+        "tests": [
+          "bounded-contexts/marketplace/features/listings/api/route.test.ts",
+          "bounded-contexts/marketplace/features/listings/api/listing-batch.test.ts",
+          "bounded-contexts/marketplace/features/listings/api/listing-recovery.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "marketplace.listing-recovery-command-snapshots",
+      "owner": "marketplace",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-client:bounded-contexts/marketplace/client.ts:POST H8b8ec8f405d2#1",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch/retry",
+        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-batch-recovery.tsx:H1abed2c1c746#1"
+      ],
+      "visibleDestination": {
+        "description": "The Listing recovery notice renders the command-owned terminal vector. Only explicit unknown targets have a retry action; projected Listing rows never authorize a resend."
+      },
+      "proof": {
+        "authoritativeResponse": "Marketplace checks owner history, sends only targets whose outcome is unknown, and returns classified outcomes. A possible send is recovered through a read, not by repeating the command.",
+        "tests": [
+          "bounded-contexts/marketplace/features/listings/api/route.test.ts"
+        ]
+      }
+    },
+    {
       "id": "marketplace.offer-policy-command-snapshots",
       "owner": "marketplace",
       "risk": "important",
@@ -1256,7 +1575,6 @@
       "surfaces": [
         "api-route:bounded-contexts/marketplace/features/offer-policy/api/route.ts:POST /:id/commands",
         "api-client:bounded-contexts/marketplace/client.ts:POST H2cf4506767d6#1",
-        "route-action:bounded-contexts/marketplace/routes/account-offers-submitted.tsx",
         "fetcher-submit:bounded-contexts/marketplace/features/offers/ui/submitted-offer-detail-page.tsx:H0093c9d7d3b9#1",
         "fetcher-submit:bounded-contexts/marketplace/features/offers/ui/submitted-offer-detail-page.tsx:Hd927c539992e#1"
       ],
@@ -1267,8 +1585,7 @@
         "authoritativeResponse": "The runtime retains the first command snapshot atomically with its completed attempt and replays that snapshot for an exact attempt retry. Detail reads load the owner stream; a recovery lookup resolves only the matching retained receipt and version. Lists remain projected summaries.",
         "tests": [
           "bounded-contexts/marketplace/features/offer-policy/api/route.test.ts",
-          "bounded-contexts/marketplace/features/offer-policy/api/runtime.test.ts",
-          "bounded-contexts/marketplace/tests/account-offers-route.test.ts"
+          "bounded-contexts/marketplace/features/offer-policy/api/runtime.test.ts"
         ]
       }
     },
@@ -1282,10 +1599,11 @@
         "api-client:bounded-contexts/marketplace/client.ts:POST H5299f933f64b#1",
         "api-client:bounded-contexts/marketplace/client.ts:POST Hc5a69ee641c4#1",
         "api-client:bounded-contexts/marketplace/client.ts:POST H59449737c72f#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hea61fad5e49c#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hf1c6407d26ec#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Ha79340ff57f1#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hf26b78183c18#1",
+        "api-client:bounded-contexts/marketplace/client.ts:POST H16769e552476#1",
+        "api-client:bounded-contexts/marketplace/client.ts:POST H4a1145fd8cfd#1",
+        "api-client:bounded-contexts/marketplace/client.ts:POST H001da4a79811#1",
+        "api-client:bounded-contexts/marketplace/client.ts:POST H7597c41e7906#1",
+        "api-client:bounded-contexts/marketplace/client.ts:POST Hba9838a1cf4b#1",
         "api-client:bounded-contexts/marketplace/client.ts:POST H98464d79b40c#1",
         "api-client:bounded-contexts/marketplace/client.ts:POST H9b81d7eb5cbd#1",
         "api-client:bounded-contexts/marketplace/client.ts:POST H55d128bee0de#1",
@@ -1299,8 +1617,7 @@
       "proof": {
         "authoritativeResponse": "The client returns the API response body with non-enumerable command receipt metadata from attachResponseMetadata; listing drafts, listing commands, photo uploads, and fee previews are scoped to the command response and do not claim downstream projection freshness.",
         "tests": [
-          "bounded-contexts/marketplace/features/listings/api/route.test.ts",
-          "bounded-contexts/marketplace/tests/account-listings-web-route.test.ts"
+          "bounded-contexts/marketplace/features/listings/api/route.test.ts"
         ]
       }
     },
@@ -1317,6 +1634,8 @@
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listing-availability/enable",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listing-draft-intents/:id/claim",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/target-price",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/activate-channel",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/pause",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/photos",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/photos/:photoId/classify",
@@ -1326,11 +1645,13 @@
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/price",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/publish",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/purchase-limits",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/certification-number",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/quantity-cap",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/withdraw",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/evidence-readiness/preview",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/preview",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/prices/bulk",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /order-capacity",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:DELETE /order-capacity",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /terms/public-standard/listing-preview"
@@ -1339,12 +1660,12 @@
         "description": "Listing API commands return command-owned ids, versions, statuses, draft intent snapshots, or fee quote snapshots; browser form destinations use the returned receipt for fresh detail/list reads. Order Capacity set/clear are additive and inert -- no browser destination consumes them in this slice (no seller-facing UI yet); they return the same command-owned accountId/version/maxOpenOrders snapshot shape as the other listing commands."
       },
       "proof": {
-        "authoritativeResponse": "POST /listings returns the committed Listing aggregate state and matching version, folded from the events appended atomically with inventory-listing registration; exact retries return loaded aggregate state, never a Listing projection. Listing update/publish/pause/withdraw and availability commands respond from the committed command result with id/version/status; draft intent and claim routes return the draft snapshot; fee preview routes return the computed terms snapshot, with stale fee quote responses carrying the current quote; setSellerOrderCapacity/clearSellerOrderCapacity respond from the committed command result with accountId/version/maxOpenOrders.",
+        "authoritativeResponse": "POST /listings returns the committed Listing aggregate state and matching version, folded from the events appended atomically with inventory-listing registration; exact retries return loaded aggregate state, never a Listing projection. POST /listings/:id/target-price and POST /listings/:id/activate-channel return the committed aggregate state and version recorded atomically with their request result, without projection reads. Listing update/publish/pause/withdraw and availability commands respond from the committed command result with id/version/status; draft intent and claim routes return the draft snapshot; fee preview routes return the computed terms snapshot, with stale fee quote responses carrying the current quote; setSellerOrderCapacity/clearSellerOrderCapacity respond from the committed command result with accountId/version/maxOpenOrders.",
         "tests": [
           "bounded-contexts/marketplace/features/listings/api/route.test.ts",
           "bounded-contexts/marketplace/features/listings/api/runtime.test.ts",
-          "bounded-contexts/marketplace/tests/account-listing-route.test.ts",
-          "bounded-contexts/marketplace/tests/account-listings-web-route.test.ts"
+          "bounded-contexts/marketplace/features/listings/api/target-runtime.test.ts",
+          "bounded-contexts/marketplace/features/listings/api/listing-request.test.ts"
         ]
       }
     },
@@ -1377,16 +1698,16 @@
         "api-route:bounded-contexts/marketplace/features/listing-evidence-policy/api/route.ts:POST /drafts/:id/activate",
         "api-route:bounded-contexts/marketplace/features/listing-evidence-policy/api/route.ts:POST /documents/:id/rollback-draft",
         "api-route:bounded-contexts/marketplace/features/listing-evidence-policy/api/route.ts:POST /evaluation",
-        "api-client:bounded-contexts/marketplace/features/listing-evidence-policy/api/client.ts:POST Hd8d108712ea1#1",
+        "api-client:bounded-contexts/marketplace/features/listing-evidence-policy/api/client.ts:POST Haa1c04f43ca0#1",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#1",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#2",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#3",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#4",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#5",
-        "route-action:bounded-contexts/marketplace/routes/admin/listing-evidence-policy.tsx"
+        "route-action:bounded-contexts/marketplace/features/listing-evidence-policy/ui/routes/listing-evidence-policy.tsx"
       ],
       "visibleDestination": {
-        "description": "Policy draft, validation, rejection, activation, and rollback commands return the committed platform-policy document version or validation snapshot. The admin route redirects to a direct same-database policy read after mutating actions; validation stays on the command response so the exact diff and impact preview hash are available for activation confirmation."
+        "description": "Policy draft, validation, rejection, activation, and rollback commands return the committed platform-policy document version or validation snapshot. The admin route redirects to the policy overview after mutating actions, and that read waits on the receipt for marketplace's platform-policy document projection, which the writes name as their commit source; validation stays on the command response so the exact diff and impact preview hash are available for activation confirmation."
       },
       "proof": {
         "authoritativeResponse": "Listing Evidence Policy commands return document id/version and validation/activation hashes from the shared platform-policy command result without waiting for a subscription.",
@@ -1414,8 +1735,7 @@
         "authoritativeResponse": "SubmitOffer returns id/version/status=submitted, UpdateOfferPrice returns id/version and the command result's status (a paused Offer stays paused), AcceptOffer returns id/version/status=accepted, and DeclineOfferMatch returns id/version/status=declined directly from the command result; stale fee quote failures return the current quote snapshot instead of rendering stale acceptance terms.",
         "tests": [
           "bounded-contexts/marketplace/features/offers/api/route.test.ts",
-          "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
-          "bounded-contexts/marketplace/tests/account-offers-route.test.ts"
+          "bounded-contexts/marketplace/features/offers/api/runtime.test.ts"
         ]
       }
     },
@@ -1438,8 +1758,7 @@
         "authoritativeResponse": "changeOfferLifecycle folds the decided lifecycle event into the loaded Offer aggregate and returns its status and version; rejected rows carry not_found, offer_transition_rejected or offer_conflict without a write. Until the host admits lifecycle changes, every producer refuses with 503 offer_lifecycle_closed before any write.",
         "tests": [
           "bounded-contexts/marketplace/features/offers/api/route.test.ts",
-          "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
-          "bounded-contexts/marketplace/tests/account-offers-route.test.ts"
+          "bounded-contexts/marketplace/features/offers/api/runtime.test.ts"
         ]
       }
     },
@@ -1466,9 +1785,7 @@
         "tests": [
           "bounded-contexts/marketplace/features/offers/api/route.test.ts",
           "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
-          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-offer-match-recovery-route.test.tsx",
-          "bounded-contexts/marketplace/tests/account-offers-route.test.ts"
+          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx"
         ]
       }
     },
@@ -1490,9 +1807,7 @@
         "authoritativeResponse": "SubmitReview, UpdateReview, WithdrawReview, and SubmitReviewReply respond from the command result with review id (and replyId for the reply route), stream version, and status before any review read-model projection is consulted.",
         "tests": [
           "bounded-contexts/marketplace/features/reviews/api/route.test.ts",
-          "bounded-contexts/marketplace/features/reviews/api/runtime.test.ts",
-          "bounded-contexts/marketplace/tests/account-purchase-review-route.test.tsx",
-          "bounded-contexts/marketplace/tests/account-sale-review-route.test.tsx"
+          "bounded-contexts/marketplace/features/reviews/api/runtime.test.ts"
         ]
       }
     },
@@ -1508,13 +1823,13 @@
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#4",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#5",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#6",
+        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H1abed2c1c746#1",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#1",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#2",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#3",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#4",
         "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#5",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#6",
-        "route-action:bounded-contexts/marketplace/routes/account-listing.tsx"
+        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#6"
       ],
       "visibleDestination": {
         "routeId": "account-listing",
@@ -1529,8 +1844,7 @@
       "proof": {
         "tests": [
           "bounded-contexts/marketplace/features/listings/ui/listing-detail-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listing-detail-error-boundary.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listing-route.test.ts"
+          "bounded-contexts/marketplace/tests/account-listing-detail-error-boundary.test.tsx"
         ]
       }
     },
@@ -1543,8 +1857,7 @@
         "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#4",
-        "route-action:bounded-contexts/marketplace/routes/account-listings.tsx"
+        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#4"
       ],
       "visibleDestination": {
         "routeId": "account-listings",
@@ -1559,9 +1872,7 @@
       "proof": {
         "tests": [
           "bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.test.tsx",
-          "bounded-contexts/marketplace/features/listings/ui/listing-list-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listings-route.test.ts",
-          "bounded-contexts/marketplace/tests/account-listings-web-route.test.ts"
+          "bounded-contexts/marketplace/features/listings/ui/listing-list-page.test.tsx"
         ]
       }
     },
@@ -1585,8 +1896,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listings-route.test.ts"
+          "bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.test.tsx"
         ]
       }
     },
@@ -1596,8 +1906,7 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx:H569cfee4bbc9#1",
-        "route-action:bounded-contexts/marketplace/routes/account-listings-new.tsx"
+        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx:H569cfee4bbc9#1"
       ],
       "visibleDestination": {
         "routeId": "account-listing",
@@ -1612,9 +1921,7 @@
       "proof": {
         "tests": [
           "bounded-contexts/marketplace/features/listings/ui/listing-create-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listing-detail-error-boundary.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listings-new-web-route.test.ts",
-          "bounded-contexts/marketplace/tests/account-listing-route.test.ts"
+          "bounded-contexts/marketplace/tests/account-listing-detail-error-boundary.test.tsx"
         ]
       }
     },
@@ -1630,8 +1937,7 @@
       "proof": {
         "correction": "Each selected listing's outcome (succeeded or failed, with the command error message) renders inline immediately from the action response; if a succeeded row's status has not yet caught up in the revalidated table read, the outcome banner stays visible until the next projection-backed reload reflects the new status, and failed rows leave the listing's status and badge unchanged so the seller can retry.",
         "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/listing-list-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listings-web-route.test.ts"
+          "bounded-contexts/marketplace/features/listings/ui/listing-list-page.test.tsx"
         ]
       }
     },
@@ -1641,8 +1947,7 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/marketplace/routes/account-offer-match.tsx"
+        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx:H2df726441e2a#1"
       ],
       "visibleDestination": {
         "routeId": "account-offer-match",
@@ -1656,8 +1961,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-offers-route.test.ts"
+          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx"
         ]
       }
     },
@@ -1682,8 +1986,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx",
-          "bounded-contexts/checkout/routes/account-sell-list-route.test.ts"
+          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx"
         ]
       }
     },
@@ -1693,9 +1996,7 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/marketplace/routes/marketplace/account-purchase-review.tsx",
-        "route-action:bounded-contexts/marketplace/routes/marketplace/account-sale-review.tsx"
+        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx:H14b7ab8ab869#1"
       ],
       "visibleDestination": {
         "routeId": "account-review",
@@ -1709,9 +2010,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-purchase-review-route.test.tsx",
-          "bounded-contexts/marketplace/tests/account-sale-review-route.test.tsx"
+          "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.test.tsx"
         ]
       }
     },
@@ -1721,8 +2020,7 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-detail-page.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/marketplace/routes/marketplace/account-review.tsx"
+        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-detail-page.tsx:H14b7ab8ab869#1"
       ],
       "visibleDestination": {
         "routeId": "account-review",
@@ -1736,8 +2034,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/marketplace/features/reviews/ui/review-detail-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-review-route.test.ts"
+          "bounded-contexts/marketplace/features/reviews/ui/review-detail-page.test.tsx"
         ]
       }
     },
@@ -1749,10 +2046,7 @@
       "surfaces": [
         "api-route:bounded-contexts/marketplace/features/reports/api/route.ts:POST /listings/:id/report",
         "api-route:bounded-contexts/marketplace/features/reports/api/route.ts:POST /reviews/:id/report",
-        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-report-action.tsx:H2df726441e2a#1",
-        "route-action:bounded-contexts/marketplace/routes/marketplace/account-received-reviews.tsx",
-        "route-action:bounded-contexts/marketplace/routes/marketplace/account-review-summary.tsx",
-        "route-action:bounded-contexts/marketplace/routes/marketplace/account-written-reviews.tsx"
+        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-report-action.tsx:H14b7ab8ab869#1"
       ],
       "visibleDestination": {
         "description": "Report Listing returns the command-owned report id, version, target, distinct report count, threshold, and auto-unlisted flag. The public listing action redirects with a static reported marker and does not depend on a just-written projection. Report Review (m108, #4269) returns the same command-owned report id/version/target shape, feeding the same reported-content moderation queue with no auto-unlist equivalent."
@@ -1760,8 +2054,7 @@
       "proof": {
         "authoritativeResponse": "Report listing writes return the report submission snapshot directly from the Marketplace report command and the immediate event-stream threshold count. Report review writes return the report submission snapshot directly from the same Marketplace report command.",
         "tests": [
-          "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
-          "bounded-contexts/marketplace/tests/account-review-route.test.ts"
+          "bounded-contexts/marketplace/features/reports/api/runtime.test.ts"
         ]
       }
     }
@@ -1799,7 +2092,6 @@
         {
           "routeId": "account-desk",
           "routePath": "account/desk",
-          "fileExport": "./routes/account-desk",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1815,7 +2107,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1825,7 +2116,6 @@
         {
           "routeId": "account-listing",
           "routePath": "account/listings/:listingId",
-          "fileExport": "./routes/account-listing",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1841,7 +2131,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1851,7 +2140,6 @@
         {
           "routeId": "account-listings",
           "routePath": "account/listings",
-          "fileExport": "./routes/account-listings",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1866,7 +2154,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1879,7 +2166,6 @@
         {
           "routeId": "account-listings-new",
           "routePath": "account/listings/new",
-          "fileExport": "./routes/account-listings-new",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1895,7 +2181,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1905,7 +2190,6 @@
         {
           "routeId": "account-offer-match",
           "routePath": "account/offers/matches/:offerId",
-          "fileExport": "./routes/account-offer-match",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1921,7 +2205,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1931,7 +2214,6 @@
         {
           "routeId": "account-offer-matches",
           "routePath": "account/offers/matches",
-          "fileExport": "./routes/account-offer-matches",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1947,7 +2229,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1957,7 +2238,6 @@
         {
           "routeId": "account-offer-submitted",
           "routePath": "account/offers/submitted/:offerId",
-          "fileExport": "./routes/account-offer-submitted",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1973,7 +2253,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -1983,7 +2262,6 @@
         {
           "routeId": "account-offers-submitted",
           "routePath": "account/offers/submitted",
-          "fileExport": "./routes/account-offers-submitted",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -1999,7 +2277,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2009,7 +2286,6 @@
         {
           "routeId": "account-purchase-review",
           "routePath": "account/purchases/:purchaseId/review",
-          "fileExport": "./routes/marketplace/account-purchase-review",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -2024,7 +2300,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2037,7 +2312,6 @@
         {
           "routeId": "account-received-reviews",
           "routePath": "account/reviews/received",
-          "fileExport": "./routes/marketplace/account-received-reviews",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -2053,7 +2327,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2063,7 +2336,6 @@
         {
           "routeId": "account-review-summary",
           "routePath": "account/reviews",
-          "fileExport": "./routes/marketplace/account-review-summary",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -2079,7 +2351,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2089,7 +2360,6 @@
         {
           "routeId": "account-review",
           "routePath": "account/reviews/:reviewId",
-          "fileExport": "./routes/marketplace/account-review",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -2104,7 +2374,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2117,7 +2386,6 @@
         {
           "routeId": "account-sale-review",
           "routePath": "account/sales/:orderId/review",
-          "fileExport": "./routes/marketplace/account-sale-review",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -2132,7 +2400,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2145,7 +2412,6 @@
         {
           "routeId": "account-written-reviews",
           "routePath": "account/reviews/written",
-          "fileExport": "./routes/marketplace/account-written-reviews",
           "routeType": "route",
           "sourceContext": "marketplace",
           "delivery": "server-only",
@@ -2161,7 +2427,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "marketplace",
             "followUp": "#5238",
@@ -2323,6 +2588,16 @@
       "purpose": "Own private Buyer Offer Policy previews, buyer consent, lifecycle and permanent Offer membership authority.",
       "expectedConsumers": ["Marketplace account API", "Marketplace managed Offer enforcement"]
     },
+    "offer-payment-consent": {
+      "classification": "slice",
+      "purpose": "Own Offer Payment Consent publications, activation, and automatic charging enforcement resolution.",
+      "expectedConsumers": ["Marketplace API", "Platform API policy runtime composition"]
+    },
+    "offer-payment-authorization": {
+      "classification": "slice",
+      "purpose": "Own Marketplace Offer Payment Authorization: buyer payment source and consent, payment instrument readiness reconciliation, and published standing.",
+      "expectedConsumers": ["Marketplace account API", "Marketplace worker"]
+    },
     "channel-inbound-clamp": {
       "classification": "slice",
       "purpose": "Own the account-wide, revision-fenced Listing clamp and conservative recovery used while Channel inbound coverage is dark.",
@@ -2379,7 +2654,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["listings", "reviews"],
+      "expectedConsumers": ["listings"],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {
@@ -2390,7 +2665,14 @@
     "runtime-support": {
       "classification": "support",
       "purpose": "Provide reusable runtime-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["channel-inbound-clamp", "listings", "offers", "reviews"]
+      "expectedConsumers": [
+        "channel-inbound-clamp",
+        "listings",
+        "offer-payment-authorization",
+        "offer-payment-consent",
+        "offers",
+        "reviews"
+      ]
     },
     "seed-support": {
       "classification": "support",

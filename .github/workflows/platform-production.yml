@@ -1,4 +1,5 @@
 name: Platform Deploy
+run-name: ${{ inputs.staging_recovery_only == true && 'Platform Deploy (staging recovery only)' || 'Platform Deploy' }}
 
 on:
   workflow_dispatch:
@@ -38,6 +39,16 @@ on:
         required: false
         default: false
         type: boolean
+      staging_recovery_only:
+        description: Run audited staging recovery for an exact release SHA, without production or downstream promotion.
+        required: false
+        default: false
+        type: boolean
+      staging_recovery_image_digests:
+        description: Prior build receipt digests, comma-separated in platform, admin, marketplace, public order. Required for staging-only recovery.
+        required: false
+        default: ""
+        type: string
       agent_grant_revocation_activation:
         description: Deploy job that activates Agent Grant revocation with a fresh serving-set proof after its release is healthy. Requires a deploy.
         required: false
@@ -121,7 +132,7 @@ concurrency:
 jobs:
   decommission-live-plan:
     name: App Platform Decommission Live Plans
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true
+    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
@@ -150,6 +161,19 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         with:
           terraform_wrapper: false
+
+      - name: Prepare Terraform provider cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/terraform-providers"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
+
+      - name: Restore locked Terraform providers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-providers
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Plan retained diagnostic DNS state
         env:
@@ -286,7 +310,11 @@ jobs:
     name: Resolve Release
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.staging_recovery_only == true ||
+       inputs.staging_recovery_image_digests != '' ||
+       (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))
     permissions:
       actions: read
       checks: read
@@ -295,6 +323,10 @@ jobs:
       pull-requests: read
     outputs:
       release_commit: ${{ steps.release.outputs.release_commit }}
+      recovery_platform_digest: ${{ steps.recovery_request.outputs.platform_digest }}
+      recovery_admin_digest: ${{ steps.recovery_request.outputs.admin_digest }}
+      recovery_marketplace_digest: ${{ steps.recovery_request.outputs.marketplace_digest }}
+      recovery_public_digest: ${{ steps.recovery_request.outputs.public_digest }}
       deployment_required: ${{ steps.deployment_scope.outputs.deploy }}
       exposure_posture_categories: ${{ steps.deployment_scope.outputs.exposure_posture_categories }}
       exposure_posture_changed: ${{ steps.deployment_scope.outputs.exposure_posture_changed }}
@@ -303,6 +335,34 @@ jobs:
       production_restore_point_required: ${{ steps.recovery_mode.outputs.production_restore_point_required }}
       dispatch_created_at: ${{ steps.dispatch_contract.outputs.dispatch_created_at }}
     steps:
+      - name: Validate staging-only recovery request
+        id: recovery_request
+        if: inputs.staging_recovery_only == true || inputs.staging_recovery_image_digests != ''
+        env:
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          RECOVERY_DIGESTS: ${{ inputs.staging_recovery_image_digests }}
+          DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
+          RELEASE_REF: ${{ inputs.release_ref }}
+          FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.decommission_plan_only == true || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [[ "$STAGING_RECOVERY_ONLY" != true ||
+                "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$DISPATCH_SOURCE" != recovery || "$FORCE_DEPLOY" != true ||
+                ! "$RELEASE_REF" =~ ^[0-9a-fA-F]{40}$ || "$CONFLICTING_MODE" != false ]]; then
+            echo "Staging-only recovery requires main workflow_dispatch, source recovery, force_deploy, an exact commit SHA and no conflicting inputs." >&2
+            exit 1
+          fi
+          digest='sha256:[0-9a-f]{64}'
+          if ! [[ "$RECOVERY_DIGESTS" =~ ^$digest,$digest,$digest,$digest$ ]]; then
+            echo "Staging-only recovery requires four exact prior image digests." >&2
+            exit 1
+          fi
+          IFS=, read -r platform admin marketplace public <<< "$RECOVERY_DIGESTS"
+          printf 'platform_digest=%s\nadmin_digest=%s\nmarketplace_digest=%s\npublic_digest=%s\n' \
+            "$platform" "$admin" "$marketplace" "$public" >> "$GITHUB_OUTPUT"
+
       - name: Validate Catalog provider-send window opt-in
         env:
           CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
@@ -320,11 +380,13 @@ jobs:
 
       - name: Resolve release commit
         id: release
+        env:
+          RELEASE_REF: ${{ inputs.release_ref }}
         run: |
           set -euo pipefail
           node ./scripts/resolve-release-commit.mjs \
-            --event-name "${{ github.event_name }}" \
-            --release-ref "${{ inputs.release_ref }}" \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --release-ref "$RELEASE_REF" \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Validate release dispatch contract
@@ -338,9 +400,15 @@ jobs:
           DISPATCH_REASON: ${{ inputs.reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          RELEASE_REF: ${{ inputs.release_ref }}
         run: |
           set -euo pipefail
           node ./scripts/release-dispatch-contract.mjs
+          if [[ "$STAGING_RECOVERY_ONLY" = true && "${RELEASE_REF,,}" != "$RELEASE_COMMIT" ]]; then
+            echo "Staging-only recovery must resolve to the requested commit SHA." >&2
+            exit 1
+          fi
 
           dispatch_created_at=""
           if [ "$DISPATCH_SOURCE" = "automatic" ]; then
@@ -421,6 +489,7 @@ jobs:
 
       - name: Resolve production recovery mode
         id: recovery_mode
+        if: inputs.staging_recovery_only != true
         run: |
           set -euo pipefail
           node ./scripts/production-recovery-mode.mjs \
@@ -435,6 +504,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
+          DELIVERY_CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
+          DELIVERY_CIRCUIT_REASON: ${{ inputs.circuit_reason }}
         run: |
           node ./scripts/release-health-merge-group-failure-signatures.mjs \
             --command guard \
@@ -445,8 +516,8 @@ jobs:
             --candidate-sha "${{ steps.release.outputs.release_commit }}" \
             --actor "${{ github.triggering_actor }}" \
             --automatic "${{ inputs.dispatch_source == 'automatic' && 'true' || 'false' }}" \
-            --circuit-issue-number "${{ inputs.circuit_issue_number }}" \
-            --circuit-reason "${{ inputs.circuit_reason }}" \
+            --circuit-issue-number "$DELIVERY_CIRCUIT_ISSUE_NUMBER" \
+            --circuit-reason "$DELIVERY_CIRCUIT_REASON" \
             --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
             --github-summary "$GITHUB_STEP_SUMMARY"
 
@@ -454,7 +525,7 @@ jobs:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true
+    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
     environment: production
     concurrency:
       group: platform-deploy-production
@@ -516,6 +587,19 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+      - name: Prepare Terraform provider cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/terraform-providers"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
+
+      - name: Restore locked Terraform providers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-providers
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -571,11 +655,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - environment: staging
-            argo_rollouts_variable: STAGING_ARGO_ROLLOUTS_ENABLED
-          - environment: production
-            argo_rollouts_variable: PRODUCTION_ARGO_ROLLOUTS_ENABLED
+        environment: ${{ fromJSON(inputs.staging_recovery_only == true && '["staging"]' || '["staging","production"]') }}
     permissions:
       contents: read
     steps:
@@ -606,7 +686,7 @@ jobs:
         continue-on-error: true
         env:
           PLATFORM_BOOTSTRAP_OWNER: ${{ vars.PLATFORM_BOOTSTRAP_OWNER || '' }}
-          ARGO_ROLLOUTS_ENABLED: ${{ vars[matrix.argo_rollouts_variable] || '' }}
+          ARGO_ROLLOUTS_ENABLED: ${{ vars[matrix.environment == 'staging' && 'STAGING_ARGO_ROLLOUTS_ENABLED' || 'PRODUCTION_ARGO_ROLLOUTS_ENABLED'] || '' }}
           PRODUCTION_RUNTIME_PROFILE: ${{ vars.PRODUCTION_RUNTIME_PROFILE || '' }}
           PRODUCTION_MARKETPLACE_SERVED: ${{ vars.PRODUCTION_MARKETPLACE_SERVED || 'false' }}
           PRODUCTION_MARKETPLACE_PUBLIC_ENABLED: ${{ vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED || '' }}
@@ -695,24 +775,33 @@ jobs:
         id: release_image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
           release_commit="${{ needs.resolve-release.outputs.release_commit }}"
           registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
+          if [[ "$STAGING_RECOVERY_ONLY" = true && "$registry_name" != "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" ]]; then
+            echo "Staging-only recovery requires the existing release registry." >&2
+            exit 1
+          fi
           if [ -z "$registry_name" ]; then
             echo "DigitalOcean registry is absent; create-only fallback is not a registry image write and remains covered by the writer census."
             doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
             registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
           fi
 
-          doctl registry login --expiry-seconds 3600
+          doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
           image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${release_commit}"
           echo "image=${image}" >> "$GITHUB_OUTPUT"
           if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
             echo "Release image ${image} already exists; skipping rebuild."
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
+            echo "Staging-only recovery cannot rebuild or promote a missing release image." >&2
+            exit 1
           fi
 
           release_tree="$(git rev-parse 'HEAD^{tree}')"
@@ -773,14 +862,6 @@ jobs:
 
             for _ in $(seq 1 30); do
               if curl --fail --silent --output /dev/null "http://localhost:${host_port}${health_path}"; then
-                if [ "$component" = "public-web" ] && ! pnpm run smoke:public-web-routes -- \
-                  --base-url "http://localhost:${host_port}" \
-                  --mode no-5xx; then
-                  echo "Boot smoke failed for public-web: the derived public route walk was not 5xx-free." >&2
-                  docker logs "$container_id" >&2 || true
-                  docker rm -f "$container_id" >/dev/null || true
-                  return 1
-                fi
                 echo "Boot smoke passed for ${component} (${health_path})."
                 docker rm -f "$container_id" >/dev/null
                 return 0
@@ -797,8 +878,10 @@ jobs:
             return 1
           }
 
-          boot_smoke marketplace "@chase-sets/app-marketplace-web" /health/ready 18080
-          boot_smoke public-web "@chase-sets/app-public-web" / 18081
+          # admin-web is the one web component left in the image (the Corten apps serve the public site and
+          # the marketplace from their own images), so it stands in for "the image starts". It boots without a
+          # database; platform-api's production config refuses to start without one.
+          boot_smoke admin-web "@chase-sets/app-admin-web" /health/live 18081
 
       - name: Push release image
         if: steps.release_image.outputs.built == 'true'
@@ -820,11 +903,17 @@ jobs:
         id: release_image_identity
         env:
           RELEASE_IMAGE: ${{ steps.release_image.outputs.image }}
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          EXPECTED_RECOVERY_DIGEST: ${{ needs.resolve-release.outputs.recovery_platform_digest }}
         run: |
           set -euo pipefail
           digest="$(docker buildx imagetools inspect "$RELEASE_IMAGE" --format '{{.Manifest.Digest}}')"
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "Release image ${RELEASE_IMAGE} did not resolve to an immutable sha256 digest." >&2
+            exit 1
+          fi
+          if [[ "$STAGING_RECOVERY_ONLY" = true && "$digest" != "$EXPECTED_RECOVERY_DIGEST" ]]; then
+            echo "Staging-only recovery platform digest does not match the prior build receipt." >&2
             exit 1
           fi
           {
@@ -858,12 +947,173 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --format github-output >> "$GITHUB_OUTPUT"
 
+  build-corten-pilot-images:
+    name: Build Corten pilot image (${{ matrix.pilot }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    needs:
+      - resolve-release
+      - deployment-contract-preflight
+    if: needs.resolve-release.outputs.deployment_required == 'true'
+    # Required for staging, built beside Build Release Image. A failed leg
+    # blocks deployment without cancelling the other image builds.
+    environment: staging
+    strategy:
+      fail-fast: false
+      matrix:
+        pilot:
+          - admin
+          - marketplace
+          - public
+    # Each leg writes only its own key, and an unset output never overrides the other leg's.
+    outputs:
+      corten_admin_image: ${{ steps.corten_pilot_image.outputs.corten_admin_image }}
+      corten_marketplace_image: ${{ steps.corten_pilot_image.outputs.corten_marketplace_image }}
+      corten_public_image: ${{ steps.corten_pilot_image.outputs.corten_public_image }}
+      corten_admin_gc_refusal: ${{ steps.corten_gc_refusal.outputs.corten_admin_gc_refusal }}
+      corten_marketplace_gc_refusal: ${{ steps.corten_gc_refusal.outputs.corten_marketplace_gc_refusal }}
+      corten_public_gc_refusal: ${{ steps.corten_gc_refusal.outputs.corten_public_gc_refusal }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        timeout-minutes: 3
+        with:
+          ref: ${{ needs.resolve-release.outputs.release_commit }}
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        id: buildx
+        continue-on-error: true
+        timeout-minutes: 3
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        if: steps.buildx.outcome == 'failure'
+        timeout-minutes: 3
+
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        timeout-minutes: 3
+        env:
+          NODE_OPTIONS: --no-deprecation
+        with:
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+
+      - name: Admit the Corten pilot image write
+        id: corten_pilot_gate
+        timeout-minutes: 5
+        env:
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          PILOT: ${{ matrix.pilot }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          # Read only: Build Release Image owns the registry's create-only fallback.
+          registry_name="$(doctl registry get --format Name --no-header | tr -d '[:space:]')"
+          test -n "$registry_name"
+          if [[ "$STAGING_RECOVERY_ONLY" = true && "$registry_name" != chase-sets ]]; then
+            echo "Staging-only recovery requires the existing release registry." >&2
+            exit 1
+          fi
+          doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
+          image="registry.digitalocean.com/${registry_name}/chase-sets-corten-${PILOT}:${RELEASE_COMMIT}"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
+            echo "Corten ${PILOT} image ${image} already exists, so no registry write is needed."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
+            echo "Staging-only recovery cannot build a missing Corten image." >&2
+            exit 1
+          fi
+          diagnostics="$(mktemp -d "${RUNNER_TEMP}/corten-${PILOT}-gc.XXXXXXXX")/admission.json"
+          printf 'gc_diagnostics=%s\ngc_registry=%s\n' "$diagnostics" "$registry_name" >> "$GITHUB_OUTPUT"
+          node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
+            --registry="$registry_name" \
+            --out="$diagnostics"
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Corten pilot image
+        id: corten_pilot_push
+        # A refused or failed gate skips the push.
+        if: steps.corten_pilot_gate.outcome == 'success'
+        timeout-minutes: 15
+        env:
+          IMAGE: ${{ steps.corten_pilot_gate.outputs.image }}
+          IMAGE_EXISTS: ${{ steps.corten_pilot_gate.outputs.exists }}
+          PILOT: ${{ matrix.pilot }}
+          STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          EXPECTED_RECOVERY_DIGEST: ${{ needs.resolve-release.outputs[format('recovery_{0}_digest', matrix.pilot)] }}
+        run: |
+          set -euo pipefail
+          # Write only what the gate admitted. An existing image is resolved to its digest and published unchanged.
+          if [ "$IMAGE_EXISTS" = "false" ]; then
+            if [ "$STAGING_RECOVERY_ONLY" = true ]; then
+              echo "Staging-only recovery cannot push an image." >&2
+              exit 1
+            fi
+            docker buildx build \
+              --pull \
+              --file "Dockerfile.corten-${PILOT}" \
+              --cache-from "type=gha,scope=corten-${PILOT}-image" \
+              --cache-to "type=gha,scope=corten-${PILOT}-image,mode=max" \
+              --push --tag "$IMAGE" .
+          fi
+          digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Corten ${PILOT} image did not resolve to an immutable sha256 digest." >&2
+            exit 1
+          fi
+          if [[ "$STAGING_RECOVERY_ONLY" = true && "$digest" != "$EXPECTED_RECOVERY_DIGEST" ]]; then
+            echo "Staging-only recovery Corten digest does not match the prior build receipt." >&2
+            exit 1
+          fi
+          echo "image=${IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the Corten pilot image reference
+        id: corten_pilot_image
+        if: steps.corten_pilot_push.outcome == 'success'
+        timeout-minutes: 1
+        env:
+          IMAGE: ${{ steps.corten_pilot_gate.outputs.image }}
+          IMAGE_REF: ${{ steps.corten_pilot_push.outputs.image }}
+          PILOT: ${{ matrix.pilot }}
+        run: |
+          set -euo pipefail
+          digest="${IMAGE_REF##*@}"
+          if [[ -z "$IMAGE" || "$IMAGE_REF" != "${IMAGE}@${digest}" || ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Corten ${PILOT} image publication requires its admitted tag and an immutable sha256 digest."
+            exit 1
+          fi
+          echo "corten_${PILOT}_image=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Classify Corten registry admission failure
+        id: corten_gc_refusal
+        if: failure() && steps.corten_pilot_gate.outcome == 'failure'
+        timeout-minutes: 1
+        env:
+          PILOT: ${{ matrix.pilot }}
+          GC_DIAGNOSTICS: ${{ steps.corten_pilot_gate.outputs.gc_diagnostics }}
+          GC_REGISTRY: ${{ steps.corten_pilot_gate.outputs.gc_registry }}
+        run: |
+          set -euo pipefail
+          # Classify the admission decision, not a later probe of the registry.
+          if [[ ! -f "$GC_DIAGNOSTICS" || -z "$GC_REGISTRY" ]]; then
+            exit 0
+          fi
+          node ./scripts/platform-deploy-incident.mjs \
+            --command classify-root-cause \
+            --phase corten-image-admission \
+            --corten-admission-registry "$GC_REGISTRY" \
+            --diagnostics "$GC_DIAGNOSTICS" \
+            --github-summary "$GITHUB_STEP_SUMMARY" \
+            | jq -r --arg pilot "$PILOT" 'select(.rootCauseCode == "registry-gc-read-only") | "corten_\($pilot)_gc_refusal=\(.providerReason)"' \
+            >> "$GITHUB_OUTPUT"
+
   reconcile-managed-postgres-ca-staging:
     name: Reconcile Managed Postgres CA (staging)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: resolve-release
-    if: needs.resolve-release.outputs.deployment_required != 'true'
+    if: inputs.staging_recovery_only != true && needs.resolve-release.outputs.deployment_required != 'true'
     environment: staging
     concurrency:
       group: platform-deploy-staging
@@ -887,6 +1137,19 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+
+      - name: Prepare Terraform provider cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/terraform-providers"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
+
+      - name: Restore locked Terraform providers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-providers
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
@@ -995,6 +1258,7 @@ jobs:
       - resolve-release
       - reconcile-managed-postgres-ca-staging
     if: >
+      inputs.staging_recovery_only != true &&
       needs.resolve-release.outputs.deployment_required != 'true' &&
       needs['reconcile-managed-postgres-ca-staging'].result == 'success'
     environment: production
@@ -1026,6 +1290,19 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+
+      - name: Prepare Terraform provider cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/terraform-providers"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
+
+      - name: Restore locked Terraform providers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-providers
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
@@ -1112,7 +1389,7 @@ jobs:
 
   deploy-staging:
     name: Deploy Staging
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
       actions: write
@@ -1120,11 +1397,27 @@ jobs:
     needs:
       - resolve-release
       - build-image
-    if: needs.resolve-release.outputs.deployment_required == 'true'
+      - build-corten-pilot-images
+    if: >-
+      !cancelled() &&
+      needs.resolve-release.result == 'success' &&
+      needs.build-image.result == 'success' &&
+      needs.build-corten-pilot-images.result == 'success' &&
+      needs.resolve-release.outputs.deployment_required == 'true' &&
+      needs.build-corten-pilot-images.outputs.corten_admin_image != '' &&
+      needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' &&
+      needs.build-corten-pilot-images.outputs.corten_public_image != ''
     environment: staging
     outputs:
-      deployed: ${{ steps.staging_applied.outputs.deployed || 'false' }}
+      # Staging-only recovery must not promote, even when staging applied.
+      deployed: ${{ inputs.staging_recovery_only != true && (steps.staging_applied.outputs.deployed || 'false') || 'false' }}
       applied: ${{ steps.staging_applied.outputs.applied || 'false' }}
+      # Set only when staging deployed and so smoked the Corten admin; production deploys this digest.
+      corten_admin_image: ${{ steps.staging_kubernetes_deploy.outputs.corten_admin_image }}
+      # The same for the Corten marketplace.
+      corten_marketplace_image: ${{ steps.staging_kubernetes_deploy.outputs.corten_marketplace_image }}
+      # The same for the Corten public app.
+      corten_public_image: ${{ steps.staging_kubernetes_deploy.outputs.corten_public_image }}
       failure_classification: ${{ steps.staging_failure_classification.outputs.root_cause_code || 'unknown' }}
       root_cause_code: ${{ steps.staging_failure_classification.outputs.root_cause_code || 'unknown' }}
       root_cause_summary: ${{ steps.staging_failure_classification.outputs.root_cause_summary || 'The deployment failed without a known safe classification.' }}
@@ -1163,6 +1456,7 @@ jobs:
       group: platform-deploy-staging
       cancel-in-progress: false
     env:
+      STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
       TF_VAR_environment: staging
@@ -1353,6 +1647,21 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
 
+      - name: Prepare Terraform provider cache
+        if: env.SHOULD_DEPLOY != 'false'
+        run: |
+          mkdir -p "$RUNNER_TEMP/terraform-providers"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
+
+      - name: Restore locked Terraform providers
+        if: env.SHOULD_DEPLOY != 'false'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-providers
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         if: env.SHOULD_DEPLOY != 'false'
         env:
@@ -1442,6 +1751,13 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ needs.build-image.outputs.platform_image_digest }}
+          RECOVERY_PLATFORM_DIGEST: ${{ needs.resolve-release.outputs.recovery_platform_digest }}
+          RECOVERY_ADMIN_DIGEST: ${{ needs.resolve-release.outputs.recovery_admin_digest }}
+          RECOVERY_MARKETPLACE_DIGEST: ${{ needs.resolve-release.outputs.recovery_marketplace_digest }}
+          RECOVERY_PUBLIC_DIGEST: ${{ needs.resolve-release.outputs.recovery_public_digest }}
+          CORTEN_ADMIN_IMAGE: ${{ needs.build-corten-pilot-images.outputs.corten_admin_image }}
+          CORTEN_MARKETPLACE_IMAGE: ${{ needs.build-corten-pilot-images.outputs.corten_marketplace_image }}
+          CORTEN_PUBLIC_IMAGE: ${{ needs.build-corten-pilot-images.outputs.corten_public_image }}
           AUTOMATIC_RELEASE: ${{ inputs.dispatch_source == 'automatic' && 'true' || 'false' }}
           AGENT_GRANT_REVOCATION_ACTIVATION: ${{ inputs.agent_grant_revocation_activation }}
         run: |
@@ -1450,18 +1766,43 @@ jobs:
             echo "Candidate ${RELEASE_COMMIT} has no immutable release image digest; refusing staging mutation." >&2
             exit 1
           fi
+          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
+            image_prefix="registry.digitalocean.com/chase-sets/chase-sets-corten"
+            if [[ "$RELEASE_IMAGE_DIGEST" != "$RECOVERY_PLATFORM_DIGEST" ||
+                  "$CORTEN_ADMIN_IMAGE" != "$image_prefix-admin:$RELEASE_COMMIT@$RECOVERY_ADMIN_DIGEST" ||
+                  "$CORTEN_MARKETPLACE_IMAGE" != "$image_prefix-marketplace:$RELEASE_COMMIT@$RECOVERY_MARKETPLACE_DIGEST" ||
+                  "$CORTEN_PUBLIC_IMAGE" != "$image_prefix-public:$RELEASE_COMMIT@$RECOVERY_PUBLIC_DIGEST" ]]; then
+              echo "Staging-only recovery requires all four prior immutable image identities before deployment." >&2
+              exit 1
+            fi
+          fi
+          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
+            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Candidate ${RELEASE_COMMIT} has no immutable ${name} reference; refusing staging mutation." >&2
+              exit 1
+            fi
+          done
 
           latest_main="$RELEASE_COMMIT"
           if [ "$AUTOMATIC_RELEASE" = "true" ]; then
             git fetch origin main
             latest_main="$(git rev-parse origin/main)"
-            if [ "$RELEASE_COMMIT" != "$latest_main" ]; then
-              # Coalescing skips both deploy jobs, so it cannot carry a requested activation.
+            if git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"; then
+              # Only pending runs coalesce. A running ancestor must make progress
+              # even when merges arrive faster than the build and staging setup.
+              echo "Candidate ${RELEASE_COMMIT} remains on main's lineage; continuing with latest pending ${latest_main}."
+            else
+              ancestry_status=$?
+              if [ "$ancestry_status" -ne 1 ]; then
+                echo "Cannot verify candidate ${RELEASE_COMMIT} against main; refusing staging mutation." >&2
+                exit "$ancestry_status"
+              fi
+              # A candidate removed from main cannot carry a requested activation.
               if [ "$AGENT_GRANT_REVOCATION_ACTIVATION" != "none" ]; then
                 echo "revocation_activation_not_deployed" >&2
                 exit 1
               fi
-              echo "Candidate ${RELEASE_COMMIT} was coalesced into latest pending ${latest_main} before staging mutation."
+              echo "Candidate ${RELEASE_COMMIT} is no longer on main's lineage; superseded by ${latest_main} before staging mutation."
               {
                 echo "superseded=true"
                 echo "latest_main=${latest_main}"
@@ -1493,6 +1834,14 @@ jobs:
           TF_VAR_doks_ingress_target: ${{ env.DOKS_INGRESS_TARGET }}
         run: |
           set -euo pipefail
+          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
+            if ! terraform plan -input=false -lock=false -detailed-exitcode >/dev/null 2>&1; then
+              echo "Staging-only recovery requires a successful no-change staging DNS plan." >&2
+              exit 1
+            fi
+            echo "Staging DNS plan is a no-op; no apply was executed."
+            exit 0
+          fi
           mkdir -p "${GITHUB_WORKSPACE}/artifacts/release-health"
           terraform apply -auto-approve \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
@@ -1524,7 +1873,7 @@ jobs:
           ACTIVE_RELEASE_IMAGE_DIGEST: ${{ steps.activate_release.outputs.active_image_digest }}
         run: |
           set -euo pipefail
-          doctl registry login --expiry-seconds 3600
+          doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
           if ! docker buildx imagetools inspect "$ACTIVE_RELEASE_IMAGE" >/dev/null; then
             echo "Active release image ${ACTIVE_RELEASE_IMAGE} no longer exists." >&2
             exit 1
@@ -1585,6 +1934,14 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
+          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
+            if ! terraform plan -input=false -lock=false -detailed-exitcode >/dev/null 2>&1; then
+              echo "Staging-only recovery requires a successful no-change staging infrastructure plan." >&2
+              exit 1
+            fi
+            echo "Staging infrastructure plan is a no-op; no apply is permitted."
+            exit 0
+          fi
           mkdir -p "${GITHUB_WORKSPACE}/artifacts/release-health"
           terraform plan -out=tfplan \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
@@ -1593,6 +1950,7 @@ jobs:
           terraform show -json tfplan > artifacts/terraform-plans/staging-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
+          node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload staging Terraform plan
@@ -1609,7 +1967,7 @@ jobs:
           retention-days: 30
 
       - name: Terraform apply
-        if: env.SHOULD_DEPLOY != 'false'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1756,7 +2114,7 @@ jobs:
           echo "Configured staging Kubernetes context: ${current_context}"
 
       - name: Apply staging ingress-nginx forwarded-header policy
-        if: env.SHOULD_DEPLOY != 'false'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
           helm get metadata ingress-nginx --namespace ingress-nginx || echo "ingress-nginx release metadata unavailable before upgrade"
@@ -1769,7 +2127,7 @@ jobs:
       # silently stall renewal, and nudge a fresh issuance only when the
       # certificate is unhealthy. The token reaches kubectl over stdin only.
       - name: Converge staging preview DNS-01 token and renewal
-        if: env.SHOULD_DEPLOY != 'false'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: node ./scripts/preview-wildcard-certificate.mjs converge
@@ -1796,7 +2154,7 @@ jobs:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
           manifest="${RUNNER_TEMP}/argo-rollouts-install.yaml"
@@ -1840,7 +2198,11 @@ jobs:
 
       - name: Apply staging Kubernetes runtime secrets
         env:
+          EBAY_SANDBOX_APP_ID: ${{ secrets.EBAY_SANDBOX_APP_ID || '' }}
+          EBAY_SANDBOX_CERT_ID: ${{ secrets.EBAY_SANDBOX_CERT_ID || '' }}
+          EBAY_SANDBOX_RUNAME: ${{ secrets.EBAY_SANDBOX_RUNAME || '' }}
           EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON: ${{ secrets.EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON || '' }}
+          CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256: ${{ secrets.CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256 || '' }}
           CHANNELS_CREDENTIAL_KEYRING_JSON: ${{ secrets.CHANNELS_CREDENTIAL_KEYRING_JSON || '' }}
           EBAY_ACCOUNT_DELETION_ENDPOINT: ${{ secrets.EBAY_ACCOUNT_DELETION_ENDPOINT || '' }}
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
@@ -1911,6 +2273,9 @@ jobs:
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          CORTEN_ADMIN_IMAGE: ${{ needs.build-corten-pilot-images.outputs.corten_admin_image }}
+          CORTEN_MARKETPLACE_IMAGE: ${{ needs.build-corten-pilot-images.outputs.corten_marketplace_image }}
+          CORTEN_PUBLIC_IMAGE: ${{ needs.build-corten-pilot-images.outputs.corten_public_image }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -1933,7 +2298,7 @@ jobs:
           # Per-domain base URLs come from Terraform's environment-domain
           # outputs. The DOKS Helm chart bakes these as ""
           # (see envValueDefaults in render-platform-helm-values.mjs), so without
-          # threading them the DOKS public-web falls back to the hardcoded
+          # threading them the DOKS public app falls back to the hardcoded
           # production canonical origin (https://chasesets.com) on staging.
           landing_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw landing_domain)"
           marketplace_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -json marketplace_domains | jq -r 'first(.[]) // empty')"
@@ -1959,14 +2324,55 @@ jobs:
           add_optional_runtime_env "STRIPE_API_BASE_URL" "${TF_VAR_stripe_api_base_url:-}"
           add_optional_runtime_env "EASYPOST_API_BASE_URL" "${TF_VAR_easypost_api_base_url:-}"
 
+          admin_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw admin_domain)"
+          test -n "$admin_domain"
+          ingress_nodes="$(kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json \
+            | jq -ce '[.items[] | select(.status.phase == "Running") | .spec.nodeName] | unique | select(length > 0)')"
+          ingress_pod_cidrs="$(kubectl get nodes -o json | jq -er --argjson nodes "$ingress_nodes" \
+            '.items as $items | [
+              $nodes[] as $name
+              | ($items | map(select(.metadata.name == $name)) | first)
+              | (.spec.podCIDRs // [] | map(select(type == "string" and length > 0))) as $cidrs
+              | .metadata.annotations["network.cilium.io/ipv4-pod-cidr"] as $cilium_cidr
+              | if ($cidrs | length) > 0 then $cidrs[]
+                elif ($cilium_cidr | type == "string" and length > 0) then $cilium_cidr
+                else error("Missing pod CIDR for ingress node: \($name)")
+                end
+            ] | unique | select(length > 0) | join(",")')"
+
+          # admin-corten serves admin.staging, so with no admin image the deploy script fails.
+          corten_image_args=()
+          if [ -n "$CORTEN_ADMIN_IMAGE" ]; then
+            corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")
+          else
+            echo "::warning title=Corten admin pilot::No Corten admin image was built for this release."
+          fi
+          # The same for the marketplace: marketplace-corten serves marketplace.staging, so with no image the
+          # deploy script fails.
+          if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then
+            corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")
+          else
+            echo "::warning title=Corten marketplace pilot::No Corten marketplace image was built for this release."
+          fi
+          # The same for the public app: public-corten serves www.staging, so with no image the deploy script fails.
+          if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then
+            corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")
+          else
+            echo "::warning title=Corten public pilot::No Corten public image was built for this release."
+          fi
+
           # Keep the deploy-critical pre-upgrade hook aligned with production:
           # only schemas and the two long-lived bootstrap profiles belong there.
           # Scenario data is reconciled after this rollout by a separate Job,
           # while the worker fleet is available to drain projections.
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
+            "${corten_image_args[@]}" \
+            --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
+            --runtime-env "ADMIN_WEB_ORIGIN=https://${admin_domain}" \
+            --runtime-env "PROXIES=${ingress_pod_cidrs}" \
             --runtime-env "OBSERVABILITY_ENABLED=${TF_VAR_observability_enabled:-true}" \
             --runtime-env "CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
@@ -2034,7 +2440,7 @@ jobs:
             exit 1
           fi
 
-          # #5564: probe exactly the 4 hosts DOKS serves (landing, admin,
+          # Probe every host DOKS serves (landing, both admins,
           # marketplace, staging-root — matching buildDoksIngressHosts() in
           # scripts/render-platform-helm-values.mjs). The legacy
           # landing-/marketplace-/admin-staging redirect hostnames were
@@ -2043,6 +2449,9 @@ jobs:
           ingress_urls=(
             "https://${landing_domain}/health/ready"
             "https://${admin_domain}/health/ready"
+            "https://admin-corten.staging.chasesets.com/health/ready"
+            "https://marketplace-corten.staging.chasesets.com/health/ready"
+            "https://public-corten.staging.chasesets.com/health/ready"
           )
           for hostname in "${marketplace_domains[@]}" "${staging_root_marketplace_domains[@]}"; do
             ingress_urls+=("https://${hostname}/health/ready")
@@ -2069,7 +2478,7 @@ jobs:
 
       - name: Dispatch advisory staging evidence
         id: dispatch_advisory_evidence
-        if: env.SHOULD_DEPLOY != 'false'
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         continue-on-error: true
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2112,12 +2521,14 @@ jobs:
           SMOKE_WRITE_WAITLIST: "false"
           SMOKE_SOURCE: staging-smoke
           SMOKE_UTM_CAMPAIGN: staging-main
+          # Signs in and opens a marketplace account page on marketplace.staging.
+          SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN: "true"
           SMOKE_FETCH_ATTEMPTS: "24"
           SMOKE_FETCH_RETRY_DELAY_MS: "5000"
           SMOKE_FETCH_TIMEOUT_MS: "15000"
         run: |
           set -euo pipefail
-          echo "Smoking the live staging hosts served by DOKS."
+          echo "Smoking the live staging hosts served by DOKS; admin-corten serves admin, marketplace-corten serves marketplace and public-corten serves www."
           landing_domain="$(terraform output -raw landing_domain)"
           admin_domain="$(terraform output -raw admin_domain)"
           catalog_asset_public_base_url="$(terraform output -raw catalog_asset_public_base_url)"
@@ -2139,6 +2550,18 @@ jobs:
 
           cd ../../..
           export MARKETPLACE_ROOT_WEB_URL="https://${staging_root_marketplace_domain}"
+          node ./scripts/platform-ingress-wait.mjs \
+            --attempts 1 \
+            --expect-status 200 \
+            --url "https://admin-corten.staging.chasesets.com/health/ready"
+          node ./scripts/platform-ingress-wait.mjs \
+            --attempts 1 \
+            --expect-status 200 \
+            --url "https://marketplace-corten.staging.chasesets.com/health/ready"
+          node ./scripts/platform-ingress-wait.mjs \
+            --attempts 1 \
+            --expect-status 200 \
+            --url "https://public-corten.staging.chasesets.com/health/ready"
           pnpm run smoke:platform -- \
             "https://${landing_domain}" \
             "https://${admin_domain}" \
@@ -2831,12 +3254,17 @@ jobs:
           if [ -n "$existing_issue" ]; then
             gh issue comment "$existing_issue" --repo "${GITHUB_REPOSITORY}" --body "$body"
           else
-            gh issue create \
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "$title" \
-              --body "$body" \
-              --label "kind:ops" \
-              --label "area:infrastructure"
+            created_type="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/issues" \
+              -f type=Bug \
+              -f title="$title" \
+              -f body="$body" \
+              -f 'labels[]=kind:ops' \
+              -f 'labels[]=area:infrastructure' \
+              --jq '.type | select(.is_enabled == true) | .name')"
+            if [ "$created_type" != "Bug" ]; then
+              echo "ISSUE_CREATION_TYPE_MISMATCH: expected enabled native Bug in create response." >&2
+              exit 1
+            fi
           fi
 
   record-staging-release-health:
@@ -2847,7 +3275,11 @@ jobs:
       - resolve-release
       - deploy-staging
       - deploy-production
-    if: always() && needs.resolve-release.outputs.deployment_required == 'true' && needs.deploy-staging.outputs.applied != 'true'
+    if: >-
+      always() &&
+      (inputs.staging_recovery_only != true || needs.resolve-release.result == 'success') &&
+      needs.resolve-release.outputs.deployment_required == 'true' &&
+      needs.deploy-staging.outputs.applied != 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -2998,14 +3430,13 @@ jobs:
           if [ "${STAGING_SUPERSEDED:-}" = "true" ]; then
             attempt_result="skipped"
             attempt_phase="queue"
-            attempt_reason="candidate-superseded-before-staging-mutation"
+            attempt_reason="candidate-superseded-not-on-main-before-staging-mutation"
             superseded_by_commit="${STAGING_SUPERSEDED_BY_COMMIT:-}"
             RELEASE_STATE_TRANSITIONS="$(jq -cn \
               --arg commit "$RELEASE_COMMIT" \
               --arg pending "$superseded_by_commit" \
               --arg mode "$RELEASE_STATE_MODE" \
               '[
-                {type:"coalesced", commit:$commit, supersededByCommit:$pending},
                 {type:"pending", commit:$pending, mode:"automatic"},
                 {type:"superseded", commit:$commit, supersededByCommit:$pending, mode:$mode}
               ]')"
@@ -3046,6 +3477,50 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  check-corten-image-receipts:
+    name: Check Required Corten Image Receipts
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    needs:
+      - resolve-release
+      - build-image
+      - build-corten-pilot-images
+      - deploy-staging
+    # A successful producer can still lose a job output. Fail rather than report a neutral deploy skip.
+    if: >-
+      !cancelled() &&
+      needs.resolve-release.result == 'success' &&
+      (
+        (
+          needs.deploy-staging.result == 'skipped' &&
+          needs.resolve-release.outputs.deployment_required == 'true' &&
+          needs.build-image.result == 'success' &&
+          needs.build-corten-pilot-images.result == 'success' &&
+          (
+            needs.build-corten-pilot-images.outputs.corten_admin_image == '' ||
+            needs.build-corten-pilot-images.outputs.corten_marketplace_image == '' ||
+            needs.build-corten-pilot-images.outputs.corten_public_image == ''
+          )
+        ) ||
+        (
+          needs.deploy-staging.result == 'success' &&
+          needs.deploy-staging.outputs.deployed == 'true' &&
+          (
+            needs.deploy-staging.outputs.corten_admin_image == '' ||
+            needs.deploy-staging.outputs.corten_marketplace_image == '' ||
+            needs.deploy-staging.outputs.corten_public_image == ''
+          )
+        )
+      )
+    steps:
+      - name: Fail on missing Corten image receipts
+        env:
+          DEPLOY_BOUNDARY: ${{ needs.deploy-staging.result == 'success' && 'production' || 'staging' }}
+        run: |
+          echo "::error::${DEPLOY_BOUNDARY} deployment was blocked because at least one of the required admin, marketplace, and public Corten image references was not received."
+          exit 1
+
   deploy-production:
     name: Deploy Production
     runs-on: ubuntu-latest
@@ -3053,7 +3528,11 @@ jobs:
     needs:
       - resolve-release
       - deploy-staging
-    if: needs.deploy-staging.outputs.deployed == 'true'
+    if: >-
+      needs.deploy-staging.outputs.deployed == 'true' &&
+      needs.deploy-staging.outputs.corten_admin_image != '' &&
+      needs.deploy-staging.outputs.corten_marketplace_image != '' &&
+      needs.deploy-staging.outputs.corten_public_image != ''
     environment: production
     outputs:
       rollback_result: ${{ steps.production_rollback.outputs.result || 'not-attempted' }}
@@ -3229,6 +3708,9 @@ jobs:
       - name: Validate production configuration
         if: env.SHOULD_DEPLOY != 'false'
         env:
+          CORTEN_ADMIN_IMAGE: ${{ needs.deploy-staging.outputs.corten_admin_image }}
+          CORTEN_MARKETPLACE_IMAGE: ${{ needs.deploy-staging.outputs.corten_marketplace_image }}
+          CORTEN_PUBLIC_IMAGE: ${{ needs.deploy-staging.outputs.corten_public_image }}
           CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE":') }}
@@ -3241,6 +3723,12 @@ jobs:
           PRODUCTION_TAX_PROVIDER_BACKED_QUOTES_REQUIRED_RAW: ${{ vars.TAX_PROVIDER_BACKED_QUOTES_REQUIRED || '' }}
         run: |
           set -euo pipefail
+          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
+            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Deploy Staging provided no immutable ${name} reference; refusing production mutation." >&2
+              exit 1
+            fi
+          done
           missing=()
           for name in \
             AWS_ACCESS_KEY_ID \
@@ -3484,6 +3972,21 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
 
+      - name: Prepare Terraform provider cache
+        if: env.SHOULD_DEPLOY != 'false'
+        run: |
+          mkdir -p "$RUNNER_TEMP/terraform-providers"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
+
+      - name: Restore locked Terraform providers
+        if: env.SHOULD_DEPLOY != 'false'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/terraform-providers
+          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
+          restore-keys: |
+            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
       - name: Download staged doctl binary
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -3685,6 +4188,7 @@ jobs:
           terraform show -json tfplan > artifacts/terraform-plans/production-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/production-tfplan.json --title="Production Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
+          node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/production-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload production Terraform plan
@@ -4007,6 +4511,7 @@ jobs:
 
       - name: Apply production Kubernetes runtime secrets
         env:
+          STRIPE_WEBHOOK_SECRET_PREVIOUS: ${{ secrets.STRIPE_WEBHOOK_SECRET_PREVIOUS }}
           CHANNELS_CREDENTIAL_KEYRING_JSON: ${{ secrets.CHANNELS_CREDENTIAL_KEYRING_JSON || '' }}
           EBAY_ACCOUNT_DELETION_ENDPOINT: ${{ secrets.EBAY_ACCOUNT_DELETION_ENDPOINT || '' }}
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
@@ -4094,12 +4599,16 @@ jobs:
         id: production_kubernetes_deploy
         if: env.SHOULD_DEPLOY != 'false'
         env:
+          PRODUCTION_RUNTIME_SECRET_REVISION: ${{ github.run_id }}-${{ github.run_attempt }}
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          CORTEN_ADMIN_IMAGE: ${{ needs.deploy-staging.outputs.corten_admin_image }}
+          CORTEN_MARKETPLACE_IMAGE: ${{ needs.deploy-staging.outputs.corten_marketplace_image }}
+          CORTEN_PUBLIC_IMAGE: ${{ needs.deploy-staging.outputs.corten_public_image }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           ADMISSION_RETRY_READINESS_RESULT: ${{ steps.rollback_readiness.outputs.result }}
@@ -4166,6 +4675,48 @@ jobs:
           add_optional_runtime_env "STRIPE_API_BASE_URL" "${TF_VAR_stripe_api_base_url:-}"
           add_optional_runtime_env "EASYPOST_API_BASE_URL" "${TF_VAR_easypost_api_base_url:-}"
 
+          # The Corten apps believe X-Forwarded-For only from the ingress pods in PROXIES. A discovery failure
+          # leaves PROXIES empty, and the deploy script then refuses before Helm, because admin-corten,
+          # marketplace-corten and public-corten serve admin.chasesets.com, marketplace.chasesets.com, and
+          # chasesets.com with www.chasesets.com.
+          ingress_pod_cidrs=""
+          if ingress_nodes="$(kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json \
+            | jq -ce '[.items[] | select(.status.phase == "Running") | .spec.nodeName] | unique | select(length > 0)')" \
+            && ingress_pod_cidrs="$(kubectl get nodes -o json | jq -er --argjson nodes "$ingress_nodes" \
+            '.items as $items | [
+              $nodes[] as $name
+              | ($items | map(select(.metadata.name == $name)) | first)
+              | (.spec.podCIDRs // [] | map(select(type == "string" and length > 0))) as $cidrs
+              | .metadata.annotations["network.cilium.io/ipv4-pod-cidr"] as $cilium_cidr
+              | if ($cidrs | length) > 0 then $cidrs[]
+                elif ($cilium_cidr | type == "string" and length > 0) then $cilium_cidr
+                else error("Missing pod CIDR for ingress node: \($name)")
+                end
+            ] | unique | select(length > 0) | join(",")')"; then
+            echo "Ingress pod CIDRs for PROXIES: ${ingress_pod_cidrs}"
+          else
+            ingress_pod_cidrs=""
+            echo "::warning title=Corten admin PROXIES::The ingress pod CIDRs could not be read; PROXIES is not set."
+          fi
+          add_optional_runtime_env "PROXIES" "$ingress_pod_cidrs"
+
+          # Production deploys the Corten admin image that Deploy Staging deployed and smoked. admin-corten serves
+          # admin.chasesets.com, so the script refuses a missing image.
+          corten_image_args=()
+          if [ -n "$CORTEN_ADMIN_IMAGE" ]; then
+            corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")
+          fi
+          # The same for the Corten marketplace, which serves marketplace.chasesets.com: the script refuses a
+          # missing image.
+          if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then
+            corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")
+          fi
+          # The same for the Corten public app, which serves chasesets.com and www.chasesets.com: the script
+          # refuses a missing image.
+          if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then
+            corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")
+          fi
+
           # Application pods send to the in-cluster Collector Service; the
           # in-cluster Collector Service; the deployment helper owns that
           # endpoint and the production Kubernetes resource identity.
@@ -4177,6 +4728,8 @@ jobs:
 
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
+            "${corten_image_args[@]}" \
+            --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --observability-exporter-endpoint "$observability_exporter_endpoint" \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=production" \
@@ -4452,6 +5005,9 @@ jobs:
             export SMOKE_ADMIN_TOPOLOGY="public-marketplace"
             export SMOKE_REQUIRE_MARKETPLACE="true"
             smoke_urls+=("https://${marketplace_domain}")
+            # Also sign in on marketplace.chasesets.com and open a marketplace account page, as staging's Smoke
+            # check does on marketplace.staging (docs/runbooks/production-marketplace-app.md).
+            export SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN="true"
           else
             export SMOKE_ADMIN_TOPOLOGY="production-platform-disabled"
           fi
@@ -5061,6 +5617,7 @@ jobs:
     needs: deploy-production
     if: >
       always() &&
+      inputs.staging_recovery_only != true &&
       needs.deploy-production.result == 'success' &&
       vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -5089,15 +5646,21 @@ jobs:
       - resolve-release
       - deployment-contract-preflight
       - build-image
+      - build-corten-pilot-images
+      - check-corten-image-receipts
       - deploy-staging
       - deploy-production
       - record-staging-release-health
     if: >
       always() &&
+      inputs.staging_recovery_only != true &&
+      inputs.staging_recovery_image_digests == '' &&
       (
         contains(fromJSON('["failure", "cancelled"]'), needs.resolve-release.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deployment-contract-preflight.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.build-image.result) ||
+        contains(fromJSON('["failure", "cancelled"]'), needs.build-corten-pilot-images.result) ||
+        contains(fromJSON('["failure", "cancelled"]'), needs.check-corten-image-receipts.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deploy-staging.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deploy-production.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.record-staging-release-health.result) ||
@@ -5123,6 +5686,9 @@ jobs:
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit || inputs.release_ref || 'unresolved' }}
           BUILD_IMAGE_RESULT: ${{ needs.build-image.result }}
           BUILD_ROOT_CAUSE_CODE: ${{ needs.build-image.outputs.root_cause_code || 'unknown' }}
+          CORTEN_IMAGE_RESULT: ${{ needs.build-corten-pilot-images.result }}
+          CORTEN_IMAGE_RECEIPTS_RESULT: ${{ needs.check-corten-image-receipts.result }}
+          CORTEN_GC_REFUSAL: ${{ needs.build-corten-pilot-images.outputs.corten_admin_gc_refusal || needs.build-corten-pilot-images.outputs.corten_marketplace_gc_refusal || needs.build-corten-pilot-images.outputs.corten_public_gc_refusal }}
           DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
           DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
           RECORD_STAGING_HEALTH_RESULT: ${{ needs.record-staging-release-health.result }}
@@ -5136,6 +5702,7 @@ jobs:
           ROOT_CAUSE_PROVIDER_REASON: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_provider_reason || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_provider_reason || needs.deploy-production.outputs.root_cause_provider_reason }}
           STAGING_APPLIED: ${{ needs.deploy-staging.outputs.applied || '' }}
           STAGING_DEPLOYED: ${{ needs.deploy-staging.outputs.deployed || '' }}
+          STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}
           PRODUCTION_SUPERSEDED: "false"
           SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
         run: |
@@ -5228,11 +5795,12 @@ jobs:
             echo "Updated incident issue #${existing_issue}."
           else
             issue_create_args=(
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "${title}" \
-              --body "${body}" \
-              --label "kind:ops" \
-              --label "area:infrastructure"
+              --method POST "repos/${GITHUB_REPOSITORY}/issues" \
+              -f type=Bug \
+              -f title="${title}" \
+              -f body="${body}" \
+              -f 'labels[]=kind:ops' \
+              -f 'labels[]=area:infrastructure'
             )
 
             incident_milestone_title="Incidents"
@@ -5242,12 +5810,16 @@ jobs:
             )"
 
             if [ -n "${incident_milestone_number}" ]; then
-              issue_create_args+=(--milestone "${incident_milestone_title}")
+              issue_create_args+=(-F milestone="${incident_milestone_number}")
             else
               echo "Open incident milestone '${incident_milestone_title}' was not found; creating issue without a milestone."
             fi
 
-            gh issue create "${issue_create_args[@]}"
+            created_type="$(gh api "${issue_create_args[@]}" --jq '.type | select(.is_enabled == true) | .name')"
+            if [ "$created_type" != "Bug" ]; then
+              echo "ISSUE_CREATION_TYPE_MISMATCH: expected enabled native Bug in create response." >&2
+              exit 1
+            fi
           fi
 
   notify-production-rollback-incident:
@@ -5257,7 +5829,7 @@ jobs:
     needs:
       - resolve-release
       - deploy-production
-    if: always() && needs.deploy-production.outputs.rollback_result == 'failure'
+    if: always() && inputs.staging_recovery_only != true && needs.deploy-production.outputs.rollback_result == 'failure'
     permissions:
       contents: read
       issues: write
@@ -5305,24 +5877,28 @@ jobs:
             echo "Updated rollback incident issue #${existing_issue}."
           else
             issue_create_args=(
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "${title}" \
-              --body "${body}" \
-              --label "kind:ops" \
-              --label "area:infrastructure"
+              --method POST "repos/${GITHUB_REPOSITORY}/issues" \
+              -f type=Bug \
+              -f title="${title}" \
+              -f body="${body}" \
+              -f 'labels[]=kind:ops' \
+              -f 'labels[]=area:infrastructure'
             )
 
-            incident_milestone_title="Incidents"
             incident_milestone_number="$(
               gh api --paginate "repos/${GITHUB_REPOSITORY}/milestones?state=open&per_page=100" \
                 --jq '.[] | select(.title == "Incidents") | .number'
             )"
 
             if [ -n "${incident_milestone_number}" ]; then
-              issue_create_args+=(--milestone "${incident_milestone_title}")
+              issue_create_args+=(-F milestone="${incident_milestone_number}")
             fi
 
-            gh issue create "${issue_create_args[@]}"
+            created_type="$(gh api "${issue_create_args[@]}" --jq '.type | select(.is_enabled == true) | .name')"
+            if [ "$created_type" != "Bug" ]; then
+              echo "ISSUE_CREATION_TYPE_MISMATCH: expected enabled native Bug in create response." >&2
+              exit 1
+            fi
           fi
 
   close-resolved-deploy-incidents:
@@ -5334,6 +5910,7 @@ jobs:
       - deploy-production
     if: >
       always() &&
+      inputs.staging_recovery_only != true &&
       needs.deploy-production.result == 'success'
     permissions:
       contents: read

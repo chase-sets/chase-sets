@@ -213,7 +213,13 @@ export async function listWaveAdmissionCandidates(
   }));
 }
 
-export async function findAdmittedWaitlistSignupByEmail(db: PgQueryable, email: string) {
+export function createAdmittedWaitlistSignupLookup(db: PgQueryable) {
+  return {
+    findAdmittedWaitlistSignupByEmail: (email: string) => findAdmittedWaitlistSignupByEmail(db, email),
+  };
+}
+
+async function findAdmittedWaitlistSignupByEmail(db: PgQueryable, email: string) {
   const result = await db.query<{ signup_id: string; beta_invitation_id: string; admitted_wave: number }>(
     `SELECT signup_id, beta_invitation_id, admitted_wave
      FROM public_presence_waitlist_signups

@@ -14,7 +14,11 @@ function signature(rawBody: string, secret: string, timestamp: number) {
 }
 
 function formSnapshot(body: BodyInit | null | undefined) {
-  return Object.fromEntries(new URLSearchParams(String(body)).entries());
+  const form = new URLSearchParams(String(body));
+  expect(
+    [...form.keys()].some((key) => key === "payment_method_types" || key.startsWith("payment_method_types[")),
+  ).toBe(false);
+  return Object.fromEntries(form.entries());
 }
 
 const syntheticSetupReferenceA = "seti_SYNTHETIC_6732_A";
@@ -114,6 +118,77 @@ testPaymentProcessorGatewayContract(
 );
 
 describe("Stripe payment processor gateway", () => {
+  it("pins Endive exactly", () => {
+    expect(STRIPE_API_VERSION).toBe("2026-10-28.endive");
+  });
+
+  it.each([
+    ["data_share_only", "not-shifted"],
+    ["authenticated", "shifted"],
+    ["attempt_acknowledged", "attempted"],
+  ])("retains %s authentication facts in reconciliation and signed webhooks", async (result, status) => {
+    const charge = {
+      id: "ch_endive",
+      payment_intent: "pi_endive",
+      metadata: { payment_id: "pay_endive", three_d_secure_requested: "any" },
+      payment_method_details: { card: { three_d_secure: { result } } },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.includes("/charges/")
+            ? charge
+            : {
+                id: "pi_endive",
+                status: "succeeded",
+                latest_charge: charge,
+                metadata: charge.metadata,
+              },
+        ),
+      ),
+    );
+    const gateway = stripeGateway();
+    const expected = { status, authenticationResult: result, threeDSecureRequested: "any" };
+    await expect(gateway.retrievePaymentResult("pi_endive")).resolves.toMatchObject({
+      liabilityShiftOutcome: expected,
+    });
+    const timestamp = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_endive",
+      type: "payment_intent.succeeded",
+      created: timestamp,
+      api_version: STRIPE_API_VERSION,
+      data: { object: { id: "pi_endive", status: "succeeded", latest_charge: "ch_endive", metadata: charge.metadata } },
+    });
+    await expect(
+      gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", timestamp) }),
+    ).resolves.toMatchObject({ liabilityShiftOutcome: expected });
+  });
+
+  it("identifies a page-limit rejection without submitting or retrying different evidence", async () => {
+    const fetch = vi.fn(async () =>
+      stripeResponse(
+        {
+          error: {
+            code: "dispute_evidence_page_limit_exceeded",
+            message: "Evidence exceeds page limit.",
+          },
+        },
+        400,
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      stripeGateway().submitDisputeEvidence!({
+        paymentId: "pay_endive" as never,
+        providerDisputeId: "dp_endive",
+        processorPaymentReference: "pi_endive",
+        evidence: { uncategorizedText: "Test evidence" },
+      }),
+    ).rejects.toThrow("dispute_evidence_page_limit_exceeded");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -255,8 +330,8 @@ describe("Stripe payment processor gateway", () => {
       return_url: "https://marketplace.test/account/payments/pay_123",
       client_reference_id: "pay_123",
       customer: "cus_123",
-      "payment_method_types[0]": "card",
-      "payment_method_types[1]": "link",
+      "allowed_payment_method_types[0]": "card",
+      "allowed_payment_method_types[1]": "link",
       "payment_intent_data[statement_descriptor_suffix]": "CHASESETS",
       "line_items[0][price_data][product_data][name]": "Test payment",
       "metadata[funds_strategy]": "platform-held",
@@ -312,8 +387,8 @@ describe("Stripe payment processor gateway", () => {
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(formSnapshot(init.body)).toMatchObject({
-      "payment_method_types[0]": "card",
-      "payment_method_types[1]": "link",
+      "allowed_payment_method_types[0]": "card",
+      "allowed_payment_method_types[1]": "link",
     });
     expect(formSnapshot(init.body)).not.toHaveProperty("customer");
 
@@ -356,9 +431,9 @@ describe("Stripe payment processor gateway", () => {
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(formSnapshot(init.body)).toMatchObject({
       customer: "cus_123",
-      "payment_method_types[0]": "us_bank_account",
+      "allowed_payment_method_types[0]": "us_bank_account",
     });
-    expect(formSnapshot(init.body)).not.toHaveProperty("payment_method_types[1]");
+    expect(formSnapshot(init.body)).not.toHaveProperty("allowed_payment_method_types[1]");
 
     vi.unstubAllGlobals();
   });
@@ -1395,7 +1470,7 @@ describe("Stripe payment processor gateway", () => {
         const createSetupIntentAt = async (targetStatus: string) => {
           const form = new URLSearchParams({
             usage: "off_session",
-            "payment_method_types[0]": "card",
+            "allowed_payment_method_types[0]": "card",
             "metadata[acceptance_case]": `issue-6732-${targetStatus}`,
           });
           if (targetStatus === "requires_confirmation") {
@@ -1635,6 +1710,89 @@ describe("Stripe payment processor gateway", () => {
     });
   });
 
+  it.each(["requires_action", "succeeded"])("confirms one deferred PaymentIntent (%s)", async (status) => {
+    const authenticationUrl = status === "requires_action" ? "https://hooks.stripe.test/auth" : null;
+    const fetchMock = vi
+      .fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(stripeResponse({ payment_method_preview: { type: "card" }, use_stripe_sdk: true }))
+      .mockResolvedValueOnce(
+        stripeResponse({
+          id: "pi_deferred_fixture",
+          client_secret: "pi_deferred_fixture_secret_not_for_browser",
+          status,
+          next_action: authenticationUrl
+            ? { type: "redirect_to_url", redirect_to_url: { url: authenticationUrl } }
+            : null,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const payment = await stripeGateway().createPaymentSession({
+      paymentId: "pay_deferred_fixture" as never,
+      buyerAccountId: "acc_buyer" as never,
+      orderIds: ["ord_1" as never],
+      amount: "26.05",
+      currencyCode: "usd",
+      paymentMethodCategory: "card",
+      description: "Deferred payment",
+      confirmationTokenId: "ctoken_fixture",
+      returnUrl: "http://localhost/account/payments/pay_deferred_fixture",
+      cardAuthentication: { requestThreeDSecure: "any", reasonCodes: ["fixture"] },
+      savePaymentMethod: {
+        providerCustomerReference: "cus_fixture",
+        consentId: "consent_fixture",
+        consentText: "Save this card",
+      },
+    });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ["https://stripe.test/v1/confirmation_tokens/ctoken_fixture", "GET"],
+      ["https://stripe.test/v1/payment_intents", "POST"],
+    ]);
+    const init = fetchMock.mock.calls[1]![1];
+    expect(formSnapshot(init?.body)).toMatchObject({
+      amount: "2605",
+      currency: "usd",
+      capture_method: "automatic",
+      confirm: "true",
+      confirmation_token: "ctoken_fixture",
+      use_stripe_sdk: "false",
+      return_url: "http://localhost/account/payments/pay_deferred_fixture",
+      customer: "cus_fixture",
+      setup_future_usage: "off_session",
+      transfer_group: "payment:pay_deferred_fixture",
+      "payment_method_options[card][request_three_d_secure]": "any",
+      "metadata[payment_id]": "pay_deferred_fixture",
+      "metadata[saved_payment_consent_id]": "consent_fixture",
+    });
+    expect(new Headers(init?.headers).get("Stripe-Version")).toBe(STRIPE_API_VERSION);
+    expect(payment).toMatchObject({
+      processorPaymentKind: "payment-intent",
+      processorPaymentReference: "pi_deferred_fixture",
+      processorStatus: status,
+      processorRedirectUrl: authenticationUrl,
+      processorClientSecret: null,
+    });
+  });
+
+  it("does not widen a deferred card quote to non-card settlement methods", async () => {
+    const fetchMock = vi.fn(async () => stripeResponse({ payment_method_preview: { type: "us_bank_account" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      stripeGateway().createPaymentSession({
+        paymentId: "pay_deferred_fixture" as never,
+        buyerAccountId: "acc_buyer" as never,
+        orderIds: ["ord_1" as never],
+        amount: "26.05",
+        currencyCode: "usd",
+        paymentMethodCategory: "card",
+        description: "Deferred payment",
+        confirmationTokenId: "ctoken_fixture",
+        returnUrl: "http://localhost/account/payments/pay_deferred_fixture",
+      }),
+    ).rejects.toThrow("Check your payment details");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("charges selected Stripe saved payment methods with customer and payment method references", async () => {
     const fetchMock = vi.fn(
       async () =>
@@ -1846,6 +2004,31 @@ describe("Stripe payment processor gateway", () => {
     });
 
     vi.unstubAllGlobals();
+  });
+
+  it("sends the durable detach obligation key as Stripe idempotency", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ id: "pm_synthetic_revoked", type: "card", customer: null }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const gateway = createStripePaymentProcessorGateway({
+        secretKey: "sk_test",
+        publishableKey: "pk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+      });
+      const key = "payments:revoked-grant-detach:pm_synthetic_revoked";
+      await expect(gateway.detachSavedPaymentMethod("pm_synthetic_revoked", key)).resolves.toMatchObject({
+        removed: true,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0]!;
+      expect(url).toBe("https://stripe.test/v1/payment_methods/pm_synthetic_revoked/detach");
+      expect(new Headers(init.headers).get("Idempotency-Key")).toBe(key);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("uses the local refund id for Stripe refund idempotency", async () => {

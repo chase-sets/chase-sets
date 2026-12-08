@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -8,7 +12,14 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as settlementModule } from "../../../index";
-import { listPendingCreditEntriesMaturedBy } from "./queries";
+import { createSettlementCheckoutBalanceCreditResolver } from "../api/balance-credit-hold-port";
+import { balanceCreditHoldId } from "../domain/domain";
+import { buildWalletProjectionHandlers } from "./projection";
+import {
+  getAccountActiveSpendHoldAmount,
+  listExpiredActiveSpendHolds,
+  listPendingCreditEntriesMaturedBy,
+} from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -31,13 +42,102 @@ describeDb("settlement money maturity query persistence boundary", () => {
 
   beforeEach(async () => {
     await resetMultiContextTestSchemas({ settlement: pool });
-    await pool.query(settlementModule.schemaSql);
+    await bootstrapContextDatabase(settlementModule, pool);
   });
 
   afterAll(async () => {
     if (pools) {
       await closeMultiContextTestPools(pools);
     }
+  });
+
+  it("keeps suspended spend holds out of expiry until expiry is set from original placement", async () => {
+    const accountId = "acc_synthetic_suspended_hold" as AccountId;
+    const suspended = "pay_synthetic_suspended" as PaymentId;
+    const ordinary = "pay_synthetic_ordinary" as PaymentId;
+    const competing = "pay_synthetic_competing" as PaymentId;
+    const retired = "pay_synthetic_retired" as PaymentId;
+    const context: EventStoreContext = {
+      tenantId: "tnt_synthetic" as never,
+      audit: { performedByUserId: "usr_synthetic" as never, forAccountId: accountId },
+    };
+    const { wallets } = settlementModule.createServices(pool, {});
+    const resolver = createSettlementCheckoutBalanceCreditResolver(pool, undefined);
+    await wallets.postEntry(
+      {
+        accountId,
+        ledgerEntryId: "led_synthetic_suspended" as never,
+        kind: "adjustment",
+        direction: "credit",
+        amount: "50.00",
+      },
+      context,
+    );
+    const placement = { buyerAccountId: accountId, currencyCode: "usd", requestedAmount: "10.00" };
+    await resolver.placeSpendHold({ ...placement, paymentId: suspended, expiresAt: null }, context);
+    await resolver.placeSpendHold({ ...placement, paymentId: ordinary }, context);
+    await expect(
+      resolver.placeSpendHold({ ...placement, paymentId: competing, requestedAmount: "50.00" }, context),
+    ).resolves.toEqual({ heldAmount: "30.00" });
+    expect((await wallets.loadWalletState(accountId)).heldBalanceAmount).toBe("50.00");
+    await resolver.releaseSpendHold(
+      { buyerAccountId: accountId, paymentId: competing, reason: "payment-cancelled" },
+      context,
+    );
+    await expect(
+      resolver.retireSpendHold({ buyerAccountId: accountId, paymentId: retired, reason: "payment-cancelled" }, context),
+    ).resolves.toBe("retired");
+
+    const eventStore = createPostgresEventStore({ pool });
+    const handlers = buildWalletProjectionHandlers(pool);
+    const streamId = `settlement.wallet-${accountId}`;
+    let projected = 0;
+    async function projectWallet() {
+      const history = await eventStore.readStream({ streamId });
+      for (const event of history.slice(projected)) await handlers[event.eventType]?.(toTransportEvent(event));
+      projected = history.length;
+      return history;
+    }
+
+    await projectWallet();
+    const initial = await wallets.loadWalletState(accountId);
+    expect(initial.heldBalanceAmount).toBe("20.00");
+    const hold = initial.spendHolds.find((item) => item.paymentId === suspended)!;
+    const ordinaryHold = initial.spendHolds.find((item) => item.paymentId === ordinary)!;
+    const ttl = 72 * 60 * 60_000;
+    expect(hold.expiresAt).toBeNull();
+    expect(Date.parse(ordinaryHold.expiresAt!) - Date.parse(ordinaryHold.placedAt)).toBe(ttl);
+    const future = new Date(Date.parse(ordinaryHold.placedAt) + ttl + 60_000).toISOString();
+    expect((await listExpiredActiveSpendHolds(pool, { now: future })).map((item) => item.hold_id)).toEqual([
+      ordinaryHold.holdId,
+    ]);
+    await expect(wallets.sweepExpiredSpendHolds({ now: future }, context)).resolves.toEqual({
+      released: 1,
+      skipped: 0,
+    });
+    await projectWallet();
+    expect(await getAccountActiveSpendHoldAmount(pool, accountId)).toBe("10.00");
+    const { rows } = await pool.query(
+      `SELECT status, amount::text, expires_at FROM settlement_wallet_spend_holds WHERE hold_id = $1`,
+      [balanceCreditHoldId(retired)],
+    );
+    expect(rows).toEqual([{ status: "released", amount: "0.00", expires_at: null }]);
+
+    for (const paymentId of [ordinary, retired, suspended, suspended]) {
+      await resolver.setSpendHoldExpiry({ buyerAccountId: accountId, paymentId }, context);
+    }
+    const history = await projectWallet();
+    expect(history.filter((event) => event.eventType === "settlement.wallet.spend-hold-expiry-set.v1")).toHaveLength(1);
+    const [eligible] = await listExpiredActiveSpendHolds(pool, { now: future });
+    expect(eligible?.hold_id).toBe(hold.holdId);
+    expect(new Date(eligible!.expires_at!).getTime()).toBe(Date.parse(hold.placedAt) + ttl);
+    await expect(wallets.sweepExpiredSpendHolds({ now: future }, context)).resolves.toEqual({
+      released: 1,
+      skipped: 0,
+    });
+    await projectWallet();
+    expect(await getAccountActiveSpendHoldAmount(pool, accountId)).toBe("0.00");
+    expect((await wallets.loadWalletState(accountId)).heldBalanceAmount).toBe("0.00");
   });
 
   it("executes the money-maturity SQL predicate across risk, fulfillment, and support holds", async () => {
@@ -345,6 +445,70 @@ describeDb("settlement money maturity query persistence boundary", () => {
     ).resolves.toEqual([]);
   });
 
+  it("payout review hold alone governs extended clearance", async () => {
+    // Each account is a trusted, reviewed, unlinked seller with no other extended-clearance trigger.
+    const cases = [
+      { accountId: "acc_hold_control", matures: true },
+      { accountId: "acc_badge_only_empty_stream", manualPayoutReview: true, matures: true },
+      { accountId: "acc_hold_active", hold: true, projectedVersion: 1, streamVersion: 1, matures: false },
+      {
+        accountId: "acc_hold_released_badged",
+        manualPayoutReview: true,
+        projectedVersion: 2,
+        streamVersion: 2,
+        matures: true,
+      },
+      {
+        accountId: "acc_hold_tombstone_badged",
+        manualPayoutReview: true,
+        projectedVersion: 1,
+        streamVersion: 1,
+        matures: true,
+      },
+      { accountId: "acc_hold_placed_unprojected", streamVersion: 1, matures: false },
+      { accountId: "acc_hold_released_unprojected", hold: true, projectedVersion: 1, streamVersion: 2, matures: false },
+    ];
+    for (const holdCase of cases) {
+      await seedWallet(holdCase.accountId);
+      await seedTrustedSeller(holdCase.accountId, {
+        manualPayoutReview: holdCase.manualPayoutReview,
+        payoutReviewHold: holdCase.hold,
+        payoutReviewHoldStreamVersion: holdCase.projectedVersion,
+      });
+      if (holdCase.streamVersion) {
+        await pool.query(
+          `INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES ($1, $2, $3)`,
+          [`settlement.payout-review-hold-${holdCase.accountId}`, holdCase.streamVersion, now],
+        );
+      }
+      await seedMaturityCandidate({
+        ledgerEntryId: `led_${holdCase.accountId}`,
+        accountId: holdCase.accountId,
+        orderId: `ord_${holdCase.accountId}`,
+        amount: "40.00",
+        postedDaysAgo: 3,
+        deliveredDaysAgo: 3,
+      });
+    }
+    const clearancePolicy = { now, baseClearanceDays: 2, extendedClearanceDays: 7, highValueThresholdAmount: "250.00" };
+    const matured = cases
+      .filter((holdCase) => holdCase.matures)
+      .map((holdCase) => `led_${holdCase.accountId}`)
+      .sort();
+    const ids = (rows: readonly { ledger_entry_id: string }[]) => rows.map((row) => row.ledger_entry_id).sort();
+
+    expect(ids(await listPendingCreditEntriesMaturedBy(pool, clearancePolicy))).toEqual(matured);
+    expect(
+      ids(
+        await listPendingCreditEntriesMaturedBy(pool, {
+          ...clearancePolicy,
+          claimOwnerId: "worker-hold",
+          claimTtlMs: 120_000,
+        }),
+      ),
+    ).toEqual(matured);
+  });
+
   async function seedWallet(accountId: string) {
     await pool.query(
       `INSERT INTO settlement_wallet_pages (
@@ -368,6 +532,9 @@ describeDb("settlement money maturity query persistence boundary", () => {
       sharedAddressClusterCount?: number;
       reviewCount?: number;
       averageRating?: number | null;
+      manualPayoutReview?: boolean;
+      payoutReviewHold?: boolean;
+      payoutReviewHoldStreamVersion?: number;
     } = {},
   ) {
     const reviewCount = risk.reviewCount ?? 4;
@@ -378,15 +545,20 @@ describeDb("settlement money maturity query persistence boundary", () => {
          account_created_at,
          trusted_seller,
          manual_payout_review,
+         payout_review_hold,
+         payout_review_hold_stream_version,
          shared_instrument_cluster_count,
          shared_address_cluster_count,
          review_count,
          average_rating,
          updated_at
-       ) VALUES ($1, $2, TRUE, FALSE, $3, $4, $5, $6, $7)`,
+       ) VALUES ($1, $2, TRUE, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         accountId,
         daysAgo(365),
+        risk.manualPayoutReview ?? false,
+        risk.payoutReviewHold ?? false,
+        risk.payoutReviewHoldStreamVersion ?? 0,
         risk.sharedInstrumentClusterCount ?? 0,
         risk.sharedAddressClusterCount ?? 0,
         reviewCount,

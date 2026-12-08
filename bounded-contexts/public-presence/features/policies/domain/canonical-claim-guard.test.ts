@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "@chase-sets/typescript-compiler-api";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalClaimRegistry, resolveUnresolvedPublicDisclosureText } from "./canonical-claims";
 import { evaluateCanonicalClaimConsistency, projectCanonicalClaimReviewCorpus } from "./canonical-claim-guard";
@@ -100,12 +101,12 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2429-2449",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2645-2666",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1669-1723",
+    ref: "infrastructure/stripe-payments/index.ts:1727-1781",
     markers: [
       'confirm: "true"',
       "paymentIntentAuthenticationUrl(body)",
@@ -115,7 +116,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1725-1814",
+    ref: "infrastructure/stripe-payments/index.ts:1845-1933",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -124,13 +125,24 @@ const chargeSourceRoles = [
     ],
   },
   {
+    role: "new card confirmation request",
+    ref: "infrastructure/stripe-payments/index.ts:1800-1843",
+    markers: [
+      '"/v1/payment_intents"',
+      'confirm: "true"',
+      "confirmation_token: input.confirmationTokenId",
+      "statement_descriptor_suffix",
+      "paymentIntentAuthenticationUrl(intent)",
+    ],
+  },
+  {
     role: "nonzero pending",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2557-2564",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2811-2816",
     markers: ['compareMoney(processorAmount, "0.00")', '"pending-confirmation"', "captured_at:"],
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:930-1012",
+    ref: "infrastructure/stripe-payments/index.ts:979-1060",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -142,7 +154,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1057-1083",
+    ref: "infrastructure/stripe-payments/index.ts:1106-1133",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -153,7 +165,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3005-3046",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3293-3337",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -164,7 +176,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:411-486",
+    ref: "infrastructure/stripe-payments/index.ts:418-494",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -175,12 +187,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:270-300",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:296-322",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1559-1601",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1604-1655",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -190,7 +202,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:957-994",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:954-993",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -732,6 +744,108 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
 ];
 
+const registrationSourcePath = "bounded-contexts/auth/features/registration/ui/register-page.tsx";
+const registrationFieldsRef = `${registrationSourcePath}:67-73,137-195,419-584`;
+const registrationEsignRef = `${registrationSourcePath}:137-195,283-324,419-584`;
+const registrationFieldFragments = ['name="displayName"', 'name="email"', 'name="phone"', 'name="password"'];
+const registrationFieldNames = [
+  "code",
+  "displayName",
+  "email",
+  "intent",
+  "password",
+  "phone",
+  "registrationMethod",
+  "registrationMethodsShown",
+  "tokenId",
+];
+
+type RegistrationCitationOccurrence = Readonly<{
+  policyKey: string;
+  sectionId: string;
+  fieldPath: string;
+  ref: string;
+}>;
+
+type RegistrationCitationAuthorityRow = Readonly<{
+  occurrence: RegistrationCitationOccurrence;
+  union: "fields" | "esign";
+  fragments: readonly string[];
+}>;
+
+const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityRow[] = [
+  {
+    occurrence: {
+      policyKey: "terms-of-service",
+      sectionId: "eligibility-and-accounts",
+      fieldPath: "reviewManifest.productTruthRefs[0]",
+      ref: registrationFieldsRef,
+    },
+    union: "fields",
+    fragments: registrationFieldFragments,
+  },
+  {
+    occurrence: {
+      policyKey: "terms-of-service",
+      sectionId: "eligibility-and-accounts",
+      fieldPath: "reviewManifest.assumptions[0].evidenceRef",
+      ref: `${registrationFieldsRef}; bounded-contexts/auth/support/api-support/register-routes.ts:36-58`,
+    },
+    union: "fields",
+    fragments: registrationFieldFragments,
+  },
+  {
+    occurrence: {
+      policyKey: "terms-of-service",
+      sectionId: "electronic-communications-and-esign",
+      fieldPath: "reviewManifest.productTruthRefs[2]",
+      ref: registrationEsignRef,
+    },
+    union: "esign",
+    fragments: ['method="post"', "createPasskeyCredential"],
+  },
+  {
+    occurrence: {
+      policyKey: "privacy-policy",
+      sectionId: "data-categories-and-sources",
+      fieldPath: "reviewManifest.productTruthRefs[4]",
+      ref: registrationFieldsRef,
+    },
+    union: "fields",
+    fragments: registrationFieldFragments,
+  },
+  {
+    occurrence: {
+      policyKey: "privacy-policy",
+      sectionId: "data-categories-and-sources",
+      fieldPath: "reviewManifest.assumptions[0].evidenceRef",
+      ref: registrationFieldsRef,
+    },
+    union: "fields",
+    fragments: registrationFieldFragments,
+  },
+  {
+    occurrence: {
+      policyKey: "privacy-policy",
+      sectionId: "children",
+      fieldPath: "reviewManifest.productTruthRefs[1]",
+      ref: registrationFieldsRef,
+    },
+    union: "fields",
+    fragments: ["type RegistrationDetails", ...registrationFieldFragments],
+  },
+  {
+    occurrence: {
+      policyKey: "privacy-policy",
+      sectionId: "children",
+      fieldPath: "reviewManifest.assumptions[0].evidenceRef",
+      ref: `${termsSourcePath}:370; ${registrationFieldsRef}`,
+    },
+    union: "fields",
+    fragments: ["type RegistrationDetails", ...registrationFieldFragments],
+  },
+];
+
 function validateCitationAuthority(row: CitationAuthorityRow, ref = row.ref): readonly string[] {
   const slice = readCitedSourceSlice(repoRoot, ref);
   if (slice.error !== undefined) {
@@ -763,6 +877,174 @@ function lineKeyedCitationParts(reference: string): readonly string[] {
       if (match === null) return [];
       return match[2]!.split(",").map((range) => `${match[1]}:${range}`);
     });
+}
+
+function registrationCitationOccurrences(
+  registry: readonly PublicPolicyRegistryEntry[],
+): readonly RegistrationCitationOccurrence[] {
+  return registry.flatMap(({ artifact }) =>
+    artifact.sections.flatMap(({ id: sectionId, reviewManifest }) => {
+      const occurrence = (ref: string, fieldPath: string) =>
+        ref.split(";").some((part) => part.trim().startsWith(`${registrationSourcePath}:`))
+          ? [{ policyKey: artifact.metadata.policyKey, sectionId, fieldPath: `reviewManifest.${fieldPath}`, ref }]
+          : [];
+      return [
+        ...reviewManifest.productTruthRefs.flatMap((ref, index) => occurrence(ref, `productTruthRefs[${index}]`)),
+        ...reviewManifest.assumptions.flatMap(({ evidenceRef }, index) =>
+          occurrence(evidenceRef, `assumptions[${index}].evidenceRef`),
+        ),
+        ...(reviewManifest.canonicalClaims ?? []).flatMap(({ productTruthRefs }, claimIndex) =>
+          productTruthRefs.flatMap((ref, index) =>
+            occurrence(ref, `canonicalClaims[${claimIndex}].productTruthRefs[${index}]`),
+          ),
+        ),
+      ];
+    }),
+  );
+}
+
+function registrationCitationSource() {
+  const source = ts.createSourceFile(
+    registrationSourcePath,
+    sourceLines(registrationSourcePath).join("\n"),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const nodes: ts.Node[] = [];
+  function visit(node: ts.Node) {
+    nodes.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+
+  const lineOf = (position: number) => source.getLineAndCharacterOfPosition(position).line + 1;
+  const spanOf = (node: ts.Node): SourceSpan => ({
+    start: lineOf(node.getStart(source)),
+    end: lineOf(node.getEnd() - 1),
+  });
+  const exactlyOne = (matches: readonly ts.Node[], name: string) => {
+    if (matches.length !== 1) {
+      throw new Error(`Expected one ${name} in ${registrationSourcePath}, found ${matches.length}.`);
+    }
+    return matches[0]!;
+  };
+  const functionNode = (name: string) =>
+    exactlyOne(
+      nodes.filter((node) => ts.isFunctionDeclaration(node) && node.name?.text === name),
+      name,
+    );
+  const registerPage = functionNode("RegisterPage");
+  const methodBranch = (method: string) =>
+    spanOf(
+      exactlyOne(
+        nodes.filter((node) => {
+          if (
+            node.pos < registerPage.pos ||
+            node.end > registerPage.end ||
+            !ts.isJsxExpression(node) ||
+            node.expression === undefined ||
+            !ts.isConditionalExpression(node.expression)
+          ) {
+            return false;
+          }
+          const { condition } = node.expression;
+          return (
+            ts.isBinaryExpression(condition) &&
+            ts.isIdentifier(condition.left) &&
+            condition.left.text === "method" &&
+            condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+            ts.isStringLiteral(condition.right) &&
+            condition.right.text === method
+          );
+        }),
+        `${method} registration branch`,
+      ),
+    );
+  const identityFields = spanOf(functionNode("IdentityFields"));
+  const details = spanOf(
+    exactlyOne(
+      source.statements.filter((node) => ts.isTypeAliasDeclaration(node) && node.name.text === "RegistrationDetails"),
+      "RegistrationDetails",
+    ),
+  );
+  const formAndIdentity = { start: spanOf(functionNode("RegistrationFormCard")).start, end: identityFields.end };
+  const submitHandlers = {
+    start: spanOf(functionNode("handleCompleted")).start,
+    end: spanOf(functionNode("handlePasskeySubmit")).end,
+  };
+  const passkey = methodBranch("passkey");
+  const magicLink = methodBranch("magic-link");
+  const phoneCode = methodBranch("phone-code");
+  const password = methodBranch("password");
+  const branches = { start: passkey.start, end: password.end };
+  if (passkey.end >= magicLink.start || magicLink.end >= phoneCode.start || phoneCode.end >= password.start) {
+    throw new Error(`Registration method branches are not in the reviewed order in ${registrationSourcePath}.`);
+  }
+  const formTags = nodes.flatMap((node) =>
+    (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+    /^(RegistrationFormCard|Form|RouterForm|form)\b/.test(node.tagName.getText(source))
+      ? [spanOf(node)]
+      : [],
+  );
+  return {
+    unions: { fields: [details, formAndIdentity, branches], esign: [formAndIdentity, submitHandlers, branches] },
+    identityFields,
+    formTags,
+    branches,
+    magicLink,
+  };
+}
+
+function validateRegistrationCitationAuthority(
+  row: RegistrationCitationAuthorityRow,
+  source: ReturnType<typeof registrationCitationSource>,
+  ref = row.occurrence.ref,
+  readSlice = (part: string) => readCitedSourceSlice(repoRoot, part),
+): readonly string[] {
+  const { policyKey, sectionId } = row.occurrence;
+  const errors: string[] = [];
+  const reject = (message: string) => errors.push(`${policyKey} ${sectionId} ${ref}: ${message}`);
+  const slices = lineKeyedCitationParts(ref)
+    .filter((part) => part.startsWith(`${registrationSourcePath}:`))
+    .flatMap((part) => {
+      const { start, end, text, error } = readSlice(part);
+      if (start === undefined || end === undefined || text === undefined) {
+        reject(`${part}: ${error ?? "cited source slice was incomplete"}`);
+        return [];
+      }
+      return [{ start, end, text }];
+    });
+  const range = ({ start, end }: SourceSpan) => `${start}-${end}`;
+  const expected = source.unions[row.union].map(range);
+  if (slices.map(range).join(",") !== expected.join(",")) {
+    reject(`expected whole-construct ranges ${expected.join(",")}`);
+  }
+  const covers = (span: SourceSpan) => slices.some(({ start, end }) => start <= span.start && end >= span.end);
+  for (const tag of source.formTags) {
+    if (!covers(tag)) reject(`uncovered form tag at line ${tag.start}`);
+  }
+  if (!covers(source.identityFields))
+    reject(`uncovered IdentityFields definition at lines ${range(source.identityFields)}`);
+
+  const text = slices.map((slice) => slice.text).join("\n");
+  for (const fragment of row.fragments) {
+    if (!text.includes(fragment)) reject(`missing fragment '${fragment}'`);
+  }
+  const names = new Set<string>();
+  for (const [, doubleQuoted, singleQuoted, expression] of text.matchAll(
+    /\sname\s*=\s*(?:"([^"]*)"|'([^']*)'|(\{))/g,
+  )) {
+    if (expression !== undefined) reject("unexpected name={ expression");
+    else names.add((doubleQuoted ?? singleQuoted)!);
+  }
+  for (const name of names) {
+    if (!registrationFieldNames.includes(name)) reject(`unexpected field '${name}'`);
+  }
+  for (const name of registrationFieldNames) {
+    if (!names.has(name)) reject(`missing reviewed field '${name}'`);
+  }
+  return errors;
 }
 
 type TermsAcceptanceCitationOccurrence = Readonly<{
@@ -829,21 +1111,49 @@ const citationFencePaths = {
 } as const;
 
 const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
-  [citationFencePaths.authenticityTerms]: "87965e016a67474e187a17a6f1698f332d964314453ff0946926906388057de9",
+  // Repinned for #11151 and its follow-up: the Checkout Session domain's opt-in block is at 833-855.
+  // Repinned for #11849: Ordering's compiled copy of the launch fee is deleted, so the launch value is cited at
+  // its only definition in Commercial Terms (52-63) and Ordering's quote function is at 79-105.
+  // Repinned after the fee band category lists were deleted: the launch value moved to 48-59, the policy
+  // definition to 138-145 and Ordering's quote function to 70-94.
+  // Repinned when the order runtime's planning functions gained their Shipping Rates parameter: Ordering's
+  // Authenticity Check opt-in resolution, which the citation named when it was written at 1290-1307, is
+  // byte-identical at 1379-1396. Those lines had since drifted onto the checkout preview revision.
+  [citationFencePaths.authenticityTerms]: "87870d09924bd28ed8b11e2f79c672efb1c9a115d98e042989d75d469af6aba1",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
-  [citationFencePaths.privacyPolicy]: "f7b4ee5417971f9be4ea90aeec0f6c27c005757c4c2b24f6ab6f91eb2d0ac11e",
-  [citationFencePaths.authenticityTest]: "373914b5510020641186b833c170ccd3e9ed072d541573ade9306e1216124873",
+  // Repinned for the legal-notice email and authority update with the same C1-C7 normalization:
+  // [#9050 Fill the legal-notice email in the Terms, Seller Agreement and Privacy Policy drafts](https://github.com/chase-sets/chase-sets/issues/9050).
+  // Repinned for the whole-construct registration refs without changing the C1-C7 normalization.
+  // Repinned for the byte-identical relocation of the Settlement account risk source projection's cluster block
+  // from 14-59 to 8-53 after its velocity-only imports were removed; the C1-C7 normalization is unchanged.
+  // Repinned for the byte-identical registration form move to 419-584; C1-C7 normalization is unchanged.
+  // Repinned when marketplace-web's routes were deleted: the money-page citations move to the Corten marketplace's
+  // money page, the search-storage citations move to the modules that define those keys, and one open question
+  // records what the Corten marketplace no longer sets. No operative text changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "d7d0b222a3c01c772278ac06d2f6b8aff44e2e0af30ed13128b168a187dd7d82",
+  // Repinned for #11849: the quote function ref follows the same move to 79-105.
+  // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
+  // the quote function ref to 70-94.
+  [citationFencePaths.authenticityTest]: "aafa48e38489087192df9599b082563b07b5563f83d284f5b1790be9bb418624",
   // Repinned for #10066, #8846, the current-main lost-update guard surface merge, and the #10176 JSON import census
-  // evidence-citation update and #9878 TCGplayer guard surface.
-  [citationFencePaths.staticSurfaces]: "e8f8cb666b6f1cf13c7bc86d21801c0d89bb85187f5ed9e847812d2ad8de11c1",
+  // evidence-citation update, #9878 TCGplayer guard surface, the #9553 context-registry guard surface, and the
+  // #7313 managed-Postgres client policy surface with its authority-guard and client-policy evidence ranges.
+  // Repinned when the deployed browser E2E profile surface gained the Corten pilot's e2e root, after the Corten
+  // marketplace's kept browser specs moved there; the C1-C7 normalization is unchanged.
+  // Repinned when marketplace-web was deleted: its E2E root and app source prefixes leave the browser-profile,
+  // route and jargon surfaces. The C1-C7 normalization is unchanged.
+  // Repinned when public-web's browser specs moved into the Corten pilot's e2e root: its E2E root leaves the
+  // browser-profile surface. The C1-C7 normalization is unchanged.
+  // The static command parser moved without changes so admission does not load TypeScript.
+  [citationFencePaths.staticSurfaces]: "d3d674b5bbe6a0881ea5e9bd9a86b89b57ab01e84f24afd177e8696b6c82ee15",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   [citationFencePaths.privacyPolicy]: [
     /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+("\s*,)/g,
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx:60-66")/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx:67-73,137-195,419-584")/g,
   ],
   [citationFencePaths.authenticityTerms]: [
     /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+-\d+("\s*,)/g,
@@ -945,7 +1255,7 @@ describe("canonical claim consistency guard", () => {
   });
 
   it.each([
-    { name: "creation-only", omitted: chargeSourceRoles.slice(3).map(({ role }) => role), extra: [] },
+    { name: "creation-only", omitted: chargeSourceRoles.slice(4).map(({ role }) => role), extra: [] },
     {
       name: "missing-capture",
       omitted: [
@@ -964,7 +1274,7 @@ describe("canonical claim consistency guard", () => {
         "reconciliation recording",
         "capture fact",
       ],
-      extra: ["bounded-contexts/payments/features/payments/api/runtime.ts:2513-2524"],
+      extra: ["bounded-contexts/payments/features/payments/api/runtime.ts:2752-2762"],
     },
     ...chargeSourceRoles.slice(3).map(({ role }) => ({ name: `missing ${role}`, omitted: [role], extra: [] })),
   ])(
@@ -1052,7 +1362,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:493-511"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:495-513"],
       },
     ]);
 
@@ -1073,7 +1383,7 @@ describe("canonical claim consistency guard", () => {
     // claim: even valid, resolvable evidence must not settle an unresolved
     // shared claim from a sibling artifact.
     const registry = withPaymentsTermsCanonicalClaims("no-interest", [
-      { claimId: "wallet-no-interest", productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:5-7"] },
+      { claimId: "wallet-no-interest", productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:9-11"] },
     ]);
 
     const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
@@ -1215,7 +1525,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1602-1659";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1648-1705";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"
@@ -1817,6 +2127,76 @@ describe("line-keyed policy citation authority", () => {
     }
   });
 
+  it("registration citation authority pins seven occurrences to whole constructs", () => {
+    const expected = registrationCitationAuthorityRows.map(({ occurrence }) => occurrence);
+    expect(expected).toHaveLength(7);
+    expect(registrationCitationOccurrences(publicPolicyRegistry)).toEqual(expected);
+
+    const source = registrationCitationSource();
+    for (const row of registrationCitationAuthorityRows) {
+      expect(validateRegistrationCitationAuthority(row, source)).toEqual([]);
+    }
+  });
+
+  it("registration citation authority rejects non-entailing source ranges", () => {
+    const row = registrationCitationAuthorityRows.find(
+      ({ occurrence }) => occurrence.policyKey === "privacy-policy" && occurrence.sectionId === "children",
+    )!;
+    const { policyKey, sectionId, ref } = row.occurrence;
+    const source = registrationCitationSource();
+    const { branches, magicLink } = source;
+    const magicLinkTag = source.formTags.find(({ start }) => start >= magicLink.start && start <= magicLink.end)!;
+    const withoutMagicLink = ref.replace(
+      `${branches.start}-${branches.end}`,
+      `${branches.start}-${magicLink.start - 1},${magicLink.end + 1}-${branches.end}`,
+    );
+    const formerRef = `${registrationSourcePath}:60-66`;
+    const addBirthDate = (part: string) => {
+      const slice = readCitedSourceSlice(repoRoot, part);
+      return slice.end === source.identityFields.end
+        ? { ...slice, text: `${slice.text}\n<TextInput name="dateOfBirth" />` }
+        : slice;
+    };
+    const controls = [
+      {
+        ref: formerRef,
+        detail: "missing fragment 'name=\"displayName\"'",
+        errors: validateRegistrationCitationAuthority(row, source, formerRef),
+      },
+      {
+        ref: withoutMagicLink,
+        detail: `uncovered form tag at line ${magicLinkTag.start}`,
+        errors: validateRegistrationCitationAuthority(row, source, withoutMagicLink),
+      },
+      {
+        ref,
+        detail: "unexpected field 'dateOfBirth'",
+        errors: validateRegistrationCitationAuthority(row, source, ref, addBirthDate),
+      },
+    ];
+    for (const control of controls) {
+      expect(control.errors).toContain(`${policyKey} ${sectionId} ${control.ref}: ${control.detail}`);
+    }
+  });
+
+  it("registration citation occurrence pin detects an added or dropped carrier", () => {
+    const expected = registrationCitationAuthorityRows.map(({ occurrence }) => occurrence);
+    const eligibility = termsSectionOf("eligibility-and-accounts");
+    const manifest = eligibility.reviewManifest;
+    const withProductTruthRefs = (productTruthRefs: readonly string[]) =>
+      registrationCitationOccurrences(
+        withTermsOfServiceSectionOverride(eligibility.id, {
+          reviewManifest: { ...manifest, productTruthRefs },
+        }),
+      );
+    const extra = withProductTruthRefs([...manifest.productTruthRefs, registrationFieldsRef]);
+    expect(extra).toHaveLength(8);
+    expect(extra).not.toEqual(expected);
+    const missing = withProductTruthRefs(manifest.productTruthRefs.filter((ref) => ref !== registrationFieldsRef));
+    expect(missing).toHaveLength(6);
+    expect(missing).not.toEqual(expected);
+  });
+
   it("negative control: a bare Support Request token falsely accepts C3's following neighbour", () => {
     const row = citationAuthorityRows.find(({ id }) => id === "C3")!;
     const after = row.spanOf(row.neighbours[1]);
@@ -1914,8 +2294,8 @@ describe("occurrence-scoped citation byte fence", () => {
       [citationFencePaths.privacyPolicy, `${termsSourcePath}:370\"`, `${termsSourcePath}:9370\"`],
       [
         citationFencePaths.privacyPolicy,
-        `${termsSourcePath}:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66`,
-        `${termsSourcePath}:9370; bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66`,
+        `${termsSourcePath}:370; ${registrationFieldsRef}`,
+        `${termsSourcePath}:9370; ${registrationFieldsRef}`,
       ],
       [citationFencePaths.authenticityTerms, `${termsSourcePath}:576-602`, `${termsSourcePath}:9576-9602`],
       [
@@ -2026,9 +2406,9 @@ describe("occurrence-scoped citation byte fence", () => {
         name: "provenance key edited",
         file: citationFencePaths.privacyPolicy,
         before:
-          'productTruthRefs: ["bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33"]',
+          'productTruthRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
         after:
-          'productEvidenceRefs: ["bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33"]',
+          'productEvidenceRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
       },
       {
         name: "static classification edited",

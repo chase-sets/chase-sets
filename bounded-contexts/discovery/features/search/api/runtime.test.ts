@@ -1,9 +1,12 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDiscoveryItemSearchRuntime } from "./runtime";
+import { createDiscoveryItemSearchRuntime, type DiscoveryItemSearchServices } from "./runtime";
 import { createQueryEmbeddingCache } from "../domain/query-embedding-cache";
 import { createDiscoveryServices } from "../../../support/runtime-support/services";
 import { createVoyageEmbeddingProvider } from "../integrations/voyage-embedding-provider";
+import { EMPTY_QUERY_VOCABULARY, queryVocabularyPolicy, type QueryVocabulary } from "../domain/query-vocabulary-policy";
+
+const resolveQueryVocabulary = async () => queryVocabularyPolicy.defaultValue;
 
 describe("Discovery search runtime telemetry", () => {
   afterEach(() => {
@@ -11,13 +14,7 @@ describe("Discovery search runtime telemetry", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([
-    { count: 0, hybrid: false },
-    { count: 1, hybrid: false },
-    { count: 2, hybrid: false },
-    { count: 0, hybrid: true },
-    { count: 1, hybrid: true },
-  ])("lexical and final zero states: initial count $count, hybrid=$hybrid", async ({ count, hybrid }) => {
+  it.each([0, 1, 2])("hybrid removed surviving modes unchanged: Rescue after %s lexical matches", async (count) => {
     const recordSearchQuery = vi.fn();
     let lexicalReads = 0;
     const db = interpretationDb((sql) => {
@@ -36,6 +33,7 @@ describe("Discovery search runtime telemetry", () => {
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db },
       {
+        resolveQueryVocabulary,
         provider: {
           model: "synthetic-zero-matrix",
           dimensions: 1_024,
@@ -46,15 +44,14 @@ describe("Discovery search runtime telemetry", () => {
         },
         cache: createQueryEmbeddingCache(),
         rescueEnabled: true,
-        hybridEnabled: hybrid,
         recordSearchQuery,
       },
     );
     const result = await runtime.searchItems({ search: "chraizard", includeTotal: false });
     expect(result).toMatchObject({
-      retrievalMode: hybrid ? "hybrid" : "rescue",
-      lexicalCount: hybrid ? count : null,
-      total: hybrid ? count : null,
+      retrievalMode: "rescue",
+      lexicalCount: null,
+      total: null,
     });
     expect(result.items).toHaveLength(count + 1);
     expect(lexicalReads).toBe(1);
@@ -75,7 +72,7 @@ describe("Discovery search runtime telemetry", () => {
       sql.startsWith("SELECT EXISTS")
         ? { rows: [{ literal: false, prefix: false, candidates: ["charizard"] }] as never[], rowCount: 1 }
         : query(sql, values);
-    const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { resolveQueryVocabulary, recordSearchQuery });
     const result = await runtime.searchItems({ search: interpreted ? "chraizard psa 10" : "chraizard" });
     expect(result).toMatchObject({ retrievalMode: "corrected", lexicalCount: 0, total: 1 });
     expect(Boolean(result.interpretation)).toBe(interpreted);
@@ -96,7 +93,7 @@ describe("Discovery search runtime telemetry", () => {
         ? [{ catalog_item_id: "synthetic-structured" }]
         : [],
     );
-    const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { resolveQueryVocabulary, recordSearchQuery });
     const result = await runtime.searchItems({ search: "TSP 136" });
     expect(result.retrievalMode).toBe("structured");
     expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(
@@ -115,51 +112,13 @@ describe("Discovery search runtime telemetry", () => {
       if (sql.startsWith("SELECT COUNT(*)")) return [{ count: "1" }];
       return [];
     });
-    const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { resolveQueryVocabulary, recordSearchQuery });
     await runtime.searchItems({ search: "pikachu", cursor: "rejected", offset: 100, includeTotal: false });
     expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ cursorState: "restarted", lexicalZero: false, zeroResults: false, total: 1 }),
     );
     expect(listReads).toHaveLength(1);
     expect(listReads[0]).not.toContain("OFFSET $");
-  });
-
-  it("lexical and final zero states: nonempty hybrid candidates survive later retrieval failure", async () => {
-    const recordSearchQuery = vi.fn();
-    const recordSearchRetrievalFailure = vi.fn();
-    const failure = new Error("synthetic hydration failure");
-    const db = interpretationDb((sql, values) => {
-      if (sql.startsWith("SELECT * FROM (")) return [{ catalog_item_id: "synthetic-candidate", title: "Candidate" }];
-      if (Array.isArray(values[0]) && values[0].includes("synthetic-candidate")) throw failure;
-      return [];
-    });
-    const runtime = createDiscoveryItemSearchRuntime(
-      { ...deps(), db },
-      {
-        provider: {
-          model: "synthetic-hydration-fault",
-          dimensions: 1_024,
-          embed: async () => ({
-            vectors: [Array.from({ length: 1_024 }, (_, i) => (i === 0 ? 1 : 0))],
-            totalTokens: 1,
-          }),
-        },
-        cache: createQueryEmbeddingCache(),
-        hybridEnabled: true,
-        recordSearchQuery,
-        recordSearchRetrievalFailure,
-      },
-    );
-    await expect(
-      runtime.searchItems({ search: "dragon" }, { correlationId: "0123456789abcdef0123456789abcdef" }),
-    ).rejects.toBe(failure);
-    expect(recordSearchRetrievalFailure).toHaveBeenCalledExactlyOnceWith({
-      correlationId: "0123456789abcdef0123456789abcdef",
-      error: failure,
-    });
-    expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ lexicalZero: false, zeroResults: null, interpretation: "unknown", outcome: "failure" }),
-    );
   });
 
   it("rethrows the original retrieval error when the failure observer throws", async () => {
@@ -169,7 +128,7 @@ describe("Discovery search runtime telemetry", () => {
     });
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db: { query: vi.fn().mockRejectedValue(failure) } },
-      { recordSearchRetrievalFailure: observer },
+      { resolveQueryVocabulary, recordSearchRetrievalFailure: observer },
     );
 
     await expect(runtime.searchItems({ search: "query" })).rejects.toBe(failure);
@@ -178,7 +137,10 @@ describe("Discovery search runtime telemetry", () => {
 
   it("does not invoke the failure observer after a successful retrieval", async () => {
     const observer = vi.fn();
-    const runtime = createDiscoveryItemSearchRuntime(deps(), { recordSearchRetrievalFailure: observer });
+    const runtime = createDiscoveryItemSearchRuntime(deps(), {
+      resolveQueryVocabulary,
+      recordSearchRetrievalFailure: observer,
+    });
 
     await expect(runtime.searchItems({ search: "" })).resolves.toMatchObject({ retrievalMode: "lexical" });
     expect(observer).not.toHaveBeenCalled();
@@ -195,7 +157,10 @@ describe("Discovery search runtime telemetry", () => {
           ? [{ catalog_item_id: "PRIVATE_ITEM_SENTINEL", title: "PRIVATE_TITLE_SENTINEL" }]
           : [],
       );
-      const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { recordSearchQuery });
+      const runtime = createDiscoveryItemSearchRuntime(
+        { ...deps(), db },
+        { resolveQueryVocabulary, recordSearchQuery },
+      );
       await runtime.searchItems({
         search: "privatequerysentinel",
         language: "PRIVATE_LANGUAGE_SENTINEL",
@@ -214,84 +179,80 @@ describe("Discovery search runtime telemetry", () => {
     }
   });
 
-  it.each([
-    [false, "candidate-lookup"],
-    [true, "candidate-lookup"],
-    [false, "corrected-row-query"],
-    [true, "corrected-row-query"],
-    [false, "hydration"],
-    [true, "hydration"],
-  ] as const)("reports correction failure before embedding (hybrid=%s, fault=%s)", async (hybridEnabled, fault) => {
-    const failure = new Error(`SYNTHETIC_CORRECTION_${fault}_FAILURE`);
-    const recordSearchQuery = vi.fn();
-    const recordQueryEmbeddingLoad = vi.fn();
-    const embed = vi.fn(async () => ({ vectors: [[1]], totalTokens: 1 }));
-    let faultCalls = 0;
-    const db: PgQueryable = {
-      query: async <Row>(sql: string, values: readonly unknown[] = []) => {
-        if (sql.startsWith("SELECT EXISTS")) {
-          if (fault === "candidate-lookup") {
+  it.each(["candidate-lookup", "corrected-row-query", "hydration"] as const)(
+    "reports correction failure before embedding (%s)",
+    async (fault) => {
+      const failure = new Error(`SYNTHETIC_CORRECTION_${fault}_FAILURE`);
+      const recordSearchQuery = vi.fn();
+      const recordQueryEmbeddingLoad = vi.fn();
+      const embed = vi.fn(async () => ({ vectors: [[1]], totalTokens: 1 }));
+      let faultCalls = 0;
+      const db: PgQueryable = {
+        query: async <Row>(sql: string, values: readonly unknown[] = []) => {
+          if (sql.startsWith("SELECT EXISTS")) {
+            if (fault === "candidate-lookup") {
+              faultCalls++;
+              throw failure;
+            }
+            return { rows: [{ literal: false, prefix: false, candidates: ["charizard"] }] as Row[], rowCount: 1 };
+          }
+          if (sql.startsWith("SELECT * FROM") && values.includes("(chraizard | charizard)")) {
+            if (fault === "corrected-row-query") {
+              faultCalls++;
+              throw failure;
+            }
+            return { rows: [{ catalog_item_id: "synthetic-corrected-item" }] as Row[], rowCount: 1 };
+          }
+          if (Array.isArray(values[0]) && values[0].includes("synthetic-corrected-item")) {
             faultCalls++;
             throw failure;
           }
-          return { rows: [{ literal: false, prefix: false, candidates: ["charizard"] }] as Row[], rowCount: 1 };
-        }
-        if (sql.startsWith("SELECT * FROM") && values.includes("(chraizard | charizard)")) {
-          if (fault === "corrected-row-query") {
-            faultCalls++;
-            throw failure;
-          }
-          return { rows: [{ catalog_item_id: "synthetic-corrected-item" }] as Row[], rowCount: 1 };
-        }
-        if (Array.isArray(values[0]) && values[0].includes("synthetic-corrected-item")) {
-          faultCalls++;
-          throw failure;
-        }
-        return { rows: [] as Row[], rowCount: 0 };
-      },
-    };
-    const runtime = createDiscoveryItemSearchRuntime(
-      { ...deps(), db },
-      {
-        provider: { model: "synthetic-correction-fault", dimensions: 1, embed },
-        cache: createQueryEmbeddingCache(),
-        rescueEnabled: true,
-        hybridEnabled,
-        recordSearchQuery,
-        recordQueryEmbeddingLoad,
-      },
-    );
+          return { rows: [] as Row[], rowCount: 0 };
+        },
+      };
+      const runtime = createDiscoveryItemSearchRuntime(
+        { ...deps(), db },
+        {
+          resolveQueryVocabulary,
+          provider: { model: "synthetic-correction-fault", dimensions: 1, embed },
+          cache: createQueryEmbeddingCache(),
+          rescueEnabled: true,
+          recordSearchQuery,
+          recordQueryEmbeddingLoad,
+        },
+      );
 
-    await expect(runtime.searchItems({ search: "chraizard" })).rejects.toBe(failure);
-    expect(faultCalls).toBe(1);
-    expect(embed).not.toHaveBeenCalled();
-    expect(recordQueryEmbeddingLoad).not.toHaveBeenCalled();
-    expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        outcome: "failure",
-        retrievalMode: null,
-        resultCount: null,
-        total: null,
-        zeroResults: null,
-        lexicalZero: true,
-        interpretation: "unknown",
-        queryEmbeddingOutcome: "not-attempted",
-        queryEmbeddingWaiterDurationMs: 0,
-      }),
-    );
-    expect(JSON.stringify(recordSearchQuery.mock.calls)).not.toContain("chraizard");
-  });
+      await expect(runtime.searchItems({ search: "chraizard" })).rejects.toBe(failure);
+      expect(faultCalls).toBe(1);
+      expect(embed).not.toHaveBeenCalled();
+      expect(recordQueryEmbeddingLoad).not.toHaveBeenCalled();
+      expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          outcome: "failure",
+          retrievalMode: null,
+          resultCount: null,
+          total: null,
+          zeroResults: null,
+          lexicalZero: true,
+          interpretation: "unknown",
+          queryEmbeddingOutcome: "not-attempted",
+          queryEmbeddingWaiterDurationMs: 0,
+        }),
+      );
+      expect(JSON.stringify(recordSearchQuery.mock.calls)).not.toContain("chraizard");
+    },
+  );
 
-  it.each([false, true])("retains lexical fail-open for provider failure (hybrid=%s)", async (hybridEnabled) => {
+  it("retains lexical fail-open for provider failure", async () => {
     const recordSearchQuery = vi.fn();
     const embed = vi.fn(async () => {
       throw new Error("SYNTHETIC_PROVIDER_FAILURE");
     });
     const runtime = createDiscoveryItemSearchRuntime(deps(), {
+      resolveQueryVocabulary,
       provider: { model: "synthetic-provider-fault", dimensions: 1, embed },
       cache: createQueryEmbeddingCache(),
       rescueEnabled: true,
-      hybridEnabled,
       recordSearchQuery,
     });
 
@@ -321,10 +282,10 @@ describe("Discovery search runtime telemetry", () => {
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db },
       {
+        resolveQueryVocabulary,
         provider: { model: "synthetic-interpretation", dimensions: 1, embed },
         cache: createQueryEmbeddingCache(),
         rescueEnabled: true,
-        hybridEnabled: false,
         recordSearchQuery,
       },
     );
@@ -363,10 +324,10 @@ describe("Discovery search runtime telemetry", () => {
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db },
       {
+        resolveQueryVocabulary,
         provider: { model: "synthetic-interpretation-miss", dimensions: 1, embed },
         cache: createQueryEmbeddingCache(),
         rescueEnabled: true,
-        hybridEnabled: false,
         recordSearchQuery,
       },
     );
@@ -387,7 +348,7 @@ describe("Discovery search runtime telemetry", () => {
   });
 
   it("keys a marked request as its own Result Set", async () => {
-    const runtime = createDiscoveryItemSearchRuntime(deps(), {});
+    const runtime = createDiscoveryItemSearchRuntime(deps(), { resolveQueryVocabulary });
     const request = { search: "zard", dimensionFilters: [{ dimensionId: "dim_seed_grade", optionId: "gm10" }] };
     const unmarked = await runtime.searchItems(request);
     const absentMarker = await runtime.searchItems({ ...request, interpreted: undefined });
@@ -399,7 +360,7 @@ describe("Discovery search runtime telemetry", () => {
 
   it("Result Set identity tracks the effective category set and price currency", async () => {
     const recordSearchQuery = vi.fn();
-    const runtime = createDiscoveryItemSearchRuntime(deps(), { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime(deps(), { resolveQueryVocabulary, recordSearchQuery });
     const a = await runtime.searchItems({ categories: ["B", "A", "A", " "] });
     const b = await runtime.searchItems({ categories: ["A", "B"] });
     const emptyCategories = await runtime.searchItems({ search: "zard", categories: [] });
@@ -429,6 +390,7 @@ describe("Discovery search runtime telemetry", () => {
         ),
     );
     const runtime = createDiscoveryItemSearchRuntime(deps(), {
+      resolveQueryVocabulary,
       provider: { model: "fake", dimensions: 1, embed },
       cache: createQueryEmbeddingCache(),
       rescueEnabled: true,
@@ -470,6 +432,7 @@ describe("Discovery search runtime telemetry", () => {
         ),
     );
     const runtime = createDiscoveryItemSearchRuntime(deps(), {
+      resolveQueryVocabulary,
       provider: { model: "fake", dimensions: 1, embed },
       cache: createQueryEmbeddingCache(),
       rescueEnabled: true,
@@ -506,6 +469,7 @@ describe("Discovery search runtime telemetry", () => {
           }),
       );
       const runtime = createDiscoveryItemSearchRuntime(deps(), {
+        resolveQueryVocabulary,
         provider: { model: "fake", dimensions: 1, embed },
         cache: createQueryEmbeddingCache(),
         rescueEnabled: true,
@@ -524,7 +488,10 @@ describe("Discovery search runtime telemetry", () => {
       });
 
       const failedDeps = { ...deps(), db: { query: vi.fn().mockRejectedValue(new Error("SQL failed")) } };
-      const failingRuntime = createDiscoveryItemSearchRuntime(failedDeps, { recordSearchQuery });
+      const failingRuntime = createDiscoveryItemSearchRuntime(failedDeps, {
+        resolveQueryVocabulary,
+        recordSearchQuery,
+      });
       await expect(failingRuntime.searchItems({ search: "query" })).rejects.toThrow("SQL failed");
       expect(recordSearchQuery).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -543,6 +510,7 @@ describe("Discovery search runtime telemetry", () => {
       const recordQueryEmbeddingLoad = vi.fn();
       const embed = vi.fn();
       const runtime = createDiscoveryItemSearchRuntime(deps(), {
+        resolveQueryVocabulary,
         provider: { model: "fake", dimensions: 1, embed },
         cache: createQueryEmbeddingCache(),
         rescueEnabled: kind !== "disabled",
@@ -563,6 +531,7 @@ describe("Discovery search runtime telemetry", () => {
 
   it("both telemetry exporters may throw without failing search or cache warming", async () => {
     const runtime = createDiscoveryItemSearchRuntime(deps(), {
+      resolveQueryVocabulary,
       provider: { model: "fake", dimensions: 1, embed: async () => ({ vectors: [[1]], totalTokens: 0 }) },
       cache: createQueryEmbeddingCache(),
       rescueEnabled: true,
@@ -625,7 +594,7 @@ describe("Discovery search runtime telemetry", () => {
     ["malformed cursor", "not-a-cursor", "restarted"],
   ] as const)("reports the effective %s cursor state, not raw cursor presence", async (_label, cursor, expected) => {
     const recordSearchQuery = vi.fn();
-    const runtime = createDiscoveryItemSearchRuntime(deps(), { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime(deps(), { resolveQueryVocabulary, recordSearchQuery });
 
     const result = await runtime.searchItems({ search: "pikachu", cursor });
 
@@ -640,7 +609,7 @@ describe("Discovery search runtime telemetry", () => {
       throw new Error("synthetic exporter failure");
     });
     const failingDeps = { ...deps(), db: { query: vi.fn().mockRejectedValue(new Error("SQL failed")) } };
-    const runtime = createDiscoveryItemSearchRuntime(failingDeps, { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime(failingDeps, { resolveQueryVocabulary, recordSearchQuery });
 
     await expect(runtime.searchItems({ search: "pikachu", cursor: "not-a-cursor" })).rejects.toThrow("SQL failed");
     expect(recordSearchQuery).toHaveBeenCalledExactlyOnceWith(
@@ -656,7 +625,7 @@ describe("Discovery search runtime telemetry", () => {
 
   it("one signal and fail-open telemetry: lexical and final zero states stay private", async () => {
     const recordSearchQuery = vi.fn();
-    const runtime = createDiscoveryItemSearchRuntime(deps(), { recordSearchQuery });
+    const runtime = createDiscoveryItemSearchRuntime(deps(), { resolveQueryVocabulary, recordSearchQuery });
     await expect(runtime.searchItems({ search: "pikachu", limit: 1 })).resolves.toMatchObject({
       retrievalMode: "lexical",
     });
@@ -682,11 +651,122 @@ describe("Discovery search runtime telemetry", () => {
     const throwingExporter = vi.fn(() => {
       throw new Error("exporter unavailable");
     });
-    const telemetryFailure = createDiscoveryItemSearchRuntime(deps(), { recordSearchQuery: throwingExporter });
+    const telemetryFailure = createDiscoveryItemSearchRuntime(deps(), {
+      resolveQueryVocabulary,
+      recordSearchQuery: throwingExporter,
+    });
     await expect(telemetryFailure.searchItems({ search: "pikachu", limit: 1 })).resolves.toMatchObject({
       retrievalMode: "lexical",
     });
     expect(throwingExporter).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Discovery search runtime Query Vocabulary", () => {
+  // Each entry point, and the prefix its query puts on the final word.
+  const entryPoints = [
+    ["full search", (runtime: DiscoveryItemSearchServices, search: string) => runtime.searchItems({ search }), ""],
+    ["suggestions", (runtime: DiscoveryItemSearchServices, search: string) => runtime.suggestItems(search), ":*"],
+    [
+      "bulk-add preview",
+      (runtime: DiscoveryItemSearchServices, search: string) => runtime.previewBulkAdd({ search }),
+      "",
+    ],
+  ] as const;
+  // Records every bound value; one lexical row keeps full search off its recovery paths.
+  const bindingDb = (rows: (sql: string) => unknown[] = () => [{ catalog_item_id: "synthetic-found" }]) => {
+    const bindings: unknown[] = [];
+    const db: PgQueryable = {
+      query: async <Row>(sql: string, values: readonly unknown[] = []) => {
+        bindings.push(...values);
+        const page = sql.startsWith("SELECT * FROM (") ? rows(sql) : [];
+        return { rows: page as Row[], rowCount: page.length };
+      },
+    };
+    return { db, bindings };
+  };
+
+  it.each(entryPoints)(
+    "%s resolves the Query Vocabulary once per request and searches with what it returns",
+    async (_name, run, finalPrefix) => {
+      let inForce: QueryVocabulary = { expansions: { sq: "squirtle" } };
+      const resolveInForce = vi.fn(async () => inForce);
+      const { db, bindings } = bindingDb();
+      const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { resolveQueryVocabulary: resolveInForce });
+
+      await run(runtime, "sq etb missing");
+      expect(resolveInForce).toHaveBeenCalledTimes(1);
+      // The key the policy holds expands; a key only the compiled default holds does not.
+      expect(bindings).toContain(`(sq | (squirtle)) & etb & missing${finalPrefix}`);
+      expect(bindings.filter((value) => typeof value === "string" && value.includes("elite"))).toEqual([]);
+
+      // A revision applies from the next request, which reads the policy again.
+      inForce = queryVocabularyPolicy.defaultValue;
+      bindings.length = 0;
+      await run(runtime, "sq etb missing");
+      expect(resolveInForce).toHaveBeenCalledTimes(2);
+      expect(bindings).toContain(`sq & (etb | (elite <-> trainer <-> box)) & missing${finalPrefix}`);
+      expect(bindings.filter((value) => typeof value === "string" && value.includes("squirtle"))).toEqual([]);
+    },
+  );
+
+  it.each(entryPoints)(
+    "%s builds the compiled table's queries for its five keys under the default vocabulary",
+    async (_name, run, finalPrefix) => {
+      const { db, bindings } = bindingDb();
+      const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { resolveQueryVocabulary });
+      await run(runtime, "etb bb pkmn zard ygo");
+      const finalKey = finalPrefix ? "(ygo:* | (yu <-> gi <-> oh:*))" : "(ygo | (yu <-> gi <-> oh))";
+      expect(bindings).toContain(
+        `(etb | (elite <-> trainer <-> box)) & (bb | (booster <-> box)) & (pkmn | (pokemon)) & (zard | (charizard)) & ${finalKey}`,
+      );
+    },
+  );
+
+  it("corrected search uses the vocabulary the request resolved, without resolving again", async () => {
+    const correctionLookups: unknown[] = [];
+    const corrected = async (inForce: QueryVocabulary) => {
+      const resolveInForce = vi.fn(async () => inForce);
+      const bindings: unknown[] = [];
+      correctionLookups.length = 0;
+      const db: PgQueryable = {
+        query: async <Row>(sql: string, values: readonly unknown[] = []) => {
+          bindings.push(...values);
+          if (!sql.startsWith("SELECT EXISTS")) return { rows: [] as Row[], rowCount: 0 };
+          correctionLookups.push(values[0]);
+          const candidates = values[0] === "jungel" ? ["jungle"] : values[0] === "squrtle" ? ["squirtle"] : [];
+          return { rows: [{ literal: false, prefix: false, candidates }] as Row[], rowCount: 1 };
+        },
+      };
+      const runtime = createDiscoveryItemSearchRuntime({ ...deps(), db }, { resolveQueryVocabulary: resolveInForce });
+      await runtime.searchItems({ search: "squrtle jungel" });
+      expect(resolveInForce).toHaveBeenCalledTimes(1);
+      return bindings;
+    };
+
+    // A key of the resolved vocabulary is never spell-corrected; its expansion is kept.
+    const withKey = await corrected({ expansions: { squrtle: "squirtle bottle" } });
+    expect(correctionLookups).toEqual(["jungel"]);
+    expect(withKey).toContain("(squrtle | (squirtle <-> bottle)) & jungel");
+    expect(withKey).toContain("(squrtle | (squirtle <-> bottle)) & (jungel | jungle)");
+
+    const withoutKey = await corrected(EMPTY_QUERY_VOCABULARY);
+    expect(correctionLookups).toEqual(["squrtle", "jungel"]);
+    expect(withoutKey).toContain("(squrtle | squirtle) & (jungel | jungle)");
+  });
+
+  it.each(entryPoints)("%s fails when the Query Vocabulary cannot be resolved", async (_name, run) => {
+    const failure = new Error("synthetic policy read failure");
+    const query = vi.fn();
+    const recordSearchQuery = vi.fn();
+    const runtime = createDiscoveryItemSearchRuntime(
+      { ...deps(), db: { query } },
+      { resolveQueryVocabulary: () => Promise.reject(failure), recordSearchQuery },
+    );
+
+    await expect(run(runtime, "sq etb")).rejects.toBe(failure);
+    expect(query).not.toHaveBeenCalled();
+    for (const [signal] of recordSearchQuery.mock.calls) expect(signal).toMatchObject({ outcome: "failure" });
   });
 });
 

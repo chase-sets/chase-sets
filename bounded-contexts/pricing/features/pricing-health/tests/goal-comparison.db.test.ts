@@ -17,10 +17,11 @@ import { module as pricingModule } from "../../../index";
 import { createPricingHealthServices } from "../api/services";
 import { createRepricingDryRunServices } from "../../repricing-engine/api/dry-run";
 import { createRepricingPolicyRuntime } from "../../repricing-policies/api/runtime";
+import { createRepricingConfigurationWriter } from "../../repricing-policies/api/configuration";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "../../repricing-engine/tests/dry-run-fixture";
-import { projectSyntheticPricingHealthPolicy } from "../../../support/runtime-support/pricing-health-browser-seed";
+import { projectSyntheticPricingHealthPolicy } from "../read-model/pricing-health-browser-seed";
 import {
   comparisonAccountId,
   comparisonAdvancedTargets,
@@ -29,8 +30,6 @@ import {
   createComparisonPolicy,
 } from "./goal-comparison-db-fixture";
 import { PricingHealthPage } from "../ui/page";
-import RepricingPolicyRoute from "../../../routes/marketplace/account-desk-repricing-policy";
-import RepricingRoute from "../../../routes/marketplace/account-desk-repricing";
 import { pricingApi } from "../../../support/request-support/api-client";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -80,7 +79,12 @@ describeDb("Pricing Goal comparison whole target scope", () => {
         CASE WHEN listing_id='lst_7910_00000501' THEN 25 ELSE 15 END,
         NULL, NULL, NULL, 4, 30, false, false, 'observed' FROM pricing_market_listing_inputs`);
     const eventStore = createPostgresEventStore({ pool: pools.pricing });
-    const policies = createRepricingPolicyRuntime({ eventStore, db: pools.pricing, goalAdoptions: async () => [] });
+    const policies = createRepricingPolicyRuntime({
+      eventStore,
+      db: pools.pricing,
+      configuration: createRepricingConfigurationWriter({ pool: pools.pricing, eventStore }),
+      goalAdoptions: async () => [],
+    });
     await policies.commandHandler({
       streamId: policies.streamIdForPolicy("rpp_synthetic_comparison"),
       context: dryRunContext,
@@ -228,84 +232,5 @@ describeDb("Pricing Goal comparison whole target scope", () => {
       },
     });
     expect((await services.health.getHealth(comparisonAccountId, comparisonPolicyId, now))?.comparison).toEqual([]);
-  });
-
-  it.each(comparisonAdvancedTargets)(
-    "opens the existing editor with the intact %s body, no candidate or silent mutation",
-    async (_, rules) => {
-      const services = comparisonTestServices(pools.pricing);
-      await createComparisonPolicy(pools.pricing, services, rules);
-      const before = await services.policies.loadOwnedRepricingPolicy(comparisonPolicyId, comparisonAccountId);
-      const data = (await services.health.getHealth(comparisonAccountId, comparisonPolicyId, now))!;
-      expect(data.branch).toBe("advanced-editor");
-      expect(renderToStaticMarkup(createElement(PricingHealthPage, { data }))).toContain(
-        `/account/desk/repricing/${comparisonPolicyId}?edit=1`,
-      );
-      vi.spyOn(pricingApi, "getRepricingAuthoringPrerequisites").mockImplementation(() =>
-        services.policies.getAuthoringPrerequisites(comparisonAccountId),
-      );
-      vi.spyOn(pricingApi, "listRepricingCategories").mockImplementation(() =>
-        services.policies.listCategories(comparisonAccountId),
-      );
-      const Stub = createRoutesStub([{ path: "/account/desk/repricing/:policyId", Component: RepricingPolicyRoute }]);
-      render(
-        createElement(Stub, {
-          initialEntries: [`/account/desk/repricing/${comparisonPolicyId}?edit=1`],
-          hydrationData: {
-            loaderData: {
-              "0": {
-                recovery: null,
-                policy: before!.state,
-                halt: await services.policies.getHalt(comparisonAccountId),
-                changesUsedToday: 0,
-                activity: null,
-                activityFilter: null,
-                activityLoadFailed: false,
-              },
-            },
-          },
-        }),
-      );
-      expect(((await screen.findByLabelText("Policy name")) as HTMLInputElement).value).toBe(before!.state.name);
-      expect(screen.getByText("Advanced rule editor", { exact: true })).toBeTruthy();
-      expect(await services.health.compare(comparisonAccountId, comparisonPolicyId, dryRunContext)).toBeNull();
-      expect((await pools.pricing.query("SELECT dry_run_id FROM pricing_repricing_dry_runs")).rows).toEqual([]);
-      expect(await services.policies.loadOwnedRepricingPolicy(comparisonPolicyId, comparisonAccountId)).toEqual(before);
-    },
-  );
-
-  it("opens the existing create editor and preset prompts for a zero-policy account without enqueue", async () => {
-    const services = comparisonTestServices(pools.pricing);
-    const data = (await services.health.getHealth(comparisonAccountId, undefined, now))!;
-    expect(renderToStaticMarkup(createElement(PricingHealthPage, { data }))).toContain(
-      "/account/desk/repricing?create=1",
-    );
-    vi.spyOn(pricingApi, "getRepricingAuthoringPrerequisites").mockImplementation(() =>
-      services.policies.getAuthoringPrerequisites(comparisonAccountId),
-    );
-    vi.spyOn(pricingApi, "listRepricingCategories").mockImplementation(() =>
-      services.policies.listCategories(comparisonAccountId),
-    );
-    const Stub = createRoutesStub([{ path: "/account/desk/repricing", Component: RepricingRoute }]);
-    render(
-      createElement(Stub, {
-        initialEntries: ["/account/desk/repricing?create=1"],
-        hydrationData: {
-          loaderData: {
-            "0": {
-              policies: [],
-              halt: await services.policies.getHalt(comparisonAccountId),
-              dryRuns: [],
-              loadFailed: false,
-              catchingUp: false,
-            },
-          },
-        },
-      }),
-    );
-    await screen.findByLabelText("Policy name");
-    expect(screen.getByLabelText("Minimum price")).toBeTruthy();
-    expect((await pools.pricing.query("SELECT dry_run_id FROM pricing_repricing_dry_runs")).rows).toEqual([]);
-    expect((await pools.pricing.query("SELECT policy_id FROM pricing_repricing_policies")).rows).toEqual([]);
   });
 });

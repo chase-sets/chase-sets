@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -25,8 +25,25 @@ const siblingPublicationModules = [
 /** Runs the real compiler entrypoint in a fresh process, so the Privacy
  *  cited-source digest is re-resolved from the working tree rather than
  *  reusing this process's memoized value. */
-function runCompilerCheck() {
-  return spawnSync(process.execPath, [compilerScript, "--check"], {
+function runCompilerCheck(citedSource?: { path: string; content: string }) {
+  const nodeArgs = [];
+  if (citedSource) {
+    // Override one UTF-8 read in this child only. Parallel inventory readers
+    // still read the original file from the Git-indexed working tree.
+    const preload = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+
+      const { readFileSync } = fs;
+      fs.readFileSync = (path, options) =>
+        path === ${JSON.stringify(citedSource.path)} && options === "utf8"
+          ? ${JSON.stringify(citedSource.content)}
+          : readFileSync(path, options);
+      syncBuiltinESMExports();
+    `;
+    nodeArgs.push("--import", `data:text/javascript,${encodeURIComponent(preload)}`);
+  }
+  return spawnSync(process.execPath, [...nodeArgs, compilerScript, "--check"], {
     cwd: packageRoot,
     encoding: "utf8",
   });
@@ -493,9 +510,29 @@ describe("public policy corpus compiler", () => {
     // Re-derived for #8667, the first Terms content edit since #7429; prior pin was on-disk Terms at bb85cc7a24^.
     // Re-derived again for the #9721 byte-identical Stripe payment citation relocations, and for the #9034
     // ratified-decision and shipped-control review-text reconciliation.
+    // Re-derived with the same baseline registry after the legal-notice email and authority update:
+    // [#9050 Fill the legal-notice email in the Terms, Seller Agreement and Privacy Policy drafts](https://github.com/chase-sets/chase-sets/issues/9050).
+    // Re-derived for the Marketplace Checkout Fee glossary line move in
+    // [#7864 Break the Auth and Payments dependency cycle and reject cycles in the structure gate](https://github.com/chase-sets/chase-sets/issues/7864).
+    // Re-derived for the Identity account-domain citation shift that the required profile name check makes.
+    // Re-derived for the payout review hold and whole-construct registration citations.
+    // Re-derived with the inline card confirmation, Account Profile, and reservation-sweep citation changes.
+    // Re-derived for the Ordering order-domain citation re-pin: one line fewer above the cited events with the
+    // authenticity plan category removed, and two lines more that the recorded shipping rates had added unpinned.
+    // Re-derived for the byte-identical registration form move to 419-584.
+    // Re-derived for the Stripe charge-path citation after adding durable detach idempotency.
+    // Re-derived for the byte-identical Marketplace glossary citation moves to 205-216 and 243-256, ten lines down
+    // for the Certificate Number Format entry.
+    // Re-derived for the glossary citation re-pins to the lines that hold the Order, Self-Service Purchase
+    // Cancellation, Listing Evidence, Review, Report, Reported Content, Moderation Queue and Support Request
+    // entries today.
+    // Re-derived for the Wallet history citation's move to the Corten marketplace's money page, after
+    // marketplace-web's money route was deleted.
+    // Re-derived for the contracting-entity citation's move to the Corten public app's home page structured data,
+    // after public-web's home route was deleted.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:f7017190f077c3fec907653d167e0a590021819f81d82e1321c45c3ef1692539");
+    ).toBe("sha256:81e84fc4c000eccb272d4a4aac74c4a96d9430fe076c0a9e29c2ec35e7974911");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
@@ -534,9 +571,9 @@ describe("public policy corpus compiler", () => {
         sectionId: "children",
         carrier: "assumptionEvidenceRef",
         before:
-          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66",
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
         after:
-          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:345; bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66",
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:345; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
         module: "privacy-policy-publication.ts",
       },
       {
@@ -665,21 +702,20 @@ describe("public policy corpus compiler", () => {
     expect(original).toContain(marker);
 
     expect(runCompilerCheck().status).toBe(0);
-    try {
-      writeFileSync(citedModule, original.replace(marker, `${marker.slice(0, -1)}  ;`), "utf8");
-      const stale = runCompilerCheck();
-      expect(stale.status).not.toBe(0);
-      const staleModules = `${stale.stdout}${stale.stderr}`
-        .split(/\r?\n/)
-        .filter((line) => line.includes("stale generated module:"))
-        .map((line) => line.slice(line.lastIndexOf("stale generated module:")).trim());
-      expect(staleModules).toHaveLength(1);
-      expect(staleModules[0]).toContain("privacy-policy-publication.ts");
-      for (const sibling of [...siblingPublicationModules, "index.ts"]) {
-        expect(staleModules[0], sibling).not.toContain(sibling);
-      }
-    } finally {
-      writeFileSync(citedModule, original, "utf8");
+    const stale = runCompilerCheck({
+      path: citedModule,
+      content: original.replace(marker, `${marker.slice(0, -1)}  ;`),
+    });
+    expect(readFileSync(citedModule, "utf8")).toBe(original);
+    expect(stale.status).not.toBe(0);
+    const staleModules = `${stale.stdout}${stale.stderr}`
+      .split(/\r?\n/)
+      .filter((line) => line.includes("stale generated module:"))
+      .map((line) => line.slice(line.lastIndexOf("stale generated module:")).trim());
+    expect(staleModules).toHaveLength(1);
+    expect(staleModules[0]).toContain("privacy-policy-publication.ts");
+    for (const sibling of [...siblingPublicationModules, "index.ts"]) {
+      expect(staleModules[0], sibling).not.toContain(sibling);
     }
     expect(runCompilerCheck().status).toBe(0);
   }, 120_000);

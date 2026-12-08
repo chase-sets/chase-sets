@@ -1,4 +1,34 @@
 {
+  "scheduledJobs": [
+    {
+      "id": "auth.agent-webhook-dispatcher",
+      "runnerExport": "createAgentWebhookDispatchRunners",
+      "group": "dispatch",
+      "order": 80,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "schedule": {
+        "kind": "dispatch"
+      },
+      "lockScope": "job:auth.agent-webhook-dispatcher"
+    },
+    {
+      "id": "auth.agent-grant-revocation-recovery",
+      "runnerExport": "createAgentWebhookDispatchRunners",
+      "group": "dispatch",
+      "order": 80,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "schedule": {
+        "kind": "dispatch"
+      },
+      "lockScope": "job:auth.agent-grant-revocation-recovery"
+    }
+  ],
   "contextName": "auth",
   "packageName": "@chase-sets/auth",
   "localeCatalogs": ["contracts/localization/locales/en/auth.ts"],
@@ -17,8 +47,10 @@
     "ucp-support",
     "ui-support"
   ],
-  "publicExports": [".", "./context", "./host-config", "./routes/*", "./seed-support/*", "./server", "./web"],
-  "allowedContextDependencies": ["@chase-sets/identity", "@chase-sets/payments"],
+  "publicExports": [".", "./context", "./host-config", "./routes/*", "./seed-support/*", "./server", "./web", "./test-support"],
+  "allowedContextDependencies": [
+    "@chase-sets/identity"
+  ],
   "seedRequirements": ["identity"],
   "eventSubscriptions": [
     {
@@ -175,6 +207,16 @@
   ],
   "hostPorts": [
     {
+      "portName": "sessionConsumers",
+      "providedBy": "platform-api",
+      "purpose": "Transport routes to registered class-C Session consumers; required membership comes only from canonical Guard History."
+    },
+    {
+      "portName": "pendingRegistrationLocks",
+      "providedBy": "platform-api",
+      "purpose": "Separate direct Auth pool capped at two connections per API process; a Pending Registration magic-link consume holds its link's row lock there through finalization. Absent, only those consumes are refused."
+    },
+    {
       "portName": "notificationOutbox",
       "providedBy": "platform-worker",
       "purpose": "Durable outbound notification outbox used for magic-link email, SMS sign-in codes, and future Auth notification channels."
@@ -200,6 +242,11 @@
       "purpose": "Registration admission and disposable-email screening policy plus the Public Presence admitted-waitlist lookup used by Auth-owned registration journeys."
     },
     {
+      "portName": "stagingPersonaMagicLinkVerifierSha256",
+      "providedBy": "platform-api",
+      "purpose": "Staging-only SHA-256 verifier for Auth-owned connector persona sign-in; never the raw bearer."
+    },
+    {
       "portName": "securityLifetimes",
       "providedBy": "platform-api",
       "purpose": "Bounds-validated, env-configurable session/token lifetimes (issue #4292): session, account-selection, magic-link, challenge, social-login-state, guest-checkout, and UCP OAuth TTLs. Env-tier by design, never admin-policy-editable."
@@ -208,6 +255,21 @@
       "portName": "operatorAuthority",
       "providedBy": "platform-api",
       "purpose": "Identity's Membership-aggregate operator authority, exposed on Auth's identity port; native MCP admits operator capabilities only when it grants, and an absent port denies."
+    },
+    {
+      "portName": "readGuestPaymentClaimability",
+      "providedBy": "marketplace-web",
+      "purpose": "Payments access and captured eligibility for the Auth-owned guest payment claim route."
+    },
+    {
+      "portName": "revokeAgentGrantPaymentInstruments",
+      "providedBy": "platform-api",
+      "purpose": "Payments-owned saved payment instrument cleanup during agent grant revocation."
+    },
+    {
+      "portName": "revokeAgentGrantPaymentInstruments",
+      "providedBy": "platform-worker",
+      "purpose": "Payments-owned saved payment instrument cleanup during agent grant revocation recovery."
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -236,6 +298,16 @@
           ]
         },
         {
+          "routePath": "/admin/session",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            { "readModelTable": "identity_sessions" },
+            { "readModelTable": "auth_identity_user_memberships" },
+            { "readModelTable": "auth_identity_memberships" },
+            { "readModelTable": "auth_identity_users" }
+          ]
+        },
+        {
           "routePath": "/sessions/:id",
           "methods": ["GET", "HEAD"],
           "dependencies": [
@@ -249,11 +321,15 @@
   ],
   "anonymousRoutes": [
     { "routePath": "/api/auth/session", "methods": ["GET", "HEAD"] },
+    { "routePath": "/api/auth/admin/session", "methods": ["GET", "HEAD"] },
+    { "routePath": "/api/auth/admin/social/google/start", "methods": ["GET", "HEAD"] },
+    { "routePath": "/api/auth/admin/pilot/social/google/start", "methods": ["GET", "HEAD"] },
     { "routePath": "/api/auth/registration-consent", "methods": ["GET", "HEAD"] },
     { "routePath": "/api/auth/register", "methods": ["POST"] },
     { "routePath": "/api/auth/password-sign-in", "methods": ["POST"] },
     { "routePath": "/api/auth/phone-code/request", "methods": ["POST"] },
     { "routePath": "/api/auth/phone-code/consume", "methods": ["POST"] },
+    { "routePath": "/api/auth/staging-persona-sign-in", "methods": ["POST"] },
     { "routePath": "/api/auth/magic-link/request", "methods": ["POST"] },
     { "routePath": "/api/auth/magic-link/consume", "methods": ["POST"] },
     { "routePath": "/api/auth/passkeys/challenge", "methods": ["POST"] },
@@ -384,7 +460,6 @@
         {
           "routeId": "account-select",
           "routePath": "account/select",
-          "fileExport": "./routes/marketplace/account-select",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -400,7 +475,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -410,7 +484,6 @@
         {
           "routeId": "register",
           "routePath": "register",
-          "fileExport": "./routes/marketplace/register",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -425,7 +498,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -435,7 +507,6 @@
         {
           "routeId": "invite",
           "routePath": "invite/:invitationId",
-          "fileExport": "./routes/marketplace/invite",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -450,7 +521,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -460,7 +530,6 @@
         {
           "routeId": "sign-in",
           "routePath": "sign-in",
-          "fileExport": "./routes/marketplace/sign-in",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -475,7 +544,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -485,7 +553,6 @@
         {
           "routeId": "sign-in-magic",
           "routePath": "sign-in/magic",
-          "fileExport": "./routes/marketplace/sign-in-magic",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -500,7 +567,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -510,7 +576,6 @@
         {
           "routeId": "sign-out",
           "routePath": "sign-out",
-          "fileExport": "./routes/marketplace/sign-out",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -525,7 +590,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -535,7 +599,6 @@
         {
           "routeId": "guest-checkout-exit",
           "routePath": "guest-checkout/exit",
-          "fileExport": "./routes/marketplace/guest-checkout-exit",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -550,7 +613,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -560,7 +622,6 @@
         {
           "routeId": "account-sessions",
           "routePath": "account/sessions",
-          "fileExport": "./routes/marketplace/account-sessions",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -576,7 +637,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -586,7 +646,6 @@
         {
           "routeId": "account-sessions-detail",
           "routePath": "account/sessions/:id",
-          "fileExport": "./routes/marketplace/account-sessions-detail",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -602,7 +661,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -612,7 +670,6 @@
         {
           "routeId": "account-agents",
           "routePath": "account/agents",
-          "fileExport": "./routes/marketplace/account-agents",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -628,7 +685,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -638,7 +694,6 @@
         {
           "routeId": "account-agents-consent",
           "routePath": "account/agents/consent",
-          "fileExport": "./routes/marketplace/account-agents-consent",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -654,7 +709,6 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -664,7 +718,6 @@
         {
           "routeId": "account-agents-detail",
           "routePath": "account/agents/:id",
-          "fileExport": "./routes/marketplace/account-agents-detail",
           "routeType": "route",
           "sourceContext": "auth",
           "delivery": "server-only",
@@ -680,7 +733,29 @@
             "web": true,
             "mobile": false
           },
-          "pageComponentExport": "default",
+          "unsupportedMobile": {
+            "owner": "auth",
+            "followUp": "#5238",
+            "reason": "Portable data operations have not been extracted for this route."
+          }
+        },
+        {
+          "routeId": "guest-payment-claim",
+          "routePath": "checkout/claim/:paymentId",
+          "routeType": "route",
+          "sourceContext": "auth",
+          "delivery": "server-only",
+          "authorization": {
+            "kind": "public"
+          },
+          "canonicalLink": {
+            "kind": "not-applicable",
+            "reason": "Canonical-link publication is deferred with mobile route extraction."
+          },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "auth",
             "followUp": "#5238",
@@ -817,12 +892,12 @@
     "api-support": {
       "classification": "support",
       "purpose": "Provide reusable api-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["invitation-acceptance"]
+      "expectedConsumers": ["invitation-acceptance", "sign-in"]
     },
     "auth-support": {
       "classification": "support",
       "purpose": "Provide reusable auth-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["invitation-acceptance", "sessions"]
+      "expectedConsumers": ["invitation-acceptance", "sessions", "sign-in"]
     },
     "request-support": {
       "classification": "support",
@@ -838,12 +913,12 @@
     "runtime-support": {
       "classification": "support",
       "purpose": "Provide reusable runtime-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["invitation-acceptance", "sessions"]
+      "expectedConsumers": ["invitation-acceptance", "sessions", "sign-in"]
     },
     "seed-support": {
       "classification": "support",
       "purpose": "Provide reusable seed-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["Multiple auth slices", "Deployable composition for auth"],
+      "expectedConsumers": ["sessions"],
       "crossCuttingRuntimeComposition": true
     },
     "social-login-support": {
@@ -903,6 +978,34 @@
       }
     },
     {
+      "id": "auth.admin-current-session-fresh-read",
+      "owner": "auth",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeIds": ["sign-in", "account-select"],
+        "actions": ["Complete Admin sign-in or account selection"],
+        "command": "Auth browser authentication that starts the selected account session"
+      },
+      "destination": {
+        "routeIds": ["sessions"],
+        "apiContextName": "auth",
+        "apiRoutePath": "/admin/session",
+        "readModelTables": ["identity_sessions"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "When supplied an Auth receipt, the admin session read waits before resolving the current actor. The route does not fall back to the ordinary session route."
+        }
+      },
+      "proof": {
+        "tests": ["deployables/platform-api/__tests__/app.test.ts"]
+      }
+    },
+    {
       "id": "auth.session-detail-self-refresh",
       "owner": "auth",
       "risk": "important",
@@ -953,6 +1056,43 @@
         "files": ["bounded-contexts/auth/support/route-support/auth-host.ts"],
         "helperUses": ["navigateAfterWrite"]
       }
+    },
+    {
+      "id": "auth.guest-payment-claim-eligibility",
+      "owner": "auth",
+      "risk": "critical",
+      "freshnessSlo": {
+        "flowClass": "critical-customer-handoff",
+        "p95Ms": 1000,
+        "p99Ms": 2250
+      },
+      "source": {
+        "routeId": "guest-payment-claim",
+        "actions": [
+          "Read guest payment eligibility before claiming"
+        ],
+        "command": "Existing Payments command receipt carried by the claim entry URL"
+      },
+      "destination": {
+        "routeId": "guest-payment-claim",
+        "apiContextName": "payments",
+        "apiRoutePath": "/account/payments/:id",
+        "readModelTables": [
+          "payments_payment_pages"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Payment detail uses exact Payments payment-page freshness and shared fresh-write transient recovery."
+        }
+      },
+      "proof": {
+        "tests": [
+          "bounded-contexts/auth/tests/guest-payment-claim-route.test.ts"
+        ]
+      }
     }
   ],
   "mutationConsistencyInventory": [
@@ -971,8 +1111,7 @@
       "proof": {
         "authoritativeResponse": "lookupInvitationAttempt revalidates current owner and credential authority, then returns only confirming, ambiguous or accepted-reauth-required.",
         "tests": [
-          "bounded-contexts/auth/features/invitation-acceptance/api/journey.test.ts",
-          "bounded-contexts/auth/routes/marketplace/invite-router.test.tsx"
+          "bounded-contexts/auth/features/invitation-acceptance/api/journey.test.ts"
         ]
       }
     },
@@ -982,20 +1121,16 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "post-form:deployables/admin-web/app/admin-account-menu.tsx:Heda552c623b5#1",
-        "post-form:deployables/marketplace/app/routes/layout.tsx:H471446951fc0#1",
-        "post-form:deployables/marketplace/app/routes/layout.tsx:Hb720c9850c28#1",
-        "post-form:deployables/marketplace/app/routes/layout.tsx:Hcebdacd493da#1"
+        "post-form:deployables/admin-web/app/admin-account-menu.tsx:Heda552c623b5#1"
       ],
       "visibleDestination": {
         "description": "Deployable shell POST forms submit to Auth-owned sign-out and guest-checkout-exit route actions. The action response is the authoritative visible result: Auth revokes the applicable session or guest-checkout token, clears browser session cookies, and redirects to the host signed-out destination without waiting on a projection-backed read model."
       },
       "proof": {
-        "authoritativeResponse": "bounded-contexts/auth/support/route-support/auth-host.test.ts proves sign-out revokes guest checkout and session state, clears both cookies, and returns the signed-out redirect; deployables/admin-web/app/admin-layouts.test.tsx and deployables/marketplace/app/routes/layout.test.tsx prove the composition-root forms point at the Auth-owned POST routes.",
+        "authoritativeResponse": "bounded-contexts/auth/support/route-support/auth-host.test.ts proves sign-out revokes guest checkout and session state, clears both cookies, and returns the signed-out redirect; deployables/admin-web/app/admin-layouts.test.tsx proves the composition-root forms point at the Auth-owned POST routes.",
         "tests": [
           "pnpm --filter @chase-sets/auth run test -- support/route-support/auth-host.test.ts",
-          "pnpm --filter @chase-sets/app-admin-web run test -- app/admin-layouts.test.tsx",
-          "pnpm --filter @chase-sets/app-marketplace-web run test -- app/routes/layout.test.tsx"
+          "pnpm --filter @chase-sets/app-admin-web run test -- app/admin-layouts.test.tsx"
         ]
       }
     },
@@ -1025,8 +1160,7 @@
         "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H2df726441e2a#2",
         "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H5572ea7ef0df#1",
         "post-form:bounded-contexts/auth/features/sessions/ui/session-detail-page.tsx:H5572ea7ef0df#2",
-        "route-action:bounded-contexts/auth/routes/access-admin/sessions-detail.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/account-sessions-detail.tsx"
+        "route-action:bounded-contexts/auth/routes/access-admin/sessions-detail.tsx"
       ],
       "visibleDestination": {
         "routeIds": ["sessions-detail", "account-sessions-detail"],
@@ -1065,13 +1199,7 @@
         "route-action:bounded-contexts/auth/routes/access-admin/account-select.tsx",
         "route-action:bounded-contexts/auth/routes/access-admin/sign-in.tsx",
         "route-action:bounded-contexts/auth/routes/access-admin/sign-out.tsx",
-        "route-action:bounded-contexts/auth/routes/catalog-admin/sign-in.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/account-select.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/guest-checkout-exit.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/invite.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/register.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/sign-in.tsx",
-        "route-action:bounded-contexts/auth/routes/marketplace/sign-out.tsx"
+        "route-action:bounded-contexts/auth/routes/catalog-admin/sign-in.tsx"
       ],
       "visibleDestination": {
         "description": "Browser Auth route actions use command-local InteractiveAuthResult, challenge notice, selected account, or sign-out snapshots to set and clear cookies, render challenge feedback, and redirect to the safe return path without waiting on an Auth projection."
@@ -1161,8 +1289,7 @@
       "surfaces": [
         "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /authorize",
         "post-form:bounded-contexts/auth/features/agent-grants/ui/agent-consent-page.tsx:H2bf092fe7eee#1",
-        "post-form:bounded-contexts/auth/features/agent-grants/ui/agent-consent-page.tsx:Hd5e991ad8d78#1",
-        "route-action:bounded-contexts/auth/routes/marketplace/account-agents-consent.tsx"
+        "post-form:bounded-contexts/auth/features/agent-grants/ui/agent-consent-page.tsx:Hd5e991ad8d78#1"
       ],
       "visibleDestination": {
         "description": "Consent decisions redirect with a code or access_denied only after direct SQL single-use consumption. Account switching awaits the existing Session command, then restarts authorize; Auth resolves the current account from the authoritative Session stream, not the lagging session projection."
@@ -1171,7 +1298,6 @@
         "authoritativeResponse": "GET creates only a hashed request. POST validates the bound actor and current client, conditionally consumes the unexpired row, and builds the callback from RETURNING values. Account-switch completion precedes authorize re-entry; getSessionForAuth reads readAuthenticatedSession before presentation-only enrichment.",
         "tests": [
           "bounded-contexts/auth/support/ucp-support/oauth.test.ts",
-          "bounded-contexts/auth/routes/marketplace/account-agents-consent.test.ts",
           "bounded-contexts/auth/support/runtime-support/authoritative-session-expiry.db.test.ts"
         ]
       }
@@ -1191,8 +1317,7 @@
         "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /token",
         "api-client:bounded-contexts/auth/client.ts:PUT Hbc5f03363dca#1",
         "post-form:bounded-contexts/auth/features/agent-grants/ui/agent-grant-detail-page.tsx:He840736eb4c0#1",
-        "post-form:bounded-contexts/auth/features/agent-grants/ui/agent-grant-detail-page.tsx:Hfafac129789d#1",
-        "route-action:bounded-contexts/auth/routes/marketplace/account-agents-detail.tsx"
+        "post-form:bounded-contexts/auth/features/agent-grants/ui/agent-grant-detail-page.tsx:Hfafac129789d#1"
       ],
       "visibleDestination": {
         "description": "UCP OAuth dynamic client registration, token, introspection, revoke, spending-mandate, and webhook-registration mutations return protocol snapshots from the client registration, authorization/token, agent-grant consent, and webhook-registration stores in the request that performs the write, without a user-visible projected read path. The connected-agents UI mandate-update form and revoke confirmation post to the same Auth-owned routes and redirect to the (directly-consistent, non-projected) grant detail read rather than waiting on a fresh-read gate."
@@ -1200,6 +1325,26 @@
       "proof": {
         "authoritativeResponse": "Dynamic client registration returns the newly persisted client_id and registered metadata, token responses contain the newly issued or refreshed token snapshot, introspection returns the current active/token metadata snapshot, the spending-mandate route returns the just-written mandate re-read from the agent-grant consent directory, the webhook route returns the just-written callback configuration and one-time replacement secret, and revoke routes return immediate revocation status from the Auth-owned OAuth service. The single-grant and activity GET routes and the client_id join both read identity_linked_platform_authorizations, identity_ucp_oauth_clients, and platform_mcp_audit_log directly (plain UPDATE/SELECT, not an async projection), so the redirect after revoke or mandate update always observes the write.",
         "tests": ["bounded-contexts/auth/support/ucp-support/oauth.test.ts"]
+      }
+    },
+    {
+      "id": "auth.guest-payment-claim-command-snapshots",
+      "owner": "auth",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "post-form:bounded-contexts/auth/features/registration/ui/guest-payment-claim-prompt.tsx:H02130cc2df9a#1",
+        "post-form:bounded-contexts/auth/features/registration/ui/guest-payment-claim-prompt.tsx:Hb08a81ecfd73#1",
+        "post-form:bounded-contexts/auth/features/registration/ui/guest-payment-claim-prompt.tsx:Hb08a81ecfd73#2"
+      ],
+      "visibleDestination": {
+        "description": "Auth guest claim forms return inline token/session snapshots or browser-auth redirects without mutating Payments state."
+      },
+      "proof": {
+        "authoritativeResponse": "The route action reads the current payment before claim commands, then returns the Auth command result directly as action data or a browser authentication response without re-reading a Payments projection.",
+        "tests": [
+          "bounded-contexts/auth/tests/guest-payment-claim-route.test.ts"
+        ]
       }
     }
   ],

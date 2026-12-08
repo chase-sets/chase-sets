@@ -9,13 +9,14 @@ import type {
 import type { DiscoveryEmbeddingProvider } from "../integrations/voyage-embedding-provider";
 import { createHash } from "node:crypto";
 import { normalizeSimpleSearchText } from "../domain/normalization";
+import type { QueryVocabulary } from "../domain/query-vocabulary-policy";
 import {
-  classifyDiscoverySearchCursor,
   retrieveDiscoveryItems,
-  type DiscoveryHybridRetrievalDependencies,
+  type DiscoveryRetrievalDependencies,
   type DiscoverySearchResult,
 } from "../read-model/hybrid-retrieval";
 import {
+  discoverySearchCursorState,
   previewBulkAddSearchResults,
   normalizeCategorySet,
   type DiscoveryBulkCartPreview,
@@ -56,7 +57,11 @@ export type DiscoverySearchInvocationResult = DiscoverySearchResult &
   }>;
 
 export type DiscoveryItemSearchServices = Readonly<{
-  suggestItems: (query: string, limit?: number) => Promise<DiscoverySearchSuggestion[]>;
+  suggestItems: (
+    query: string,
+    limit?: number,
+    options?: Readonly<{ signal: AbortSignal }>,
+  ) => Promise<DiscoverySearchSuggestion[]>;
   searchItems: (
     params?: DiscoverySearchParams,
     options?: Readonly<{ signal?: AbortSignal; correlationId?: string }>,
@@ -70,10 +75,12 @@ export type DiscoveryItemSearchServices = Readonly<{
 }>;
 
 export type DiscoverySearchRetrievalOptions = Readonly<{
+  /** The Query Vocabulary in force, read once by each search, suggestion and bulk-add preview request. */
+  resolveQueryVocabulary: () => Promise<QueryVocabulary>;
+  suggestionReader?: DiscoveryItemSearchServices["suggestItems"];
   provider?: DiscoveryEmbeddingProvider;
   cache?: QueryEmbeddingCache;
   rescueEnabled?: boolean;
-  hybridEnabled?: boolean;
   recordSearchQuery?: (signal: DiscoverySearchQuerySignal) => void;
   recordQueryEmbeddingLoad?: (observation: QueryEmbeddingLoadObservation) => void;
   recordSearchRetrievalFailure?: (event: Readonly<{ correlationId?: string; error: unknown }>) => void;
@@ -81,10 +88,12 @@ export type DiscoverySearchRetrievalOptions = Readonly<{
 
 export function createDiscoveryItemSearchRuntime(
   deps: DiscoveryRuntimeDeps,
-  retrieval: DiscoverySearchRetrievalOptions = {},
+  retrieval: DiscoverySearchRetrievalOptions,
 ): DiscoveryItemSearchServices {
   return {
-    suggestItems: (query, limit) => suggestDiscoveryItems(deps.db, query, limit),
+    suggestItems:
+      retrieval.suggestionReader ??
+      (async (query, limit) => suggestDiscoveryItems(deps.db, query, await retrieval.resolveQueryVocabulary(), limit)),
     searchItems: async (params = {}, options = {}) => {
       const startedAt = performance.now();
       const normalizedSearch = normalizeSimpleSearchText(params.search ?? "")
@@ -97,12 +106,11 @@ export function createDiscoveryItemSearchRuntime(
       let result: DiscoverySearchResult | undefined;
       let lexicalZero: boolean | null = null;
       let embeddingWait: QueryEmbeddingWaitObservation = { outcome: "not-attempted", waiterDurationMs: 0 };
-      const retrievalDependencies: DiscoveryHybridRetrievalDependencies = {
+      const retrievalDependencies: Omit<DiscoveryRetrievalDependencies, "queryVocabulary"> = {
         db: deps.db,
         provider: retrieval.provider,
         cache: retrieval.cache,
         rescueEnabled: retrieval.rescueEnabled ?? false,
-        hybridEnabled: retrieval.hybridEnabled ?? false,
         signal: options.signal,
         onLexicalObservation: (observation) => {
           lexicalZero = observation;
@@ -114,7 +122,8 @@ export function createDiscoveryItemSearchRuntime(
       };
 
       try {
-        result = await retrieveDiscoveryItems(retrievalDependencies, params);
+        const queryVocabulary = await retrieval.resolveQueryVocabulary();
+        result = await retrieveDiscoveryItems({ ...retrievalDependencies, queryVocabulary }, params);
         return { ...result, queryHash, resultSetKey };
       } catch (error) {
         try {
@@ -134,7 +143,7 @@ export function createDiscoveryItemSearchRuntime(
             filterState: filterState(params),
             sortOrder: observedSortOrder(params.sort),
             // Effective state: a failed retrieval still reports how its cursor classified.
-            cursorState: result?.cursorState ?? classifyDiscoverySearchCursor(retrievalDependencies, params),
+            cursorState: result?.cursorState ?? discoverySearchCursorState(params),
             resultCount: result?.items.length ?? null,
             total: result?.total ?? null,
             zeroResults: result ? result.items.length === 0 : null,
@@ -153,7 +162,8 @@ export function createDiscoveryItemSearchRuntime(
         }
       }
     },
-    previewBulkAdd: (params = {}) => previewBulkAddSearchResults(deps.db, params),
+    previewBulkAdd: async (params = {}) =>
+      previewBulkAddSearchResults(deps.db, params, await retrieval.resolveQueryVocabulary()),
     rebuildSearchIndex: (db) => rebuildDiscoverySearchIndex(db),
     publishSearchOutcome: async ({ accountId, sessionId, context }) => {
       await appendSearchSessionStarted(deps.eventStore, context, {

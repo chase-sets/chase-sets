@@ -16,9 +16,8 @@
 //      reporting query's own FILTER-clause window, not a value duplicated
 //      across functions. (The m107 fraud/velocity heuristic thresholds that
 //      used to live in this bucket were migrated onto `definePolicy` by
-//      the settlement and platform-operations trust-and-safety policies --
-//      see `bounded-contexts/settlement/features/wallets/domain/fraud-velocity-policy.ts`
-//      and `bounded-contexts/platform-operations/features/risk-alerts/domain/risk-alert-threshold-policy.ts`.)
+//      the platform-operations trust-and-safety policy -- see
+//      `bounded-contexts/platform-operations/features/risk-alerts/domain/risk-alert-threshold-policy.ts`.)
 //   2. A page-size / result-count constant that only coincidentally matches
 //      the curated `_LIMIT` suffix.
 //   3. A pre-existing business-shaped threshold outside the audit's Tier
@@ -68,14 +67,6 @@ export const businessLiteralAllowlist = [
     reason:
       "Search-relevance result-count cap, not a money/deadline/rate business value -- a page-size-shaped constant that only coincidentally matches the curated _LIMIT suffix.",
     owner: "discovery",
-    ref: "#4293",
-  },
-  {
-    file: "bounded-contexts/marketplace/features/reports/api/runtime.ts",
-    pattern: "LISTING_REPORT_AUTO_UNLIST_THRESHOLD",
-    reason:
-      "Report-count auto-unlist threshold predates and is outside the m110 audit's Tier 1-3 findings ledger (epic #4294 only tiered the $250 listing-gate + 3-review minimum). Named here as a future migration candidate rather than silently ignored.",
-    owner: "marketplace",
     ref: "#4293",
   },
 ];

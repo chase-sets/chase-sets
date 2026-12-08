@@ -5,19 +5,19 @@
 //! Adjust Quantity, Create Hold and Release hold are Inventory writes confirmed as the list's are
 //! (`item-adjust`, `hold-create` and `hold-release`, see `recovery`): each form carries its attempt,
 //! the browser remembers it, and an applied write comes back to the page with its receipt and the
-//! attempt to confirm. An adjustment the API recorded as a collision with orders' holds is not a
-//! change: the page says the API's words for it, as marketplace does. Record sale is the list's form
+//! attempt to confirm. Adjust Quantity posts to the page's own address: an adjustment the API
+//! recorded as a collision with orders' holds is not a change, and the page says the API's words
+//! for it there, as marketplace does. Record sale is the list's form
 //! (`inventory_list::SaleInput`), drawn on the page; a recorded sale comes back with what it did in
 //! the address, read after its receipt.
 use crate::recovery::attempt_text;
 use corten::{
-    axum::http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     prelude::*,
 };
 use platform::receipt::Receipt;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::chrome::Chrome;
 use crate::{
     api::{AdjustCommand, ApiError, HoldCommand, InventoryItemCalls as _, InventoryItemDetail, InventoryList as _, SaleResult},
     app::{Config, Shared, read_failed, sign_in, url},
@@ -34,7 +34,7 @@ pub const REASONS: [&str; 4] = ["damaged", "lost", "found", "correction"];
 /// What the item page's address carries besides a write to confirm: the ledger's filter and what
 /// the last sale did (marketplace keeps that in the history's state; the pilot keeps it in the
 /// address, as the list does).
-#[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+#[derive(Clone, Debug, Default, Fields, Route)]
 #[serde(rename_all = "camelCase")]
 #[route(query)]
 pub struct ItemPlace {
@@ -57,6 +57,13 @@ impl ItemPlace {
         ItemPlace { ledger_kind: kind.map(str::to_owned), ..ItemPlace::default() }
     }
 
+    /// Going to a filter link clears write and recovery fields. Only a ledger-only address
+    /// can make that change without reading and replacing the rest of the page.
+    fn ledger_only(&self, check: &Check) -> bool {
+        matches!(self, Self { ledger_kind: _, requested: None, applied: None, refused: None, orders: None })
+            && matches!(check, Check { after_write: None, attempt: None, family: None, target: None, user: None })
+    }
+
     /// What the last sale of `item` did, when the address says.
     fn outcome(&self, item: &str) -> Option<Outcome> {
         Some(Outcome {
@@ -70,7 +77,7 @@ impl ItemPlace {
 }
 
 /// Adjust Quantity's fields, in marketplace's names.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AdjustInput {
     pub inventory_mutation_attempt_id: Option<SubmitKey>,
@@ -110,7 +117,7 @@ impl AdjustInput {
 }
 
 /// Create Hold's fields, in marketplace's names.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HoldInput {
     pub inventory_mutation_attempt_id: Option<SubmitKey>,
@@ -143,7 +150,7 @@ impl HoldInput {
 }
 
 /// Release hold's one field.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseInput {
     pub inventory_mutation_attempt_id: Option<SubmitKey>,
@@ -201,6 +208,8 @@ pub struct ItemScreen {
     pub can_honor: bool,
     #[serde(skip)]
     pub place: ItemPlace,
+    #[serde(skip)]
+    pub can_filter_ledger_in_place: bool,
 }
 
 impl ItemScreen {
@@ -213,12 +222,6 @@ impl ItemScreen {
             }
         }
         kinds
-    }
-
-    /// The ledger, filtered to the address's kind.
-    pub fn ledger(&self) -> impl Iterator<Item = &crate::api::LedgerEntry> {
-        let kind = self.place.kind();
-        self.item.ledger.iter().filter(move |e| kind.is_none_or(|k| e.kind == k))
     }
 }
 
@@ -244,7 +247,6 @@ async fn render(
     check: &Check,
     drafts: Drafts,
     posted: Posted,
-    chrome: &Chrome,
 ) -> HtmlResult {
     let (posted, refused, notice) = match posted {
         Posted::Nothing => (None, false, None),
@@ -274,15 +276,23 @@ async fn render(
         Err(error) if error.status() == Some(StatusCode::NOT_FOUND) && receipt.is_none() => {
             return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND));
         }
-        // marketplace's `unverified`: the read after a write did not catch up.
+        // marketplace's `pending`: the write's projection is not readable yet, so the page reads
+        // it again (with the receipt, until the receipt is too old to wait for).
+        Err(error) if receipt.is_some() && error.catching_up() => {
+            let title = t.item_route_inventory_item_marketplace();
+            let head = html! {
+                <meta name="robots" content="noindex">
+                <ReadAgain after={std::time::Duration::from_secs(2)} />
+            };
+            let view = html! {
+                <h1>{p.inventory_item_pending_title()}</h1>
+                <p role="status">{p.inventory_item_pending()}</p>
+            };
+            return req.page(html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> });
+        }
+        // marketplace's `unverified`: the read after a write failed otherwise.
         Err(error) => {
-            return read_failed(
-                req,
-                Some(viewer),
-                error,
-                receipt.is_some().then(|| p.inventory_item_unverified()),
-                chrome.cart().await,
-            );
+            return read_failed(req, Some(viewer), error, receipt.is_some().then(|| p.inventory_item_unverified()));
         }
     };
     let outcome = place.outcome(id);
@@ -290,6 +300,7 @@ async fn render(
         Some(_) => Verified::Fresh(item.item.available_quantity),
         None => Verified::Unverified,
     });
+    let can_filter_ledger_in_place = status == Status::Ready && place.ledger_only(check) && req.notice().is_none();
     let screen = ItemScreen {
         item,
         status,
@@ -299,11 +310,15 @@ async fn render(
         can_manage: viewer.actor.can("inventory.manage"),
         can_honor: can_honor(viewer),
         place: place.clone(),
+        can_filter_ledger_in_place,
     };
     let m: crate::text::Msg = req.t();
     // A refused form with a script: only that form is drawn again, in place.
-    if req.mode == corten::Mode::Action && refused {
-        return req.patch_with_status(StatusCode::UNPROCESSABLE_ENTITY, views::refused_stock(t, p, m, viewer, &screen, &drafts));
+    if let Some(script) = req.action()
+        && refused
+    {
+        return script
+            .patch_with_status(StatusCode::UNPROCESSABLE_ENTITY, views::refused_stock(t, p, m, viewer, &screen, &drafts));
     }
     let code = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
     let title = t.item_route_inventory_item_marketplace();
@@ -311,24 +326,22 @@ async fn render(
     let again = url::StockItem { id, place: place.clone(), check: check.again() };
     let view =
         html! { <views::InventoryItemPage t={t} p={p} m={m} viewer={viewer} screen={&screen} drafts={&drafts} again={&again} /> };
-    let cart = chrome.cart().await;
     req.screen_with_status(
         code,
         &screen,
-        html! { <Layout req={req} viewer={Some(viewer)} cart={cart} title={title} head={head}>{view}</Layout> },
+        html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> },
     )
 }
 
 pub(crate) async fn open(
     req: Req,
-    chrome: Chrome,
     Caller(Seller(viewer)): Caller<Seller>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<crate::app::url::inventory::StockItem<'_>>,
 ) -> HtmlResult {
     let (id, place, check) = (route.id, route.place, route.check);
-    render(&req, &viewer, &config, &headers, &id, &place, &check, Drafts::default(), Posted::Nothing, &chrome).await
+    render(&req, &viewer, &config, &headers, &id, &place, &check, Drafts::default(), Posted::Nothing).await
 }
 
 /// The page after an applied write: its receipt, and the attempt to confirm.
@@ -365,11 +378,10 @@ async fn refused(
 /// recorded as a collision; a refused one is its form again.
 pub(crate) async fn adjust(
     req: Req,
-    chrome: Chrome,
     Caller(Seller(viewer)): Caller<Seller>,
     State(config): State<Shared>,
     headers: HeaderMap,
-    Params(route): Params<crate::app::url::inventory::StockAdjust<'_>>,
+    Params(route): Params<crate::app::url::inventory::StockItem<'_>>,
     Form(input): Form<AdjustInput>,
 ) -> HtmlResult {
     let id = route.id;
@@ -382,19 +394,8 @@ pub(crate) async fn adjust(
                 let notice = adjusted.message.filter(|m| !m.trim().is_empty());
                 let check = Check { after_write: receipt.map(|r| r.param()), ..Check::default() };
                 let posted = Posted::Collided(Status::Confirmed(attempt), notice);
-                return render(
-                    &req,
-                    &viewer,
-                    &config,
-                    &headers,
-                    &id,
-                    &ItemPlace::default(),
-                    &check,
-                    Drafts::default(),
-                    posted,
-                    &chrome,
-                )
-                .await;
+                return render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &check, Drafts::default(), posted)
+                    .await;
             }
             Ok((_, receipt)) => return applied(&req, &id, Family::ItemAdjust, &id, &attempt, receipt),
             Err(error) => match refused(&req, &caller, &id, Family::ItemAdjust, &id, &attempt, error).await {
@@ -406,13 +407,12 @@ pub(crate) async fn adjust(
     };
     let drafts = Drafts { adjust: Some((input, errors)), ..Drafts::default() };
     let posted = Posted::Refused(Status::Refused(attempt));
-    render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted, &chrome).await
+    render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted).await
 }
 
 /// Create Hold: the page again after an applied hold; a refused one is its form again.
 pub(crate) async fn hold(
     req: Req,
-    chrome: Chrome,
     Caller(Seller(viewer)): Caller<Seller>,
     State(config): State<Shared>,
     headers: HeaderMap,
@@ -434,13 +434,12 @@ pub(crate) async fn hold(
     };
     let drafts = Drafts { hold: Some((input, errors)), ..Drafts::default() };
     let posted = Posted::Refused(Status::Refused(attempt));
-    render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted, &chrome).await
+    render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted).await
 }
 
 /// Release hold: the page again after an applied release; a refused one says why on the hold.
 pub(crate) async fn release(
     req: Req,
-    chrome: Chrome,
     Caller(Seller(viewer)): Caller<Seller>,
     State(config): State<Shared>,
     headers: HeaderMap,
@@ -466,14 +465,13 @@ pub(crate) async fn release(
     };
     let drafts = Drafts { release: Some((hold, errors)), ..Drafts::default() };
     let posted = Posted::Refused(Status::Refused(attempt));
-    render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted, &chrome).await
+    render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted).await
 }
 
 /// Record sale: the page with what the sale did, read after its receipt; a refused one is its
 /// form again with what was typed.
 pub(crate) async fn sale(
     req: Req,
-    chrome: Chrome,
     Caller(Seller(viewer)): Caller<Seller>,
     State(config): State<Shared>,
     headers: HeaderMap,
@@ -510,7 +508,6 @@ pub(crate) async fn sale(
         &Check::default(),
         drafts,
         Posted::Refused(Status::Ready),
-        &chrome,
     )
     .await
 }
@@ -557,5 +554,15 @@ mod tests {
         let all = place.filtered(None);
         assert_eq!((all.kind(), all.applied), (None, None));
         assert!(ItemPlace { ledger_kind: Some(String::new()), ..ItemPlace::default() }.kind().is_none());
+    }
+
+    #[test]
+    fn only_ledger_addresses_allow_local_filtering() {
+        let check = Check::default();
+        let place = ItemPlace { ledger_kind: Some("adjusted".into()), ..ItemPlace::default() };
+        assert!(place.ledger_only(&check));
+        assert!(!place.ledger_only(&Check { after_write: Some("receipt".into()), ..check.clone() }));
+        assert!(!place.ledger_only(&Check { attempt: Some("attempt".into()), ..check.clone() }));
+        assert!(!ItemPlace { applied: Some(1), ..place }.ledger_only(&check));
     }
 }

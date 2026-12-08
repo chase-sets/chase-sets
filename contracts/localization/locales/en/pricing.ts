@@ -1,4 +1,16 @@
 export const pricingEnglishTranslations = {
+  "pricing.features.repricingPolicies.ui.shared.configuration.accepted-pending":
+    "Request {revision} is pending. Installed policy and halt are unchanged.",
+  "pricing.features.repricingPolicies.ui.shared.configuration.superseded-by-revision":
+    "Request {revision} was replaced by request {replacement}.",
+  "pricing.features.repricingPolicies.ui.shared.configuration.applied": "Request {revision} is installed.",
+  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY
+  "pricing.features.pricingHealth.goals.pending": "Pricing goal request is pending",
+  "pricing.features.pricingHealth.goals.pending.description":
+    "Request {revision} is recorded. The installed policy is unchanged.",
+  "pricing.features.pricingHealth.goals.superseded": "Pricing goal request was replaced",
+  "pricing.features.pricingHealth.goals.superseded.description":
+    "Request {revision} was replaced by request {replacement}.",
   "pricing.features.pricingHealth.title": "Pricing Health",
   "pricing.features.pricingHealth.description":
     "A stored verdict for one active policy, with disclosed platform-wide Forecast Grades.",
@@ -233,6 +245,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.pricingHealth.goals.recommendation.no-change": "No change recommended: current goal leads",
   "pricing.features.pricingHealth.goals.recommendation.compare-goals": "Compare goals",
   "pricing.features.pricingHealth.goals.recommendation.refresh": "Refresh comparison",
+  // END GENERATED PRICING HEALTH COMPATIBILITY
   "pricing.features.repricingPolicies.ui.editor.create": "Create repricing policy",
   "pricing.features.repricingPolicies.ui.editor.revise": "Edit repricing policy",
   "pricing.features.repricingPolicies.ui.editor.save": "Save policy",
@@ -437,6 +450,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.recommendations": "Recommendations",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.rows.of.total": "of {total} rows",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.seller": "Seller",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unavailable":
+    "Bulk reprice is not available for your account yet.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unchanged": "Unchanged",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload": "Upload CSV",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload.a.csv":

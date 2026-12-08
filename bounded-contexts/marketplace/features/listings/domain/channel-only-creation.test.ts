@@ -49,9 +49,12 @@ function created() {
 
 const classification = {
   CreateListing: "creation",
+  AcceptListingTargetPrice: "target",
+  ActivateListingForChannel: "target",
   UpdateListingPrice: "native",
   UpdateListingQuantityCap: "native",
   UpdateListingPurchaseLimits: "native",
+  SetListingCertificationNumber: "grading",
   AddListingPhotos: "evidence",
   ClassifyListingPhoto: "evidence",
   ReplaceListingPhoto: "evidence",
@@ -92,6 +95,18 @@ describe("channel-only Listing creation", () => {
       evidenceRequirements: null,
     });
   });
+
+  it.each([{}, { productMeasureSnapshot: null }])(
+    "stays creatable without a resolved shipping measure: %j",
+    (overrides) => {
+      expect(decideMarketplaceListing(initialMarketplaceListingState, { ...create, ...overrides })).toMatchObject([
+        {
+          type: "marketplace.listing.created",
+          data: { publicationScope: "channel-only", productMeasureSnapshot: null },
+        },
+      ]);
+    },
+  );
 
   it.each([
     { priceAmount: undefined },

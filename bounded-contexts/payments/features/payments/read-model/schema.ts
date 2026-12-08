@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS payments_payment_creation_reservations (
   source_context text NULL,
   source_reference_id text NULL,
   status text NOT NULL CHECK (status IN ('active', 'failed', 'released')),
+  creation_protocol text NULL,
+  hold_intent_at timestamptz NULL,
+  release_pending boolean NULL,
+  release_failures integer NOT NULL DEFAULT 0 CHECK (release_failures BETWEEN 0 AND 3),
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL
 );
@@ -220,7 +224,9 @@ CREATE INDEX IF NOT EXISTS payments_provider_webhook_events_received_idx
 
 CREATE TABLE IF NOT EXISTS payments_account_risk_sources (
   account_id text PRIMARY KEY,
+  -- Retained for the previous fleet during rollout; new readers use the hold.
   manual_payout_review boolean NOT NULL DEFAULT false,
+  payout_review_hold boolean NOT NULL DEFAULT false,
   stripe_fraud_flag boolean NOT NULL DEFAULT false,
   stripe_fraud_flagged_at timestamptz NULL,
   stripe_fraud_signal_count integer NOT NULL DEFAULT 0,
@@ -229,7 +235,28 @@ CREATE TABLE IF NOT EXISTS payments_account_risk_sources (
 );
 `;
 
+export const paymentsPaymentCreationReservationExpansionSchemaSql = `
+ALTER TABLE payments_payment_creation_reservations
+  ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
+  ADD COLUMN IF NOT EXISTS hold_intent_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS release_pending boolean NULL,
+  ADD COLUMN IF NOT EXISTS release_failures integer CHECK (release_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0;
+`;
+
+export const paymentsAccountRiskSourceExpansionSchemaSql = `
+ALTER TABLE payments_account_risk_sources
+  ADD COLUMN IF NOT EXISTS payout_review_hold boolean NOT NULL DEFAULT false;
+`;
+
 export const paymentsPaymentSchemaMigrations = [
+  {
+    migrationId: "20261120_payments_payout_review_hold_risk_source",
+    description: "Start the Settlement-owned hold signal without inheriting stale Identity badge flags.",
+    statements: [
+      `ALTER TABLE payments_account_risk_sources
+       ADD COLUMN IF NOT EXISTS payout_review_hold boolean NOT NULL DEFAULT false`,
+    ],
+  },
   {
     migrationId: "20260703_payments_payment_pages_checkout_columns",
     description: "Add checkout handoff, payout, refund, and dispute columns to existing payment page read models.",
@@ -367,6 +394,23 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
       `ALTER TABLE payments_payment_pages DROP CONSTRAINT IF EXISTS payments_payment_pages_processor_payment_reference_key`,
       `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS payments_payment_pages_processor_reference_idx
   ON payments_payment_pages (processor_name, processor_payment_kind, processor_payment_reference)`,
+    ],
+  },
+  {
+    migrationId: "20261121_payments_reservation_hold_cleanup",
+    description: "Fence stale marked payment creation reservations and keep hold cleanup retryable.",
+    statements: [
+      `ALTER TABLE payments_payment_creation_reservations
+  ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
+  ADD COLUMN IF NOT EXISTS hold_intent_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS release_pending boolean NULL,
+  ADD COLUMN IF NOT EXISTS release_failures integer CHECK (release_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_stale_marked_idx
+  ON payments_payment_creation_reservations (created_at, payment_id)
+  WHERE creation_protocol IS NOT NULL AND status = 'active'`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_pending_release_idx
+  ON payments_payment_creation_reservations (updated_at, payment_id)
+  WHERE creation_protocol IS NOT NULL AND status = 'failed' AND release_pending IS TRUE`,
     ],
   },
 ] as const;

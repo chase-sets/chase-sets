@@ -1,8 +1,10 @@
+import { listingTestCommand } from "./listing-attempt-test-support";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { BcApiEntry, BcApiModule } from "@chase-sets/bounded-context-module";
 import { bootstrapContextDatabase, drainContextRuntime } from "@chase-sets/bounded-context-runtime";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import {
   closeMultiContextTestPools,
   createMountedContextTestRuntime,
@@ -14,14 +16,15 @@ import {
 import { module as marketplaceModule } from "../../../index";
 import type { MarketplaceServices } from "../../../support/runtime-support/services";
 import { listDueSellerAwayWindowStarts } from "../read-model/queries";
+import { buildMarketplaceSettlementNegativeBalanceProjectionHandlers } from "../integrations/settlement/negative-balance-projection";
 
 const NO_API_ENTRIES: readonly BcApiEntry[] = [];
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 // Marketplace's own manifest declares cross-context event subscriptions
-// (catalog, identity, inventory) alongside its "self" subscription that
-// feeds the seller listing availability read model. None of those
+// alongside its "self" subscription that feeds the seller listing
+// availability read model. None of those
 // cross-context sources publish events this test cares about, but the
 // runtime still validates every declared source context is mounted, so
 // they ride along as source-only placeholders.
@@ -35,6 +38,7 @@ const contextNames = [
   "platform-operations",
   "settlement",
   "pricing",
+  "payments",
 ] as const;
 
 function sourceOnlyModule(contextName: string, streamPrefix: string) {
@@ -57,6 +61,7 @@ const fulfillmentSourceModule = sourceOnlyModule("fulfillment", "fulfillment.");
 const platformOperationsSourceModule = sourceOnlyModule("platform-operations", "platform-operations.");
 const settlementSourceModule = sourceOnlyModule("settlement", "settlement.");
 const pricingSourceModule = sourceOnlyModule("pricing", "pricing.");
+const paymentsSourceModule = sourceOnlyModule("payments", "payments.");
 
 function context(accountId: string): EventStoreContext {
   return {
@@ -96,6 +101,7 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
     await bootstrapContextDatabase(platformOperationsSourceModule, pools["platform-operations"]);
     await bootstrapContextDatabase(settlementSourceModule, pools.settlement);
     await bootstrapContextDatabase(pricingSourceModule, pools.pricing);
+    await bootstrapContextDatabase(paymentsSourceModule, pools.payments);
   });
 
   afterAll(async () => {
@@ -159,6 +165,13 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
         pool: pools.pricing,
         ports: {},
       },
+      {
+        contextName: "payments",
+        mountRole: "source-only",
+        module: paymentsSourceModule,
+        pool: pools.payments,
+        ports: {},
+      },
     ]);
     return { runtime, services: runtime.services.marketplace as MarketplaceServices };
   }
@@ -186,18 +199,192 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
     return result.rows[0] ?? null;
   }
 
+  it("starts both sides once and restores both at the same Resume Instant", async () => {
+    const { runtime, services } = buildRuntime();
+    const accountId = "acc_both";
+    const startsAt = "2030-01-01T00:00:00.000Z";
+    const endsAt = "2030-01-10T00:00:00.000Z";
+    await services.listings.scheduleSellerAwayWindow(
+      listingTestCommand("seller.away", {
+        action: "schedule",
+        accountId,
+        startsAt,
+        endsAt,
+        reasonCategory: "travel",
+        scope: "both",
+      }),
+      context(accountId),
+    );
+    await drainContextRuntime(runtime);
+    expect(await services.listings.sweepDueSellerAwayWindowStarts({ now: startsAt }, context("system"))).toEqual({
+      checked: 1,
+      started: 1,
+      skipped: 0,
+    });
+    await drainContextRuntime(runtime);
+    const away = await services.listings.getSellerListingAvailability(accountId);
+    expect(away).toMatchObject({ status: "unavailable", offers_status: "unavailable", away_window_starts_at: null });
+    expect(new Date(away.offers_available_again_at!).toISOString()).toBe(endsAt);
+    expect(
+      await services.listings.sweepDueSellerAvailabilityRestores(
+        { now: "2030-01-09T23:59:59.999Z" },
+        context("system"),
+      ),
+    ).toEqual({
+      checked: 0,
+      restored: 0,
+      skipped: 0,
+    });
+    expect(await services.listings.sweepDueSellerAvailabilityRestores({ now: endsAt }, context("system"))).toEqual({
+      checked: 2,
+      restored: 2,
+      skipped: 0,
+    });
+    await drainContextRuntime(runtime);
+    expect(await services.listings.getSellerListingAvailability(accountId)).toMatchObject({
+      status: "available",
+      offers_status: "available",
+      offers_available_again_at: null,
+    });
+    expect(await services.listings.sweepDueSellerAwayWindowStarts({ now: endsAt }, context("system"))).toEqual({
+      checked: 0,
+      started: 0,
+      skipped: 0,
+    });
+  });
+
+  it.each(["offers", "both"] as const)(
+    "starts and restores the Offers leg of a pending %s window without releasing the settlement Listings disable",
+    async (scope) => {
+      const { runtime, services } = buildRuntime();
+      const accountId = "acc_settlement";
+      const startsAt = "2030-01-01T00:00:00.000Z";
+      const endsAt = "2030-01-10T00:00:00.000Z";
+      await services.listings.scheduleSellerAwayWindow(
+        listingTestCommand("seller.away", {
+          action: "schedule",
+          accountId,
+          startsAt,
+          endsAt,
+          reasonCategory: "travel",
+          scope,
+        }),
+        context(accountId),
+      );
+      await drainContextRuntime(runtime);
+
+      const type = "settlement.wallet.negative-balance-collections-opened";
+      await buildMarketplaceSettlementNegativeBalanceProjectionHandlers(services.listings)[type]!(
+        buildTransportEvent(type, { accountId }),
+      );
+      await drainContextRuntime(runtime);
+      expect(await services.listings.getSellerListingAvailability(accountId)).toMatchObject({
+        status: "unavailable",
+        offers_status: "available",
+        away_window_scope: "offers",
+      });
+      expect(await services.listings.sweepDueSellerAwayWindowStarts({ now: startsAt }, context("system"))).toEqual({
+        checked: 1,
+        started: 1,
+        skipped: 0,
+      });
+      await drainContextRuntime(runtime);
+      expect(await services.listings.getSellerListingAvailability(accountId)).toMatchObject({
+        status: "unavailable",
+        offers_status: "unavailable",
+        away_window_starts_at: null,
+      });
+      expect(await services.listings.sweepDueSellerAvailabilityRestores({ now: endsAt }, context("system"))).toEqual({
+        checked: 1,
+        restored: 1,
+        skipped: 0,
+      });
+      await drainContextRuntime(runtime);
+      expect(await services.listings.getSellerListingAvailability(accountId)).toMatchObject({
+        status: "unavailable",
+        disabled_reason_category: "operations",
+        available_again_at: null,
+        offers_status: "available",
+      });
+    },
+  );
+
+  it("restores Offers-only at the retained deadline after narrowing from both", async () => {
+    const { runtime, services } = buildRuntime();
+    const accountId = "acc_narrowed";
+    const resume = "2030-01-10T00:00:00.000Z";
+    for (const scope of ["both", "offers"] as const) {
+      await services.listings.disableSellerListingAvailability(
+        listingTestCommand("seller.availability", {
+          accountId,
+          status: "unavailable",
+          scope,
+          reasonCategory: "travel",
+          availableAgainOn: null,
+          availableAgainAt: scope === "both" ? resume : null,
+        }),
+        context(accountId),
+      );
+    }
+    await drainContextRuntime(runtime);
+    expect(await services.listings.getSellerListingAvailability(accountId)).toMatchObject({
+      status: "available",
+      offers_status: "unavailable",
+    });
+    expect(await services.listings.sweepDueSellerAvailabilityRestores({ now: resume }, context("system"))).toEqual({
+      checked: 1,
+      restored: 1,
+      skipped: 0,
+    });
+    await drainContextRuntime(runtime);
+    expect(await services.listings.getSellerListingAvailability(accountId)).toMatchObject({
+      status: "available",
+      offers_status: "available",
+    });
+  });
+
+  it("skips a due Offers restore when the seller has already moved its deadline", async () => {
+    const { runtime, services } = buildRuntime();
+    const accountId = "acc_offers_restore_race";
+    const firstDeadline = "2030-01-10T00:00:00.000Z";
+    const movedDeadline = "2030-01-11T00:00:00.000Z";
+    const disable = (availableAgainAt: string) =>
+      services.listings.disableSellerListingAvailability(
+        listingTestCommand("seller.availability", {
+          accountId,
+          status: "unavailable",
+          scope: "offers",
+          reasonCategory: "travel",
+          availableAgainOn: null,
+          availableAgainAt,
+        }),
+        context(accountId),
+      );
+    await disable(firstDeadline);
+    await drainContextRuntime(runtime);
+    await disable(movedDeadline);
+    expect(
+      await services.listings.sweepDueSellerAvailabilityRestores({ now: firstDeadline }, context("system")),
+    ).toEqual({ checked: 1, restored: 0, skipped: 1 });
+    await drainContextRuntime(runtime);
+    const stillAway = await services.listings.getSellerListingAvailability(accountId);
+    expect(stillAway.offers_status).toBe("unavailable");
+    expect(new Date(stillAway.offers_available_again_at!).toISOString()).toBe(movedDeadline);
+  });
+
   it("full round trip: schedule -> start sweep disables with the window's Resume Instant -> restore sweep re-enables with scheduled provenance", async () => {
     const pool = pools.marketplace;
     const { runtime, services } = buildRuntime();
     const accountId = "acc_away_window_round_trip";
 
     await services.listings.scheduleSellerAwayWindow(
-      {
+      listingTestCommand("seller.away", {
+        action: "schedule",
         accountId,
         startsAt: "2030-01-01T00:00:00.000Z",
         endsAt: "2030-01-10T00:00:00.000Z",
         reasonCategory: "travel",
-      },
+      }),
       context(accountId),
     );
     await drainContextRuntime(runtime);
@@ -254,7 +441,13 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
     const accountId = "acc_away_window_indefinite";
 
     await services.listings.scheduleSellerAwayWindow(
-      { accountId, startsAt: "2030-01-01T00:00:00.000Z", endsAt: null, reasonCategory: "other" },
+      listingTestCommand("seller.away", {
+        action: "schedule",
+        accountId,
+        startsAt: "2030-01-01T00:00:00.000Z",
+        endsAt: null,
+        reasonCategory: "other",
+      }),
       context(accountId),
     );
     await drainContextRuntime(runtime);
@@ -281,7 +474,13 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
     const accountId = "acc_away_window_cancel_race";
 
     await services.listings.scheduleSellerAwayWindow(
-      { accountId, startsAt: "2030-01-01T00:00:00.000Z", endsAt: "2030-01-10T00:00:00.000Z", reasonCategory: "travel" },
+      listingTestCommand("seller.away", {
+        action: "schedule",
+        accountId,
+        startsAt: "2030-01-01T00:00:00.000Z",
+        endsAt: "2030-01-10T00:00:00.000Z",
+        reasonCategory: "travel",
+      }),
       context(accountId),
     );
     await drainContextRuntime(runtime);
@@ -293,7 +492,10 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
 
     // Before the sweep's disable command reaches the aggregate, the seller
     // cancels the window.
-    await services.listings.cancelScheduledAwayWindow({ accountId }, context(accountId));
+    await services.listings.cancelScheduledAwayWindow(
+      listingTestCommand("seller.away", { action: "cancel", accountId }),
+      context(accountId),
+    );
 
     const sweep = await services.listings.sweepDueSellerAwayWindowStarts({ now }, context("system"));
     expect(sweep).toEqual({ checked: 1, started: 0, skipped: 1 });
@@ -309,12 +511,24 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
     const accountId = "acc_away_window_manual_preempt";
 
     await services.listings.scheduleSellerAwayWindow(
-      { accountId, startsAt: "2030-02-01T00:00:00.000Z", endsAt: "2030-02-10T00:00:00.000Z", reasonCategory: "travel" },
+      listingTestCommand("seller.away", {
+        action: "schedule",
+        accountId,
+        startsAt: "2030-02-01T00:00:00.000Z",
+        endsAt: "2030-02-10T00:00:00.000Z",
+        reasonCategory: "travel",
+      }),
       context(accountId),
     );
 
     await services.listings.disableSellerListingAvailability(
-      { accountId, reasonCategory: "audit", availableAgainOn: null, availableAgainAt: null },
+      listingTestCommand("seller.availability", {
+        status: "unavailable",
+        accountId,
+        reasonCategory: "audit",
+        availableAgainOn: null,
+        availableAgainAt: null,
+      }),
       context(accountId),
     );
     await drainContextRuntime(runtime);
@@ -353,25 +567,46 @@ describeDb("marketplace seller away-window start sweep SQL persistence boundary"
     const accountId = "acc_away_window_reschedule";
 
     await services.listings.scheduleSellerAwayWindow(
-      { accountId, startsAt: "2030-02-01T00:00:00.000Z", endsAt: null, reasonCategory: "travel" },
+      listingTestCommand("seller.away", {
+        action: "schedule",
+        accountId,
+        startsAt: "2030-02-01T00:00:00.000Z",
+        endsAt: null,
+        reasonCategory: "travel",
+      }),
       context(accountId),
     );
 
     await expect(
       services.listings.scheduleSellerAwayWindow(
-        { accountId, startsAt: "2030-03-01T00:00:00.000Z", endsAt: null, reasonCategory: "audit" },
+        listingTestCommand("seller.away", {
+          action: "schedule",
+          accountId,
+          startsAt: "2030-03-01T00:00:00.000Z",
+          endsAt: null,
+          reasonCategory: "audit",
+        }),
         context(accountId),
       ),
     ).rejects.toThrow("Cancel the existing scheduled away window before scheduling a new one.");
 
-    await services.listings.cancelScheduledAwayWindow({ accountId }, context(accountId));
+    await services.listings.cancelScheduledAwayWindow(
+      listingTestCommand("seller.away", { action: "cancel", accountId }),
+      context(accountId),
+    );
     await drainContextRuntime(runtime);
     const afterCancel = await readAvailabilityRow(pool, accountId);
     expect(afterCancel).toMatchObject({ away_window_starts_at: null });
 
     // Rescheduling now succeeds.
     await services.listings.scheduleSellerAwayWindow(
-      { accountId, startsAt: "2030-03-01T00:00:00.000Z", endsAt: null, reasonCategory: "audit" },
+      listingTestCommand("seller.away", {
+        action: "schedule",
+        accountId,
+        startsAt: "2030-03-01T00:00:00.000Z",
+        endsAt: null,
+        reasonCategory: "audit",
+      }),
       context(accountId),
     );
     await drainContextRuntime(runtime);

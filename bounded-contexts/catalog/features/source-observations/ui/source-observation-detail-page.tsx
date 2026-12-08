@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { useState } from "react";
 import { Button, Image, Inline, KeyValueList, Stack, TextInput } from "@chase-sets/design-system";
 import { EntityDetailPage } from "../../../support/shell-support/ui/entity-detail-page";
@@ -16,20 +16,34 @@ export function SourceObservationDetailPage({
   const { data, loading, error, refresh } = useSourceObservation(id, initialData);
   const { addToast } = useToasts();
   const [rejectReason, setRejectReason] = useState("");
+  const imageUrl = data ? firstImageUrl(data) : undefined;
 
-  async function handlePromote() {
-    await promoteSourceObservation(id);
-    addToast(t("catalog.features.sourceObservations.ui.detail.promoted"), "success");
+  // A refused review leaves the observation as it was and says why.
+  async function review(write: () => Promise<unknown>, successTitle: string) {
+    try {
+      await write();
+    } catch (reviewError) {
+      addToast(
+        t("catalog.features.sourceObservations.ui.detail.reviewRefused"),
+        "danger",
+        reviewError instanceof Error ? reviewError.message : undefined,
+      );
+      return;
+    }
+    addToast(successTitle, "success");
     refresh();
   }
 
-  async function handleReject() {
-    await rejectSourceObservation(
-      id,
-      rejectReason || t("catalog.features.sourceObservations.ui.detail.rejected.reason"),
+  function handlePromote() {
+    return review(() => promoteSourceObservation(id), t("catalog.features.sourceObservations.ui.detail.promoted"));
+  }
+
+  function handleReject() {
+    return review(
+      () =>
+        rejectSourceObservation(id, rejectReason || t("catalog.features.sourceObservations.ui.detail.rejected.reason")),
+      t("catalog.features.sourceObservations.ui.detail.rejected"),
     );
-    addToast(t("catalog.features.sourceObservations.ui.detail.rejected"), "success");
-    refresh();
   }
 
   return (
@@ -62,10 +76,10 @@ export function SourceObservationDetailPage({
     >
       {data && (
         <Stack gap={4}>
-          {data.normalized.imageUrls[0] && (
+          {imageUrl && (
             <Image
               alt={t("catalog.features.sourceObservations.ui.detail.card.image")}
-              src={data.normalized.imageUrls[0]}
+              src={imageUrl}
               width={180}
               fit="contain"
               rounded
@@ -117,6 +131,13 @@ export function SourceObservationDetailPage({
       )}
     </EntityDetailPage>
   );
+}
+
+// Reference-data observations such as a YGOJSON set are stored without imageUrls.
+function firstImageUrl(data: SourceObservationDetail): string | undefined {
+  const imageUrls: unknown = data.normalized.imageUrls;
+  const first: unknown = Array.isArray(imageUrls) ? imageUrls[0] : undefined;
+  return typeof first === "string" ? first : undefined;
 }
 
 function pokemonCardDetailItems(data: SourceObservationDetail) {

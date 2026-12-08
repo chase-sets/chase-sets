@@ -12,14 +12,14 @@
 //! | `GET /access/invitations?...` | the invitations | `memberships.view` |
 //! | `GET /access/api-keys?...` | the API keys | `security.manage` |
 //! | `GET /access/users/{id}`, `GET /access/api-keys/{id}` | its account's workspace (a redirect), else the list searched for it | `security.manage` |
-//! | `GET /access/accounts/{id}?tab&after_write`, `POST` | an account's workspace; its forms | `accounts.view`, and each form what admin-web shows it for |
+//! | `GET /access/accounts/{id}?tab&afterWrite`, `POST` | an account's workspace; its forms | `accounts.view`, and each form what admin-web shows it for |
 //! | `GET /access/sessions?...` | Auth's sessions | `security.manage` |
-//! | `GET /access/sessions/{id}?after_write`, `POST` | a session's page; its switch and revoke (`sessions`) | `security.manage` |
+//! | `GET /access/sessions/{id}?afterWrite`, `POST` | a session's page; its switch and revoke (`sessions`) | `security.manage` |
 //!
 //! Each route needs what admin-web's access layout challenges its path for: the nav entry's
 //! permission, else `accounts.view`. A user's, a membership's, an invitation's or an API key's
 //! page is its account's workspace on a tab, as admin-web's are.
-use corten::{axum::http::HeaderMap, prelude::*};
+use corten::{http::HeaderMap, prelude::*};
 use serde::Serialize;
 
 pub mod account;
@@ -50,7 +50,6 @@ pub const API_KEY_STATUSES: &[&str] = &["active", "revoked"];
 #[corten::routes(state = crate::app::Shared, area = crate::access::url::Access, caller = crate::auth::Staff<crate::auth::AccountsView>)]
 pub mod url {
     use corten::{Fields, Route};
-    use serde::Deserialize;
 
     pub use super::people::{ApiKeys, Users};
     pub use super::teams::{Invitations, Memberships};
@@ -63,14 +62,14 @@ pub mod url {
         pub search: HomeQuery,
     }
 
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct HomeQuery {
         pub search: Option<String>,
     }
 
     /// A list's filters (the filter form's fields) and page (`limit`, `offset`, as admin-web's).
-    #[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+    #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
     pub struct ListQuery {
         pub search: Option<String>,
@@ -92,6 +91,14 @@ pub mod url {
     pub struct AccountHub<'a> {
         pub id: &'a str,
         pub tab: Option<&'a str>,
+        /// The record the address was opened for (admin-web's `user`, `membership`,
+        /// `invitation` and `apiKey`), which the workspace's links and redirects carry.
+        pub user: Option<&'a str>,
+        pub membership: Option<&'a str>,
+        pub invitation: Option<&'a str>,
+        #[serde(rename = "apiKey")]
+        pub api_key: Option<&'a str>,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }
 }
@@ -140,6 +147,7 @@ pub mod people {
     #[route("/access/sessions/{id}", get = crate::access::sessions::page, post = crate::access::sessions::write)]
     pub struct SessionPage<'a> {
         pub id: &'a str,
+        #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }
 }
@@ -378,7 +386,9 @@ async fn api_keys(
 pub fn machine(t: Acc, known: Option<&'static str>, family: &str, value: &str) -> String {
     match (known, humanized(value)) {
         (Some(word), _) => word.to_owned(),
-        (None, Some(human)) => t.value_unrecognized_with_value(family, &human).to_string(),
+        (None, Some(human)) => {
+            t.value_unrecognized_with_value(crate::text::acc::ValueUnrecognizedWithValue { family, value: &human }).to_string()
+        }
         (None, None) => t.value_unrecognized(family).to_string(),
     }
 }
@@ -502,9 +512,4 @@ pub fn badges(t: Acc, account: &Account) -> Vec<String> {
             _ => None,
         })
         .collect()
-}
-
-/// An admin-web page of the section (an account's workspace and the rest not in the pilot yet).
-pub fn admin_web(path: &str) -> String {
-    crate::views::admin_web(path).map(|uri| uri.to_string()).unwrap_or_else(|| path.to_owned())
 }

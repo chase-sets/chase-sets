@@ -9,7 +9,7 @@ export { seedSyntheticOfferMarketPrice } from "./support/runtime-support/seed";
 export {
   seedSyntheticPricingHealthInputs,
   projectSyntheticPricingHealthPolicy,
-} from "./support/runtime-support/pricing-health-browser-seed";
+} from "./features/pricing-health/read-model/pricing-health-browser-seed";
 export type {
   BuyerMarketPrice,
   BuyerOfferTargetEvidence,
@@ -30,16 +30,17 @@ export type {
   OwnSaleSellerCurrency,
 } from "./features/own-sale-observations/read-model/queries";
 export { createPricingRequestApiClient } from "./support/request-support/api-client";
+export { createPricingHostPorts } from "./support/runtime-support/host-ports";
+export { readListingPricingAuthority } from "./support/runtime-support/services";
 export type { PricingHostPorts, PricingServices } from "./support/runtime-support/services";
+export type {
+  PricingEvaluationAuthority,
+  PricingEvaluationListing,
+} from "./features/repricing-engine/api/evaluation-authority";
 export type { PricingRecommendationServices } from "./features/recommendations/api/runtime";
 export type { RepricingEngineServices } from "./features/repricing-engine/api/runtime";
 export type { BulkRepriceIngestionServices } from "./features/bulk-reprice-ingestion/api/runtime";
-/**
- * Platform-wide market analytics reads: imported by the platform-api
- * composition root to build platform-operations' `opsMarketAnalyticsCrossContext`
- * host port, bound to pricing's own database pool there -- platform-operations
- * never queries pricing's tables directly.
- */
+export { createPlatformMarketAnalyticsReads } from "./features/market-rollups/api/runtime";
 export {
   getPlatformGmvSeries,
   getPlatformGmvForMonth,
@@ -66,7 +67,8 @@ export type {
   ProductRollupSeriesPoint,
   RollupGranularity,
 } from "./support/request-support/api-client";
-export { pricingRealtimeManifest } from "./support/realtime-support/topics";
+export { pricingRealtimeManifest } from "./features/market-rollups/read-model/realtime-topics";
+export { createChannelConnectionIdentityReader } from "./features/economics/api/channel-connection-identity-reader";
 export { economicsPolicy, type EconomicsPolicyValue } from "./features/economics/domain/policy";
 export { toEconomicsForPricingGoal } from "./features/economics/domain/resolution";
 export { economicsFactNames } from "./features/economics/domain/contracts";
@@ -87,14 +89,6 @@ export type {
   EconomicsResolver,
   UnavailableEconomics,
 } from "./features/economics/domain/resolution";
-/**
- * The m110 platform-policy declarations for pricing's market-analytics
- * dials: assembled once, cross-context, by the `platform-api` composition
- * root's policy console registry (`deployables/platform-api/src/app.ts`) so
- * an admin can see and revise them without pricing exposing a dedicated
- * console route of its own -- the same pattern settlement, commercial-terms,
- * and marketplace already use.
- */
 export {
   marketStatHygienePolicy,
   type MarketStatHygienePolicyValue,
@@ -123,6 +117,7 @@ export { liquidityEstimatedEventType, type LiquidityEstimatedPayload } from "./f
 export { repricingEnginePolicy, type RepricingEnginePolicyValue } from "./features/repricing-engine/domain/policy";
 export { repricingManagementPolicy } from "./features/repricing-engine/domain/management-policy";
 export { forecastLedgerPolicy, type ForecastLedgerPolicyValue } from "./features/forecast-ledger/domain/policy";
+export { bulkRepriceIngestionPolicy } from "./features/bulk-reprice-ingestion/domain/policy";
 export { createRepricingAttentionSourceFromReadModel } from "./features/repricing-engine/read-model/seller-attention-source";
 export { priceSignalPolicy, type PriceSignalPolicyValue } from "./features/price-signals/domain/price-signal-policy";
 export {
@@ -140,3 +135,12 @@ export {
   latestProviderMarketCapture,
 } from "./features/price-signals/read-model/provider-observation-queries";
 export type { ProductMarketStatsSnapshotResponse } from "./features/market-rollups/api/runtime";
+
+export {
+  createPricingEvaluatedDecisionRecoveryRunners,
+  createPricingMarketRollupsCloserRunners,
+  createPricingJobRunners,
+  createBulkRepriceIngestionJobRunners,
+  processRepricingEvaluationJob,
+} from "./support/runtime-support/worker-jobs";
+export { createPricingPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

@@ -11,7 +11,9 @@ import {
   WorkflowModule,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t as tScopeSyncBatches } from "../../../../scope-sync-batches/ui/localization/translator";
+import { t } from "../../localization/translator";
 import type {
   CatalogPrimaryWorkbenchHealthTriageJob,
   CatalogPrimaryWorkbenchHealthTriageProvider,
@@ -226,6 +228,8 @@ const unitColumns: DataColumn<CatalogPrimaryWorkbenchHealthTriageUnit>[] = [
   },
 ];
 
+const unobservedCountLabel = tScopeSyncBatches("catalog.features.scopeSyncBatches.count.unobserved");
+
 const providerColumns: DataColumn<CatalogPrimaryWorkbenchHealthTriageProvider>[] = [
   {
     key: "provider",
@@ -285,10 +289,10 @@ const providerColumns: DataColumn<CatalogPrimaryWorkbenchHealthTriageProvider>[]
               ? row.countSpend
                   .map(
                     (spend) =>
-                      `${spend.kind}: ${spend.credits} / ${spend.outcome} / ${spend.observedAt ?? t("catalog.features.scopeSyncBatches.count.unobserved")} / ${spend.expiresAt ?? "-"}`,
+                      `${spend.kind}: ${spend.credits} / ${spend.outcome} / ${spend.observedAt ?? unobservedCountLabel} / ${spend.expiresAt ?? "-"}`,
                   )
                   .join("; ")
-              : t("catalog.features.scopeSyncBatches.count.unobserved"),
+              : unobservedCountLabel,
           },
         ]}
       />

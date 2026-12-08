@@ -1,10 +1,10 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import { Hono, type Context } from "hono";
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
 import type { CatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   CatalogProviderProfileSectionValidationError,
-  parseCatalogProviderProfileSectionUpdateCommand,
+  parseCatalogProviderProfileSectionEdit,
 } from "../admin/provider-profile-admin-contracts";
 import {
   activateCatalogProviderProfileVersionForReview,
@@ -19,9 +19,11 @@ import {
   rollbackCatalogProviderProfileVersionForReview,
   updateCatalogProviderProfileSectionForReview,
   CatalogProviderProfileLifecycleConsistencyError,
+  CatalogProviderProfileVersionImmutableError,
   CatalogProviderProfileVersionNotFoundError,
   type CatalogProviderProfileLifecycleBlockingJob,
 } from "../providers/provider-profile-review";
+import { CatalogProviderProfileEditableSectionChangedError } from "../providers/provider-profile-section-fingerprint";
 import type {
   CatalogProviderIntegrationProfileVersionRecord,
   CatalogProviderProfileVersionSelector,
@@ -72,20 +74,35 @@ export function providerProfileRoutes(
     }
 
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     const body = await readJsonObject(c);
     if (body instanceof Response) {
       return body;
     }
-    const result = await createCatalogProviderProfileVersionForReview({
-      store: profileVersions,
-      version: body.version as CatalogProviderIntegrationProfileVersionRecord,
-      audit: authoringAuditFromContext(c.get("context")),
-    });
+    try {
+      const result = await createCatalogProviderProfileVersionForReview({
+        store: profileVersions,
+        version: body.version as CatalogProviderIntegrationProfileVersionRecord,
+        audit: authoringAuditFromContext(c.get("context")),
+      });
 
-    return c.json(result, 201);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof CatalogProviderProfileVersionImmutableError) {
+        return immutableProfileVersionResponse(c, error);
+      }
+      throw error;
+    }
   });
 
   app.get("/provider-profiles/:providerKey/:profileVersion/authoring", async (c) => {
@@ -95,7 +112,15 @@ export function providerProfileRoutes(
     }
 
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     try {
@@ -124,7 +149,15 @@ export function providerProfileRoutes(
     }
 
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     const body = await readJsonObject(c);
@@ -132,23 +165,54 @@ export function providerProfileRoutes(
       return body;
     }
 
+    const expectedSectionFingerprint = sectionFingerprintFromIfMatch(c.req.header("If-Match"));
+    if (!expectedSectionFingerprint) {
+      return c.json(
+        {
+          error: {
+            code: "profile_section_fingerprint_required",
+            message: t("catalog.features.sourceObservations.api.route.profile.section.fingerprint.required"),
+          },
+        },
+        428,
+      );
+    }
+
     try {
-      const commandBody = isRecord(body.command) ? body.command : body;
-      const command = parseCatalogProviderProfileSectionUpdateCommand(commandBody, c.req.param("section"));
+      // The operator's fields only; Catalog composes the section over the stored version.
+      const command = parseCatalogProviderProfileSectionEdit(body.fields, c.req.param("section"));
       const result = await updateCatalogProviderProfileSectionForReview({
         store: profileVersions,
         providerKey: c.req.param("providerKey"),
         profileVersion: c.req.param("profileVersion"),
         ...profileVersionSelectorFromRequest(c),
         command,
+        expectedSectionFingerprint,
         audit: authoringAuditFromContext(c.get("context")),
         activeJobs: await listProfileLifecycleBlockingJobs(services, c.get("context")),
       });
 
       return c.json(result);
     } catch (error) {
+      if (error instanceof CatalogProviderProfileEditableSectionChangedError) {
+        return c.json(
+          {
+            error: {
+              code: error.code,
+              message: t("catalog.features.sourceObservations.api.route.profile.section.changed"),
+            },
+          },
+          409,
+        );
+      }
       if (error instanceof CatalogProviderProfileLifecycleConsistencyError) {
         return lifecycleConsistencyErrorResponse(c, error);
+      }
+      if (error instanceof CatalogProviderProfileVersionImmutableError) {
+        return immutableProfileVersionResponse(c, error);
+      }
+      if (error instanceof CatalogProviderProfileVersionNotFoundError) {
+        return c.json({ error: { code: error.code, message: error.message } }, 404);
       }
       if (!(error instanceof CatalogProviderProfileSectionValidationError)) {
         throw error;
@@ -173,7 +237,15 @@ export function providerProfileRoutes(
     }
 
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     const body = await readJsonObject(c);
@@ -241,7 +313,15 @@ export function providerProfileRoutes(
     }
 
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     let result;
@@ -291,24 +371,42 @@ export function providerProfileRoutes(
     }
 
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     const body = await readJsonObject(c);
     if (body instanceof Response) {
       return body;
     }
-    const result = await cloneCatalogProviderProfileVersionForReview({
-      store: profileVersions,
-      providerKey: c.req.param("providerKey"),
-      profileVersion: c.req.param("profileVersion"),
-      ...profileVersionSelectorFromRequest(c),
-      targetProfileVersion: String(body.targetProfileVersion ?? ""),
-      lifecycle: body.lifecycle === "test" ? "test" : "draft",
-      audit: authoringAuditFromContext(c.get("context")),
-    });
+    try {
+      const result = await cloneCatalogProviderProfileVersionForReview({
+        store: profileVersions,
+        providerKey: c.req.param("providerKey"),
+        profileVersion: c.req.param("profileVersion"),
+        ...profileVersionSelectorFromRequest(c),
+        targetProfileVersion: String(body.targetProfileVersion ?? ""),
+        lifecycle: body.lifecycle === "test" ? "test" : "draft",
+        audit: authoringAuditFromContext(c.get("context")),
+      });
 
-    return c.json(result, 201);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof CatalogProviderProfileVersionImmutableError) {
+        return immutableProfileVersionResponse(c, error);
+      }
+      if (error instanceof CatalogProviderProfileVersionNotFoundError) {
+        return c.json({ error: { code: error.code, message: error.message } }, 404);
+      }
+      throw error;
+    }
   });
 
   app.post("/provider-profiles/:providerKey/:profileVersion/rollback", async (c) => {
@@ -317,8 +415,21 @@ export function providerProfileRoutes(
       return permissionError;
     }
 
+    const confirmationError = await requireLifecycleConfirmation(c, "rollback");
+    if (confirmationError) {
+      return confirmationError;
+    }
+
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     let result;
@@ -343,8 +454,21 @@ export function providerProfileRoutes(
       return permissionError;
     }
 
+    const confirmationError = await requireLifecycleConfirmation(c, "retire");
+    if (confirmationError) {
+      return confirmationError;
+    }
+
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     let result;
@@ -370,8 +494,21 @@ export function providerProfileRoutes(
       return permissionError;
     }
 
+    const confirmationError = await requireLifecycleConfirmation(c, "deprecate");
+    if (confirmationError) {
+      return confirmationError;
+    }
+
     if (!profileVersions) {
-      return c.json({ error: t("catalog.features.sourceObservations.api.route.profile.review.unavailable") }, 503);
+      return c.json(
+        {
+          error: {
+            code: "profile_review_unavailable",
+            message: t("catalog.features.sourceObservations.api.route.profile.review.unavailable"),
+          },
+        },
+        503,
+      );
     }
 
     let result;
@@ -391,6 +528,27 @@ export function providerProfileRoutes(
   });
 
   return app;
+}
+
+async function requireLifecycleConfirmation(
+  c: Context<CatalogAuthoringEnv>,
+  operation: "rollback" | "deprecate" | "retire",
+): Promise<Response | null> {
+  const body: unknown = await c.req.json().catch(() => null);
+  const expected = `confirm:provider-profile.${operation}:${c.req.param("providerKey")}:${c.req.param("profileVersion")}`;
+  if (isRecord(body) && body.lifecycleConfirmation === expected) {
+    return null;
+  }
+
+  return c.json(
+    {
+      error: {
+        code: "lifecycle_confirmation_required",
+        message: t("catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.confirmation.required"),
+      },
+    },
+    400,
+  );
 }
 
 function parseLifecycleImpactOperation(value: string | undefined) {
@@ -468,6 +626,13 @@ function bulkReviewJobToLifecycleBlockingJob(
   };
 }
 
+function immutableProfileVersionResponse(
+  c: Context<CatalogAuthoringEnv>,
+  error: CatalogProviderProfileVersionImmutableError,
+): Response {
+  return c.json({ error: { code: error.code, message: error.message, lifecycle: error.lifecycle } }, 409);
+}
+
 function lifecycleConsistencyErrorResponse(c: Context<CatalogAuthoringEnv>, error: unknown): Response {
   if (!(error instanceof CatalogProviderProfileLifecycleConsistencyError)) {
     throw error;
@@ -483,4 +648,15 @@ function lifecycleConsistencyErrorResponse(c: Context<CatalogAuthoringEnv>, erro
     },
     409,
   );
+}
+
+// The section fingerprint travels as an entity tag, so a quoted value and a bare one name the same revision.
+// A wildcard names no revision, so it cannot stand in for the one the operator read.
+function sectionFingerprintFromIfMatch(header: string | undefined): string | undefined {
+  const value = header
+    ?.trim()
+    .replace(/^W\//, "")
+    .replace(/^"(.*)"$/, "$1")
+    .trim();
+  return value && value !== "*" ? value : undefined;
 }

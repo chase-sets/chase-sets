@@ -1,4 +1,5 @@
 import type { RealtimeProjectionPatch, RealtimeProjectionPatchChange } from "@chase-sets/platform-runtime/realtime";
+import { pickDiscoveryPublicListingFields } from "../market-support/public-listing";
 
 const DISCOVERY_MARKET_PROJECTION = "discovery-market-projection";
 
@@ -30,9 +31,8 @@ export function createDiscoveryListingPatch(
   }>,
   summary: unknown,
 ): RealtimeProjectionPatch {
-  const { product_measure_snapshot, supply_total_quantity, active_held_quantity, ...publicListing } = listing;
-  void supply_total_quantity;
-  void active_held_quantity;
+  const { product_measure_snapshot } = listing;
+  const publicListing = pickDiscoveryPublicListingFields(listing);
 
   // Structurally real -- the listing itself is live and in stock, independent
   // of seller availability/capacity. This is the direct single-listing page's
@@ -94,10 +94,17 @@ export function createDiscoveryOfferPatch(
     offer_id: string;
     status: string;
     buyer_account_status?: string | null;
+    buyer_offers_away?: boolean;
+    price_currency_code?: string | null;
+    offer_stream_version?: number;
   }>,
 ): RealtimeProjectionPatch {
   return createDiscoveryProjectionPatch(topics, [
-    offer.status === "submitted" && (offer.buyer_account_status ?? "active") === "active"
+    offer.status === "submitted" &&
+    (offer.buyer_account_status ?? "active") === "active" &&
+    !offer.buyer_offers_away &&
+    offer.price_currency_code !== null &&
+    (offer.offer_stream_version ?? 1) > 0
       ? {
           op: "upsert",
           entity: "discovery.buyerOffer",

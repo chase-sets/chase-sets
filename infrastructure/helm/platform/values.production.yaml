@@ -21,42 +21,169 @@ observability:
   exporter:
     endpoint: "https://otel.chasesets.com"
 components:
-  public-web:
-    resources:
-      requests:
-        cpu: "200m"
-        memory: "256Mi"
-      limits:
-        cpu: "1"
-        memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
-  marketplace:
-    resources:
-      requests:
-        cpu: "200m"
-        memory: "256Mi"
-      limits:
-        cpu: "1"
-        memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
-  admin-web:
+  admin-corten:
+    enabled: true
+    kind: "service"
+    replicas: 1
+    image: ""
+    command: "exec /usr/local/bin/corten-pilot-admin"
+    env:
+      - name: "HOST"
+        value: "0.0.0.0"
+      - name: "PORT"
+        value: "8080"
+      - name: "HOSTS"
+        value: "admin.chasesets.com"
+      - name: "PROXIES"
+        value: ""
+      - name: "PUBLIC_PROTO"
+        value: "https"
+      - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
+        value: ""
+      - name: "PLATFORM_API_ORIGIN"
+        value: ""
+      - name: "PLATFORM_INTERNAL_AUTH_SECRET"
+        secret: true
+        secretKey: "PLATFORM_INTERNAL_AUTH_SECRET"
+      - name: "ADMIN_WEB_ORIGIN"
+        value: "https://admin.chasesets.com"
+      - name: "CHASE_SETS_MARKETPLACE_ORIGIN"
+        value: ""
+    port: 8080
+    service:
+      type: "ClusterIP"
+      port: 8080
+    healthPath: "/health/ready"
+    livenessPath: "/health/live"
+    readinessProbe:
+      timeoutSeconds: 2
     resources:
       requests:
         cpu: "100m"
-        memory: "256Mi"
+        memory: "128Mi"
       limits:
         cpu: "1"
-        memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+        memory: "512Mi"
+    podAnnotations: {}
+    podLabels: {}
+  marketplace-corten:
+    enabled: true
+    kind: "service"
+    replicas: 1
+    image: ""
+    command: "exec /usr/local/bin/corten-pilot-marketplace"
+    env:
+      - name: "HOST"
+        value: "0.0.0.0"
+      - name: "PORT"
+        value: "8080"
+      - name: "HOSTS"
+        value: "marketplace.chasesets.com"
+      - name: "PROXIES"
+        value: ""
+      - name: "PUBLIC_PROTO"
+        value: "https"
+      - name: "NODE_ENV"
+        value: "production"
+      - name: "DEPLOYMENT_ENVIRONMENT"
+        value: "production"
+      - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
+        value: ""
+      - name: "PLATFORM_API_ORIGIN"
+        value: ""
+      - name: "PLATFORM_INTERNAL_AUTH_SECRET"
+        secret: true
+        secretKey: "PLATFORM_INTERNAL_AUTH_SECRET"
+      - name: "STRIPE_PUBLISHABLE_KEY"
+        secret: true
+        secretKey: "STRIPE_PUBLISHABLE_KEY"
+      - name: "MARKETPLACE_WEB_ORIGIN"
+        value: "https://marketplace.chasesets.com"
+      - name: "CHASE_SETS_MARKETPLACE_INDEXING"
+        value: "false"
+      - name: "OBSERVABILITY_ENABLED"
+        value: "false"
+      - name: "OTEL_EXPORTER_OTLP_ENDPOINT"
+        value: ""
+      - name: "OTEL_EXPORTER_OTLP_HEADERS"
+        secret: true
+        secretKey: "OTEL_EXPORTER_OTLP_HEADERS"
+      - name: "OTEL_SERVICE_NAME"
+        value: "marketplace-corten"
+      - name: "OTEL_RESOURCE_ATTRIBUTES"
+        value: "cloud.provider=digitalocean,cloud.platform=kubernetes,chase_sets.environment_slug=production"
+    port: 8080
+    service:
+      type: "ClusterIP"
+      port: 8080
+    healthPath: "/health/ready"
+    livenessPath: "/health/live"
+    readinessProbe:
+      timeoutSeconds: 2
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "1"
+        memory: "512Mi"
+    podAnnotations: {}
+    podLabels: {}
+  public-corten:
+    enabled: true
+    kind: "service"
+    replicas: 1
+    image: ""
+    command: "exec /usr/local/bin/corten-pilot-public"
+    env:
+      - name: "HOST"
+        value: "0.0.0.0"
+      - name: "PORT"
+        value: "8080"
+      - name: "HOSTS"
+        value: "chasesets.com,www.chasesets.com"
+      - name: "PROXIES"
+        value: ""
+      - name: "PUBLIC_PROTO"
+        value: "https"
+      - name: "NODE_ENV"
+        value: "production"
+      - name: "DEPLOYMENT_ENVIRONMENT"
+        value: "production"
+      - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
+        value: ""
+      - name: "PLATFORM_API_ORIGIN"
+        value: ""
+      - name: "CHASE_SETS_PUBLIC_ORIGIN"
+        value: "https://chasesets.com"
+      - name: "PUBLIC_WEB_ORIGIN"
+        value: "https://chasesets.com"
+      - name: "CHASE_SETS_MARKETPLACE_ORIGIN"
+        value: "https://marketplace.chasesets.com"
+      - name: "CHASE_SETS_PUBLIC_INDEXING"
+        value: "true"
+      - name: "CHASE_SETS_M86_DEVELOPER_PORTAL_READY"
+        value: "false"
+      - name: "CHASE_SETS_DISCORD_INVITE_URL"
+        secret: true
+        secretKey: "CHASE_SETS_DISCORD_INVITE_URL"
+    port: 8080
+    service:
+      type: "ClusterIP"
+      port: 8080
+    healthPath: "/health/ready"
+    livenessPath: "/health/live"
+    readinessProbe:
+      timeoutSeconds: 2
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "1"
+        memory: "512Mi"
+    podAnnotations: {}
+    podLabels: {}
   platform-api:
     resources:
       requests:
@@ -81,3 +208,5 @@ components:
       - maxSkew: 1
         topologyKey: "kubernetes.io/hostname"
         whenUnsatisfiable: "ScheduleAnyway"
+  admin-web:
+    enabled: false

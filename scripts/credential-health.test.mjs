@@ -207,6 +207,19 @@ describe("credential health classifier (AC2)", () => {
     ]);
   });
 
+  it("retains the Bitwarden-only staging persona missing-from-scope warning", () => {
+    const raw = JSON.parse(readFileSync(".github/credential-inventory.json", "utf8"));
+    const name = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET";
+    const rawEntry = raw.secrets.find((secret) => secret.name === name);
+    expect(rawEntry.optional).not.toBe(true);
+    const inventory = inventoryOf([rawEntry]);
+    const report = classify(inventory, metadataOf({}));
+    expect(report.groups).toEqual([
+      expect.objectContaining({ name, level: "warning", reasons: ["missing-from-scope"] }),
+    ]);
+    expect(report.status).toBe("warning");
+  });
+
   it("warns on a live name that is not in the inventory for that scope", () => {
     const inventory = inventoryOf([entry("STRIPE_KEY")]);
     const report = classify(
@@ -1056,7 +1069,7 @@ function assertCredentialHealthWorkflow(workflow, inventory) {
   const check = liveness.steps.find((step) => step.name === "Check credential liveness");
   expect(check.run).toContain("node ./scripts/credential-health.mjs liveness");
   const exposed = inventory.entries
-    .filter((candidate) => candidate.liveness)
+    .filter((candidate) => candidate.scope.length > 0 && candidate.liveness)
     .flatMap((candidate) =>
       SPACES_LIVENESS_KINDS.includes(candidate.liveness.kind)
         ? [candidate, inventory.byName.get(candidate.pairedWith[0])]
@@ -1107,6 +1120,10 @@ describe("platform credential health workflow (AC4)", () => {
     [
       "a secret exposed to every row",
       (mutant) => (mutant.jobs.liveness.steps[1].env.PROJECTS_TOKEN = "${{ secrets.PROJECTS_TOKEN }}"),
+    ],
+    [
+      "an agent-only secret bound in the workflow",
+      (mutant) => (mutant.jobs.liveness.steps[1].env.SPACES_PROBE_ACCESS_ID = "${{ secrets.SPACES_PROBE_ACCESS_ID }}"),
     ],
     ["a report gated on success", (mutant) => delete mutant.jobs.report.if],
     [

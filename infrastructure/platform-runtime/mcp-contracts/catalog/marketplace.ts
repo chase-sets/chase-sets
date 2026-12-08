@@ -1,4 +1,5 @@
 import { agentOAuthScopesForPermissions } from "@chase-sets/auth-context";
+import { UCP_MCP_PRODUCT_CARDS_RESOURCE_URI } from "@chase-sets/platform-runtime/ucp-contracts";
 
 import {
   type McpJsonSchema,
@@ -303,6 +304,16 @@ const listingEvidencePolicyOutcomeInputProperty: McpJsonSchemaProperty = {
       "none",
       "required",
     ]),
+    certificateNumber: {
+      type: "object",
+      description:
+        "Optional Certificate Number Format for a graded Listing: digits only, with a count in this range. The rule must select at least one Option.",
+      additionalProperties: false,
+      properties: {
+        minimumDigits: integerProperty("Whole-number minimum digit count from 1 through 32."),
+        maximumDigits: integerProperty("Whole-number maximum digit count from 1 through 32, not below the minimum."),
+      },
+    },
   },
 };
 
@@ -654,6 +665,7 @@ export const marketplaceService = {
             purchaseLimits: listingPurchaseLimitsInputProperty,
             listingIdOverride: stringProperty("Optional deterministic listing id for idempotent handoffs."),
             idempotencyKey: idempotencyKeyProperty(),
+            requestHash: stringProperty("SHA-256 of the canonical Marketplace Listing command."),
             confirmationText: stringProperty("Exact user or policy confirmation text."),
             dryRun: booleanProperty("Validate the action without committing it."),
           },
@@ -664,6 +676,7 @@ export const marketplaceService = {
             "priceCurrencyCode",
             "quantityCap",
             "idempotencyKey",
+            "requestHash",
             "confirmationText",
           ],
         ),
@@ -688,10 +701,19 @@ export const marketplaceService = {
             priceCurrencyCode: stringProperty("Seller-authored three-letter ISO-4217 listing price currency code."),
             feeQuoteFingerprint: stringProperty("Current marketplace sales-fee quote fingerprint."),
             idempotencyKey: idempotencyKeyProperty(),
+            requestHash: stringProperty("SHA-256 of the canonical Marketplace Listing command."),
             confirmationText: stringProperty("Exact user or policy confirmation text."),
             dryRun: booleanProperty("Validate the action without committing it."),
           },
-          ["accountId", "listingId", "priceAmount", "priceCurrencyCode", "idempotencyKey", "confirmationText"],
+          [
+            "accountId",
+            "listingId",
+            "priceAmount",
+            "priceCurrencyCode",
+            "idempotencyKey",
+            "requestHash",
+            "confirmationText",
+          ],
         ),
         "listing",
         ["Use after reading the listing and confirming the current marketplace terms preview."],
@@ -712,10 +734,11 @@ export const marketplaceService = {
             listingId: stringProperty("Listing to publish."),
             feeQuoteFingerprint: stringProperty("Current marketplace sales-fee quote fingerprint."),
             idempotencyKey: idempotencyKeyProperty(),
+            requestHash: stringProperty("SHA-256 of the canonical Marketplace Listing command."),
             confirmationText: stringProperty("Exact user or policy confirmation text."),
             dryRun: booleanProperty("Validate the action without committing it."),
           },
-          ["accountId", "listingId", "idempotencyKey", "confirmationText"],
+          ["accountId", "listingId", "idempotencyKey", "requestHash", "confirmationText"],
         ),
         "listing",
         ["Use after confirming inventory, pricing, photos when required, and commercial terms."],
@@ -730,7 +753,13 @@ export const marketplaceService = {
         "Unpublish Listing",
         "Remove a listing from buyer discovery while keeping it seller-manageable.",
         "listings.manage",
-        mutationInput("listingId", "Listing to unpublish."),
+        objectSchema(
+          {
+            ...mutationInput("listingId", "Listing to unpublish.").properties,
+            requestHash: stringProperty("SHA-256 of the canonical Marketplace Listing command."),
+          },
+          [...(mutationInput("listingId", "Listing to unpublish.").required ?? []), "requestHash"],
+        ),
         "listing",
         ["Use when the seller wants to stop buyer discovery without withdrawing the listing permanently."],
       ),
@@ -1028,7 +1057,7 @@ export const marketplaceService = {
     {
       ...resource(
         "marketplace",
-        "ui://chase-sets/product-cards/v1.html",
+        UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
         "Product Cards Widget",
         "MCP Apps HTML template for in-chat marketplace product cards.",
         "listings.view",

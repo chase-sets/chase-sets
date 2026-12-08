@@ -1,16 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { createId, type AccountId, type TenantId, type UserId } from "@chase-sets/primitives/typed-ids";
 import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
-import { createStorageLocationAuthority } from "@chase-sets/inventory/server";
+import { identitySeedIds } from "@chase-sets/identity/server";
+import * as inventoryServer from "@chase-sets/inventory/server";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { isChannelsServices } from "@chase-sets/channels/server";
 import { module as channelsModule } from "@chase-sets/channels";
 import { createPlatformApiHost } from "../src/app";
-import { apiContextRegistry } from "../src/generated/api-context-registry";
-import { workerContextRegistry } from "../../platform-worker/src/generated/worker-context-registry";
+import { apiContextRegistry } from "../src/context-registry";
+import { workerContextRegistry } from "../../platform-worker/src/context-registry";
 import { createPlatformChannelSaleRecorder } from "../../platform-worker/src/channels-reconciliation-runners";
 import {
   createFakePaymentProcessorGateway,
@@ -18,19 +20,34 @@ import {
   createSandboxPostageLabelProvider,
 } from "../../platform-worker/src/test-support/provider-gateways";
 
-const stores = vi.hoisted(() => ({ current: undefined as unknown }));
+const stores = vi.hoisted((): { current?: PostgresEventStore } => ({}));
 const testContext: EventStoreContext = {
   tenantId: "tnt_channels_composition" as TenantId,
   audit: { performedByUserId: "usr_channels_composition" as UserId, forAccountId: "acc_owner" as AccountId },
 };
 vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chase-sets/event-core-postgres")>()),
-  createPostgresEventStore: () => stores.current,
+  createPostgresEventStore: () => {
+    if (!stores.current) throw new Error("Event store fixture missing");
+    return stores.current;
+  },
 }));
 
+function createStoreFixture() {
+  const memory = createInMemoryEventStore();
+  stores.current = {
+    ...memory.eventStore,
+    readStream: (input) => memory.eventStore.readStream(input),
+    appendToStreamInTransaction: (_client, input) => memory.eventStore.appendToStream(input),
+    appendToStreamsInTransaction: (_client, inputs) => memory.eventStore.appendToStreams!(inputs),
+    readStreamInTransaction: (_client, input) => memory.eventStore.readStream(input),
+  };
+  return memory;
+}
+
 describe("channels-services-production-ports", () => {
-  it("the API host without an Inventory pool reaches the named Channels createServices guard", () => {
-    stores.current = createInMemoryEventStore().eventStore;
+  it("the API host without an Inventory pool reaches the named Channels createServices guard", ({ onTestFinished }) => {
+    createStoreFixture();
     const unavailable = async (): Promise<never> => {
       throw new Error("composition must not query storage");
     };
@@ -39,6 +56,9 @@ describe("channels-services-production-ports", () => {
       apiContextRegistry.filter((entry) => entry.contextName !== "inventory").map((entry) => [entry.contextName, pool]),
     );
     const createServices = vi.spyOn(channelsModule, "createServices");
+    onTestFinished(() => {
+      createServices.mockRestore();
+    });
     expect(() =>
       createPlatformApiHost({
         pools,
@@ -49,16 +69,97 @@ describe("channels-services-production-ports", () => {
         },
       }),
     ).toThrow("Channels reconciliation requires the typed Inventory channelSaleRecorder host port.");
-    expect(createServices).toHaveBeenCalled();
-    createServices.mockRestore();
+    expect(createServices).toHaveBeenCalledTimes(1);
+    expect(createServices.mock.calls[0]?.[1]?.channelSaleRecorder).toBeUndefined();
+  });
+
+  it("binds the API's Inventory sale recorder once per command with generated and legacy seed accounts", async ({
+    onTestFinished,
+  }) => {
+    createStoreFixture();
+    const unavailable = async (): Promise<never> => {
+      throw new Error("sale recorder composition must not query storage");
+    };
+    const pool = { query: unavailable, connect: unavailable };
+    const inventoryPool = { ...pool };
+    const marketplacePool = { ...pool };
+    const pools = {
+      ...Object.fromEntries(apiContextRegistry.map((entry) => [entry.contextName, pool])),
+      inventory: inventoryPool,
+      marketplace: marketplacePool,
+    };
+    const createServices = vi.spyOn(channelsModule, "createServices");
+    const bindRecorder = vi.spyOn(inventoryServer, "createInventoryExternalChannelSaleRecorderForPool");
+    onTestFinished(() => {
+      createServices.mockRestore();
+      bindRecorder.mockRestore();
+    });
+
+    const outcome: inventoryServer.RecordExternalChannelSaleOutcome = {
+      code: "external-channel-sale-history-invalid",
+      saleStreamId: "synthetic-sale-stream",
+      reason: "empty-existing-stream",
+      eventIndex: null,
+    };
+    const failure = new Error("synthetic Inventory sale recorder failure");
+    const record = vi
+      .fn<inventoryServer.RecordExternalChannelSale>()
+      .mockResolvedValueOnce(outcome)
+      .mockRejectedValueOnce(failure);
+    bindRecorder.mockReturnValue(record);
+
+    createPlatformApiHost({
+      pools,
+      runtimeProfile: "public",
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        processorGateway: createFakePaymentProcessorGateway(),
+      },
+    });
+    expect(createServices).toHaveBeenCalledTimes(1);
+    const channelSaleRecorder = createServices.mock.calls[0]?.[1]?.channelSaleRecorder;
+    if (!channelSaleRecorder) throw new Error("Expected the mounted Channels sale recorder port.");
+    expect(bindRecorder).not.toHaveBeenCalled();
+
+    const first: inventoryServer.RecordExternalChannelSaleCommand = {
+      accountId: createId("acc"),
+      inventoryItemId: "synthetic-item",
+      storageLocationId: "synthetic-location",
+      saleKey: {
+        version: "v1",
+        providerKey: "tcgplayer",
+        sellerEnvironmentLineage: "synthetic-lineage",
+        orderLineIdentity: "synthetic-order-line",
+      },
+      requestedQuantity: 1,
+    };
+    const second = { ...first, accountId: identitySeedIds.demo.accountId };
+    await expect(channelSaleRecorder(first)).resolves.toBe(outcome);
+    await expect(channelSaleRecorder(second)).rejects.toBe(failure);
+
+    expect(bindRecorder).toHaveBeenCalledTimes(2);
+    expect(record).toHaveBeenCalledTimes(2);
+    for (const [index, command] of [first, second].entries()) {
+      const [writePool, context, consumerPool] = bindRecorder.mock.calls[index]!;
+      expect(writePool).toBe(inventoryPool);
+      expect(consumerPool).toBe(marketplacePool);
+      expect(context).toEqual({
+        tenantId: "tnt_channels_api",
+        audit: { performedByUserId: "usr_channels_api", forAccountId: command.accountId },
+      });
+      expect(record.mock.calls[index]?.[0]).toBe(command);
+    }
   });
 
   it.each(["platform-api", "platform-worker", "bootstrap"] as const)(
     "%s composes both real authorities and refuses unavailable storage with zero activation events",
     async (host) => {
-      const memory = createInMemoryEventStore();
-      stores.current = memory.eventStore;
-      const query = vi.fn(async () => ({ rows: [] }));
+      const memory = createStoreFixture();
+      const query = vi.fn<PgQueryable["query"]>(async <Row>(sql: string) => ({
+        rows: (sql.startsWith("SELECT store_id, incarnation")
+          ? [{ store_id: "channels", incarnation: "synthetic-channels-host-v1" }]
+          : []) as Row[],
+      }));
       const pool = { query, connect: async () => ({ query, release: () => {} }) };
       const pools = Object.fromEntries(apiContextRegistry.map((entry) => [entry.contextName, pool]));
       const processorGateway = createFakePaymentProcessorGateway();
@@ -78,7 +179,7 @@ describe("channels-services-production-ports", () => {
                 channelConnectionIdentityReader: { resolve: async () => null },
                 channelSaleRecorder: createPlatformChannelSaleRecorder(pool),
                 storageLocationAuthority: {
-                  resolve: createStorageLocationAuthority(pool).resolveStorageLocationAuthority,
+                  resolve: inventoryServer.createStorageLocationAuthority(pool).resolveStorageLocationAuthority,
                 },
               },
             })

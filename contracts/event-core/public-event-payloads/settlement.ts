@@ -1,6 +1,7 @@
 // Settlement-owned public event payloads.
-import type { AccountId } from "../../primitives/typed-ids";
+import type { AccountId, PayoutId } from "../../primitives/typed-ids";
 import type { AccountLinkageClearedPayload, AccountLinkageFlaggedPayload } from "../account-linkage-facts";
+import type { PayoutReviewHoldPayload } from "../payout-review-hold-facts";
 import type {
   ProtectionCoverageRejectedV1Payload,
   ProtectionCoverageReservedV1Payload,
@@ -120,7 +121,20 @@ export type SettlementSupportHoldConsumedPayload = SettlementSupportHoldFactEnve
     resolutionType: string;
   }>;
 
+export type PayoutCompletedPayload = Readonly<{
+  payoutId: PayoutId;
+  accountId: AccountId;
+  providerStatus: string | null;
+  amount: string;
+  requestedAmount: string;
+  feeAmount: string;
+  netAmount: string;
+  notificationEmail: string | null;
+  completedAt: string;
+}>;
+
 export type SettlementEventPayloads = Readonly<{
+  "settlement.payout.completed": PayoutCompletedPayload;
   "settlement.account-linkage.flagged": AccountLinkageFlaggedPayload;
   "settlement.account-linkage.cleared": AccountLinkageClearedPayload;
   "settlement.payout-readiness.recorded": PayoutReadinessRecordedPayload;
@@ -136,4 +150,6 @@ export type SettlementEventPayloads = Readonly<{
   "settlement.support-hold.placed.v1": SettlementSupportHoldPlacedPayload;
   "settlement.support-hold.released.v1": SettlementSupportHoldReleasedPayload;
   "settlement.support-hold.consumed.v1": SettlementSupportHoldConsumedPayload;
+  "settlement.payout-review-hold.placed": PayoutReviewHoldPayload;
+  "settlement.payout-review-hold.released": PayoutReviewHoldPayload;
 }>;

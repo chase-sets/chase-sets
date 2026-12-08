@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError as CatalogApiError } from "../support/shell-support/api/client";
 import IntegrationsRoute, { action, loader } from "../routes/admin/integrations";
+import ScopeDetailRoute from "../routes/admin/scope-detail";
 import { loader as providersLoader, action as providerDetailAction } from "../routes/admin/catalog-provider-detail";
 import { action as governanceAction } from "../routes/admin/integrations-governance";
-import type { CatalogIntegrationsCommandResult } from "../support/route-support/admin-integrations/integrations-command-result";
+import type { CatalogIntegrationsCommandResult } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../features/source-observations/ui/primary-workbench-read-model";
 import { parseCatalogPrimaryWorkbenchRouteContext } from "../features/source-observations/ui/primary-workbench-route-context";
 import { catalogPrimaryWorkbenchSourceOptionHref } from "../features/source-observations/ui/primary-workbench-source-option-refresh";
@@ -18,16 +18,20 @@ import {
   profileReview,
   sourceObservationListItem,
   sourceObservationScope,
+  syntheticPromotionReceipt,
 } from "../features/source-observations/ui/primary-workbench-test-fixtures";
 import type { CatalogIntegrationControlPlaneUnitReadiness } from "../features/source-observations/ui/contracts";
 import { isActionAvailable } from "../features/source-observations/ui/admin-control-plane/import-to-promotion/command-controls";
 import { catalogPrimaryWorkbenchHref } from "../features/source-observations/ui/primary-workbench-route-context";
 import type { CatalogDeferredAttentionQueueResult } from "../features/attention-queue/api/contracts";
 import { catalogAttentionQueueReadModelFixture } from "../features/attention-queue/api/attention-queue-test-fixtures";
+import {
+  buildCatalogAliasReviewReadModel,
+  type CatalogAliasReviewFilter,
+} from "../features/alias-equivalence/api/alias-review-admin-contracts";
 
 import {
   actionRequest,
-  aliasReviewReadModel,
   lifecycleConfirmationValue,
   redirectLocation,
   lorcastLorcanaProfileReview,
@@ -52,6 +56,7 @@ const {
   mockUseNavigate,
   mockUseRouteLoaderData,
   mockUseActionData,
+  mockUseNavigation,
 } = vi.hoisted(() => ({
   mockCreateCatalogRequestApiClient: vi.fn(),
   mockIsTransientAuthResolutionError: vi.fn(),
@@ -60,6 +65,7 @@ const {
   mockUseNavigate: vi.fn(),
   mockUseRouteLoaderData: vi.fn(),
   mockUseActionData: vi.fn(),
+  mockUseNavigation: vi.fn(),
 }));
 
 vi.mock("react-router", async () => {
@@ -70,6 +76,9 @@ vi.mock("react-router", async () => {
     useNavigate: () => mockUseNavigate,
     useRouteLoaderData: mockUseRouteLoaderData,
     useActionData: mockUseActionData,
+    useNavigation: mockUseNavigation,
+    useLocation: () => ({ pathname: "/catalog/integrations", search: "", hash: "", key: "synthetic-daily" }),
+    useFetcher: () => ({ state: "idle", data: undefined, load: () => undefined }),
     // The import-jobs module polls live progress via useRevalidator and the daily
     // import-context form submits context changes via useSubmit; outside a data
     // router (this bare render) both need a stub so the workbench still renders.
@@ -78,9 +87,15 @@ vi.mock("react-router", async () => {
   };
 });
 
-vi.mock("../support/request-support/api-client", () => ({
-  createCatalogRequestApiClient: mockCreateCatalogRequestApiClient,
-}));
+vi.mock("../support/request-support/api-client", async () => {
+  const { withCatalogSurfaceReads } = await vi.importActual<
+    typeof import("../features/source-observations/tests/integrations-surface-read-test-client")
+  >("../features/source-observations/tests/integrations-surface-read-test-client");
+  return {
+    createCatalogRequestApiClient: (request: Request) =>
+      withCatalogSurfaceReads(mockCreateCatalogRequestApiClient(request), request),
+  };
+});
 
 vi.mock("@chase-sets/platform-runtime/auth", () => ({
   isTransientAuthResolutionError: mockIsTransientAuthResolutionError,
@@ -88,16 +103,61 @@ vi.mock("@chase-sets/platform-runtime/auth", () => ({
 }));
 
 describe("Catalog integrations route", () => {
+  // The returned answer, not receipt coverage, owns the offer.
+  it.each([
+    [true, "partial", "fresh", false],
+    [false, "complete", "stale", true],
+    [undefined, "complete", "stale", true],
+  ] as const)("renders verdict %s with %s receipt as %s", (verdict, coverage, state, disabled) => {
+    const requestUrl =
+      "https://admin.example/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1&profileVersion=2026.06.04";
+    const data = loaderData({
+      requestUrl,
+      readModel: buildCatalogPrimaryWorkbenchReadModelForSurface("health", {
+        requestUrl,
+        scopes: { items: [sourceObservationScope()], total: 1, count: 1 },
+        profileReviews: { items: [profileReview({ active: true, lifecycle: "active" })], total: 1, count: 1 },
+        reviewObservations: { items: [sourceObservationListItem()], total: 1, count: 1 },
+        controlPlaneOverview: null,
+        canManageCatalog: true,
+      }),
+    });
+    const receipt = syntheticPromotionReceipt();
+    receipt.selection.observationIds = [];
+    receipt.preview.validation.coverage = coverage;
+    mockUseLoaderData.mockReturnValue(data);
+    mockUseRouteLoaderData.mockReturnValue({ actor: { permissions: ["catalog.view", "catalog.manage"] } });
+    mockUseActionData.mockReturnValue({
+      feedback: { status: "success", intent: "observation.promote", result: "preview-ready" },
+      context: { ...data.readModel.routeContext, selectedObservationIds: [], promotionPreviewId: receipt.previewId },
+      promotionReceipt: receipt,
+      promotionCommandPreview: data.readModel.actions.find((entry) => entry.key === "observation.promote")
+        ?.commandPreview,
+      promotionPreviewVerdict: { previewCommittable: verdict, currentFingerprint: receipt.preview.fingerprint },
+    });
+    render(<IntegrationsRoute />);
+    const stage = document.querySelector<HTMLButtonElement>('[data-catalog-import-workflow-stage="create-items"]')!;
+    if (stage.getAttribute("aria-expanded") !== "true") fireEvent.click(stage);
+    expect(document.querySelector(`[data-catalog-promotion-receipt-state="${state}"]`)).not.toBeNull();
+    expect(screen.getByLabelText(/I confirm this will promote/).hasAttribute("disabled")).toBe(disabled);
+    if (!disabled) fireEvent.click(screen.getByLabelText(/I confirm this will promote/));
+    expect(screen.getByRole("button", { name: "Create or update Catalog Items" }).hasAttribute("disabled")).toBe(
+      disabled,
+    );
+  });
+
   afterEach(() => {
     cleanup();
     mockUseLoaderData.mockReset();
     mockUseNavigate.mockReset();
     mockUseRouteLoaderData.mockReset();
     mockUseActionData.mockReset();
+    mockUseNavigation.mockReset();
   });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseNavigation.mockReturnValue({ state: "idle" });
     mockIsTransientAuthResolutionError.mockReturnValue(false);
     mockResolveActorFromAuthApi.mockResolvedValue({
       permissions: ["catalog.view", "catalog.manage"],
@@ -161,7 +221,6 @@ describe("Catalog integrations route", () => {
     mockUseActionData.mockReturnValue({
       feedback: { status: "success", intent: "scope.import", result: "job-queued" },
       context: { section: "import-to-promotion" },
-      section: "import-to-promotion",
     });
 
     render(<IntegrationsRoute />);
@@ -180,7 +239,6 @@ describe("Catalog integrations route", () => {
     mockUseActionData.mockReturnValue({
       feedback: { status: "error", intent: "scope.sync", result: "catalog-sync-blocked" },
       context: { section: "import-to-promotion" },
-      section: "import-to-promotion",
     });
 
     render(<IntegrationsRoute />);
@@ -189,33 +247,161 @@ describe("Catalog integrations route", () => {
     expect(screen.getByText(/Catalog sync could not start for the selected provider scope/i)).toBeTruthy();
   });
 
-  it("replaces the daily URL when preview-ready action data carries a routable checkpoint", async () => {
+  it.each(["daily", "scope-detail"] as const)(
+    "renders the held API sentinel and token-free three-page links on %s",
+    (route) => {
+      const requestUrl =
+        "https://admin.example/catalog/integrations?providerKey=tcgdex&promotionPreviewId=sentinel-token&reviewOffset=25";
+      const data = loaderData({ requestUrl });
+      const base = data.readModel;
+      const heldStages = base.flow.stages.map((stage) => ({
+        ...stage,
+        state: stage.key === "run-sync" ? ("current" as const) : ("blocked" as const),
+      }));
+      const readModel = {
+        ...base,
+        flow: {
+          ...base.flow,
+          openStage: "run-sync" as const,
+          openStageWithHeldPreview: "review-changes" as const,
+          stagesByOpenStage: { ...base.flow.stagesByOpenStage, "review-changes": heldStages },
+        },
+        sourceObservationReview: {
+          ...base.sourceObservationReview,
+          pagination: {
+            ...base.sourceObservationReview.pagination,
+            limit: 25,
+            offset: 25,
+            total: 75,
+            previousCursor: "offset:0",
+            nextCursor: "offset:50",
+            previousHref:
+              "/catalog/integrations?section=source-observation-review&sentinel=previous&promotionPreviewId=sentinel-token",
+            nextHref:
+              "/catalog/integrations?section=source-observation-review&sentinel=next&promotionPreviewId=sentinel-token",
+          },
+          statusFilters: base.sourceObservationReview.statusFilters.map((filter) => ({
+            ...filter,
+            href: `${filter.href}&promotionPreviewId=sentinel-token`,
+          })),
+        },
+      };
+      const journey = { ...data, readModel };
+      mockUseLoaderData.mockReturnValue(
+        route === "daily"
+          ? journey
+          : {
+              scope: {
+                scopeRecordId: "sentinel",
+                productDomain: "pokemon",
+                scopeKind: "expansion",
+                name: "Synthetic scope",
+                referenceTypeKey: "expansion",
+                referenceRecordId: "sentinel",
+                referenceRecordKey: "sentinel",
+                parentScopeRecordId: null,
+                productLineScopeRecordId: null,
+                seriesScopeRecordId: null,
+                releaseDate: null,
+                officialSetCode: null,
+                languageEditions: [],
+                lifecycleStatus: "active",
+                updatedAt: "2026-07-14T12:00:00Z",
+                promotionReadiness: "ready",
+                syncFreshness: "fresh",
+              },
+              journey,
+              languageEditions: null,
+              journeyOverview: {
+                scopeRecordId: "sentinel",
+                condition: "empty",
+                stages: [],
+                editionCount: 0,
+                linkedEditionCount: 0,
+                pendingCandidateCount: 0,
+                promotionReadiness: "live",
+                syncFreshness: "fresh",
+              },
+              coverageMatrix: null,
+              candidateReviewJobs: null,
+            },
+      );
+      mockUseRouteLoaderData.mockReturnValue({ actor: { permissions: ["catalog.view", "catalog.manage"] } });
+      mockUseActionData.mockReturnValue({
+        feedback: { status: "success", intent: "observation.promote", result: "preview-ready" },
+        context: parseCatalogPrimaryWorkbenchRouteContext(requestUrl),
+        promotionReceipt: syntheticPromotionReceipt(),
+      });
+      render(route === "daily" ? <IntegrationsRoute /> : <ScopeDetailRoute />);
+      const progress = screen.getAllByRole("list", { name: "Progress" }).at(-1)!;
+      expect(progress.querySelector('[aria-current="step"]')?.textContent).toContain("Run sync");
+      const previous = document.querySelector<HTMLAnchorElement>('a[rel="prev"]');
+      const next = document.querySelector<HTMLAnchorElement>('a[rel="next"]');
+      expect(previous).not.toBeNull();
+      expect(next).not.toBeNull();
+      for (const link of [previous!, next!]) {
+        const url = new URL(link.href);
+        expect(url.searchParams.has("promotionPreviewId")).toBe(false);
+        expect(url.searchParams.has("sentinel")).toBe(true);
+        expect(url.pathname).toBe(route === "daily" ? "/catalog/integrations" : "/catalog/scopes/sentinel");
+      }
+      expect(mockUseNavigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retains Preview evidence in place without navigating or putting its token in links", () => {
     const scopes = { items: [sourceObservationScope()], total: 1, count: 1 };
     const profileReviews = { items: [profileReview({ active: true, lifecycle: "active" })], total: 1, count: 1 };
     const requestUrl =
       "https://admin.example/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1&profileVersion=2026.06.04";
-    mockUseLoaderData.mockReturnValue(loaderData({ data: scopes, profileReviews, requestUrl, commandFeedback: null }));
+    const data = loaderData({ data: scopes, profileReviews, requestUrl, commandFeedback: null });
+    mockUseLoaderData.mockReturnValue(data);
     mockUseRouteLoaderData.mockReturnValue({
       actor: { permissions: ["catalog.view", "catalog.manage"] },
     });
+    const receipt = syntheticPromotionReceipt({ previewId: "preview_001" });
     mockUseActionData.mockReturnValue({
       feedback: { status: "success", intent: "observation.promote", result: "preview-ready" },
       context: parseCatalogPrimaryWorkbenchRouteContext(
         `${requestUrl}&selectedObservationIds=obs_001&promotionPreviewId=preview_001`,
       ),
-      section: "import-to-promotion",
+      promotionReceipt: receipt,
+      promotionCommandPreview: data.readModel.actions.find((entry) => entry.key === "observation.promote")
+        ?.commandPreview,
     });
 
-    render(<IntegrationsRoute />);
-
-    await waitFor(() => expect(mockUseNavigate).toHaveBeenCalledTimes(1));
-    const [href, options] = mockUseNavigate.mock.calls[0] ?? [];
-    const target = new URL(String(href), "https://admin.example");
-    expect(options).toEqual({ replace: true });
-    expect(target.pathname).toBe("/catalog/integrations");
-    expect(target.searchParams.get("selectedObservationIds")).toBe("obs_001");
-    expect(target.searchParams.get("promotionPreviewId")).toBe("preview_001");
-    expect(target.searchParams.get("commandResult")).toBe("preview-ready");
+    const { rerender } = render(<IntegrationsRoute />);
+    const disclosure = screen
+      .getAllByRole("button", { name: /Preview promotion/ })
+      .find((button) => button.hasAttribute("aria-expanded"));
+    expect(disclosure).toBeTruthy();
+    fireEvent.click(disclosure!);
+    const receiptNode = document.querySelector(
+      '[data-catalog-promotion-receipt="source-observation-promotion-receipt/v1"]',
+    );
+    expect(receiptNode).not.toBeNull();
+    expect(receiptNode?.querySelector('[data-catalog-receipt-field="previewId"]')?.textContent).toBe("preview_001");
+    expect(receiptNode?.querySelector('[data-catalog-receipt-field="preview.fingerprint"]')?.textContent).toBe(
+      receipt.preview.fingerprint,
+    );
+    const executeToken = document
+      .querySelector<HTMLInputElement>('form input[name="promotionPhase"][value="execute"]')
+      ?.form?.querySelector<HTMLInputElement>('input[name="promotionPreviewId"]');
+    expect(executeToken?.value).toBe(receipt.previewId);
+    expect(mockUseNavigate).not.toHaveBeenCalled();
+    for (const link of document.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+      expect(link.href).not.toContain("promotionPreviewId");
+      expect(link.href).not.toContain(receipt.previewId);
+    }
+    mockUseNavigation.mockReturnValue({ state: "submitting" });
+    rerender(<IntegrationsRoute />);
+    expect(
+      document
+        .querySelector("[data-catalog-promotion-receipt-state]")
+        ?.getAttribute("data-catalog-promotion-receipt-state"),
+    ).toBe("stale");
+    expect(screen.getByLabelText(/I confirm this will promote/).hasAttribute("disabled")).toBe(true);
+    expect(mockUseNavigate).not.toHaveBeenCalled();
   });
 
   it("round-trips a submitted promotion through its routable job id to the rendered durable outcome", async () => {
@@ -271,8 +457,7 @@ describe("Catalog integrations route", () => {
       importScope: "en:3:base:base1",
       profileVersion: "2026.06.04",
       selectedObservationIds: "obs_001",
-      promotionPreviewId:
-        "preview-tcgdex_tcgdex_pokemon_card_import_en_3_base_base1_2026.06.04_en_base1_all_none_obs_001-1-1-no-fingerprint-publishable-complete.blocked0.811c9dc5",
+      promotionPreviewId: "spp1.round-trip",
     });
     const routedHref = actionResponse.headers.get("Location") ?? "";
     expect(new URL(routedHref, "https://admin.example").searchParams.get("jobId")).toBe("job_promote_round_trip");
@@ -472,32 +657,149 @@ describe("Catalog integrations route", () => {
     );
   });
 
-  it("retries transient auth resolution before rendering the shared importer", async () => {
+  it("takes catalog.manage from the Catalog API's surface read without resolving the actor in the loader", async () => {
+    // The Catalog API decides catalog.manage from its own request actor, so a
+    // warming auth API in the admin loader can no longer deny the importer.
     const scopes = { items: [sourceObservationScope()], total: 1, count: 1 };
     const profileReviews = { items: [profileReview({ active: true, lifecycle: "active" })], total: 1, count: 1 };
-    const transientAuthError = new Error("auth api warming");
-    mockIsTransientAuthResolutionError.mockImplementation((error) => error === transientAuthError);
-    mockResolveActorFromAuthApi
-      .mockRejectedValueOnce(transientAuthError)
-      .mockResolvedValueOnce({ permissions: ["catalog.view", "catalog.manage"] });
+    const requestUrl = "https://admin.example/catalog/integrations?providerKey=tcgdex";
+    mockIsTransientAuthResolutionError.mockReturnValue(true);
+    mockResolveActorFromAuthApi.mockRejectedValue(new Error("auth api warming"));
+    const getCatalogPrimaryWorkbenchSurface = vi.fn().mockResolvedValue({
+      readModel: buildCatalogPrimaryWorkbenchReadModelForSurface("daily", {
+        requestUrl,
+        scopes,
+        profileReviews,
+        controlPlaneOverview: null,
+        canManageCatalog: true,
+      }),
+      readModelFailures: [],
+      catalogSyncScope: null,
+    });
     mockCreateCatalogRequestApiClient.mockReturnValue({
-      listSourceObservationIntegrationScopes: vi.fn().mockResolvedValue(scopes),
-      listSourceObservationProviderProfiles: vi.fn().mockResolvedValue(profileReviews),
-      getCatalogIntegrationControlPlaneOverview: vi.fn().mockResolvedValue(null),
-      listSourceObservations: vi.fn().mockResolvedValue({ items: [], total: 0, count: 0 }),
+      getCatalogPrimaryWorkbenchSurface,
+      getCatalogPrimaryWorkbenchDeferredImportPreview: vi.fn().mockResolvedValue(null),
+      getCatalogPrimaryWorkbenchDeferredSourceOptions: vi.fn().mockRejectedValue(new Error("not under test")),
       recordCatalogControlPlaneEvent: vi.fn().mockResolvedValue({ status: "recorded" }),
     });
 
     const routeData = await loader({
-      request: new Request("https://admin.example/catalog/integrations?providerKey=tcgdex"),
+      request: new Request(requestUrl),
       params: {},
       context: {},
     } as Parameters<typeof loader>[0]);
 
-    expect(mockResolveActorFromAuthApi).toHaveBeenCalledTimes(2);
+    expect(getCatalogPrimaryWorkbenchSurface).toHaveBeenCalledWith("daily", "/catalog/integrations?providerKey=tcgdex");
+    expect(mockResolveActorFromAuthApi).not.toHaveBeenCalled();
     expect(
       routeData.readModel.actions.find((actionEntry) => actionEntry.key === "scope.import")?.blockers,
     ).not.toContain("permission-denied");
+  });
+
+  it("reopens the accepted alias from the filtered Integrations route", async () => {
+    const proposedAlias = "Synthetic Expansion Alias";
+    const observedAt = "2026-06-16T00:00:00.000Z";
+    const filter = {
+      providerKey: "tcgdex",
+      sourceProfileVersion: "2026.06.03",
+      aliasType: "set-equivalent",
+      reviewStatuses: ["accepted"],
+      observationId: null,
+      targetKind: "reference-record",
+      targetId: "ref_synthetic_expansion",
+    } as const satisfies CatalogAliasReviewFilter;
+    const requestedFilters = {
+      providerKey: filter.providerKey,
+      aliasType: filter.aliasType,
+      reviewStatuses: filter.reviewStatuses.join(","),
+      targetKind: filter.targetKind,
+      targetId: filter.targetId,
+    };
+    const requestUrl = new URL("https://admin.example/catalog/integrations");
+    requestUrl.search = new URLSearchParams({
+      ...requestedFilters,
+      profileVersion: filter.sourceProfileVersion,
+    }).toString();
+    const getCatalogAliasReviewReadModel = vi.fn().mockResolvedValue(
+      buildCatalogAliasReviewReadModel({
+        generatedAt: observedAt,
+        filter,
+        candidateRows: [
+          {
+            alias_hash: "synthetic_accepted_hash",
+            target_kind: filter.targetKind,
+            target_id: filter.targetId,
+            target_key: "expansion",
+            alias_text: proposedAlias,
+            normalized_alias_text: proposedAlias.toLowerCase(),
+            alias_language_code: "en",
+            source_language_code: "zh-TW",
+            alias_type: filter.aliasType,
+            confidence: "high",
+            review_status: "accepted",
+            provider_key: filter.providerKey,
+            observation_id: null,
+            source_category: "provider-same-id-localized-endpoint",
+            source_profile_key: "pokemon-tcg",
+            source_profile_version: filter.sourceProfileVersion,
+            mapping_fingerprint: "synthetic-fingerprint",
+            evidence: { providerId: "synthetic-set", evidenceKind: "set-id", nativeName: "Synthetic Native Name" },
+            first_observed_at: observedAt,
+            updated_at: observedAt,
+          },
+        ],
+        catalogItemAliasRows: [],
+        referenceRecordAliasRows: [],
+      }),
+    );
+    mockCreateCatalogRequestApiClient.mockReturnValue({
+      getCatalogPrimaryWorkbenchSurface: vi.fn().mockResolvedValue({
+        readModel: buildCatalogPrimaryWorkbenchReadModelForSurface("daily", {
+          requestUrl: requestUrl.href,
+          scopes: { items: [], total: 0, count: 0 },
+          profileReviews: { items: [], total: 0, count: 0 },
+          controlPlaneOverview: null,
+          canManageCatalog: true,
+        }),
+        readModelFailures: [],
+        catalogSyncScope: null,
+      }),
+      getCatalogAliasReviewReadModel,
+    });
+    mockUseLoaderData.mockReturnValue(
+      await loader({ request: new Request(requestUrl), params: {}, context: {} } as Parameters<typeof loader>[0]),
+    );
+    mockUseRouteLoaderData.mockReturnValue({ actor: { permissions: ["catalog.view", "catalog.manage"] } });
+
+    expect(getCatalogAliasReviewReadModel).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(new URLSearchParams(getCatalogAliasReviewReadModel.mock.calls[0]?.[0]))).toEqual({
+      ...requestedFilters,
+      sourceProfileVersion: filter.sourceProfileVersion,
+    });
+
+    await act(async () => {
+      render(<IntegrationsRoute />);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Review changes/ }));
+    });
+    const disclosureName = /^All-scopes alias review.*0 pending alias candidates$/;
+    const trigger = screen.getByRole("button", { name: disclosureName, expanded: false });
+    expect(screen.queryByRole("cell", { name: new RegExp(proposedAlias) })).toBeNull();
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    const panel = screen.getByRole("region", { name: disclosureName });
+    const candidate = within(panel).getByRole("cell", { name: new RegExp(proposedAlias) });
+    const row = within(candidate.closest("tr")!);
+    expect(row.getByRole("cell", { name: "accepted" })).toBeTruthy();
+    fireEvent.click(row.getByRole("button", { name: "Evidence" }));
+
+    const evidence = within(screen.getByRole("dialog", { name: `Evidence for ${proposedAlias}` }));
+    for (const value of ["synthetic-set", "set-id", "zh-TW", filter.sourceProfileVersion]) {
+      expect(evidence.getByText(value, { exact: true })).toBeTruthy();
+    }
   });
 
   // ---------------------------------------------------------------------------
@@ -654,6 +956,54 @@ describe("Catalog integrations route", () => {
     expect(rejectButtons.length).toBeGreaterThan(0);
     expect(acceptButtons.map((button) => button.disabled)).toEqual(acceptButtons.map(() => true));
     expect(rejectButtons.map((button) => button.disabled)).toEqual(rejectButtons.map(() => true));
+  });
+
+  it("labels exact cohort totals beyond the summary window without page links on the daily mount", async () => {
+    const queue = catalogAttentionQueueReadModelFixture(undefined, undefined, {
+      cohorts: { "alias-candidate": { total: 5027 } },
+    });
+    // Even a result that carried navigation would not add page links here.
+    await renderDailyRouteWithAttention(
+      Promise.resolve({
+        status: "ready",
+        readModel: queue,
+        navigation: { pathname: "/catalog/integrations", search: "providerKey=tcgdex" },
+      }),
+    );
+
+    expect(await screen.findByText("5,028 need you")).toBeTruthy();
+    const aliasCoverage = document.querySelector<HTMLElement>('[data-attention-coverage-kind="alias-candidate"]');
+    expect(aliasCoverage?.textContent).toContain("Showing 1 of 5,027");
+    expect(queue.coverage["alias-candidate"].nextOffset).toBe(1);
+    expect(document.querySelectorAll("[data-attention-page]")).toHaveLength(0);
+    expect(screen.queryByText(/at least/i)).toBeNull();
+    // Action keys are unchanged by the window.
+    expect(attentionCommandButtons("alias.accept").length).toBeGreaterThan(0);
+    expect(attentionCommandButtons("alias.reject").length).toBeGreaterThan(0);
+  });
+
+  it("labels an incomplete job snapshot as at least N and an incomplete zero as unknown work", async () => {
+    const bounded = catalogAttentionQueueReadModelFixture(undefined, undefined, {
+      cohorts: { "import-job": { totalKind: "lower-bound" } },
+    });
+    await renderDailyRouteWithAttention(Promise.resolve({ status: "ready", readModel: bounded }));
+    expect(await screen.findByText("At least 2 need you")).toBeTruthy();
+    expect(screen.getAllByText("Some import jobs could not be checked.").length).toBeGreaterThan(0);
+    expect(screen.queryByText(ATTENTION_EMPTY_TITLE)).toBeNull();
+    cleanup();
+
+    const incompleteZero = catalogAttentionQueueReadModelFixture([], undefined, {
+      cohorts: { "import-job": { totalKind: "lower-bound" } },
+    });
+    await renderDailyRouteWithAttention(Promise.resolve({ status: "ready", readModel: incompleteZero }));
+    expect(await screen.findByText("At least 0 need you")).toBeTruthy();
+    expect(document.querySelector('[data-attention-incomplete="true"]')?.textContent).toContain(
+      "Some import jobs could not be checked.",
+    );
+    expect(screen.queryByText(ATTENTION_EMPTY_TITLE)).toBeNull();
+    expect(screen.queryByText(/running itself/i)).toBeNull();
+    expect(screen.queryByText(ATTENTION_UNAVAILABLE_TITLE)).toBeNull();
+    expect(attentionSlotMarkers()).toEqual({ panel: 1, unavailable: 0, loading: 0 });
   });
 
   it("contains rejected supplementary slots without unmounting the workbench", async () => {

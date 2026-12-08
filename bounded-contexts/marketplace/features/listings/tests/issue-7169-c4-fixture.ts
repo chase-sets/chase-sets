@@ -1,6 +1,7 @@
 import type { InventoryDraftListingMessage } from "@chase-sets/inventory-draft-listing";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { InventoryDraftListingCreator } from "@chase-sets/inventory/server";
+import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
+import type { MarketplaceListingServices } from "../api/runtime";
 
 export const draftContext = {
   tenantId: "tnt_c4",
@@ -43,12 +44,54 @@ export function draftMessage(): InventoryDraftListingMessage {
   };
 }
 
-export function directPortInput(): Parameters<InventoryDraftListingCreator>[0] {
+/** The Resolved Product Measure of the draft's Product; a native Listing cannot be created without it. */
+export function draftProductMeasure(): ProductMeasureSnapshot {
+  const { catalogItemId, productId, selectedOptions } = draftMessage().snapshot;
+  return {
+    catalogItemId,
+    productId,
+    selectedOptions,
+    measureVersion: "pm_c4",
+    unitLengthInches: 3.5,
+    unitWidthInches: 2.5,
+    unitHeightInches: 0.01,
+    unitWeightOunces: 0.1,
+    physicalFlags: ["bendable"],
+    stackBehavior: "stackable-thickness",
+    source: "profile",
+    confidence: "measured",
+  };
+}
+
+/** The snapshot-draft fields the Inventory draft consumer forwards; a Marketplace rename breaks this Pick. */
+export type InventorySnapshotDraftInput = Pick<
+  Parameters<MarketplaceListingServices["createBatchDraftListingFromInventorySnapshot"]>[0],
+  | "accountId"
+  | "importBatchId"
+  | "importRowId"
+  | "inventoryItemId"
+  | "listingIdOverride"
+  | "catalogItemId"
+  | "productId"
+  | "selectedOptions"
+  | "storageLocationId"
+  | "storageLocationName"
+  | "shipFromCode"
+  | "shipFromAddress"
+  | "totalQuantity"
+  | "acquisitionCostAmount"
+  | "acquisitionCostCurrencyCode"
+  | "priceAmount"
+  | "priceCurrencyCode"
+  | "quantityCap"
+>;
+
+export function directPortInput(): InventorySnapshotDraftInput {
   const { committedAt: _committedAt, ...snapshot } = draftMessage().snapshot;
   return {
     ...snapshot,
     selectedOptions: [...snapshot.selectedOptions].reverse(),
     accountId: draftMessage().authority.accountId,
     listingIdOverride: "lst_c4_1" as never,
-  } satisfies Parameters<InventoryDraftListingCreator>[0];
+  } satisfies InventorySnapshotDraftInput;
 }

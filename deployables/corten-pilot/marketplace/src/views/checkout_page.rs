@@ -10,6 +10,12 @@
 //! change to a delivery, shipping or payment field marks the page, whose stylesheet then shows
 //! "Totals need refresh" and Update totals in place of Pay now (marketplace's `markReviewStale`).
 //!
+//! A new card is the exception, as on marketplace's page since chase-sets/chase-sets#11670: with
+//! Stripe's key set, the payment step mounts Stripe's fields for the quoted amount (`DeferredCard`),
+//! Pay now stays off until they are ready, and pressing it has Stripe turn the card into a
+//! confirmation token that the form then posts, so Checkout confirms the payment as it starts it.
+//! Without the script Stripe's fields cannot load, and Pay now stays off.
+//!
 //! A purchase intent's page has no payment step, totals to refresh or notices: its summary prices
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
@@ -19,28 +25,35 @@ use crate::{
     api::{FulfillmentPreview, SessionLine},
     app::url,
     checkout::{
-        CheckoutForm, ConfirmationScreen, Edit, MANUAL, Notice, Place, Recovery, SHIPPING, Screen, signature, support_reference,
+        CheckoutForm, ConfirmationScreen, ContactProblem, DeferredCard, Edit, MANUAL, Notice, Place, Recovery, SHIPPING, Screen,
+        signature, support_reference,
     },
-    text::CheckoutMsg,
+    text::{CheckoutMsg, PaymentMsg, Pilot},
 };
-
-corten::script::script!(pub mod handlers = "checkout_page.js");
+use platform::{
+    numeric_value::MoneyDisplay,
+    ui::steps::{Step, StepState, Steps as KitSteps, StepsLayout},
+};
 
 /// The checkout form, which the bar's Pay now also submits.
 #[derive(Id, Clone, Copy)]
 pub struct CheckoutFormId;
 
+/// Why a guest's contact email was not saved, which the email field names.
+#[derive(Id, Clone, Copy)]
+pub struct ContactEmailErrorId;
+
 /// An amount in dollars (`formatMoney(.., "USD")`), or the amount as sent when it is not money.
-fn money(t: CheckoutMsg, amount: &str) -> String {
+fn money(t: CheckoutMsg, amount: &str) -> MoneyDisplay {
     match (platform::money::decimal(amount), Currency::parse("USD")) {
-        (Some(value), Some(usd)) => t.money(value, usd).to_string(),
-        _ => amount.to_owned(),
+        (Some(value), Some(usd)) => MoneyDisplay::Formatted(t.money(value, usd).to_string()),
+        _ => MoneyDisplay::Fallback(amount.to_owned()),
     }
 }
 
 /// An amount, or Pending (`formatMoneyOrPending`).
-fn money_or_pending(t: CheckoutMsg, amount: Option<&str>) -> String {
-    amount.filter(|a| !a.trim().is_empty()).map_or_else(|| t.page_pending().to_owned(), |a| money(t, a))
+fn money_or_pending(t: CheckoutMsg, amount: Option<&str>) -> MoneyDisplay {
+    amount.filter(|a| !a.trim().is_empty()).map_or_else(|| MoneyDisplay::Fallback(t.page_pending().to_owned()), |a| money(t, a))
 }
 
 fn method_label(t: CheckoutMsg, method: &str) -> &'static str {
@@ -65,7 +78,15 @@ fn estimate(t: CheckoutMsg, screen: &Screen) -> Option<String> {
     let e = &group.delivery_estimate;
     let option = shipping_label(t, screen.session.shipping_option.as_deref().unwrap_or("standard"));
     let window = format!("{} - {}", e.earliest_date, e.latest_date);
-    Some(t.page_delivery_estimate_summary(option, &window, &e.package_count.to_string(), &e.service_level).to_string())
+    Some(
+        t.page_delivery_estimate_summary(crate::text::checkout_msg::PageDeliveryEstimateSummary {
+            shipping_option: option,
+            window: &window,
+            package_count: &e.package_count.to_string(),
+            service_level: &e.service_level,
+        })
+        .to_string(),
+    )
 }
 
 /// A line's price from the preview (`previewLineForSessionLine`): the cart line's, the listing's,
@@ -81,7 +102,7 @@ fn line_amount<'a>(line: &SessionLine, preview: Option<&'a FulfillmentPreview>) 
 
 /// A line's price on the summary: a purchase intent's offer (`offerPriceAmount`), else the
 /// preview's.
-fn line_price(t: CheckoutMsg, screen: &Screen, line: &SessionLine) -> String {
+fn line_price(t: CheckoutMsg, screen: &Screen, line: &SessionLine) -> MoneyDisplay {
     if screen.offer {
         money_or_pending(t, line.offer_price_amount.as_deref())
     } else {
@@ -131,9 +152,11 @@ fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'
     steps
 }
 
-/// A page that is not the checkout (marketplace's `CheckoutSessionRecoveryPage`).
+/// A page that is not the checkout (marketplace's `CheckoutSessionRecoveryPage`). Every kind but
+/// an unreadable checkout says the payment has not started, as marketplace's recoveries do;
+/// `sign_in` is the sign-in back to this page, the second way out of access-required.
 #[component(css = CheckoutPage)]
-pub fn CheckoutRecovery(t: CheckoutMsg, kind: Recovery) -> impl Render {
+pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) -> impl Render {
     let (title, description) = match kind {
         Recovery::NotFound => (t.route_checkout_session_not_found(), t.route_checkout_session_not_found_description()),
         Recovery::WrongAccount => {
@@ -141,22 +164,32 @@ pub fn CheckoutRecovery(t: CheckoutMsg, kind: Recovery) -> impl Render {
         }
         Recovery::Preparing => (t.recovery_checkout_preparing(), t.recovery_checkout_preparing_auto_description()),
         Recovery::Unavailable => (t.route_checkout_unavailable(), t.route_checkout_unavailable_description()),
+        Recovery::AccessRequired => (t.route_checkout_access_required(), t.route_checkout_access_required_description()),
     };
+    let not_started = kind != Recovery::Unavailable;
     html! {
         <section class={(Panel, Lost)} data-recovery={format!("{kind:?}")}>
             <h1 class={Title}>{title}</h1>
             <p class={Muted}>{description}</p>
+            if not_started {
+                <p class={Muted}>{t.route_payment_has_not_started()}</p>
+            }
             <p class={Row}>
-                <a class={Button} href={url::Cart::default()}>{t.recovery_view_buy_cart()}</a>
-                <a class={(Button, Secondary)} href="/search">{t.recovery_browse_marketplace()}</a>
+                if kind == Recovery::AccessRequired {
+                    <a class={Button} href={url::Search::default()}>{t.recovery_browse_marketplace()}</a>
+                    <a class={(Button, Secondary)} href={sign_in}>{t.route_sign_in_to_continue()}</a>
+                } else {
+                    <a class={Button} href={url::Cart::default()}>{t.recovery_view_buy_cart()}</a>
+                    <a class={(Button, Secondary)} href={url::Search::default()}>{t.recovery_browse_marketplace()}</a>
+                }
             </p>
         </section>
     }
 }
 
 /// The page.
-#[component(css)]
-pub fn CheckoutPage<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
+#[component(css, js)]
+pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let empty = screen.session.lines.is_empty();
     html! {
         <div class={Checkout} data-checkout>
@@ -180,7 +213,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 <section class={(Panel, Lost)}>
                     <p class={Strong}>{t.page_your_cart_is_empty()}</p>
                     <p class={Muted}>{t.page_add_a_product_before_starting_checkout()}</p>
-                    <p><a class={Button} href="/search">{t.page_browse_marketplace()}</a></p>
+                    <p><a class={Button} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
                 </section>
             } else {
                 <details class={MobileSummary}>
@@ -193,7 +226,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 </details>
                 <div class={Flow}>
                     <div class={Main}>
-                        <Stepper t={t} screen={screen} />
+                        <Stepper t={t} p={p} screen={screen} />
                         if let Some(error) = &screen.error {
                             <div class={Banner} data-tone="danger" role="alert" data-checkout-error>
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
@@ -229,7 +262,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                             if let Some(payment) = &screen.session.payment_id {
                                 <Confirmation t={t} screen={screen} payment={payment} />
                             } else {
-                                <CheckoutFormPart t={t} screen={screen} />
+                                <CheckoutFormPart t={t} pm={pm} screen={screen} />
                             }
                         }
                     </div>
@@ -249,13 +282,13 @@ fn lines(screen: &Screen) -> u64 {
     screen.session.lines.iter().map(|l| l.quantity).sum()
 }
 
-fn total(t: CheckoutMsg, screen: &Screen) -> String {
+fn total(t: CheckoutMsg, screen: &Screen) -> MoneyDisplay {
     money_or_pending(t, screen.total())
 }
 
 /// The total the summary and the bar show: No payment today for a purchase intent.
-fn shown_total(t: CheckoutMsg, screen: &Screen) -> String {
-    if screen.offer { t.page_no_payment_today().to_owned() } else { total(t, screen) }
+fn shown_total(t: CheckoutMsg, screen: &Screen) -> MoneyDisplay {
+    if screen.offer { MoneyDisplay::Fallback(t.page_no_payment_today().to_owned()) } else { total(t, screen) }
 }
 
 /// The total's label (`totalsTotalLabel`).
@@ -263,20 +296,27 @@ fn total_label(t: CheckoutMsg, screen: &Screen) -> &'static str {
     if screen.offer { t.page_total() } else { t.page_payable_total() }
 }
 
+/// The steps (`PageStepper`), as the kit's `Steps`: a step is done, current, blocked (Review
+/// while the session cannot be confirmed) or not started, with its words read after its name, and
+/// its description under it from 40rem.
 #[component(css = CheckoutPage)]
-fn Stepper<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
+fn Stepper<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
     html! {
-        <ol class={Steps} aria-label={t.page_checkout_steps()}>
-            for (label, description, status) in steps(t, screen) {
-                <li class={Step} data-status={status} aria-current={(status == "current").then_some("step")}>
-                    <span class={StepMark} aria-hidden="true"></span>
-                    <span class={StepText}>
-                        <span class={Strong}>{label}</span>
-                        <span class={StepDescription}>{description}</span>
-                    </span>
-                </li>
-            }
-        </ol>
+        let steps: Vec<Step> = steps(t, screen)
+            .into_iter()
+            .map(|(label, description, status)| Step { label, description: Some(description), link: None, state: step_state(p, status) })
+            .collect();
+        <KitSteps label={t.page_checkout_steps()} layout={StepsLayout::Row} steps={&steps} />
+    }
+}
+
+/// A step's status as the kit's state, with its words.
+fn step_state(p: Pilot, status: &str) -> StepState<'static> {
+    match status {
+        "complete" => StepState::Done(p.steps_done()),
+        "current" => StepState::Current,
+        "blocked" => StepState::Blocked(p.steps_blocked()),
+        _ => StepState::Todo(p.steps_not_started()),
     }
 }
 
@@ -299,12 +339,24 @@ fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
             (t.page_payment_quote_required(), t.page_payment_quote_required_description().to_owned(), "info")
         }
         Notice::ReviewUpdated => (t.page_review_updated(), t.page_review_updated_description().to_owned(), "success"),
-        Notice::FastCheckout { address, method } => {
-            (t.page_fast_checkout_ready(), t.page_fast_checkout_ready_description(address, method).to_string(), "success")
-        }
-        Notice::SavedPayment { address, method } => {
-            (t.page_saved_payment_step_ready(), t.page_saved_payment_step_ready_description(address, method).to_string(), "info")
-        }
+        Notice::FastCheckout { address, method } => (
+            t.page_fast_checkout_ready(),
+            t.page_fast_checkout_ready_description(crate::text::checkout_msg::PageFastCheckoutReadyDescription {
+                address_label: address,
+                payment_method_category: method,
+            })
+            .to_string(),
+            "success",
+        ),
+        Notice::SavedPayment { address, method } => (
+            t.page_saved_payment_step_ready(),
+            t.page_saved_payment_step_ready_description(crate::text::checkout_msg::PageSavedPaymentStepReadyDescription {
+                address_label: address,
+                payment_method_category: method,
+            })
+            .to_string(),
+            "info",
+        ),
         Notice::SavedAddress(address) => {
             (t.page_saved_address_ready(), t.page_saved_address_ready_description(address).to_string(), "info")
         }
@@ -330,8 +382,8 @@ fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
 
 /// The checkout form: its hidden fields, the ready steps' rows, each open step, Pay now and the
 /// policies.
-#[component(css = CheckoutPage)]
-fn CheckoutFormPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
+#[component(css = CheckoutPage, js = CheckoutPage)]
+fn CheckoutFormPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let f = CheckoutForm::FIELDS;
     let s = &screen.session;
     let id = s.session_id.as_str();
@@ -356,14 +408,15 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
             id={CheckoutFormId}
             class={Form}
             method="post"
-            action={url::BuyCheckout { id, place: Place::default() }}
-            on:change={handlers::stale(event)}
-            on:input={handlers::stale(event)}
+            action={url::BuyCheckout { id, place: screen.shown.clone() }}
+            on:change={js::stale(event)}
+            on:input={js::stale(event)}
+            on:submit={js::pay(event, f.confirmation_token_id)}
         >
             <input
                 type="hidden"
                 name={f.fulfillment_preview_revision}
-                value={screen.preview.as_ref().and_then(|p| p.revision.as_deref()).unwrap_or("")}
+                value={screen.confirm_revision.as_deref().unwrap_or("")}
             >
             <input
                 type="hidden"
@@ -374,29 +427,18 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
             <input type="hidden" name={f.payment_method_category} value={&screen.method}>
             <input type="hidden" name={f.reviewed_shipping_option} value={option}>
             <input type="hidden" name={f.reviewed_shipping_address_signature} value={signature(a)}>
-            <input type="hidden" name={f.acknowledged_material_changes} value={if screen.acknowledged { "true" } else { "" }}>
+            <input
+                type="hidden"
+                name={f.acknowledged_material_changes}
+                value={if screen.confirm_acknowledged { "true" } else { "" }}
+            >
             <input type="hidden" name={f.accelerated_saved_payment} value={if screen.accelerated { "true" } else { "" }}>
+            // Stripe's token for the card the payment step took, which Pay now's handler fills.
+            <input type="hidden" name={f.confirmation_token_id} value="">
             if steps.rows() {
                 <SavedRows t={t} screen={screen} />
             }
-            if steps.show_contact {
-                <fieldset class={Part}>
-                    <legend class={PartTitle}>{t.page_contact()}</legend>
-                    <label class={Field}>
-                        <span class={Label}>{t.page_email()}</span>
-                        <input
-                            class={Input}
-                            type="email"
-                            name={f.shipping_email}
-                            value={text(&a.email)}
-                            autocomplete="email"
-                            required={!screen.offer}
-                        >
-                    </label>
-                </fieldset>
-            } else {
-                <input type="hidden" name={f.shipping_email} value={text(&a.email)}>
-            }
+            <Contact t={t} screen={screen} />
             if steps.show_delivery {
                 <fieldset class={Part} data-step="delivery">
                     <legend class={PartTitle}>{t.page_delivery()}</legend>
@@ -533,7 +575,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         <label class={Check}>
                             <input type="checkbox" name={f.authenticity_check_opt_in} value="true" checked={selected}>
                             <span>
-                                <span class={Strong}>{t.page_authenticity_check_opt_in(&money(t, &offer.fee_amount))}</span>
+                                <span class={Strong}>{t.page_authenticity_check_opt_in(money(t, &offer.fee_amount).text())}</span>
                                 <span class={StepDescription}>{t.page_authenticity_check_opt_in_description()}</span>
                             </span>
                         </label>
@@ -559,7 +601,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                     value={offer.map_or("", |o| o.quote_fingerprint.as_str())}
                 >
             }
-            <PaymentPart t={t} screen={screen} />
+            <PaymentPart t={t} pm={pm} screen={screen} />
             <div class={CommitRow}>
                 <a class={(Button, Secondary)} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
                 <Commit t={t} screen={screen} in_form />
@@ -589,9 +631,10 @@ fn TextField<'a, N: AttrValue>(label: &'a str, name: N, value: &'a str, auto: &'
     }
 }
 
-/// The Payment step: the method, a saved method, saving this one, and what comes next.
+/// The Payment step: the method, a saved method, a new card's fields, saving this one, and what
+/// comes next.
 #[component(css = CheckoutPage)]
-fn PaymentPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
+fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let f = CheckoutForm::FIELDS;
     let retry = html! {
         if screen.wallet_unavailable {
@@ -639,6 +682,11 @@ fn PaymentPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         </select>
                     </label>
                 }
+                // A new card's fields (`DeferredStripePayment`): Stripe mounts them once the
+                // page has its script, and Pay now turns on when they are ready.
+                if let Some(card) = &screen.card {
+                    <CardEntry pm={pm} card={card} />
+                }
                 if screen.can_save_payment && screen.instrument.is_none() && screen.method != "platform-credit" {
                     <label class={Check}>
                         <input type="checkbox" name={f.save_payment_method_for_future} value="true">
@@ -656,7 +704,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         <p class={Strong}>{t.page_payment_review_next()}</p>
                         if let Some(w) = &screen.wallet {
                             <p>
-                                {t.page_payment_review_next_with_wallet(&w.available_balance_amount, &w.currency_code.to_uppercase())}
+                                {t.page_payment_review_next_with_wallet(crate::text::checkout_msg::PagePaymentReviewNextWithWallet { amount: &w.available_balance_amount, currency: &w.currency_code.to_uppercase() })}
                             </p>
                         } else {
                             <p>{t.page_payment_review_next_description()}</p>
@@ -671,6 +719,31 @@ fn PaymentPart<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 <input type="hidden" name={f.saved_checkout_instrument_id} value={&i.instrument_id}>
             }
         }
+    }
+}
+
+/// A new card's fields (`DeferredStripePayment`'s entry): the skeleton until Stripe mounts them,
+/// what Stripe could not complete, and without the script that Stripe needs it.
+#[component(css = CheckoutPage, js = CheckoutPage)]
+fn CardEntry<'a>(pm: PaymentMsg, card: &'a DeferredCard) -> impl Render {
+    let (fields, skeleton, error, error_text) = refs();
+    let parts = js::Parts { fields, skeleton, error, error_text };
+    html! {
+        <div class={CardEntryPart}>
+            <div class={Provider} aria-busy="true">
+                <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
+                <div
+                    ref={fields}
+                    class={Fields}
+                    on:connect={js::mount(target, parts, scope, card, pm.the_secure_processor_could_not_complete(), signal)}
+                ></div>
+            </div>
+            <noscript><p class={Muted}>{pm.stripe_can_only_load_in_the()}</p></noscript>
+            <div ref={error} class={Banner} data-tone="danger" role="alert" hidden>
+                <p class={Strong}>{pm.payment_issue()}</p>
+                <p ref={error_text}></p>
+            </div>
+        </div>
     }
 }
 
@@ -705,8 +778,8 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 if s.contact {
                     <SavedRow
                         label={t.page_contact()}
-                        value={a.email.as_deref().unwrap_or("")}
-                        detail={&contact_text}
+                        value={screen.bound_contact().map_or(a.email.as_deref().unwrap_or(""), |(_, name)| name)}
+                        detail={screen.bound_contact().map_or(contact_text.as_str(), |(email, _)| email)}
                         ready={t.page_ready()}
                         status="success"
                         edit={(!s.show_contact && !screen.guest).then(|| (edit(Edit::Contact).href(), t.page_edit_contact()))}
@@ -774,8 +847,10 @@ fn SavedRow<'a>(
 }
 
 /// The one commit control (`checkoutCommitButton`): Review buy cart while a line cannot be
-/// bought, Update totals while there is no quote, else Pay now, which the page's script swaps for
-/// Update totals once a field changes.
+/// bought, Verify your email to pay while Auth withholds payment pending it, Update totals while
+/// there is no quote, else Pay now, which the page's script swaps for Update totals once a field
+/// changes. With a new card's fields on the page, Pay now starts off and the script turns it on
+/// once they are ready (`paymentEntryPending`).
 #[component(css = CheckoutPage)]
 fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render {
     let f = CheckoutForm::FIELDS;
@@ -799,8 +874,15 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
             >
                 {t.page_place_purchase_intent()}
             </button>
+        } else if screen.contact_unavailable() {
+            // Nothing can be confirmed until the guest's contact can be read (`contactUnavailable`).
+            <button type="submit" class={(Button, Wide)} form={form} name={f.intent} value="confirm-checkout" disabled>
+                {t.page_pay_now()}
+            </button>
         } else if !screen.can_confirm {
             <a class={(Button, Wide)} href={url::Cart::default()}>{t.page_review_buy_cart()}</a>
+        } else if let Some(verify) = &screen.verify_email {
+            <a class={(Button, Wide)} href={verify.as_str()}>{t.page_verify_email_to_pay()}</a>
         } else if screen.needs_quote {
             <button
                 type="submit"
@@ -821,7 +903,7 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
                 name={f.intent}
                 value="confirm-checkout"
                 data-commit="pay"
-                disabled={screen.ambiguous}
+                disabled={screen.ambiguous || screen.card.is_some()}
             >
                 {pay}
             </button>
@@ -840,6 +922,79 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
     }
 }
 
+/// The Contact step (`CheckoutContactSection`): the email while the step is open, else a hidden
+/// copy of it. A guest whose contact Auth does not hold also enters a name, and is told why the
+/// last save failed; a guest whose contact Auth could not read is told so instead of a form.
+#[component(css = CheckoutPage)]
+fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
+    let f = CheckoutForm::FIELDS;
+    let email = screen.contact_email();
+    let entry = screen.guest && !screen.offer && screen.bound_contact().is_none();
+    let attempt = screen.contact_attempt.as_ref();
+    let problem = attempt.map(|a| a.problem);
+    let email_error = match problem {
+        Some(ContactProblem::SignInRequired) => Some(t.page_contact_sign_in_required()),
+        Some(ContactProblem::Invalid) => Some(t.page_contact_invalid()),
+        _ => None,
+    };
+    html! {
+        if screen.contact_unavailable() {
+            <div class={Banner} data-tone="warning" role="status" data-checkout-contact-unavailable>
+                <p class={Strong}>{t.page_contact_unavailable_title()}</p>
+                <p>{t.page_contact_unavailable_description()}</p>
+            </div>
+        } else if screen.steps.show_contact {
+            <fieldset class={Part}>
+                <legend class={PartTitle}>{t.page_contact()}</legend>
+                if entry {
+                    <label class={Field}>
+                        <span class={Label}>{t.page_contact_name()}</span>
+                        <input
+                            class={Input}
+                            type="text"
+                            name={f.contact_name}
+                            value={attempt.map_or("", |a| a.name.as_str())}
+                            autocomplete="name"
+                            required
+                        >
+                    </label>
+                }
+                <label class={Field}>
+                    <span class={Label}>{t.page_email()}</span>
+                    <input
+                        class={Input}
+                        type="email"
+                        name={f.shipping_email}
+                        value={email}
+                        autocomplete="email"
+                        required={!screen.offer}
+                        aria-invalid={email_error.is_some().then_some("true")}
+                        aria-describedby={email_error.is_some().then_some(ContactEmailErrorId)}
+                    >
+                </label>
+                if let Some(error) = email_error {
+                    <p id={ContactEmailErrorId} class={FieldError} role="alert">{error}</p>
+                }
+                if let Some(href) = screen.contact_sign_in.as_deref().filter(|_| problem == Some(ContactProblem::SignInRequired)) {
+                    <a class={(Button, Secondary)} href={href}>{t.page_contact_sign_in()}</a>
+                }
+                if problem == Some(ContactProblem::RetryLater) {
+                    <div class={Banner} data-tone="warning" role="status">
+                        <p>{t.page_contact_retry_later()}</p>
+                    </div>
+                }
+            </fieldset>
+        } else {
+            <input type="hidden" name={f.shipping_email} value={email}>
+            if screen.contact_locked {
+                <div class={Banner} data-tone="info" role="status">
+                    <p>{t.page_contact_locked()}</p>
+                </div>
+            }
+        }
+    }
+}
+
 /// The bar a phone keeps at the bottom: the total and Pay now (`CheckoutStickyAction`).
 #[component(css = CheckoutPage)]
 fn StickyBar<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
@@ -848,12 +1003,17 @@ fn StickyBar<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
         <section class={Bar} aria-label={t.page_checkout_summary()}>
             <div class={BarTotal}>
                 <p class={Label}>{total_label(t, screen)}</p>
-                <p class={Amount}>{if paid { t.page_payment_ready().to_owned() } else { shown_total(t, screen) }}</p>
+                <p class={Amount}>
+                    if paid { {t.page_payment_ready()} } else { {shown_total(t, screen)} }
+                </p>
                 <p class={StepDescription}>
                     {if screen.offer { t.page_shipping_saved_for_seller_acceptance() } else { t.page_secure_checkout_context() }}
                 </p>
             </div>
-            if let Some(payment) = &screen.session.payment_id {
+            if screen.session.payment_id.is_some() && screen.contact_unavailable() {
+                // A guest's payment is handed off only once Auth's contact can be read again.
+                <button type="button" class={(Button, Wide)} disabled>{t.page_continue_to_payment()}</button>
+            } else if let Some(payment) = &screen.session.payment_id {
                 <a class={(Button, Wide)} href={crate::checkout::payment_href(screen.guest, payment, None)}>
                     {t.page_continue_to_payment()}
                 </a>
@@ -906,11 +1066,20 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str) -> imp
                     </li>
                 }
             </ul>
-            <p>
-                <a class={Button} href={crate::checkout::payment_href(screen.guest, payment, None)}>
-                    {t.page_continue_to_payment()}
-                </a>
-            </p>
+            if screen.contact_unavailable() {
+                // As marketplace's page withholds the handoff (`paymentHandoffAvailable`): the payment
+                // stays where it is until the guest's contact can be read again.
+                <div class={Banner} data-tone="warning" role="status" data-checkout-contact-unavailable>
+                    <p class={Strong}>{t.page_contact_unavailable_title()}</p>
+                    <p>{t.page_contact_unavailable_description()}</p>
+                </div>
+            } else {
+                <p>
+                    <a class={Button} href={crate::checkout::payment_href(screen.guest, payment, None)}>
+                        {t.page_continue_to_payment()}
+                    </a>
+                </p>
+            }
         </section>
     }
 }
@@ -943,10 +1112,10 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, screen: &'a ConfirmationScreen) -
     };
     let support = screen.support_reference.clone().unwrap_or_else(|| t.page_pending().to_owned());
     let total = screen.payment.as_ref().map_or_else(
-        || t.confirmation_payment_total_pending().to_owned(),
+        || MoneyDisplay::Fallback(t.confirmation_payment_total_pending().to_owned()),
         |p| match (platform::money::decimal(&p.amount), Currency::parse(p.currency_code.trim())) {
-            (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-            _ => format!("{} {}", p.amount, p.currency_code.to_ascii_uppercase()),
+            (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+            _ => MoneyDisplay::Fallback(format!("{} {}", p.amount, p.currency_code.to_ascii_uppercase())),
         },
     );
     let status = screen.payment.as_ref().map_or(t.confirmation_payment_status_preparing(), |p| payment_status(t, &p.status));
@@ -1075,21 +1244,21 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 <div class={Quiet}>
                     <dt>{t.page_shipping_2()}</dt>
                     <dd>
-                        {if intent {
-                            t.page_no_payment_today().to_owned()
+                        if intent {
+                            {t.page_no_payment_today()}
                         } else {
-                            money_or_pending(t, totals.and_then(|x| x.shipping_amount.as_deref()))
-                        }}
+                            {money_or_pending(t, totals.and_then(|x| x.shipping_amount.as_deref()))}
+                        }
                     </dd>
                 </div>
                 <div class={Quiet}>
                     <dt>{t.page_estimated_tax()}</dt>
                     <dd>
-                        {if intent {
-                            t.page_not_applicable().to_owned()
+                        if intent {
+                            {t.page_not_applicable()}
                         } else {
-                            money_or_pending(t, totals.and_then(|x| x.sales_tax_amount.as_deref()))
-                        }}
+                            {money_or_pending(t, totals.and_then(|x| x.sales_tax_amount.as_deref()))}
+                        }
                     </dd>
                 </div>
                 if !intent {
@@ -1164,5 +1333,18 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 }
             </ul>
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_and_unparseable_checkout_amounts_stay_plain() {
+        let t = CheckoutMsg::for_locale("en");
+        assert_eq!(money_or_pending(t, None).to_html(), "Pending");
+        assert_eq!(money_or_pending(t, Some(" \t")).to_html(), "Pending");
+        assert_eq!(money_or_pending(t, Some("Waiting <review>")).to_html(), "Waiting &lt;review&gt;");
     }
 }

@@ -76,7 +76,7 @@ export function findKeySetTripwireViolations({ baseFiles, currentFiles }) {
         message:
           "translation-map key set changed without a matching committed key-set fingerprint baseline. " +
           "Run `node scripts/check-structure/catalog-localization-keyset-tripwire.mjs --write-baseline`, then " +
-          `\`pnpm --filter @chase-sets/localization run test -- ${path.posix.basename(tripwire.testPath)}\`.`,
+          `run the owning workspace's test at \`${tripwire.testPath}\`.`,
       });
     }
   }

@@ -9,7 +9,7 @@ import {
   WorkbenchValueList,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { stateLabel } from "../import-to-promotion/workbench-formatting";
 import { importScopeTone, type ProfileSectionWorkspace } from "./profile-formatting";
 

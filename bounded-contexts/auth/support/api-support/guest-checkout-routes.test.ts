@@ -11,6 +11,30 @@ import type { AuthServices } from "../runtime-support/services";
 import { AUTH_GUEST_CHECKOUT_PERMISSIONS, AUTH_GUEST_CHECKOUT_ROLE_KEY } from "../runtime-support/runtime";
 import { registerGuestCheckoutRoutes } from "./guest-checkout-routes";
 import type { AuthApiEnv } from "./support";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import ts from "@chase-sets/typescript-compiler-api";
+
+it("pins the stable issued-link builder and rejects the new-URL builder mutant", () => {
+  const source = readFileSync(new URL("./guest-checkout-routes.ts", import.meta.url), "utf8");
+  const parsed = ts.createSourceFile("guest-checkout-routes.ts", source, ts.ScriptTarget.Latest, true);
+  const builder = parsed.statements.find(
+    (node) => ts.isFunctionDeclaration(node) && node.name?.text === "buildClaimContinuationLink",
+  );
+  if (!builder) throw new Error("Missing claim continuation link builder.");
+  const execute = (text: string): unknown =>
+    runInNewContext(
+      ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } })
+        .outputText + '; buildClaimContinuationLink("https://marketplace.test", "pay_1", "issued");',
+      { URL, encodeURIComponent },
+    );
+  const assertCompatible = (url: unknown) =>
+    expect(url).toBe("https://marketplace.test/checkout/payments/pay_1?claimContinuation=issued");
+  assertCompatible(execute(builder.getText(parsed)));
+  expect(() =>
+    assertCompatible(execute(builder.getText(parsed).replace("/checkout/payments/", "/checkout/claim/"))),
+  ).toThrow();
+});
 
 const {
   mockClaimGuestAccount,
@@ -172,8 +196,9 @@ describe("guest checkout auth routes", () => {
     }
   });
 
-  it("rejects guest checkout when the email already belongs to a user", async () => {
+  it("starts contact-less when an existing User email is supplied", async () => {
     const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    mockCreateGuestAccount.mockResolvedValue({ accountId: "acc_guest" });
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createGuestAccount: mockCreateGuestAccount,
     });
@@ -188,36 +213,6 @@ describe("guest checkout auth routes", () => {
       }),
     });
 
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toEqual({
-      error: {
-        code: "account_sign_in_required",
-        message: "Sign in to continue checkout with this email.",
-      },
-    });
-    expect(services.identity.normalizeEmail).toHaveBeenCalledWith(" Jane@Example.com ");
-    expect(services.identity.getUserByEmail).toHaveBeenCalledWith("jane@example.com");
-    expect(mockCreateIdentityAuthRequestClient).not.toHaveBeenCalled();
-    expect(mockCreateGuestAccount).not.toHaveBeenCalled();
-  });
-
-  it("preserves contact-full guest checkout", async () => {
-    const services = createServices({ existingUser: null });
-    mockCreateGuestAccount.mockResolvedValue({ accountId: "acc_guest" });
-    mockCreateIdentityAuthRequestClient.mockReturnValue({
-      createGuestAccount: mockCreateGuestAccount,
-    });
-    const app = buildApp(services);
-
-    const response = await app.request("/guest-checkout/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        displayName: "Jane Smith",
-        email: "jane@example.com",
-      }),
-    });
-
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual({
       accountId: "acc_guest",
@@ -225,12 +220,13 @@ describe("guest checkout auth routes", () => {
       expiresAt: expect.any(String),
     });
     expect(mockCreateGuestAccount).toHaveBeenCalledWith({
-      email: "jane@example.com",
-      displayName: "Jane Smith",
+      email: "",
+      displayName: "Guest",
     });
+    expect(services.identity.getUserByEmail).not.toHaveBeenCalled();
     expect(services.db.query).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO identity_guest_checkout_tokens"),
-      expect.arrayContaining(["acc_guest", "jane@example.com", "Jane Smith"]),
+      [expect.any(String), "acc_guest", null, null, "hashed:guest_token", expect.any(String)],
     );
   });
 
@@ -717,8 +713,8 @@ describe("guest checkout auth routes", () => {
     expect(claimed.status).toBe(200);
 
     expect(identityClient.createGuestAccount).toHaveBeenCalledWith({
-      email: "buyer@example.com",
-      displayName: "Buyer Example",
+      email: "",
+      displayName: "Guest",
     });
     expect(identityClient.createUser).toHaveBeenCalledWith({
       email: "buyer@example.com",
@@ -879,5 +875,122 @@ describe("guest checkout auth routes", () => {
     expect(services.db.query).toHaveBeenCalledWith(expect.stringContaining("UPDATE identity_guest_checkout_tokens"), [
       "acc_guest",
     ]);
+  });
+});
+
+describe("guest checkout own-contact read", () => {
+  function read(app: ReturnType<typeof buildApp>, token: string, ip: string) {
+    return app.request("/guest-checkout/contact", {
+      method: "GET",
+      headers: { cookie: `chase_sets_guest_checkout=${token}`, "x-forwarded-for": ip },
+    });
+  }
+  function claimContext(app: ReturnType<typeof buildApp>, token: string, ip: string) {
+    return app.request("/guest-checkout/claim-context", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `chase_sets_guest_checkout=${token}`,
+        "x-forwarded-for": ip,
+      },
+      body: JSON.stringify({ paymentId: "pay_1" }),
+    });
+  }
+
+  it("answers only the caller's own bound contact or nulls, and looks up no email", async () => {
+    const services = createServices({ existingUser: { user_id: "usr_other" } });
+    useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_bound" }));
+    const app = buildApp(services, createGuestActor("acc_read_bound"));
+    const bound = await read(app, "read_bound_token", "192.0.2.1");
+    expect(bound.status).toBe(200);
+    await expect(bound.json()).resolves.toEqual({ contactEmail: "buyer@example.com", contactName: "Buyer Example" });
+
+    const unboundServices = createServices({ existingUser: { user_id: "usr_other" } });
+    useGuestTokenState(
+      unboundServices,
+      guestTokenRecord({ account_id: "acc_read_unbound", contact_email: null, contact_name: null }),
+    );
+    const unboundApp = buildApp(unboundServices, createGuestActor("acc_read_unbound"));
+    const unbound = await read(unboundApp, "read_unbound_token", "192.0.2.2");
+    expect(unbound.status).toBe(200);
+    await expect(unbound.json()).resolves.toEqual({ contactEmail: null, contactName: null });
+
+    expect(services.identity.getUserByEmail).not.toHaveBeenCalled();
+    expect(unboundServices.identity.getUserByEmail).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller that is not this guest checkout", async () => {
+    const services = createServices({ existingUser: null });
+    useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_owner" }));
+    const app = buildApp(services, createGuestActor("acc_read_someone_else"));
+    const response = await read(app, "read_other_token", "192.0.2.3");
+    expect(response.status).toBe(401);
+    expect(await response.text()).not.toContain("buyer@example.com");
+  });
+
+  it("serves an ordinary checkout's renders and confirm without spending the claim limiters", async () => {
+    const services = createServices({ existingUser: null });
+    useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_checkout" }));
+    const app = buildApp(services, createGuestActor("acc_read_checkout"));
+    const statuses: number[] = [];
+    // Eight renders (first load, each step's save, Update totals, a card error, Pay) and the confirm read.
+    for (let render = 0; render < 9; render += 1) {
+      statuses.push((await read(app, "read_checkout_token", "192.0.2.10")).status);
+    }
+    expect(statuses).toEqual(Array.from({ length: 9 }, () => 200));
+
+    // The claim flow still has its whole per-account budget of five, and still spends it.
+    const claimStatuses: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      claimStatuses.push((await claimContext(app, "read_checkout_token", `192.0.2.${20 + attempt}`)).status);
+    }
+    expect(claimStatuses).toEqual([200, 200, 200, 200, 200, 429]);
+  });
+
+  it("refuses a guest checkout's own-contact reads past sixty an hour", async () => {
+    const services = createServices({ existingUser: null });
+    useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_capped" }));
+    const app = buildApp(services, createGuestActor("acc_read_capped"));
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 61; attempt += 1) {
+      statuses.push(
+        (await read(app, "read_capped_token", `198.18.${Math.floor(attempt / 200)}.${attempt % 200}`)).status,
+      );
+    }
+    expect(statuses.slice(0, 60).every((status) => status === 200)).toBe(true);
+    expect(statuses[60]).toBe(429);
+
+    // Another guest checkout's reads are counted apart.
+    const otherServices = createServices({ existingUser: null });
+    useGuestTokenState(otherServices, guestTokenRecord({ account_id: "acc_read_other" }));
+    const otherApp = buildApp(otherServices, createGuestActor("acc_read_other"));
+    expect((await read(otherApp, "read_other_capped_token", "198.18.9.1")).status).toBe(200);
+  });
+
+  it("refuses own-contact reads from one address past three hundred an hour, across guest checkouts", async () => {
+    const services = createServices({ existingUser: null });
+    useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_one_ip" }));
+    const app = buildApp(services, createGuestActor("acc_read_one_ip"));
+    const statuses: number[] = [];
+    // Each token is read twice, well under its own sixty, so only the address's count can refuse.
+    for (let attempt = 0; attempt < 301; attempt += 1) {
+      statuses.push((await read(app, `read_one_ip_token_${Math.floor(attempt / 2)}`, "203.0.113.50")).status);
+    }
+    expect(statuses.slice(0, 300).every((status) => status === 200)).toBe(true);
+    expect(statuses[300]).toBe(429);
+    // Another address is counted apart.
+    expect((await read(app, "read_one_ip_token_other", "203.0.113.51")).status).toBe(200);
+  });
+
+  it("keeps the claim flow's twenty an hour per address across accounts", async () => {
+    const statuses: number[] = [];
+    for (let account = 0; account < 21; account += 1) {
+      const services = createServices({ existingUser: null });
+      useGuestTokenState(services, guestTokenRecord({ account_id: `acc_claim_ip_${account}` }));
+      const app = buildApp(services, createGuestActor(`acc_claim_ip_${account}`));
+      statuses.push((await claimContext(app, `claim_ip_token_${account}`, "203.0.113.60")).status);
+    }
+    expect(statuses.slice(0, 20).every((status) => status === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
   });
 });

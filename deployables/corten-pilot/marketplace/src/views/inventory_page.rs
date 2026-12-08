@@ -7,6 +7,7 @@
 //! the form is drawn again in place). Record sale is a link to the page with the item's dialog
 //! open; the dialog is modal once it joins the page (corten-ui's `dialog::modal`).
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
+use platform::surface::{Elevation, Surface};
 
 use super::{WriteForm, cart_item::options, listing_new_page::handlers as picker};
 use crate::{
@@ -89,7 +90,7 @@ pub fn InventoryPage<'a>(
         }
         <section class={Section} aria-labelledby="create-item-title">
             <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
-            <div class={Card}>
+            <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                 <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
             </div>
         </section>
@@ -357,7 +358,7 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
     let paged = page.total > limit || offset > 0;
     html! {
         if page.items.is_empty() {
-            <div class={Card}>
+            <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                 <p class={Strong}>{t.list_no_inventory_items_yet()}</p>
                 <p class={Muted}>{t.list_create_your_first_inventory_item_to()}</p>
             </div>
@@ -388,7 +389,7 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
                         {p.inventory_previous()}
                     </a>
                 }
-                <span>{p.inventory_page_of(current, pages)}</span>
+                <span>{p.inventory_page_of(crate::text::pilot::InventoryPageOf { page: current, pages })}</span>
                 if offset + limit < page.total {
                     <a class={(Button, Secondary)} href={screen.place.at(offset + limit)} rel="next">{p.inventory_next()}</a>
                 }
@@ -454,11 +455,16 @@ pub fn SaleOutcome<'a>(t: InventoryMsg, outcome: &'a Outcome, verified: Option<V
     };
     let verified_complete = complete && fresh.is_some();
     let message = if complete {
-        fresh.map(|available| t.sale_completed(outcome.applied, available).to_string())
+        fresh.map(|available| {
+            t.sale_completed(crate::text::inventory_msg::SaleCompleted { count: outcome.applied, available }).to_string()
+        })
     } else if outcome.applied == 0 {
         Some(t.sale_refused(outcome.refused).to_string())
     } else {
-        Some(t.sale_partial(outcome.applied, outcome.refused).to_string())
+        Some(
+            t.sale_partial(crate::text::inventory_msg::SalePartial { applied: outcome.applied, refused: outcome.refused })
+                .to_string(),
+        )
     };
     html! {
         <div
@@ -488,7 +494,8 @@ pub fn SaleOutcome<'a>(t: InventoryMsg, outcome: &'a Outcome, verified: Option<V
     }
 }
 
-/// Record sale's dialog for `item`, drawn open; Close goes back to the list.
+/// Record sale's dialog for `item`, drawn open; Close goes back to the list. A sale that gets no
+/// answer is said in the dialog (`corten_ui::dialog::failed`), where the page's toaster is covered.
 #[component(css = InventoryPage)]
 fn SaleDialog<'a>(
     t: InventoryMsg,
@@ -498,7 +505,7 @@ fn SaleDialog<'a>(
     draft: &'a SaleDraft,
 ) -> impl Render {
     let close = screen.place.at(screen.place.bounds().1);
-    let back = refs();
+    let (back, said) = refs();
     html! {
         <dialog
             id={SaleDialogId}
@@ -507,12 +514,16 @@ fn SaleDialog<'a>(
             aria-describedby="sale-description"
             open
             on:connect={corten_ui::dialog::modalClosedBy(target, back, signal)}
+            on:corten:error={corten_ui::dialog::failed(event, target, said)}
         >
             <div class={DialogHead}>
                 <h2 id="sale-title" class={PartTitle}>{t.sale_title()}</h2>
                 <a ref={back} class={(Button, Ghost, Small)} href={close}>{t.sale_close()}</a>
             </div>
             <p id="sale-description" class={Muted}>{t.sale_sheet_description(label(item))}</p>
+            <div role="alert">
+                <p class={Error} ref={said} hidden>{p.shell_not_sent()}</p>
+            </div>
             <SaleForm
                 t={t}
                 p={p}

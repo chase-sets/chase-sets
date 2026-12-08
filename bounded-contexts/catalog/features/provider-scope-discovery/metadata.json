@@ -1,0 +1,77 @@
+{
+  "slice": "provider-scope-discovery",
+  "localeCatalogs": ["bounded-contexts/catalog/features/provider-scope-discovery/ui/localization/locales/en.ts"],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own the scheduled provider source-option refresh: cadence policy, pausable per-provider schedule state, provider scope observations, and conservative matching of new options onto scope-record identities that feeds provider-scope-mapping proposals.",
+    "expectedConsumers": [
+      "provider-scope-mapping",
+      "Internal catalog module composition",
+      "Platform worker scheduled runners",
+      "source-observations"
+    ]
+  },
+  "scheduledJobs": [
+    {
+      "id": "catalog.provider-scope-refresh",
+      "schedule": {
+        "kind": "configured-interval",
+        "configKey": "catalogProviderScopeRefreshIntervalMs"
+      },
+      "runnerExport": "createCatalogProviderScopeRefreshRunners",
+      "group": "scheduled",
+      "order": 117,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:catalog.provider-scope-refresh"
+    }
+  ],
+  "mcpTools": [
+    { "name": "catalog.list-provider-refresh-schedules", "ownerSlice": "provider-scope-discovery" },
+    { "name": "catalog.run-provider-refresh", "ownerSlice": "provider-scope-discovery" },
+    { "name": "catalog.pause-provider-refresh", "ownerSlice": "provider-scope-discovery" },
+    { "name": "catalog.resume-provider-refresh", "ownerSlice": "provider-scope-discovery" },
+    { "name": "catalog.list-scope-observations", "ownerSlice": "provider-scope-discovery" },
+    { "name": "catalog.list-scope-record-proposals", "ownerSlice": "provider-scope-discovery" }
+  ],
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.provider-scope-discovery-refresh-schedule-commands",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/pause",
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/resume",
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run",
+        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hf75161b3140f#1",
+        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hc9bd09455201#1"
+      ],
+      "visibleDestination": {
+        "description": "Provider refresh schedule pause/resume return the updated schedule row and run-now returns the per-provider run result; the providers surface then reloads the schedule read directly from the same catalog_provider_refresh_schedule table the command mutated, so no projection lag exists on the visible destination."
+      },
+      "proof": {
+        "authoritativeResponse": "Pause and resume respond with the UPDATE ... RETURNING schedule row and run-now responds with the synchronous refresh result; the schedule list read is a direct read of the mutated table, never a projection. bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.db.test.ts proves a pause is visible on the immediately following schedule list read and that run outcomes land on the schedule row before the command returns.",
+        "tests": ["bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.db.test.ts"]
+      }
+    },
+    {
+      "id": "catalog.provider-scope-discovery-proposal-acceptance",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /canonical-scope-record-proposals/:proposalId/accept"
+      ],
+      "visibleDestination": {
+        "description": "Accepting a canonical Scope Record proposal returns the accepted proposal row, the Scope Record id it resolved to, any Reference Record it created and published, and the per-unit mapping re-point summary. The proposal list reads the same catalog_scope_record_proposals table the command updated; the created Scope Record and the re-pointed mappings reach their read models through the Scope Registry and Provider Scope Mapping projections."
+      },
+      "proof": {
+        "authoritativeResponse": "The response carries the proposal row from the conditional UPDATE ... RETURNING (or its reread when a retry finds it already accepted) and ids decided from the Reference Record and Provider Scope Mapping streams, never from a projection. bounded-contexts/catalog/features/provider-scope-discovery/api/proposal-acceptance.db.test.ts proves the accepted proposal is visible on the next list read and that the created Scope Record projects active after a drain; runtime.db.test.ts proves the re-pointed mappings land on the accepted id.",
+        "tests": [
+          "bounded-contexts/catalog/features/provider-scope-discovery/api/proposal-acceptance.db.test.ts",
+          "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.db.test.ts"
+        ]
+      }
+    }
+  ]
+}

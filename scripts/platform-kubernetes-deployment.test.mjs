@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { readFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,7 @@ import {
   buildScenarioSeedAccessManifest,
   buildScenarioSeedJobManifest as buildScenarioSeedJobManifestUnderTest,
   copyPreviewWildcardTlsSecret,
+  assertManagedPostgresCaMountFloor,
   captureKubernetesRollbackTarget,
   deployPlatformToKubernetes as deployPlatformToKubernetesUnderTest,
   helmReleaseExists,
@@ -54,6 +55,13 @@ import {
   verifyKubernetesDeploymentTransition,
   verifyStalePendingRecoveryTransition,
 } from "./platform-kubernetes-deployment.mjs";
+import { managedPostgresPodCaPath } from "./platform-kubernetes-secret.mjs";
+import { isDatabaseSecretKey, platformHelmPreviewPostgresName } from "./render-platform-helm-values.mjs";
+import {
+  admitPostgresClientConnection,
+  composePreviewPostgresHost,
+  managedPostgresPodCaPath as runtimeManagedPostgresPodCaPath,
+} from "../infrastructure/event-core-postgres/pool.ts";
 import * as platformKubernetesDeployment from "./platform-kubernetes-deployment.mjs";
 import {
   classifyAdmissionWebhookTransient,
@@ -80,6 +88,29 @@ const rollbackTag = "c0bd688d64bd5140fcbd2790489717a042e5432b";
 const failedCandidateDigest = "sha256:389894cef6b5ebc5dd63d1b3b5aada76264a8d353d8fa4852018bafe9496292d";
 const managedPostgresCaSha256 = "a".repeat(64);
 const rollbackImageRef = `registry.digitalocean.com/chase-sets/chase-sets-platform@${rollbackDigest}`;
+// admin-corten serves admin.staging, so every staging deploy carries its pinned image.
+const stagingCortenAdminImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"c".repeat(64)}`;
+const stagingCortenMarketplaceImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-marketplace@sha256:${"e".repeat(64)}`;
+const stagingCortenPublicImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-public@sha256:${"f".repeat(64)}`;
+// admin-corten, marketplace-corten and public-corten serve admin.chasesets.com, marketplace.chasesets.com and the
+// apex and www, so every production deploy carries the images staging deployed and the ingress pod CIDRs they
+// believe X-Forwarded-For from.
+const productionProxies = "10.244.0.0/25";
+const productionMarketplacePilot = {
+  cortenAdminImage: stagingCortenAdminImage,
+  cortenMarketplaceImage: stagingCortenMarketplaceImage,
+  cortenPublicImage: stagingCortenPublicImage,
+};
+const productionMarketplaceArgv = [
+  "--corten-admin-image",
+  stagingCortenAdminImage,
+  "--corten-marketplace-image",
+  stagingCortenMarketplaceImage,
+  "--corten-public-image",
+  stagingCortenPublicImage,
+  "--runtime-env",
+  `PROXIES=${productionProxies}`,
+];
 const productionIndex = {
   schemaVersion: 2,
   mediaType: "application/vnd.oci.image.index.v1+json",
@@ -184,7 +215,7 @@ describe("release-tuple support deployment instance", () => {
       'list "support-deployment-instance/v1" $root.Release.Namespace $root.Release.Name | toJson',
     );
   });
-  it("renders the evidence-window admission key optional for api and worker and leaves other secrets required", () => {
+  it("renders only the evidence-window admission and Payments overlap keys optional for their consumers", () => {
     const keep = (name) => ["CHASE_SETS_DEPLOYMENT_INSTANCE", "CHASE_SETS_IMPLEMENTATION_SHA"].includes(name);
     for (const component of ["platform-api", "platform-worker"]) {
       const env = render("release-a", "preview-a", [], undefined, component, false).filter((item) => !keep(item.name));
@@ -201,9 +232,15 @@ describe("release-tuple support deployment instance", () => {
           },
         },
       ]);
-      const required = env.filter((item) => item.valueFrom?.secretKeyRef && item.name !== windowKey[0].name);
-      expect(required.map((item) => item.name)).toContain("STRIPE_SECRET_KEY");
-      expect(required.filter((item) => "optional" in item.valueFrom.secretKeyRef)).toEqual([]);
+      const secretRefs = env.filter((item) => item.valueFrom?.secretKeyRef);
+      expect(
+        secretRefs.find((item) => item.name === "STRIPE_SECRET_KEY").valueFrom.secretKeyRef.optional,
+      ).toBeUndefined();
+      expect(secretRefs.filter((item) => "optional" in item.valueFrom.secretKeyRef).map(({ name }) => name)).toEqual(
+        component === "platform-api"
+          ? ["EVIDENCE_WINDOW_ADMISSION_SECRET", "STRIPE_WEBHOOK_SECRET_PREVIOUS"]
+          : ["EVIDENCE_WINDOW_ADMISSION_SECRET"],
+      );
     }
   });
   it("scopes the worker's Support evidence cleanup binding by the same release tuple", () => {
@@ -275,8 +312,10 @@ function deployPlatformToKubernetes(options) {
 function runScenarioSeedOnKubernetes(options) {
   return runScenarioSeedOnKubernetesUnderTest(withManagedPostgresCa(options));
 }
+// Every captured rollback target is at or above the #7512 managed-Postgres CA mount floor.
 const rollbackValues = {
   global: {
+    managedPostgresCaSha256,
     image: {
       registry: "registry.digitalocean.com",
       registryName: "chase-sets",
@@ -465,7 +504,19 @@ describe("platform Kubernetes deployment", () => {
   it.each([undefined, "true", "false"])(
     "threads Catalog send-window %s through real CLI parsing and Helm arguments",
     (flag) => {
-      const argv = ["deploy", "--image", rollbackImageRef, "--runtime-env", "DEPLOYMENT_ENVIRONMENT=staging"];
+      const argv = [
+        "deploy",
+        "--image",
+        rollbackImageRef,
+        "--corten-admin-image",
+        stagingCortenAdminImage,
+        "--corten-marketplace-image",
+        stagingCortenMarketplaceImage,
+        "--corten-public-image",
+        stagingCortenPublicImage,
+        "--runtime-env",
+        "DEPLOYMENT_ENVIRONMENT=staging",
+      ];
       if (flag !== undefined) argv.push("--runtime-env", `CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${flag}`);
       const parsed = parseArgs(argv, {});
       expect(parsed.envOverrides.CATALOG_PROVIDER_SEND_WINDOW_ENABLED).toBe(flag);
@@ -483,7 +534,14 @@ describe("platform Kubernetes deployment", () => {
 
   it("does not introduce the Catalog send-window override into production Helm arguments", () => {
     const parsed = parseArgs(
-      ["deploy", "--image", rollbackImageRef, "--runtime-env", "DEPLOYMENT_ENVIRONMENT=production"],
+      [
+        "deploy",
+        "--image",
+        rollbackImageRef,
+        "--runtime-env",
+        "DEPLOYMENT_ENVIRONMENT=production",
+        ...productionMarketplaceArgv,
+      ],
       {},
     );
     const args = buildHelmUpgradeArgs(parsed);
@@ -1062,6 +1120,94 @@ describe("platform Kubernetes deployment", () => {
     expect(calls[0].args).toEqual(args);
   });
 
+  it("waits only for the workloads the live release runs, so a withheld pilot is not awaited", async () => {
+    const live = {
+      components: {
+        "platform-api": { enabled: true, kind: "service" },
+        "admin-corten": { enabled: false, kind: "service" },
+        "marketplace-corten": { enabled: false, kind: "service" },
+      },
+    };
+    const calls = [];
+    await reconcileManagedPostgresCaOnKubernetes({
+      release: "chase-sets-platform",
+      namespace: "chase-sets-platform",
+      timeout: "15m",
+      managedPostgresCaSha256,
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
+      env: { STAGING_ADMIN_APP: "admin-web" },
+      rolloutsEnabled: false,
+      helmPath: "helm",
+      kubectlPath: "kubectl",
+      spawn: completedSpawn(calls, [{ code: 0, stdout: JSON.stringify(live) }]),
+    });
+    expect(calls[0].args).toEqual([
+      "get",
+      "values",
+      "chase-sets-platform",
+      "--namespace",
+      "chase-sets-platform",
+      "--all",
+      "--output",
+      "json",
+    ]);
+    expect(calls[1].args[0]).toBe("upgrade");
+    const waited = calls.slice(2).map(({ args }) => args.join(" "));
+    expect(waited).toHaveLength(1);
+    expect(waited[0]).toContain("chase-sets-platform-chase-sets-platform-platform-api");
+    expect(waited.join(" ")).not.toContain("corten");
+  });
+
+  it("reads production's live release too, waiting only for what it runs, such as a disabled admin-corten", async () => {
+    const live = {
+      components: {
+        "platform-api": { enabled: true, kind: "service" },
+        "admin-corten": { enabled: false, kind: "service" },
+      },
+    };
+    const calls = [];
+    await reconcileManagedPostgresCaOnKubernetes({
+      release: "chase-sets-platform",
+      namespace: "chase-sets-platform",
+      timeout: "15m",
+      managedPostgresCaSha256,
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "production" },
+      rolloutsEnabled: false,
+      helmPath: "helm",
+      kubectlPath: "kubectl",
+      spawn: completedSpawn(calls, [{ code: 0, stdout: JSON.stringify(live) }]),
+    });
+    expect(calls[0].args.slice(0, 2)).toEqual(["get", "values"]);
+    expect(calls[0].args).toContain("--all");
+    expect(calls[1].args[0]).toBe("upgrade");
+    const waited = calls.slice(2).map(({ args }) => args.join(" "));
+    expect(waited).toHaveLength(1);
+    expect(waited[0]).toContain("chase-sets-platform-chase-sets-platform-platform-api");
+    expect(waited.join(" ")).not.toContain("corten");
+  });
+
+  it.each([
+    ["helm get values fails", { code: 1, stderr: "Error: release: not found" }],
+    ["the live values have no components", { code: 0, stdout: JSON.stringify({ global: {} }) }],
+  ])("refuses the CA reconcile before any upgrade when %s", async (_case, completion) => {
+    const calls = [];
+    await expect(
+      reconcileManagedPostgresCaOnKubernetes({
+        release: "chase-sets-platform",
+        namespace: "chase-sets-platform",
+        timeout: "15m",
+        managedPostgresCaSha256,
+        envOverrides: { DEPLOYMENT_ENVIRONMENT: "production" },
+        rolloutsEnabled: false,
+        helmPath: "helm",
+        kubectlPath: "kubectl",
+        spawn: completedSpawn(calls, [completion]),
+      }),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args.slice(0, 2)).toEqual(["get", "values"]);
+  });
+
   it("pins Helm to the provider-managed Kubernetes image pull authority", () => {
     expect(
       buildHelmUpgradeArgs({
@@ -1112,6 +1258,9 @@ describe("platform Kubernetes deployment", () => {
         namespace: "staging",
         timeout: "12m",
         image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+        cortenAdminImage: stagingCortenAdminImage,
+        cortenMarketplaceImage: stagingCortenMarketplaceImage,
+        cortenPublicImage: stagingCortenPublicImage,
         envOverrides: {
           DEPLOYMENT_ENVIRONMENT: "staging",
         },
@@ -1123,11 +1272,56 @@ describe("platform Kubernetes deployment", () => {
         namespace: "production",
         timeout: "12m",
         image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+        ...productionMarketplacePilot,
         envOverrides: {
           DEPLOYMENT_ENVIRONMENT: "production",
+          PROXIES: productionProxies,
         },
       }),
     ).toEqual(expect.arrayContaining(["--values", "infrastructure/helm/platform/values.production.yaml"]));
+  });
+
+  it.each([
+    ["platform-pr.yml", "Reset preview namespace", "Deploy preview Kubernetes release"],
+    ["platform-merge-gate-verification.yml", "Create gate namespace", "Deploy gate Kubernetes release"],
+    ["platform-ephemeral-verification.yml", "Reset verification namespace", "Deploy verification Kubernetes release"],
+  ])("pins %s to a fresh preview install without deploy retry", (file, resetName, deployName) => {
+    const workflow = parseYaml(readFileSync(`.github/workflows/${file}`, "utf8"));
+    const job = Object.values(workflow.jobs).find((job) => job.steps?.some((step) => step.name === deployName));
+    const reset = job.steps.findIndex((step) => step.name === resetName);
+    const deploy = job.steps.findIndex((step) => step.name === deployName);
+    expect(reset).toBeGreaterThanOrEqual(0);
+    expect(reset).toBeLessThan(deploy);
+    if (file === "platform-merge-gate-verification.yml") {
+      expect(job.env.CHASE_SETS_KUBERNETES_NAMESPACE).toBe(
+        "chase-sets-gate-${{ github.run_id }}-${{ github.run_attempt }}",
+      );
+      expect(job.steps[reset].run).toContain("kubectl create -f -");
+    } else {
+      expect(job.steps[reset].run).toContain(
+        'kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true',
+      );
+      expect(job.steps[reset].run).toContain('kubectl create namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+      if (file === "platform-ephemeral-verification.yml") {
+        expect(job.env.CHASE_SETS_KUBERNETES_NAMESPACE).toBe(
+          "chase-sets-verify-${{ github.run_id }}-${{ github.run_attempt }}",
+        );
+      }
+    }
+    const run = job.steps[deploy].run;
+    expect(run.match(/pnpm run platform:kubernetes-deployment -- deploy/g)).toHaveLength(1);
+    expect(run).toContain("DEPLOYMENT_ENVIRONMENT=preview");
+    expect(run).not.toMatch(/--attempts-out|--admission-retry|\b(for|while|until)\b|continue-on-error/);
+    expect(job.steps[deploy]["continue-on-error"]).not.toBe(true);
+    const args = buildHelmUpgradeArgs({
+      release: "preview-fixture",
+      namespace: "preview-fixture",
+      timeout: "15m",
+      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:fixture",
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview", PREVIEW_IDENTIFIER: "pr-9963" },
+    });
+    expect(args.slice(0, 2)).toEqual(["upgrade", "--install"]);
+    expect(args).toEqual(expect.arrayContaining(["--values", "infrastructure/helm/platform/values.preview.yaml"]));
   });
 
   it("enables in-cluster collection with environment-safe export only for long-lived environments", () => {
@@ -1135,6 +1329,9 @@ describe("platform Kubernetes deployment", () => {
       release: "chase-sets-platform",
       namespace: "chase-sets-platform",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+      cortenAdminImage: stagingCortenAdminImage,
+      cortenMarketplaceImage: stagingCortenMarketplaceImage,
+      cortenPublicImage: stagingCortenPublicImage,
       envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging", OBSERVABILITY_ENABLED: "true" },
     });
     expect(stagingArgs).toEqual(
@@ -1160,9 +1357,11 @@ describe("platform Kubernetes deployment", () => {
       namespace: "chase-sets-platform",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
       observabilityExporterEndpoint: "https://otel.chasesets.com",
+      ...productionMarketplacePilot,
       envOverrides: {
         DEPLOYMENT_ENVIRONMENT: "production",
         OBSERVABILITY_ENABLED: "true",
+        PROXIES: productionProxies,
         // These hostile values prove an observability-enabled production path
         // cannot inherit the base chart's empty/preview telemetry posture.
         OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.preview.chasesets.com",
@@ -1207,6 +1406,33 @@ describe("platform Kubernetes deployment", () => {
     expect(previewArgs).not.toContain("observability.enabled=true");
   });
 
+  it("refreshes production API pods after Secret apply even when redeploying the same image", () => {
+    const workflow = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8"));
+    const steps = workflow.jobs["deploy-production"].steps;
+    const deploy = steps.find((step) => step.id === "production_kubernetes_deploy");
+    expect(steps.findIndex((step) => step.name === "Apply production Kubernetes runtime secrets")).toBeLessThan(
+      steps.indexOf(deploy),
+    );
+    expect(deploy.env.PRODUCTION_RUNTIME_SECRET_REVISION).toBe("${{ github.run_id }}-${{ github.run_attempt }}");
+    const args = (revision, environment = "production") =>
+      buildHelmUpgradeArgs({
+        image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+        ...(environment === "production" ? productionMarketplacePilot : {}),
+        envOverrides: {
+          DEPLOYMENT_ENVIRONMENT: environment,
+          OBSERVABILITY_ENABLED: "false",
+          PREVIEW_IDENTIFIER: "pr-42",
+          ...(environment === "production" ? { PROXIES: productionProxies } : {}),
+        },
+        env: { PRODUCTION_RUNTIME_SECRET_REVISION: revision },
+      });
+    const annotation = "components.platform-api.podAnnotations.chase-sets\\.com/production-runtime-secret-revision=";
+    expect(args("1000-1")).toContain(`${annotation}1000-1`);
+    expect(args("1000-2")).toContain(`${annotation}1000-2`);
+    expect(args("1000-2", "preview").some((arg) => arg.startsWith(annotation))).toBe(false);
+    expect(() => args("invalid")).toThrow("Production runtime Secret revision must be a GitHub run ID and attempt.");
+  });
+
   it("drives the exact workflow staging argv end-to-end and executes helm with the staging overlay", async () => {
     // End-to-end guard for issue #4743: this is the verbatim argv the
     // platform-production.yml "Deploy staging Kubernetes release" step passes
@@ -1221,6 +1447,12 @@ describe("platform Kubernetes deployment", () => {
       "deploy",
       "--image",
       "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha@sha256:4db059aed0e208b2ab1ebe0e8cbb562070d3962fc21d0f088af85a9942e76d86",
+      "--corten-admin-image",
+      stagingCortenAdminImage,
+      "--corten-marketplace-image",
+      stagingCortenMarketplaceImage,
+      "--corten-public-image",
+      stagingCortenPublicImage,
       "--image-pull-secret",
       "chase-sets",
       "--runtime-env",
@@ -1260,8 +1492,9 @@ describe("platform Kubernetes deployment", () => {
     // smuggle a conflicting relay value past the overlay.
     expect(helmCall.args.filter((arg) => String(arg).includes("WORKER_PROJECTION_WAKE_RELAY_ENABLED"))).toEqual([]);
     expect(helmCall.args.join(" ")).toContain("global.envOverrides.DEPLOYMENT_ENVIRONMENT=staging");
-    expect(helmCall.args.join(" ")).toContain("components.public-web.rollout.enabled=true");
-    expect(helmCall.args.join(" ")).toContain("components.marketplace.rollout.enabled=true");
+    // public-web is retired, so platform-api is the one Rollout left.
+    expect(helmCall.args.join(" ")).not.toContain("components.public-web.");
+    expect(helmCall.args.join(" ")).not.toContain("components.marketplace.");
     expect(helmCall.args.join(" ")).toContain("components.platform-api.rollout.enabled=true");
   });
 
@@ -1312,6 +1545,9 @@ describe("platform Kubernetes deployment", () => {
       namespace: "staging",
       timeout: "12m",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+      cortenAdminImage: stagingCortenAdminImage,
+      cortenMarketplaceImage: stagingCortenMarketplaceImage,
+      cortenPublicImage: stagingCortenPublicImage,
       envOverrides: {
         DEPLOYMENT_ENVIRONMENT: "staging",
         CHASE_SETS_RUNTIME_PROFILE: "public",
@@ -1335,7 +1571,9 @@ describe("platform Kubernetes deployment", () => {
 
     // The env helper computes the origin from the platform-api component name
     // (which is release-fullname-derived), not from the baked base value.
-    expect(envHelper).toContain('{{- else if eq .name "CHASE_SETS_INTERNAL_API_ORIGIN" }}');
+    const computedOriginBranch =
+      '{{- else if or (eq .name "CHASE_SETS_INTERNAL_API_ORIGIN") (eq .name "PLATFORM_API_ORIGIN") }}';
+    expect(envHelper).toContain(computedOriginBranch);
     expect(envHelper).toContain(
       'value: {{ printf "http://%s:8080" (include "chase-sets-platform.componentName" (dict "root" $root "name" "platform-api")) | quote }}',
     );
@@ -1344,7 +1582,7 @@ describe("platform Kubernetes deployment", () => {
     // the computed origin sits ahead of the plain base-value fallback so the
     // baked staging default can never leak into a preview release.
     const globalOverrideBranch = envHelper.indexOf("hasKey $envOverrides .name");
-    const originBranch = envHelper.indexOf('{{- else if eq .name "CHASE_SETS_INTERNAL_API_ORIGIN" }}');
+    const originBranch = envHelper.indexOf(computedOriginBranch);
     const baseValueBranch = envHelper.indexOf('value: {{ default "" .value | quote }}');
     expect(globalOverrideBranch).toBeGreaterThan(-1);
     expect(originBranch).toBeGreaterThan(globalOverrideBranch);
@@ -1364,6 +1602,9 @@ describe("platform Kubernetes deployment", () => {
       namespace: "staging",
       timeout: "12m",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+      cortenAdminImage: stagingCortenAdminImage,
+      cortenMarketplaceImage: stagingCortenMarketplaceImage,
+      cortenPublicImage: stagingCortenPublicImage,
       envOverrides: {
         DEPLOYMENT_ENVIRONMENT: "staging",
       },
@@ -1393,8 +1634,10 @@ describe("platform Kubernetes deployment", () => {
       namespace: "production",
       timeout: "12m",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+      ...productionMarketplacePilot,
       envOverrides: {
         DEPLOYMENT_ENVIRONMENT: "production",
+        PROXIES: productionProxies,
       },
       env: {
         PRODUCTION_DOKS_INGRESS_TARGET: "203.0.113.20",
@@ -1600,6 +1843,9 @@ describe("platform Kubernetes deployment", () => {
         namespace: "staging",
         timeout: "12m",
         image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+        cortenAdminImage: stagingCortenAdminImage,
+        cortenMarketplaceImage: stagingCortenMarketplaceImage,
+        cortenPublicImage: stagingCortenPublicImage,
         envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
         spawn: successfulSpawn(stagingCalls),
       });
@@ -1644,8 +1890,16 @@ describe("platform Kubernetes deployment", () => {
         namespace: environment,
         timeout: "12m",
         image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+        ...(environment === "staging"
+          ? {
+              cortenAdminImage: stagingCortenAdminImage,
+              cortenMarketplaceImage: stagingCortenMarketplaceImage,
+              cortenPublicImage: stagingCortenPublicImage,
+            }
+          : productionMarketplacePilot),
         envOverrides: {
           DEPLOYMENT_ENVIRONMENT: environment,
+          ...(environment === "production" ? { PROXIES: productionProxies } : {}),
         },
       });
 
@@ -1679,11 +1933,10 @@ describe("platform Kubernetes deployment", () => {
       expect.arrayContaining([
         "global.betaWave.inviteCount=250",
         "global.betaWave.rolloutExposurePercent=25",
-        "components.public-web.rollout.canary.pauseAfterWeight=25",
-        "components.marketplace.rollout.canary.pauseAfterWeight=25",
         "components.platform-api.rollout.canary.pauseAfterWeight=25",
       ]),
     );
+    expect(args.join(" ")).not.toContain("components.public-web.");
     expect(() => buildWaveExposureHelmSetArgs({ betaWaveSize: "250" })).toThrow("supplied together");
     expect(() => buildWaveExposureHelmSetArgs({ betaWaveSize: "250", betaWaveRolloutExposure: "15" })).toThrow(
       "analyzed Argo weight",
@@ -1757,6 +2010,67 @@ describe("platform Kubernetes deployment", () => {
       rollouts: ["proof-chase-sets-platform-public-web", "proof-chase-sets-platform-marketplace"],
       jobs: ["proof-chase-sets-platform-platform-bootstrap"],
     });
+  });
+
+  it("waits on admin-corten, never admin-web, in staging and production, and leaves live values alone", () => {
+    const web = "proof-chase-sets-platform-admin-web";
+    const corten = "proof-chase-sets-platform-admin-corten";
+    for (const environment of ["staging", "production"]) {
+      const { deployments, rollouts, jobs } = platformKubernetesWorkloads({
+        release: "proof",
+        envOverrides: { DEPLOYMENT_ENVIRONMENT: environment },
+      });
+      const targets = [...deployments, ...rollouts, ...jobs];
+      expect(targets, environment).not.toContain(web);
+      expect(targets, environment).toContain(corten);
+      expect(targets, environment).toContain("proof-chase-sets-platform-platform-api");
+    }
+    // Previews keep admin-web until it is removed from them.
+    const preview = platformKubernetesWorkloads({
+      release: "proof",
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview", PREVIEW_IDENTIFIER: "pr-123" },
+    });
+    expect([...preview.deployments, ...preview.rollouts]).toContain(web);
+    // The rollback path reads the release's live values, so an earlier release that still enabled admin-web is
+    // waited on as it was deployed.
+    expect(
+      platformKubernetesWorkloads({
+        values: {
+          components: {
+            ...sampleValues.components,
+            "admin-web": { enabled: true, kind: "service", rollout: { enabled: false } },
+          },
+        },
+        release: "proof",
+        envOverrides: { DEPLOYMENT_ENVIRONMENT: "production" },
+      }).deployments,
+    ).toContain(web);
+  });
+
+  it("waits on no marketplace-web anywhere, and leaves live values alone", () => {
+    const web = "proof-chase-sets-platform-marketplace";
+    const corten = "proof-chase-sets-platform-marketplace-corten";
+    for (const environment of ["staging", "production", "preview"]) {
+      const { deployments, rollouts, jobs } = platformKubernetesWorkloads({
+        release: "proof",
+        envOverrides: { DEPLOYMENT_ENVIRONMENT: environment },
+      });
+      const targets = [...deployments, ...rollouts, ...jobs];
+      expect(targets, environment).not.toContain(web);
+      expect(targets, environment).toContain("proof-chase-sets-platform-platform-api");
+      // Previews run no marketplace app at all; staging and production run the Corten marketplace.
+      if (environment === "preview") expect(targets, environment).not.toContain(corten);
+      else expect(targets, environment).toContain(corten);
+    }
+    // The rollback path reads the release's live values, so an earlier release that still enabled marketplace-web
+    // is waited on as it was deployed.
+    expect(
+      platformKubernetesWorkloads({
+        values: sampleValues,
+        release: "proof",
+        envOverrides: { DEPLOYMENT_ENVIRONMENT: "production" },
+      }).deployments,
+    ).toContain(web);
   });
 
   it("pins KEDA to the worker deployment and keeps the scaler opt-in to staging", () => {
@@ -2156,11 +2470,13 @@ describe("platform Kubernetes deployment", () => {
       const fetch = vi.fn(async (url) => {
         const request = new URL(url);
         let body;
-        if (request.pathname.endsWith("/actions/runs")) {
+        if (request.pathname.includes("/actions/workflows/")) {
+          const workflow = request.pathname.split("/").at(-2);
           const workflow_runs = (overrides.omitCurrent ? [successor] : [current, successor]).filter(
             (run) =>
+              run.path.endsWith(`/${workflow}`) &&
               (run === successor ? (overrides.listStatus ?? run.status) : run.status) ===
-              request.searchParams.get("status"),
+                request.searchParams.get("status"),
           );
           body = overrides.runsBody ?? { total_count: workflow_runs.length, workflow_runs };
         } else if (request.pathname === `/repos/synthetic/repository/actions/runs/${current.id}`) {
@@ -2264,7 +2580,6 @@ describe("platform Kubernetes deployment", () => {
         { successor: { name: "Platform Production Stale Helm Recovery", path: recoveryPath, workflow_id: 911 } },
       ],
       ["environment wait", { successor: { status: "waiting" } }],
-      ["unknown status", { successor: { status: "unknown" }, listStatus: "pending" }],
       ["requested status", { successor: { status: "requested" } }],
       ["active peer", { successor: { status: "in_progress" } }],
       ["missing workflow id", { successor: { workflow_id: undefined } }],
@@ -2306,6 +2621,11 @@ describe("platform Kubernetes deployment", () => {
       ["malformed runs response", { runsBody: { total_count: 0 } }, /run census.*invalid response/],
       ["missing run identity", { successor: { id: undefined } }, /malformed run identity/],
       ["duplicate run identity", { successor: { id: 91001 } }, /duplicate or moving run/],
+      [
+        "a status that differs from the query",
+        { successor: { status: "unknown" }, listStatus: "pending" },
+        /duplicate or moving run/,
+      ],
     ])("fails closed for %s", async (_label, overrides, error) => {
       await expect(collect(overrides)).rejects.toThrow(error);
     });
@@ -2656,8 +2976,11 @@ describe("platform Kubernetes deployment", () => {
     } = {}) {
       const fetch = vi.fn(async (url) => {
         const request = new URL(url);
-        if (request.pathname.endsWith("/actions/runs")) {
-          const workflow_runs = listed.filter((run) => run.status === request.searchParams.get("status"));
+        if (request.pathname.includes("/actions/workflows/")) {
+          const workflow = request.pathname.split("/").at(-2);
+          const workflow_runs = listed.filter(
+            (run) => run.path.endsWith(`/${workflow}`) && run.status === request.searchParams.get("status"),
+          );
           return { ok: true, json: async () => ({ total_count: workflow_runs.length, workflow_runs }) };
         }
         expect(request.pathname).toBe(`/repos/synthetic/repository/actions/runs/${current.id}`);
@@ -2675,34 +2998,28 @@ describe("platform Kubernetes deployment", () => {
       ]);
       expect(census.writerRuns).toEqual(census.runs);
       expect(() => assertExclusiveMarkerWriter(census, env.GITHUB_RUN_ID)).not.toThrow();
-      expect(fetch.mock.calls.map(([url]) => new URL(url).search)).toEqual([
-        "?status=requested&per_page=100&page=1",
-        "?status=pending&per_page=100&page=1",
-        "?status=queued&per_page=100&page=1",
-        "?status=in_progress&per_page=100&page=1",
-        "?status=waiting&per_page=100&page=1",
-        "",
-      ]);
+      expect(fetch).toHaveBeenCalledTimes(11);
+      expect(new URL(fetch.mock.lastCall[0]).pathname).toBe(`/repos/synthetic/repository/actions/runs/${current.id}`);
       expect(sleep).not.toHaveBeenCalled();
     });
 
-    it.each(["Platform Deploy", "Platform Production Stale Helm Recovery"])(
-      "direct-GET fallback preserves a listed conflicting writer (%s)",
-      async (name) => {
-        const conflicting = { ...current, id: current.id - 1, name };
-        const { census } = await collect({ listed: [conflicting] });
-        expect(census.runs.map(({ id }) => id)).toEqual([conflicting.id, current.id]);
-        expect(census.writerRuns).toEqual(census.runs);
-        expect(() => assertExclusiveMarkerWriter(census, env.GITHUB_RUN_ID)).toThrow(
-          "active or conflicting production writer",
-        );
-      },
-    );
+    it.each([
+      ["Platform Deploy", current.path],
+      ["Platform Production Stale Helm Recovery", ".github/workflows/platform-production-stale-helm-recovery.yml"],
+    ])("direct-GET fallback preserves a listed conflicting writer (%s)", async (name, path) => {
+      const conflicting = { ...current, id: current.id - 1, name, path };
+      const { census } = await collect({ listed: [conflicting] });
+      expect(census.runs.map(({ id }) => id)).toEqual([conflicting.id, current.id]);
+      expect(census.writerRuns).toEqual(census.runs);
+      expect(() => assertExclusiveMarkerWriter(census, env.GITHUB_RUN_ID)).toThrow(
+        "active or conflicting production writer",
+      );
+    });
 
     it("does not direct-GET or duplicate the current run already in the stable lists", async () => {
       const { census, fetch } = await collect({ listed: [current], direct: null });
       expect(census.runs).toHaveLength(1);
-      expect(fetch).toHaveBeenCalledTimes(5);
+      expect(fetch).toHaveBeenCalledTimes(10);
       expect(() => assertExclusiveMarkerWriter(census, env.GITHUB_RUN_ID)).not.toThrow();
     });
 
@@ -2786,26 +3103,114 @@ describe("platform Kubernetes deployment", () => {
     });
   });
 
-  describe("moving active run census", () => {
+  it("admits marker publication without reading five noisy repo-wide census passes", async () => {
+    const deployPath = ".github/workflows/platform-production.yml";
+    const current = { id: 98401, name: "Platform Deploy", path: deployPath, status: "in_progress" };
+    const page = (total_count, workflow_runs) => ({ total_count, workflow_runs });
+    const ci = (status, count) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: { pending: 100, queued: 200, in_progress: 300 }[status] + index,
+        name: "Synthetic CI",
+        path: ".github/workflows/synthetic-ci.yml",
+        status,
+      }));
+    const shortInProgress = (total, collected) => [
+      page(total, [current, ...ci("in_progress", collected - 1)]),
+      page(total, []),
+    ];
+    const repoPasses = [
+      shortInProgress(9, 7),
+      shortInProgress(8, 7),
+      shortInProgress(8, 6),
+      [page(8, [current, ...ci("in_progress", 5)]), page(9, ci("in_progress", 1))],
+      [], // The fifth pass stops at queued, before in_progress.
+    ].map((in_progress, index) => {
+      const queuedTotal = [7, 8, 8, 9, 10][index];
+      const pendingTotal = [1, 1, 2, 2, 3][index];
+      return {
+        pending: [page(pendingTotal, ci("pending", pendingTotal))],
+        queued:
+          index === 4
+            ? [page(queuedTotal, ci("queued", 9)), page(queuedTotal, [])]
+            : [page(queuedTotal, ci("queued", queuedTotal))],
+        in_progress,
+      };
+    });
+    let repoPass = -1;
+    const listPaths = new Set();
+    const fetch = async (url) => {
+      const { pathname, searchParams } = new URL(url);
+      const status = searchParams.get("status");
+      const pageNumber = Number(searchParams.get("page"));
+      const path = pathname.replace("/repos/synthetic/repository/", "");
+      listPaths.add(path);
+      let body;
+      if (path === "actions/runs") {
+        if (status === "requested" && pageNumber === 1) repoPass += 1;
+        body = repoPasses[repoPass][status]?.[pageNumber - 1] ?? page(0, []);
+      } else {
+        const runs =
+          path === "actions/workflows/platform-production.yml/runs" && status === current.status ? [current] : [];
+        body = page(runs.length, runs);
+      }
+      return { ok: true, json: async () => body };
+    };
+    const census = await readGitHubProductionWriterCensus({
+      fetch,
+      sleep: async () => {},
+      stderrSink: { write: () => {} },
+      env: {
+        GITHUB_TOKEN: "synthetic-token",
+        GITHUB_REPOSITORY: "synthetic/repository",
+        GITHUB_RUN_ID: String(current.id),
+        GITHUB_API_URL: "https://api.example.invalid",
+      },
+    });
+    expect(() => assertExclusiveMarkerWriter(census, String(current.id))).not.toThrow();
+    expect(census.runs.map(({ id }) => id)).toEqual([current.id]);
+    expect([...listPaths].sort()).toEqual([
+      "actions/workflows/platform-production-stale-helm-recovery.yml/runs",
+      "actions/workflows/platform-production.yml/runs",
+    ]);
+  });
+
+  describe("moving writer workflow census", () => {
     // Synthetic identities; reproduces #8982's moving in_progress total, not its live evidence.
-    const deploy = { id: 98201, name: "Platform Deploy", status: "in_progress" };
-    const recovery = { id: 98202, name: "Platform Production Stale Helm Recovery", status: "in_progress" };
-    const ci = (id, status = "in_progress") => ({ id, name: "Synthetic CI", status });
-    const ciBatch = (from, count) => Array.from({ length: count }, (_, index) => ci(from + index));
+    const deployFile = "platform-production.yml";
+    const recoveryFile = "platform-production-stale-helm-recovery.yml";
+    const deploy = {
+      id: 98201,
+      name: "Platform Deploy",
+      status: "in_progress",
+      path: `.github/workflows/${deployFile}`,
+    };
+    const recovery = {
+      id: 98202,
+      name: "Platform Production Stale Helm Recovery",
+      status: "in_progress",
+      path: `.github/workflows/${recoveryFile}`,
+    };
+    const peer = (id, status = "in_progress") => ({ ...deploy, id, status });
+    const peerBatch = (from, count) => Array.from({ length: count }, (_, index) => peer(from + index));
     const page = (total, runs) => ({ total_count: total, workflow_runs: runs });
-    const movingPass = { in_progress: [page(101, [deploy, ...ciBatch(1, 99)]), page(102, [ci(150), ci(151)])] };
-    const stablePass = { in_progress: [page(101, [deploy, ...ciBatch(1, 99)]), page(101, [ci(200)])] };
-    const passRequests = (pass, inProgressPages = 1) => [
+    const movingPass = { in_progress: [page(101, [deploy, ...peerBatch(1, 99)]), page(102, [peer(150), peer(151)])] };
+    const stablePass = { in_progress: [page(101, [deploy, ...peerBatch(1, 99)]), page(101, [peer(200)])] };
+    const runQuery = (status, pageNumber, file = deployFile) =>
+      `actions/workflows/${file}/runs?status=${status}&per_page=100&page=${pageNumber}`;
+    const inProgressKey = `${deployFile}:in_progress`;
+    const deployPassRequests = (pass, inProgressPages = 1) => [
       `${pass}:requested:1`,
       `${pass}:pending:1`,
       `${pass}:queued:1`,
       ...Array.from({ length: inProgressPages }, (_, index) => `${pass}:in_progress:${index + 1}`),
       `${pass}:waiting:1`,
     ];
+    const passRequests = (pass, pages) => [
+      ...deployPassRequests(pass, pages),
+      ...deployPassRequests(pass).map((request) => request.replace(`${pass}:`, `${pass}:recovery:`)),
+    ];
 
-    // Each pass is a status -> pages script, plus `windows`: created -> pages (a map or a
-    // function) for partition reads; the last pass repeats once the script runs out. A page
-    // given as an array answers successive reads of that page in order, its last entry repeating.
+    // Script each workflow/status's pages. A page array answers repeated reads in order.
     async function readPasses(passes, { token = "synthetic-token", headers = {} } = {}) {
       let pass = 0;
       const requests = [];
@@ -2814,20 +3219,18 @@ describe("platform Kubernetes deployment", () => {
       const served = new Map();
       const fetch = vi.fn(async (url, init) => {
         const request = new URL(url);
+        const workflow = request.pathname.match(/\/actions\/workflows\/([^/]+)\/runs$/)?.[1];
+        expect([deployFile, recoveryFile]).toContain(workflow);
         const status = request.searchParams.get("status");
-        const created = request.searchParams.get("created");
+        expect(request.searchParams.has("created")).toBe(false);
         const pageNumber = Number(request.searchParams.get("page"));
-        if (status === "requested" && pageNumber === 1) pass += 1;
-        const key = created === null ? `${pass}:${status}:${pageNumber}` : `${pass}:${status}:${created}:${pageNumber}`;
+        const isRecovery = workflow === recoveryFile;
+        if (!isRecovery && status === "requested" && pageNumber === 1) pass += 1;
+        const key = `${pass}:${isRecovery ? "recovery:" : ""}${status}:${pageNumber}`;
         requests.push(key);
         inits.push(init);
         const script = passes[Math.min(pass, passes.length) - 1];
-        const pages =
-          created === null
-            ? script[status]
-            : typeof script.windows === "function"
-              ? script.windows(created)
-              : script.windows?.[created];
+        const pages = isRecovery ? script.recovery?.[status] : script[status];
         let body = (pages ?? [page(0, [])])[pageNumber - 1];
         if (Array.isArray(body)) {
           const index = served.get(key) ?? 0;
@@ -2836,7 +3239,7 @@ describe("platform Kubernetes deployment", () => {
         }
         const responseHeaders = new Headers({
           "x-github-request-id": `SYNTH:${pass}:${status}:${pageNumber}`,
-          link: `<https://api.example.invalid/repositories/1/actions/runs?status=${status}&per_page=100&page=${pageNumber + 1}>; rel="next"`,
+          link: `<https://api.example.invalid/repositories/1/${runQuery(status, pageNumber + 1, workflow)}>; rel="next"`,
           ...headers,
         });
         if (body?.transportError) throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
@@ -2916,21 +3319,21 @@ describe("platform Kubernetes deployment", () => {
       expect(ids).toHaveLength(101);
       expect(ids).toContain(200);
       expect(ids).not.toContain(150);
-      expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
-      expect(() => assertExclusiveMarkerWriter(census, String(deploy.id))).not.toThrow();
+      expect(census.writerRuns).toEqual(census.runs);
+      expect(census.writerRuns).toHaveLength(101);
     });
 
     it.each([
       [
         "a duplicate or moving run",
-        { queued: [page(1, [ci(300, "queued")])], in_progress: [page(2, [deploy, ci(300)])] },
-        { in_progress: [page(2, [deploy, ci(300)])] },
+        { queued: [page(1, [peer(300, "queued")])], in_progress: [page(2, [deploy, peer(300)])] },
+        { in_progress: [page(2, [deploy, peer(300)])] },
         1,
       ],
       [
         "an empty page under a stable total",
-        { in_progress: [page(102, [deploy, ...ciBatch(1, 99)]), page(102, [])] },
-        { in_progress: [page(101, [deploy, ...ciBatch(1, 99)]), page(101, [ci(300)])] },
+        { in_progress: [page(102, [deploy, ...peerBatch(1, 99)]), page(102, [])] },
+        { in_progress: [page(101, [deploy, ...peerBatch(1, 99)]), page(101, [peer(300)])] },
         2,
       ],
     ])("re-reads the whole census after %s and trusts only the stable pass", async (_label, moving, stable, pages) => {
@@ -2939,7 +3342,7 @@ describe("platform Kubernetes deployment", () => {
       expect(requests.filter((request) => request.startsWith("2:"))).toEqual(passRequests(2, pages));
       expect(sleep.mock.calls).toEqual([[1_000]]);
       expect(census.runs.find(({ id }) => id === 300)).toMatchObject({ status: "in_progress" });
-      expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
+      expect(census.writerRuns).toEqual(census.runs);
     });
 
     it("keeps refusing with the original error when every bounded pass moves", async () => {
@@ -2947,7 +3350,7 @@ describe("platform Kubernetes deployment", () => {
       expect(census).toBeUndefined();
       // Every pass repeats the same moved total, so the provider answer is stable (N3 keeps the sub-reason).
       expect(error.message).toBe(
-        "census-stable-count-list-drift after 5 passes: GitHub Actions in_progress run census total moved during pagination. Final pass per-status total/collected: requested 0/0, pending 0/0, queued 0/0, in_progress 101/100.",
+        `census-stable-count-list-drift after 5 passes: GitHub Actions ${deployFile} in_progress run census total moved during pagination. Final pass per-status total/collected: ${deployFile}:requested 0/0, ${deployFile}:pending 0/0, ${deployFile}:queued 0/0, ${inProgressKey} 101/100.`,
       );
       expect(requests.filter((request) => request.endsWith(":requested:1"))).toHaveLength(5);
       expect(requests.at(-1)).toBe("5:in_progress:2");
@@ -2955,7 +3358,7 @@ describe("platform Kubernetes deployment", () => {
     });
 
     it("still refuses a conflicting writer that only the stable pass observed", async () => {
-      const conflicting = { in_progress: [page(101, [deploy, ...ciBatch(1, 99)]), page(101, [recovery])] };
+      const conflicting = { in_progress: [page(1, [deploy])], recovery: { in_progress: [page(1, [recovery])] } };
       const { census, error } = await readPasses([movingPass, conflicting]);
       expect(error).toBeUndefined();
       expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id, recovery.id]);
@@ -2975,6 +3378,12 @@ describe("platform Kubernetes deployment", () => {
         "census-malformed",
       ],
       [
+        "a writer name at a different path in the scoped response",
+        [page(1, [{ ...deploy, path: ".github/workflows/synthetic.yml" }])],
+        /malformed run identity/,
+        "census-malformed",
+      ],
+      [
         "an invalid response",
         [{ total_count: 1 }],
         /in_progress run census returned an invalid response/,
@@ -2988,7 +3397,7 @@ describe("platform Kubernetes deployment", () => {
       ],
       [
         "an exceeded page bound",
-        Array.from({ length: 10 }, (_, index) => page(1001, ciBatch(1 + index * 100, 100))),
+        Array.from({ length: 10 }, (_, index) => page(1001, peerBatch(1 + index * 100, 100))),
         /exceeded the bounded 10-page limit/,
         "census-page-limit",
       ],
@@ -3004,13 +3413,13 @@ describe("platform Kubernetes deployment", () => {
     it("records the HTTP status and request ID of every refused read and each 5xx retry", async () => {
       const { evidence } = await readPasses([{ in_progress: [{ httpStatus: 502 }] }]);
       const refused = {
-        path: "actions/runs?status=in_progress&per_page=100&page=1",
+        path: runQuery("in_progress", 1),
         httpStatus: 502,
         requestId: "SYNTH:1:in_progress:1",
         linkPages: { next: 2 },
       };
       const line = evidence();
-      expect(line.passes[0].statuses.in_progress.requests).toEqual([refused, refused, refused]);
+      expect(line.passes[0].statuses[inProgressKey].requests).toEqual([refused, refused, refused]);
       expect(line.serverErrorRetries).toEqual([
         { ...refused, delayMs: 1_000 },
         { ...refused, delayMs: 2_000 },
@@ -3026,35 +3435,35 @@ describe("platform Kubernetes deployment", () => {
           { in_progress: [[{ httpStatus: 503 }, { httpStatus: 503 }, { httpStatus: 503 }, ok]] },
           3,
           [[1_000], [2_000]],
-          "census-http-status after 1 pass: GitHub Actions in_progress run census failed with HTTP 503.",
+          `census-http-status after 1 pass: GitHub Actions ${deployFile} in_progress run census failed with HTTP 503.`,
         ],
         [
           "404 is read once",
           { in_progress: [[{ httpStatus: 404 }, ok]] },
           1,
           [],
-          "census-http-status after 1 pass: GitHub Actions in_progress run census failed with HTTP 404.",
+          `census-http-status after 1 pass: GitHub Actions ${deployFile} in_progress run census failed with HTTP 404.`,
         ],
         [
           "429 is read once",
           { in_progress: [[{ httpStatus: 429 }, ok]] },
           1,
           [],
-          "census-http-status after 1 pass: GitHub Actions in_progress run census failed with HTTP 429.",
+          `census-http-status after 1 pass: GitHub Actions ${deployFile} in_progress run census failed with HTTP 429.`,
         ],
         [
           "malformed JSON is read once",
           { in_progress: [[{ malformedJson: true }, ok]] },
           1,
           [],
-          "census-invalid-response after 1 pass: GitHub Actions in_progress run census returned an invalid response.",
+          `census-invalid-response after 1 pass: GitHub Actions ${deployFile} in_progress run census returned an invalid response.`,
         ],
         [
           "an invalid page is read once",
           { in_progress: [[{ total_count: 1 }, ok]] },
           1,
           [],
-          "census-invalid-response after 1 pass: GitHub Actions in_progress run census returned an invalid response.",
+          `census-invalid-response after 1 pass: GitHub Actions ${deployFile} in_progress run census returned an invalid response.`,
         ],
         [
           "the exhausted six-retry budget refuses",
@@ -3066,7 +3475,7 @@ describe("platform Kubernetes deployment", () => {
           },
           3,
           [[1_000], [2_000], [1_000], [2_000], [1_000], [2_000]],
-          "census-http-status after 1 pass: GitHub Actions waiting run census failed with HTTP 502.",
+          `census-http-status after 1 pass: GitHub Actions ${deployFile} waiting run census failed with HTTP 502.`,
         ],
       ])("%s", async (_label, pass, inProgressReads, sleeps, refusal) => {
         const { census, error, requests, sleep, lines, evidence } = await readPasses([pass]);
@@ -3079,7 +3488,7 @@ describe("platform Kubernetes deployment", () => {
           expect(evidence()).toMatchObject({
             outcome: "admitted",
             passes: [{ pass: 1, reason: null }],
-            serverErrorRetries: [{ path: "actions/runs?status=in_progress&per_page=100&page=1", httpStatus: 502 }],
+            serverErrorRetries: [{ path: runQuery("in_progress", 1), httpStatus: 502 }],
           });
         } else {
           expect(census).toBeUndefined();
@@ -3092,7 +3501,7 @@ describe("platform Kubernetes deployment", () => {
 
     describe("census transport errors", () => {
       const ok = page(1, [deploy]);
-      const transportPath = "actions/runs?status=in_progress&per_page=100&page=1";
+      const transportPath = runQuery("in_progress", 1);
 
       it.each([
         [
@@ -3126,7 +3535,7 @@ describe("platform Kubernetes deployment", () => {
         ]);
         expect(census).toBeUndefined();
         expect(error.message).toBe(
-          "census-transport after 1 pass: GitHub Actions in_progress run census encountered transport error (ECONNRESET). Final pass per-status total/collected: requested 0/0, pending 0/0, queued 0/0.",
+          `census-transport after 1 pass: GitHub Actions ${deployFile} in_progress run census encountered transport error (ECONNRESET). Final pass per-status total/collected: ${deployFile}:requested 0/0, ${deployFile}:pending 0/0, ${deployFile}:queued 0/0.`,
         );
         expect(requests.filter((request) => request === "1:in_progress:1")).toHaveLength(3);
         expect(sleep.mock.calls).toEqual([[1_000], [2_000]]);
@@ -3151,7 +3560,9 @@ describe("platform Kubernetes deployment", () => {
           },
         ]);
         expect(census).toBeUndefined();
-        expect(error.message.startsWith("census-transport after 1 pass: GitHub Actions waiting run census")).toBe(true);
+        expect(
+          error.message.startsWith(`census-transport after 1 pass: GitHub Actions ${deployFile} waiting run census`),
+        ).toBe(true);
         expect(sleep.mock.calls).toEqual([[1_000], [2_000], [1_000], [2_000], [1_000], [2_000]]);
         expect(evidence()).toMatchObject({
           refusalClass: "census-transport",
@@ -3177,20 +3588,17 @@ describe("platform Kubernetes deployment", () => {
     });
 
     // Synthetic reproduction of #10842's refusal shape: page 1 lists nine runs, page 2 is empty, total_count is 10.
-    const countListDrift = { in_progress: [page(10, [deploy, ...ciBatch(1, 8)]), page(10, [])] };
-    const movingShortfall = (pass) => ({ in_progress: [page(10, [deploy, ...ciBatch(pass * 100, 8)]), page(10, [])] });
+    const countListDrift = { in_progress: [page(10, [deploy, ...peerBatch(1, 8)]), page(10, [])] };
+    const movingShortfall = (pass) => ({
+      in_progress: [page(10, [deploy, ...peerBatch(pass * 100, 8)]), page(10, [])],
+    });
 
-    it("partitions five identical shortfall passes and refuses windows that do not reconcile", async () => {
-      // No window lists a run here, so the partition reads 0 + 0 against the total of 10.
+    it("refuses five identical shortfalls in a writer workflow", async () => {
       const { census, error, requests, sleep, inits, evidence } = await readPasses([countListDrift]);
       expect(census).toBeUndefined();
-      expect(error.message).toBe(
-        "census-partition-unreconciled after 5 passes: GitHub Actions in_progress run census partition did not reconcile: window totals sum to 0, not the global total 10. Final pass per-status total/collected: requested 0/0, pending 0/0, queued 0/0, in_progress 10/9.",
-      );
-      expect(error.message.length).toBeLessThanOrEqual(512);
-      expect(requests.filter((request) => request.endsWith(":requested:1"))).toHaveLength(5);
+      expect(error.message).toMatch(/^census-stable-count-list-drift after 5 passes: .*collected 9 of 10\./);
+      expect(requests).toEqual([1, 2, 3, 4, 5].flatMap((pass) => deployPassRequests(pass, 2).slice(0, -1)));
       expect(sleep.mock.calls).toEqual([[1_000], [2_000], [3_000], [4_000]]);
-      expect(inits).toHaveLength(27);
       for (const init of inits) {
         expect(init.method).toBe("GET");
         expect(init).not.toHaveProperty("body");
@@ -3201,72 +3609,44 @@ describe("platform Kubernetes deployment", () => {
         repository: "synthetic/repository",
         currentRunId: String(deploy.id),
         outcome: "refused",
-        refusalClass: "census-partition-unreconciled",
+        refusalClass: "census-stable-count-list-drift",
         message: error.message,
         reads: [],
         truncated: false,
       });
-      expect(line.partitions).toMatchObject([
-        {
-          status: "in_progress",
-          totalCount: 10,
-          windows: [
-            { totalCounts: [0], runIds: [] },
-            { totalCounts: [0], runIds: [] },
-          ],
-          reread: null,
-          statuses: {},
-        },
-      ]);
       expect(line.passes.map(({ pass }) => pass)).toEqual([1, 2, 3, 4, 5]);
       for (const pass of line.passes) {
-        expect(pass.reason).toBe("GitHub Actions in_progress run census pagination was incomplete; collected 9 of 10.");
-        // The incomplete status ends the pass before waiting is read.
-        expect(Object.keys(pass.statuses)).toEqual(["requested", "pending", "queued", "in_progress"]);
-        expect(pass.statuses.in_progress).toMatchObject({
+        expect(pass.statuses[inProgressKey]).toMatchObject({
           readAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
           totalCounts: [10, 10],
           pageLengths: [9, 0],
           runIds: [deploy.id, 1, 2, 3, 4, 5, 6, 7, 8],
+          requests: [
+            { path: runQuery("in_progress", 1), requestId: `SYNTH:${pass.pass}:in_progress:1`, linkPages: { next: 2 } },
+            { path: runQuery("in_progress", 2), requestId: `SYNTH:${pass.pass}:in_progress:2`, linkPages: { next: 3 } },
+          ],
         });
-        expect(
-          pass.statuses.in_progress.requests.map(({ path, requestId, linkPages }) => [path, requestId, linkPages]),
-        ).toEqual([
-          ["actions/runs?status=in_progress&per_page=100&page=1", `SYNTH:${pass.pass}:in_progress:1`, { next: 2 }],
-          ["actions/runs?status=in_progress&per_page=100&page=2", `SYNTH:${pass.pass}:in_progress:2`, { next: 3 }],
-        ]);
       }
-      // Only the writer candidate keeps full identity; unchanged non-writers stay IDs per status.
-      expect(line.runs).toEqual([
-        {
-          id: deploy.id,
-          status: "in_progress",
-          name: "Platform Deploy",
-          path: null,
-          event: null,
-          headSha: null,
-          headBranch: null,
-          runAttempt: null,
-          createdAt: null,
-          updatedAt: null,
-          passes: [1, 2, 3, 4, 5],
-        },
-      ]);
+      expect(line.runs.find(({ id }) => id === deploy.id)).toMatchObject({
+        name: "Platform Deploy",
+        path: deploy.path,
+        passes: [1, 2, 3, 4, 5],
+      });
     });
 
     it("classifies a shortfall whose run IDs change between passes as moving", async () => {
       const { error, requests, sleep, evidence } = await readPasses([1, 2, 3, 4, 5].map(movingShortfall));
       expect(error.message).toBe(
-        "census-moving after 5 passes: GitHub Actions in_progress run census pagination was incomplete; collected 9 of 10. Final pass per-status total/collected: requested 0/0, pending 0/0, queued 0/0, in_progress 10/9.",
+        `census-moving after 5 passes: GitHub Actions ${deployFile} in_progress run census pagination was incomplete; collected 9 of 10. Final pass per-status total/collected: ${deployFile}:requested 0/0, ${deployFile}:pending 0/0, ${deployFile}:queued 0/0, ${inProgressKey} 10/9.`,
       );
-      // Moving passes never engage the partition: five passes, no window read.
-      expect(requests).toEqual([1, 2, 3, 4, 5].flatMap((pass) => passRequests(pass, 2).slice(0, -1)));
+      // Every partial pass stops before waiting or the recovery workflow is read.
+      expect(requests).toEqual([1, 2, 3, 4, 5].flatMap((pass) => deployPassRequests(pass, 2).slice(0, -1)));
       expect(sleep.mock.calls).toEqual([[1_000], [2_000], [3_000], [4_000]]);
       const line = evidence();
       expect(line.refusalClass).toBe("census-moving");
       // Runs whose membership differs across passes keep full identity, with the passes that listed them.
-      expect(line.runs.find(({ id }) => id === 100)).toMatchObject({ name: "Synthetic CI", passes: [1] });
-      expect(line.runs.find(({ id }) => id === 500)).toMatchObject({ name: "Synthetic CI", passes: [5] });
+      expect(line.runs.find(({ id }) => id === 100)).toMatchObject({ name: "Platform Deploy", passes: [1] });
+      expect(line.runs.find(({ id }) => id === 500)).toMatchObject({ name: "Platform Deploy", passes: [5] });
       expect(line.runs).toHaveLength(41);
     });
 
@@ -3278,11 +3658,11 @@ describe("platform Kubernetes deployment", () => {
         refusalClass: null,
         message: null,
         passes: [
-          { pass: 1, reason: "GitHub Actions in_progress run census total moved during pagination." },
+          { pass: 1, reason: `GitHub Actions ${deployFile} in_progress run census total moved during pagination.` },
           { pass: 2, reason: null },
         ],
       });
-      const stable = await readPasses([stablePass]);
+      const stable = await readPasses([{ in_progress: [page(1, [deploy])] }]);
       expect(stable.census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
       expect(stable.lines).toEqual([]);
     });
@@ -3295,7 +3675,7 @@ describe("platform Kubernetes deployment", () => {
         "SENTINEL-COMMIT-10850",
       ];
       const leaky = (id) => ({
-        ...ci(id),
+        ...peer(id),
         display_title: "SENTINEL-TITLE-10850",
         head_commit: { message: "SENTINEL-COMMIT-10850", author: { email: "SENTINEL-COMMIT-10850" } },
       });
@@ -3313,35 +3693,13 @@ describe("platform Kubernetes deployment", () => {
       };
       const refused = await readPasses(passes, options);
       const admitted = await readPasses([passes[0], { in_progress: [page(3, [deploy, leaky(1), leaky(2)])] }], options);
-      // Window and 5xx records: stable drift, a 502 window read, then a recovered leaky run.
-      const dated = (run, minute) => ({ ...run, created_at: `2026-10-31T08:0${minute}:00Z` });
-      const listed = [dated(deploy, 0), dated(leaky(1), 1), dated(leaky(2), 2)];
-      const partitioned = await readPasses(
-        [
-          {
-            in_progress: [page(4, listed), page(4, [])],
-            windows: {
-              "<2026-10-31T08:01:00Z": [page(1, listed.slice(0, 1))],
-              ">=2026-10-31T08:01:00Z": [[{ httpStatus: 502 }, page(3, [...listed.slice(1), dated(leaky(3), 3)])]],
-            },
-          },
-        ],
-        options,
-      );
       expect(refused.error.message.startsWith("census-moving after 5 passes: ")).toBe(true);
       expect(admitted.error).toBeUndefined();
-      expect(partitioned.error).toBeUndefined();
-      expect(partitioned.evidence()).toMatchObject({
-        partitions: [{ windows: [{ totalCounts: [1] }, { totalCounts: [3], pageLengths: [3] }] }],
-        serverErrorRetries: [{ httpStatus: 502, linkPages: { last: 4 }, delayMs: 1_000 }],
-      });
       const outputs = [
         refused.lines.join(""),
         refused.error.message,
         admitted.lines.join(""),
         JSON.stringify(admitted.census),
-        partitioned.lines.join(""),
-        JSON.stringify(partitioned.census),
       ];
       for (const output of outputs) {
         for (const sentinel of sentinels) expect(output).not.toContain(sentinel);
@@ -3351,23 +3709,23 @@ describe("platform Kubernetes deployment", () => {
         const line = evidence();
         expect(lines[0]).toContain(String.raw`"name":"Synthetic CI\n::error::injected"`);
         expect(lines[0].split("\n")).toEqual([expect.stringMatching(/^production-writer-census-evidence \{/), ""]);
-        expect(line.passes[0].statuses.in_progress.requests[0].linkPages).toEqual({ last: 4 });
+        expect(line.passes[0].statuses[inProgressKey].requests[0].linkPages).toEqual({ last: 4 });
         expect(line.runs.find(({ id }) => id === 77)).toMatchObject({ name: "Synthetic CI\n::error::injected" });
       }
     });
 
     it.each([
       [
-        "writer-candidate identities only",
+        "current run identity and per-read IDs",
         1,
-        (line) => expect(line.passes[0].statuses.in_progress.runIds).toHaveLength(900),
+        (line) => expect(line.passes[0].statuses[inProgressKey].runIds).toHaveLength(900),
       ],
       [
         "run ID counts",
         1_000_000_000_000,
         (line) => {
-          expect(line.passes[0].statuses.in_progress).not.toHaveProperty("runIds");
-          expect(line.passes[0].statuses.in_progress.runIdCount).toBe(900);
+          expect(line.passes[0].statuses[inProgressKey]).not.toHaveProperty("runIds");
+          expect(line.passes[0].statuses[inProgressKey].runIdCount).toBe(900);
         },
       ],
     ])("caps the evidence line at 64 KiB by keeping %s", async (_label, idBase, expectKept) => {
@@ -3377,7 +3735,7 @@ describe("platform Kubernetes deployment", () => {
           ...Array.from({ length: 9 }, (_, index) =>
             page(
               1_000,
-              ciBatch(idBase + pass * 10_000 + index * 100, 100).map((run, offset) =>
+              peerBatch(idBase + pass * 10_000 + index * 100, 100).map((run, offset) =>
                 index === 0 && offset === 0 ? deploy : run,
               ),
             ),
@@ -3395,495 +3753,48 @@ describe("platform Kubernetes deployment", () => {
       expectKept(line);
     });
 
-    describe("stable count/list drift partition", () => {
-      // Synthetic identities created a minute apart; #10842's shape lists nine runs under a total of 10.
-      const deployPath = ".github/workflows/platform-production.yml";
-      const recoveryPath = ".github/workflows/platform-production-stale-helm-recovery.yml";
-      const signaturesPath = ".github/workflows/platform-merge-group-failure-signatures.yml";
-      const at = (minute) => `2026-10-31T08:${String(minute).padStart(2, "0")}:00Z`;
-      const datedDeploy = { ...deploy, path: deployPath, created_at: at(0) };
-      const dated = (id, overrides = {}) => ({
-        ...ci(id),
-        path: ".github/workflows/synthetic-ci.yml",
-        created_at: at(id),
-        ...overrides,
-      });
-      const datedBatch = (from, count) => Array.from({ length: count }, (_, index) => dated(from + index));
-      const listed = [datedDeploy, ...datedBatch(1, 8)];
-      const recovered = dated(9);
-      // The median of the nine listed creation times.
-      const split = at(4);
-      const before = `<${split}`;
-      const after = `>=${split}`;
-      const reconciled = {
-        [before]: [page(4, listed.slice(0, 4))],
-        [after]: [page(6, [...listed.slice(4), recovered])],
-      };
-      const drift = (windows, overrides = {}) => ({
-        in_progress: [page(10, listed), page(10, [])],
-        windows,
-        ...overrides,
-      });
-      const driftPasses = [1, 2, 3, 4, 5].flatMap((pass) => passRequests(pass, 2).slice(0, -1));
-      const onePerPage = (total, runs) => runs.map((run) => page(total, [run]));
-      const earlier = (run) => ({ ...run, created_at: "2026-10-31T07:59:00Z" });
-      // Captured identity of the provider-side queued ghost (marker-go-1030-r2.run-37642385358.json), unchanged.
-      const ghost = {
-        id: 37642385358,
-        name: "Platform Delivery Failure Signatures",
-        workflow_id: 311990192,
-        path: signaturesPath,
-        status: "queued",
-        event: "workflow_run",
-        head_sha: "7bef4f208a3586d4f6e1150b129b64b4216de485",
-        head_branch: "main",
-        run_attempt: 1,
-        created_at: "2026-10-07T15:09:11Z",
-        run_started_at: "2026-10-07T15:09:11Z",
-        updated_at: "2026-10-07T15:09:11Z",
-      };
-      const unknownQueued = {
-        id: 98599,
-        name: "Synthetic Unknown Workflow",
-        path: ".github/workflows/synthetic-unknown.yml",
-        status: "queued",
-        created_at: at(30),
-      };
-      // The ghost is listed; an unknown queued run is counted but unlisted until the windows.
-      const queuedDrift = (windowGhost) => ({
-        queued: [page(2, [ghost]), page(2, [])],
-        in_progress: [page(1, [datedDeploy])],
-        windows: {
-          [`<${ghost.created_at}`]: [page(0, [])],
-          [`>=${ghost.created_at}`]: [page(2, [windowGhost, unknownQueued])],
-        },
-      });
-
-      it("admits the drifted status when complementary windows list exactly its total", async () => {
-        const { census, error, requests, sleep, inits, evidence } = await readPasses([drift(reconciled)]);
-        expect(error).toBeUndefined();
-        expect(requests).toEqual([
-          ...driftPasses,
-          `5:in_progress:${before}:1`,
-          `5:in_progress:${after}:1`,
-          "5:in_progress:1",
-          "5:in_progress:2",
-          "5:waiting:1",
-        ]);
-        expect(requests.length - driftPasses.length).toBeLessThanOrEqual(20);
-        for (const init of inits) {
-          expect(init.method).toBe("GET");
-          expect(init).not.toHaveProperty("body");
-        }
-        expect(sleep.mock.calls).toEqual([[1_000], [2_000], [3_000], [4_000]]);
-        expect(census.runs.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, deploy.id]);
-        expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
-        expect(() => assertExclusiveMarkerWriter(census, String(deploy.id))).not.toThrow();
-        const line = evidence();
-        expect(line).toMatchObject({
-          outcome: "admitted",
-          refusalClass: null,
-          truncated: false,
-          partitions: [
-            {
-              pass: "partition",
-              status: "in_progress",
-              totalCount: 10,
-              split,
-              windows: [
-                {
-                  created: before,
-                  totalCounts: [4],
-                  pageLengths: [4],
-                  runIds: [deploy.id, 1, 2, 3],
-                  requests: [
-                    {
-                      path: `actions/runs?status=in_progress&created=${encodeURIComponent(before)}&per_page=100&page=1`,
-                      httpStatus: 200,
-                      requestId: "SYNTH:5:in_progress:1",
-                    },
-                  ],
-                },
-                { created: after, totalCounts: [6], pageLengths: [6], runIds: [4, 5, 6, 7, 8, 9] },
-              ],
-              reread: { totalCounts: [10, 10], pageLengths: [9, 0] },
-              statuses: { waiting: { totalCounts: [0], runIds: [] } },
-            },
-          ],
-        });
-        // Only the partition listed the recovered run, so it keeps full identity.
-        expect(line.runs.find(({ id }) => id === 9)).toMatchObject({ name: "Synthetic CI", passes: ["partition"] });
-      });
-
-      it("recovers an unknown queued non-writer beside the unchanged ghost and leaves writerRuns identical", async () => {
-        const baseline = await readPasses([
-          { queued: [page(2, [ghost, unknownQueued])], in_progress: [page(1, [datedDeploy])] },
-        ]);
-        const { census, error, requests } = await readPasses([queuedDrift(ghost)]);
-        expect(error).toBeUndefined();
-        expect(requests.slice(-6)).toEqual([
-          `5:queued:<${ghost.created_at}:1`,
-          `5:queued:>=${ghost.created_at}:1`,
-          "5:queued:1",
-          "5:queued:2",
-          "5:in_progress:1",
-          "5:waiting:1",
-        ]);
-        expect(census.runs.map(({ id }) => id)).toEqual(baseline.census.runs.map(({ id }) => id));
-        expect(census.writerRuns).toEqual(baseline.census.writerRuns);
-        expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
-      });
-
-      it("splits at the final global read time when no listed run is dated", async () => {
-        const { census, error, requests, evidence } = await readPasses([
-          {
-            queued: [page(1, [])],
-            in_progress: [page(1, [datedDeploy])],
-            windows: (created) => (created.startsWith("<") ? [page(1, [ghost])] : [page(0, [])]),
-          },
-        ]);
-        expect(error).toBeUndefined();
-        const readAt = evidence().passes[4].statuses.queued.readAt;
-        expect(requests.filter((request) => /[<>]/.test(request))).toEqual([
-          `5:queued:<${readAt.slice(0, 19)}Z:1`,
-          `5:queued:>=${readAt.slice(0, 19)}Z:1`,
-        ]);
-        expect(census.runs.map(({ id }) => id)).toEqual([deploy.id, ghost.id]);
-        expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
-      });
-
-      it.each([
-        ["Platform Deploy at the failure-signatures path", dated(9, { name: "Platform Deploy", path: signaturesPath })],
-        [
-          "Platform Delivery Failure Signatures at the Platform Deploy path",
-          dated(9, { name: "Platform Delivery Failure Signatures", path: deployPath }),
-        ],
-      ])("refuses the marker when the recovered run is %s", async (_label, writer) => {
-        const { census, error } = await readPasses([
-          drift({ [before]: reconciled[before], [after]: [page(6, [...listed.slice(4), writer])] }),
-        ]);
-        expect(error).toBeUndefined();
-        expect(census.writerRuns.map(({ id }) => id)).toEqual([9, deploy.id]);
-        expect(() => assertExclusiveMarkerWriter(census, String(deploy.id))).toThrow(
-          "active or conflicting production writer",
-        );
-        expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: String(deploy.id) })).toThrow(
-          /only active writer; observed 2/,
-        );
-      });
-
-      const listed21 = [datedDeploy, ...datedBatch(1, 20)];
-      const listed19 = [datedDeploy, ...datedBatch(1, 18)];
-      const cappedWriter = earlier(
-        dated(98502, { name: "Platform Production Stale Helm Recovery", path: recoveryPath }),
-      );
-      it.each([
-        [
-          "an unknown queued run counted but never listed in its window",
-          {
-            queued: [page(2, [unknownQueued]), page(2, [])],
-            in_progress: [page(1, [datedDeploy])],
-            windows: { [`<${at(30)}`]: [page(1, [])], [`>=${at(30)}`]: [page(1, [unknownQueued])] },
-          },
-          /window created<2026-10-31T08:30:00Z pagination was incomplete; collected 0 of 1\./,
-        ],
-        [
-          "a window with an empty page before its total",
-          drift({ [before]: reconciled[before], [after]: [page(6, listed.slice(4)), page(6, [])] }),
-          /window created>=2026-10-31T08:04:00Z pagination was incomplete; collected 5 of 6\./,
-        ],
-        [
-          "a window that lists more runs than it counts",
-          drift({ [before]: [page(3, listed.slice(0, 4))], [after]: [page(7, [...listed.slice(4), recovered])] }),
-          /window created<2026-10-31T08:04:00Z pagination was incomplete; collected 4 of 3\./,
-        ],
-        [
-          "window totals that differ from total_count",
-          drift({ [before]: reconciled[before], [after]: [page(5, listed.slice(4))] }),
-          /window totals sum to 9, not the global total 10\./,
-        ],
-        [
-          "a duplicate ID across windows",
-          drift({
-            [before]: reconciled[before],
-            [after]: [page(6, [...listed.slice(4), dated(3, { created_at: at(9) })])],
-          }),
-          /duplicate or moving run 3\./,
-        ],
-        [
-          "a window run with another status",
-          drift({
-            [before]: reconciled[before],
-            [after]: [page(6, [...listed.slice(4), dated(9, { status: "queued" })])],
-          }),
-          /window created>=2026-10-31T08:04:00Z listed run 9 with status "queued"\./,
-        ],
-        [
-          "the ghost renamed between the passes and the windows",
-          queuedDrift({ ...ghost, name: "Synthetic Renamed Workflow" }),
-          /listed run 37642385358 is absent from or changed in the windows\./,
-        ],
-        [
-          "the ghost with a changed head between the passes and the windows",
-          queuedDrift({ ...ghost, head_sha: "c".repeat(40) }),
-          /listed run 37642385358 is absent from or changed in the windows\./,
-        ],
-        [
-          "the ghost with a changed status between the passes and the windows",
-          queuedDrift({ ...ghost, status: "in_progress" }),
-          /listed run 37642385358 with status "in_progress"\./,
-        ],
-        [
-          "a final global re-read that no longer repeats the drift",
-          drift(reconciled, { in_progress: [[page(10, listed), page(10, [...listed, recovered])], page(10, [])] }),
-          /the final global re-read did not repeat the drift signature\./,
-        ],
-        [
-          "a writer-named run only beyond a window's 10-page bound",
-          {
-            in_progress: [page(22, listed21), page(22, [])],
-            windows: {
-              [`<${at(10)}`]: onePerPage(11, [...listed21.slice(0, 10), cappedWriter]),
-              [`>=${at(10)}`]: [page(11, listed21.slice(10))],
-            },
-          },
-          /window created<2026-10-31T08:10:00Z exceeded the bounded 10-page limit\./,
-        ],
-        [
-          "an exceeded GET bound",
-          {
-            in_progress: [page(20, listed19), page(20, [])],
-            windows: {
-              [`<${at(9)}`]: onePerPage(10, [...listed19.slice(0, 9), earlier(dated(19))]),
-              [`>=${at(9)}`]: onePerPage(10, listed19.slice(9)),
-            },
-          },
-          /the fallback exceeded the bounded 20-read limit\./,
-        ],
-      ])("refuses %s as census-partition-unreconciled", async (_label, pass, reason) => {
-        const { census, error, evidence } = await readPasses([pass]);
-        expect(census).toBeUndefined();
-        expect(error.message).toMatch(
-          /^census-partition-unreconciled after 5 passes: GitHub Actions (in_progress|queued) run census partition did not reconcile: /,
-        );
-        expect(error.message).toMatch(reason);
-        expect(evidence()).toMatchObject({ outcome: "refused", refusalClass: "census-partition-unreconciled" });
-      });
-    });
-  });
-
-  describe("writer candidates by name or path", () => {
-    const deployPath = ".github/workflows/platform-production.yml";
-    const recoveryPath = ".github/workflows/platform-production-stale-helm-recovery.yml";
-    const signaturesPath = ".github/workflows/platform-merge-group-failure-signatures.yml";
-    // Synthetic current writer runs.
-    const deploy = {
-      id: 98401,
-      name: "Platform Deploy",
-      workflow_id: 984,
-      path: deployPath,
-      status: "in_progress",
-      event: "workflow_dispatch",
-      head_sha: "a".repeat(40),
-      head_branch: "main",
-      run_attempt: 1,
-      created_at: "2026-10-30T23:00:00Z",
-      updated_at: "2026-10-30T23:00:01Z",
-    };
-    const recovery = {
-      ...deploy,
-      id: 98402,
-      name: "Platform Production Stale Helm Recovery",
-      workflow_id: 985,
-      path: recoveryPath,
-    };
-    // Captured identity of the provider-side queued ghost (marker-go-1030-r2.run-37642385358.json), unchanged.
-    const ghost = {
-      id: 37642385358,
-      name: "Platform Delivery Failure Signatures",
-      workflow_id: 311990192,
-      path: signaturesPath,
-      status: "queued",
-      event: "workflow_run",
-      head_sha: "7bef4f208a3586d4f6e1150b129b64b4216de485",
-      head_branch: "main",
-      run_attempt: 1,
-      created_at: "2026-10-07T15:09:11Z",
-      run_started_at: "2026-10-07T15:09:11Z",
-      updated_at: "2026-10-07T15:09:11Z",
-    };
-    const workflowSource = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-
-    // Lists `current` and `listed` by status; serves real workflow sources and zero jobs so that
-    // only the writer projection, never the fixture, can keep a candidate out of writerRuns.
-    async function collect({ current = deploy, listed = [] } = {}) {
-      const fetch = vi.fn(async (url) => {
-        const request = new URL(url);
-        let body;
-        if (request.pathname.endsWith("/actions/runs")) {
-          const workflow_runs = [current, ...listed].filter((run) => run.status === request.searchParams.get("status"));
-          body = { total_count: workflow_runs.length, workflow_runs };
-        } else if (request.pathname.includes("/contents/")) {
-          const content = workflowSource(request.pathname.split("/contents/")[1]);
-          body = { type: "file", encoding: "base64", content: Buffer.from(content).toString("base64") };
-        } else if (/\/actions\/runs\/\d+\/attempts\/\d+\/jobs$/.test(request.pathname)) {
-          body = { total_count: 0, jobs: [] };
-        } else {
-          throw new Error(`Unexpected synthetic request: ${url}`);
-        }
-        return { ok: true, status: 200, json: async () => body };
-      });
-      return readGitHubProductionWriterCensus({
-        fetch,
-        sleep: async () => {},
-        stderrSink: { write: () => {} },
-        env: {
-          GITHUB_TOKEN: "synthetic-token",
-          GITHUB_REPOSITORY: "synthetic/repository",
-          GITHUB_RUN_ID: String(current.id),
-          GITHUB_RUN_ATTEMPT: String(current.run_attempt),
-          GITHUB_WORKFLOW: current.name,
-          GITHUB_API_URL: "https://api.example.invalid",
-        },
-      });
-    }
-
-    it.each([
-      ["none of them", []],
-      ["the ghost's captured identity", [ghost]],
-      [
-        "the ghost ID with a synthetic changed name, head and status (still non-writer)",
-        [{ ...ghost, name: "Synthetic Renamed Workflow", head_sha: "c".repeat(40), status: "pending" }],
-      ],
-      [
-        "an unknown queued non-writer",
-        [{ ...ghost, id: 98499, name: "Synthetic Unknown Workflow", path: ".github/workflows/synthetic-unknown.yml" }],
-      ],
-    ])("admits the current Platform Deploy with %s", async (_label, listed) => {
-      const census = await collect({ listed });
-      expect(census.writerRuns).toEqual((await collect()).writerRuns);
-      expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id]);
-      expect(() => assertExclusiveMarkerWriter(census, String(deploy.id))).not.toThrow();
-      // Non-writers stay recorded as evidence in runs.
-      expect(census.runs.map(({ id }) => id)).toEqual([deploy.id, ...listed.map(({ id }) => id)].sort((a, b) => a - b));
-    });
-
-    it("records the ghost with its created and updated times", async () => {
-      const census = await collect({ listed: [ghost] });
-      expect(census.runs.find(({ id }) => id === ghost.id)).toMatchObject({
-        name: "Platform Delivery Failure Signatures",
-        path: signaturesPath,
-        status: "queued",
-        createdAt: "2026-10-07T15:09:11Z",
-        updatedAt: "2026-10-07T15:09:11Z",
-      });
-    });
-
-    it.each([
-      ["a Platform Deploy run at a non-writer path", deploy, { ...deploy, id: 98410, path: signaturesPath }],
-      [
-        "a non-writer name at the Platform Deploy path",
-        deploy,
-        { ...deploy, id: 98411, name: "Platform Delivery Failure Signatures", workflow_id: 311990192 },
-      ],
-      ["the ghost identity renamed Platform Deploy", deploy, { ...ghost, name: "Platform Deploy" }],
-      [
-        "a queued zero-job Platform Production Stale Helm Recovery",
-        deploy,
-        { ...recovery, id: 98412, status: "queued", head_sha: "b".repeat(40) },
-      ],
-      [
-        "a non-writer name at the Platform Deploy path while the recovery is current",
-        recovery,
-        { ...deploy, id: 98413, name: "Platform Delivery Failure Signatures", workflow_id: 311990192 },
-      ],
-    ])("refuses %s as a writer candidate", async (_label, current, candidate) => {
-      const census = await collect({ current, listed: [candidate] });
-      // Admission is asserted first, so each caller's refusal is proven on its own.
-      expect(() => assertExclusiveMarkerWriter(census, String(current.id))).toThrow(
+    it.each(["pending", "queued", "in_progress"])("blocks on a %s second writer even if renamed", async (status) => {
+      const renamed = { ...recovery, name: "Synthetic Renamed Workflow", status };
+      const { census, error } = await readPasses([
+        { in_progress: [page(1, [deploy])], recovery: { [status]: [page(1, [renamed])] } },
+      ]);
+      expect(error).toBeUndefined();
+      expect(census.writerRuns.map(({ id }) => id)).toEqual([deploy.id, recovery.id]);
+      expect(() => assertExclusiveMarkerWriter(census, String(deploy.id))).toThrow(
         "active or conflicting production writer",
       );
-      expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: String(current.id) })).toThrow(
+      expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: String(deploy.id) })).toThrow(
         /only active writer; observed 2/,
       );
-      expect(census.writerRuns.map(({ id }) => id)).toEqual([current.id, candidate.id].sort((a, b) => a - b));
-      expect(census.concurrencyQueuedRuns).toEqual([]);
+    });
+
+    it("refuses an incomplete recovery workflow even after a complete deploy workflow", async () => {
+      const { census, error, evidence } = await readPasses([
+        { in_progress: [page(1, [deploy])], recovery: { queued: [page(1, [])] } },
+      ]);
+      expect(census).toBeUndefined();
+      expect(error.message).toMatch(
+        /platform-production-stale-helm-recovery\.yml queued run census pagination was incomplete/,
+      );
+      expect(evidence().passes.at(-1).statuses["platform-production-stale-helm-recovery.yml:queued"]).toMatchObject({
+        totalCounts: [1],
+        runIds: [],
+      });
     });
   });
 
-  it("collects the complete bounded active workflow census before selecting Helm writers", async () => {
-    const requestedUrls = [];
-    const fetch = vi.fn(async (url) => {
-      requestedUrls.push(url);
-      const status = new URL(url).searchParams.get("status");
-      const workflowRuns =
-        status === "in_progress"
-          ? [
-              {
-                id: 7504,
-                name: "Platform Production Stale Helm Recovery",
-                status,
-                event: "workflow_dispatch",
-                head_sha: "a".repeat(40),
-                head_branch: "main",
-                run_attempt: 1,
-                actor: { login: "synthetic-operator" },
-                created_at: "2026-08-27T07:30:00Z",
-                run_started_at: "2026-08-27T07:30:01Z",
-                updated_at: "2026-08-27T07:30:02Z",
-                html_url: "https://example.invalid/runs/7504",
-              },
-            ]
-          : status === "pending"
-            ? [
-                {
-                  id: 7400,
-                  name: "Platform Production Restore Point Cleanup",
-                  status,
-                  event: "schedule",
-                  head_sha: "b".repeat(40),
-                  head_branch: "main",
-                  run_attempt: 1,
-                  actor: { login: "synthetic-scheduler" },
-                  created_at: "2026-08-27T07:00:00Z",
-                  run_started_at: "2026-08-27T07:00:01Z",
-                  updated_at: "2026-08-27T07:00:02Z",
-                  html_url: "https://example.invalid/runs/7400",
-                },
-              ]
-            : [];
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ total_count: workflowRuns.length, workflow_runs: workflowRuns }),
-      };
-    });
-
-    const census = await readGitHubProductionWriterCensus({
-      fetch,
-      checkedAt: "2026-08-27T07:31:00Z",
-      env: {
-        GITHUB_TOKEN: "synthetic-token",
-        GITHUB_REPOSITORY: "synthetic/repository",
-        GITHUB_RUN_ID: "7504",
-        GITHUB_API_URL: "https://api.example.invalid",
-      },
-    });
-
-    expect(requestedUrls).toHaveLength(5);
-    expect(requestedUrls.map((url) => new URL(url).searchParams.get("status"))).toEqual([
-      "requested",
-      "pending",
-      "queued",
-      "in_progress",
-      "waiting",
-    ]);
-    expect(census).toMatchObject({
-      schemaVersion: "github-actions-production-writer-census/v1",
-      currentRunId: "7504",
-      runs: [{ id: 7400 }, { id: 7504 }],
-      writerRuns: [{ id: 7504, name: "Platform Production Stale Helm Recovery", status: "in_progress" }],
-    });
+  it("reserves production writer names for their canonical workflow files", () => {
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    const expected = [
+      ["platform-production-stale-helm-recovery.yml", "Platform Production Stale Helm Recovery"],
+      ["platform-production.yml", "Platform Deploy"],
+    ];
+    const writerNames = new Set(expected.map(([, name]) => name));
+    const declared = readdirSync(directory)
+      .filter((file) => /\.ya?ml$/.test(file))
+      .map((file) => [file, parseYaml(readFileSync(new URL(file, directory), "utf8"))?.name])
+      .filter(([, name]) => writerNames.has(name));
+    expect(declared.sort()).toEqual(expected);
   });
 
   it("records and rejects an active Helm hook operation without confusing application pods", async () => {
@@ -5293,6 +5204,120 @@ describe("platform Kubernetes deployment", () => {
     });
   });
 
+  describe("component image rollback identity", () => {
+    const pilotImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"c".repeat(64)}`;
+    const values = {
+      ...rollbackValues,
+      components: {
+        ...rollbackValues.components,
+        "admin-corten": { enabled: true, kind: "service", image: pilotImage },
+      },
+    };
+    const before = [{ revision: 3, status: "deployed", description: "Upgrade complete" }];
+    const after = [
+      { revision: 3, status: "superseded", description: "Upgrade complete" },
+      { revision: 4, status: "deployed", description: "Rollback to 3" },
+    ];
+    const workloadList = (image = pilotImage) => {
+      const list = JSON.parse(rollbackWorkloadList());
+      list.items.push({
+        kind: "Deployment",
+        metadata: {
+          name: "proof-chase-sets-platform-admin-corten",
+          labels: { "app.kubernetes.io/component": "admin-corten" },
+        },
+        spec: { template: { spec: { containers: [{ name: "admin-corten", image }] } } },
+      });
+      return JSON.stringify(list);
+    };
+    const captureOptions = (image = pilotImage, recordedValues = values) => ({
+      values: recordedValues,
+      release: "proof",
+      namespace: "staging",
+      registryName: "chase-sets",
+      repository: "chase-sets-platform",
+      tag: rollbackTag,
+      digest: rollbackDigest,
+      lastKnownGoodCommit: rollbackTag,
+      releaseTag: "release-synthetic-split-image",
+      spawn: completedSpawn(
+        [],
+        [
+          { code: 0, stdout: helmHistory(before) },
+          { code: 0, stdout: JSON.stringify(recordedValues) },
+          { code: 0, stdout: workloadList(image) },
+          { code: 0, stdout: helmHistory(before) },
+        ],
+      ),
+    });
+
+    it("captures the recorded pilot digest alongside the global platform image", async () => {
+      const target = await captureKubernetesRollbackTarget(captureOptions());
+      expect(target.workloadIdentities).toEqual([
+        expect.objectContaining({
+          component: "admin-corten",
+          images: [{ container: "admin-corten", containerType: "application", image: pilotImage }],
+        }),
+        expect.objectContaining({
+          component: "platform-worker",
+          images: [{ container: "platform-worker", containerType: "application", image: rollbackImageRef }],
+        }),
+      ]);
+    });
+
+    it("refuses capture when the pilot digest differs from its recorded image", async () => {
+      await expect(
+        captureKubernetesRollbackTarget(captureOptions(pilotImage.replace("c".repeat(64), "d".repeat(64)))),
+      ).rejects.toThrow("does not match");
+    });
+
+    it.each(["", "registry.digitalocean.com/chase-sets/chase-sets-corten-admin:latest"])(
+      "refuses a recorded pilot image without an immutable digest: %s",
+      async (image) => {
+        const recordedValues = structuredClone(values);
+        recordedValues.components["admin-corten"].image = image;
+        await expect(captureKubernetesRollbackTarget(captureOptions(pilotImage, recordedValues))).rejects.toThrow();
+      },
+    );
+
+    it.each([false, true])("verifies restored pilot identity with altered digest=%s", async (altered) => {
+      const rollbackTarget = await captureKubernetesRollbackTarget(captureOptions());
+      const result = await rollbackPlatformOnKubernetes({
+        values,
+        release: "proof",
+        namespace: "staging",
+        releaseExists: true,
+        revision: "3",
+        rollbackTarget,
+        spawn: completedSpawn(
+          [],
+          [
+            { code: 0, stdout: helmHistory(before) },
+            { code: 0, stdout: JSON.stringify(values) },
+            { code: 0, stdout: helmHistory(before) },
+            { code: 0 },
+            { code: 0 },
+            { code: 0 },
+            { code: 0, stdout: helmHistory(after) },
+            { code: 0, stdout: JSON.stringify(values) },
+            {
+              code: 0,
+              stdout: workloadList(altered ? pilotImage.replace("c".repeat(64), "d".repeat(64)) : pilotImage),
+            },
+            { code: 0, stdout: helmHistory(after) },
+          ],
+        ),
+      });
+      expect(result.result).toBe(altered ? "failure" : "success");
+      if (altered) {
+        expect(result.reason).toContain("admin-corten");
+        expect(result.reason).toContain("does not match");
+      } else {
+        expect(result.rollbackIdentity.workloadIdentities).toEqual(rollbackTarget.workloadIdentities);
+      }
+    });
+  });
+
   it("cryptographically binds an index to its digest before accepting its production platform manifest", async () => {
     const rawIndex = JSON.stringify(productionIndex);
     const capturedIndexDigest = `sha256:${createHash("sha256").update(rawIndex).digest("hex")}`;
@@ -6264,7 +6289,12 @@ function retryDeployOptions(scenario, calls, extra = {}) {
     namespace: retryNamespace,
     timeout: "30s",
     image: `registry.digitalocean.com/chase-sets/chase-sets-platform:${"e".repeat(40)}@sha256:${"d".repeat(64)}`,
-    envOverrides: { DEPLOYMENT_ENVIRONMENT: "production", ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: plantedEnvOverride },
+    ...productionMarketplacePilot,
+    envOverrides: {
+      DEPLOYMENT_ENVIRONMENT: "production",
+      ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: plantedEnvOverride,
+      PROXIES: productionProxies,
+    },
     // A context whose own default namespace is `default`; the probe must still name the deploy namespace.
     env: { KUBECONFIG: "/synthetic/kubeconfig-with-default-namespace" },
     clock: scenario.clock,
@@ -6794,6 +6824,7 @@ describe("attempts record", () => {
               "DEPLOYMENT_ENVIRONMENT=production",
               "--runtime-env",
               `ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS=${plantedEnvOverride}`,
+              ...productionMarketplaceArgv,
               "--managed-postgres-ca-sha256",
               managedPostgresCaSha256,
               "--namespace",
@@ -6831,7 +6862,9 @@ describe("attempts record", () => {
           expect(output).not.toContain(planted);
         }
         expect(output).not.toContain("--set-string");
-        if (exitCode) expect(error.mock.calls.flat()).toEqual(["helm upgrade exited with code 1."]);
+        if (exitCode) {
+          expect(error.mock.calls.flat()).toEqual(["helm upgrade exited with code 1."]);
+        }
       } finally {
         log.mockRestore();
         error.mockRestore();
@@ -7043,6 +7076,7 @@ describe("admission webhook root cause", () => {
             `registry.digitalocean.com/chase-sets/chase-sets-platform:${"e".repeat(40)}@sha256:${"d".repeat(64)}`,
             "--runtime-env",
             "DEPLOYMENT_ENVIRONMENT=production",
+            ...productionMarketplaceArgv,
             "--managed-postgres-ca-sha256",
             managedPostgresCaSha256,
             "--namespace",
@@ -7223,9 +7257,19 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       namespace,
       timeout: "15m",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+      ...(environment === "staging"
+        ? {
+            cortenAdminImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"a".repeat(64)}`,
+            cortenMarketplaceImage: stagingCortenMarketplaceImage,
+            cortenPublicImage: stagingCortenPublicImage,
+          }
+        : environment === "production"
+          ? productionMarketplacePilot
+          : {}),
       envOverrides: {
         DEPLOYMENT_ENVIRONMENT: environment,
         ...(environment === "preview" ? { PREVIEW_IDENTIFIER: "pr-123" } : {}),
+        ...(environment === "production" ? { PROXIES: productionProxies } : {}),
       },
       env: { DOKS_INGRESS_TARGET: "203.0.113.10", PRODUCTION_DOKS_INGRESS_TARGET: "203.0.113.20" },
     });
@@ -7258,19 +7302,17 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
 
   it("reserves memory and requires single-node, cross-namespace release isolation for PR, gate and verify", () => {
     const memoryByComponent = {
-      "public-web": "1024Mi",
-      marketplace: "1152Mi",
-      "admin-web": "832Mi",
-      "platform-api": "640Mi",
-      "platform-worker": "832Mi",
-      "platform-bootstrap": "1152Mi",
-      "preview-postgres": "448Mi",
+      "admin-web": "960Mi",
+      "platform-api": "1408Mi",
+      "platform-worker": "960Mi",
+      "platform-bootstrap": "896Mi",
+      "preview-postgres": "512Mi",
     };
     for (const release of ["chase-sets-pr-123", "chase-sets-gate-1-1", "chase-sets-verify-1-1"]) {
       const args = deployArgs("preview", release);
       expect(args).toEqual(expect.arrayContaining(["--values", "infrastructure/helm/platform/values.preview.yaml"]));
       const pods = documents(helmTemplate(templateArgs(args))).filter((item) => item.spec?.template);
-      expect(pods).toHaveLength(7);
+      expect(pods).toHaveLength(5);
       expect(pods.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort()).toEqual(
         Object.keys(memoryByComponent).sort(),
       );
@@ -7278,7 +7320,10 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
         const component = pod.metadata.labels["app.kubernetes.io/component"];
         const { spec, metadata } = pod.spec.template;
         expect(spec.containers).toHaveLength(1);
-        expect(spec.containers[0].resources).toEqual({ requests: { memory: memoryByComponent[component] } });
+        expect(spec.containers[0].resources).toEqual({
+          requests: { cpu: component === "platform-bootstrap" ? "250m" : "100m", memory: memoryByComponent[component] },
+          limits: { memory: memoryByComponent[component] },
+        });
         const selector = (operator) => ({
           matchExpressions: [
             { key: "app.kubernetes.io/name", operator: "In", values: ["chase-sets-platform"] },
@@ -7307,11 +7352,52 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
         } else if (component === "platform-bootstrap") {
           expect(pod.kind).toBe("Job");
           expect(pod.metadata.annotations["helm.sh/hook-weight"]).toBe("-20");
+          expect(pod.metadata.annotations["helm.sh/hook-delete-policy"]).toContain("hook-succeeded");
           expect(pod.spec.activeDeadlineSeconds).toBe(890);
         } else {
           expect(pod.kind).toBe("Deployment");
         }
       }
+    }
+  });
+
+  it("binds each preview pod's plaintext Postgres host to its own release's preview Service", () => {
+    const urlFor = (host) => `postgresql://app@${host}:5432/app?sslmode=disable`;
+    for (const release of ["chase-sets-pr-123", "chase-sets-gate-1-1", "chase-sets-verify-1-1"]) {
+      const rendered = documents(helmTemplate(templateArgs(deployArgs("preview", release))));
+      const service = rendered.find(
+        (item) => item.kind === "Service" && item.metadata.labels["app.kubernetes.io/component"] === "preview-postgres",
+      );
+      expect(service.metadata.name).toBe(platformHelmPreviewPostgresName({ releaseName: release }));
+      const workloads = rendered.filter(
+        (item) => item.spec?.template && item.metadata.labels["app.kubernetes.io/component"] !== "preview-postgres",
+      );
+      expect(workloads).toHaveLength(4);
+      for (const workload of workloads) {
+        const container = workload.spec.template.spec.containers[0];
+        const env = Object.fromEntries(container.env.filter((entry) => "value" in entry).map((e) => [e.name, e.value]));
+        const name = workload.metadata.labels["app.kubernetes.io/component"];
+        expect(env.CHASE_SETS_PREVIEW_POSTGRES_HOST, name).toBe(service.metadata.name);
+        if (!container.env.some((entry) => isDatabaseSecretKey(entry.valueFrom?.secretKeyRef?.key ?? ""))) continue;
+        const pod = { ...env, KUBERNETES_SERVICE_HOST: "10.245.0.1" };
+        expect(admitPostgresClientConnection(urlFor(service.metadata.name), pod).transport, name).toBe(
+          "plaintext-preview",
+        );
+        for (const host of [
+          "synthetic-unrelated-preview-postgres",
+          platformHelmPreviewPostgresName({ releaseName: "chase-sets-pr-999" }),
+          composePreviewPostgresHost,
+        ]) {
+          expect(() => admitPostgresClientConnection(urlFor(host), pod), `${name} ${host}`).toThrow(
+            "remote-postgres-sslmode-downgraded",
+          );
+        }
+      }
+    }
+    for (const environment of ["staging", "production"]) {
+      expect(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).not.toContain(
+        "CHASE_SETS_PREVIEW_POSTGRES_HOST",
+      );
     }
   });
 
@@ -7563,6 +7649,348 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       expect(diagnosticsClock.now()).toBe(deadlineMs);
     } finally {
       error.mockRestore();
+    }
+  });
+});
+
+describe("managed Postgres CA trust across rollout and rollback (#7313)", () => {
+  const nativeHelm = spawnSync("helm", ["version", "--short"], { encoding: "utf8" }).status === 0;
+  // Script CI has Docker but not a native Helm binary; use the chart job's pinned image.
+  const helmTemplate = (args) =>
+    execFileSync(
+      nativeHelm ? "helm" : "docker",
+      nativeHelm ? args : ["run", "--rm", "-v", `${process.cwd()}:/repo`, "-w", "/repo", "alpine/helm:3.15.4", ...args],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
+    );
+  const workloadKinds = new Set(["Deployment", "Rollout", "Job"]);
+  // Renders the chart the way a revision's stored values do and returns every
+  // workload's pod-template CA annotation and CA file path.
+  const renderWorkloads = (digest) => {
+    const rendered = helmTemplate([
+      "template",
+      "proof",
+      "infrastructure/helm/platform",
+      "--set-string",
+      `global.image.tag=${"a".repeat(40)}`,
+      ...(digest ? ["--set-string", `global.managedPostgresCaSha256=${digest}`] : []),
+    ]);
+    const workloads = new Map();
+    for (const source of rendered.split(/^---$/mu)) {
+      const manifest = parseYaml(source);
+      if (!manifest || !workloadKinds.has(manifest.kind)) continue;
+      const component = manifest.metadata.labels["app.kubernetes.io/component"];
+      const pod = manifest.spec.template;
+      const mount = pod.spec.containers[0].volumeMounts?.find((entry) => entry.name === "managed-postgres-ca");
+      const volume = pod.spec.volumes?.find((entry) => entry.name === "managed-postgres-ca");
+      workloads.set(component, {
+        digest: pod.metadata.annotations?.["chase-sets.com/managed-postgres-ca-sha256"] ?? null,
+        caPath: mount && volume ? `${mount.mountPath}/${volume.secret.items[0].path}` : null,
+        databaseBearing: pod.spec.containers[0].env.some(
+          (entry) => entry.valueFrom?.secretKeyRef && isDatabaseSecretKey(entry.valueFrom.secretKeyRef.key),
+        ),
+      });
+    }
+    return workloads;
+  };
+
+  it("leaves pod templates unchanged for an unchanged CA and rolls exactly the database-bearing workloads on a new digest", () => {
+    const digestA = "a".repeat(64);
+    const digestB = "b".repeat(64);
+    const first = renderWorkloads(digestA);
+    const again = renderWorkloads(digestA);
+    const rotated = renderWorkloads(digestB);
+
+    expect(again).toEqual(first);
+    const databaseBearing = [...first].filter(([, workload]) => workload.databaseBearing).map(([name]) => name);
+    expect(databaseBearing).toEqual(expect.arrayContaining(["platform-api", "platform-worker", "platform-bootstrap"]));
+    for (const [name, workload] of first) {
+      const next = rotated.get(name);
+      if (workload.databaseBearing) {
+        expect([workload.digest, next.digest], name).toEqual([digestA, digestB]);
+        expect(next.caPath, name).toBe(managedPostgresPodCaPath);
+      } else {
+        expect(next, name).toEqual(workload);
+        expect(workload.digest, name).toBeNull();
+      }
+    }
+  });
+
+  it("mounts the CA at the exact path the pod Secret URLs and the runtime pool require", () => {
+    expect(managedPostgresPodCaPath).toBe(runtimeManagedPostgresPodCaPath);
+    for (const [name, workload] of renderWorkloads("c".repeat(64))) {
+      if (workload.databaseBearing) expect(workload.caPath, name).toBe(runtimeManagedPostgresPodCaPath);
+    }
+    // A revision below the #7512 floor renders no mount, so a verify-full URL cannot load its CA there.
+    for (const [name, workload] of renderWorkloads(null)) {
+      expect(workload.caPath, name).toBeNull();
+    }
+  });
+
+  it("refuses rollback targets below the mount floor and admits the immediate mount-aware revision", async () => {
+    const belowFloor = { ...rollbackValues, global: { ...rollbackValues.global, managedPostgresCaSha256: undefined } };
+    const unmountedComponent = {
+      ...rollbackValues,
+      components: {
+        ...rollbackValues.components,
+        "platform-api": {
+          enabled: true,
+          kind: "service",
+          managedPostgresCa: false,
+          env: [{ name: "DATABASE_URL_CATALOG", secret: true }],
+        },
+      },
+    };
+    expect(() => assertManagedPostgresCaMountFloor(belowFloor, "Helm revision 227")).toThrow(
+      "Helm revision 227 predates the managed Postgres CA mount floor",
+    );
+    expect(() =>
+      assertManagedPostgresCaMountFloor(
+        { ...rollbackValues, global: { ...rollbackValues.global, managedPostgresCaSha256: "A".repeat(64) } },
+        "Helm revision 227",
+      ),
+    ).toThrow("predates the managed Postgres CA mount floor");
+    expect(() => assertManagedPostgresCaMountFloor(unmountedComponent, "Helm revision 228")).toThrow(
+      "does not mount the managed Postgres CA into database-bearing component 'platform-api'",
+    );
+    expect(() => assertManagedPostgresCaMountFloor(rollbackValues, "Helm revision 228")).not.toThrow();
+
+    const history = [{ revision: 228, status: "deployed", description: "Upgrade complete" }];
+    const capture = (values, calls) =>
+      captureKubernetesRollbackTarget({
+        values,
+        release: "proof",
+        namespace: "production",
+        registryName: "chase-sets",
+        repository: "chase-sets-platform",
+        tag: rollbackTag,
+        digest: rollbackDigest,
+        lastKnownGoodCommit: rollbackTag,
+        releaseTag: "release-20260727120000-c0bd688d",
+        checkedAt: "2026-07-27T12:00:00.000Z",
+        spawn: completedSpawn(calls, [
+          { code: 0, stdout: helmHistory(history) },
+          { code: 0, stdout: JSON.stringify(values) },
+          { code: 0, stdout: rollbackWorkloadList() },
+          { code: 0, stdout: helmHistory(history) },
+        ]),
+      });
+
+    const refusedCalls = [];
+    await expect(capture(belowFloor, refusedCalls)).rejects.toThrow(
+      "Helm revision 228 predates the managed Postgres CA mount floor",
+    );
+    expect(refusedCalls.some((call) => call.args.includes("rollback"))).toBe(false);
+    expect(refusedCalls).toHaveLength(2);
+
+    const admitted = await capture(rollbackValues, []);
+    expect(admitted).toMatchObject({ sourceRevision: 228, sourceStatus: "deployed" });
+  });
+
+  it("refuses a below-floor revision on the shared rollback path before any Helm mutation", async () => {
+    const belowFloor = { ...rollbackValues, global: { ...rollbackValues.global, managedPostgresCaSha256: undefined } };
+    const history = [
+      { revision: 227, status: "superseded", description: "Upgrade complete" },
+      { revision: 228, status: "deployed", description: "Upgrade complete" },
+    ];
+    // Without the floor, the stable history re-read admits the target and the next spawn is `helm rollback`.
+    const rollbackSpawn = (calls) =>
+      completedSpawn(calls, [
+        { code: 0, stdout: '{"name":"proof"}' },
+        { code: 0, stdout: helmHistory(history) },
+        { code: 0, stdout: JSON.stringify(belowFloor) },
+        { code: 0, stdout: helmHistory(history) },
+      ]);
+    const helmMutations = (calls) =>
+      calls.filter((call) => ["rollback", "upgrade", "install", "uninstall"].includes(call.args[0]));
+
+    // Direct callers: production deploy recovery, admission retry and stale pending-upgrade recovery.
+    const directCalls = [];
+    const direct = await rollbackPlatformOnKubernetes({
+      release: "proof",
+      namespace: "staging",
+      revision: "227",
+      spawn: rollbackSpawn(directCalls),
+    });
+    expect(helmMutations(directCalls)).toEqual([]);
+    expect(direct.result).toBe("failure");
+    expect(direct.reason).toContain("Helm revision 227 predates the managed Postgres CA mount floor");
+    expect(directCalls).toHaveLength(3);
+
+    // The exact argv of platform-staging-helm-recovery.yml and the staging rollback drill.
+    const cliCalls = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(
+        platformKubernetesDeployment.runPlatformKubernetesDeploymentCli(
+          [
+            "rollback",
+            "--namespace",
+            "staging",
+            "--release",
+            "proof",
+            "--revision",
+            "227",
+            "--timeout",
+            "5m",
+            "--runtime-env",
+            "DEPLOYMENT_ENVIRONMENT=staging",
+          ],
+          {},
+          { spawn: rollbackSpawn(cliCalls) },
+        ),
+      ).resolves.toBe(1);
+    } finally {
+      log.mockRestore();
+    }
+    expect(helmMutations(cliCalls)).toEqual([]);
+    expect(cliCalls).toHaveLength(3);
+  });
+});
+
+describe("advisory Corten pilots without an image", () => {
+  const adminImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"a".repeat(64)}`;
+  const marketplaceImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-marketplace@sha256:${"c".repeat(64)}`;
+  const publicImage = `registry.digitalocean.com/chase-sets/chase-sets-corten-public@sha256:${"d".repeat(64)}`;
+  // admin-corten, marketplace-corten and public-corten always serve admin.staging, marketplace.staging and
+  // www.staging, so no pilot is advisory.
+  // The advisory path is exercised by naming a pilot in advisoryCortenPilotComponents.
+  const staging = {
+    release: "proof",
+    namespace: "staging",
+    timeout: "30s",
+    image: "registry.digitalocean.com/chase-sets/chase-sets-platform:release-sha",
+    rolloutsEnabled: false,
+    envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging", OBSERVABILITY_ENABLED: "false" },
+    env: {},
+    cortenAdminImage: adminImage,
+    cortenMarketplaceImage: marketplaceImage,
+    cortenPublicImage: publicImage,
+  };
+  const adminWorkload = "proof-chase-sets-platform-admin-corten";
+  const marketplaceWorkload = "proof-chase-sets-platform-marketplace-corten";
+  const publicWorkload = "proof-chase-sets-platform-public-corten";
+  const deployStaging = async (options) => {
+    const calls = [];
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await deployPlatformToKubernetes({ ...staging, ...options, spawn: successfulSpawn(calls) });
+      return {
+        result,
+        warnings: warn.mock.calls.map(([message]) => message),
+        helm: calls.find(({ command }) => command === "helm").args,
+        waited: calls.filter(({ command }) => command === "kubectl").map(({ args }) => args.join(" ")),
+      };
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  it("names the advisory pilots explicitly", () => {
+    expect(platformKubernetesDeployment.ADVISORY_CORTEN_PILOT_COMPONENTS).toEqual([]);
+  });
+
+  it("refuses a staging deploy with no admin image while the pilot serves admin.staging", async () => {
+    await expect(deployStaging({ cortenAdminImage: undefined })).rejects.toThrow(
+      "corten-admin-image is required on staging: admin-corten is not an advisory pilot.",
+    );
+  });
+
+  it("refuses a staging deploy with no marketplace image while the pilot serves marketplace.staging", async () => {
+    await expect(deployStaging({ cortenMarketplaceImage: undefined })).rejects.toThrow(
+      "corten-marketplace-image is required on staging: marketplace-corten is not an advisory pilot.",
+    );
+  });
+
+  it("refuses a staging deploy with no public image while the pilot serves www.staging", async () => {
+    expect(() => buildHelmUpgradeArgs({ ...staging, cortenPublicImage: undefined })).toThrow(
+      "corten-public-image is required on staging: public-corten is not an advisory pilot.",
+    );
+    await expect(deployStaging({ cortenPublicImage: undefined })).rejects.toThrow(
+      "public-corten is not an advisory pilot",
+    );
+  });
+
+  it("deploys an advisory pilot that has no image disabled, warns, and does not wait for it", async () => {
+    const { result, warnings, helm, waited } = await deployStaging({
+      cortenPublicImage: undefined,
+      advisoryCortenPilotComponents: ["public-corten"],
+    });
+    const disabled = helm.indexOf("components.public-corten.enabled=false");
+    expect(helm[disabled - 1]).toBe("--set");
+    expect(helm.filter((arg) => String(arg).startsWith("components.public-corten.image="))).toEqual([]);
+    expect(warnings).toContain(
+      "Warning: no image was given for the advisory Corten pilot public-corten; deploying it disabled.",
+    );
+    expect(helm).toContain(`components.marketplace-corten.image=${marketplaceImage}`);
+    expect(helm).not.toContain("components.marketplace-corten.enabled=false");
+    expect(waited.some((args) => args.includes("proof-chase-sets-platform-platform-api"))).toBe(true);
+    expect(waited.filter((args) => args.includes(publicWorkload))).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain(publicWorkload);
+  });
+
+  it("pins each pilot's built image and waits for the pilots that serve admin, marketplace and www", async () => {
+    const { result, warnings, helm, waited } = await deployStaging({});
+    expect(helm).toContain(`components.marketplace-corten.image=${marketplaceImage}`);
+    expect(helm).toContain(`components.public-corten.image=${publicImage}`);
+    expect(helm).not.toContain("components.public-corten.enabled=false");
+    expect(helm).not.toContain("components.marketplace-corten.enabled=false");
+    expect(helm).toContain(`components.admin-corten.image=${adminImage}`);
+    expect(helm).not.toContain("components.admin-corten.enabled=false");
+    expect(warnings.filter((message) => message.includes("corten"))).toEqual([]);
+    expect(waited.filter((args) => args.includes(adminWorkload))).toHaveLength(1);
+    expect(waited.filter((args) => args.includes(marketplaceWorkload))).toHaveLength(1);
+    expect(waited.filter((args) => args.includes(publicWorkload))).toHaveLength(1);
+    expect(JSON.stringify(result)).toContain(adminWorkload);
+    expect(JSON.stringify(result)).toContain(marketplaceWorkload);
+    expect(JSON.stringify(result)).toContain(publicWorkload);
+  });
+
+  it("deploys admin-corten whatever a leftover STAGING_ADMIN_APP says", async () => {
+    const { result, warnings, helm, waited } = await deployStaging({
+      env: { STAGING_ADMIN_APP: "admin-web" },
+    });
+    expect(helm.filter((arg) => String(arg).startsWith("components.admin-corten."))).toEqual([
+      `components.admin-corten.image=${adminImage}`,
+    ]);
+    expect(warnings.filter((message) => message.includes("admin"))).toEqual([]);
+    expect(waited.filter((args) => args.includes(adminWorkload))).toHaveLength(1);
+    // admin-web is disabled in the staging values, so the deploy does not wait for it.
+    expect(waited.filter((args) => args.includes("/proof-chase-sets-platform-admin-web "))).toEqual([]);
+    expect(JSON.stringify(result)).toContain(adminWorkload);
+  });
+
+  it("deploys marketplace-corten whatever a leftover STAGING_MARKETPLACE_APP says", async () => {
+    const { result, warnings, helm, waited } = await deployStaging({
+      env: { STAGING_MARKETPLACE_APP: "marketplace" },
+    });
+    expect(helm.filter((arg) => String(arg).startsWith("components.marketplace-corten."))).toEqual([
+      `components.marketplace-corten.image=${marketplaceImage}`,
+    ]);
+    expect(warnings.filter((message) => message.includes("marketplace"))).toEqual([]);
+    expect(waited.filter((args) => args.includes(marketplaceWorkload))).toHaveLength(1);
+    // marketplace-web is disabled in the staging values, so the deploy does not wait for it.
+    expect(waited.filter((args) => args.includes("/proof-chase-sets-platform-marketplace "))).toEqual([]);
+    expect(JSON.stringify(result)).toContain(marketplaceWorkload);
+  });
+
+  it("deploys public-corten whatever a leftover STAGING_PUBLIC_APP says", async () => {
+    const { result, warnings, helm, waited } = await deployStaging({
+      env: { STAGING_PUBLIC_APP: "public-web" },
+    });
+    expect(helm.filter((arg) => String(arg).startsWith("components.public-corten."))).toEqual([
+      `components.public-corten.image=${publicImage}`,
+    ]);
+    expect(warnings.filter((message) => message.includes("public"))).toEqual([]);
+    expect(waited.filter((args) => args.includes(publicWorkload))).toHaveLength(1);
+    // public-web is not in the values at all, so the deploy does not wait for it.
+    expect(waited.filter((args) => args.includes("/proof-chase-sets-platform-public-web "))).toEqual([]);
+    expect(JSON.stringify(result)).toContain(publicWorkload);
+  });
+
+  it("drops no pilot outside staging", () => {
+    for (const DEPLOYMENT_ENVIRONMENT of ["production", "preview"]) {
+      const envOverrides = { DEPLOYMENT_ENVIRONMENT, PREVIEW_IDENTIFIER: "pr-123" };
+      expect(platformKubernetesDeployment.droppedAdvisoryCortenPilots({ envOverrides })).toEqual([]);
     }
   });
 });

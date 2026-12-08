@@ -9,6 +9,8 @@ Use these terms consistently across APIs, internal tools, docs, and formal UI co
 - `Catalog Item`
 - `Dimension`
 - `Option`
+- `Option Matching`
+- `Option Applicability`
 - `Product`
 - `Product Key`
 - `Blueprint`
@@ -60,9 +62,18 @@ A TCGplayer Operator Session is the pairing status Admin shows for the TCGplayer
 
 ### Operator Session Push Grant
 
-An Operator Session Push Grant is an opaque bearer pairing grant that a platform administrator with `catalog.manage`, authenticated within the last ten minutes, mints in Admin for the TCGplayer Operator Extension. It carries no provider credential. Catalog shows it once and stores only its hash. Minting replaces the previous active grant. A grant expires 30 days after minting and nothing renews it; expired or revoked grants cannot revive. Its only authority is unpairing, which revokes that grant; it grants no Admin access. Disconnect in Admin revokes every active grant. Neither proves that TCGplayer accepted anything, and neither logs out the browser or provider.
+An Operator Session Push Grant is an opaque bearer pairing grant that a platform administrator with `catalog.manage`, authenticated within the last ten minutes, mints in Admin for the TCGplayer Operator Extension. It carries no provider credential. Catalog shows it once and stores only its hash. Mint requires the live Identity Membership aggregate, not the projected actor role, and replaces the previous active grant. The grant authorizes only the extension's current-request reads, observation uploads and unpairing; it grants no Admin access. Every observation route rechecks the grant creator's live Identity Membership aggregate before reading the observation body; a missing, demoted, inactive, or unavailable authority commits `authority-lost` revocation and fails closed. Each successful authorization renews the grant's 30-day idle expiry using database time; expired or revoked grants cannot revive. Unpairing is checked against the stored hash alone and revokes only that grant. Disconnect in Admin revokes every active grant. Neither proves that TCGplayer accepted anything, and neither logs out the browser or provider.
 
 ## Core Model
+
+### Market Observation Upload
+
+A Market Observation Upload is one grant-authorized, chunked TCGplayer market
+observation batch in Catalog. Pricing selects the current request through a
+host port. Catalog records ordered ASCII parts and admits a batch only after
+C0 assembly, digest, byte-count and endpoint-time validation. Admission records
+the grant creator and database time; it neither fetches provider data nor
+creates a Catalog market projection.
 
 ### TCGplayer Operator Extension
 
@@ -70,7 +81,18 @@ The TCGplayer Operator Extension holds one Operator Session Push Grant per
 environment in Todd's operator browser. It never reads, stores or forwards a
 TCGplayer session, cookie or credential. It is separate from the seller
 connector. Pairing is per environment; unpairing revokes the grant, not the
-browser/provider session. The popup cannot read stored grants or cookies.
+browser/provider session. The popup cannot read stored grants or cookies. Its
+Run now control wakes the same service-worker poll as the scheduled alarm; it
+does not choose or approve the work. The separate SetNames probe is diagnostic.
+
+- `Catalog observation request` is a durable, grant-bound offer for one
+  browser-only Scope Sync child: either refresh SetNames for a product line or
+  collect sealed products for one mapped set. The child waits without a server
+  provider claim, and no Catalog server contacts TCGplayer.
+- `Sealed completion receipt` records the verified manifest for one sealed
+  request. Every numbered part must match its digest and set; even a zero-part
+  answer must explicitly confirm a verified empty collection. Replaying an
+  accepted receipt does not repeat observations, candidates or events.
 
 - `Admin pair handoff` is the primary pairing path: after a successful mint,
   the Admin TCGplayer provider page sends the grant once to the extension
@@ -90,7 +112,21 @@ The catalog is composed of four primary concepts:
 - `Option` — a specific selectable value of a Dimension
 - `Product` — a valid sellable combination of selected Options under a Catalog Item
 
+`Option Matching` is a Dimension's statement of how a want for one of its Options is satisfied. `exact` accepts only that Option. `or-better` also accepts every Option ordered before it, so an or-better Dimension lists its Options best first and requires an `ordered` or `numeric` value kind. A Product is always one exact Option; Option Matching describes what satisfies a want, and it never changes `product_id`.
+
+`Option Applicability` is an Option's statement of when it can be selected: for each Dimension it names, the selection must hold one of the listed Options. An Option with no applicability always applies. It lets one Dimension hold a scale whose values depend on another Dimension, such as a Grade that only some grading companies award. A Blueprint's Dimension rule decides whether the Dimension is in play and which of its Options that Blueprint allows; Option Applicability narrows the Options further by what else is selected, for every Blueprint that uses the Dimension.
+
 ## Authoring Model
+
+**Blueprint MCP actions.** Operators inspect Blueprints through `catalog.list-blueprints` and `catalog.get-blueprint`.
+`catalog.create-blueprint`, `catalog.revise-blueprint`, `catalog.attach-component`,
+`catalog.detach-component`, `catalog.set-blueprint-fields`, `catalog.set-blueprint-dimensions`,
+and `catalog.set-blueprint-product-resolution-rules` author the same Blueprint aggregate as Admin.
+`catalog.publish-blueprint`, `catalog.deprecate-blueprint`, and `catalog.archive-blueprint`
+retain its lifecycle rules. `catalog.preview-bulk-blueprint-lifecycle` inspects an explicit or
+filtered selection; `catalog.confirm-bulk-blueprint-lifecycle` queues the existing authoring job.
+`catalog.get-authoring-job` returns its current snapshot, not an event stream.
+All require live operator authority; writes require title-bound confirmation and platform idempotency.
 
 The current implementation also uses four supporting authoring concepts:
 
@@ -111,6 +147,8 @@ The current implementation also uses four supporting authoring concepts:
 - `Count spend` — append-only credits debited before a possible count request, with its retained result or uncertainty. Separate from account usage and batch reservations; uncertainty never refunds or re-arms a query.
 - `Whole-quote admission` — the opt-in, staging-only acquisition of a Count quote that buys all of its approved credits or none: under the account headroom lock, current net headroom must cover the whole quote before any debit or send, and each quote admits one execution.
 - `Quote allocation` — the capacity a whole-quote admission holds for its quote. It is not Count spend or a batch reservation: each claim converts one credit of it into a debit, ordinary claims and new batch reservations cannot take it, and terminal end or quote expiry releases only credits never converted.
+- `periodReserve` — the host dispatch-log reserve a staging non-capture count acquisition carries: its `runId` (the caller's host dispatch id), the Scrydex billing period it was observed for and the cross-path credits not yet in retained usage. Staging admits the acquisition's whole-quote P, or its up-front P and then each ordinary claim at P = 1, under the account headroom lock only while `consumed + U + P <= 50,000`; an absent, invalid, stale or mismatched reserve is unknown U and refuses `usage-period-cap` with zero sends. Outside staging a reserve refuses.
+- `periodAuthority` — the closed in-process input that tells staging `acquireCounts` who governs the billing-period cap: `reserve` (a `periodReserve`) or `capture-run`, which only count capture builds from its active run and which is honored only inside that run's bound acquisition request. HTTP and MCP bodies cannot express it; a staging acquisition with neither refuses.
 - `page-1-count` — validated total, observed page size and page-1 length retained on count spend without option items or any claim of all-page completion.
 - `Possible-send debit` — a staging count-capture slot durably committed under one lock before a bound Scrydex transport call, within fixed per-phase caps. A failed, redirected or uncertain send keeps its debit and stops the run. Capture-only: it is neither count spend nor a send-window debit.
 - `Capture run` — the one staging count capture a real platform-admin session owns, admitted from a validated host authority envelope that one host dispatch can admit only once. At most one is active across replicas; its identity is derived from the session, never supplied by a client, and its phases advance strictly in order and never re-arm. Capture-only.
@@ -133,6 +171,7 @@ The current implementation also uses four supporting authoring concepts:
 - `Provider Integration Profile` — Catalog-owned configuration that defines how one provider's observations, lookup scopes, normalized facts, Catalog mappings, external references, and ambiguity rules are interpreted
 - `Catalog Item Image Fallback` — the configured fallback image for a Catalog Item, including whether it is permanent item imagery or loading-only presentation imagery
 - `Product Measure Profile` — a reusable Catalog-owned physical measurement rule for Products that share size, weight, stack behavior, and physical flags
+- `Physical Flag` — a physical property of a Product declared on its Product Measure Profile and carried on its Resolved Product Measure: `rigid`, `bendable`, `metal`, `jumbo`, or `irregular`
 - `Resolved Product Measure` — the per-Product measurement snapshot published for downstream shipping quote and fulfillment use
 - `Product Measure Publication` — the complete resolved measure set for one Catalog Item, applied as one replacement
 - `Publication Part` — a contiguous, zero-based portion of a Product Measure Publication, staged until completion
@@ -340,6 +379,8 @@ Notes:
 - An External Product Reference must be scoped by provider and must map to selected Options that are valid for the Catalog Item's active Product schema.
 - A Catalog Item Image Fallback never changes `product_id`; it only describes fallback imagery for item presentation.
 - Product weight, dimensions, physical flags, and stack behavior are Catalog-owned product facts.
+- A Physical Flag names a physical property, never a product kind. A raw single is `bendable`, a slab or a boxed sealed product is `rigid`, and a booster pack declares none.
+- Measures published while product kinds were Physical Flags may still carry `raw-card`, `slab`, or `sealed`. Those values stay readable in stored publications and are never authored.
 - Shipping price, letter eligibility, and carrier service selection are not Catalog facts; downstream contexts derive them from Resolved Product Measures and their own policies.
 
 - Product Contents command inputs use `catalog_item_id` plus `selected_options`; `product_id` is derived in validation, projections, or read models.

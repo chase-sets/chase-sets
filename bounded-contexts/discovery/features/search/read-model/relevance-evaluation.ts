@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createQueryEmbeddingCache, normalizeQueryForEmbedding } from "../domain/query-embedding-cache";
+import { queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { retrieveDiscoveryItems } from "./hybrid-retrieval";
 import { rebuildDiscoverySearchIndex } from "./projection";
 import type { DiscoveryEmbeddingProvider } from "../integrations/voyage-embedding-provider";
@@ -106,15 +107,15 @@ export async function runDiscoveryRelevanceEvaluation(
   for (const goldenQuery of input.goldenQueries) {
     failProvider = goldenQuery.scenario === "provider-failure";
     for (const mode of RELEVANCE_MODES) {
-      const semantic = mode !== "lexical-only";
+      const rescueEnabled = mode === "semantic-fallback";
       const callsBefore = providerCalls;
       const result = await retrieveDiscoveryItems(
         {
           db,
           provider,
           cache: createQueryEmbeddingCache(),
-          rescueEnabled: mode !== "hybrid" ? semantic : true,
-          hybridEnabled: mode === "hybrid",
+          rescueEnabled,
+          queryVocabulary: queryVocabularyPolicy.defaultValue,
         },
         { ...goldenQuery.request, search: goldenQuery.query, limit: 50, includeTotal: true },
       );

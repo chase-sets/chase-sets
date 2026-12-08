@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import { module as channelsModule } from "@chase-sets/channels";
+import { CHANNEL_CONNECTOR_SCOPE_FAMILY } from "@chase-sets/auth-context";
+import { module as channelsModule, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import {
   isChannelsServices,
   type ChannelsServices,
@@ -7,9 +8,91 @@ import {
   readAdmittedConnectorInboundEvents,
 } from "@chase-sets/channels/server";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { Hono } from "hono";
+import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
+import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 
 describe("connector-feed-bootstrap-and-manifest", () => {
+  it("refuses malformed late-mounted Auth before registration touches storage", async () => {
+    const unexpectedStorage = vi.fn((): never => {
+      throw new Error("unexpected-storage");
+    });
+    const authQuery = vi.fn<PgQueryable["query"]>().mockResolvedValue({ rows: [] });
+    const auditQuery = vi.fn<PgQueryable["query"]>().mockResolvedValue({ rows: [] });
+    const runtime = createPlatformApiHost({
+      pools: Object.fromEntries(
+        getPlatformApiContextsForRuntimeProfile("public").map((name) => [
+          name,
+          {
+            query: name === "auth" ? authQuery : name === "channels" ? auditQuery : unexpectedStorage,
+            connect: unexpectedStorage,
+          },
+        ]),
+      ),
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        processorGateway: createFakePaymentProcessorGateway(),
+      },
+    });
+    const channels = runtime.services.channels;
+    if (!isChannelsServices(channels)) throw new Error("Expected mounted Channels services.");
+    const app = buildPlatformApiApp(runtime);
+    const mountedAuth = runtime.services.auth;
+    const registration = {
+      redirect_uri: TCGPLAYER_CONNECTOR_REDIRECT_URI,
+      scope: CHANNEL_CONNECTOR_SCOPE_FAMILY.scopes.join(" "),
+      token_endpoint_auth_method: "none",
+    };
+    const postRegistration = (path: string, input = registration) =>
+      app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+    const route = "/channel-connector/oauth/register";
+
+    Reflect.deleteProperty(runtime.services, "auth");
+    await expect(channels.connectorFeed.register(registration)).rejects.toThrow(
+      "Connector authentication is unavailable.",
+    );
+    Reflect.set(runtime.services, "auth", { db: { query: authQuery } });
+    await expect(channels.connectorFeed.register(registration)).rejects.toThrow(
+      "Connector authentication is unavailable.",
+    );
+    expect(auditQuery).not.toHaveBeenCalled();
+    const unavailable = await postRegistration(route);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual({ error: "unavailable" });
+    expect(unavailable.headers.get("location")).toBeNull();
+
+    Reflect.set(runtime.services, "auth", mountedAuth);
+    const unpinned = await postRegistration(route, {
+      ...registration,
+      redirect_uri: "https://synthetic.example/callback",
+    });
+    expect(unpinned.status).toBe(400);
+    expect(await unpinned.json()).toEqual({ error: "invalid-request" });
+    expect(unpinned.headers.get("location")).toBeNull();
+    expect((await postRegistration("/api/channels-webhooks/register")).status).toBe(404);
+    expect(app.routes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ method: "POST", path: "/api/channels-webhooks/ebay/account-deletion" }),
+      ]),
+    );
+    expect(authQuery).not.toHaveBeenCalled();
+
+    const accepted = await postRegistration(route);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ ...registration, client_id: expect.stringMatching(/^cc_client_/) });
+    expect(authQuery).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("INSERT INTO auth_connector_clients"), [
+      expect.stringMatching(/^cc_client_/),
+      TCGPLAYER_CONNECTOR_REDIRECT_URI,
+      expect.any(String),
+    ]);
+    expect(unexpectedStorage).not.toHaveBeenCalled();
+  });
+
   it("retains the actual aggregate, public handoff export and existing sessionless mount ordinals", async () => {
     const unavailable = async (): Promise<never> => {
       throw new Error("unexpected-db-call");

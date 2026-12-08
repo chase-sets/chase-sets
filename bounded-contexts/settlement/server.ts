@@ -1,4 +1,13 @@
 export { createSettlementRequestApiClient } from "./support/request-support/api-client";
+export {
+  createSellerCheckoutRiskReader,
+  readSellerCheckoutRisk,
+  sellerCheckoutRiskPolicyRevision,
+  type SellerCheckoutRiskFactSource,
+  type SellerCheckoutRiskOwner,
+  type SellerCheckoutRiskReader,
+  type SellerCheckoutRiskResult,
+} from "./features/seller-checkout-risk/api/public";
 export type { SettlementPayoutReadinessRow } from "./support/request-support/api-client";
 /**
  * The wallet route builder, exposed for composition-root and runtime
@@ -13,7 +22,11 @@ export type {
   SettlementBalanceCreditResolver,
   WalletSpendHoldPort,
 } from "./features/wallets/api/balance-credit-resolver";
-export { createSettlementWalletSpendHoldPort } from "./features/wallets/api/balance-credit-hold-port";
+export {
+  createSettlementCheckoutBalanceCreditResolver,
+  createSettlementWalletSpendHoldPort,
+} from "./features/wallets/api/balance-credit-hold-port";
+export { createMountedSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";
 export {
   activateMarketplaceLabelPostage,
   MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION,
@@ -26,16 +39,10 @@ export type {
 } from "@chase-sets/money-movement";
 export { settlementOperationLogFields } from "./support/runtime-support/operations";
 export type { SettlementServices } from "./support/runtime-support/services";
+export { createSettlementPublicPolicySources } from "./support/runtime-support/public-policy-sources";
 export { stagingProofCreditPolicy } from "./features/wallets/domain/staging-proof-credit";
 export { createStagingProofCreditRoutes } from "./features/wallets/api/staging-proof-credit-runtime";
 export type { StagingProofCreditServices } from "./features/wallets/api/staging-proof-credit-runtime";
-/**
- * Policy definitions for the platform policy console: Platform
- * Operations imports these (via `policyConsoleCrossContext`, assembled in
- * the `platform-api` composition root) to list, show history for, and
- * revise these policies through the shared machinery -- without ever
- * importing Settlement's domain code directly.
- */
 export { settlementClearancePolicy } from "./features/wallets/domain/clearance-policy";
 export type { SettlementClearancePolicyValue } from "./features/wallets/domain/clearance-policy";
 export { settlementPayoutBoundsPolicy, settlementPayoutFeePolicy } from "./features/payouts/domain/payout-policy";
@@ -43,6 +50,9 @@ export type {
   SettlementPayoutBoundsPolicyValue,
   SettlementPayoutFeePolicyValue,
 } from "./features/payouts/domain/payout-policy";
+export { walletAdjustmentLimitsPolicy } from "./features/wallets/domain/wallet-adjustment-limits-policy";
+export { walletAdjustmentControlsPolicy } from "./features/wallets/domain/wallet-adjustment-controls-policy";
+export { accountLinkageFlagPolicy } from "./features/wallets/domain/account-linkage-policy";
 /**
  * Support-safe payout-by-reference lookups for the unified
  * support-reference router, assembled in the `platform-api` composition
@@ -66,3 +76,13 @@ export {
   getProtectionReserveSummary,
   type ProtectionReserveSummary,
 } from "./features/wallets/read-model/protection-reserve-summary";
+
+export {
+  createSettlementAccountLinkageCloserRunners,
+  createSettlementSellerFundsReleaseRunners,
+  createSettlementSpendHoldSweepRunners,
+  createSettlementPayoutReconciliationRunners,
+  createSettlementLiabilityReconciliationRunners,
+  createSettlementJobRunners,
+} from "./support/runtime-support/worker-jobs";
+export { createSettlementPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

@@ -1,5 +1,9 @@
 {
   "route.checkout.closed": "Buying opens at public launch. You can keep browsing and adding items to your Buy Cart.",
+  "badges.trusted.seller": "Trusted seller",
+  "badges.trusted.seller.explainer": "Operations has approved this seller for standard high-dollar listing and payout-release policies.",
+  "badges.founder": "Founder",
+  "badges.founder.explainer": "One of the first accounts to list or make an offer on chase-sets, as part of the marketplace's founding cohort.",
   "similar.title": "More like this",
   "similar.view_item": "View item",
   "page.1.matching.listing": "1 matching listing",
@@ -513,6 +517,9 @@
   "route.mobile.watch.title": "Watch this product",
   "route.watch.offers": "Watch offers",
   "route.watch.offers.description": "Offers at or above your target.",
+  "route.watch.saved": "Watch alert saved",
+  "route.watch.saved.description": "We will notify you when this product matches your alert.",
+  "route.watch.manage.alerts": "Manage alerts",
   "route.grading.cert.lookup": "View registry lookup",
   "route.grading.cert.summary": "{company} {grade} cert {cert}",
   "route.grading.cert.verified.badge": "Registry match",
@@ -564,5 +571,10 @@
   "saved.view.collection": "View in My Collection",
   "saved.error.title": "Could not add this Product",
   "saved.error.description": "Try again. Your search and Product choices are unchanged.",
-  "saved.claim.error.title": "Saved List addition needs attention"
+  "saved.claim.error.title": "Saved List addition needs attention",
+  "sell_attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
+  "sell_attempt.ambiguous": "This action could not be confirmed. Other actions are disabled. Explicitly retry the same action to resolve it.",
+  "sell_attempt.partial": "This action completed only partly. Review each result before explicitly retrying.",
+  "sell_attempt.failed_safe": "This action was refused without an unconfirmed write.",
+  "sell_attempt.retry": "Retry the same action"
 }

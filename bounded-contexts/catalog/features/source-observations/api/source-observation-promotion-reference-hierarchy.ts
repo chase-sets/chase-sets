@@ -30,6 +30,7 @@ import {
   type SourceObservationYugiohSetReferenceNormalized,
   type SourceObservationPokemonCardNormalized,
   type SourceObservationPokemonSealedProductNormalized,
+  type SourceObservationYugiohCardPrintNormalized,
   type SourceObservationYugiohSealedProductNormalized,
 } from "../domain/domain";
 import { type CatalogProviderIntegrationProfile } from "./provider-integration-profiles";
@@ -52,6 +53,7 @@ export type CatalogItemPromotableSourceObservationNormalized =
 
 export type ReferenceHierarchySourceObservationNormalized =
   | CatalogItemPromotableSourceObservationNormalized
+  | SourceObservationYugiohCardPrintNormalized
   | SourceObservationMagicSetReferenceNormalized
   | SourceObservationLorcanaSetReferenceNormalized
   | SourceObservationOnePieceSetReferenceNormalized
@@ -301,14 +303,17 @@ function promotionReferenceHierarchyPayload(normalized: ReferenceHierarchySource
   }
 
   if (normalized.kind === "lorcana-card-print") {
+    const set = {
+      id: normalized.setId,
+      code: normalized.setCode,
+      name: normalized.setName,
+      release_date: normalized.releaseDate,
+    };
     return toJsonValue({
       ...normalized,
-      set: {
-        id: normalized.setId,
-        code: normalized.setCode,
-        name: normalized.setName,
-        release_date: normalized.releaseDate,
-      },
+      set,
+      // Scrydex hierarchy rules use the provider's card.expansion paths.
+      card: { expansion: set },
       set_name: normalized.setName,
     });
   }

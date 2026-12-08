@@ -6,16 +6,9 @@
  * (`@chase-sets/primitives/support-reference`); resolution stays with each
  * owning context's own read model.
  *
- * Ordering, Fulfillment, and Settlement's read pools plus their own
- * support-lookup query functions are cross-context sources, injected as an
- * opaque host port (`supportReferenceLookupCrossContext`; see
- * `../../../support/runtime-support/services.ts`) assembled once in the
- * `platform-api` composition root -- mirroring the platform policy
- * console's `policyConsoleCrossContext` port. Checkout's `CSG-`/`CS-SL-`
- * lookup is wired the same way even though it isn't display-reference
- * derived, so Platform Operations still never imports any of these
- * contexts' domain code directly (`allowedContextDependencies` stays
- * empty).
+ * Platform Operations builds the cross-context sources from owner lookup
+ * functions and read pools supplied by the host. It does not import the
+ * owner contexts or expose their rows in the lookup response.
  */
 
 /** One normalized lookup result, redacted to what's safe to show a support operator (never raw account emails, payment details, etc). */
@@ -40,7 +33,7 @@ export type SupportReferenceLookupSource = Readonly<{
   lookupById?: (id: string) => Promise<SupportReferenceLookupResult | null>;
 }>;
 
-/** The host port Platform Operations declares and `platform-api` fulfills at composition time. */
+/** The composed cross-context sources supplied to Platform Operations at runtime. */
 export type SupportReferenceLookupCrossContextPort = Readonly<{
   sources: readonly SupportReferenceLookupSource[];
 }>;

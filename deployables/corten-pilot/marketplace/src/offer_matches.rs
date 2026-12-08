@@ -1,55 +1,59 @@
 //! The seller's offer matches (marketplace's `account-offer-matches` and `account-offer-match`
 //! routes, `/account/offers/matches` and `/account/offers/matches/{id}`): the submitted offers
-//! that match a listing of the seller's, with how each compares to the listing's price, and an
-//! offer match's page with the fee terms accepting it would be priced with.
+//! that match a listing of the seller's, with how each compares to the listing's price, or an
+//! inventory item the seller could list to fill them, and an offer match's page with the fee terms
+//! accepting it would be priced with.
 //!
 //! Reads: the first 100 offer matches, after the write whose receipt the address carries (a read
 //! still catching up is read again without it); an offer match and, while it is submitted, its
-//! acceptance terms (best-effort: a failed preview shows the page without them).
+//! acceptance terms (best-effort: a failed preview shows the page without them). A match from
+//! inventory has no listing, so no terms: its page links to Create listing for the item at the
+//! offer's price, as marketplace's does.
 //!
 //! Writes, each a form posting an `intent` to the offer match's page, as marketplace's do:
 //! `add-selected-offer` (Accept offer match and Add selected offer to Sell List) reads the offer
-//! as Checkout's sell list does and adds its line, then goes to marketplace's sell list, which
-//! reads the write; `decline-offer` declines it as the form's attempt (`attemptId`, a `SubmitKey`;
-//! a post without one is still one attempt) and goes back to the list with its receipt. A
-//! refusal draws the offer match's page with the API's words.
+//! as Checkout's sell list does and adds its line as the form's attempt (a Sell List command
+//! attempt, chase-sets/chase-sets#9995), then goes to the sell list, which reads the write;
+//! `decline-offer` declines it as the form's attempt (`attemptId`, a `SubmitKey`; a post without
+//! one is still one attempt) and goes back to the list with its receipt. A refusal draws the
+//! offer match's page with the API's words; an add not known to have applied draws it saying so
+//! (409). Adding the same offer again keeps one line for it, so sending again is safe. Neither is
+//! drawn for a match from inventory; an add for one is refused here, and a decline by the API.
 //!
-//! The list is drawn again on each change to the account's offers (`<corten-live>` on
-//! `account:{id}:offers`), which the offers projection writes to every seller with an active
-//! listing of the offer's product.
+//! The list is drawn again on each change to the account's offer matches (`<corten-live>` on
+//! `account:{id}:offer-matches`, which needs `offers.view` and `listings.view`, as the list does),
+//! which the offers projection writes to every seller with an active listing of the offer's product
+//! or available inventory of it.
 use crate::recovery::attempt_text;
 use corten::{
     LiveResponse,
-    axum::{
-        extract::State,
-        http::{HeaderMap, StatusCode},
-    },
+    extract::State,
+    http::{HeaderMap, StatusCode},
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{realtime::Tick, receipt::Receipt};
-use serde::Deserialize;
+use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
 
-use crate::chrome::Chrome;
 use crate::{
-    api::{AcceptanceTerms, ApiError, CommandError, OfferMatch, OfferMatchCalls as _, SellList as _},
+    api::{AcceptanceTerms, ApiError, CartWrite, CommandError, OfferMatch, OfferMatchCalls as _},
     app::{Shared, read_failed, sign_in, url},
     auth::{OfferReviewer, Viewer},
+    cart_attempt::{self, State as Attempted},
     selling::{SellListLine, sell_list_href},
-    text::{OfferMatchesMsg, Pilot},
+    text::{OfferMatchesMsg, Pilot, SellListMsg},
     views::{self, Layout},
 };
 
 /// The list's address: the write it is read after.
-#[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+#[derive(Clone, Debug, Default, Fields, Route)]
 #[serde(rename_all = "camelCase")]
 #[route(query)]
 pub struct Place {
     pub after_write: Option<String>,
 }
 
-/// An offer match's forms: the intent and, for a decline, its attempt (a `SubmitKey`).
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+/// An offer match's forms: the intent and its attempt (a `SubmitKey`).
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OfferForm {
     pub intent: String,
@@ -64,9 +68,24 @@ pub struct OfferScreen {
     pub refusal: Option<String>,
 }
 
+/// The list's post-write reports (marketplace's `OFFER_MATCH_LIST_POST_WRITE_TELEMETRY`).
+const MATCHES: Surface = Surface {
+    context: "marketplace",
+    surface: "account-offer-matches",
+    route_id: "account-offer-matches",
+    route_template: "/account/offers/matches",
+};
+
+/// An offer match's (`OFFER_MATCH_POST_WRITE_TELEMETRY`), which Decline reports too.
+const MATCH: Surface = Surface {
+    context: "marketplace",
+    surface: "account-offer-match",
+    route_id: "account-offer-match",
+    route_template: "/account/offers/matches/:offerId",
+};
+
 pub(crate) async fn list(
     req: Req,
-    chrome: Chrome,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
     State(config): State<Shared>,
     headers: HeaderMap,
@@ -75,27 +94,28 @@ pub(crate) async fn list(
     let place = route.place;
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
-    let matches = match caller.offer_matches().await {
+    let read = caller.offer_matches().await;
+    MATCHES.read(&read, receipt.is_some());
+    let matches = match read {
         Ok(matches) => matches,
         Err(error) if receipt.is_some() && error.catching_up() => {
             match config.platform.caller(&headers, config.proto, None).offer_matches().await {
                 Ok(matches) => matches,
-                Err(error) => return read_failed(&req, Some(&viewer), error, None, chrome.cart().await),
+                Err(error) => return read_failed(&req, Some(&viewer), error, None),
             }
         }
-        Err(error) => return read_failed(&req, Some(&viewer), error, None, chrome.cart().await),
+        Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
     let req = &req;
     let t: OfferMatchesMsg = req.t();
-    let cart = chrome.cart().await;
     req.page(html! {
-        <Layout req={req} viewer={Some(&viewer)} cart={cart} title={t.routes_offer_matches_marketplace()} head={()}>
+        <Layout req={req} viewer={Some(&viewer)} title={t.routes_offer_matches_marketplace()} head={()}>
             <views::OfferMatchesPage t={t} p={req.t()} matches={&matches} />
         </Layout>
     })
 }
 
-/// The list's parts again on each change to the account's offers.
+/// The list's parts again on each change to the account's offer matches.
 pub(crate) async fn live(
     req: Req,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
@@ -104,7 +124,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
 ) -> LiveResponse {
     let (t, p): (OfferMatchesMsg, Pilot) = (req.t(), req.t());
-    let topic = format!("account:{}:offers", viewer.actor.account_id);
+    let topic = format!("account:{}:offer-matches", viewer.actor.account_id);
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
@@ -145,17 +165,20 @@ async fn render(
     id: &str,
     refusal: Option<String>,
     status: StatusCode,
-    chrome: &Chrome,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
-    let offer = match caller.offer_match(id).await {
+    let read = caller.offer_match(id).await;
+    // The page reads after no write of its own: Decline goes to the list.
+    MATCH.read_found(&read, false);
+    let offer = match read {
         Ok(Some(offer)) => offer,
         Ok(None) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
-        Err(error) => return read_failed(req, Some(viewer), error, None, chrome.cart().await),
+        Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    // Marketplace's page fails when the preview does; the offer is still worth showing.
+    // Marketplace's page fails when the preview does; the offer is still worth showing. A match
+    // from inventory has no listing to price it against.
     let terms = match offer.status.as_str() {
-        "submitted" => caller
+        "submitted" if !offer.is_from_inventory() => caller
             .acceptance_terms(id, &offer.listing_id)
             .await
             .inspect_err(|error| tracing::warn!("the acceptance terms' read failed: {error}"))
@@ -164,9 +187,8 @@ async fn render(
     };
     let t: OfferMatchesMsg = req.t();
     let screen = OfferScreen { offer, terms, refusal };
-    let cart = chrome.cart().await;
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} cart={cart} title={t.route_offer_match_marketplace()} head={()}>
+        <Layout req={req} viewer={Some(viewer)} title={t.route_offer_match_marketplace()} head={()}>
             <views::OfferMatchPage t={t} p={req.t()} screen={&screen} />
         </Layout>
     };
@@ -175,20 +197,18 @@ async fn render(
 
 pub(crate) async fn page(
     req: Req,
-    chrome: Chrome,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<crate::app::url::offer_matches::OfferMatch<'_>>,
 ) -> HtmlResult {
     let id = route.id;
-    render(&req, &viewer, &config, &headers, &id, None, StatusCode::OK, &chrome).await
+    render(&req, &viewer, &config, &headers, &id, None, StatusCode::OK).await
 }
 
 /// Add selected offer to Sell List (and Accept offer match, which adds it too) and Decline.
 pub(crate) async fn write(
     req: Req,
-    chrome: Chrome,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
     State(config): State<Shared>,
     headers: HeaderMap,
@@ -202,25 +222,39 @@ pub(crate) async fn write(
     let error = match form.intent.as_str() {
         "add-selected-offer" => {
             let offer = match caller.sell_list_offer(&id).await {
-                Ok(Some(offer)) if offer.status == "submitted" => offer,
+                Ok(Some(offer)) if offer.status == "submitted" && !offer.is_from_inventory() => offer,
                 Ok(_) => {
                     let refusal = Some(p.offer_matches_unavailable().to_owned());
-                    return render(&req, &viewer, &config, &headers, &id, refusal, StatusCode::CONFLICT, &chrome).await;
+                    return render(&req, &viewer, &config, &headers, &id, refusal, StatusCode::CONFLICT).await;
                 }
-                Err(error) => return read_failed(&req, Some(&viewer), error, None, chrome.cart().await),
+                Err(error) => return read_failed(&req, Some(&viewer), error, None),
             };
-            match caller.add_sell_list_line(&SellListLine::offer_match(&offer), None).await {
-                Ok(receipt) => {
-                    let receipt = receipt.as_ref().map(Receipt::param).unwrap_or_default();
-                    let to = sell_list_href(&receipt).parse::<corten::axum::http::Uri>().map_err(corten::Error::new)?;
+            let attempt = cart_attempt::attempt_id(attempt_text(&form.attempt_id));
+            let write = CartWrite::sell_list_add(&SellListLine::offer_match(&offer), None);
+            let outcome = match cart_attempt::submit(&caller, &attempt, &write).await {
+                Ok(outcome) => outcome,
+                Err(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+                Err(status) => return Err(corten::Error::status(status)),
+            };
+            let s: SellListMsg = req.t();
+            let refusal = match outcome.state {
+                Attempted::Succeeded => {
+                    let receipt = outcome.receipt.as_ref().map(Receipt::param).unwrap_or_default();
+                    let to = sell_list_href(&receipt).parse::<corten::http::Uri>().map_err(corten::Error::new)?;
                     return req.redirect(&to);
                 }
-                Err(error) => error,
-            }
+                Attempted::Ambiguous => (s.attempt_ambiguous().to_owned(), StatusCode::CONFLICT),
+                Attempted::Partial | Attempted::FailedSafe => {
+                    let message = outcome.message.or_else(|| outcome.not_applied.into_iter().flatten().next());
+                    (message.unwrap_or_else(|| s.attempt_failed_safe().to_owned()), StatusCode::UNPROCESSABLE_ENTITY)
+                }
+            };
+            return render(&req, &viewer, &config, &headers, &id, Some(refusal.0), refusal.1).await;
         }
         "decline-offer" => {
             match caller.decline_offer_match(&id, &crate::cart_attempt::attempt_id(attempt_text(&form.attempt_id))).await {
                 Ok(receipt) => {
+                    MATCH.navigated(receipt.as_ref(), None);
                     return req
                         .redirect(&url::OfferMatches { place: Place { after_write: receipt.as_ref().map(Receipt::param) } });
                 }
@@ -228,13 +262,13 @@ pub(crate) async fn write(
                 Err(other) => {
                     tracing::warn!("a decline was refused with a listing's conflict: {other:?}");
                     let refusal = Some(t.route_request_failed().to_owned());
-                    return render(&req, &viewer, &config, &headers, &id, refusal, StatusCode::CONFLICT, &chrome).await;
+                    return render(&req, &viewer, &config, &headers, &id, refusal, StatusCode::CONFLICT).await;
                 }
             }
         }
         _ => return Err(corten::Error::status(StatusCode::BAD_REQUEST)),
     };
-    refused(&req, &viewer, &config, &headers, &id, error, t, &chrome).await
+    refused(&req, &viewer, &config, &headers, &id, error, t).await
 }
 
 /// A write the API refused (4xx), as the offer match's page with its words; anything else is a 502.
@@ -247,7 +281,6 @@ async fn refused(
     id: &str,
     error: ApiError,
     t: OfferMatchesMsg,
-    chrome: &Chrome,
 ) -> HtmlResult {
     let status = match error.status() {
         Some(StatusCode::UNAUTHORIZED) => return sign_in(req),
@@ -257,5 +290,5 @@ async fn refused(
     };
     let message = error.refusal().unwrap_or(t.route_request_failed()).to_owned();
     let status = if status == StatusCode::CONFLICT { status } else { StatusCode::UNPROCESSABLE_ENTITY };
-    render(req, viewer, config, headers, id, Some(message), status, chrome).await
+    render(req, viewer, config, headers, id, Some(message), status).await
 }

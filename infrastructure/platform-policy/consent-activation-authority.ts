@@ -88,6 +88,8 @@ export type ConsentActivationAuthorityErrorCode =
   | "registration_conflict"
   /** A command requires the key to be registered as consent-capable first. */
   | "not_registered"
+  /** Advance-only activation requires a numbered version greater than the active version. */
+  | "version_not_newer"
   /** The snapshot is not a recursively closed object with bounded primitive fields. */
   | "invalid_snapshot_shape"
   /** The snapshot policy key differs from the key requested at the runtime boundary. */
@@ -238,6 +240,7 @@ export type RegisterConsentCapablePolicyCommand = Readonly<{
 
 export type ActivateConsentPolicyVersionCommand = Readonly<{
   type: "ActivateConsentPolicyVersion";
+  advanceOnly?: boolean;
   policyKey: string;
   version: string;
   documentId: string;
@@ -567,6 +570,11 @@ export const evolveConsentActivationAuthority: AggregateEvolver<
   }
 };
 
+function activationVersionNumber(version: string): bigint | null {
+  const suffix = /-v([1-9][0-9]*)$/.exec(version)?.[1];
+  return suffix === undefined ? null : BigInt(suffix);
+}
+
 export const decideConsentActivationAuthority: AggregateDecider<
   ConsentActivationAuthorityState,
   ConsentActivationAuthorityCommand,
@@ -627,6 +635,14 @@ export const decideConsentActivationAuthority: AggregateDecider<
         actorUserId: command.actorUserId,
       });
 
+      if (command.advanceOnly) {
+        const next = activationVersionNumber(activation.version);
+        const active = state.activeVersion === null ? 0n : activationVersionNumber(state.activeVersion);
+        if (next === null || active === null || next <= active) {
+          fail("version_not_newer", "Consent activation requires a numbered version newer than the active version.");
+        }
+      }
+
       if (state.status === "active") {
         if (state.activeVersion === activation.version && state.activeDocumentId === activation.documentId) {
           return [];
@@ -684,27 +700,38 @@ export const decideConsentActivationAuthority: AggregateDecider<
 
 const validatedConsentActivationGuards = new WeakSet<object>();
 
-declare class ValidatedConsentActivationGuardContract {
-  private readonly validatedConsentActivationGuardBrand: void;
-  public readonly policyKey: string;
-  public readonly streamId: string;
-  public readonly expectedVersion: ExpectedStreamVersion;
+// Type-only nominal brands. Each holds only a private method because Babel-based
+// loaders such as Playwright reject fields on an ambient class. TypeScript drops
+// private members from spread types, so an altered copy loses its provenance.
+declare class ValidatedConsentActivationGuardContractBrand {
+  private nominalValidatedConsentActivationGuard(): void;
 }
 
-declare class ValidatedConsentActivationAuthoritySnapshotContract {
-  private readonly validatedConsentActivationAuthoritySnapshotBrand: void;
-  public readonly policyKey: string;
-  public readonly streamId: string;
-  public readonly registered: boolean;
-  public readonly status: ConsentActivationStatus;
-  public readonly isActive: boolean;
-  public readonly activeVersion: string | null;
-  public readonly activeDocumentId: string | null;
-  public readonly activationCount: number;
-  public readonly lastTransitionAt: string | null;
-  public readonly authorityVersion: number;
-  public readonly guard: ValidatedConsentActivationGuard;
+declare class ValidatedConsentActivationAuthoritySnapshotContractBrand {
+  private nominalValidatedConsentActivationAuthoritySnapshot(): void;
 }
+
+type ValidatedConsentActivationGuardContract = ValidatedConsentActivationGuardContractBrand &
+  Readonly<{
+    policyKey: string;
+    streamId: string;
+    expectedVersion: ExpectedStreamVersion;
+  }>;
+
+type ValidatedConsentActivationAuthoritySnapshotContract = ValidatedConsentActivationAuthoritySnapshotContractBrand &
+  Readonly<{
+    policyKey: string;
+    streamId: string;
+    registered: boolean;
+    status: ConsentActivationStatus;
+    isActive: boolean;
+    activeVersion: string | null;
+    activeDocumentId: string | null;
+    activationCount: number;
+    lastTransitionAt: string | null;
+    authorityVersion: number;
+    guard: ValidatedConsentActivationGuard;
+  }>;
 
 /**
  * The token a caller carries into an `appendToStreams` transaction. Minted by

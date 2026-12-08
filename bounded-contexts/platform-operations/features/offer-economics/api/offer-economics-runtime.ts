@@ -6,7 +6,7 @@ export type OfferEconomicsRuntimeDeps = Readonly<{
 }>;
 
 export type OfferEconomicsServices = Readonly<{
-  /** True when the marketplace/pricing/commercial-terms `offerEconomicsCrossContext` host port is wired (always in `platform-api`; may be absent in isolated/unit test composition). */
+  /** True when the host provides all four Offer Economics sources. */
   crossContextAvailable: boolean;
   getOfferEconomicsSnapshot: (
     params: Readonly<{ from: string; to: string; accountType?: string }>,

@@ -18,15 +18,16 @@
     "./policy-history-reader": "./policy-history-reader.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p ./tsconfig.json --noEmit",
+    "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/platform-policy",
     "test": "vitest run --config ./vitest.config.ts",
-    "test:unit": "vitest run --config ./vitest.config.ts --exclude consent-activation-authority.db.test.ts --exclude policy-history-reader.db.test.ts",
-    "test:db": "vitest run --config ./vitest.config.ts consent-activation-authority.db.test.ts policy-history-reader.db.test.ts",
+    "test:unit": "vitest run --config ./vitest.config.ts --exclude consent-activation-authority.db.test.ts --exclude policy-history-reader.db.test.ts --exclude projection.db.test.ts",
+    "test:db": "vitest run --config ./vitest.config.ts consent-activation-authority.db.test.ts policy-history-reader.db.test.ts projection.db.test.ts",
     "test:watch": "vitest --config ./vitest.config.ts"
   },
   "dependencies": {
     "@chase-sets/event-core": "workspace:*",
     "@chase-sets/event-core-postgres": "workspace:*",
+    "@chase-sets/observability": "workspace:*",
     "@chase-sets/primitives": "workspace:*"
   },
   "devDependencies": {

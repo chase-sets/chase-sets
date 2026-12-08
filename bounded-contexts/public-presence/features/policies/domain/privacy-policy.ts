@@ -26,8 +26,8 @@ export type PrivacyPolicySubjectId = (typeof requiredPrivacyPolicySubjectIds)[nu
  * non-published, non-effective, empty rollout scope, and non-consent-
  * activatable until qualified counsel reviews this exact candidate and a
  * separately authorized change records that approval. Bracketed [ALL-CAPS]
- * tokens are explicit placeholders for counsel-owned conclusions or, like
- * [NOTICE-EMAIL], pending operator-supplied facts, never operative statements.
+ * tokens are explicit placeholders for counsel-owned conclusions, never
+ * operative statements.
  *
  * Operative prose describes provider relationships by function, never by legal
  * role: the `service provider` characterization is reserved for the N6
@@ -65,12 +65,16 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
       reviewManifest: {
         scopeNote:
           "Define who the notice speaks for (the #5677 contracting entity), which surfaces it covers, and where its coverage ends relative to other users' and providers' own notices.",
-        decisionRefs: [5677, 5678, 5679],
-        productTruthRefs: ["bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33"],
+        decisionRefs: [5677, 5678, 5679, 8668, 10299],
+        productTruthRefs: [
+          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",
+          "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+          "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
+        ],
         openQuestions: [
           "Initial rollout jurisdictions are ratified (#5678: US, all 50 states + DC). As in the Seller Agreement, that scope is carried in metadata.rolloutJurisdictionsOrProductLimits at publication time, so the field stays empty in this candidate and this draft makes no jurisdiction claim.",
           "E-SIGN and INFORM Consumers Act conclusions from the #5685 discovery remain counsel-owned; whether INFORM verification or disclosure duties change what this notice must say about seller information is part of the #5679 engagement (E-SIGN capture itself is #5900).",
-          "#5677 recorded the entity and mailing notice address but did not supply a dedicated legal/privacy notice email; [NOTICE-EMAIL] in the rights section is an explicit placeholder pending that operator-supplied fact, as in the Terms of Service, and this draft does not designate the general support contact as the privacy contact.",
+          "Todd selected legal@chasesets.com for contract notices, arbitration opt-outs and privacy requests on 2026-10-07, and confirmed receipt on 2026-11-14 (selection and receipt records cited in productTruthRefs). The general support contact is unchanged.",
           "Channels ships Connector Pairing (bounded-contexts/channels/GLOSSARY.md:21-32): a seller consumes a one-use pairing code to bind a Connector, a client authorized for one Channel Connection through a separate Auth-issued grant and neither an agent nor a seller actor, to that Channel Connection. This notice's covered surfaces do not name Channel Connections or Connector Pairing; whether it must describe the personal information those surfaces process is a counsel question.",
         ],
         assumptions: [
@@ -99,14 +103,14 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         decisionRefs: [5685],
         productTruthRefs: [
           ...privacyProductTruthRefsForSection("data-categories-and-sources"),
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
           "bounded-contexts/auth/docs/security-lifetimes.md:3",
           "bounded-contexts/public-presence/features/waitlist/domain/common.ts:27-40",
           "bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
           "bounded-contexts/public-presence/features/waitlist/domain/domain.ts:77-85",
-          "bounded-contexts/marketplace/GLOSSARY.md:19-28",
-          "bounded-contexts/ordering/GLOSSARY.md:172",
-          "bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx:63-75",
+          "bounded-contexts/marketplace/GLOSSARY.md:82-91",
+          "bounded-contexts/ordering/GLOSSARY.md:223-225",
+          "deployables/corten-pilot/marketplace/src/money.rs:213-225",
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:32-50",
           "bounded-contexts/public-presence/docs/landing-page-analytics.md:27-34",
           "docs/adr/0006-stripe-connect-custom-account-experience.md:58-64",
@@ -120,7 +124,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "Registration captures display name, email, phone, and password; no date-of-birth or government-identifier field exists in the registration details.",
-            evidenceRef: "bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66",
+            evidenceRef: "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
           },
           {
             assertion:
@@ -150,8 +154,8 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         productTruthRefs: [
           "bounded-contexts/auth/support/api-support/registration-gates.ts:4-25",
           "bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts:5-18",
-          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts:14-59",
-          "bounded-contexts/ordering/GLOSSARY.md:172",
+          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts:8-53",
+          "bounded-contexts/ordering/GLOSSARY.md:223-225",
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-30",
           "infrastructure/ses-email/index.ts:1-7",
           "infrastructure/twilio-messaging/index.ts:1-20",
@@ -188,7 +192,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "infrastructure/easypost-postage/index.ts:77-100",
           "infrastructure/ses-email/index.ts:1-7",
           "infrastructure/twilio-messaging/index.ts:1-20",
-          "bounded-contexts/marketplace/GLOSSARY.md:26-27",
+          "bounded-contexts/marketplace/GLOSSARY.md:89-90",
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:32-50",
           "bounded-contexts/public-presence/docs/landing-page-analytics.md:5",
         ],
@@ -203,7 +207,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
             assertion:
               "The shipped outbound-provider surface consists of Google and Facebook social login, Stripe payments and Connect onboarding, EasyPost-backed postage and address verification, SES-backed transactional email, Twilio-backed SMS/RCS messaging, and cloud-hosted infrastructure with an environment asset bucket for images; no advertising-network adapter exists.",
             evidenceRef:
-              "bounded-contexts/auth/support/social-login-support/providers.ts:165-174; infrastructure/easypost-postage/index.ts:77-100; infrastructure/ses-email/index.ts:1-7; infrastructure/twilio-messaging/index.ts:1-20; bounded-contexts/marketplace/GLOSSARY.md:26-27",
+              "bounded-contexts/auth/support/social-login-support/providers.ts:165-174; infrastructure/easypost-postage/index.ts:77-100; infrastructure/ses-email/index.ts:1-7; infrastructure/twilio-messaging/index.ts:1-20; bounded-contexts/marketplace/GLOSSARY.md:89-90",
           },
         ],
       },
@@ -275,9 +279,8 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         productTruthRefs: [
           ...privacyProductTruthRefsForSection("cookies-and-analytics"),
           "bounded-contexts/auth/docs/security-lifetimes.md:13-25",
-          "bounded-contexts/discovery/routes/search.tsx:750-758",
-          "bounded-contexts/discovery/routes/search.tsx:834-839",
-          "bounded-contexts/discovery/routes/search.tsx:1378-1382",
+          "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:3",
+          "bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:1",
           "bounded-contexts/public-presence/docs/landing-page-analytics.md:3-7",
           "bounded-contexts/public-presence/docs/landing-page-analytics.md:27-34",
           "bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
@@ -286,6 +289,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "Cookie and tracking-technology classification (strictly necessary versus functional or analytics, and whether any consent banner or cookie-preference control is required in a launch jurisdiction) is a counsel judgment. Nothing in the derived inventory decides it.",
           "The provider-controlled storage that Stripe.js and Stripe Connect.js may set — its names, contents, durations, purposes, and cookie classification — is not entailed by Chase Sets source. It is a Stripe-documentation and counsel question, and the operative copy deliberately states only that those scripts load and may use provider-controlled client-side storage.",
           "Whether the marketplace service-worker cache chase-sets-marketplace-pwa-v1 is material to a privacy notice at all, and whether its credential-skipping and excluded-path behaviour needs describing, are counsel judgments; the operative copy states the technical facts without drawing a legal conclusion.",
+          "The Corten marketplace, which now serves the marketplace, sets none of chase-sets:marketplace:recent-searches, chase-sets-theme, discovery.search.restoration.v2, discovery.search.loader-cache.v1 or the agent-grant-revocation: family, and it sets session-storage keys this section does not name. Revising the operative copy is Todd's decision, tracked in https://github.com/chase-sets/chase-sets/issues/12097; the cache wording is tracked in https://github.com/chase-sets/chase-sets/issues/12095.",
           "(N9) Whether the operator-only browser-storage families — the Catalog primary-workbench working set in the catalog.primaryWorkbench.observationSelection. session-storage key family, and the Admin service-worker cache chase-sets-admin-pwa-v1 — belong in a consumer-facing notice is a counsel judgment. Both are derived and classified operator-only in the product-truth inventory and are deliberately kept out of the operative copy above.",
           "(N8) Whether to retain the campaign-start gate's canonical-subject locator against this section, or replace it with a different mechanism once this Slice has proved it fail-closed, is an open follow-up rather than a drafting question.",
           "If a third-party analytics or advertising provider is ever added behind the provider-neutral event bridge, this section and the sale/share section must be re-reviewed before that provider ships.",
@@ -304,11 +308,9 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           },
           {
             assertion:
-              "The public search route supplies session storage to the restoration and loader-cache modules, so their browser-side state exists on an unauthenticated surface.",
+              "The search restoration and loader-cache session-storage keys are defined by the discovery modules cited here. The Corten marketplace's search page sets neither, so the operative wording for them is tracked in https://github.com/chase-sets/chase-sets/issues/12097.",
             evidenceRef:
-              "bounded-contexts/discovery/routes/search.tsx:750-758; " +
-              "bounded-contexts/discovery/routes/search.tsx:834-839; " +
-              "bounded-contexts/discovery/routes/search.tsx:1378-1382",
+              "bounded-contexts/discovery/features/search/ui/search-scroll-restoration.ts:3; bounded-contexts/discovery/features/search/ui/search-loader-cache.ts:1",
           },
         ],
       },
@@ -342,27 +344,29 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
       id: "privacy-rights-and-requests",
       title: "Your privacy rights and how to make a request",
       draftText:
-        "Depending on where you live, you may have rights over your personal information, such as the right to know what Chase Sets has collected about you, to access a copy of it, to correct it, to delete it, and to exercise those rights without being treated worse for doing so. You can submit a privacy request from your Account through a Support Request, or by writing to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to [NOTICE-EMAIL]. Chase Sets needs to confirm that a request comes from you, or from an agent you have authorized, before acting on it. [RIGHTS-VERIFICATION-AND-RESPONSE: counsel's operative description of the verification method, authorized-agent handling, response timing, and any appeal process will be stated here before this notice takes effect.] Independent of any request, your Wallet history, orders, and account records remain visible to you in your account area.",
+        "Depending on where you live, you may have rights over your personal information, such as the right to know what Chase Sets has collected about you, to access a copy of it, to correct it, to delete it, and to exercise those rights without being treated worse for doing so. You can submit a privacy request from your Account through a Support Request, or by writing to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to legal@chasesets.com. Chase Sets needs to confirm that a request comes from you, or from an agent you have authorized, before acting on it. [RIGHTS-VERIFICATION-AND-RESPONSE: counsel's operative description of the verification method, authorized-agent handling, response timing, and any appeal process will be stated here before this notice takes effect.] Independent of any request, your Wallet history, orders, and account records remain visible to you in your account area.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
-          "Describe the request intake that exists today (Support Request plus the #5677 mailing address) and reserve rights scope, verification, timing, and appeal for counsel.",
-        decisionRefs: [5677, 5679],
+          "Describe request intake through Support Request, the ratified mailing address and legal/privacy email; reserve rights scope, verification, timing, and appeal for counsel.",
+        decisionRefs: [5677, 5679, 8668, 10299],
         productTruthRefs: [
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-30",
-          "bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx:63-75",
+          "deployables/corten-pilot/marketplace/src/money.rs:213-225",
+          "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
+          "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
         ],
         openQuestions: [
           "Which rights apply in which launch states, the verification standard per request type, authorized-agent handling, response timing, and any appeal path are counsel judgments.",
           "The shipped Support Request flow types are order-centric (product-not-received, return-request, payment-problem, and similar); no dedicated privacy-request flow type or self-service data-export surface exists today. If counsel requires a dedicated intake or export mechanism at launch, that is a new fixed-scope product issue.",
           "Internally, redaction machinery exists only for Customer Feedback data; fulfilling account-wide deletion requests has no shipped end-to-end mechanism and needs counsel-guided product work before rights language promises it.",
-          "#5677 did not supply a dedicated notice email; [NOTICE-EMAIL] remains an explicit placeholder pending that operator-supplied fact, as in the Terms of Service.",
+          "Todd selected legal@chasesets.com for contract notices, arbitration opt-outs and privacy requests on 2026-10-07, and confirmed receipt on 2026-11-14 (selection and receipt records cited in productTruthRefs). The general support contact is unchanged.",
         ],
         assumptions: [
           {
             assertion:
               "Account holders can already see their itemized Wallet ledger, payouts, and payout readiness in the account money area without filing a request.",
-            evidenceRef: "bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx:63-75",
+            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs:213-225",
           },
         ],
       },
@@ -410,7 +414,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         decisionRefs: [5679],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370",
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
         ],
         openQuestions: [
           "Children's-privacy language, including any COPPA applicability conclusion and the learn-and-delete commitment, is counsel-owned.",
@@ -421,7 +425,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
             assertion:
               "The Terms of Service eligibility draft requires account holders to be at least 18; registration collects no age or date-of-birth field.",
             evidenceRef:
-              "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:60-66",
+              "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
           },
         ],
       },
@@ -457,7 +461,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         productTruthRefs: [
           "bounded-contexts/auth/support/api-support/registration-gates.ts:4-25",
           "bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts:5-18",
-          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts:14-59",
+          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts:8-53",
           "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:65-66",
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:74-79",
           "docs/adr/0006-stripe-connect-custom-account-experience.md:54",

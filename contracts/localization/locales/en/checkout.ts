@@ -1,4 +1,5 @@
 export const checkoutEnglishTranslations = {
+  "checkout.support.request.checkout.closed.until.public.launch": "Checkout is closed until public launch.",
   "checkout.routes.accountSellList.managed.offer.refresh.detail":
     "{itemTitle}: this Offer needs current pricing terms. Refresh the Match and review price, fees and evidence. Your Sell List selection was kept.",
   "checkout.features.cart.api.route.authentication.context.missing": "Authentication context missing.",
@@ -115,6 +116,12 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.api.route.payment.summary.not.found": "Payment summary not found.",
   "checkout.features.sessions.api.route.payment.quote.required":
     "Review the latest payable total before payment starts.",
+  "checkout.features.sessions.api.route.payment.email.verification.required":
+    "Verify your email before you pay. Nothing was reserved or ordered.",
+  "checkout.features.sessions.api.route.payment.authority.required":
+    "This account cannot pay for purchases. Nothing was reserved or ordered.",
+  "checkout.features.sessions.api.route.guest.contact.required":
+    "Add your name and email for this checkout before you pay. Nothing was reserved or ordered.",
   "checkout.features.sessions.api.route.payment.start.pending":
     "Payment setup is still catching up. Review checkout again before payment starts.",
   "checkout.features.sessions.api.route.register.or.sign.in.before.placing.purchase.intent":
@@ -122,6 +129,45 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.api.route.request.failed": "Request failed.",
   "checkout.features.sessions.readModel.schema.create.table.if.not.exists.checkout":
     "\nCREATE TABLE IF NOT EXISTS checkout_session_pages (\n  session_id text PRIMARY KEY,\n  buyer_account_id text NOT NULL,\n  source_type text NOT NULL,\n  shipping_option text NOT NULL,\n  lines jsonb NOT NULL DEFAULT '[]'::jsonb,\n  order_ids jsonb NOT NULL DEFAULT '[]'::jsonb,\n  payment_id text NULL,\n  handoff_expires_at timestamptz NULL,\n  created_at timestamptz NOT NULL,\n  updated_at timestamptz NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS checkout_session_pages_buyer_idx\n  ON checkout_session_pages (buyer_account_id, updated_at DESC, session_id DESC);\n",
+  "checkout.features.sessions.ui.agentCheckout.total.subtotal": "Subtotal",
+  "checkout.features.sessions.ui.agentCheckout.total.itemsDiscount": "Item discounts",
+  "checkout.features.sessions.ui.agentCheckout.total.discount": "Discount",
+  "checkout.features.sessions.ui.agentCheckout.total.fulfillment": "Shipping",
+  "checkout.features.sessions.ui.agentCheckout.total.tax": "Tax",
+  "checkout.features.sessions.ui.agentCheckout.total.fee": "Fees",
+  "checkout.features.sessions.ui.agentCheckout.total.total": "Total",
+  "checkout.features.sessions.ui.agentCartReview.loading": "Loading checkout",
+  "checkout.features.sessions.ui.agentCartReview.malformed": "Checkout could not be displayed",
+  "checkout.features.sessions.ui.agentCartReview.error": "Chase Sets could not load this checkout",
+  "checkout.features.sessions.ui.agentCartReview.empty": "This checkout has no items",
+  "checkout.features.sessions.ui.agentCartReview.empty.description":
+    "Choose a product on Chase Sets to start a new checkout.",
+  "checkout.features.sessions.ui.agentCartReview.title": "Checkout review",
+  "checkout.features.sessions.ui.agentCartReview.status.incomplete": "Needs changes",
+  "checkout.features.sessions.ui.agentCartReview.status.requiresEscalation": "Finish on Chase Sets",
+  "checkout.features.sessions.ui.agentCartReview.status.readyForComplete": "Ready",
+  "checkout.features.sessions.ui.agentCartReview.status.completeInProgress": "Processing",
+  "checkout.features.sessions.ui.agentCartReview.status.completed": "Completed",
+  "checkout.features.sessions.ui.agentCartReview.status.canceled": "Canceled",
+  "checkout.features.sessions.ui.agentCartReview.continue": "Continue checkout",
+  "checkout.features.sessions.ui.agentCartReview.continue.error": "Checkout could not continue. Try again.",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.loading": "Loading checkout",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.malformed": "Checkout status could not be displayed",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.error": "Chase Sets could not prepare this checkout",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.unavailable": "This checkout cannot be continued from chat",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.escalation": "Finish checkout on Chase Sets",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.continue": "Continue on Chase Sets",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.continue.error": "Chase Sets checkout could not be opened",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.processing": "Payment is processing",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.processing.description":
+    "Chase Sets is confirming this order. Check its status again shortly.",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.incomplete": "This checkout needs changes",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.ready": "Checkout is ready to complete",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.confirmed": "Order confirmed",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.confirmed.order": "Order",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.confirmed.view": "View order on Chase Sets",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.canceled": "Checkout canceled",
+  "checkout.features.sessions.ui.agentCheckoutHandoff.expired": "Checkout expired",
   "checkout.features.sessions.ui.checkoutPage.add.a.product.before.starting.checkout":
     "Add a product before starting checkout.",
   "checkout.features.sessions.ui.checkoutPage.address.line1": "Address line 1",
@@ -151,6 +197,18 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.continue.to.payment.2": "Continue to payment",
   "checkout.features.sessions.ui.checkoutPage.contact": "Contact",
   "checkout.features.sessions.ui.checkoutPage.email.me.with.news": "Email me with news and offers",
+  "checkout.features.sessions.ui.checkoutPage.contact.name": "Name",
+  "checkout.features.sessions.ui.checkoutPage.contact.sign.in.required":
+    "This email already has a Chase Sets account. Sign in to use it, or enter a different email.",
+  "checkout.features.sessions.ui.checkoutPage.contact.sign.in": "Sign in",
+  "checkout.features.sessions.ui.checkoutPage.contact.invalid": "Enter your name and a valid email.",
+  "checkout.features.sessions.ui.checkoutPage.contact.retry.later":
+    "Too many contact attempts. Your details are kept; try again in a few minutes.",
+  "checkout.features.sessions.ui.checkoutPage.contact.locked":
+    "This checkout's contact is already saved and can't be changed.",
+  "checkout.features.sessions.ui.checkoutPage.contact.unavailable.title": "Contact temporarily unavailable",
+  "checkout.features.sessions.ui.checkoutPage.contact.unavailable.description":
+    "We couldn't load this checkout's contact. Reload the page in a few minutes to continue. Nothing was reserved or ordered.",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate": "Delivery estimate",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary":
     "{shippingOption}: {window}. {packageCount} package(s), {serviceLevel}.",
@@ -356,6 +414,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.no.available.supply": "No available supply",
   "checkout.features.sessions.ui.checkoutPage.place.purchase.intent": "Submit offer",
   "checkout.features.sessions.ui.checkoutPage.pay.now": "Pay now",
+  "checkout.features.sessions.ui.checkoutPage.verify.email.to.pay": "Verify your email to pay",
   "checkout.features.sessions.ui.checkoutPage.pay.now.with.saved.payment": "Pay now with {paymentMethodCategory}",
   "checkout.features.sessions.ui.checkoutPage.pending": "Pending",
   "checkout.features.sessions.ui.checkoutPage.placing.purchase.intent": "Submitting offer",
@@ -490,6 +549,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.seller.desk": "Seller Desk",
   "checkout.features.sellList.ui.sellListPage.offers.and.sell.list": "Offers & sell list",
   "checkout.features.sellList.ui.sellListPage.estimated.net": "Estimated net {amount}",
+  "checkout.features.sellList.ui.sellListPage.best.offer.net": "Best offer net {amount}",
+  "checkout.features.sellList.ui.sellListPage.not.quoted.yet": "Not quoted yet",
+  "checkout.features.sellList.ui.sellListPage.expected.seller.payout.all.offers": "Expected seller payout (all offers)",
+  "checkout.features.sellList.ui.sellListPage.expected.payout.all.offers.before.checkout":
+    "Expected payout from all offers before seller checkout",
   "checkout.features.sellList.ui.sellListPage.card.summary": "Quantity {quantity} · Best offer {offer}",
   "checkout.features.sellList.ui.sellListPage.review.offers.and.terms": "Review offers and terms",
   "checkout.features.sellList.ui.sellListPage.review.item.offers.and.terms": "Review {item} offers and terms",
@@ -519,7 +583,21 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.set.up.payouts": "Set up payouts",
   "checkout.features.sellList.ui.sellListPage.setup.required": "Setup required",
   "checkout.features.sellList.ui.sellListPage.payout.setup.required.description":
-    "Resolve payout requirements before accepting offers or creating fallback listings: {requirements}.",
+    "Complete payout setup before accepting offers or creating fallback listings.",
+  "checkout.features.sellList.ui.sellListPage.offer.acceptance.unavailable": "Offer acceptance unavailable",
+  "checkout.features.sellList.ui.sellListPage.payout.blocks.acceptance":
+    "Offer acceptance is unavailable until payout setup is ready.",
+  "checkout.features.sellList.ui.sellListPage.payout.verification.pending": "Verification pending",
+  "checkout.features.sellList.ui.sellListPage.payout.restricted": "Restricted",
+  "checkout.features.sellList.ui.sellListPage.payout.pending.description": "Payout verification is pending.",
+  "checkout.features.sellList.ui.sellListPage.payout.restricted.description":
+    "Payouts are restricted. Review payout setup to resolve the restrictions.",
+  "checkout.features.sellList.ui.sellListPage.payout.requirement.onboarding": "Complete payout provider onboarding",
+  "checkout.features.sellList.ui.sellListPage.payout.requirement.agreement": "Accept the seller agreement",
+  "checkout.features.sellList.ui.sellListPage.payout.requirement.bank.account": "Add a bank account for payouts",
+  "checkout.features.sellList.ui.sellListPage.payout.requirement.identity.documents":
+    "Provide identity verification documents",
+  "checkout.features.sellList.ui.sellListPage.payout.requirement.other": "Review additional payout setup requirements",
   "checkout.features.sellList.ui.sellListPage.payout.readiness.unavailable.description":
     "Payout readiness could not be loaded. Refresh payout setup before accepting offers or creating fallback listings.",
   "checkout.features.sellList.ui.sellListPage.public.standard.offer.preview.ready.detail":
@@ -542,7 +620,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.ready": "Ready",
   "checkout.features.sellList.ui.sellListPage.ready.for.seller.checkout": "Ready for seller checkout",
   "checkout.features.sellList.ui.sellListPage.ready.for.seller.checkout.description":
-    "Every line has a pre-checkout sale action and payout setup is ready.",
+    "Every item has a pre-checkout sale action and payout setup is ready. Offer acceptance is available.",
   "checkout.features.sellList.ui.sellListPage.review.sell.list": "Review Sell List",
   "checkout.features.sellList.ui.sellListPage.readiness.needs.action": "{count} need action",
   "checkout.features.sellList.ui.sellListPage.readiness.ready": "{count} ready",
@@ -556,7 +634,9 @@ export const checkoutEnglishTranslations = {
     "Your account is ready. Review final seller terms, payout setup, and ship-from details before continuing.",
   "checkout.features.sellList.ui.sellListPage.registration.return.review.title": "Review final seller details",
   "checkout.features.sellList.ui.sellListPage.resolve.before.seller.checkout":
-    "Resolve {count} line(s) before seller checkout starts.",
+    "Resolve {count} items before seller checkout starts. Offer acceptance is unavailable.",
+  "checkout.features.sellList.ui.sellListPage.resolve.one.before.seller.checkout":
+    "Resolve {count} item before seller checkout starts. Offer acceptance is unavailable.",
   "checkout.features.sellList.ui.sellListPage.resolve.items": "Resolve items",
   "checkout.features.sellList.ui.sellListPage.review.items": "Review items",
   "checkout.features.sellList.ui.sellListPage.expected.seller.payout": "Expected seller payout",
@@ -731,7 +811,6 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.review.sale": "Review sale details",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.fix.details": "Fix seller checkout details",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.ready": "Ready",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.review.required": "Review required",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.standard": "Standard",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.saved.title": "Seller checkout details",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.edit.section": "Edit {section}",
@@ -795,10 +874,9 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.unavailable.description":
     "Payout readiness could not be loaded. Refresh payout setup before seller checkout.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.title": "Seller readiness",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.ready": "Seller account ready",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.needs.review": "Seller account needs review",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.not.yet.assessed": "Not yet assessed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail":
-    "Risk and account status are checked before the final sale step.",
+    "We'll check your account and shipping choices when you review the sale details.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.title": "Label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.description":
     "Choose how label preparation should be handled after review.",
@@ -938,6 +1016,7 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.sellCheckoutSession.confirmation.line.completed": "{itemTitle}: sale review recorded.",
   "checkout.routes.sellCheckoutSession.confirmation.line.partial":
     "{itemTitle}: sale review recorded for part of the line; remaining quantity stays in the Sell List.",
+  "checkout.routes.sellCheckoutSession.handoff.not.attempted": "Not attempted.",
   "checkout.routes.checkoutSession.checkout.marketplace": "Checkout | Marketplace",
   "checkout.routes.checkoutSession.checkout.session.not.found": "Checkout session not found.",
   "checkout.routes.checkoutSession.checkout.session.not.found.2": "Checkout session not found.",
@@ -968,6 +1047,7 @@ export const checkoutEnglishTranslations = {
     "Checkout totals are temporarily unavailable. Refresh before confirming payment.",
   "checkout.routes.checkoutSession.payment.has.not.started": "Your payment has not started.",
   "checkout.routes.checkoutSession.request.failed": "Request failed.",
+  "checkout.routes.checkoutSession.payment.details.required": "Enter your payment details before selecting Pay now.",
   "checkout.routes.checkoutSession.secure.checkout": "Secure checkout",
   "checkout.routes.checkoutSession.sign.in.to.continue": "Sign in to continue",
   "checkout.routes.checkoutSession.start.checkout.again": "Start checkout again",
@@ -1131,4 +1211,11 @@ export const checkoutEnglishTranslations = {
   "checkout.shared.policyLinks.refunds": "Refunds and returns",
   "checkout.shared.policyLinks.terms": "Terms of service",
   "checkout.shell.cart.label": "Buy Cart",
+  "checkout.sellList.attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
+  "checkout.sellList.attempt.ambiguous":
+    "This action could not be confirmed. Other actions are disabled. Explicitly retry the same action to resolve it.",
+  "checkout.sellList.attempt.partial":
+    "This action completed only partly. Review each result before explicitly retrying.",
+  "checkout.sellList.attempt.failedSafe": "This action was refused without an unconfirmed write.",
+  "checkout.sellList.attempt.retry": "Retry the same action",
 } as const;

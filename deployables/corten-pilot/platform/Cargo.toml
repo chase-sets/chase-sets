@@ -11,7 +11,7 @@ name = "platform"
 [dependencies]
 bytes.workspace = true
 corten.workspace = true
-corten-ui.workspace = true
+corten-ui = { workspace = true, optional = true }
 futures-util.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
@@ -20,3 +20,25 @@ serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry-appender-tracing = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+
+[features]
+# Web apps use exported design tokens and components; API services do not.
+default = ["web-ui"]
+web-ui = ["dep:corten-ui"]
+# OpenTelemetry export (`telemetry`), for an app replacing a React host that exported it.
+otlp = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry-appender-tracing",
+    "dep:tracing-opentelemetry",
+    "dep:tracing-subscriber",
+    "dep:tower",
+]

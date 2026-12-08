@@ -257,10 +257,15 @@ const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runti
 const runtimeTests = "bounded-contexts/marketplace/features/listings/api/runtime.test.ts";
 const feeLock = "bounded-contexts/marketplace/features/listings/domain/fee-lock.ts";
 const feeQuotes = "bounded-contexts/marketplace/support/runtime-support/fee-quotes.ts";
+const foundersReaction =
+  "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts";
+const foundersReactionCall = `${foundersReaction}:22-35`;
+const commercialTermsResolver = "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts";
+const resolverAllowanceFallback = `${commercialTermsResolver}:349-352`;
 type Citation = readonly [ref: string, ...patterns: RegExp[]];
 const quoteChain: Citation[] = [
   [
-    `${listingRuntime}:1232-1249`,
+    `${listingRuntime}:1386-1405`,
     /async function quoteListingTerms\(accountId: string, priceAmount: string\)\s*\{\s*return quoteMarketplaceTerms\(deps.commercialTermsResolver,/,
     /providedFingerprint !== currentQuote.fee_quote_fingerprint/,
   ],
@@ -280,16 +285,16 @@ const quoteChain: Citation[] = [
   ],
 ];
 const creationChain: Citation[] = [
-  [`${listingDomain}:437-462`, /type: "CreateListing"/, /feeLock: MarketplaceListingFeeLock/, /quantityCap: number/],
-  [`${listingDomain}:592-631`, /"marketplace.listing.created"/, /feeLocks: MarketplaceListingFeeLock\[\]/],
+  [`${listingDomain}:378-404`, /type: "CreateListing"/, /feeLock: MarketplaceListingFeeLock/, /quantityCap: number/],
+  [`${listingDomain}:571-610`, /"marketplace.listing.created"/, /feeLocks: MarketplaceListingFeeLock\[\]/],
   [
-    `${listingDomain}:1099-1133`,
+    `${listingDomain}:1181-1222`,
     /catalogItemId: event.data.catalogItemId/,
     /selectedOptions: event.data.selectedOptions/,
     /feeLocks: event.data.feeLocks/,
   ],
   [
-    `${listingRuntime}:1764-1818`,
+    `${listingRuntime}:1982-2044`,
     /params.publicationScope === "channel-only" \? null : await quoteListingTerms\(params.accountId, params.priceAmount\)/,
     /type: "CreateListing"/,
     /feeLock: quote \? feeLockFromMarketplaceTermsQuote\(params.quantityCap, quote\) : null/,
@@ -297,7 +302,7 @@ const creationChain: Citation[] = [
   ...quoteChain,
 ];
 const changedSchedule: Citation = [
-  `${runtimeTests}:981-1110`,
+  `${runtimeTests}:947-1083`,
   /keeps existing listing fee locks when management changes future terms/,
   /scheduleId: "cts_launch"/,
   /scheduleId: "cts_after_launch"/,
@@ -340,7 +345,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "Beta access starts",
     [
       [
-        "bounded-contexts/identity/api.ts:869-881",
+        "bounded-contexts/identity/api.ts:875-887",
         /if \(params.foundersBetaAccessStartedAt\)/,
         /foundersWindowEndsAt.setUTCDate\(foundersWindowEndsAt.getUTCDate\(\) \+ 60\)/,
         /type: "OpenFoundersWindow"/,
@@ -356,8 +361,9 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "The founders agreement",
     [
       [
-        "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35",
-        /agreements.createAgreement/,
+        foundersReactionCall,
+        /^await agreements\.createAgreement\(/,
+        /\);$/,
         /marketplaceSalesFeePercentageBps: 0/,
         /marketplaceSalesFeeFixedAmount: "0.00"/,
         /effectiveFrom: data.betaAccessStartedAt/,
@@ -375,19 +381,41 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       ],
     ],
   ],
+  [
+    "The founders seller-fee agreement retains shipping allowance",
+    [
+      [
+        resolverAllowanceFallback,
+        /^shippingAllowancePercentageBps:/,
+        /agreement\?\.shipping_allowance_percentage_bps \?\?\s+schedule\?\.shipping_allowance_percentage_bps \?\?/,
+        /DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS,$/,
+      ],
+      [
+        "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
+        /id: "fees-and-deductions"/,
+        /seller-funded fulfillment allowance under the Marketplace Sales Fee Schedule/,
+        /funds the order's Order Protection contribution first and your shipping cost second/,
+      ],
+    ],
+  ],
   ["Creation locks", creationChain],
   [
     "Single and bulk",
     [
       [
-        `${listingRuntime}:2141-2172`,
+        `${listingRuntime}:2643-2676`,
         /updateListingPrice: async/,
         /listing.feeLocks.map\(\(lock\) => requoteMarketplaceListingFeeLock\(lock, params.priceAmount\)\)/,
         /type: "UpdateListingPrice"/,
       ],
       [
-        `${listingRuntime}:2174-2293`,
+        `${listingRuntime}:2677-2767`,
         /applyBulkListingPriceUpdates: async/,
+        /driveBulkPriceUpdates\(params.accountId, /,
+      ],
+      [
+        `${listingRuntime}:2094-2200`,
+        /async function driveBulkPriceUpdates\(/,
         /assertConfirmedFeeQuote\(update.feeQuoteFingerprint, quote\)/,
         /listing.feeLocks.map\(\(lock\) => requoteMarketplaceListingFeeLock\(lock, update.priceAmount\)\)/,
         /type: "UpdateListingPrice"/,
@@ -398,7 +426,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /return \{\s*\.\.\.feeLock,/,
       ],
       [
-        `${listingDomain}:847-877`,
+        `${listingDomain}:914-944`,
         /case "UpdateListingPrice"/,
         /assertFeeLockTranchesPreserved\(state.feeLocks, feeLocks\)/,
       ],
@@ -435,12 +463,12 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "Purchase-limit edits",
     [
       [
-        `${listingDomain}:900-909`,
+        `${listingDomain}:967-976`,
         /case "UpdateListingPurchaseLimits"/,
         /return \[\{ type: "marketplace.listing.purchase-limits-updated", data: \{ purchaseLimits \} \}\]/,
       ],
       [
-        `${listingDomain}:1154-1158`,
+        `${listingDomain}:1264-1268`,
         /case "marketplace.listing.purchase-limits-updated":\s*return \{\s*\.\.\.state,\s*purchaseLimits: event.data.purchaseLimits,/,
       ],
     ],
@@ -449,7 +477,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "Added units",
     [
       [
-        `${listingDomain}:882-902`,
+        `${listingDomain}:949-969`,
         /resizeMarketplaceListingFeeLocks\(state.feeLocks, quantityCap, command.addedUnitsFeeLock\)/,
       ],
       [
@@ -460,7 +488,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /const latest = resized.pop\(\)/,
       ],
       [
-        `${listingRuntime}:2295-2335`,
+        `${listingRuntime}:2796-2836`,
         /addedUnitCount = Math.max\(0, params.quantityCap - listing.quantityCap\)/,
         /addedUnitCount > 0 \? await quoteListingTerms\(params.accountId, listing.priceAmount\) : null/,
         /assertConfirmedFeeQuote\(params.feeQuoteFingerprint, quote\)/,
@@ -472,7 +500,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
   [
     "Withdrawal is terminal",
     [
-      [`${listingDomain}:1085-1088`, /case "WithdrawListing"/, /"marketplace.listing.withdrawn"/],
+      [`${listingDomain}:1172-1175`, /case "WithdrawListing"/, /"marketplace.listing.withdrawn"/],
       [
         `${listingTests}:476-496`,
         /Withdrawn listings cannot be published/,
@@ -487,8 +515,8 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "Item or condition",
     [
       [
-        `${listingDomain}:553-568`,
-        /^export type MarketplaceListingCommand =\s*\| CreateListingCommand\s*\| UpdateListingPriceCommand\s*\| UpdateListingQuantityCapCommand\s*\| UpdateListingPurchaseLimitsCommand\s*\| AddListingPhotosCommand\s*\| ClassifyListingPhotoCommand\s*\| ReplaceListingPhotoCommand\s*\| RemoveListingPhotoCommand\s*\| ReorderListingPhotosCommand\s*\| RefreshListingEvidenceRequirementsCommand\s*\| PublishListingCommand\s*\| PauseListingCommand\s*\| AutoUnlistListingCommand\s*\|| PauseListingCommands*| AutoUnlistListingCommands*| OperatorUnlistListingCommands*| WithdrawListingCommand;$/,
+        `${listingDomain}:514-532`,
+        /^export type MarketplaceListingCommand =\s*\| CreateListingCommand\s*\| AcceptListingTargetPriceCommand\s*\| ActivateListingForChannelCommand\s*\| UpdateListingPriceCommand\s*\| UpdateListingQuantityCapCommand\s*\| UpdateListingPurchaseLimitsCommand\s*\| SetListingCertificationNumberCommand\s*\| AddListingPhotosCommand\s*\| ClassifyListingPhotoCommand\s*\| ReplaceListingPhotoCommand\s*\| RemoveListingPhotoCommand\s*\| ReorderListingPhotosCommand\s*\| RefreshListingEvidenceRequirementsCommand\s*\| PublishListingCommand\s*\| PauseListingCommand\s*\| AutoUnlistListingCommand\s*\| OperatorUnlistListingCommand\s*\| WithdrawListingCommand;$/,
       ],
       ...creationChain,
       changedSchedule,
@@ -514,16 +542,16 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /status: "active"/,
       ],
       [
-        "bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx:20-22",
-        /standard.bps": policyValue\("bps", 500\)/,
-        /standard.fixed": policyValue\("money", "0.00"/,
-        /standard.cap": policyValue\("money", "25.00"/,
+        "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts:5-8",
+        /marketplaceSalesFeePercentageBps: 500,/,
+        /marketplaceSalesFeeFixedAmount: "0.00",/,
+        /marketplaceSalesFeeCapAmount: "25.00",/,
       ],
       [
-        "bounded-contexts/commercial-terms/routes/public/sales-fees.test.tsx:67-97",
-        /renders the standard account schedule/,
-        /await loader/,
-        /5% of the item price plus \$0.00, capped at \$25.00 per item/,
+        "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts:60-63",
+        /publishes only reviewed field-level permissions/,
+        /createPublicPolicyValuesRuntime/,
+        /"marketplace-sales-fee.standard.bps"\]\.value\)\.toBe\(500\)/,
       ],
     ],
   ],
@@ -602,6 +630,41 @@ describe("founders clause-level source authority", () => {
     expect(mutant).not.toBe(real);
     expect(() => assertCitations(artifact, { [listingRuntime]: mutant })).toThrow("Creation locks:");
   });
+  it("pins every reaction citation to the whole createAgreement call, which states no Shipping Allowance", () => {
+    const refs = artifact.sections.flatMap(({ reviewManifest }) => [
+      ...reviewManifest.productTruthRefs,
+      ...reviewManifest.assumptions.flatMap(({ evidenceRef }) => evidenceRef.split("; ")),
+    ]);
+    const reactionRefs = refs.filter((ref) => ref.startsWith(foundersReaction));
+    expect(reactionRefs).toEqual([foundersReactionCall, foundersReactionCall]);
+
+    const [, , from, to] = /^(.+):(\d+)-(\d+)$/.exec(foundersReactionCall)!;
+    const call = readSource(foundersReaction)
+      .split(/\r?\n/)
+      .slice(Number(from) - 1, Number(to))
+      .join("\n")
+      .trim();
+    expect(call).toMatch(/^await agreements\.createAgreement\(/);
+    expect(call).toMatch(/\);$/);
+    expect(call.match(/createAgreement\(/g)).toHaveLength(1);
+    expect(call).not.toMatch(/shippingAllowance/i);
+    expect(readSource(foundersReaction)).not.toMatch(/SHIPPING_ALLOWANCE|shippingAllowance/i);
+  });
+  it("cites the resolver fallback, not the reaction, for the retained Shipping Allowance", () => {
+    const allowance = artifact.sections
+      .flatMap(({ reviewManifest }) => reviewManifest.assumptions)
+      .filter(({ assertion }) => assertion.startsWith("The founders seller-fee agreement retains shipping allowance"));
+    expect(allowance).toHaveLength(1);
+    expect(allowance[0]!.evidenceRef.split("; ")).toContain(resolverAllowanceFallback);
+    expect(allowance[0]!.evidenceRef).not.toContain(foundersReaction);
+
+    const real = readSource(commercialTermsResolver);
+    const withoutScheduleFallback = real.replace("schedule?.shipping_allowance_percentage_bps ??", "undefined ??");
+    expect(withoutScheduleFallback).not.toBe(real);
+    expect(() => assertCitations(artifact, { [commercialTermsResolver]: withoutScheduleFallback })).toThrow(
+      "The founders seller-fee agreement retains shipping allowance:",
+    );
+  });
   it("rejects each changed canonical schedule value without copying those values into public text", () => {
     const path = "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts";
     for (const [before, after] of [
@@ -618,33 +681,39 @@ describe("founders clause-level source authority", () => {
   it("preserves all three Pricing callers through the shared client and the real bulk route", () => {
     const callers: Citation[] = [
       [
-        "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:647-647",
+        "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:656-656",
         /marketplaceGatewayForAccount\(accountId\).applyBulkListingPriceUpdates\(\{ updates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/features/recommendations/api/runtime.ts:732-741",
+        "bounded-contexts/pricing/features/recommendations/api/runtime.ts:748-765",
         /marketplaceListings.applyBulkListingPriceUpdates/,
         /updates: bulkUpdates.map/,
       ],
       [
-        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts:656-657",
-        /marketplaceGateway.applyBulkListingPriceUpdates\(\{ updates \}\)/,
+        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts:776-776",
+        /applyBulkRepriceWaveUpdates\(marketplaceGateway, \{ batchId, updates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/support/request-support/marketplace-listings.ts:25-25",
+        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts:8-15",
+        /gateway.applyBulkListingPriceUpdates\(batch\)/,
+        /\.applyBulkListingPriceUpdates\(\{ \.\.\.batch, updates: unknownUpdates \}\)/,
+      ],
+      [
+        "bounded-contexts/pricing/support/request-support/marketplace-listings.ts:31-31",
         /applyBulkListingPriceUpdates: \(body, options\) => marketplaceApi.applyBulkListingPriceUpdates\(body, options\)/,
       ],
       [
-        "bounded-contexts/marketplace/client.ts:620-634",
+        "bounded-contexts/marketplace/client.ts:735-767",
         /async applyBulkListingPriceUpdates/,
         /"\/account\/listings\/prices\/bulk"/,
         /method: "POST"/,
       ],
       [
-        "bounded-contexts/marketplace/features/listings/api/route.ts:1470-1502",
+        "bounded-contexts/marketplace/features/listings/api/route.ts:1639-1671",
         /"\/listings\/prices\/bulk"/,
+        /const batch = parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
         /services.applyBulkListingPriceUpdates/,
-        /updates: parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
+        /batchId: batch\.batchId, updates: batch\.updates/,
       ],
     ];
     for (const [ref, ...patterns] of callers) {

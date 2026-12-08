@@ -54,6 +54,8 @@ import {
 import { agentGrantIdFromActor, type AgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "./http";
 import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } from "./mcp-http";
+import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
+import { UCP_MCP_APP_RESOURCE_MIME_TYPE, UCP_MCP_RESOURCES } from "./ucp-contracts";
 
 export type McpRuntimeEnv = {
   Variables: {
@@ -112,6 +114,7 @@ export type CreateMcpRoutesOptions = Readonly<{
   services?: readonly McpServiceDescriptor[];
   toolHandlers?: Readonly<Record<string, McpToolHandler>>;
   resourceHandlers?: Readonly<Record<string, McpResourceHandler>>;
+  widgetResources?: McpWidgetResourceProvider;
   extensionCapabilities?: McpExtensionCapabilities;
   originPolicy?: McpHttpOriginPolicyOptions;
   audit?: McpAuditSink;
@@ -376,8 +379,8 @@ function createRequestOperatorAuthority(
   return () => (decision ??= evaluateOperatorAuthority(port, actor));
 }
 
-// An admitted operator capability runs with a per-call actor whose role and permissions come from the operator
-// authority (the agent grant is kept); it is never cached or returned. Other capabilities keep the request actor.
+// An admitted operator capability runs with a per-call actor whose role comes from the operator authority and
+// whose permissions come from the role table. Other capabilities keep the request actor.
 async function admitMcpCapability(
   capability: McpCapabilityBoundary,
   actor: ResolvedActor | null,
@@ -392,7 +395,7 @@ async function admitMcpCapability(
   }
   return {
     allowed: true,
-    actor: { ...actor, roleKey: admission.authority.roleKey, permissions: admission.authority.rolePermissions },
+    actor: { ...actor, roleKey: admission.roleKey, permissions: admission.permissions },
   };
 }
 
@@ -531,6 +534,11 @@ function validateSchemaProperty(
   schema: McpJsonSchemaProperty,
   path: string,
 ): McpInputValidationIssue[] {
+  if (schema.anyOf && !schema.anyOf.some((branch) => validateSchemaProperty(value, branch, path).length === 0)) {
+    return [{ path, message: schema.description, expected: "one of the allowed shapes", actual: typeName(value) }];
+  }
+  if (schema.type === undefined) return [];
+
   // A nullable type is the tuple `[<T>, "null"]`; `null` passes only there.
   const nullable = typeof schema.type !== "string";
   const type = typeof schema.type === "string" ? schema.type : schema.type[0];
@@ -567,13 +575,13 @@ function validateSchemaProperty(
     });
   }
 
-  if (type === "object" && schema.properties) {
+  if (type === "object" && (schema.properties || schema.additionalProperties !== undefined)) {
     issues.push(
       ...validateObjectProperties(
         value as Readonly<Record<string, unknown>>,
         {
           additionalProperties: schema.additionalProperties,
-          properties: schema.properties,
+          properties: schema.properties ?? {},
           required: schema.required,
         },
         path,
@@ -586,7 +594,7 @@ function validateSchemaProperty(
 
 function validateObjectProperties(
   value: Readonly<Record<string, unknown>>,
-  schema: Pick<McpJsonSchema, "additionalProperties" | "properties" | "required">,
+  schema: Pick<McpJsonSchema, "properties" | "required"> & Pick<McpJsonSchemaProperty, "additionalProperties">,
   basePath = "",
 ): McpInputValidationIssue[] {
   const issues: McpInputValidationIssue[] = [];
@@ -603,13 +611,15 @@ function validateObjectProperties(
     }
   }
 
-  if (schema.additionalProperties === false) {
+  if (schema.additionalProperties === false || typeof schema.additionalProperties === "object") {
     for (const field of Object.keys(value)) {
       if (!Object.prototype.hasOwnProperty.call(properties, field)) {
-        issues.push({
-          path: basePath ? `${basePath}.${field}` : field,
-          message: "Unexpected field.",
-        });
+        const path = basePath ? `${basePath}.${field}` : field;
+        if (schema.additionalProperties === false) {
+          issues.push({ path, message: "Unexpected field." });
+        } else {
+          issues.push(...validateSchemaProperty(value[field], schema.additionalProperties, path));
+        }
       }
     }
   }
@@ -795,6 +805,7 @@ function toToolListItem(tool: McpToolDescriptor) {
 function toResourceListItem(resource: McpResourceDescriptor) {
   return {
     uriTemplate: resource.uriTemplate,
+    ...(isWidgetResource(resource) ? { uri: resource.uriTemplate, mimeType: UCP_MCP_APP_RESOURCE_MIME_TYPE } : {}),
     name: resource.title,
     title: resource.title,
     description: resource.description,
@@ -807,6 +818,13 @@ function toResourceListItem(resource: McpResourceDescriptor) {
       expectedUsage: resource.expectedUsage,
     },
   };
+}
+
+const widgetResourceUris: ReadonlySet<string> = new Set(UCP_MCP_RESOURCES.map((resource) => resource.uri));
+
+/** MCP Apps widgets are served only from built HTML; without it they stay unavailable. */
+function isWidgetResource(resource: McpResourceDescriptor) {
+  return widgetResourceUris.has(resource.uriTemplate);
 }
 
 function mcpServerInfo() {
@@ -1506,6 +1524,7 @@ async function readResource(
   options: Required<Pick<CreateMcpRoutesOptions, "services" | "resourceHandlers">> &
     Pick<CreateMcpRoutesOptions, "audit"> &
     Readonly<{
+      widgetHtml: ReadonlyMap<string, string>;
       operatorAuthority: RequestOperatorAuthority;
       onScopeChallenge?: (scopes: readonly AgentOAuthScope[]) => void;
     }>,
@@ -1524,6 +1543,10 @@ async function readResource(
   }
 
   const { resource, variables } = resourceMatch;
+  const html = isWidgetResource(resource) ? options.widgetHtml.get(resource.uriTemplate) : undefined;
+  if (isWidgetResource(resource) && !html) {
+    return jsonRpcError(null, -32002, `${resource.title} resource not found.`);
+  }
   const pseudoTool: McpToolDescriptor = {
     name: `resources/read:${resource.uriTemplate}`,
     title: resource.title,
@@ -1608,7 +1631,7 @@ async function readResource(
   }
 
   const handler = options.resourceHandlers[resource.uriTemplate];
-  if (!handler) {
+  if (!html && !handler) {
     const reason = `No runtime handler is registered for MCP resource '${resource.uriTemplate}'.`;
     await audit(options.audit, {
       outcome: "denied",
@@ -1626,13 +1649,13 @@ async function readResource(
   }
 
   try {
-    const result = await handler({
-      actor,
-      resource,
-      uri: params.uri,
-      request,
-      protocol,
-    });
+    const content = html
+      ? mcpWidgetResourceContent(request, params.uri, html, resource.description)
+      : {
+          uri: params.uri,
+          mimeType: "application/json",
+          text: JSON.stringify(await handler({ actor, resource, uri: params.uri, request, protocol })),
+        };
     await audit(options.audit, {
       outcome: "allowed",
       method: "resources/read",
@@ -1643,13 +1666,7 @@ async function readResource(
     });
 
     return jsonRpcResult(null, {
-      contents: [
-        {
-          uri: params.uri,
-          mimeType: "application/json",
-          text: JSON.stringify(result),
-        },
-      ],
+      contents: [content],
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -1669,7 +1686,19 @@ async function readResource(
 
 export function createMcpRoutes(options: CreateMcpRoutesOptions = {}) {
   const app = new Hono<McpRuntimeEnv>();
-  const services = options.services ?? mcpServiceCatalog;
+  const widgetHtml = new Map(
+    [...widgetResourceUris].flatMap((uri) => {
+      const html = options.widgetResources?.(uri);
+      return html ? [[uri, html] as const] : [];
+    }),
+  );
+  const catalog: readonly McpServiceDescriptor[] = options.services ?? mcpServiceCatalog;
+  const services: readonly McpServiceDescriptor[] = catalog.map((service) => ({
+    ...service,
+    resources: service.resources.map((resource) =>
+      widgetHtml.has(resource.uriTemplate) ? { ...resource, availability: "available" as const } : resource,
+    ),
+  }));
   const toolHandlers = options.toolHandlers ?? {};
   const resourceHandlers = options.resourceHandlers ?? {};
   const extensionCapabilities = options.extensionCapabilities ?? {};
@@ -1817,6 +1846,7 @@ export function createMcpRoutes(options: CreateMcpRoutesOptions = {}) {
         const result = await readResource(c.req.raw, actor, protocol, params, {
           services,
           resourceHandlers,
+          widgetHtml,
           audit: options.audit,
           operatorAuthority,
           onScopeChallenge: (scopes) => {

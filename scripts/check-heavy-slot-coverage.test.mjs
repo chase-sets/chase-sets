@@ -73,22 +73,23 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "contracts/order-groups/vitest.config.ts",
     "contracts/inventory-draft-listing/vitest.config.ts",
     "contracts/tcgplayer-market-observations/vitest.config.ts",
+    "deployables/agent-apps/vitest.config.ts",
     "deployables/platform-api/vitest.config.ts",
     "deployables/tcgplayer-operator-extension/vitest.config.ts",
-    "infrastructure/stripe-appearance/vitest.config.ts",
     "playwright.config.ts",
     "scripts/browser-e2e-probe.mjs",
     // The handoff command performs two connector builds and therefore uses build admission.
     "scripts/build-connector-extension-handoff.mjs",
     "scripts/bundle-node-service.mjs",
+    "scripts/check-static.mjs",
     "scripts/check-structure/brand-foil-proof.mjs",
     "scripts/check-structure/browser-e2e-disclosure-guard.mjs",
+    "scripts/check-structure/managed-postgres-client-policy.mjs",
     "scripts/check-structure/provider-scope-picker-shape-guard.mjs",
     "scripts/check-structure/regenerate-lockfile-bound-artifacts.mjs",
     "scripts/connector-pairing-drill-staging.mjs",
     "scripts/dev-system.mjs",
     "scripts/format-check.mjs",
-    "scripts/typecheck-changed.mjs",
     "scripts/generate-brand-icons.mjs",
     "scripts/identity-creation-position-guard.mjs",
     "scripts/managed-postgres-authority-guard.mjs",
@@ -97,7 +98,9 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "scripts/run-workspaces.mjs",
     "vitest.scripts.config.mjs",
   ];
-  assert.equal(result.entrypoints.length, 90);
+  // public-web's vitest config left with that deployable.
+  assert.equal(result.entrypoints.length, 88);
+  assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
   assert.deepEqual(
     expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),
     [],
@@ -490,11 +493,15 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/check-structure/brand-foil-sites.test.mjs": "brand-foil checks do not spawn the guard",
   "scripts/check-structure/brand-mark-representations.test.mjs": "icon checks do not spawn the guard",
   "scripts/check-structure/browser-e2e-disclosure-guard.test.mjs": "disclosure fixture does not spawn the guard",
+  "scripts/check-structure/channels-context-foundation.test.mjs":
+    "channels partition checks invoke only workspaceScriptNames, not the guarded CLI",
   "scripts/check-structure/provider-scope-picker-shape-guard.test.mjs":
     "provider shape fixture does not spawn the guard",
   "scripts/check-structure/regenerate-lockfile-bound-artifacts.test.mjs":
     "regenerator fixture does not spawn the guard",
   "scripts/digitalocean-platform-config.test.mjs": "workspace fixture does not spawn the guard",
+  "scripts/discovery-suggestion-parity-scope.test.mjs":
+    "scope fixtures mention the managed Postgres guard only as an input path; they do not spawn it",
   "scripts/identity-creation-position-guard.test.mjs": "position fixture does not spawn the guard",
   "scripts/ordering-test-profile.test.mjs": "workspace fixture does not spawn the guard",
   "scripts/process.test.mjs": "process helper does not spawn a guarded child",
@@ -514,6 +521,7 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/route-census/publication.test.mjs": "route census does not spawn the guard",
   "scripts/run-e2e-suite.test.mjs": "suite test does not spawn a guarded child",
   "scripts/run-workspaces.test.mjs": "workspace test owns its child admission",
+  "scripts/stripe-embed-uat.test.mjs": "global setup tests only exercise disabled or refused UAT before admission",
   "scripts/check-heavy-slot-coverage.test.mjs": "inventory owner; inert fixture controllers only",
 });
 
@@ -564,8 +572,9 @@ function classifyInheritedOwnerCandidates(
 test("every script test that reaches a real heavy-slot acquisition is a declared inherited-owner test", () => {
   const candidates = deriveInheritedOwnerCandidates();
   const classification = classifyInheritedOwnerCandidates(candidates);
-  assert.equal(candidates.length, 29);
-  assert.equal(inheritedOwnerScriptTests.length, 5);
+  // Discovery's parity scope test names the managed Postgres guard as a path.
+  assert.equal(candidates.length, 33);
+  assert.equal(inheritedOwnerScriptTests.length, 6);
   assert.deepEqual(classification, {
     unclassified: [],
     overlapping: [],

@@ -10,7 +10,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createCatalogServices, type CatalogServices } from "./services";
 import { seedBlueprints } from "../../features/blueprints/api/seed";
 import type { BlueprintIds } from "../../features/blueprints/api/seed";
-import { seedCatalogItems } from "../../features/catalog-items/api/seed";
+import { browsePaginationItemIds, seedCatalogItems } from "../../features/catalog-items/api/seed";
 import { seedCategories } from "../../features/categories/api/seed";
 import type { CategoryIds } from "../../features/categories/api/seed";
 import { seedComponents } from "../../features/components/api/seed";
@@ -23,11 +23,14 @@ import {
 } from "../../features/display-templates/api/seed";
 import { seedFields } from "../../features/fields/api/seed";
 import type { FieldIds } from "../../features/fields/api/seed";
-import { seedProductMeasures } from "../../features/product-measures/api/seed";
+import { seedProductMeasureProfiles } from "../../features/product-measures/api/seed";
 import { seedProductContentConfiguration, seedProductContentScenario } from "../../features/product-contents/api/seed";
 import { seedReferenceData } from "../../features/reference-data/api/seed";
 import type { CatalogReferenceIds } from "../../features/reference-data/api/seed";
-import { seedPromotedSourceObservationScenario } from "../../features/source-observations/api/seed";
+import {
+  seedChangedSourceObservationScenario,
+  seedPromotedSourceObservationScenario,
+} from "../../features/source-observations/api/seed";
 import {
   buildRepresentativeCatalogReplayReceipt,
   replayRepresentativeCatalogPacks,
@@ -46,7 +49,9 @@ export async function seedCatalogDatabase(
   providedServices?: CatalogServices,
   options?: BcSeedOptions,
 ) {
+  options?.signal?.throwIfAborted();
   const services = providedServices ?? createCatalogServices(createProjectionAwarePool(pool));
+  let replaySummaries: Awaited<ReturnType<typeof replayRepresentativeCatalogPacks>> | undefined;
   const shouldSeedIntegrationProfile = profileEnabled(options, "catalog-integration-bootstrap");
   const shouldSeedScenarioData = profileEnabled(options, "scenario-seed");
   const shouldSeedRepresentativeProductContents = profileEnabled(options, "representative-commerce-state");
@@ -73,13 +78,22 @@ export async function seedCatalogDatabase(
     ? await seedCatalogIntegrationProfile(pool, services)
     : staticCatalogIntegrationIds();
 
+  // Profiles are seeded before this seed publishes any Catalog Item. The Product Measure reaction waits while no
+  // profile exists, and a bootstrap that drains it before this seed runs could not get past published items
+  // left by an interrupted run.
+  const productMeasureServices = createCatalogServices(createProjectionAwarePool(pool));
+  await seedProductMeasureProfiles(productMeasureServices);
+
   if (shouldSeedRepresentativeCatalog) {
     await drainLocalProjectionHandlerSets("catalog", pool, services.projectors);
     const summaries = await replayRepresentativeCatalogPacks({
       services,
       source: process.env.REPRESENTATIVE_CATALOG_PACK_SOURCE,
       context: seedContext,
+      signal: options?.signal,
     });
+    options?.signal?.throwIfAborted();
+    replaySummaries = summaries;
     for (const summary of summaries) {
       console.log(
         JSON.stringify({
@@ -99,47 +113,48 @@ export async function seedCatalogDatabase(
         }),
       );
     }
-    const replayEvidenceOut = process.env.REPRESENTATIVE_CATALOG_REPLAY_EVIDENCE_OUT?.trim();
-    if (replayEvidenceOut) {
-      await writeRepresentativeCatalogReplayReceipt(
-        replayEvidenceOut,
-        buildRepresentativeCatalogReplayReceipt(
-          summaries,
-          new Date().toISOString(),
-          representativeCatalogReplaySandboxBinding(process.env),
-        ),
-      );
-    }
   }
 
   if (shouldSeedScenarioData) {
-    await seedCatalogScenarioData(pool, authoring);
+    await seedCatalogScenarioData(pool, services, authoring, options?.environmentName);
   }
 
   if (shouldSeedRepresentativeProductContents) {
-    await seedRepresentativeProductContentsCatalogItems(pool, authoring);
+    await seedRepresentativeProductContentsCatalogItems(pool, services, authoring);
   }
 
-  if (shouldSeedAuthoring || shouldSeedScenarioData) {
-    await seedProductMeasures(createCatalogServices(createProjectionAwarePool(pool)), {
-      resolveExistingCatalogItems: shouldSeedScenarioData,
-    });
+  if (shouldSeedScenarioData) {
+    await productMeasureServices.productMeasures.resolveAllCatalogItemMeasures(seedContext);
   }
 
   await assertCatalogIntegrationSeedComplete(services.db);
+  options?.signal?.throwIfAborted();
+  const replayEvidenceOut = process.env.REPRESENTATIVE_CATALOG_REPLAY_EVIDENCE_OUT?.trim();
+  if (replaySummaries && replayEvidenceOut) {
+    await writeRepresentativeCatalogReplayReceipt(
+      replayEvidenceOut,
+      buildRepresentativeCatalogReplayReceipt(
+        replaySummaries,
+        new Date().toISOString(),
+        representativeCatalogReplaySandboxBinding(process.env),
+      ),
+      options?.signal,
+    );
+  }
   console.log("\nCatalog seed reconciliation complete!");
 }
 
 async function writeRepresentativeCatalogReplayReceipt(
   outPath: string | null | undefined,
   receipt: ReturnType<typeof buildRepresentativeCatalogReplayReceipt>,
+  signal?: AbortSignal,
 ): Promise<void> {
   const normalizedOutPath = outPath?.trim();
   if (!normalizedOutPath) {
     return;
   }
   await mkdir(dirname(normalizedOutPath), { recursive: true });
-  await writeFile(normalizedOutPath, `${JSON.stringify(receipt, null, 2)}\n`, "utf8");
+  await writeFile(normalizedOutPath, `${JSON.stringify(receipt, null, 2)}\n`, { encoding: "utf8", signal });
 }
 
 function representativeCatalogReplaySandboxBinding(env: NodeJS.ProcessEnv): Readonly<{
@@ -346,14 +361,27 @@ async function seedDisplayTemplatesWhenAuthoringDependenciesAreActive(
   }
 }
 
-async function seedCatalogScenarioData(pool: PgTransactionalPool, authoring: CatalogIntegrationIds): Promise<void> {
-  const services = createCatalogServices(createProjectionAwarePool(pool));
+async function seedCatalogScenarioData(
+  pool: PgTransactionalPool,
+  services: CatalogServices,
+  authoring: CatalogIntegrationIds,
+  environmentName: BcSeedOptions["environmentName"],
+): Promise<void> {
   const targetCatalogItemId = catalogSeedIds.items.pikachuJungle as CatalogItemId;
-  const { hasAnyCatalogItem, retainedScenarioItemIds } = await loadCatalogScenarioSeedState(services.db);
+  // Browser sandboxes bootstrap the local scenario seed. Keep pagination fixtures out of deployed catalogs.
+  const includeBrowsePagination = environmentName === "local" || environmentName === "dev";
+  const itemIds = includeBrowsePagination
+    ? [...scenarioCatalogItemIds, ...browsePaginationItemIds]
+    : scenarioCatalogItemIds;
+  const { hasAnyCatalogItem, retainedScenarioItemIds } = await loadCatalogScenarioSeedState(services.db, itemIds);
 
   if (hasAnyCatalogItem) {
     console.log("Catalog scenario items already exist. Reconciling exact integration prerequisites.");
-    if (!retainedScenarioItemIds.has(targetCatalogItemId)) {
+    const requiredItemIds = includeBrowsePagination
+      ? [targetCatalogItemId, ...browsePaginationItemIds]
+      : [targetCatalogItemId];
+    const missingItemIds = requiredItemIds.filter((itemId) => !retainedScenarioItemIds.has(itemId));
+    if (missingItemIds.length > 0) {
       await seedCatalogItems(
         services,
         authoring.blueprints,
@@ -361,7 +389,8 @@ async function seedCatalogScenarioData(pool: PgTransactionalPool, authoring: Cat
         authoring.categories,
         authoring.references,
         {
-          catalogItemIds: [targetCatalogItemId],
+          catalogItemIds: missingItemIds,
+          includeBrowsePagination,
           beforePublication: () => drainCatalogItemPublicationInputs(pool, services),
         },
       );
@@ -374,7 +403,7 @@ async function seedCatalogScenarioData(pool: PgTransactionalPool, authoring: Cat
       authoring.fields,
       authoring.categories,
       authoring.references,
-      { beforePublication: () => drainCatalogItemPublicationInputs(pool, services) },
+      { includeBrowsePagination, beforePublication: () => drainCatalogItemPublicationInputs(pool, services) },
     );
   }
 
@@ -382,9 +411,13 @@ async function seedCatalogScenarioData(pool: PgTransactionalPool, authoring: Cat
   // Drain Catalog Item projections after either a full or targeted reconciliation;
   // a partial/terminal target stream then fails deterministically in the observation seed.
   await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
-  await recoverScenarioCatalogItemProjections(pool, services);
+  await recoverScenarioCatalogItemProjections(pool, services, itemIds);
   await seedProductContentScenario(services);
   await seedPromotedSourceObservationScenario(services);
+  // Staging also enables scenario-seed, but the changed observation is only a browser test fixture.
+  if (environmentName !== "staging" && environmentName !== "production") {
+    await seedChangedSourceObservationScenario(services);
+  }
 }
 
 const scenarioCatalogItemIds = Object.values(catalogSeedIds.items) as readonly CatalogItemId[];
@@ -395,8 +428,9 @@ function catalogItemStreamId(catalogItemId: CatalogItemId): string {
 
 async function loadCatalogScenarioSeedState(
   db: CatalogServices["db"],
+  itemIds: readonly CatalogItemId[],
 ): Promise<Readonly<{ hasAnyCatalogItem: boolean; retainedScenarioItemIds: Set<CatalogItemId> }>> {
-  const streamIds = scenarioCatalogItemIds.map(catalogItemStreamId);
+  const streamIds = itemIds.map(catalogItemStreamId);
   const result = await db.query<Readonly<{ has_any_catalog_item: boolean; retained_stream_ids: string[] }>>(
     `SELECT EXISTS (
        SELECT 1
@@ -420,8 +454,11 @@ async function loadCatalogScenarioSeedState(
   };
 }
 
-async function loadRetainedScenarioCatalogItemIds(db: CatalogServices["db"]): Promise<Set<CatalogItemId>> {
-  const streamIds = scenarioCatalogItemIds.map(catalogItemStreamId);
+async function loadRetainedScenarioCatalogItemIds(
+  db: CatalogServices["db"],
+  itemIds: readonly CatalogItemId[],
+): Promise<Set<CatalogItemId>> {
+  const streamIds = itemIds.map(catalogItemStreamId);
   const result = await db.query<Readonly<{ stream_id: string }>>(
     `SELECT DISTINCT stream_id
      FROM event_store_events
@@ -435,8 +472,9 @@ async function loadRetainedScenarioCatalogItemIds(db: CatalogServices["db"]): Pr
 async function recoverScenarioCatalogItemProjections(
   pool: PgTransactionalPool,
   services: CatalogServices,
+  itemIds: readonly CatalogItemId[],
 ): Promise<void> {
-  const retainedScenarioItemIds = await loadRetainedScenarioCatalogItemIds(services.db);
+  const retainedScenarioItemIds = await loadRetainedScenarioCatalogItemIds(services.db, itemIds);
   if (retainedScenarioItemIds.size === 0) {
     return;
   }
@@ -457,9 +495,9 @@ async function recoverScenarioCatalogItemProjections(
 
 async function seedRepresentativeProductContentsCatalogItems(
   pool: PgTransactionalPool,
+  services: CatalogServices,
   authoring: CatalogIntegrationIds,
 ): Promise<void> {
-  const services = createCatalogServices(createProjectionAwarePool(pool));
   const streamIds = representativeProductContentsScenario.requiredCatalogItemIds.map(
     (catalogItemId) => `catalog.item-${catalogItemId}`,
   );

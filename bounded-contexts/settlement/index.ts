@@ -1,3 +1,11 @@
+import {
+  createSettlementAccountLinkageCloserRunners,
+  createSettlementSellerFundsReleaseRunners,
+  createSettlementSpendHoldSweepRunners,
+  createSettlementPayoutReconciliationRunners,
+  createSettlementLiabilityReconciliationRunners,
+  createSettlementJobRunners,
+} from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import {
@@ -17,6 +25,7 @@ import type { SettlementHostPorts, SettlementServices } from "./support/runtime-
 import { buildSettlementApi, buildSettlementMoneyMovementWebhookApi } from "./api";
 import { createSettlementServices } from "./support/runtime-support/services";
 import { settlementSchemaMigrations, settlementSchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { settlementUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import {
   inspectSettlementSeedState,
@@ -32,14 +41,16 @@ import {
   buildSettlementIdentityAccountRiskSourceProjectionHandlers,
   buildSettlementPaymentsAccountRiskSourceProjectionHandlers,
   buildSettlementReputationAccountRiskSourceProjectionHandlers,
+  buildSettlementPayoutReviewHoldProjectionHandlers,
 } from "./features/wallets/integrations/account-risk-source/account-risk-source-projection";
 import { createSettlementPayoutReadinessMcpHandlers } from "./features/payout-readiness/api/mcp";
 import { createSettlementPayoutMcpHandlers } from "./features/payouts/api/mcp";
 import { createSettlementWalletMcpHandlers } from "./features/wallets/api/mcp";
 import { getProtectionCoverageByRemedy } from "./features/protection-coverage/read-model/protection-coverage-queries";
 import { SettlementDomainError } from "./support/runtime-support/common";
+import { buildPayoutReviewHoldMigrationHandlers } from "./features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 
-export const module = defineBoundedContextModule<SettlementServices, PgTransactionalPool, SettlementHostPorts>({
+const contextModule = defineBoundedContextModule<SettlementServices, PgTransactionalPool, SettlementHostPorts>({
   manifest: contextManifest,
   schemaSql: settlementSchemaSql,
   retentionSweeps: settlementRetentionSweeps,
@@ -48,8 +59,15 @@ export const module = defineBoundedContextModule<SettlementServices, PgTransacti
     ...settlementUnloggedProjectionSchemaMigrations,
     ...settlementSchemaMigrations,
     ...settlementRetentionSchemaMigrations,
+    ...platformPolicySchemaMigrations,
   ],
   createServices: (pool, ports) => createSettlementServices(pool, ports),
+  hasHostPort: (services, portName) => {
+    if (portName !== "marketplaceLabelPostageActivation") {
+      throw new Error(`Settlement cannot resolve host port '${portName}'.`);
+    }
+    return services.marketplaceLabelPostageActivation !== undefined;
+  },
   buildApis: (services) => [
     { mountPath: "/api/settlement", contextMountOrdinal: 1, router: buildSettlementApi(services) },
     {
@@ -76,8 +94,9 @@ export const module = defineBoundedContextModule<SettlementServices, PgTransacti
     };
   },
   projectionHandlerSets: (services) => services.projectors,
-  buildSubscriptions: (services) =>
-    buildEventSubscriptionsFromManifest({
+  buildSubscriptions: (services) => {
+    const activation = services.marketplaceLabelPostageActivation;
+    return buildEventSubscriptionsFromManifest({
       contextName: "settlement",
       manifest: contextManifest,
       handlers: {
@@ -92,11 +111,15 @@ export const module = defineBoundedContextModule<SettlementServices, PgTransacti
           buildSettlementCoverageReservationHandlers(services.protectionCoverage),
         "platform-operations.settlement-support-hold-lifecycle-projection": () =>
           buildSupportHoldLifecycleReactionHandlers(services.supportHoldLifecycle),
-        "fulfillment.settlement-fulfillment-source-projection": () =>
-          buildSettlementFulfillmentSourceProjectionHandlers(services.db, {
-            wallets: services.wallets,
-            activation: services.marketplaceLabelPostageActivation,
-          }),
+        ...(activation === undefined
+          ? {}
+          : {
+              "fulfillment.settlement-fulfillment-source-projection": () =>
+                buildSettlementFulfillmentSourceProjectionHandlers(services.db, {
+                  wallets: services.wallets,
+                  activation,
+                }),
+            }),
         "inventory.settlement-inventory-recovery-workflow": () => ({
           "inventory.recovered-item.value-reported.v1": async (event: Parameters<BcEventSubscriptionHandler>[0]) => {
             const data = event.data as InventoryRecoveredItemValueReportedPayload;
@@ -125,17 +148,35 @@ export const module = defineBoundedContextModule<SettlementServices, PgTransacti
           },
         }),
         "identity.settlement-account-risk-source-projection": () =>
-          buildSettlementIdentityAccountRiskSourceProjectionHandlers(services.db, { policies: services.policies }),
+          buildSettlementIdentityAccountRiskSourceProjectionHandlers(services.db),
+        "settlement.settlement-account-risk-source-projection": () =>
+          buildSettlementPayoutReviewHoldProjectionHandlers(services.db),
+        "identity.settlement-payout-review-hold-migration": () =>
+          buildPayoutReviewHoldMigrationHandlers(
+            services.readCommittedManualPayoutReviewBadge,
+            services.payoutReviewHold,
+          ),
         "marketplace.settlement-account-risk-source-projection": () =>
-          buildSettlementReputationAccountRiskSourceProjectionHandlers(services.db, {
-            policies: services.policies,
-          }),
+          buildSettlementReputationAccountRiskSourceProjectionHandlers(services.db),
         "payments.settlement-account-risk-source-projection": () =>
-          buildSettlementPaymentsAccountRiskSourceProjectionHandlers(services.db, { policies: services.policies }),
+          buildSettlementPaymentsAccountRiskSourceProjectionHandlers(services.db),
       },
-    }),
+    });
+  },
   seedProfiles: ["critical-bootstrap", "scenario-seed"],
   seed: seedSettlementDatabase,
   inspectSeedState: (pool, options) => inspectSettlementSeedState(pool, options),
   reconcileBootstrapState: reconcileSettlementBootstrapState,
 });
+
+export const module = {
+  ...contextModule,
+  workerJobFactories: {
+    createSettlementAccountLinkageCloserRunners,
+    createSettlementSellerFundsReleaseRunners,
+    createSettlementSpendHoldSweepRunners,
+    createSettlementPayoutReconciliationRunners,
+    createSettlementLiabilityReconciliationRunners,
+    createSettlementJobRunners,
+  },
+};

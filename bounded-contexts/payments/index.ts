@@ -1,3 +1,4 @@
+import { createPaymentsWalletFundingReconciliationRunners } from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import {
@@ -21,14 +22,15 @@ import { buildPaymentsOrderInputProjectionHandlers } from "./features/payments/i
 import { buildPaymentsFulfillmentDisputeEvidenceProjectionHandlers } from "./features/payments/integrations/dispute-evidence/fulfillment-dispute-evidence-projection";
 import type { PaymentDisputedEvent } from "./features/payments/domain/domain";
 import {
-  buildPaymentsIdentityAccountRiskSourceProjectionHandlers,
   buildPaymentsPaymentsAccountRiskSourceProjectionHandlers,
+  buildPaymentsSettlementAccountRiskSourceProjectionHandlers,
 } from "./features/payments/integrations/account-risk-source/account-risk-source-projection";
 import { buildPaymentsOrderCancellationRefundEffectHandlers } from "./features/refunds/integrations/ordering/order-cancellation-refund-effect-projection";
 import { buildPaymentsSupportRefundEffectHandlers } from "./features/refunds/integrations/support/support-refund-effect-projection";
 import { createPaymentProcessorWebhookRoutes } from "./features/payments/api/route";
 import { createPaymentsServices } from "./support/runtime-support/services";
 import { paymentsSchemaMigrations, paymentsSchemaSql } from "./support/runtime-support/schema";
+import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { paymentsUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { inspectPaymentsSeedState, seedPaymentsDatabase } from "./support/runtime-support/seed";
 
@@ -53,7 +55,7 @@ function subscriptionEventContext(event: SubscriptionContextEvent): EventStoreCo
   };
 }
 
-export const module = defineBoundedContextModule<PaymentsServices, PgTransactionalPool, PaymentsServiceOptions>({
+const contextModule = defineBoundedContextModule<PaymentsServices, PgTransactionalPool, PaymentsServiceOptions>({
   manifest: paymentsContextManifest,
   schemaSql: paymentsSchemaSql,
   retentionSweeps: paymentsRetentionSweeps,
@@ -62,6 +64,7 @@ export const module = defineBoundedContextModule<PaymentsServices, PgTransaction
     ...paymentsUnloggedProjectionSchemaMigrations,
     ...paymentsSchemaMigrations,
     ...paymentsRetentionSchemaMigrations,
+    ...platformPolicySchemaMigrations,
   ],
   createServices: (pool, options) => createPaymentsServices(pool, options),
   buildApis: (services) => [
@@ -90,8 +93,8 @@ export const module = defineBoundedContextModule<PaymentsServices, PgTransaction
           buildPaymentsOrderCancellationRefundEffectHandlers(services.db, services.refunds),
         "payments.payments-order-cancellation-refund-effect": () =>
           buildPaymentsOrderCancellationRefundEffectHandlers(services.db, services.refunds),
-        "identity.payments-account-risk-source-projection": () =>
-          buildPaymentsIdentityAccountRiskSourceProjectionHandlers(services.db),
+        "settlement.payments-account-risk-source-projection": () =>
+          buildPaymentsSettlementAccountRiskSourceProjectionHandlers(services.db),
         "payments.payments-account-risk-source-projection": () =>
           buildPaymentsPaymentsAccountRiskSourceProjectionHandlers(services.db),
       },
@@ -115,3 +118,5 @@ export const module = defineBoundedContextModule<PaymentsServices, PgTransaction
   seed: seedPaymentsDatabase,
   inspectSeedState: (pool) => inspectPaymentsSeedState(pool),
 });
+
+export const module = { ...contextModule, workerJobFactories: { createPaymentsWalletFundingReconciliationRunners } };

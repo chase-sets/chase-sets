@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it } from "vitest";
+import { formatSqlPartition, sqlPartitionPath } from "./sql-execution-surface-partition-format.mjs";
 import {
   SANCTIONED_SQL_RECEIVER_RESOLUTION,
   classifySqlExecutionSurface,
@@ -20,7 +21,7 @@ const testOnlyDirectorySegments = ["__tests__", "e2e", "fixtures", "tests", "fix
 const exactRemovedModules = [
   "bounded-contexts/catalog/support/test-support/source-observation-fixtures.ts",
   "deployables/admin-web/src/test/setup.ts",
-  "deployables/marketplace/app/test-support/setup.ts",
+  // marketplace-web's test setup module left with the deleted deployable.
   "deployables/platform-api/src/test-support/provider-gateways.ts",
   "deployables/platform-worker/src/test-support/provider-gateways.ts",
 ];
@@ -313,8 +314,8 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       { role: "provider funding correlation", file: queries, lines: [61], receiver: "db" },
       { role: "projection current version", file: projection, lines: [30], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [41], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [534], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [648], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [542], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [656], receiver: "deps.pool" },
     ];
     expect(obligations).toHaveLength(10);
     const result = classify([queries, projection, runtime]);
@@ -326,17 +327,21 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     }
   });
 
-  it("classifies P1-P10 and P12-P18 as SQL-executing at their named anchors", () => {
+  it("classifies named SQL execution anchors, including retained Catalog verification", () => {
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 236, "db"],
-      ["infrastructure/event-core-postgres/types.ts", 47, "client"],
-      ["scripts/catalog-integration-reset.ts", 216, "db"],
+      ["infrastructure/event-core-postgres/types.ts", 49, "client"],
+      [
+        "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
+        190,
+        "db",
+      ],
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
-      ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 157, "deps.db"],
-      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 354, "options.auth.db"],
+      ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 170, "deps.db"],
+      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 367, "options.auth.db"],
       ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235, "db"],
-      ["bounded-contexts/identity/support/runtime-support/admin-qa-actor-fixtures.ts", 255, "db"],
+      ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],
       ["infrastructure/event-core-postgres/postgres-db-test-support.ts", 24, "adminPool"],
       ["bounded-contexts/catalog/features/catalog-items/read-model/projection.ts", 28, "projectionDb"],
       [
@@ -369,7 +374,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const file of files.slice(0, -1)) {
       expect(result.modules.find((module) => module.file === file)?.outcome, file).toBe("sql-executing");
     }
-    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 130)).toMatchObject({
+    expect(callAt(result, "infrastructure/event-core-postgres/pool.ts", 331)).toMatchObject({
       receiver: "client",
       outcome: "not-sql",
     });
@@ -383,18 +388,33 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 236],
       ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235],
-      ["bounded-contexts/identity/support/runtime-support/admin-qa-actor-fixtures.ts", 255],
+      ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35],
       [fixtureFile, 29],
       [fixtureFile, 37],
     ];
     const result = classify([...new Set(cases.map(([file]) => file))]);
     for (const [file, line] of cases)
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe("sql-execution");
-    const identityServicesLines = readFileSync(
-      path.join(repoRoot, "bounded-contexts/identity/support/runtime-support/services.ts"),
-      "utf8",
-    ).split(/\r?\n/);
-    expect(identityServicesLines[82]).toContain("pool as PgQueryable");
+    const servicesFile = "bounded-contexts/identity/support/runtime-support/services.ts";
+    const source = ts.createSourceFile(
+      servicesFile,
+      readFileSync(path.join(repoRoot, servicesFile), "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const factory = source.statements.find(
+      (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === "createIdentityServices",
+    );
+    const db = factory?.body?.statements
+      .filter(ts.isVariableStatement)
+      .flatMap((statement) => [...statement.declarationList.declarations])
+      .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === "db");
+    expect(db?.initializer?.getText(source)).toBe("pool as PgQueryable");
+  });
+
+  it("classifies canonical-only QA actor orchestration as non-SQL", () => {
+    const result = classify(["bounded-contexts/identity/support/runtime-support/admin-qa-actor-fixtures.ts"]);
+    expect(result.modules[0].outcome).toBe("not-sql");
   });
 
   it("classifies every P14 bind-then-call sibling module as SQL-executing", () => {
@@ -439,13 +459,13 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       [fixtureFile, 85, "unprovable-form"],
       [fixtureFile, 90, "not-sql"],
       [fixtureFile, 94, "not-sql"],
-      ["infrastructure/event-core-postgres/pool.ts", 130, "not-sql"],
+      ["infrastructure/event-core-postgres/pool.ts", 331, "not-sql"],
     ];
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);
     }
-    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 867)?.outcome).toBe("not-sql");
-    expect(callAt(result, "bounded-contexts/customer-feedback/features/attention/api/route.ts", 51)?.outcome).toBe(
+    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 880)?.outcome).toBe("not-sql");
+    expect(callAt(result, "bounded-contexts/customer-feedback/features/attention/api/route.ts", 64)?.outcome).toBe(
       "not-sql",
     );
     expect(callAt(result, "bounded-contexts/identity/features/api-keys/api/route.ts", 168)?.outcome).toBe("not-sql");
@@ -708,7 +728,7 @@ describe("SQL execution diff scope fail-closed controls", () => {
     const root = createContractRepo();
     const surviving = [
       "contracts/embedded-surface-theme/index.ts",
-      "infrastructure/stripe-appearance/stripe-appearance.ts",
+      "infrastructure/stripe-config/index.ts",
       "packages/design-system/src/index.ts",
     ];
     for (const file of surviving) {
@@ -717,9 +737,9 @@ describe("SQL execution diff scope fail-closed controls", () => {
     }
     const changedFiles = [
       ".github/workflows/platform-pr.yml",
-      "bounded-contexts/payments/tests/stripe-appearance.test.ts",
+      "bounded-contexts/payments/tests/account-payment-route.test.tsx",
       ...surviving,
-      "packages/design-system/src/theme/stripe-appearance.ts",
+      "packages/design-system/src/theme/retired-adapter.ts",
       "scripts/check-structure/sql-execution-surface-partition.json",
     ];
     const result = runSqlExecutionSurfaceGuard({ repoRoot: root, changedFilesJson: JSON.stringify(changedFiles) });
@@ -965,7 +985,7 @@ describe("repository-wide SQL execution partition", () => {
       expect(JSON.stringify(mutant)).not.toBe(baseline);
   });
 
-  it("measures the exact five-module and enforcement-neutral partition transition", () => {
+  it("measures the exact four-module and enforcement-neutral partition transition", () => {
     const trackedFiles = execFileSync("git", ["ls-files", "-z", "--cached"], {
       cwd: repoRoot,
       encoding: "utf8",
@@ -1036,15 +1056,12 @@ describe("repository-wide SQL execution partition", () => {
     );
   }, 120_000);
 
-  it("keeps the committed partition equal to fresh tracked-inventory classification", () => {
+  it("keeps the committed partition equal to fresh tracked-inventory classification", async () => {
     const files = listNonTestTypeScriptModules(repoRoot);
     const result = classify(files);
     expect(result.modules.map((module) => module.file)).toEqual(files);
     const actual = exceptionalSqlPartition(files, result);
-    const expected = readFileSync(
-      path.join(repoRoot, "scripts/check-structure/sql-execution-surface-partition.json"),
-      "utf8",
-    );
-    expect(`${JSON.stringify(actual, null, 2)}\n`).toBe(expected);
+    const expected = readFileSync(sqlPartitionPath, "utf8");
+    expect(await formatSqlPartition(actual)).toBe(expected);
   }, 120_000);
 });

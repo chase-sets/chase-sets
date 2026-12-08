@@ -28,6 +28,7 @@ import {
 import type { PrepaidRefundAuthority } from "../../features/wallet-funding/api/prepaid-refund-authority";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { walletFundingLimitsPolicy } from "../../features/wallet-funding/api/limits-policy";
+import { cardAuthenticationPolicy } from "../../features/payments/domain/card-authentication-policy";
 import {
   createEvidenceWindowDisposition,
   type EvidenceWindowDispositionOptions,
@@ -115,17 +116,19 @@ export function createPaymentsServices(
     resolveLimits: async () => (await policies.resolvePolicy(walletFundingLimitsPolicy)).value,
   });
 
+  const runPaymentTransaction = createPaymentTransactionRunner(pool, eventStore);
   const refunds = createRefundRuntime({
     eventStore,
     checkpointStore,
     db,
     processorGateway,
     notificationOutbox,
+    runPaymentTransaction,
   });
   const payments = createPaymentRuntime({
     cardDeclineStore: createCardDeclineStore(pool),
     runWebhookTransaction: createPaymentWebhookRunner(pool, eventStore),
-    runPaymentTransaction: createPaymentTransactionRunner(pool, eventStore),
+    runPaymentTransaction,
     walletFunding,
     evidenceWindowCorrelation: options.evidenceWindowCorrelation,
     evidenceWindowProviderWrite: options.evidenceWindowProviderWrite,
@@ -135,6 +138,7 @@ export function createPaymentsServices(
     processorGateway,
     balanceCreditResolver: options.balanceCreditResolver,
     checkoutProcessingFeePolicyResolver: options.checkoutProcessingFeePolicyResolver,
+    resolveCardAuthenticationPolicy: async () => (await policies.resolvePolicy(cardAuthenticationPolicy)).value,
     notificationOutbox,
     webhookTelemetry: options.webhookTelemetry,
   });

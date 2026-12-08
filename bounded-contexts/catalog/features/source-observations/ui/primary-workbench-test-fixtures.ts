@@ -1,4 +1,5 @@
-import { t } from "@chase-sets/localization";
+import { createElement, type ReactNode } from "react";
+import { t } from "./localization/translator";
 import type { ListResponse } from "@chase-sets/http/responses";
 import type {
   CatalogIntegrationControlPlaneOverview,
@@ -9,15 +10,83 @@ import type {
   CatalogProviderProfileVersionReview,
   SourceObservationListItem,
   SourceObservationIntegrationScope,
+  SourceObservationPromotionReceipt,
 } from "./contracts";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "./primary-workbench-read-model";
 import { tcgdexPokemonCardSourceObservationMappingContract } from "../api/tcgdex-executable-mapping-contract";
+import { catalogProviderProfileEditableSectionKeys } from "../api/provider-profile-section-registry";
 import {
   scrydexOnePieceCardPrintProviderProfile,
   tcgdexPokemonTcgProviderProfile,
   tcgplayerAutomationClientProviderProfile,
   type CatalogProviderIntegrationProfile,
 } from "../api/provider-integration-profiles";
+import { CatalogIntegrationCommandActionProvider } from "./admin-control-plane/import-to-promotion/command-action-context";
+
+// Module tests render owner-path controls outside any page; the daily surface's
+// fixed path stands in for the page that would own them.
+export function DailyCommandOwner({ children }: Readonly<{ children: ReactNode }>) {
+  return createElement(CatalogIntegrationCommandActionProvider, { actionPath: "/catalog/integrations", children });
+}
+
+export function syntheticPromotionReceipt(
+  overrides: Partial<SourceObservationPromotionReceipt> = {},
+): SourceObservationPromotionReceipt {
+  return {
+    schemaVersion: "source-observation-promotion-receipt/v1",
+    previewId: "synthetic-preview-token",
+    selection: {
+      providerKey: "tcgdex",
+      unitKey: "tcgdex:pokemon:card:import",
+      importScope: "en:3:base:base1",
+      profileVersion: "2026.06.04",
+      scopeRecordId: null,
+      observationIds: ["obs_001"],
+      promoteAsDraft: false,
+      scope: {
+        provider: "tcgdex",
+        language: "en",
+        productLineId: "3",
+        seriesId: "base",
+        expansionId: "base1",
+        setId: "base1",
+      },
+    },
+    preview: {
+      matched: 1,
+      eligible: 1,
+      terminal: 0,
+      scope: {
+        provider: "tcgdex",
+        language: "en",
+        productLineId: "3",
+        seriesId: "base",
+        expansionId: "base1",
+        setId: "base1",
+        status: "",
+        search: "",
+      },
+      fingerprint: "synthetic-fingerprint-a",
+      validation: {
+        promoteAsDraft: false,
+        pageLimit: 100,
+        coveredObservationIds: ["obs_001"],
+        coverage: "complete",
+        continuation: null,
+        diagnostics: [],
+      },
+    },
+    ...overrides,
+  };
+}
+
+/** A preview as the Catalog API answers it: with the token its receipt carries as `previewId`. */
+export function syntheticPromotionPreviewResponse(
+  preview: SourceObservationPromotionReceipt["preview"] = syntheticPromotionReceipt().preview,
+  previewToken = "synthetic-preview-token",
+): SourceObservationPromotionReceipt["preview"] {
+  return { ...preview, previewToken };
+}
 
 export function sourceObservationScope(
   overrides: Partial<SourceObservationIntegrationScope> = {},
@@ -152,6 +221,9 @@ export function profileReview(
     hasExecutableMappingContract: true,
     migrationEvidence: null,
     authoringAudit: null,
+    sectionFingerprints: Object.fromEntries(
+      catalogProviderProfileEditableSectionKeys.map((section) => [section, `sha256:${section}-read`]),
+    ) as CatalogProviderProfileVersionReview["sectionFingerprints"],
     validation: {
       status: "valid",
       diagnostics: [],
@@ -466,6 +538,7 @@ export function integrationJobSummary(
 ): CatalogIntegrationRecentJobSummary {
   return {
     jobId: "job_001",
+    syncRunId: null,
     action: "import",
     operatorStatus: "running",
     phase: "processing",
@@ -662,6 +735,7 @@ export function catalogMergeCandidateListItem(
     created_at: "2026-06-09T01:02:00.000Z",
     updated_at: "2026-06-09T01:03:00.000Z",
     stale_at: null,
+    last_stream_version: 2,
     observation_count: 2,
     ...overrides,
   };

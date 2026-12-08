@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { t } from "./index";
-import { notificationsEnglishTranslations } from "./locales/en/notifications";
+import { englishTranslations } from "./locales/en";
 
 describe("notification center page copy", () => {
   it("approved notification center page catalog bytes", () => {
     const actual = Object.fromEntries(
-      Object.entries(notificationsEnglishTranslations).filter(([key]) =>
+      Object.entries(englishTranslations).filter(([key]) =>
         key.startsWith("notifications.features.notificationCenter.ui.page."),
       ),
     );
@@ -37,6 +37,8 @@ describe("notification center page copy", () => {
       "notifications.features.notificationCenter.ui.page.settings.productAlerts.empty.title": "No Product alerts yet",
       "notifications.features.notificationCenter.ui.page.settings.productAlerts.heading": "Product alerts",
       "notifications.features.notificationCenter.ui.page.settings.productAlerts.pause": "Pause",
+      "notifications.features.notificationCenter.ui.page.settings.productAlerts.pending":
+        "Saved. Your Product alerts will show the change in a moment.",
       "notifications.features.notificationCenter.ui.page.settings.productAlerts.resume": "Resume",
       "notifications.features.notificationCenter.ui.page.settings.productAlerts.status.active": "active",
       "notifications.features.notificationCenter.ui.page.settings.productAlerts.status.paused": "paused",

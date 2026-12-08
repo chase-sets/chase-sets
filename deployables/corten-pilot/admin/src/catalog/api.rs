@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use corten::prelude::ToJson;
+use corten::{http::header, prelude::ToJson};
 
 use crate::api::{ApiError, Caller, Method, segment};
 use platform::receipt::Receipt;
@@ -30,8 +30,15 @@ pub struct Dimension {
     #[serde(default)]
     pub description: Option<String>,
     pub value_kind: String,
+    /// `exact` or `or-better`; a dimension recorded before the choice is `exact`.
+    #[serde(default = "exact")]
+    pub option_matching: String,
     pub status: String,
     pub updated_at: String,
+}
+
+fn exact() -> String {
+    "exact".into()
 }
 
 /// `CatalogScopeRecordDetail` (features/scope-registry/ui/contracts.ts), the fields the scopes list
@@ -46,12 +53,155 @@ pub struct ScopeRecord {
     pub product_domain: String,
     pub scope_kind: String,
     pub name: String,
+    /// The product line and series the scope sits under (a set's, an expansion's), none for the
+    /// levels above.
+    #[serde(default)]
+    pub product_line_scope_record_id: Option<String>,
+    #[serde(default)]
+    pub series_scope_record_id: Option<String>,
     #[serde(default)]
     pub official_set_code: Option<String>,
     #[serde(default)]
     pub language_editions: Vec<String>,
     pub lifecycle_status: String,
     pub updated_at: String,
+    /// Whether the scope can promote Catalog Items yet, as the API derives it from the lifecycle.
+    pub promotion_readiness: Promotion,
+    /// Whether the record changed lately, as the API measures it against its generation time.
+    pub sync_freshness: Sync,
+}
+
+/// Whether a scope's canonical record can promote Catalog Items yet (`CatalogScopePromotionReadiness`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "lowercase")]
+pub enum Promotion {
+    Unpublished,
+    Live,
+    Deprecated,
+    Archived,
+}
+
+/// Whether a scope's record changed in the API's stale window (`CatalogScopeSyncFreshness`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "lowercase")]
+pub enum Sync {
+    Fresh,
+    Stale,
+}
+
+/// A scope with its language editions and journey (`CatalogScopeJourneyResponse`,
+/// `GET /scope-records/{id}/journey`): the Catalog API composes both, so a page draws them as given.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeJourney {
+    pub scope: ScopeRecord,
+    /// The editions to review; none when the scope has one edition or none.
+    #[serde(default)]
+    pub language_editions: Option<EditionReview>,
+    /// Whether the alias review could not be read (the editions then carry no candidates).
+    #[serde(default)]
+    pub language_edition_review_failed: bool,
+    pub overview: JourneyOverview,
+}
+
+/// `CatalogScopeLanguageEditionReviewReadModel`: the canonical edition first.
+#[derive(Clone, Debug, Deserialize)]
+pub struct EditionReview {
+    pub editions: Vec<EditionSummary>,
+}
+
+/// `CatalogScopeLanguageEditionSummary`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditionSummary {
+    pub language_code: String,
+    pub is_canonical: bool,
+    pub link_state: EditionLinkState,
+    #[serde(default)]
+    pub pending_candidates: Vec<AliasCandidate>,
+    #[serde(default)]
+    pub accepted_candidates: Vec<AliasCandidate>,
+}
+
+/// `CatalogScopeLanguageEditionLinkState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EditionLinkState {
+    Linked,
+    PendingReview,
+    NotYetObserved,
+}
+
+/// `CatalogScopeJourneyOverviewReadModel`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JourneyOverview {
+    pub condition: JourneyCondition,
+    pub stages: Vec<JourneyStage>,
+    pub edition_count: usize,
+    pub linked_edition_count: usize,
+    pub pending_candidate_count: usize,
+    pub promotion_readiness: Promotion,
+    pub sync_freshness: Sync,
+}
+
+/// `CatalogScopeJourneyCondition`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JourneyCondition {
+    Empty,
+    PartialFailure,
+    Blocked,
+    Conflict,
+    ProjectionLag,
+    Ready,
+}
+
+/// `CatalogScopeJourneyStage`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct JourneyStage {
+    pub key: JourneyStageKey,
+    pub status: JourneyStageStatus,
+}
+
+/// `CatalogScopeJourneyStageKey`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JourneyStageKey {
+    Coverage,
+    Sync,
+    Jobs,
+    Candidates,
+    Promotion,
+}
+
+/// `CatalogScopeJourneyStageStatus`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JourneyStageStatus {
+    Complete,
+    Current,
+    Upcoming,
+    Blocked,
+}
+
+/// A page of Scope Records (`CatalogScopeRecordListResponse`): the page, the filtered total and the
+/// language editions across every page of that filter.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ScopePage {
+    pub items: Vec<ScopeRecord>,
+    #[serde(default)]
+    pub total: u32,
+    #[serde(default)]
+    pub facets: ScopeFacets,
+}
+
+/// The list's facets.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeFacets {
+    #[serde(default)]
+    pub language_editions: Vec<String>,
 }
 
 /// A scope's provider coverage (`ScopeCoverageMatrix`, features/provider-scope-mapping): each
@@ -86,36 +236,108 @@ pub struct CoverageMapping {
     pub confidence: String,
 }
 
-/// The alias review read model (`CatalogAliasReviewReadModel`), the candidates only.
-#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+/// The alias review read model (`CatalogAliasReviewReadModel`): the candidates, and the counts and
+/// coverage the all-scopes review on the scopes list shows (a scope's page reads only candidates).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AliasReview {
     pub candidates: Vec<AliasCandidate>,
+    #[serde(default)]
+    pub counts: AliasCounts,
+    #[serde(default)]
+    pub coverage: AliasCoverage,
+}
+
+/// `CatalogAliasReviewCounts`, the ones the review shows.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct AliasCounts {
+    pub total: u64,
+    pub accepted: u64,
+    pub auto_accepted: u64,
+    pub needs_review: u64,
+    pub auto_accept_eligible: u64,
+    pub warned: u64,
+}
+
+/// `CatalogAliasCoverageReadModel`'s counters.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct AliasCoverage {
+    pub cards_with_accepted_english_alias: u64,
+    pub cards_with_only_species_aliases: u64,
+    pub cards_needing_review: u64,
+    pub expansions_and_series_needing_review: u64,
 }
 
 /// `CatalogAliasReviewCandidateSummary`, the fields a scope's page shows.
-#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AliasCandidate {
     pub alias_hash: String,
     pub target_kind: String,
     #[serde(default)]
     pub target_id: Option<String>,
+    /// The Source Observation the candidate came from, when it came from one.
+    #[serde(default)]
+    pub observation_id: Option<String>,
     pub native_printed_name: String,
     pub proposed_alias: String,
     pub alias_language_code: String,
     pub confidence: String,
+    #[serde(default)]
+    pub alias_type: String,
+    #[serde(default)]
+    pub source_category: String,
+    #[serde(default)]
+    pub provider_key: String,
+    /// `generated-translation`, `low-confidence-evidence`, `never-official-source`,
+    /// `indonesian-id-not-english`.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    /// Operator-readable evidence lines (never raw provider bodies).
+    #[serde(default)]
+    pub evidence: Vec<EvidenceLine>,
     pub review_status: String,
     pub auto_accept: AutoAccept,
     /// `alias.accept`, `alias.reject`, `alias.defer`, `alias.revoke`.
     #[serde(default)]
     pub available_actions: Vec<String>,
+    /// Pending, so it may be picked for a bulk command.
+    #[serde(default)]
+    pub reviewable: bool,
+}
+
+impl AliasCandidate {
+    /// The entity whose audit timeline the candidate's evidence link opens, as a kind and an id
+    /// (admin-web's alias review row): its Source Observation, else the Catalog Item it targets,
+    /// else the alias itself.
+    pub fn evidence_target(&self) -> (&'static str, &str) {
+        let observation = self.observation_id.as_deref().filter(|id| !id.is_empty());
+        let item = self.target_id.as_deref().filter(|id| !id.is_empty() && self.target_kind == "catalog-item");
+        match (observation, item) {
+            (Some(id), _) => ("source-observation", id),
+            (None, Some(id)) => ("catalog-item", id),
+            (None, None) => ("alias", &self.alias_hash),
+        }
+    }
+}
+
+/// `CatalogAliasReviewEvidenceLine`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct EvidenceLine {
+    pub label: String,
+    pub value: String,
 }
 
 /// Why a pending candidate did not auto-accept (`CatalogAliasReviewAutoAcceptEligibility`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoAccept {
+    /// A pending candidate the governance policy would auto-accept.
+    #[serde(default)]
+    pub eligible: bool,
     #[serde(default)]
     pub reasons: Vec<String>,
 }
@@ -173,31 +395,116 @@ pub struct ReviewOutcome {
     pub catalog_item_id: Option<String>,
 }
 
-/// The Catalog attention queue (`CatalogAttentionQueueReadModel`, features/attention-queue): every
-/// item that needs an operator, most important first, with the API's counts. The kinds and
-/// severities are closed sets, so an answer with another one does not read and the page says the
-/// queue is unavailable, as admin-web's `resolveCatalogAttentionQueueResult` does.
+/// The Catalog attention queue (`CatalogAttentionQueueReadModel`, features/attention-queue): one
+/// window of the items that need an operator, most important first, with the API's counts of every
+/// kind's whole cohort, whether each count is exact or a lower bound, and where the window sits in
+/// each kind. The kinds and severities are closed sets, so an answer with another one, or without
+/// its coverage, does not read and the page says the queue is unavailable, as admin-web's
+/// `resolveCatalogAttentionQueueResult` does.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionQueue {
     pub generated_at: String,
+    /// Only a complete zero: no work anywhere and every count exact.
     pub empty: bool,
     pub items: Vec<AttentionItem>,
     pub counts: AttentionCounts,
+    pub count_basis: CountBasis,
+    pub coverage: AttentionCoverage,
+    pub window: AttentionWindow,
+}
+
+impl AttentionQueue {
+    /// Nothing counted while a source could not be fully checked: unknown work, not an empty queue.
+    pub fn incomplete_zero(&self) -> bool {
+        self.counts.total == 0 && self.count_basis.total == TotalKind::LowerBound
+    }
+}
+
+/// `CatalogAttentionTotalKind`: a count is the whole cohort, or a lower bound when a source (the
+/// import jobs' snapshot) could not be fully checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "kebab-case")]
+pub enum TotalKind {
+    Exact,
+    LowerBound,
+}
+
+/// `CatalogAttentionQueueCountBasis`: which counts are lower bounds.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct CountBasis {
+    pub total: TotalKind,
+    pub by_severity: BasisBySeverity,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct BasisBySeverity {
+    pub critical: TotalKind,
+    pub warning: TotalKind,
+    pub info: TotalKind,
+}
+
+/// `CatalogAttentionQueueWindow`: the kind paged (none for the summary of every kind), and where.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct AttentionWindow {
+    pub kind: Option<AttentionKind>,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+/// `CatalogAttentionQueueCoverage`: each kind's window inside its cohort.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "kebab-case")]
+pub struct AttentionCoverage {
+    pub unmapped_scope: KindCoverage,
+    pub merge_conflict: KindCoverage,
+    pub provider_health: KindCoverage,
+    pub import_job: KindCoverage,
+    pub alias_candidate: KindCoverage,
+    pub stale_scope_sync: KindCoverage,
+}
+
+impl AttentionCoverage {
+    /// Each kind with its coverage, in the queue's order (`CATALOG_ATTENTION_ITEM_KINDS`).
+    pub fn kinds(&self) -> [(AttentionKind, &KindCoverage); 6] {
+        [
+            (AttentionKind::UnmappedScope, &self.unmapped_scope),
+            (AttentionKind::MergeConflict, &self.merge_conflict),
+            (AttentionKind::ProviderHealth, &self.provider_health),
+            (AttentionKind::ImportJob, &self.import_job),
+            (AttentionKind::AliasCandidate, &self.alias_candidate),
+            (AttentionKind::StaleScopeSync, &self.stale_scope_sync),
+        ]
+    }
+}
+
+/// `CatalogAttentionKindCoverage`: a kind's count, whether it is exact, its window, how many of
+/// it the window returned, and where its next page starts (none when the counted cohort ends).
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct KindCoverage {
+    pub total: u64,
+    pub total_kind: TotalKind,
+    pub offset: u64,
+    pub limit: u64,
+    pub returned: u64,
+    pub truncated: bool,
+    pub next_offset: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionCounts {
-    pub total: u32,
+    pub total: u64,
     pub by_severity: BySeverity,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct BySeverity {
-    pub critical: u32,
-    pub warning: u32,
-    pub info: u32,
+    pub critical: u64,
+    pub warning: u64,
+    pub info: u64,
 }
 
 /// `CatalogAttentionItem`: its title and detail are the API's message keys and arguments.
@@ -234,6 +541,10 @@ pub struct Resolution {
     pub href: Option<String>,
     #[serde(default)]
     pub requires_reason: bool,
+    /// The API's word that the item's target is missing, so its command cannot run and its sheet
+    /// has no page to open.
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToJson)]
@@ -256,6 +567,20 @@ pub enum AttentionKind {
 }
 
 impl AttentionKind {
+    /// A kind by the API's name, or none for another word.
+    pub fn parse(text: &str) -> Option<Self> {
+        [
+            AttentionKind::UnmappedScope,
+            AttentionKind::MergeConflict,
+            AttentionKind::ProviderHealth,
+            AttentionKind::ImportJob,
+            AttentionKind::AliasCandidate,
+            AttentionKind::StaleScopeSync,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == text)
+    }
+
     /// The kind as the API names it (the dismiss and defer commands send it back).
     pub fn as_str(self) -> &'static str {
         match self {
@@ -348,18 +673,6 @@ pub struct Component {
     pub key: String,
     pub name: String,
     pub status: String,
-}
-
-/// A list row's rules as the API's command takes them (`Component.field_rules`,
-/// `.dimension_rules`): the list reads the component's own table, where the detail reads the
-/// admin page's, which can miss a change (chase-sets/chase-sets#10823).
-#[derive(Clone, Debug, Deserialize)]
-pub struct ComponentRules {
-    pub component_id: String,
-    #[serde(default)]
-    pub field_rules: Vec<Value>,
-    #[serde(default)]
-    pub dimension_rules: Vec<Value>,
 }
 
 /// `ComponentDetail`: the component and its rules, with the names of what they name.
@@ -470,18 +783,41 @@ pub struct DimensionName {
     pub dimension_name: String,
 }
 
-/// A blueprint's rules as the list has them (the blueprint's own table, `Blueprint`): what its
-/// Set dialogs start from, since the detail reads the admin page's table, which can miss a change
-/// (chase-sets/chase-sets#10823).
-#[derive(Clone, Debug, Default, Deserialize)]
+/// A blueprint's rules by id, as its Set dialogs start from them: the detail's, without the names.
+/// The detail's admin page holds a change until the blueprint's own table has it
+/// (chase-sets/chase-sets#10823), so a rule it shows is every rule the Set would replace.
+#[derive(Clone, Debug, Default)]
 pub struct BlueprintRules {
-    pub blueprint_id: String,
-    #[serde(default)]
     pub field_rules: Vec<FieldRuleIds>,
-    #[serde(default)]
     pub dimension_rules: Vec<DimensionRuleIds>,
-    #[serde(default)]
     pub canonical_dimension_order: Vec<String>,
+}
+
+impl From<&BlueprintDetail> for BlueprintRules {
+    fn from(blueprint: &BlueprintDetail) -> Self {
+        BlueprintRules {
+            field_rules: blueprint
+                .field_rules
+                .iter()
+                .map(|r| FieldRuleIds { field_id: r.field_id.clone(), required: r.required })
+                .collect(),
+            dimension_rules: blueprint
+                .dimension_rules
+                .iter()
+                .map(|r| DimensionRuleIds {
+                    dimension_id: r.dimension_id.clone(),
+                    required: r.required,
+                    allowed_option_ids: r.allowed_options.iter().map(|o| o.option_id.clone()).collect(),
+                    applies_when: r
+                        .applies_when
+                        .iter()
+                        .map(|c| AppliesIds { dimension_id: c.dimension_id.clone(), option_ids: c.option_ids.clone() })
+                        .collect(),
+                })
+                .collect(),
+            canonical_dimension_order: blueprint.canonical_dimension_order.iter().map(|d| d.dimension_id.clone()).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -755,6 +1091,14 @@ pub struct ContentLine {
     pub resolution_status: String,
 }
 
+/// `ProductContentsAuthoringSnapshot`: a product's content lines and the version of their stream
+/// they were read at, which a write of them sends back (`expectedVersion`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct ContentsSnapshot {
+    pub lines: Vec<ContentLine>,
+    pub version: u64,
+}
+
 /// `ProductContentTypeRef` and `ProductContentInclusionPolicyRef`: a choice for a content line.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ContentChoice {
@@ -858,9 +1202,12 @@ pub struct EditOutcome {
 /// One record of a bulk change: what it is, its status, and what the change does to it
 /// (`BulkLifecycleCandidate`: `ready` or `blocked` in a preview; `succeeded`, `skipped` or
 /// `failed` in a result) and why.
+/// A draft removal's (`BulkRemoveDraftCandidate`) names its record by `catalog_item_id` and `title`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Candidate {
+    #[serde(alias = "catalog_item_id")]
     pub id: String,
+    #[serde(alias = "title")]
     pub label: String,
     pub status: String,
     pub outcome: String,
@@ -881,9 +1228,11 @@ pub struct Preview {
     pub candidates: Vec<Candidate>,
 }
 
-/// What a bulk change did (`BulkLifecycleResult`).
+/// What a bulk change did (`BulkLifecycleResult`, or a draft removal's `BulkRemoveDraftResult`,
+/// which has no action).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Outcome {
+    #[serde(default)]
     pub action: String,
     pub total: u32,
     pub succeeded_count: u32,
@@ -893,9 +1242,23 @@ pub struct Outcome {
     pub candidates: Vec<Candidate>,
 }
 
+/// What removing drafts would do (`BulkRemoveDraftPreview`): each item is `ready` or `blocked`
+/// (not a draft, or not found), as the API decides. The confirm takes the same selection.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RemovalPreview {
+    #[serde(default)]
+    pub item_ids: Vec<String>,
+    pub total: u32,
+    pub ready_count: u32,
+    pub blocked_count: u32,
+    #[serde(default)]
+    pub candidates: Vec<Candidate>,
+}
+
 /// A bulk change's job (`CatalogAuthoringBulkJob<T>`): queued, running, then completed with its
-/// outcome or failed with a message. The outcome's shape is the kind's: a lifecycle change's
-/// [`Outcome`], a catalog item publish's [`PublishOutcome`], an item edit's [`EditOutcome`].
+/// outcome or failed with a message. The outcome's shape is the kind's: a lifecycle change's or a
+/// draft removal's [`Outcome`], a catalog item publish's [`PublishOutcome`], an item edit's
+/// [`EditOutcome`].
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(bound(deserialize = "R: Deserialize<'de>", serialize = "R: Serialize"))]
@@ -929,6 +1292,7 @@ pub struct Progress {
 /// The job kinds of a catalog item bulk change.
 pub const ITEMS_PUBLISH: &str = "catalog.authoring.items.publish";
 pub const ITEMS_EDIT: &str = "catalog.authoring.items.edit";
+pub const ITEMS_REMOVE_DRAFTS: &str = "catalog.authoring.items.remove-drafts";
 
 impl<R> Job<R> {
     /// Done: completed or failed. Its stream sends nothing after.
@@ -946,7 +1310,7 @@ impl<R> Job<R> {
             "catalog.authoring.blueprints.lifecycle" => Some(Kind::Blueprints),
             "catalog.authoring.reference-types.lifecycle" => Some(Kind::ReferenceTypes),
             "catalog.authoring.reference-records.lifecycle" => Some(Kind::ReferenceRecords),
-            "catalog.authoring.items.lifecycle" | ITEMS_PUBLISH | ITEMS_EDIT => Some(Kind::Items),
+            "catalog.authoring.items.lifecycle" | ITEMS_PUBLISH | ITEMS_EDIT | ITEMS_REMOVE_DRAFTS => Some(Kind::Items),
             _ => None,
         }
     }
@@ -998,6 +1362,7 @@ pub enum Kind {
     AliasReview,
     ProviderScopeMappings,
     SourceObservations,
+    ProviderScopeDiscovery,
 }
 
 impl Kind {
@@ -1018,6 +1383,7 @@ impl Kind {
             Kind::AliasReview => "alias-review",
             Kind::ProviderScopeMappings => "provider-scope-mappings",
             Kind::SourceObservations => "source-observations",
+            Kind::ProviderScopeDiscovery => "provider-scope-discovery",
         }
     }
 }
@@ -1030,6 +1396,10 @@ pub trait Catalog {
     /// A command: `POST` or `PUT` to `/api/catalog/{kind}{rest}` with `body` (`rest` starts with
     /// `/`, or is empty for a create).
     async fn command(&self, method: Method, kind: Kind, rest: &str, body: Option<&Value>) -> Result<Written, ApiError>;
+    /// A command checked against the revision its form was drawn from, sent as `If-Match`: the API
+    /// refuses it when that revision has been replaced.
+    async fn command_at(&self, method: Method, kind: Kind, rest: &str, body: &Value, revision: &str)
+    -> Result<Written, ApiError>;
     /// What a bulk change of `kind` would do: `body` is `{ action, selection }`.
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError>;
     /// Starts a bulk change of `kind`: its job (202), which runs it.
@@ -1037,6 +1407,9 @@ pub trait Catalog {
     /// A `POST` to `/api/catalog/{kind}{rest}` that answers with `T`: a catalog item bulk
     /// change's preview, or its job.
     async fn post<T: DeserializeOwned>(&self, kind: Kind, rest: &str, body: &Value) -> Result<T, ApiError>;
+    /// A `POST` like `post` that creates what it answers with (a provider profile's draft): the
+    /// answer, and the receipt the next read waits for.
+    async fn post_written<T: DeserializeOwned>(&self, kind: Kind, rest: &str, body: &Value) -> Result<(T, Written), ApiError>;
     async fn job<R: DeserializeOwned>(&self, id: &str) -> Result<Job<R>, ApiError>;
     /// A read of `/api/catalog/{kind}{rest}`, `rest` encoded by the caller (`under`).
     async fn read_at<T: DeserializeOwned>(&self, kind: Kind, rest: &str) -> Result<T, ApiError>;
@@ -1060,6 +1433,22 @@ impl Catalog for Caller<'_> {
         Ok(Written { receipt })
     }
 
+    async fn command_at(
+        &self,
+        method: Method,
+        kind: Kind,
+        rest: &str,
+        body: &Value,
+        revision: &str,
+    ) -> Result<Written, ApiError> {
+        let req = self
+            .request(method, &format!("{API}/{}{rest}", kind.path()), CATALOG)
+            .header(header::IF_MATCH, format!("\"{revision}\""))
+            .json(body);
+        let (_, receipt): (Value, _) = self.write(req).await?;
+        Ok(Written { receipt })
+    }
+
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError> {
         let req = self.request(Method::POST, &format!("{API}/{}/bulk-lifecycle/preview", kind.path()), CATALOG);
         let (preview, _) = self.write(req.json(body)).await?;
@@ -1076,6 +1465,12 @@ impl Catalog for Caller<'_> {
         let req = self.request(Method::POST, &format!("{API}/{}{rest}", kind.path()), CATALOG);
         let (answer, _) = self.write(req.json(body)).await?;
         Ok(answer)
+    }
+
+    async fn post_written<T: DeserializeOwned>(&self, kind: Kind, rest: &str, body: &Value) -> Result<(T, Written), ApiError> {
+        let req = self.request(Method::POST, &format!("{API}/{}{rest}", kind.path()), CATALOG);
+        let (answer, receipt) = self.write(req.json(body)).await?;
+        Ok((answer, Written { receipt }))
     }
 
     async fn job<R: DeserializeOwned>(&self, id: &str) -> Result<Job<R>, ApiError> {
@@ -1106,6 +1501,7 @@ mod tests {
                 name: "Grade".into(),
                 description: None,
                 value_kind: "numeric".into(),
+                option_matching: "or-better".into(),
                 status: "active".into(),
                 updated_at: "2026-10-25T00:00:00Z".into(),
             },

@@ -4,6 +4,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { withCatalogAdminRealtimeInvalidation } from "../../../support/projection-support/realtime-invalidation";
+import { afterCatalogSourceProjections } from "../../../support/projection-support/source-projection-gate";
 import {
   createBulkLifecycleOperations,
   type BulkLifecycleOperations,
@@ -19,6 +20,7 @@ import {
 } from "../domain/domain";
 import {
   getCategoryDetail,
+  getCategoryItemCounts,
   listCategories,
   listCategoryBulkRows,
   listCategoryIds,
@@ -31,6 +33,7 @@ export type CategoryServices = Readonly<{
   commandHandler: CommandHandler<CategoryCommand, CategoryState, CategoryEvent>;
   listCategories: (params?: Parameters<typeof listCategories>[1]) => ReturnType<typeof listCategories>;
   getCategoryDetail: (categoryId: string) => ReturnType<typeof getCategoryDetail>;
+  getCategoryItemCounts: (categoryIds: readonly string[]) => ReturnType<typeof getCategoryItemCounts>;
   bulkLifecycle: BulkLifecycleOperations<CategoryListParams, CategoryCommand, CategoryState, CategoryEvent>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -51,10 +54,11 @@ export function createCategoryRuntime(deps: CatalogRuntimeDeps): CategoryService
     }),
     createProjectionHandlerSet({
       projectionName: "catalog-admin-category-projection",
-      handlers: withCatalogAdminRealtimeInvalidation(buildCatalogAdminCategoryProjectionHandlers(deps.db), deps.db, {
-        projectionName: "catalog-admin-category-projection",
-        surface: "categories",
-      }),
+      handlers: withCatalogAdminRealtimeInvalidation(
+        afterCatalogSourceProjections(buildCatalogAdminCategoryProjectionHandlers(deps.db), deps.db),
+        deps.db,
+        { projectionName: "catalog-admin-category-projection", surface: "categories" },
+      ),
     }),
   ];
   const bulkLifecycle = createBulkLifecycleOperations<
@@ -96,6 +100,7 @@ export function createCategoryRuntime(deps: CatalogRuntimeDeps): CategoryService
     commandHandler,
     listCategories: (params) => listCategories(deps.db, params),
     getCategoryDetail: (categoryId) => getCategoryDetail(deps.db, categoryId),
+    getCategoryItemCounts: (categoryIds) => getCategoryItemCounts(deps.db, categoryIds),
     bulkLifecycle,
     projectors,
   };

@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { SourceObservationRouteServices } from "../route";
 import { catalogProviderIntegrationProfileVersions } from "../provider-integration-profiles";
+import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import { CatalogProviderOptionQueryUnavailableError } from "../providers/provider-option-query-cache";
 import { CatalogProviderOptionQueryInvalidRequestError } from "../providers/provider-option-query-resolver";
+import { queryProviderIntegrationOptions } from "../providers/provider-option-queries";
+import { getActiveCatalogProviderIntegrationProfileVersion } from "../providers/registry";
+import { createTcgdexProviderAdapter } from "../providers/tcgdex/adapter";
 import {
   buildApp,
   bulkJobFixture,
@@ -20,12 +25,129 @@ import {
   sourceObservationScope,
 } from "../../ui/primary-workbench-read-model-test-support";
 import type { CatalogIntegrationControlPlaneOverview } from "../../ui/contracts";
+import type { CatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
+import { catalogProviderProfileEditableSectionFingerprint } from "../providers/provider-profile-section-fingerprint";
+import type { CatalogProviderProfileEditableSectionKey } from "../providers/provider-profile-section-registry";
 
 type RouteControlPlaneOverview = CatalogIntegrationControlPlaneOverview & {
   activeJobs: NonNullable<CatalogIntegrationControlPlaneOverview["activeJobs"]>;
 };
 
 describe("source observation routes: integration discovery and profile administration", () => {
+  describe.each(["rollback", "deprecate", "retire"] as const)("%s confirmation boundary", (operation) => {
+    const providerKey = "tcgdex";
+    const version = "synthetic version:1";
+    const confirmation = `confirm:provider-profile.${operation}:${providerKey}:${version}`;
+    const path = `/source-observations/provider-profiles/${providerKey}/${encodeURIComponent(version)}/${operation}`;
+
+    it.each([
+      ["missing body", undefined],
+      ["empty body", ""],
+      ["missing field", "{}"],
+      ["empty field", JSON.stringify({ lifecycleConfirmation: "" })],
+      ["null field", JSON.stringify({ lifecycleConfirmation: null })],
+      ["number field", JSON.stringify({ lifecycleConfirmation: 1 })],
+      ["boolean field", JSON.stringify({ lifecycleConfirmation: true })],
+      ["object field", JSON.stringify({ lifecycleConfirmation: {} })],
+      ["array field", JSON.stringify({ lifecycleConfirmation: [confirmation] })],
+      ["malformed JSON", "{"],
+      ["null body", "null"],
+      ["array body", JSON.stringify([confirmation])],
+      ["string body", JSON.stringify(confirmation)],
+      ["number body", "1"],
+      ["boolean body", "true"],
+      [
+        "different operation",
+        JSON.stringify({
+          lifecycleConfirmation: `confirm:provider-profile.${operation === "rollback" ? "retire" : "rollback"}:${providerKey}:${version}`,
+        }),
+      ],
+      [
+        "different provider",
+        JSON.stringify({ lifecycleConfirmation: `confirm:provider-profile.${operation}:other-provider:${version}` }),
+      ],
+      [
+        "different version",
+        JSON.stringify({ lifecycleConfirmation: `confirm:provider-profile.${operation}:${providerKey}:other-version` }),
+      ],
+      ["padded confirmation", JSON.stringify({ lifecycleConfirmation: ` ${confirmation} ` })],
+    ])("rejects %s without lifecycle mutation", async (_name, body) => {
+      const store = mutableProfileStore([
+        profileVersion(providerKey, { profileVersion: version, lifecycle: "deprecated", active: false }),
+      ]);
+      const mutations = [
+        "rollbackProfileVersion",
+        "deprecateProfileVersion",
+        "upsertProfileVersion",
+        "activateProfileVersion",
+      ] as const;
+      const spies = mutations.map((method) => vi.spyOn(store, method));
+      const app = buildApp({} as SourceObservationRouteServices, store);
+      const before = await store.listProfileVersions();
+
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "lifecycle_confirmation_required", message: expect.stringMatching(/\S/) },
+      });
+      expect(await store.listProfileVersions()).toEqual(before);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("performs the existing transition with exact confirmation and decoded path parameters", async () => {
+      const store = mutableProfileStore([
+        profileVersion(providerKey, {
+          profileVersion: version,
+          lifecycle: operation === "deprecate" ? "active" : "deprecated",
+          active: operation === "deprecate",
+        }),
+      ]);
+      const app = buildApp({} as SourceObservationRouteServices, store);
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ lifecycleConfirmation: confirmation }),
+      });
+      const lifecycle = operation === "rollback" ? "active" : operation === "deprecate" ? "deprecated" : "retired";
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        providerKey,
+        profileVersion: version,
+        lifecycle,
+        active: operation === "rollback",
+      });
+      await expect(store.getProfileVersion(providerKey, version)).resolves.toMatchObject({
+        lifecycle,
+        active: operation === "rollback",
+      });
+    });
+
+    it("retains active-job refusal after exact confirmation", async () => {
+      const store = mutableProfileStore([
+        profileVersion(providerKey, { profileVersion: version, lifecycle: "deprecated", active: false }),
+      ]);
+      const before = await store.listProfileVersions();
+      const listActiveIntegrationJobs = vi.fn(async () => [
+        integrationJobFixture({ jobId: "job_synthetic_blocker", status: "running", scope: { provider: providerKey } }),
+      ]);
+      const app = buildApp({ listActiveIntegrationJobs } as unknown as SourceObservationRouteServices, store);
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ lifecycleConfirmation: confirmation }),
+      });
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_lifecycle_job_conflict" } });
+      expect(await store.listProfileVersions()).toEqual(before);
+    });
+  });
+
   it("lists integration scopes using provider language and expansion filters", async () => {
     const listIntegrationScopes = vi.fn(async () => [
       {
@@ -228,6 +350,144 @@ describe("source observation routes: integration discovery and profile administr
       limit: 1,
       forceRefresh: true,
       cacheOnly: true,
+    });
+  });
+
+  describe("TCGdex Korean expansion option queries", () => {
+    const path = "/source-observations/integration-options?provider=tcgdex&kind=expansions&language=ko&parentValue=SV";
+    const seriesUrl = "https://api.tcgdex.net/v2/ko/series/sv";
+
+    function optionQueryServices(fetch: typeof globalThis.fetch, db: PgQueryable | null = null) {
+      const registry = new ProviderAdapterRegistry([
+        createTcgdexProviderAdapter({
+          fetch,
+          loadActiveProfileVersion: async () => {
+            const profile = getActiveCatalogProviderIntegrationProfileVersion("tcgdex");
+            if (!profile) throw new Error("Missing active TCGdex profile.");
+            return profile;
+          },
+        }),
+      ]);
+      const recordProviderOptionQuery = vi.fn();
+      const services = {
+        queryIntegrationOptions: (input) =>
+          queryProviderIntegrationOptions(input, db, null, undefined, registry, { recordProviderOptionQuery }),
+      } satisfies Pick<SourceObservationRouteServices, "queryIntegrationOptions">;
+      return { services: services as SourceObservationRouteServices, recordProviderOptionQuery };
+    }
+
+    it.each([503, 502])("returns unavailable for upstream HTTP %i without usable cache", async (status) => {
+      const upstreamBody = "synthetic upstream failure body";
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(upstreamBody, { status }));
+      const { services, recordProviderOptionQuery } = optionQueryServices(fetch);
+      const response = await buildApp(services).request(path);
+
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl, undefined);
+      expect(response.status).toBe(503);
+      const body = await response.text();
+      expect(JSON.parse(body)).toMatchObject({ error: { code: "catalog_provider_option_query_unavailable" } });
+      expect(body).not.toContain("api.tcgdex.net");
+      expect(body).not.toContain(upstreamBody);
+      expect(recordProviderOptionQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ providerKey: "tcgdex", queryKind: "expansions", result: "failure" }),
+      );
+    });
+
+    it("returns a live page for valid upstream series detail", async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (url) => {
+        if (url === seriesUrl) {
+          return Response.json({
+            id: "sv",
+            name: "Fixture series",
+            sets: [{ id: "fixture-set", name: "Fixture set" }],
+          });
+        }
+        expect(url).toBe("https://api.tcgdex.net/v2/en/sets/fixture-set");
+        return new Response(null, { status: 404 });
+      });
+      const { services } = optionQueryServices(fetch);
+      const response = await buildApp(services).request(path);
+
+      expect(fetch).toHaveBeenCalledWith(seriesUrl, undefined);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ value: "fixture-set", label: "Fixture set", parentValue: "sv" }],
+        total: 1,
+        count: 1,
+        cache: { status: "miss", source: "live", degraded: false },
+      });
+    });
+
+    it("returns a degraded stale page after an upstream 5xx", async () => {
+      const now = Date.now();
+      const query = vi.fn<PgQueryable["query"]>().mockResolvedValueOnce({
+        rows: [
+          {
+            cache_key: "sha256:fixture",
+            fetched_at: new Date(now - 60 * 60_000),
+            expires_at: new Date(now - 45 * 60_000),
+            stale_until: new Date(now + 23 * 60 * 60_000),
+            items_json: [
+              {
+                providerKey: "tcgdex",
+                queryKind: "expansions",
+                value: "cached-set",
+                label: "Cached set",
+                description: null,
+                parentValue: "sv",
+                imageUrl: null,
+                metadata: {},
+              },
+            ],
+          },
+        ],
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+      const { services } = optionQueryServices(fetch, { query });
+      const response = await buildApp(services).request(path);
+
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl, undefined);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ value: "cached-set" }],
+        total: 1,
+        count: 1,
+        cache: {
+          status: "stale",
+          source: "cache",
+          degraded: true,
+          diagnostics: [{ code: "provider-option-query-stale-cache-used" }],
+        },
+      });
+    });
+
+    it.each([
+      ["an upstream 404", 404],
+      ["an unrelated exception mentioning 503", new Error("Fixture transport exception mentioning HTTP 503.")],
+    ] as const)("leaves %s unclassified", async (_label, failure) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      if (typeof failure === "number") {
+        fetch.mockResolvedValue(new Response(null, { status: failure }));
+      } else {
+        fetch.mockRejectedValue(failure);
+      }
+      const { services } = optionQueryServices(fetch);
+      const response = await buildApp(services).request(path);
+
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(seriesUrl, undefined);
+      expect(response.status).toBe(500);
+      await expect(response.text()).resolves.toBe("Internal Server Error");
+    });
+
+    it("denies a request without catalog.view before calling the provider", async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const { services } = optionQueryServices(fetch);
+      const response = await buildApp(services, undefined, { permissions: [] }).request(path);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
@@ -854,7 +1114,7 @@ describe("source observation routes: integration discovery and profile administr
     });
   });
 
-  it("updates provider profile sections through typed admin commands", async () => {
+  it("updates a provider profile section from the operator's fields", async () => {
     const services = {} as SourceObservationRouteServices;
     const store = mutableProfileStore([
       ...catalogProviderIntegrationProfileVersions,
@@ -869,13 +1129,13 @@ describe("source observation routes: integration discovery and profile administr
     const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/sections/basics", {
       method: "PATCH",
       body: JSON.stringify({
-        command: {
-          displayName: "TCGdex Admin Candidate",
+        fields: {
+          displayName: " TCGdex Admin Candidate ",
           lifecycle: "test",
-          languageOptions: ["en", "fr"],
+          languageOptions: "en, fr",
         },
       }),
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "if-match": await sectionIfMatch(store, "2026.06.04", "basics") },
     });
 
     expect(response.status).toBe(200);
@@ -888,6 +1148,99 @@ describe("source observation routes: integration discovery and profile administr
         updatedForAccountId: "acc_test",
       },
     });
+  });
+
+  it("records migration evidence with Catalog's time, author and fingerprints, not the client's", async () => {
+    const store = mutableProfileStore([
+      ...catalogProviderIntegrationProfileVersions,
+      profileVersion("tcgdex", { profileVersion: "2026.06.04", lifecycle: "draft", active: false }),
+    ]);
+    const app = buildApp({} as SourceObservationRouteServices, store);
+    const before = Date.now();
+
+    const response = await app.request(
+      "/source-observations/provider-profiles/tcgdex/2026.06.04/sections/migration-evidence",
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          fields: { migrationEvidenceText: "  Replayed the changed fixtures.  ", migrationFixtureRunId: " run_1 " },
+        }),
+        headers: {
+          "content-type": "application/json",
+          "if-match": await sectionIfMatch(store, "2026.06.04", "migration-evidence"),
+        },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    const saved = await store.getProfileVersion("tcgdex", "2026.06.04");
+    const evidence = saved?.migrationEvidence;
+    expect(evidence).toMatchObject({
+      evidenceText: "Replayed the changed fixtures.",
+      fixtureRunId: "run_1",
+      recordedByUserId: "usr_test",
+      recordedForAccountId: "acc_test",
+    });
+    expect(Date.parse(evidence?.recordedAt ?? "")).toBeGreaterThanOrEqual(before);
+    expect(evidence?.mappingFingerprintAfter).toMatch(/\S/);
+  });
+
+  it.each([
+    ["migration-evidence", { migrationRecordedAt: "1970-01-01T00:00:00.000Z" }, "has no field 'migrationRecordedAt'"],
+    ["fixtures", { liveProviderCallsAllowed: "true" }, "fields.liveProviderCallsAllowed must remain false."],
+    ["promotion-plan", { promotionRequiresReview: "false" }, "fields.promotionRequiresReview must remain true."],
+    ["basics", { capabilities: ["source-observation-import"] }, "fields.capabilities must be a string."],
+  ] as const)("refuses a %s edit that sets what Catalog owns, and writes nothing", async (section, fields, message) => {
+    const store = mutableProfileStore([
+      ...catalogProviderIntegrationProfileVersions,
+      profileVersion("tcgdex", { profileVersion: "2026.06.04", lifecycle: "draft", active: false }),
+    ]);
+    const upsert = vi.spyOn(store, "upsertProfileVersion");
+    const app = buildApp({} as SourceObservationRouteServices, store);
+
+    const response = await app.request(`/source-observations/provider-profiles/tcgdex/2026.06.04/sections/${section}`, {
+      method: "PATCH",
+      body: JSON.stringify({ fields }),
+      headers: {
+        "content-type": "application/json",
+        "if-match": await sectionIfMatch(store, "2026.06.04", section),
+      },
+    });
+
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("invalid_profile_section_command");
+    expect(body.error.message).toContain(message);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses migration evidence with a blank text", async () => {
+    const store = mutableProfileStore([
+      ...catalogProviderIntegrationProfileVersions,
+      profileVersion("tcgdex", { profileVersion: "2026.06.04", lifecycle: "draft", active: false }),
+    ]);
+    const app = buildApp({} as SourceObservationRouteServices, store);
+
+    const response = await app.request(
+      "/source-observations/provider-profiles/tcgdex/2026.06.04/sections/migration-evidence",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ fields: { migrationEvidenceText: "  " } }),
+        headers: {
+          "content-type": "application/json",
+          "if-match": await sectionIfMatch(store, "2026.06.04", "migration-evidence"),
+        },
+      },
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: {
+        code: "invalid_profile_section_command",
+        message: "migrationEvidence.evidenceText must be a non-empty string.",
+      },
+    });
+    expect((await store.getProfileVersion("tcgdex", "2026.06.04"))?.migrationEvidence ?? null).toBeNull();
   });
 
   it("returns a typed provider profile authoring model through the admin API", async () => {
@@ -1048,25 +1401,255 @@ describe("source observation routes: integration discovery and profile administr
     const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/sections/fixtures", {
       method: "PATCH",
       body: JSON.stringify({
-        fixtures: {
+        fields: {
           fixtureRoot: "bounded-contexts/catalog/fixtures/source-observations/tcgdex",
-          coveredFlows: ["normal"],
-          liveProviderCallsAllowed: true,
+          coveredFlows: "normal",
+          liveProviderCallsAllowed: "true",
         },
       }),
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "if-match": await sectionIfMatch(store, "2026.06.04", "fixtures"),
+      },
     });
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: "invalid_profile_section_command",
-        message: "fixtures.liveProviderCallsAllowed must remain false.",
+        message: "fields.liveProviderCallsAllowed must remain false.",
       },
     });
   });
 
-  it("returns structured bad requests for empty deep profile section commands", async () => {
+  it.each(["active", "deprecated", "retired"] as const)(
+    "refuses a section edit on a %s profile version without a write",
+    async (lifecycle) => {
+      const store = mutableProfileStore([
+        profileVersion("tcgdex", { profileVersion: "2026.06.03", lifecycle, active: lifecycle === "active" }),
+      ]);
+      const upsert = vi.spyOn(store, "upsertProfileVersion");
+      const app = buildApp({} as SourceObservationRouteServices, store);
+
+      const response = await app.request(
+        "/source-observations/provider-profiles/tcgdex/2026.06.03/sections/migration-evidence",
+        {
+          method: "PATCH",
+          body: JSON.stringify({ fields: { migrationEvidenceText: "Synthetic evidence." } }),
+          headers: {
+            "content-type": "application/json",
+            "if-match": await sectionIfMatch(store, "2026.06.03", "migration-evidence"),
+          },
+        },
+      );
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "profile_version_immutable",
+          message: `Only draft or test Catalog provider profile versions can be edited; '${lifecycle}' is immutable.`,
+          lifecycle,
+        },
+      });
+      expect(upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers a section edit on an unknown profile version with not found", async () => {
+    const app = buildApp({} as SourceObservationRouteServices, mutableProfileStore([]));
+
+    const response = await app.request("/source-observations/provider-profiles/tcgdex/missing/sections/basics", {
+      method: "PATCH",
+      body: JSON.stringify({ fields: { displayName: "Synthetic" } }),
+      headers: { "content-type": "application/json", "if-match": '"sha256:unread"' },
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_version_not_found" } });
+  });
+
+  describe("section revisions", () => {
+    const basicsPath = "/source-observations/provider-profiles/tcgdex/2026.06.04/sections/basics";
+    const draftStore = () =>
+      mutableProfileStore([
+        ...catalogProviderIntegrationProfileVersions,
+        profileVersion("tcgdex", { profileVersion: "2026.06.04", lifecycle: "draft", active: false }),
+      ]);
+    const renameTo = (displayName: string) => JSON.stringify({ fields: { displayName } });
+
+    it.each([
+      ["no If-Match", {}],
+      ["an empty If-Match", { "if-match": '""' }],
+      ["a wildcard If-Match", { "if-match": "*" }],
+    ])("refuses a section save with %s and writes nothing", async (_case, ifMatch: Record<string, string>) => {
+      const store = draftStore();
+      const upsert = vi.spyOn(store, "upsertProfileVersion");
+      const app = buildApp({} as SourceObservationRouteServices, store);
+
+      const response = await app.request(basicsPath, {
+        method: "PATCH",
+        body: renameTo("Synthetic"),
+        headers: { "content-type": "application/json", ...ifMatch },
+      });
+
+      expect(response.status).toBe(428);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "profile_section_fingerprint_required" },
+      });
+      expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it("answers a section save drawn from a replaced revision with 409 and keeps the newer save", async () => {
+      const store = draftStore();
+      const app = buildApp({} as SourceObservationRouteServices, store);
+      const read = await sectionIfMatch(store, "2026.06.04", "basics");
+      const save = (displayName: string) =>
+        app.request(basicsPath, {
+          method: "PATCH",
+          body: renameTo(displayName),
+          headers: { "content-type": "application/json", "if-match": read },
+        });
+
+      expect((await save("First operator")).status).toBe(200);
+      const stale = await save("Second operator");
+
+      expect(stale.status).toBe(409);
+      await expect(stale.json()).resolves.toEqual({
+        error: {
+          code: "profile_section_changed",
+          message: "This section changed after the page read it. Read the profile again before saving.",
+        },
+      });
+      expect((await store.getProfileVersion("tcgdex", "2026.06.04"))?.profile.displayName).toBe("First operator");
+    });
+
+    it("takes a section's revision bare or as a quoted entity tag, and answers with the new one", async () => {
+      const store = draftStore();
+      const app = buildApp({} as SourceObservationRouteServices, store);
+      const quoted = await sectionIfMatch(store, "2026.06.04", "basics");
+
+      const first = await app.request(basicsPath, {
+        method: "PATCH",
+        body: renameTo("Quoted"),
+        headers: { "content-type": "application/json", "if-match": quoted },
+      });
+      expect(first.status).toBe(200);
+      const review = (await first.json()) as { sectionFingerprints: Record<string, string> };
+      expect(`"${review.sectionFingerprints.basics}"`).toBe(await sectionIfMatch(store, "2026.06.04", "basics"));
+      expect(`"${review.sectionFingerprints.basics}"`).not.toBe(quoted);
+
+      const second = await app.request(basicsPath, {
+        method: "PATCH",
+        body: renameTo("Bare"),
+        headers: { "content-type": "application/json", "if-match": review.sectionFingerprints.basics },
+      });
+      expect(second.status).toBe(200);
+    });
+  });
+
+  it("refuses to create a profile version that is not draft or test", async () => {
+    const store = mutableProfileStore([]);
+    const upsert = vi.spyOn(store, "upsertProfileVersion");
+    const app = buildApp({} as SourceObservationRouteServices, store);
+
+    const response = await app.request("/source-observations/provider-profiles", {
+      method: "POST",
+      body: JSON.stringify({
+        version: profileVersion("tcgdex", { profileVersion: "2026.11.06", lifecycle: "active" }),
+      }),
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_version_immutable" } });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  describe.each(["active", "deprecated", "retired"] as const)("onto an existing %s profile version", (lifecycle) => {
+    const evidence = { evidenceText: "Recorded before activation.", recordedAt: "2026-11-01T00:00:00.000Z" };
+    const destination = () =>
+      profileVersion("tcgdex", {
+        profileVersion: "2026.11.01",
+        lifecycle,
+        active: lifecycle === "active",
+        migrationEvidence: evidence,
+      });
+
+    it("refuses a create with a 409 and leaves the version as it was", async () => {
+      const store = mutableProfileStore([destination()]);
+      const app = buildApp({} as SourceObservationRouteServices, store);
+
+      const response = await app.request("/source-observations/provider-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          version: profileVersion("tcgdex", { profileVersion: "2026.11.01", lifecycle: "draft" }),
+        }),
+        headers: { "content-type": "application/json" },
+      });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "profile_version_immutable",
+          message: `Only draft or test Catalog provider profile versions can be edited; '${lifecycle}' is immutable.`,
+          lifecycle,
+        },
+      });
+      await expect(store.getProfileVersion("tcgdex", "2026.11.01")).resolves.toMatchObject({
+        lifecycle,
+        active: lifecycle === "active",
+        migrationEvidence: evidence,
+      });
+    });
+
+    it("refuses a clone with a 409 and leaves the version as it was", async () => {
+      const store = mutableProfileStore([profileVersion("tcgdex", { profileVersion: "2026.06.03" }), destination()]);
+      const app = buildApp({} as SourceObservationRouteServices, store);
+
+      const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.03/clone", {
+        method: "POST",
+        body: JSON.stringify({ targetProfileVersion: "2026.11.01" }),
+        headers: { "content-type": "application/json" },
+      });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_version_immutable", lifecycle } });
+      await expect(store.getProfileVersion("tcgdex", "2026.11.01")).resolves.toMatchObject({
+        lifecycle,
+        active: lifecycle === "active",
+        migrationEvidence: evidence,
+      });
+    });
+  });
+
+  it("still replaces a draft profile version on create", async () => {
+    const store = mutableProfileStore([profileVersion("tcgdex", { profileVersion: "2026.11.01", lifecycle: "draft" })]);
+    const app = buildApp({} as SourceObservationRouteServices, store);
+
+    const response = await app.request("/source-observations/provider-profiles", {
+      method: "POST",
+      body: JSON.stringify({ version: profileVersion("tcgdex", { profileVersion: "2026.11.01", lifecycle: "test" }) }),
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(response.status).toBe(201);
+    await expect(store.getProfileVersion("tcgdex", "2026.11.01")).resolves.toMatchObject({ lifecycle: "test" });
+  });
+
+  it("answers a clone of an unknown profile version with not found", async () => {
+    const app = buildApp({} as SourceObservationRouteServices, mutableProfileStore([]));
+
+    const response = await app.request("/source-observations/provider-profiles/tcgdex/missing/clone", {
+      method: "POST",
+      body: JSON.stringify({ targetProfileVersion: "2026.11.01" }),
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_version_not_found" } });
+  });
+
+  it("refuses a whole-section command, which no longer carries the operator's fields", async () => {
     const services = {} as SourceObservationRouteServices;
     const store = mutableProfileStore([
       profileVersion("tcgdex", {
@@ -1081,8 +1664,11 @@ describe("source observation routes: integration discovery and profile administr
       "/source-observations/provider-profiles/tcgdex/2026.06.04/sections/normalized-observation",
       {
         method: "PATCH",
-        body: JSON.stringify({ command: {} }),
-        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ command: { section: "normalized-observation", normalizedObservationContract: {} } }),
+        headers: {
+          "content-type": "application/json",
+          "if-match": await sectionIfMatch(store, "2026.06.04", "normalized-observation"),
+        },
       },
     );
 
@@ -1090,7 +1676,7 @@ describe("source observation routes: integration discovery and profile administr
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: "invalid_profile_section_command",
-        message: "Profile section 'normalized-observation' must include at least one editable field.",
+        message: "fields must be a JSON object of the section's fields.",
       },
     });
   });
@@ -1239,3 +1825,35 @@ describe("source observation routes: integration discovery and profile administr
     );
   });
 });
+
+describe("source observation routes: provider profile review without a profile store", () => {
+  it.each([
+    ["/source-observations/provider-profiles", "{}"],
+    ["/source-observations/provider-profiles/tcgdex/v1/dry-run", "{}"],
+  ])("answers %s with the error envelope", async (path, body) => {
+    const app = buildApp({} as SourceObservationRouteServices);
+
+    const response = await app.request(path, {
+      method: "POST",
+      body,
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "profile_review_unavailable", message: expect.any(String) },
+    });
+  });
+});
+
+async function sectionIfMatch(
+  store: CatalogProviderIntegrationProfileVersionStore,
+  version: string,
+  section: CatalogProviderProfileEditableSectionKey,
+): Promise<string> {
+  const record = await store.getProfileVersion("tcgdex", version);
+  if (!record) {
+    throw new Error(`Expected TCGdex profile version ${version}.`);
+  }
+  return `"${catalogProviderProfileEditableSectionFingerprint(record, section)}"`;
+}

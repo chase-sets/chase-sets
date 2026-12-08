@@ -6,6 +6,7 @@
 //! A bulk change is a form too: the rows' boxes join it, its preview is a dialog the server
 //! answers with, and its job's dialog follows the job's progress (`<corten-live>`).
 use corten::{Component, prelude::*};
+use platform::ui::table::TableLayout;
 
 use serde_json::Value;
 
@@ -24,19 +25,27 @@ mod bulk_rows;
 mod categories;
 mod components;
 mod coverage;
+mod daily_page;
 mod detail_page;
 mod dialog;
 mod display_templates;
+mod import_context;
+mod integrations_page;
 mod item_list;
 mod item_page;
+mod job_status_filter;
 mod list_page;
 mod observation_page;
+mod operator_session;
+mod profile_sections;
+mod provider_page;
 mod reference_records;
 mod reference_types;
 mod scope_list;
 mod scope_page;
 mod status_pill;
 mod sync_batches;
+mod validation;
 
 pub use attention_panel::{AttentionBanner, AttentionPanel, AttentionSheet, park_form};
 pub use blueprints::{
@@ -48,56 +57,87 @@ pub use bulk_rows::{Bar, BulkRows, SelectAll, SelectRow};
 pub use categories::{CategoryForms, category_actions, category_list, category_page, category_rows, category_transitions};
 pub use components::{ComponentForms, component_list, component_page, component_rows};
 pub use coverage::{coverage_inbox, coverage_page};
+pub use daily_page::{DailyPage, DailyRefusal, DailyRefusalId, EvidenceSheet, ImportPreflight, Signals, Stages};
 pub use detail_page::{
     ActionBar, DetailPage, KeyValues, LifecycleForm, OptionLifecycleForm, OptionTable, Part, RemoveForm, Transition,
 };
 pub use dialog::{
     AttachForm, BlueprintForm, CatalogDialog, CategoryForm, ComponentForm, DimensionForm, DimensionRuleForm, DimensionRulesForm,
     FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, RefRecordForm, RefTypeForm, ReorderForm,
-    TemplateForm, Toasts, Trigger, value_kinds, value_types,
+    TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
 };
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
+pub use import_context::ImportContext;
+pub use integrations_page::IntegrationsPage;
 pub use item_list::{
     DraftsDialog, ItemDialog, ItemForm, ItemJobOutcome, ItemParts, ItemPreview, ItemPreviewDialog, Pending, item_changes,
     item_list, item_live, item_operations, item_rows,
 };
 pub use item_page::{
-    ContentChoices, ContentDialog, ContentForm, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, Fold, IdForm, ItemBack,
-    ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label, item_page,
-    item_transitions,
+    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, Fold,
+    IdForm, ItemBack, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
+    item_page, item_transitions,
 };
+pub use job_status_filter::JobStatusFilter;
 pub use list_page::{
     BlueprintRow, CategoryRow, ComponentRow, DimensionRow, Empty, FieldRow, Filters, ListPage, MoreFilters, Pager, Pick,
     RefRecordRow, RefTypeRow, Search, Table, TemplateRow, TextFilter,
 };
 pub use observation_page::{ObservationPage, ReviewForm, observation_page};
+pub use operator_session::OperatorSession;
+pub use profile_sections::ProfileSections;
+pub use provider_page::{ProviderPage, ProviderRefusal};
 pub use reference_records::{
     RecordDraft, RefChoices, RefRecordCreateDialog, RefRecordEditDialog, RefRecordForms, ref_record_actions, ref_record_list,
     ref_record_page, ref_record_rows, ref_record_transitions,
 };
 pub use reference_types::{RefTypeForms, ref_type_actions, ref_type_list, ref_type_page, ref_type_rows, ref_type_transitions};
 pub use scope_list::{ScopeRowView, scope_list};
-pub use scope_page::{CoveragePart, InboxHeader, InboxRow, InboxTone, Refused, Rows, ScopePage, scope_page};
+pub use scope_page::{AliasReviewPart, CoveragePart, InboxHeader, InboxRow, InboxTone, Refused, Rows, ScopePage, scope_page};
 pub use status_pill::{StatusPill, Tone, TonePill};
 pub use sync_batches::{SyncBatchPage, sync_batch_page};
+pub use validation::Validation;
 
-/// The area's components: its stylesheet, and corten-ui's toaster and combobox scripts.
+/// The area's components: its stylesheet, the UI kit's the integrations surfaces use, and
+/// corten-ui's toaster and combobox scripts.
 pub const COMPONENTS: &[Component] = &[
     StatusPill,
     ListPage,
     DetailPage,
     CatalogDialog,
+    DimensionForm,
     BulkRows,
     ScopeRowView,
     ScopePage,
     SyncBatchPage,
     ObservationPage,
+    IntegrationsPage,
+    DailyPage,
+    JobStatusFilter,
+    ImportContext,
+    ProviderPage,
+    Validation,
+    ProfileSections,
+    OperatorSession,
     AttentionPanel,
     PreviewDialog,
     ItemForm,
     ItemPage,
-    corten_ui::Toaster,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::button::Button,
+    platform::ui::card::Card,
+    platform::ui::checkbox::Checkbox,
+    platform::ui::dialog::Dialog,
+    platform::ui::input::Input,
+    platform::ui::pagination::Pagination,
+    platform::ui::radio_group::RadioGroup,
+    platform::ui::select::Select,
+    platform::ui::steps::Steps,
+    platform::ui::textarea::Textarea,
     corten_ui::ComboBox,
+    corten_ui::CopyButton,
     corten_ui::dialog::COMPONENT,
 ];
 
@@ -256,6 +296,10 @@ pub mod ids {
         #[derive(Id, Clone, Copy)]
         pub struct ItemContentDialogId;
         pub const CONTENT_DIALOG: ItemContentDialogId = ItemContentDialogId;
+        /// Product Contents, which a write refused for changed contents redraws.
+        #[derive(Id, Clone, Copy)]
+        pub struct ItemContentsId;
+        pub const CONTENTS: ItemContentsId = ItemContentsId; // item-contents
         /// The image fallback's clear form.
         pub const FALLBACK_CLEAR: &str = "item-fallback-clear";
 
@@ -401,6 +445,8 @@ pub struct DimensionForms {
     pub option: Option<(String, Draft<OptionInput>)>,
     pub option_lifecycle: Option<(String, Errors)>,
     pub reorder: Option<Draft<ReorderInput>>,
+    /// An option whose edit dialog is drawn open with its stored values (its address opened).
+    pub open_option: Option<String>,
 }
 
 #[derive(Default)]
@@ -483,6 +529,7 @@ pub fn dimension_list<'a>(
         </Filters>
         <corten-live src={&live}>{dimension_rows(t, p, query, screen, bulk.manage)}</corten-live>
         <CatalogDialog
+            p={p}
             id={ids::CREATE_DIALOG}
             title={t.dimension_list_create_dimension()}
             description={None}
@@ -560,6 +607,7 @@ pub fn field_list<'a>(
         </Filters>
         <corten-live src={&live}>{field_rows(t, p, query, screen, bulk.manage)}</corten-live>
         <CatalogDialog
+            p={p}
             id={ids::CREATE_DIALOG}
             title={t.field_list_create_field()}
             description={None}
@@ -610,7 +658,7 @@ pub fn dimension_rows<'a>(
     let (previous, next) = pages_around(screen, |page| {
         url::Dimensions::of(&url::DimensionQuery { page: (page > 1).then_some(page), ..query.clone() }).href()
     });
-    let preview = url::DimensionsBulk { query: query.clone() }.href();
+    let preview = url::DimensionsBulk { query: query.clone() };
     let actions = bulk_actions(t.dimension_activate(), t.dimension_deprecate(), t.dimension_archive());
     let select = manage.then_some(p);
     html! {
@@ -618,7 +666,7 @@ pub fn dimension_rows<'a>(
             if screen.items.is_empty() {
                 <Empty title={&empty_title} description={&empty_description} />
             } else {
-                <Table label={title} head={&head} all={select}>
+                <Table label={title} head={&head} all={select} layout={TableLayout::Stack}>
                     for row in &screen.items {
                         <DimensionRow t={t} row={row} select={select} />
                     }
@@ -667,7 +715,7 @@ pub fn field_rows<'a>(
     let (previous, next) = pages_around(screen, |page| {
         url::Fields::of(&url::FieldQuery { page: (page > 1).then_some(page), ..query.clone() }).href()
     });
-    let preview = url::FieldsBulk { query: query.clone() }.href();
+    let preview = url::FieldsBulk { query: query.clone() };
     let actions = bulk_actions(t.field_activate(), t.field_deprecate(), t.field_archive());
     let select = manage.then_some(p);
     html! {
@@ -675,7 +723,7 @@ pub fn field_rows<'a>(
             if screen.items.is_empty() {
                 <Empty title={&empty_title} description={&empty_description} />
             } else {
-                <Table label={title} head={&head} all={select}>
+                <Table label={title} head={&head} all={select} layout={TableLayout::Stack}>
                     for row in &screen.items {
                         <FieldRow t={t} row={row} select={select} />
                     }
@@ -707,7 +755,7 @@ pub fn dimension_page<'a>(
     notice: Option<String>,
     forms: DimensionForms,
 ) -> impl Render + 'a {
-    let DimensionForms { edit, lifecycle, add, option, option_lifecycle, reorder } = forms;
+    let DimensionForms { edit, lifecycle, add, option, option_lifecycle, reorder, open_option } = forms;
     let dimension = &d.dimension;
     let id = dimension.dimension_id.as_str();
     let editable = dimension.status != "archived";
@@ -724,13 +772,15 @@ pub fn dimension_page<'a>(
         (t.dimension_name(), dimension.name.clone()),
         (t.dimension_description(), dimension.description.clone().unwrap_or_else(|| dash.into())),
         (t.dimension_value_kind(), dimension.value_kind.clone()),
+        (t.dimension_option_matching(), option_matching(t, &dimension.option_matching).to_owned()),
         (t.dimension_status(), dimension.status.clone()),
         (t.dimension_updated(), dimension.updated_at.clone()),
     ];
     let count = t.dimension_option_count(d.options.len()).to_string();
     let list = url::Dimensions::default().href();
     let (edit_action, lifecycle_action) = (url::DimensionEdit { id }.href(), url::DimensionLifecycle { id }.href());
-    let (add_action, reorder_action) = (url::Options { id }.href(), url::OptionOrder { id }.href());
+    let (add_action, reorder_action) =
+        (url::Dimension { id, after_write: None, done: None }.href(), url::OptionOrder { id }.href());
     html! {
         <DetailPage p={p} list={&list} list_label={t.dimension_dimensions()} name={&dimension.name}>
             <ActionBar>
@@ -756,11 +806,19 @@ pub fn dimension_page<'a>(
                         }
                     </ActionBar>
                 }
-                <OptionTable t={t} p={p} dimension={d} editing={option.as_ref()} refused={option_lifecycle.as_ref()} />
+                <OptionTable
+                    t={t}
+                    p={p}
+                    dimension={d}
+                    editing={option.as_ref()}
+                    refused={option_lifecycle.as_ref()}
+                    open={open_option.as_deref()}
+                />
             </Part>
         </DetailPage>
         if editable {
             <CatalogDialog
+                p={p}
                 id={ids::EDIT_DIALOG}
                 title={t.dimension_edit_dimension()}
                 description={None}
@@ -770,6 +828,7 @@ pub fn dimension_page<'a>(
                 <DimensionForm t={t} id={ids::EDIT} action={&edit_action} create={false} form={&edit} />
             </CatalogDialog>
             <CatalogDialog
+                p={p}
                 id={ids::ADD_OPTION_DIALOG}
                 title={t.dimension_add_option_2()}
                 description={None}
@@ -779,6 +838,7 @@ pub fn dimension_page<'a>(
                 <OptionForm t={t} id={ids::ADD_OPTION} action={&add_action} add form={&add} />
             </CatalogDialog>
             <CatalogDialog
+                p={p}
                 id={ids::REORDER_DIALOG}
                 title={t.dimension_reorder_options()}
                 description={Some(t.dimension_enter_option_ids_separated_by_commas())}
@@ -834,6 +894,7 @@ pub fn field_page<'a>(t: Cat, p: Pilot, field: &'a Field, notice: Option<String>
         </DetailPage>
         if editable {
             <CatalogDialog
+                p={p}
                 id={ids::EDIT_DIALOG}
                 title={t.field_configure_field()}
                 description={None}

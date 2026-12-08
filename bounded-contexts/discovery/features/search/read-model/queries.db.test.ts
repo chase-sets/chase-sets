@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -7,11 +9,21 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { module as discoveryModule } from "../../../index";
+import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
+import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
+import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
+import { rebuildDiscoverySearchIndex } from "./projection";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
+import suggestionParity from "./suggestion-parity.fixture.json";
+import { readRustSuggestions } from "./suggestion-parity.test-support";
+import { suggestDiscoveryItems } from "./suggestions";
+
+const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
 // Rank ties are the failure mode from issue #3397: identical weight-class matches
 // produce identical `ts_rank`, so the relevance sort's `title ASC, id ASC`
@@ -40,7 +52,60 @@ const EXPECTED_ORDER: Record<string, readonly string[]> = {
 };
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
+const rustParityExecutable = process.env.DISCOVERY_SUGGESTION_PARITY_BIN;
+const imageId = process.env.DISCOVERY_SUGGESTION_PARITY_IMAGE_ID;
+if (imageId !== undefined && !rustParityExecutable) {
+  throw new Error("Packaged Discovery parity requires DISCOVERY_SUGGESTION_PARITY_BIN.");
+}
+// One opt-in runs all three comparisons. Missing native binaries must fail.
+const nativeParityExecutable = rustParityExecutable
+  ? join(
+      dirname(rustParityExecutable),
+      process.platform === "win32" ? "native_suggestion_parity.exe" : "native_suggestion_parity",
+    )
+  : undefined;
 let pool: PgTransactionalPool;
+let paritySetupPool: PgTransactionalPool | undefined;
+let nativeTarget: { database: string; backend: { host: string; port: number } } | undefined;
+
+// Only the opt-in, loopback parity run needs a role. Roll back its creation
+// along with its grants so no cluster-wide role survives this comparison.
+async function withSuggestionParityReader(compare: (reader: PgQueryable) => Promise<void>) {
+  if (!rustParityExecutable) return compare(pool);
+  if (!paritySetupPool) throw new Error("The disposable suggestion parity database has not been provisioned.");
+  const role = `suggest_reader_${randomUUID().replaceAll("-", "")}`;
+  const reader = await paritySetupPool.connect();
+  let rollbackError: unknown;
+  try {
+    await reader.query("BEGIN");
+    await reader.query(`CREATE ROLE ${role} NOLOGIN`);
+    await reader.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+    await reader.query(`GRANT SELECT
+      (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
+      ON public.discovery_search_items TO ${role}`);
+    await reader.query(`SET LOCAL ROLE ${role}`);
+    expect((await reader.query("SELECT current_user")).rows).toEqual([{ current_user: role }]);
+    for (const denied of [
+      "SELECT lowest_price_amount FROM public.discovery_search_items LIMIT 0",
+      "UPDATE public.discovery_search_items SET title = 'not written' WHERE false",
+    ]) {
+      await reader.query("SAVEPOINT permission_probe");
+      await expect(reader.query(denied)).rejects.toMatchObject({ code: "42501" });
+      await reader.query("ROLLBACK TO SAVEPOINT permission_probe");
+      await reader.query("RELEASE SAVEPOINT permission_probe");
+    }
+    await compare(reader);
+  } finally {
+    try {
+      await reader.query("ROLLBACK");
+    } catch (error) {
+      rollbackError = error;
+      throw error;
+    } finally {
+      reader.release(rollbackError);
+    }
+  }
+}
 
 async function seedItems(): Promise<void> {
   await pool.query("DELETE FROM discovery_search_items", []);
@@ -69,7 +134,7 @@ async function walkAllPages(
     const result = await searchDiscoveryItems(
       db,
       { ...params, limit: pageSize, cursor },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
     collected.push(...result.items.map((item) => item.catalog_item_id));
     if (!result.nextCursor) {
@@ -84,6 +149,13 @@ async function walkAllPages(
 describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreaker ties", () => {
   beforeAll(async () => {
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery cursor-pagination DB lane.");
+    const backend = new URL(databaseBaseUrl);
+    if (
+      rustParityExecutable &&
+      (!["localhost", "127.0.0.1"].includes(backend.hostname) || backend.search || backend.hash)
+    ) {
+      throw new Error("Rust suggestion parity requires the disposable loopback Postgres service.");
+    }
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "cursor_pagination");
     await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
     const pools = createMultiContextTestPools(databaseUrls);
@@ -91,11 +163,254 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, pool);
     await seedItems();
+    if (rustParityExecutable) {
+      // The generated database owner cannot create roles. Use the loopback
+      // fixture's provisioner, targeting only this suite's generated database.
+      const adminUrl = new URL(databaseBaseUrl);
+      adminUrl.pathname = new URL(databaseUrls.discovery).pathname;
+      paritySetupPool = createMultiContextTestPools({ discovery: adminUrl.toString() }).discovery;
+      nativeTarget = {
+        database: adminUrl.pathname.slice(1),
+        backend: { host: backend.hostname, port: Number(backend.port || 5432) },
+      };
+    }
   }, 120_000);
 
   afterAll(async () => {
-    if (pool) await closeMultiContextTestPools({ discovery: pool });
+    await closeMultiContextTestPools({ discovery: pool, paritySetup: paritySetupPool });
   });
+
+  it(
+    "matches the seeded suggestion HTTP contract across rank, vocabulary, and Unicode cases",
+    async () => {
+      const fixtureVocabulary = decodeQueryVocabulary({ expansions: suggestionParity.expansions });
+      const unused = async (): Promise<never> => {
+        throw new Error("The suggestion route must not use another search operation.");
+      };
+      const fixtureIds = suggestionParity.rows.map(({ catalogItemId }) => catalogItemId);
+      const expectedItems = new Map(
+        suggestionParity.rows.map(({ catalogItemId, title, subtitle, slug, category }) => [
+          catalogItemId,
+          { catalogItemId, title, subtitle, slug, category },
+        ]),
+      );
+      try {
+        for (const row of suggestionParity.rows) {
+          await pool.query(
+            `INSERT INTO discovery_search_items
+             (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, setweight(to_tsvector('english', $8), $10::"char"),
+                   setweight(to_tsvector('simple', $9), $10::"char"))`,
+            [
+              row.catalogItemId,
+              row.title,
+              row.subtitle,
+              row.slug,
+              JSON.stringify(row.category === null ? [] : [row.category]),
+              row.setCode,
+              row.status,
+              row.english,
+              row.simple,
+              row.weight,
+            ],
+          );
+        }
+        const samples: { path: string; response: unknown }[] = [];
+        await withSuggestionParityReader(async (reader) => {
+          const app = discoveryItemSearchRoutes({
+            suggestItems: (query, limit) => suggestDiscoveryItems(reader, query, fixtureVocabulary, limit),
+            searchItems: unused,
+            previewBulkAdd: unused,
+            rebuildSearchIndex: unused,
+            projectors: [],
+          });
+          for (const request of suggestionParity.requests) {
+            const { name, ids } = request;
+            const params =
+              typeof request.rawQuery === "string"
+                ? request.rawQuery
+                : new URLSearchParams({
+                    q: request.query,
+                    ...(request.limit !== null ? { limit: request.limit } : {}),
+                  }).toString();
+            const path = `/suggest?${params}`;
+            const response = await app.request(path);
+            expect(response.status, name).toBe(200);
+            const current: unknown = await response.json();
+            samples.push({ path, response: current });
+            expect(current, name).toEqual({
+              items: ids.map((id) => expectedItems.get(id)!),
+              count: ids.length,
+            });
+            if (rustParityExecutable) {
+              expect(
+                await readRustSuggestions(rustParityExecutable, reader, path, suggestionParity.expansions),
+                name,
+              ).toEqual(current);
+            }
+          }
+        });
+        if (rustParityExecutable)
+          console.info(`Rust and Hono matched on ${suggestionParity.requests.length} Postgres cases.`);
+        if (nativeParityExecutable) {
+          if (!paritySetupPool || !nativeTarget) throw new Error("Missing native suggestion fixture.");
+          const policy = createPolicyResolver({ db: pool });
+          await proveNativeSuggestions({
+            ...nativeTarget,
+            executable: nativeParityExecutable,
+            httpExecutable: join(
+              dirname(nativeParityExecutable),
+              process.platform === "win32" ? "corten_suggestion_parity.exe" : "corten_suggestion_parity",
+            ),
+            serviceExecutable: join(
+              dirname(dirname(nativeParityExecutable)),
+              process.platform === "win32" ? "corten-discovery-api.exe" : "corten-discovery-api",
+            ),
+            imageId,
+            setup: paritySetupPool,
+            owner: pool,
+            samples,
+            vocabulary: suggestionParity.expansions,
+            exerciseRebuild,
+            async readHonoAt(path, atMs) {
+              const app = discoveryItemSearchRoutes({
+                suggestItems: async (query, limit) => {
+                  const { value } = await policy.resolvePolicy(queryVocabularyPolicy, {
+                    at: new Date(atMs).toISOString(),
+                  });
+                  return suggestDiscoveryItems(pool, query, value, limit);
+                },
+                searchItems: unused,
+                previewBulkAdd: unused,
+                rebuildSearchIndex: unused,
+                projectors: [],
+              });
+              const response = await app.request(path);
+              expect(response.status).toBe(200);
+              return response.json();
+            },
+          });
+          console.info(
+            `Native view reader and Corten HTTP matched Hono on ${samples.length} cases and at vocabulary policy boundaries.`,
+          );
+          console.info(
+            imageId
+              ? "Packaged Corten image retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect."
+              : "Corten loopback listener retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect.",
+          );
+        }
+      } finally {
+        await pool.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [fixtureIds]);
+      }
+    },
+    nativeParityExecutable ? 120_000 : undefined,
+  );
+
+  async function exerciseRebuild(
+    assertRead: (samples: readonly { path: string; response: unknown }[]) => Promise<void>,
+    assertViewPublication: (expected: SuggestionViewPublication) => Promise<void>,
+  ) {
+    const id = "cat_suggestion_rebuild_probe";
+
+    async function generations(db: PgQueryable) {
+      const result = await db.query<{
+        items: string;
+        terms: string;
+        view: string;
+        retired_items: string;
+        retired_terms: string;
+      }>(`SELECT 'public.discovery_search_items'::regclass::oid::text AS items,
+            'public.discovery_search_item_identity_terms'::regclass::oid::text AS terms,
+            'public.discovery_suggestion_items'::regclass::oid::text AS view,
+            'public.discovery_search_items_rebuild'::regclass::oid::text AS retired_items,
+            'public.discovery_search_item_identity_terms_rebuild'::regclass::oid::text AS retired_terms`);
+      expect(result.rows).toHaveLength(1);
+      return result.rows[0]!;
+    }
+
+    const vocabulary = decodeQueryVocabulary({ expansions: suggestionParity.expansions });
+    const unused = async (): Promise<never> => {
+      throw new Error("The suggestion route must not use another search operation.");
+    };
+    const app = discoveryItemSearchRoutes({
+      suggestItems: (query, limit) => suggestDiscoveryItems(pool, query, vocabulary, limit),
+      searchItems: unused,
+      previewBulkAdd: unused,
+      rebuildSearchIndex: unused,
+      projectors: [],
+    });
+    async function assertOnlyView(title: string) {
+      const path = "/suggest?q=Card";
+      const current = await app.request(path);
+      expect(current.status).toBe(200);
+      const response: unknown = await current.json();
+      expect(response).toMatchObject({ items: [{ catalogItemId: id, title }], count: 1 });
+      // Fresh logins check denial on both generations; the serving listener
+      // must also match the Hono response without reconnecting.
+      await assertRead([{ path, response }]);
+    }
+
+    try {
+      // Start with a real owner projection; the rebuild also creates the
+      // retired relation that the view-only login must not be able to read.
+      await pool.query(
+        `INSERT INTO discovery_search_catalog_items (catalog_item_id, title, status, updated_at)
+           VALUES ($1, 'Previous Card', 'active', '2026-07-23T01:00:00.000Z')`,
+        [id],
+      );
+      await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+      const before = await generations(pool);
+      await assertOnlyView("Previous Card");
+
+      // Keep the source change outside the transaction under test. The
+      // interrupted rebuild must not publish its new projected title.
+      await pool.query("UPDATE discovery_search_catalog_items SET title = 'New Card' WHERE catalog_item_id = $1", [id]);
+      const interrupted = new Error("interrupt after both swaps and the view rebind");
+      await expect(
+        withPgTransaction(pool, async (db) => {
+          await rebuildDiscoverySearchIndex(db, {
+            onShadowReady: () => assertViewPublication({ kind: "readable", title: "Previous Card" }),
+          });
+          const proposed = await generations(db);
+          expect(proposed.items).not.toBe(before.items);
+          expect(proposed.terms).not.toBe(before.terms);
+          expect(proposed.view).toBe(before.view);
+          expect(proposed.retired_items).toBe(before.items);
+          expect(proposed.retired_terms).toBe(before.terms);
+          expect((await db.query("SELECT title FROM public.discovery_suggestion_items")).rows).toEqual([
+            { title: "New Card" },
+          ]);
+          await assertViewPublication({ kind: "locked" });
+          throw interrupted;
+        }),
+      ).rejects.toBe(interrupted);
+      expect(await generations(pool)).toEqual(before);
+      await assertOnlyView("Previous Card");
+
+      await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+      const committed = await generations(pool);
+      expect(committed.items).not.toBe(before.items);
+      expect(committed.terms).not.toBe(before.terms);
+      expect(committed.view).toBe(before.view);
+      expect(committed.retired_items).toBe(before.items);
+      expect(committed.retired_terms).toBe(before.terms);
+      await assertOnlyView("New Card");
+
+      // The next rebuild must be free to drop the retired generation;
+      // an unchanged view OID alone does not prove its dependency moved.
+      await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+      const next = await generations(pool);
+      expect(next.items).not.toBe(committed.items);
+      expect(next.view).toBe(before.view);
+      expect(next.retired_items).toBe(committed.items);
+      expect(next.retired_terms).toBe(committed.terms);
+      await assertOnlyView("New Card");
+    } finally {
+      await pool.query("DELETE FROM discovery_search_catalog_items WHERE catalog_item_id = $1", [id]);
+      await pool.query("DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1", [id]);
+      await seedItems();
+    }
+  }
 
   const cases: readonly { sort: string; search?: string }[] = [
     { sort: "relevance", search: "charizard" },
@@ -127,7 +442,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     const result = await searchDiscoveryItems(
       pool,
       { sort: "relevance", search: "charizard", limit: 100 },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
     expect(result.items.map((item) => item.catalog_item_id)).toEqual(EXPECTED_ORDER.relevance);
     expect(result.nextCursor).toBeNull();
@@ -161,14 +476,18 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
         expect(discoverySearchCursorState({ sort, dimensionFilters, cursor })).toBe("cursor");
       }
       const legacy = Buffer.from(JSON.stringify({ id: "cat_d", lowestPriceAmount: "2" })).toString("base64url");
-      const restarted = await searchDiscoveryItems(pool, {
-        sort,
-        dimensionFilters,
-        cursor: legacy,
-        offset: 40,
-        includeTotal: true,
-        limit: 1,
-      });
+      const restarted = await searchDiscoveryItems(
+        pool,
+        {
+          sort,
+          dimensionFilters,
+          cursor: legacy,
+          offset: 40,
+          includeTotal: true,
+          limit: 1,
+        },
+        { queryVocabulary },
+      );
       expect(restarted.total).toBe(5);
       expect(restarted.category_counts).toEqual([]);
       expect(restarted.items[0]?.catalog_item_id).toBe(EXPECTED_ORDER[sort][0]);
@@ -193,7 +512,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       [],
     );
 
-    const result = await searchDiscoveryItems(pool, { search: "charizard", category: "singles" });
+    const result = await searchDiscoveryItems(pool, { search: "charizard", category: "singles" }, { queryVocabulary });
 
     expect(result.category_counts).toEqual([
       { slug: "sealed", count: 3 },
@@ -209,7 +528,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       [],
     );
 
-    const result = await searchDiscoveryItems(pool, { search: "mewtwo" });
+    const result = await searchDiscoveryItems(pool, { search: "mewtwo" }, { queryVocabulary });
 
     expect(result.category_counts).toEqual([{ slug: "singles", count: 2 }]);
     expect(result.category_counts.find((category) => category.slug === "sealed")?.count ?? 0).toBe(0);
@@ -287,7 +606,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const result = await searchDiscoveryItems(
       categoryPool,
       { categories: ["A", "B"], limit: 100 },
-      { loadMarketSummaries: false },
+      { queryVocabulary, loadMarketSummaries: false },
     );
     const ids = result.items.map((item) => item.catalog_item_id);
     expect(ids).toContain("set_a");
@@ -300,7 +619,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const unconstrained = await searchDiscoveryItems(
       categoryPool,
       { categories: [], limit: 100 },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
     expect(unconstrained.items.map((item) => item.catalog_item_id)).toEqual(
       expect.arrayContaining(["set_neither", "set_unknown"]),
@@ -311,7 +630,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const firstPage = await searchDiscoveryItems(
       categoryPool,
       { categories: ["A", "B"], sort: "title_asc", limit: 20 },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
     expect(firstPage.items.map((item) => item.catalog_item_id)).toEqual(expected.slice(0, 20));
     expect(firstPage.nextCursor).not.toBeNull();
@@ -325,7 +644,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const all = await searchDiscoveryItems(
       categoryPool,
       { categories: ["A", "B"], priceCurrency: "EUR", priceMin: "10.00", limit: 100 },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
     const expected = [
       "set_a",
@@ -338,7 +657,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const bounded = await searchDiscoveryItems(
       categoryPool,
       { categories: ["A", "B"], priceCurrency: "EUR", priceMin: "13.00", limit: 100 },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
     expect(bounded.items.map((item) => item.catalog_item_id).sort()).toEqual(expected.filter((id) => id !== "set_b"));
   });
@@ -347,7 +666,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const result = await searchDiscoveryItems(
       categoryPool,
       { categories: ["A", "B"], limit: 100 },
-      { loadMarketSummaries: false },
+      { queryVocabulary, loadMarketSummaries: false },
     );
     const finish = result.facets.find((facet) => facet.kind === "dimension" && facet.id === "finish");
     expect(finish?.values).toEqual([{ id: "foil", label: "Foil", count: 3, selected: false }]);
@@ -366,7 +685,7 @@ describe("searchDiscoveryItems category sets and native-currency bounds", () => 
     const result = await searchDiscoveryItems(
       categoryPool,
       { categories: ["A", "B"], priceCurrency: "EUR", priceMin: expected.priceMin, limit: 100 },
-      { loadMarketSummaries: false },
+      { queryVocabulary, loadMarketSummaries: false },
     );
     const finish = result.facets.find((facet) => facet.kind === "dimension" && facet.id === "finish");
     expect(finish?.values).toEqual([{ id: "foil", label: "Foil", count: expected.foilCount, selected: false }]);
@@ -428,7 +747,11 @@ describe("searchDiscoveryItems exact identity tier", () => {
     await insertSearchRow({ id: "control", title: "Zz control row", subtitle: null, weight: "A" }, lexemes);
     await insertSearchRow({ id: "candidate", title, subtitle, weight: "D" }, lexemes);
 
-    const result = await searchDiscoveryItems(exactPool, { search }, { loadFacets: false, loadMarketSummaries: false });
+    const result = await searchDiscoveryItems(
+      exactPool,
+      { search },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
+    );
     const order = result.items.map((item) => item.catalog_item_id);
     expect([...order].sort()).toEqual(["candidate", "control"]);
     return order[0] === "candidate" ? 1 : 0;
@@ -458,7 +781,7 @@ describe("searchDiscoveryItems exact identity tier", () => {
     const result = await searchDiscoveryItems(
       exactPool,
       { search: EXACT_QUERY, includeTotal: true },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
 
     expect(result.items.map((item) => item.catalog_item_id)).toEqual(EXACT_TIER_ORDER);
@@ -487,7 +810,7 @@ describe("searchDiscoveryItems exact identity tier", () => {
   it("encodes the boundary row's tier into each v2 cursor and ends with a null cursor", async () => {
     await seedExactTierItems();
     const params = { search: EXACT_QUERY };
-    const options = { loadFacets: false, loadMarketSummaries: false } as const;
+    const options = { queryVocabulary, loadFacets: false, loadMarketSummaries: false } as const;
 
     const lastExact = await searchDiscoveryItems(exactPool, { ...params, limit: 4 }, options);
     const firstNonExact = await searchDiscoveryItems(exactPool, { ...params, limit: 5 }, options);
@@ -535,7 +858,7 @@ describe("searchDiscoveryItems exact identity tier", () => {
       { english: "!?", simple: "!?" },
     );
 
-    const result = await searchDiscoveryItems(exactPool, { search: "!?・。", includeTotal: true });
+    const result = await searchDiscoveryItems(exactPool, { search: "!?・。", includeTotal: true }, { queryVocabulary });
 
     expect(result.items).toEqual([]);
     expect(result.total).toBe(0);
@@ -551,7 +874,11 @@ describe("searchDiscoveryItems exact identity tier", () => {
       },
     );
 
-    const result = await searchDiscoveryItems(exactPool, { search: EXACT_QUERY, includeTotal: true });
+    const result = await searchDiscoveryItems(
+      exactPool,
+      { search: EXACT_QUERY, includeTotal: true },
+      { queryVocabulary },
+    );
 
     expect(result.items.map((item) => item.catalog_item_id)).toEqual(EXACT_TIER_ORDER);
     expect(result.total).toBe(EXACT_TIER_ITEMS.length);
@@ -572,12 +899,16 @@ describe("searchDiscoveryItems exact identity tier", () => {
     ).toString("base64url");
 
     for (const cursor of [legacyCursor, "not-a-cursor"]) {
-      const restarted = await searchDiscoveryItems(exactPool, {
-        search: EXACT_QUERY,
-        cursor,
-        includeTotal: true,
-        limit: 3,
-      });
+      const restarted = await searchDiscoveryItems(
+        exactPool,
+        {
+          search: EXACT_QUERY,
+          cursor,
+          includeTotal: true,
+          limit: 3,
+        },
+        { queryVocabulary },
+      );
 
       expect(restarted.items.map((item) => item.catalog_item_id)).toEqual(EXACT_TIER_ORDER.slice(0, 3));
       expect(restarted.total).toBe(EXACT_TIER_ITEMS.length);
@@ -585,12 +916,16 @@ describe("searchDiscoveryItems exact identity tier", () => {
       expect(decodedCursor(restarted.nextCursor)).toMatchObject({ v: 2, id: "t1_dup_b", tier: 1 });
 
       // A valid v2 continuation pages on from the restarted first page without first-page metadata.
-      const next = await searchDiscoveryItems(exactPool, {
-        search: EXACT_QUERY,
-        cursor: restarted.nextCursor ?? undefined,
-        includeTotal: true,
-        limit: 3,
-      });
+      const next = await searchDiscoveryItems(
+        exactPool,
+        {
+          search: EXACT_QUERY,
+          cursor: restarted.nextCursor ?? undefined,
+          includeTotal: true,
+          limit: 3,
+        },
+        { queryVocabulary },
+      );
       expect(next.items.map((item) => item.catalog_item_id)).toEqual(EXACT_TIER_ORDER.slice(3, 6));
       expect(next.total).toBeNull();
       expect(next.category_counts).toEqual([]);
@@ -604,7 +939,7 @@ describe("searchDiscoveryItems exact identity tier", () => {
     const offsetPage = await searchDiscoveryItems(
       exactPool,
       { search: EXACT_QUERY, category: "cards", offset: 2, limit: 2 },
-      { loadFacets: false, loadMarketSummaries: false },
+      { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
     );
 
     expect(offsetPage.items.map((item) => item.catalog_item_id)).toEqual(EXACT_TIER_ORDER.slice(2, 4));

@@ -177,6 +177,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate without changing cart state.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -272,6 +276,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate without changing checkout state.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -499,6 +507,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate without changing cart state.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -593,6 +605,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate without changing checkout state.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -781,6 +797,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate without changing cart state.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -1507,6 +1527,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -1605,6 +1629,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -1702,6 +1730,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -2128,6 +2160,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     permissionBoundary: {
@@ -2194,6 +2230,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -2292,6 +2332,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -2415,6 +2459,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     permissionBoundary: {
@@ -2474,6 +2522,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -2598,6 +2650,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -3197,6 +3253,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -3421,6 +3481,10 @@ export const mcpToolCatalog = [
           type: "string",
           description: "Offer being countered.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -3503,6 +3567,7 @@ export const mcpToolCatalog = [
         "priceCurrencyCode",
         "quantityCap",
         "idempotencyKey",
+        "requestHash",
         "confirmationText",
       ],
       properties: {
@@ -3554,6 +3619,10 @@ export const mcpToolCatalog = [
           description:
             "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
         },
+        requestHash: {
+          type: "string",
+          description: "SHA-256 of the canonical Marketplace Listing command.",
+        },
         confirmationText: {
           type: "string",
           description: "Exact user or policy confirmation text.",
@@ -3561,6 +3630,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -3667,6 +3740,10 @@ export const mcpToolCatalog = [
         requestHash: {
           type: "string",
           description: "SHA-256 of the canonical Marketplace decline command.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -4225,7 +4302,7 @@ export const mcpToolCatalog = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["accountId", "listingId", "idempotencyKey", "confirmationText"],
+      required: ["accountId", "listingId", "idempotencyKey", "requestHash", "confirmationText"],
       properties: {
         accountId: {
           type: "string",
@@ -4244,6 +4321,10 @@ export const mcpToolCatalog = [
           description:
             "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
         },
+        requestHash: {
+          type: "string",
+          description: "SHA-256 of the canonical Marketplace Listing command.",
+        },
         confirmationText: {
           type: "string",
           description: "Exact user or policy confirmation text.",
@@ -4251,6 +4332,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -4467,6 +4552,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -4542,7 +4631,7 @@ export const mcpToolCatalog = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["accountId", "listingId", "reason", "idempotencyKey", "confirmationText"],
+      required: ["accountId", "listingId", "reason", "idempotencyKey", "confirmationText", "requestHash"],
       properties: {
         accountId: {
           type: "string",
@@ -4568,6 +4657,14 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        requestHash: {
+          type: "string",
+          description: "SHA-256 of the canonical Marketplace Listing command.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -4640,7 +4737,15 @@ export const mcpToolCatalog = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["accountId", "listingId", "priceAmount", "priceCurrencyCode", "idempotencyKey", "confirmationText"],
+      required: [
+        "accountId",
+        "listingId",
+        "priceAmount",
+        "priceCurrencyCode",
+        "idempotencyKey",
+        "requestHash",
+        "confirmationText",
+      ],
       properties: {
         accountId: {
           type: "string",
@@ -4667,6 +4772,10 @@ export const mcpToolCatalog = [
           description:
             "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
         },
+        requestHash: {
+          type: "string",
+          description: "SHA-256 of the canonical Marketplace Listing command.",
+        },
         confirmationText: {
           type: "string",
           description: "Exact user or policy confirmation text.",
@@ -4674,6 +4783,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -4783,6 +4896,10 @@ export const mcpToolCatalog = [
         confirmationText: {
           type: "string",
           description: "Exact user or policy confirmation text.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -5361,6 +5478,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Dry runs are not supported; omit or pass false. True is refused before any setup work.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -5728,6 +5849,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate without creating a hosted link.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -6368,6 +6493,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate without refreshing readiness.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -6490,6 +6619,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate without requesting payout.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     outputSchema: {
@@ -6610,141 +6743,6 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use as the first step in account-scoped agent flows."],
   },
   {
-    name: "catalog.get-blueprint",
-    title: "Get Blueprint",
-    description: "Read blueprint dimensions, components, and product resolution rules.",
-    availability: "planned",
-    serviceId: "catalog",
-    risk: "read",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["blueprintId"],
-      properties: {
-        blueprintId: {
-          type: "string",
-          description: "Blueprint identifier.",
-        },
-      },
-    },
-    permissionBoundary: {
-      scope: "account",
-      requiredPermissions: ["catalog.view"],
-      requiredScopes: ["catalog:read"],
-      accountScoped: true,
-      auditPrincipal: "actor",
-    },
-    guardrails: {
-      confirmation: {
-        required: false,
-      },
-      idempotencyKey: "not-applicable",
-      idempotencyAuthority: "platform",
-      dryRunSupported: false,
-      notes: ["Return only account-scoped data that the actor can already view."],
-    },
-    expectedUsage: ["Use to understand valid product metadata and dimensions."],
-  },
-  {
-    name: "catalog.publish-item",
-    title: "Publish Catalog Item",
-    description: "Publish a catalog item for marketplace use.",
-    availability: "planned",
-    serviceId: "catalog",
-    risk: "sensitive",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["accountId", "catalogItemId", "reason", "idempotencyKey", "confirmationText"],
-      properties: {
-        accountId: {
-          type: "string",
-          description: "Authenticated account scope.",
-        },
-        catalogItemId: {
-          type: "string",
-          description: "Catalog item to publish.",
-        },
-        reason: {
-          type: "string",
-          description: "Business reason for the action.",
-        },
-        idempotencyKey: {
-          type: "string",
-          description:
-            "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
-        },
-        confirmationText: {
-          type: "string",
-          description: "Exact user or policy confirmation text.",
-        },
-        dryRun: {
-          type: "boolean",
-          description: "Validate the action without committing it.",
-        },
-      },
-    },
-    permissionBoundary: {
-      scope: "account",
-      requiredPermissions: ["catalog.manage"],
-      requiredScopes: [],
-      accountScoped: true,
-      auditPrincipal: "actor",
-    },
-    guardrails: {
-      confirmation: {
-        required: true,
-        prompt: "Confirm the exact business action before invoking this tool.",
-        matchInputField: "confirmationText",
-      },
-      idempotencyKey: "required",
-      idempotencyAuthority: "platform",
-      dryRunSupported: true,
-      notes: ["Write through the owning bounded context and emit normal domain events."],
-    },
-    expectedUsage: ["Use after validating dimensions, fields, and merchandising readiness."],
-  },
-  {
-    name: "catalog.search-items",
-    title: "Search Catalog Items",
-    description: "Search published and administrative catalog item read models.",
-    availability: "planned",
-    serviceId: "catalog",
-    risk: "read",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: [],
-      properties: {
-        query: {
-          type: "string",
-          description: "Catalog search term.",
-        },
-        blueprintId: {
-          type: "string",
-          description: "Optional blueprint filter.",
-        },
-      },
-    },
-    permissionBoundary: {
-      scope: "account",
-      requiredPermissions: ["catalog.view"],
-      requiredScopes: ["catalog:read"],
-      accountScoped: true,
-      auditPrincipal: "actor",
-    },
-    guardrails: {
-      confirmation: {
-        required: false,
-      },
-      idempotencyKey: "not-applicable",
-      idempotencyAuthority: "platform",
-      dryRunSupported: false,
-      notes: ["Return only account-scoped data that the actor can already view."],
-    },
-    expectedUsage: ["Use before mapping inventory, listings, or pricing to a canonical catalog item."],
-  },
-  {
     name: "checkout.start-session",
     title: "Start Checkout Session",
     description: "Create a checkout session for cart payment.",
@@ -6780,6 +6778,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -6920,6 +6922,10 @@ export const mcpToolCatalog = [
           type: "boolean",
           description: "Validate the action without committing it.",
         },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
       },
     },
     permissionBoundary: {
@@ -6978,6 +6984,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -7041,6 +7051,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate without requesting the refund.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },
@@ -7140,6 +7154,10 @@ export const mcpToolCatalog = [
         dryRun: {
           type: "boolean",
           description: "Validate the action without committing it.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
         },
       },
     },

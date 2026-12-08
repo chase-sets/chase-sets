@@ -7,7 +7,7 @@ import { TextInput } from "@chase-sets/design-system/text-input";
 import { Textarea } from "@chase-sets/design-system/forms";
 import { Text, Heading } from "@chase-sets/design-system/typography";
 import { ChaseRoot } from "@chase-sets/design-system/theme";
-import { catalogOperatorExtensionEnglishTranslations as copy } from "@chase-sets/localization/locales/en/catalog/operator-extension";
+import { catalogOperatorExtensionEnglishTranslations as copy } from "./localization/locales/en";
 import { createOperatorPopupClient } from "../../domain/extension/bridge";
 import {
   probeTcgplayerSetNames,
@@ -119,7 +119,7 @@ export function OperatorExtensionPopup({
         <NativeSelect
           label={t("catalog.operatorExtension.environment")}
           value={environment}
-          disabled={busy}
+          disabled={busy || probeBusy}
           items={[
             { value: "staging", label: t("catalog.operatorExtension.staging") },
             { value: "production", label: t("catalog.operatorExtension.production") },
@@ -186,7 +186,7 @@ export function OperatorExtensionPopup({
         <Button
           tone="secondary"
           disabled={locked || !status?.paired}
-          onClick={() => void run({ action: "recover", environment })}
+          onClick={() => void run({ action: "poll-now", environment })}
         >
           {t("catalog.operatorExtension.recover")}
         </Button>
@@ -207,7 +207,7 @@ export function OperatorExtensionPopup({
           ))}
         </Stack>
         <Button
-          disabled={probeBusy || !Object.values(productLineIds).some((value) => /^\d+$/.test(value.trim()))}
+          disabled={busy || probeBusy || !Object.values(productLineIds).some((value) => /^\d+$/.test(value.trim()))}
           onClick={() => void runProbe()}
         >
           {probeBusy ? t("catalog.operatorExtension.probe.running") : t("catalog.operatorExtension.probe.run")}

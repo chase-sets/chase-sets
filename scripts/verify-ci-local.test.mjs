@@ -63,6 +63,11 @@ const inertScope = Object.freeze({
   workflowLintRequired: false,
   clusterPreviewRequired: false,
   composeSmokeRequired: false,
+  catalogUatSyntheticRequired: false,
+  cortenMarketplaceBrowserRequired: false,
+  cortenAdminBrowserRequired: false,
+  cortenPublicBrowserRequired: false,
+  cortenPilotCheckRequired: false,
   affectedWorkspaces: [],
   changedFiles: [],
   e2eSuiteIds: [],
@@ -170,7 +175,7 @@ if (identity === 'static' && ${fail}) {
   for (const [relative, source] of sources) writeFileSync(path.join(fixture, relative), source);
   writeFileSync(path.join(artifact, "fixture-manifest.json"), JSON.stringify(manifest));
   const plan = createCiGatePlan({ mode: "pull-request", provenance: "same-repository", scope: inertScope });
-  expect(plan.gates).toHaveLength(17);
+  expect(plan.gates).toHaveLength(22);
   expect(
     plan.gates
       .filter((gate) => gate.selection === "REQUIRED" && gate.executability === "REPOSITORY_LOCAL")
@@ -183,6 +188,11 @@ if (identity === 'static' && ${fail}) {
     "unit-tests",
     "db-tests",
     "e2e-tests",
+    "catalog-uat-synthetic",
+    "corten-marketplace-browser",
+    "corten-admin-browser",
+    "corten-public-browser",
+    "corten-pilot-check",
     "build",
   ]);
   checkFixture(fixture, fixture, manifest);
@@ -312,7 +322,7 @@ describe("verify-ci-local", () => {
     const receipt = validateCiLocalReceipt(JSON.parse(result.stdout));
     expect(receipt.disposition).toBe("FAIL");
     expect(receipt.errors).toEqual([]);
-    expect(receipt.gates).toHaveLength(17);
+    expect(receipt.gates).toHaveLength(22);
     expect(
       receipt.gates
         .filter(({ id }) => ["change-scope", "static", "typecheck"].includes(id))
@@ -326,7 +336,7 @@ describe("verify-ci-local", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0]).toEqual({
       gateId: "static",
-      gateName: "Static Checks",
+      gateName: "Static Source Checks",
       command: "pnpm",
       args: ["run", "verify:static"],
       ordinal: 2,
@@ -390,7 +400,7 @@ describe("verify-ci-local", () => {
     const result = await runFixtureCli({ json: false });
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("CI local verification: FAIL\n");
-    expect(result.stdout).toContain("Static Checks: REQUIRED / REPOSITORY_LOCAL / FAILED\n");
+    expect(result.stdout).toContain("Static Source Checks: REQUIRED / REPOSITORY_LOCAL / FAILED\n");
     expect(result.stdout).not.toContain(diagnosticPrefix);
     expect(diagnostics(result.stderr)[0]).toMatchObject({ gateId: "static", ordinal: 2, exitCode: 7 });
   });
@@ -457,7 +467,7 @@ describe("verify-ci-local", () => {
     expect(captured.diagnostics).toEqual([
       {
         gateId: "static",
-        gateName: "Static Checks",
+        gateName: "Static Source Checks",
         command: "pnpm",
         args: ["run", "verify:metadata"],
         ordinal: 1,
@@ -719,6 +729,11 @@ describe("verify-ci-local", () => {
       "NOT_RUN_NOT_REQUIRED",
       "NOT_RUN_NOT_REQUIRED",
       "NOT_RUN_NOT_REQUIRED",
+      "NOT_RUN_NOT_REQUIRED",
+      "NOT_RUN_NOT_REQUIRED",
+      "NOT_RUN_NOT_REQUIRED",
+      "NOT_RUN_NOT_REQUIRED",
+      "NOT_RUN_NOT_REQUIRED",
       "NOT_RUN_HOSTED_ONLY",
     ]);
     const next = captureDiagnostics(() =>
@@ -809,7 +824,7 @@ describe("verify-ci-local", () => {
     expect(prCommands).toEqual(groupCommands);
     expect(records.filter(({ gate }) => gate.id === "e2e-tests").map(({ spec }) => spec)).toEqual(prCommands);
     expect(receipt.plan.gates.find(({ id }) => id === "e2e-tests").e2eBatches).toEqual([
-      "marketplace_browse,catalog_admin_integrations",
+      "catalog_admin_integrations",
       "rendered_copy",
     ]);
   });
@@ -869,7 +884,7 @@ describe("verify-ci-local", () => {
         disposition: "PLAN_ONLY",
         hostedAuthorityOutstanding: true,
       });
-      expect(receipt.gates).toHaveLength(17);
+      expect(receipt.gates).toHaveLength(22);
       expect(
         receipt.gates.filter(
           ({ selection, executability }) => selection === "REQUIRED" && executability === "HOSTED_ONLY",

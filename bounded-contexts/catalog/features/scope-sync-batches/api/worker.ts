@@ -1,5 +1,8 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
+import { sourceObservationImportFailureDiagnostic } from "../../source-observations/api/source-observation-import-failure-diagnostic";
+import { setNameRequestFailures } from "../../source-observations/api/source-observation-set-name-requests";
+import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
 import type { ScopeSyncBatchBudget, ScopeSyncBatchPlannedScope, ScopeSyncBatchUnitState } from "../domain/batch";
 
 export type ClaimedScopeSyncBatchUnit = Readonly<{
@@ -10,6 +13,7 @@ export type ClaimedScopeSyncBatchUnit = Readonly<{
   syncRunId: string | null;
   budget: ScopeSyncBatchBudget;
   context: EventStoreContext;
+  attemptCount?: number;
 }>;
 
 export type ScopeSyncBatchWorkerRepository = Readonly<{
@@ -24,10 +28,7 @@ export type ScopeSyncBatchWorkerRepository = Readonly<{
 
 export function createScopeSyncBatchWorker(deps: {
   repository: ScopeSyncBatchWorkerRepository;
-  enqueueCatalogSyncRun: (input: {
-    scope: ScopeSyncBatchPlannedScope["scope"];
-    context: EventStoreContext;
-  }) => Promise<CatalogSyncRun>;
+  enqueueCatalogSyncRun: IntegrationJobServices["enqueueCatalogSyncRun"];
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
 }) {
   async function processNext(input: { claimOwnerId: string; claimTtlMs: number }): Promise<number> {
@@ -47,7 +48,15 @@ export function createScopeSyncBatchWorker(deps: {
     try {
       const run = claim.syncRunId
         ? await deps.getCatalogSyncRun({ syncRunId: claim.syncRunId, context: claim.context })
-        : await deps.enqueueCatalogSyncRun({ scope: claim.plan.scope, context: claim.context });
+        : await deps.enqueueCatalogSyncRun({
+            scope: claim.plan.scope,
+            context: claim.context,
+            ...(claim.attemptCount === undefined
+              ? {}
+              : {
+                  dispatchKey: JSON.stringify([claim.batchId, claim.scopeRecordId, claim.attemptCount]),
+                }),
+          });
       if (!run) {
         throw new Error("Scope Sync Run was not found while reconciling the batch unit.");
       }
@@ -60,14 +69,16 @@ export function createScopeSyncBatchWorker(deps: {
         await deps.repository.recordTerminal({
           claim,
           state: "failed",
-          errorMessage: supportSafeError(run.errorMessage ?? `Scope Sync Run ended ${run.status}.`),
+          errorMessage: scopeSyncRunFailureDiagnostic(run),
         });
       }
     } catch (error) {
       await deps.repository.recordTerminal({
         claim,
         state: "failed",
-        errorMessage: supportSafeError(error),
+        errorMessage: supportSafeError(
+          error instanceof Error ? error.message : "Scope Sync Run could not be advanced.",
+        ),
       });
     }
   }
@@ -75,10 +86,47 @@ export function createScopeSyncBatchWorker(deps: {
   return { processNext };
 }
 
-function supportSafeError(error: unknown): string {
-  const message = error instanceof Error ? error.message : "Scope Sync Run could not be advanced.";
+function scopeSyncRunFailureDiagnostic(run: CatalogSyncRun): string {
+  const extensionUnavailable = setNameRequestFailures[0];
+  if (run.childJobs.some((child) => child.job?.errorMessage === extensionUnavailable)) return extensionUnavailable;
+  const runDiagnostic = knownHttpStatusDiagnostic(run.errorMessage);
+  if (runDiagnostic) return runDiagnostic;
+  const runSummary = `Scope Sync Run ended ${run.status}`;
+  let childSummary: string | undefined;
+  for (const child of run.childJobs) {
+    if (child.status !== "failed" && child.status !== "partial" && child.status !== "cancelled") continue;
+    const browserFailure = setNameRequestFailures.find((reason) => reason === child.job?.errorMessage);
+    if (browserFailure) return browserFailure;
+    const childDiagnostic =
+      knownHttpStatusDiagnostic(child.errorMessage) ?? knownHttpStatusDiagnostic(child.job?.errorMessage);
+    if (childDiagnostic) return childDiagnostic;
+    const result = child.job?.result;
+    for (const outcome of result?.outcomes ?? []) {
+      if (outcome.status !== "failed") continue;
+      const diagnostic = knownHttpStatusDiagnostic(outcome.reason);
+      if (diagnostic) return diagnostic;
+      const failure = sourceObservationImportFailureDiagnostic(child.providerKey, outcome.reason);
+      if (failure.fieldPath) return `${failure.code}: ${failure.fieldPath}`;
+    }
+    if (!childSummary && child.providerKey && child.unitKey) {
+      const failed = result ? `, ${result.failed} failed` : "";
+      childSummary = `${child.providerKey.slice(0, 64)} / ${child.unitKey.slice(0, 256)} (${child.status}${failed})`;
+    }
+  }
+  return childSummary ? `${runSummary}: ${childSummary}.` : `${runSummary}.`;
+}
+
+function knownHttpStatusDiagnostic(message: string | null | undefined): string | undefined {
+  // Keep only fixed adapter messages; parser errors can quote provider response text.
+  return /^(?:LorcanaJSON|Lorcast|MTGJSON|Scryfall|YGOPRODeck|YGOJSON) request failed with HTTP [0-9]{3}\.$/.exec(
+    message ?? "",
+  )?.[0];
+}
+
+function supportSafeError(message: string): string {
   return message
     .replaceAll(/https?:\/\/\S+/gi, "[redacted-url]")
-    .replaceAll(/(?:token|secret|password|authorization|cookie|account)[=:]\s*\S+/gi, "[redacted]")
+    .replaceAll(/\bbearer\s+\S+/gi, "[redacted]")
+    .replaceAll(/(?:api[-_ ]?key|token|secret|password|authorization|cookie|account)\s*[=:]\s*\S+/gi, "[redacted]")
     .slice(0, 500);
 }

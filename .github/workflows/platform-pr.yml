@@ -67,6 +67,8 @@ jobs:
       e2e_suite_batches_json: ${{ steps.scope.outputs.e2e_suite_batches_json }}
       exposure_posture_categories: ${{ steps.scope.outputs.exposure_posture_categories }}
       exposure_posture_categories_json: ${{ steps.scope.outputs.exposure_posture_categories_json }}
+      required_proof_paths_json: ${{ steps.scope.outputs.required_proof_paths_json }}
+      required_proof_selection_mode: ${{ fromJson(steps.scope.outputs.scope_json).requiredProofSelectionMode || '' }}
       exposure_posture_changed: ${{ steps.scope.outputs.exposure_posture_changed }}
       integration_risk_required: ${{ steps.scope.outputs.integration_risk_required }}
       integration_risk_reason: ${{ steps.scope.outputs.integration_risk_reason }}
@@ -81,6 +83,11 @@ jobs:
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
+      catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
+      corten_marketplace_browser_required: ${{ steps.gate-plan.outputs.corten_marketplace_browser_required }}
+      corten_admin_browser_required: ${{ steps.gate-plan.outputs.corten_admin_browser_required }}
+      corten_public_browser_required: ${{ steps.gate-plan.outputs.corten_public_browser_required }}
+      corten_pilot_check_required: ${{ steps.gate-plan.outputs.corten_pilot_check_required }}
       build_required: ${{ steps.gate-plan.outputs.build_required }}
       docker_image_required: ${{ steps.gate-plan.outputs.docker_image_required }}
       workflow_lint_required: ${{ steps.gate-plan.outputs.workflow_lint_required }}
@@ -147,13 +154,21 @@ jobs:
           node ./scripts/ci-gate-plan.mjs github-output
 
   static-source:
-    name: Static Source Checks
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 20
     needs: change-scope
     if: needs['change-scope'].outputs.static_required == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: checks
+            name: Static Source Checks
+          - phase: tests
+            name: Static Script Tests
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -164,14 +179,27 @@ jobs:
         with:
           install: true
 
+      - name: Check Corten pilot export
+        if: matrix.phase == 'checks'
+        run: node --import tsx deployables/corten-pilot/scripts/export.mjs --check
+
       - name: Check generated metadata
+        if: matrix.phase == 'checks'
         run: pnpm run verify:metadata
 
       - name: Run static checks
+        if: matrix.phase == 'checks'
         env:
           CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
           FORMAT_CHECK_SCOPE: full
-        run: pnpm run verify:static
+        run: pnpm run check:static -- --checks-only
+
+      - name: Run static script tests
+        if: matrix.phase == 'tests'
+        env:
+          CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
+          FORMAT_CHECK_SCOPE: full
+        run: pnpm run test:scripts
 
   static:
     name: Static Checks
@@ -182,8 +210,10 @@ jobs:
     env:
       BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     timeout-minutes: 30
-    needs: [change-scope, static-source]
-    if: always() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.static_required == 'true'
+    needs: change-scope
+    # Run alongside Static Source Checks. PR Required verifies both results.
+    # Do not start the installed-boundary controls on a superseded run.
+    if: ${{ !cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.static_required == 'true' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -224,12 +254,6 @@ jobs:
         if: always()
         run: bash scripts/provider-object-disposition/browser-boundary/ci-cleanup.sh
 
-      - name: Require full source checks
-        if: always()
-        env:
-          SOURCE_RESULT: ${{ needs.static-source.result }}
-        run: test "$SOURCE_RESULT" = success
-
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest
@@ -268,12 +292,35 @@ jobs:
       - name: Run non-DB tests
         run: |
           node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}/2
-          node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}/2
+          node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}/2
+
+  canonical-proof-sets:
+    name: Canonical Proof Sets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: change-scope
+    if: needs['change-scope'].outputs.required_proof_paths_json != '[]'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Execute exact canonical proof paths
+        env:
+          REQUIRED_PROOF_PATHS_JSON: ${{ needs['change-scope'].outputs.required_proof_paths_json }}
+          CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
+          REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
+        run: node ./scripts/lib/context-proof-sets.mjs run
 
   db-tests:
     name: DB Profile Tests (${{ matrix.db-workspace-group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}
     needs: change-scope
     if: needs['change-scope'].outputs.db_tests_required == 'true'
     strategy:
@@ -283,7 +330,7 @@ jobs:
         db-workspace-group: [api, other]
     services:
       postgres:
-        image: ghcr.io/chase-sets/ci-mirror-pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+        image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -299,7 +346,7 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       # Keep API's isolated capacity at two workers; the hang-free other
       # matrix needs one additional workspace slot to finish its full sweep
-      # inside the existing 30-minute job budget. Workspace test settings and
+      # inside the 45-minute job budget. Workspace test settings and
       # failure propagation remain unchanged.
       DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'other' && '3' || '2' }}
     steps:
@@ -371,6 +418,14 @@ jobs:
           docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -v ON_ERROR_STOP=1 -c \
             'SHOW max_connections; SHOW max_locks_per_transaction; SHOW shared_buffers; SHOW work_mem; SHOW maintenance_work_mem; SHOW superuser_reserved_connections; SHOW reserved_connections;'
 
+      - name: Provision the managed Postgres pod CA mount path for DB Profile
+        run: |
+          set -euo pipefail
+          # infrastructure/event-core-postgres/managed-postgres-client-tls.db.test.ts
+          # drives pod clients against the exact #7512 mount path the runtime pool
+          # admits, writing only a synthetic test CA there.
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /var/run/secrets/chase-sets/managed-postgres
+
       - name: Select platform API evidence before running tests
         id: platform-api-selected
         env:
@@ -387,7 +442,60 @@ jobs:
           fi
 
       - name: Run DB-profile tests
-        run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }}
+        run: node ./scripts/run-workspaces.mjs "test:db*" --concurrency="$DB_WORKSPACE_CONCURRENCY" --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --db-workspace-group=${{ matrix.db-workspace-group }} --command-timeout-ms=${{ matrix.db-workspace-group == 'api' && 600000 || 900000 }}
+
+      - name: Test Discovery's Rust suggestion parity
+        if: matrix.db-workspace-group == 'other'
+        env:
+          CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
+        run: |
+          set -euo pipefail
+          selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
+          if [[ "$selected" == "true" ]]; then
+            discovery=bounded-contexts/discovery
+            target="$RUNNER_TEMP/discovery-suggestion-parity"
+            node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
+            (
+              cd infrastructure/event-core-postgres/native
+              cargo test --locked --target-dir "$target"
+            )
+            (
+              cd "$discovery/features/search/read-model/suggestion-backend"
+              cargo test --locked --target-dir "$target"
+              cargo test --locked --target-dir "$target" --features native-postgres --lib --example native_suggestion_parity
+              cargo build --locked --target-dir "$target" --features native-postgres --example suggestion_parity --example native_suggestion_parity
+            )
+            (
+              cd deployables/corten-pilot
+              cargo test --locked --target-dir "$target" -p corten-discovery-api --lib --bins --tests --example corten_suggestion_parity
+              cargo build --locked --target-dir "$target" -p corten-discovery-api --bin corten-discovery-api --example corten_suggestion_parity
+            )
+            unset DISCOVERY_SUGGESTION_PARITY_IMAGE_ID
+            image_selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image)"
+            if [[ "$image_selected" == "true" ]]; then
+              docker=(docker --host unix:///var/run/docker.sock)
+              tag=chase-sets-discovery-suggestion:pr-validation
+              "${docker[@]}" buildx build --load --file Dockerfile.corten-discovery-api --tag "$tag" .
+              image_id="$("${docker[@]}" image inspect --format '{{.Id}}' "$tag")"
+              if ! [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+                echo "Discovery suggestion build did not produce an exact local image ID." >&2
+                exit 1
+              fi
+              runtime_config="$("${docker[@]}" image inspect --format '{{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
+              if [[ "$runtime_config" != '65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]; then
+                echo "Discovery suggestion image must default to the non-root service user and binary." >&2
+                exit 1
+              fi
+              export DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id"
+              echo "Testing local Discovery suggestion image $image_id."
+            elif [[ "$image_selected" != "false" ]]; then
+              echo "Discovery image proof selection did not return true or false." >&2
+              exit 1
+            fi
+            DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
+              pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
+                features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract'
+          fi
 
       - name: Upload bootstrap DB evidence including failures
         if: always() && steps.platform-api-selected.outputs.selected == 'true'
@@ -426,7 +534,7 @@ jobs:
 
   capture-hermetic-chromium:
     name: Capture Hermetic Chromium
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -493,9 +601,368 @@ jobs:
           console.log("AC4: qualified/canceled/expired passed; synthetic only");
           ' "$RUNNER_TEMP/ac4-chromium.json"
 
+  # The Catalog staging provider UAT spec's synthetic tests answer every request with page.route, so
+  # they need no staging, credentials or web server. The live journeys skip without
+  # CATALOG_STAGING_PROVIDER_UAT, which this job never sets.
+  catalog-uat-synthetic:
+    name: Catalog UAT Synthetic Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    needs: change-scope
+    if: needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 11
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-catalog-uat-synthetic
+          PLAYWRIGHT_INSTALL_POLICY: single-attempt
+        run: node scripts/playwright-chromium-install.mjs
+
+      - name: Run the spec's synthetic tests
+        timeout-minutes: 15
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
+          PLAYWRIGHT_SKIP_WEB_SERVER: "true"
+          # An unroutable origin: a synthetic test that escapes its page.route fails instead of reaching a host.
+          ADMIN_WEB_URL: http://127.0.0.1:9
+        run: |
+          set -euo pipefail
+          unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE CATALOG_PREVIEW_PROBE_TRACE_CONTROL
+          pnpm exec playwright test deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
+
+  # marketplace-web's kept browser specs against the Corten pilot's marketplace, which serves
+  # production: the seeded browser sandbox with the pilot's binary behind an ingress on the marketplace
+  # port (CHASE_SETS_BROWSER_E2E_SYSTEM=corten-marketplace). It reads the pilot check's Rust cache under
+  # the same key, so an unchanged Cargo.lock is a hit and nothing is saved; only a PR that changes
+  # Cargo.lock misses, and that save stays in the PR's own cache scope.
+  # Ubuntu 24.04 like every Chromium job: Playwright has no build for a newer Ubuntu and the installer
+  # refuses its fallback. The pilot check runs on the same image so the cached target is reusable.
+  corten-marketplace-browser:
+    name: Corten Marketplace Browser Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    needs: change-scope
+    if: needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # The sandbox Postgres starts from its digest-pinned mirror with Docker Hub unreachable.
+      - uses: ./.github/actions/block-docker-hub
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Export the pilot's text, tokens and nav
+        run: node --import tsx deployables/corten-pilot/scripts/export.mjs
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/corten
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            deployables/corten-pilot/target
+          key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
+
+      - name: Build the Corten marketplace
+        timeout-minutes: 25
+        working-directory: deployables/corten-pilot
+        run: cargo build --locked -p corten-pilot-marketplace
+
+      - name: Resolve Playwright Chromium cache
+        id: browser-cache
+        run: node scripts/playwright-chromium-install.mjs --cache-identity
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ steps.browser-cache.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.key }}
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-marketplace-browser
+          PLAYWRIGHT_INSTALL_POLICY: single-attempt
+        run: node scripts/playwright-chromium-install.mjs
+
+      - name: Run the kept marketplace specs against the Corten marketplace
+        id: specs
+        timeout-minutes: 30
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace
+        run: |
+          set -euo pipefail
+          pnpm exec playwright test \
+            deployables/corten-pilot/e2e/critical-flows.spec.ts \
+            deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts \
+            deployables/corten-pilot/e2e/marketplace-navigation.spec.ts \
+            deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts \
+            deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts \
+            deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts \
+            --project=marketplace-chromium --project=marketplace-mobile
+
+      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
+      - name: Print the failed tests' page snapshots
+        if: failure() && steps.specs.outcome == 'failure'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          find artifacts/playwright/test-results -name error-context.md -print0 2>/dev/null | sort -z | head -z -n 60 |
+            while IFS= read -r -d '' file; do
+              echo "::group::${file#artifacts/playwright/test-results/}"
+              head -c 16000 "$file"
+              echo
+              echo "::endgroup::"
+            done
+
+  # admin-web's kept browser specs against the Corten admin, which serves production admin: the Corten admin
+  # binary behind the same ingress shape as production, with the platform API, worker and seed. Sharded
+  # three ways, since the specs run serially in CI. Same image and Rust cache key as the pilot check.
+  corten-admin-browser:
+    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    needs: change-scope
+    if: needs['change-scope'].outputs.corten_admin_browser_required == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # The sandbox Postgres starts from its digest-pinned mirror with Docker Hub unreachable.
+      - uses: ./.github/actions/block-docker-hub
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Export the pilot's text, tokens and nav
+        run: node --import tsx deployables/corten-pilot/scripts/export.mjs
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/corten
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            deployables/corten-pilot/target
+          key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
+
+      - name: Build the Corten admin
+        timeout-minutes: 25
+        working-directory: deployables/corten-pilot
+        run: cargo build --locked -p corten-pilot-admin
+
+      - name: Resolve Playwright Chromium cache
+        id: browser-cache
+        run: node scripts/playwright-chromium-install.mjs --cache-identity
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ steps.browser-cache.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.key }}
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-admin-browser
+          PLAYWRIGHT_INSTALL_POLICY: single-attempt
+        run: node scripts/playwright-chromium-install.mjs
+
+      - name: Run the kept admin specs against the Corten admin
+        id: specs
+        timeout-minutes: 35
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin
+        run: |
+          set -euo pipefail
+          pnpm exec playwright test \
+            deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-invitations.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-sessions.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-users-memberships.spec.ts \
+            deployables/corten-pilot/e2e/admin/admin-cross-cutting-topology.spec.ts \
+            deployables/corten-pilot/e2e/admin/admin-tablet-navigation.spec.ts \
+            deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-import-job-status-filter.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-provider-job-diagnostics.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-commercial-terms.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-postage-policies.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-wallet-adjustments.spec.ts \
+            deployables/corten-pilot/e2e/admin/growth-google-shopping-waitlist.spec.ts \
+            deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \
+            deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts \
+            deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts \
+            deployables/corten-pilot/e2e/admin/support-requests.spec.ts \
+            --project=admin-web-chromium --project=admin-web-tablet --shard=${{ matrix.shard }}/3
+
+      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
+      - name: Print the failed tests' page snapshots
+        if: failure() && steps.specs.outcome == 'failure'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          find artifacts/playwright/test-results -name error-context.md -print0 2>/dev/null | sort -z | head -z -n 60 |
+            while IFS= read -r -d '' file; do
+              echo "::group::${file#artifacts/playwright/test-results/}"
+              head -c 16000 "$file"
+              echo
+              echo "::endgroup::"
+            done
+
+  # public-web's kept browser specs against the Corten public app, which serves production chasesets.com:
+  # the Corten public binary behind the same ingress shape as production, with the platform API, worker
+  # and seed. Three specs, so one job with no shards. Same image and Rust cache key as the pilot check.
+  corten-public-browser:
+    name: Corten Public Browser Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    needs: change-scope
+    if: needs['change-scope'].outputs.corten_public_browser_required == 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # The sandbox Postgres starts from its digest-pinned mirror with Docker Hub unreachable.
+      - uses: ./.github/actions/block-docker-hub
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Export the pilot's text, tokens and nav
+        run: node --import tsx deployables/corten-pilot/scripts/export.mjs
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/corten
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            deployables/corten-pilot/target
+          key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
+
+      - name: Build the Corten public app
+        timeout-minutes: 25
+        working-directory: deployables/corten-pilot
+        run: cargo build --locked -p corten-pilot-public
+
+      - name: Resolve Playwright Chromium cache
+        id: browser-cache
+        run: node scripts/playwright-chromium-install.mjs --cache-identity
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ steps.browser-cache.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.key }}
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-public-browser
+          PLAYWRIGHT_INSTALL_POLICY: single-attempt
+        run: node scripts/playwright-chromium-install.mjs
+
+      - name: Run the kept public specs against the Corten public app
+        id: specs
+        timeout-minutes: 15
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          CHASE_SETS_BROWSER_E2E_SYSTEM: corten-public
+        run: |
+          set -euo pipefail
+          pnpm exec playwright test \
+            deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts \
+            deployables/corten-pilot/e2e/public/privacy-policy.spec.ts \
+            deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts \
+            --project=public-web-chromium
+
+      # The job uploads no Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
+      # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
+      - name: Print the failed tests' page snapshots
+        if: failure() && steps.specs.outcome == 'failure'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          find artifacts/playwright/test-results -name error-context.md -print0 2>/dev/null | sort -z | head -z -n 60 |
+            while IFS= read -r -d '' file; do
+              echo "::group::${file#artifacts/playwright/test-results/}"
+              head -c 16000 "$file"
+              echo
+              echo "::endgroup::"
+            done
+
+  # The Corten pilot's check (cargo fmt, corten fmt, clippy -D warnings, the scripts' types, the tests),
+  # required when a change touches the pilot's admin, marketplace, platform or public code, its Cargo
+  # files or its export: all three Corten apps serve production. The same corten-pilot-check action runs advisory
+  # in corten-pilot.yml for every other change. Same image and Rust cache key as that check.
+  corten-pilot-check:
+    name: Corten Pilot Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    needs: change-scope
+    if: needs['change-scope'].outputs.corten_pilot_check_required == 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/corten-pilot-check
+
   e2e-tests:
     name: E2E Tests (${{ matrix.suite_batch }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
     timeout-minutes: 25
     needs: change-scope
     if: needs['change-scope'].outputs.e2e_tests_required == 'true'
@@ -538,28 +1005,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Resolve Playwright Chromium cache
-        id: playwright-chromium
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(pnpm exec playwright --version | awk '{print $2}')"
-          test -n "$version"
-          browser_path="${RUNNER_TEMP}/playwright-chromium/${RUNNER_OS}/${RUNNER_ARCH}/${version}"
-          echo "browser-path=${browser_path}" >> "$GITHUB_OUTPUT"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "PLAYWRIGHT_BROWSERS_PATH=${browser_path}" >> "$GITHUB_ENV"
+        id: e2e-browser-cache
+        run: node scripts/playwright-chromium-install.mjs --cache-identity
 
       - name: Cache Playwright Chromium
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: "${{ steps.playwright-chromium.outputs.browser-path }}"
-          key: "e2e-playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-chromium.outputs.version }}"
+          path: ${{ steps.e2e-browser-cache.outputs.path }}
+          key: ${{ steps.e2e-browser-cache.outputs.key }}
 
       - name: Install Playwright Chromium
-        timeout-minutes: 7
+        timeout-minutes: 10
         env:
-          GITHUB_JOB_ID: ${{ job.check_run_id }}
-          BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
+          PLAYWRIGHT_INSTALL_POLICY: e2e-acquisition
+          PLAYWRIGHT_INSTALL_JOB_NAME: E2E Tests (${{ matrix.suite_batch }})
+          GH_TOKEN: ${{ github.token }}
+          BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run marketplace e2e suites
@@ -570,7 +1032,7 @@ jobs:
           CHASE_SETS_BROWSER_E2E_SYSTEM: production
           RENDERED_COPY_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
           RENDERED_COPY_JOB_INDEX: ${{ strategy.job-index }}
-          PLAYWRIGHT_BROWSERS_PATH: "${{ steps.playwright-chromium.outputs.browser-path }}"
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
         run: |
           set -o pipefail
           pnpm run test:e2e:suite "${{ matrix.suite_batch }}" 2>&1 | tee "${RUNNER_TEMP}/responsive-evidence-producer.log"
@@ -628,6 +1090,30 @@ jobs:
         with:
           name: responsive-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: artifacts/hosted-responsive-evidence
+          if-no-files-found: error
+          retention-days: 14
+
+      # Rebuilds the closed market-following journey package from the reporter
+      # record; see docs/runbooks/playwright-e2e.md. A refusal fails the job.
+      - name: Prepare journey package
+        id: journey-package
+        if: ${{ !cancelled() && steps.e2e-producer.outcome != 'skipped' }}
+        env:
+          JOURNEY_PACKAGE_PRODUCER_OUTCOME: ${{ steps.e2e-producer.outcome }}
+          JOURNEY_PACKAGE_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || '' }}
+          JOURNEY_PACKAGE_CHECKOUT_SHA: ${{ steps.responsive-evidence-checkout.outputs.checkout-commit }}
+          JOURNEY_PACKAGE_CHECKOUT_TREE: ${{ steps.responsive-evidence-checkout.outputs.checkout-tree }}
+          JOURNEY_PACKAGE_CHECK_RUN_ID: ${{ job.check_run_id }}
+          JOURNEY_PACKAGE_JOB_INDEX: ${{ strategy.job-index }}
+          JOURNEY_PACKAGE_SUITE_BATCH: ${{ matrix.suite_batch }}
+        run: node ./scripts/prepare-journey-package.mjs
+
+      - name: Upload journey package
+        if: ${{ !cancelled() && steps.journey-package.outputs.publish == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.journey-package.outputs.artifact-name }}
+          path: artifacts/journey-package
           if-no-files-found: error
           retention-days: 14
 
@@ -737,14 +1223,6 @@ jobs:
 
             for _ in $(seq 1 30); do
               if curl --fail --silent --output /dev/null "http://localhost:${host_port}${health_path}"; then
-                if [ "$component" = "public-web" ] && ! pnpm run smoke:public-web-routes -- \
-                  --base-url "http://localhost:${host_port}" \
-                  --mode no-5xx; then
-                  echo "Boot smoke failed for public-web: the derived public route walk was not 5xx-free." >&2
-                  docker logs "$container_id" >&2 || true
-                  docker rm -f "$container_id" >/dev/null || true
-                  return 1
-                fi
                 echo "Boot smoke passed for ${component} (${health_path})."
                 docker rm -f "$container_id" >/dev/null
                 return 0
@@ -761,8 +1239,10 @@ jobs:
             return 1
           }
 
-          boot_smoke marketplace "@chase-sets/app-marketplace-web" /health/ready 18080
-          boot_smoke public-web "@chase-sets/app-public-web" / 18081
+          # admin-web is the one web component left in the image (the Corten apps serve the public site and
+          # the marketplace from their own images), so it stands in for "the image starts". It boots without a
+          # database; platform-api's production config refuses to start without one.
+          boot_smoke admin-web "@chase-sets/app-admin-web" /health/live 18081
 
       - name: Push boot-smoked merge-group image
         id: push
@@ -913,6 +1393,8 @@ jobs:
     timeout-minutes: 10
     needs: change-scope
     if: needs['change-scope'].outputs.workflow_lint_required == 'true'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -927,10 +1409,25 @@ jobs:
 
       - uses: ./.github/actions/block-docker-hub
 
-      - name: Run Actionlint
-        uses: docker://ghcr.io/chase-sets/ci-mirror-actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          args: -color
+          go-version: "1.26.8"
+          cache: false
+
+      - name: Build queue-aware Actionlint
+        id: build-actionlint
+        run: bash scripts/build-ci-actionlint-queue.sh
+
+      - name: Run Actionlint
+        env:
+          ACTIONLINT_BINARY: ${{ steps.build-actionlint.outputs.binary }}
+        run: |
+          set -euo pipefail
+          test -x "${ACTIONLINT_BINARY}"
+          docker run --rm --network none \
+            -v "${GITHUB_WORKSPACE}:/repo:ro" -w /repo \
+            -v "${ACTIONLINT_BINARY}:/usr/local/bin/actionlint:ro" \
+            ghcr.io/chase-sets/ci-mirror-actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
       - name: Lint platform Helm chart
         run: docker run --rm -v "${PWD}:/repo" -w /repo ghcr.io/chase-sets/ci-mirror-helm:3.15.4@sha256:105741fa6621ed9a3ea944066de78bb27d4b9bb93a56ce8e7cb4d621e1e4bbf2 lint infrastructure/helm/platform
@@ -1032,6 +1529,12 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_wrapper: false
+
+      - name: Acquire lock-bound provider proof material (not a matrix verdict)
+        run: bash scripts/digitalocean-terraform-provider-cache-proof.sh acquire "$RUNNER_TEMP/terraform-provider-proof-material"
+
+      - name: Prove lock-verified provider cache in loopback-only namespace
+        run: bash scripts/digitalocean-terraform-provider-cache-proof.sh prove "$RUNNER_TEMP/terraform-provider-proof-material"
 
       - name: Terraform init platform without remote backend
         working-directory: infrastructure/digitalocean/platform
@@ -1387,11 +1890,18 @@ jobs:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # Share only the mutation lock with single-preview cleanup. The workflow
+    # concurrency above still supersedes obsolete PR runs.
+    concurrency:
+      group: ${{ github.event.pull_request.number && format('platform-preview-pr-{0}', github.event.pull_request.number) || format('platform-preview-run-{0}', github.run_id) }}
+      cancel-in-progress: false
+      queue: max
     if: >
       always() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' || needs.static.result == 'success') &&
+      (needs['change-scope'].outputs.static_required != 'true' ||
+       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
       (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
       (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') &&
       (needs['change-scope'].outputs.db_tests_required != 'true' ||
@@ -1410,6 +1920,7 @@ jobs:
     environment: preview
     needs:
       - change-scope
+      - static-source
       - static
       - typecheck
       - unit-tests
@@ -1444,8 +1955,24 @@ jobs:
       CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-pr-${{ github.event.pull_request.number }}
       CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT: 15m
     steps:
-      - name: Configure Git defaults
-        run: git config --global init.defaultBranch main
+      - name: Verify current preview PR and configure Git defaults
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] ||
+             ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$EXPECTED_PR_HEAD" =~ ^[a-f0-9]{40}$ ]] ||
+             [[ "$EXPECTED_PR_HEAD" =~ ^0{40}$ ]] ||
+             ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+               jq -e --argjson number "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" --arg head "$EXPECTED_PR_HEAD" \
+                 '.number == $number and .base.repo.full_name == $repo and .state == "open" and .head.sha == $head' >/dev/null; then
+            echo "Preview deploy refused: the pull request is not confirmed open at the event head." >&2
+            exit 1
+          fi
+          git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -1792,14 +2319,17 @@ jobs:
           marketplace_domain="${PREVIEW_IDENTIFIER}-marketplace.preview.chasesets.com"
           admin_domain="${PREVIEW_IDENTIFIER}-admin.preview.chasesets.com"
 
+          # No marketplace app runs in a preview; its host is the preview's API origin (webhooks, Stripe and
+          # Auth base URLs), so wait for the platform API through it.
           node ./scripts/platform-ingress-wait.mjs \
             --url "https://${admin_domain}/health/ready" \
-            --url "https://${marketplace_domain}/health/ready" \
+            --url "https://${marketplace_domain}/api/health" \
             --attempts 24 \
             --delay-ms 5000
 
+          # No public web app runs in a preview either: the landing host is API-only, routed wholly to platform-api.
           node ./scripts/platform-ingress-wait.mjs \
-            --url "https://${landing_domain}/" \
+            --url "https://${landing_domain}/api/health" \
             --attempts 6 \
             --delay-ms 5000 && landing_domain_ready=true || landing_domain_ready=false
 
@@ -1816,7 +2346,7 @@ jobs:
           PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
           SMOKE_REQUIRE_ADMIN: "true"
           SMOKE_REQUIRE_LANDING: ${{ steps.preview_domains.outputs.landing_domain_ready == 'true' && 'true' || 'false' }}
-          SMOKE_REQUIRE_MARKETPLACE: "true"
+          SMOKE_LANDING_WEB: absent
           SMOKE_WAITLIST_EMAIL: ops+preview-pr-${{ github.event.pull_request.number }}@chasesets.com
           SMOKE_SOURCE: preview-smoke
           SMOKE_UTM_CAMPAIGN: pr-${{ github.event.pull_request.number }}
@@ -1826,8 +2356,7 @@ jobs:
           set -euo pipefail
           pnpm run smoke:platform -- \
             "https://${{ steps.preview_domains.outputs.landing_domain }}" \
-            "https://${{ steps.preview_domains.outputs.admin_domain }}" \
-            "https://${{ steps.preview_domains.outputs.marketplace_domain }}"
+            "https://${{ steps.preview_domains.outputs.admin_domain }}"
 
       - name: Stripe money smoke
         env:
@@ -1844,6 +2373,8 @@ jobs:
           STRIPE_CONNECT_WEBHOOK_SECRET: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}
           STRIPE_MONEY_SMOKE_ENVIRONMENT: preview
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
+          # The preview's marketplace host routes only the API; there is no payout setup page.
+          STRIPE_MONEY_SMOKE_MARKETPLACE_WEB: absent
           PLATFORM_API_BASE_URL: https://${{ steps.preview_domains.outputs.marketplace_domain }}
           PLATFORM_AUTH_BASE_URL: https://${{ steps.preview_domains.outputs.marketplace_domain }}
         run: pnpm run stripe:money-smoke -- --edge-check --seller-flow
@@ -1890,11 +2421,13 @@ jobs:
       always() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.compose_preview_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' || needs.static.result == 'success') &&
+      (needs['change-scope'].outputs.static_required != 'true' ||
+       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
       (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
       (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success')
     needs:
       - change-scope
+      - static-source
       - static
       - typecheck
       - unit-tests
@@ -1913,11 +2446,18 @@ jobs:
     needs:
       - known-failure-guard
       - change-scope
+      - static-source
       - static
       - typecheck
       - unit-tests
+      - canonical-proof-sets
       - db-tests
       - e2e-tests
+      - catalog-uat-synthetic
+      - corten-marketplace-browser
+      - corten-admin-browser
+      - corten-public-browser
+      - corten-pilot-check
       - capture-hermetic-chromium
       - build
       - docker-image
@@ -1929,6 +2469,11 @@ jobs:
       - preview-deploy-smoke
       - compose-preview-smoke
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Verify required jobs
         env:
           AC4_E2E_REQUIRED: ${{ needs['change-scope'].outputs.e2e_tests_required }}
@@ -1962,11 +2507,17 @@ jobs:
 
           require_job "Known Failure Guard" "${{ needs['known-failure-guard'].result }}" "${{ needs['change-scope'].outputs.known_failure_guard_required }}"
           require_job "Change Scope" "${{ needs['change-scope'].result }}" "${{ needs['change-scope'].outputs.change_scope_required }}"
+          require_job "Static Source Checks" "${{ needs['static-source'].result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Static Checks" "${{ needs.static.result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Typecheck" "${{ needs.typecheck.result }}" "${{ needs['change-scope'].outputs.typecheck_required }}"
           require_job "Unit Tests" "${{ needs['unit-tests'].result }}" "${{ needs['change-scope'].outputs.unit_tests_required }}"
           require_job "DB Profile Tests" "${{ needs['db-tests'].result }}" "${{ needs['change-scope'].outputs.db_tests_required }}"
           require_job "E2E Tests" "${{ needs['e2e-tests'].result }}" "${{ needs['change-scope'].outputs.e2e_tests_required }}"
+          require_job "Catalog UAT Synthetic Tests" "${{ needs['catalog-uat-synthetic'].result }}" "${{ needs['change-scope'].outputs.catalog_uat_synthetic_required }}"
+          require_job "Corten Marketplace Browser Tests" "${{ needs['corten-marketplace-browser'].result }}" "${{ needs['change-scope'].outputs.corten_marketplace_browser_required }}"
+          require_job "Corten Admin Browser Tests" "${{ needs['corten-admin-browser'].result }}" "${{ needs['change-scope'].outputs.corten_admin_browser_required }}"
+          require_job "Corten Public Browser Tests" "${{ needs['corten-public-browser'].result }}" "${{ needs['change-scope'].outputs.corten_public_browser_required }}"
+          require_job "Corten Pilot Check" "${{ needs['corten-pilot-check'].result }}" "${{ needs['change-scope'].outputs.corten_pilot_check_required }}"
           capture_required="$(node --input-type=module -e '
           const required = process.env.AC4_E2E_REQUIRED;
           const suites = JSON.parse(process.env.AC4_E2E_SUITES_JSON);
@@ -1986,6 +2537,14 @@ jobs:
           require_job "Terraform Observability Plan" "${{ needs['terraform-observability-plan'].result }}" "${{ needs['change-scope'].outputs.terraform_observability_plan_required }}"
           require_job "Deploy Preview and Smoke" "${{ needs['preview-deploy-smoke'].result }}" "${{ needs['change-scope'].outputs.preview_deploy_smoke_required }}"
           require_job "Compose Boot Smoke" "${{ needs['compose-preview-smoke'].result }}" "${{ needs['change-scope'].outputs.compose_preview_smoke_required }}"
+
+      - name: Verify canonical proof sets
+        env:
+          REQUIRED_PROOF_PATHS_JSON: ${{ needs['change-scope'].outputs.required_proof_paths_json }}
+          CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
+          REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
+          CANONICAL_PROOF_RESULT: ${{ needs['canonical-proof-sets'].result }}
+        run: node ./scripts/lib/context-proof-sets.mjs require-result
 
   release-status:
     name: PR Release Status

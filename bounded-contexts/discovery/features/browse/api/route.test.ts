@@ -46,5 +46,6 @@ describe("discovery browse set route", () => {
     const response = await discoveryBrowseRoutes(services(null)).request("/missing-set");
 
     expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: { code: "not_found", message: "Set not found." } });
   });
 });

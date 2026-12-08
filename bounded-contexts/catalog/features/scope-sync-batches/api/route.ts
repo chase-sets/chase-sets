@@ -1,6 +1,6 @@
 import { Hono, type Context, type Next } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { t } from "@chase-sets/localization";
+import { t } from "../ui/localization/translator";
 import {
   ScopeSyncBatchBlockedPreviewError,
   ScopeSyncBatchStalePreviewError,
@@ -12,7 +12,7 @@ import { HeldSetExportError } from "../domain/held-set-export";
 import { readHeldSetExportUpload } from "./held-set-upload";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
-import { CountAcquisitionRefused } from "../domain/count-acquisition";
+import { CountAcquisitionRefused, CountPeriodCapRefused } from "../domain/count-acquisition";
 import { countCaptureFields } from "../domain/count-capture-plan";
 import {
   countCaptureCompleteInputSchema,
@@ -22,6 +22,10 @@ import {
   type CountCaptureSession,
 } from "./count-capture-lifecycle";
 import { z } from "zod";
+import {
+  ProviderSendRequiredError,
+  runCatalogWithoutProviderSends,
+} from "../../source-observations/api/providers/provider-send-admission";
 
 type Env = { Variables: { context: EventStoreContext; actor: ResolvedActor | null } };
 // The explicit capture marker. Without it the capture paths stay unrouted.
@@ -32,7 +36,7 @@ const captureBodies = {
 };
 
 // Count and capture commands need a same-origin platform-admin with Catalog access.
-async function adminCountAccess(c: Context<Env>, next: Next) {
+function refuseAdminCountAccess(c: Context<Env>) {
   c.header("Cache-Control", "no-store");
   const actor = c.get("actor");
   if (!actor) return c.json({ error: { code: "unauthenticated" } }, 401);
@@ -47,6 +51,11 @@ async function adminCountAccess(c: Context<Env>, next: Next) {
       c.req.header("sec-fetch-site") === "cross-site")
   )
     return c.json({ error: { code: "forbidden" } }, 403);
+}
+
+async function adminCountAccess(c: Context<Env>, next: Next) {
+  const refusal = refuseAdminCountAccess(c);
+  if (refusal) return refusal;
   await next();
 }
 
@@ -121,6 +130,8 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
     ),
   );
   app.onError((error, c) => {
+    if (error instanceof CountPeriodCapRefused)
+      return c.json({ error: { code: error.code, message: error.message, decision: error.decision } }, 409);
     if (error instanceof CountAcquisitionRefused)
       return c.json({ error: { code: error.code, message: error.message } }, 409);
     if (error instanceof z.ZodError) return c.json({ error: { code: "invalid-count-request" } }, 400);
@@ -133,13 +144,19 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
       .object({ selection: z.unknown(), cap: z.number().int().min(0).max(10_000).optional() })
       .strict()
       .parse(await c.req.json());
-    return c.json(
-      await services.quoteCounts({
-        selection: parseSelection(body.selection),
-        cap: body.cap,
-        context: c.get("context"),
-      }),
-    );
+    try {
+      return c.json(
+        await services.quoteCounts({
+          selection: parseSelection(body.selection),
+          cap: body.cap,
+          context: c.get("context"),
+        }),
+      );
+    } catch (error) {
+      if (error instanceof CountAcquisitionRefused && error.quoteReason)
+        return c.json({ error: { code: error.code, message: error.message, reason: error.quoteReason } }, 409);
+      throw error;
+    }
   });
   app.post("/counts/acquire", async (c) => {
     if (c.req.header(countCaptureMarker) !== undefined)
@@ -147,15 +164,25 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
         z.object({ quoteId: z.uuid(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
         (session, input) => capture!.acquire(session, input),
       )(c);
-    const body = z
+    const { periodReserve, ...body } = z
       .object({
         quoteId: z.uuid(),
         fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
         admission: z.literal("whole-quote").optional(),
+        // Validated by the staging period gate, which refuses an invalid reserve as unknown U.
+        periodReserve: z.unknown().optional(),
       })
       .strict()
       .parse(await c.req.json());
-    return c.json(await services.acquireCounts({ ...body, context: c.get("context") }));
+    return c.json(
+      await services.acquireCounts({
+        ...body,
+        ...(periodReserve === undefined
+          ? {}
+          : { periodAuthority: { kind: "reserve" as const, reserve: periodReserve } }),
+        context: c.get("context"),
+      }),
+    );
   });
   app.get("/counts/spend", async (c) => {
     const input = z
@@ -197,6 +224,32 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
     const body = await c.req.json<unknown>();
     const request = parsePreviewRequest(body);
     return c.json(await services.preview({ ...request, context: c.get("context") }));
+  });
+
+  app.post("/diagnostics/no-provider-send", async (c) => {
+    const refusal = refuseAdminCountAccess(c);
+    if (refusal) return refusal;
+    const { scopeRecordId } = z
+      .object({ scopeRecordId: z.string().trim().min(1).max(128) })
+      .strict()
+      .parse(await c.req.json().catch(() => null));
+    const receipt = { scopeRecordId, confirmAllowed: false };
+    try {
+      const preview = await runCatalogWithoutProviderSends(() =>
+        services.preview({ selection: { mode: "ids", scopeRecordIds: [scopeRecordId] }, context: c.get("context") }),
+      );
+      return c.json({
+        ...receipt,
+        diagnostic: "planned-without-provider-send",
+        planStatus: preview.status,
+        counts: preview.counts,
+        blockerCodes: [...new Set(preview.blockers.map((blocker) => blocker.code))],
+      });
+    } catch (error) {
+      if (error instanceof ProviderSendRequiredError)
+        return c.json({ ...receipt, diagnostic: "provider-send-required" }, 409);
+      throw error;
+    }
   });
 
   app.post("/confirm", async (c) => {

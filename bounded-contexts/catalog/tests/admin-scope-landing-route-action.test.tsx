@@ -44,7 +44,8 @@ vi.mock("@chase-sets/platform-runtime/auth", () => ({
 }));
 
 const { action } = await import("../routes/admin/scope-landing");
-const { loader } = await import("../support/route-support/admin-scope-landing/scope-landing-loader");
+const { loader } =
+  await import("../features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader");
 
 function request(intent: string, fields: Record<string, string> = {}) {
   const body = new URLSearchParams({ _intent: intent, ...fields });
@@ -300,7 +301,11 @@ describe("Catalog scope-landing route action", () => {
         }),
       ),
     );
-    expect(result.feedback).toMatchObject({ status: "success", intent, result: "job-queued" });
+    expect(result.feedback).toMatchObject({
+      status: "success",
+      intent,
+      result: intent === "alias.accept" ? "alias-accepted" : "alias-rejected",
+    });
     expect(dispatch).toHaveBeenCalledWith({
       intent: intent === "alias.accept" ? "accept" : "reject",
       aliasHashes: ["alias-1", "alias-2"],
@@ -332,7 +337,7 @@ describe("Catalog scope-landing route action", () => {
         }),
       ),
     );
-    expect(result.feedback).toMatchObject({ status: "success", intent: "alias.revoke", result: "job-queued" });
+    expect(result.feedback).toMatchObject({ status: "success", intent: "alias.revoke", result: "alias-revoked" });
     expect(dispatch).toHaveBeenCalledWith({ intent: "revoke", aliasHashes: ["alias-accepted"], reason: "reviewed" });
 
     const after = await loader(loaderArgs(new Request("https://admin.example/catalog/scopes")));

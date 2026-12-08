@@ -25,6 +25,96 @@ const sourceCli = "scripts/managed-postgres-authority-sources.mjs";
 const guardCli = "scripts/managed-postgres-authority-guard.mjs";
 const schemaPath = "scripts/managed-postgres-authority-manifest.schema.json";
 const workflowPath = ".github/workflows/platform-production.yml";
+const cortenAdminImageDelta = [
+  {
+    file: workflowPath,
+    jobId: "build-image",
+    stepAnchor: "name:Build and push Corten admin image#9",
+    secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+    purpose: "terraform-infra",
+  },
+];
+// The staging-only Corten marketplace image is built right after the admin pilot's, with the same registry token.
+const cortenMarketplaceImageDelta = [
+  {
+    file: workflowPath,
+    jobId: "build-image",
+    stepAnchor: "name:Build and push Corten marketplace image#10",
+    secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+    purpose: "terraform-infra",
+  },
+];
+// The pilot images moved out of Build Release Image into their own matrix job: its admission step logs in to the
+// registry for either pilot, the push step after it reads no secret, and that job authenticates doctl itself. Reviewed removals of the two build-image grants above, then the additions.
+const cortenPilotImagesJobRemovals = [...cortenAdminImageDelta, ...cortenMarketplaceImageDelta];
+const cortenPilotImagesJobDelta = [
+  "name:Admit the Corten pilot image write#5",
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+].map((stepAnchor) => ({
+  file: workflowPath,
+  jobId: "build-corten-pilot-images",
+  stepAnchor,
+  secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+  purpose: "terraform-infra",
+}));
+const stripeEndpointRotationDelta = [
+  {
+    file: ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
+    jobId: "create",
+    stepAnchor: "name:Create and verify production Stripe webhook endpoint#3",
+    secretName: "STRIPE_WEBHOOK_SECRET",
+    purpose: "credential-rotation",
+  },
+  {
+    file: ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
+    jobId: "create",
+    stepAnchor: "name:Create and verify production Stripe webhook endpoint#3",
+    secretName: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+    purpose: "credential-rotation",
+  },
+  {
+    file: ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
+    jobId: "create",
+    stepAnchor: "name:Create and verify production Stripe webhook endpoint#3",
+    secretName: "STRIPE_WEBHOOK_DELIVERY_CAPTURE",
+    purpose: "credential-rotation",
+  },
+  {
+    file: workflowPath,
+    jobId: "deploy-production",
+    stepAnchor: "name:Apply production Kubernetes runtime secrets#36",
+    secretName: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+    purpose: "application-runtime",
+  },
+];
+const postgresConvergencePreflightDelta = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "DIGITALOCEAN_READONLY_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/platform-postgres-convergence-preflight.yml",
+  jobId: "preflight",
+  stepAnchor: "name:Check convergence against the live cluster#3",
+  secretName,
+  purpose: "terraform-infra",
+}));
+const discoveryImagePublisherDelta = [
+  {
+    file: ".github/workflows/discovery-suggestion-image-publish.yml",
+    jobId: "publish",
+    stepAnchor: "name:Publish a new fixed tag and verify its immutable digest#7",
+    secretName: "DIGITALOCEAN_REGISTRY_TOKEN",
+    purpose: "digitalocean-ops",
+  },
+];
+// The advisory Corten admin smoke that sat at deploy-staging position 43 was deleted with admin-web's retirement
+// from staging and production, together with the seven grants its reviewed insertion had added, and so was the
+// advisory Corten marketplace smoke that sat at position 44 with marketplace-web's, together with its nine. The
+// advisory Corten public smoke that then sat at position 43 held no grant and was deleted with public-web's
+// retirement. Later anchors moved back by one each time.
 const fragmentPath = `${AUTHORITY_ROOT}/platform-production/deploy.json`;
 const boundaryTarget = "./.github/actions/export-managed-postgres-authority";
 // Rule for later grant changes: `migrationBase` and its 1609-grant assertion never move. A slice that adds grants
@@ -54,6 +144,15 @@ const reviewedCatalogDelta = [
     purpose: "managed-postgres-boundary",
   },
 ];
+const catalogCompletionManifestDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/catalog-completion-manifest.yml",
+    jobId: "manifest",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
 // #10591 reviewed additions: the DOKS version-change preflight's step-local credentials.
 const doksVersionChangePreflightDelta = [
   "DIGITALOCEAN_ACCESS_TOKEN",
@@ -322,6 +421,15 @@ const previewPoolCensusDelta = [
   purpose,
 }));
 // #9293 adds only the two deployment values at the five existing Secret-apply sinks.
+const ebaySandboxOAuthDelta = ["EBAY_SANDBOX_APP_ID", "EBAY_SANDBOX_CERT_ID", "EBAY_SANDBOX_RUNAME"].map(
+  (secretName) => ({
+    file: ".github/workflows/platform-production.yml",
+    jobId: "deploy-staging",
+    stepAnchor: "name:Apply staging Kubernetes runtime secrets#35",
+    secretName,
+    purpose: "application-runtime",
+  }),
+);
 const ebayAccountDeletionDelta = [
   {
     file: ".github/workflows/platform-ephemeral-verification.yml",
@@ -404,6 +512,16 @@ const ebayReceiptLookupStagingActorDelta = [
     purpose: "application-runtime",
   },
 ];
+// Adds the staging-only persona sign-in verifier digest at the same Secret-apply sink.
+const connectorStagingPersonaVerifierDelta = [
+  {
+    file: ".github/workflows/platform-production.yml",
+    jobId: "deploy-staging",
+    stepAnchor: "name:Apply staging Kubernetes runtime secrets#33",
+    secretName: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+    purpose: "application-runtime",
+  },
+];
 // #9912 delta: the daily credential health check's rotation App key and its step-local liveness secrets.
 const credentialHealthWorkflow = ".github/workflows/platform-credential-health.yml";
 const credentialHealthDelta = [
@@ -452,7 +570,7 @@ const stagingClusterAddonsDelta = [
   ...[
     "name:Probe DigitalOcean token presence#9",
     "name:Apply staging cluster add-ons#10",
-    "name:Scan evidence for the DigitalOcean token#13",
+    "name:Scan evidence for the DigitalOcean token#14",
   ].map((stepAnchor) => ({
     file: stagingClusterAddonsWorkflow,
     jobId: stagingClusterAddonsJob,
@@ -472,6 +590,59 @@ const collectionsAnonymousOwnerRedactionDelta = [
   stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
   secretName,
   purpose: "managed-postgres-boundary",
+}));
+const discoveryStagingOwnerDelta = [
+  ["name:Configure checked staging Kubernetes context#5", "DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["name:Configure checked staging Kubernetes context#5", "SPACES_ACCESS_ID", "spaces-evidence"],
+  ["name:Configure checked staging Kubernetes context#5", "SPACES_SECRET_KEY", "spaces-evidence"],
+  ...["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((name) => [
+    "uses:./.github/actions/export-managed-postgres-authority",
+    name,
+    "managed-postgres-boundary",
+  ]),
+].map(([stepAnchor, secretName, purpose]) => ({
+  file: ".github/workflows/discovery-suggestion-staging-owner.yml",
+  jobId: "install-views",
+  stepAnchor,
+  secretName,
+  purpose,
+}));
+const discoveryReaderPreflightDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
+  (secretName) => ({
+    file: ".github/workflows/platform-discovery-reader-preflight.yml",
+    jobId: "read-acls",
+    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
+    secretName,
+    purpose: "managed-postgres-boundary",
+  }),
+);
+const discoveryStagingTempPlanDelta = [
+  ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["SPACES_ACCESS_ID", "spaces-evidence"],
+  ["SPACES_SECRET_KEY", "spaces-evidence"],
+].map(([secretName, purpose]) => ({
+  file: ".github/workflows/platform-discovery-staging-temp-plan.yml",
+  jobId: "plan-public-temp",
+  stepAnchor: "name:Read the exact staging Discovery TEMP plan#4",
+  secretName,
+  purpose,
+}));
+const discoveryStagingTempPreserveDelta = [
+  ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["SPACES_ACCESS_ID", "spaces-evidence"],
+  ["SPACES_SECRET_KEY", "spaces-evidence"],
+].map(([secretName, purpose]) => ({
+  file: ".github/workflows/platform-discovery-staging-temp-preserve.yml",
+  jobId: "preserve-temp",
+  stepAnchor: "name:Run the protected staging preservation transaction#5",
+  secretName,
+  purpose,
+}));
+const discoveryStagingReaderProvisionDelta = discoveryStagingTempPreserveDelta.map((grant) => ({
+  ...grant,
+  file: ".github/workflows/platform-discovery-staging-reader-provision.yml",
+  jobId: "provision-reader",
+  stepAnchor: "name:Run the protected staging reader provision#5",
 }));
 // #10224 reviewed delta: the staging evidence window job's and its cleanup observer's grants. Both share the
 // staging boundary and Kubernetes-context grants; only the window's three read-only Stripe steps take the key.
@@ -549,6 +720,10 @@ const reviewedRetiredVerifierRemovals = new Set([
 // supervisor-backed primitive has no provider boundary. Keep the immutable indices explicit so parity proves the
 // removal rather than silently accepting a generated count change.
 const reviewedStagingBrowserInstallRemovals = new Set([1026, 1027, 1028]);
+// The retired Catalog Integration workflow's three grants in the immutable migration input.
+const reviewedCatalogIntegrationResetRemovals = new Set([1, 2, 3]);
+// The DOKS apply confirmation validates inputs only and no longer receives infrastructure credentials.
+const reviewedDoksApplyConfirmationRemovals = new Set([143, 144, 145, 146]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -561,6 +736,8 @@ const reviewedStepInsertions = [
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 7 },
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 8 },
   { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "destroy-preview", position: 9 },
+  // #9881: validate manual inputs before any of the existing discovery steps; no grant moves to the new step.
+  { file: ".github/workflows/platform-preview-cleanup.yml", jobId: "discover-preview-cleanup", position: 1 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 28 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 52 },
   { file: ".github/workflows/platform-production.yml", jobId: "deploy-staging", position: 28 },
@@ -582,6 +759,24 @@ const reviewedStepInsertions = [
     occurrence: 6,
   },
 ];
+// #11174: cache preparation and restore shift only anchors, including the existing staging cache occurrence.
+const reviewedTerraformProviderCacheStepInsertions = [
+  ["decommission-live-plan", 3, 4],
+  ["reconcile-production-marker", 4, 5],
+  ["reconcile-managed-postgres-ca-staging", 4, 5],
+  ["reconcile-managed-postgres-ca-production", 5, 6],
+  ["deploy-staging", 9, 10],
+  ["deploy-production", 10, 11],
+].flatMap(([jobId, preparePosition, restorePosition]) => [
+  { file: workflowPath, jobId, position: preparePosition },
+  {
+    file: workflowPath,
+    jobId,
+    position: restorePosition,
+    uses: "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
+    occurrence: 1,
+  },
+]);
 const previewStateRetirementDelta = [
   ["DIGITALOCEAN_ACCESS_TOKEN", "terraform-infra"],
   ["SPACES_ACCESS_ID", "terraform-infra"],
@@ -598,7 +793,50 @@ const previewStateRetirementDelta = [
 }));
 
 function applyReviewedStepInsertions(record) {
-  return reviewedStepInsertions.reduce((current, insertion) => {
+  return applyStepInsertions(record, reviewedStepInsertions);
+}
+
+function movePreviewCleanupWorker(record) {
+  if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
+    return record;
+  }
+  // The batch download and expansion are now a separate, unprivileged job.
+  const positions = { 10: 9, 11: 7, 12: 10, 13: 11, 14: 12, 15: 13, 16: 14, 17: 15 };
+  return {
+    ...record,
+    file: ".github/workflows/platform-preview-cleanup-worker.yml",
+    stepAnchor: record.stepAnchor.replace(/^(name:.+#)(\d+)$/, (_, name, index) => name + (positions[index] ?? index)),
+  };
+}
+
+const previewCleanupWorkerCallDelta = [
+  ["CHASE_SETS_DISCORD_INVITE_URL", "application-runtime"],
+  ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
+  ["EASYPOST_API_KEY", "marketplace-ops"],
+  ["PLATFORM_ADMIN_EMAIL", "application-runtime"],
+  ["PLATFORM_ADMIN_PASSWORD", "application-runtime"],
+  ["PLATFORM_INTERNAL_AUTH_SECRET", "application-runtime"],
+  ["SPACES_ACCESS_ID", "terraform-infra"],
+  ["SPACES_SECRET_KEY", "terraform-infra"],
+  ["STRIPE_CONNECT_WEBHOOK_SECRET", "marketplace-ops"],
+  ["STRIPE_PUBLISHABLE_KEY", "marketplace-ops"],
+  ["STRIPE_SECRET_KEY", "marketplace-ops"],
+  ["STRIPE_WEBHOOK_SECRET", "marketplace-ops"],
+  ["VOYAGE_API_KEY", "marketplace-ops"],
+].map(([secretName, purpose]) => ({
+  file: ".github/workflows/platform-preview-cleanup.yml",
+  jobId: "destroy-preview",
+  stepAnchor: "uses:./.github/workflows/platform-preview-cleanup-worker.yml",
+  secretName,
+  purpose,
+}));
+
+function applyTerraformProviderCacheStepInsertions(record) {
+  return applyStepInsertions(record, reviewedTerraformProviderCacheStepInsertions);
+}
+
+function applyStepInsertions(record, insertions) {
+  return insertions.reduce((current, insertion) => {
     if (current.file !== insertion.file || current.jobId !== insertion.jobId) return current;
     const named = /^(name:.*#)(\d+)$/.exec(current.stepAnchor);
     if (named) {
@@ -974,9 +1212,13 @@ describe("managed Postgres authority source generator", () => {
     const historicalGenerated = await generateManagedPostgresAuthority(historicalRoot);
     expectParity(original, historicalGenerated);
 
-    for (const index of reviewedRetiredVerifierRemovals) expect(original.grants[index]).toBeDefined();
-    for (const index of reviewedStagingBrowserInstallRemovals) expect(original.grants[index]).toBeDefined();
-    const reviewedRemovals = new Set([...reviewedRetiredVerifierRemovals, ...reviewedStagingBrowserInstallRemovals]);
+    const reviewedRemovals = new Set([
+      ...reviewedRetiredVerifierRemovals,
+      ...reviewedStagingBrowserInstallRemovals,
+      ...reviewedCatalogIntegrationResetRemovals,
+      ...reviewedDoksApplyConfirmationRemovals,
+    ]);
+    for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
     expect(retainedOriginalGrants).toHaveLength(original.grants.length - reviewedRemovals.size);
     const generated = await generateManagedPostgresAuthority(repositoryRoot);
@@ -999,6 +1241,7 @@ describe("managed Postgres authority source generator", () => {
               : "EBAY_APPLICATION_CLIENT_SECRET",
         })),
         ...ebayReceiptLookupStagingActorDelta,
+        ...connectorStagingPersonaVerifierDelta,
         ...catalogCountPreparationDelta,
         ...idleDraftRetirementDelta,
         ...catalogCountLifecycleDelta,
@@ -1010,12 +1253,19 @@ describe("managed Postgres authority source generator", () => {
         ...credentialHealthDelta,
         ...stagingClusterAddonsDelta,
         ...collectionsAnonymousOwnerRedactionDelta,
+        ...discoveryStagingOwnerDelta,
+        ...discoveryReaderPreflightDelta,
+        ...discoveryStagingTempPlanDelta,
+        ...discoveryStagingTempPreserveDelta,
+        ...discoveryStagingReaderProvisionDelta,
         ...stagingEvidenceWindowDelta,
         ...collectionsCutoverAuthorityCaptureDelta,
         ...qualificationCleanupDelta,
         ...previewStateRetirementDelta,
       ]
         .map(applyQualificationStepInsertions)
+        .map(movePreviewCleanupWorker)
+        .concat(previewCleanupWorkerCallDelta)
         .filter(
           (record) =>
             !(
@@ -1028,7 +1278,20 @@ describe("managed Postgres authority source generator", () => {
         .concat(registryGarbageCollectionGateCredentialDelta)
         .concat(registryCleanupResolverDelta)
         .map(applyProductionMarkerMintInsertions)
-        .concat(productionMarkerAppKeyDelta),
+        .concat(productionMarkerAppKeyDelta)
+        .concat(cortenAdminImageDelta)
+        .map(applyTerraformProviderCacheStepInsertions)
+        .concat(ebaySandboxOAuthDelta)
+        .concat(stripeEndpointRotationDelta)
+        .concat(catalogCompletionManifestDelta)
+        .concat(cortenMarketplaceImageDelta)
+        .filter(
+          (record) =>
+            !cortenPilotImagesJobRemovals.some((removal) => JSON.stringify(removal) === JSON.stringify(record)),
+        )
+        .concat(cortenPilotImagesJobDelta)
+        .concat(postgresConvergencePreflightDelta)
+        .concat(discoveryImagePublisherDelta),
     };
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
@@ -1056,6 +1319,7 @@ describe("managed Postgres authority source generator", () => {
     expect(repeatedIndex).toBeGreaterThan(0);
     const mutations = [
       { ...generated, grants: generated.grants.slice(1) },
+      { ...generated, grants: [...generated.grants, original.grants[143]] },
       { ...generated, grants: [...generated.grants, grant({ secretName: "SYNTHETIC_EXTRA_SECRET" })] },
       { ...generated, grants: generated.grants.filter((_, index) => index !== repeatedIndex) },
       { ...generated, grants: [...generated.grants, generated.grants[repeatedIndex]] },

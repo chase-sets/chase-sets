@@ -1,17 +1,12 @@
 import { readApiErrorMessage } from "@chase-sets/http/responses";
 import { createForwardedAuthFetch, resolveRequestApiBaseUrl } from "@chase-sets/platform-runtime/http";
-import type {
-  ChannelCommandResult,
-  ChannelPublicationConnectionDetail,
-  ChannelPublicationConnectionSummary,
-  ChannelPublicationSettings,
-} from "../../features/listing-composition/domain/contracts";
 import {
   channelConnectionStatuses,
   type ChannelConnectionPage,
   type ChannelConnectionStatus,
   type PublicChannelConnection,
 } from "../../features/connections/domain/contracts";
+import type { ChannelProviderIdentity } from "../../features/publication-port/domain/contracts";
 
 export {
   channelConnectionStatuses,
@@ -19,15 +14,6 @@ export {
   type ChannelConnectionStatus,
   type PublicChannelConnection,
 };
-
-export class ChannelsPublicationApiError extends Error {
-  public constructor(
-    public readonly status: number,
-    public readonly body: unknown,
-  ) {
-    super(readApiErrorMessage(body, `Channels API error ${status}`));
-  }
-}
 
 export class ChannelsConnectionsApiError extends Error {
   public constructor(
@@ -53,6 +39,31 @@ export function createChannelsConnectionsRequestApiClient(request: Request) {
     return body as T;
   }
   return {
+    async listConnectableProviders(): Promise<readonly ChannelProviderIdentity[]> {
+      const result = await json<unknown>("/providers");
+      if (typeof result !== "object" || result === null || Array.isArray(result) || !("items" in result)) {
+        throw new ChannelsConnectionsApiError(200, result);
+      }
+      const items = result.items;
+      if (!Array.isArray(items)) throw new ChannelsConnectionsApiError(200, result);
+      for (const item of items) {
+        const record = item as Record<string, unknown>;
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          Array.isArray(item) ||
+          Object.keys(item).some((key) => !["providerKey", "environment"].includes(key)) ||
+          typeof record.providerKey !== "string" ||
+          record.providerKey.length < 1 ||
+          record.providerKey.length > 64 ||
+          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(record.providerKey) ||
+          (record.environment !== "sandbox" && record.environment !== "production")
+        ) {
+          throw new ChannelsConnectionsApiError(200, result);
+        }
+      }
+      return items as readonly ChannelProviderIdentity[];
+    },
     listConnections(
       query: Readonly<{ cursor?: string; status?: ChannelConnectionStatus; limit?: number }> = {},
     ): Promise<ChannelConnectionPage> {
@@ -74,62 +85,6 @@ export function createChannelsConnectionsRequestApiClient(request: Request) {
     },
     disconnectConnection(connectionId: string): Promise<PublicChannelConnection> {
       return json(`/${encodeURIComponent(connectionId)}/disconnect`, { method: "POST" });
-    },
-  };
-}
-
-export function createChannelsPublicationRequestApiClient(request: Request) {
-  const baseUrl = resolveRequestApiBaseUrl(request, "/api/channels/publication");
-  const fetch = createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "channels" });
-  async function json<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${baseUrl}${path}`, {
-      ...init,
-      headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw new ChannelsPublicationApiError(response.status, body);
-    return body as T;
-  }
-  return {
-    async listConnections(): Promise<readonly ChannelPublicationConnectionSummary[]> {
-      const result = await json<{ items: readonly ChannelPublicationConnectionSummary[] }>("");
-      return result.items;
-    },
-    getConnection(connectionId: string, cursor?: string | null): Promise<ChannelPublicationConnectionDetail> {
-      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      return json(`/${encodeURIComponent(connectionId)}${query}`);
-    },
-    replaceSettings(
-      connectionId: string,
-      settings: ChannelPublicationSettings,
-      expectedStreamVersion: number,
-    ): Promise<ChannelCommandResult> {
-      return json(`/${encodeURIComponent(connectionId)}/settings`, {
-        method: "PUT",
-        body: JSON.stringify({ settings, expectedStreamVersion }),
-      });
-    },
-    decideMapping(
-      input: Readonly<{
-        connectionId: string;
-        dimension: string;
-        sourceKey: string;
-        decision: string;
-        targetKey: string | null;
-        expectedStreamVersion: number;
-      }>,
-    ): Promise<ChannelCommandResult> {
-      return json(
-        `/${encodeURIComponent(input.connectionId)}/mappings/${encodeURIComponent(input.dimension)}/${encodeURIComponent(input.sourceKey)}/decision`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            decision: input.decision,
-            targetKey: input.targetKey,
-            expectedStreamVersion: input.expectedStreamVersion,
-          }),
-        },
-      );
     },
   };
 }

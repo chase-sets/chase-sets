@@ -1,0 +1,52 @@
+{
+  "slice": "components",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/components/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/components/ui/localization/locales/en/routes.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own components feature behavior, read models, and UI contracts for the catalog context.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "components",
+        "routePath": "components",
+        "fileExport": "./routes/admin/components",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "components-detail",
+        "routePath": "components/:id",
+        "fileExport": "./routes/admin/components-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "components",
+    "label": "Components",
+    "icon": "package",
+    "href": "/components",
+    "order": 30,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

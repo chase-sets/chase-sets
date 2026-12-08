@@ -450,13 +450,14 @@ export function MarketplaceListingCreatePage({
   evidenceReadinessApiUrl?: string;
   backHref?: string;
 }) {
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
   const [inventoryItemId, setInventoryItemId] = useState(createForm?.inventoryItemId?.trim() ?? "");
   const [priceAmount, setPriceAmount] = useState(createForm?.priceAmount?.trim() ?? "");
   const [priceCurrencyCode, setPriceCurrencyCode] = useState(createForm?.priceCurrencyCode?.trim() ?? "");
   const [evidenceReadiness, setEvidenceReadiness] = useState(initialEvidenceReadiness ?? null);
   const [evidenceReadinessPending, setEvidenceReadinessPending] = useState(false);
   const selectedInventory = selectedInventorySummary(inventoryItems, inventoryItemId);
-  const selectedInventoryBlocksPublication =
+  const selectedInventoryBlocksCreation =
     selectedInventory !== null && selectedInventory.product_measure_snapshot === null;
   const hasInventory = inventoryItems.length > 0;
   const [catalogPicker, dispatchCatalogPicker] = useReducer(
@@ -578,6 +579,7 @@ export function MarketplaceListingCreatePage({
             spacing="none"
             method="post"
             encType="multipart/form-data"
+            onChange={() => setIdempotencyKey(crypto.randomUUID())}
             onSubmit={(event) => {
               const photos = new FormData(event.currentTarget).getAll("evidence");
               if (photos.some((photo) => photo instanceof File && photo.size > 0)) {
@@ -605,15 +607,14 @@ export function MarketplaceListingCreatePage({
                   }
                 />
               ) : null}
-              {selectedInventoryBlocksPublication ? (
+              {selectedInventoryBlocksCreation ? (
                 <MarketplaceNotice
                   tone="warning"
                   title={t("marketplace.features.listings.ui.listingCreatePage.shipping.measure.missing")}
-                  description={t(
-                    "marketplace.features.listings.ui.listingCreatePage.publish.requires.shipping.measure",
-                  )}
+                  description={t("marketplace.features.listings.api.route.error.shippingMeasureMissing")}
                 />
               ) : null}
+              <HiddenInput name="idempotencyKey" value={idempotencyKey} />
               <HiddenInput type="hidden" name="catalogItemId" value={submittedCatalogItemId} />
               <HiddenInput type="hidden" name="selectedOptions" value={serializedSelectedOptions} />
               <Grid columns={{ base: 1, lg: 2 }} gap={5}>
@@ -844,7 +845,7 @@ export function MarketplaceListingCreatePage({
                   value="create-and-publish-listing"
                   disabled={
                     catalogSelectionBlocksMutation ||
-                    selectedInventoryBlocksPublication ||
+                    selectedInventoryBlocksCreation ||
                     !evidenceReadiness?.coverage.complete
                   }
                 >
@@ -864,7 +865,7 @@ export function MarketplaceListingCreatePage({
                   name="intent"
                   value="create-listing"
                   tone="ghost"
-                  disabled={catalogSelectionBlocksMutation}
+                  disabled={catalogSelectionBlocksMutation || selectedInventoryBlocksCreation}
                 >
                   {t("marketplace.features.listings.ui.listingCreatePage.save.as.draft")}
                 </Button>

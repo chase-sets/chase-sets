@@ -1,7 +1,7 @@
+import type { CatalogDailyImportPreview } from "../../../api/admin/daily-import-preview";
 import { Accordion, ProgressiveDisclosure, WorkbenchStack, WorkbenchText } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
-import type { SourceObservationIntegrationImportPreview } from "../../contracts";
 import type { CatalogPrimaryWorkbenchCommandFeedback } from "../../primary-workbench-command-feedback";
 import { CatalogIntegrationImportJobsModule } from "../import-jobs/import-jobs-module";
 import { CatalogIntegrationSourceObservationReviewModule } from "../source-observation-review/source-observation-review-module";
@@ -17,7 +17,6 @@ import {
   DailyHealthStatusIndicator,
   WorkspaceBlockerPanel,
 } from "./workbench-formatting";
-import { CatalogIntegrationCommandActionProvider } from "./command-action-context";
 
 // The daily import-to-promotion workspace, framed as an explicit three-stage
 // linear flow: Run sync -> Review changes -> Create / update items. The stepper
@@ -25,6 +24,7 @@ import { CatalogIntegrationCommandActionProvider } from "./command-action-contex
 // others collapse to a summary. Jobs and command-plan detail render as supporting
 // context inside their stage, and the promotion preview is folded into the inline
 // confirmation of the create/update action (no separate stale-able preview step).
+// Its forms target the owning page's CatalogIntegrationCommandActionProvider path.
 export function CatalogIntegrationImportToPromotionWorkspace({
   readModel,
   aliasVisibility = null,
@@ -33,7 +33,6 @@ export function CatalogIntegrationImportToPromotionWorkspace({
   deferredImportPreview = null,
   deferredCatalogSyncRun = null,
   deferredScopeSyncState = null,
-  commandActionPath = null,
   showSourceScopeWorkset = true,
 }: Readonly<{
   readModel: CatalogPrimaryWorkbenchReadModel;
@@ -44,10 +43,9 @@ export function CatalogIntegrationImportToPromotionWorkspace({
   aliasVisibility?: React.ReactNode;
   commandFeedback?: CatalogPrimaryWorkbenchCommandFeedback | null;
   deferredSourceOptions?: Promise<CatalogPrimaryWorkbenchReadModel["sourceOptions"]> | null;
-  deferredImportPreview?: Promise<SourceObservationIntegrationImportPreview | null> | null;
+  deferredImportPreview?: Promise<CatalogDailyImportPreview> | null;
   deferredCatalogSyncRun?: Promise<CatalogSyncRun | null> | null;
   deferredScopeSyncState?: Promise<readonly CatalogScopeSyncUnitStateReadModel[] | null> | null;
-  commandActionPath?: string | null;
   showSourceScopeWorkset?: boolean;
 }>) {
   const {
@@ -104,10 +102,12 @@ export function CatalogIntegrationImportToPromotionWorkspace({
         </ProgressiveDisclosure>
       </WorkbenchStack>
     ),
-    "create-items": <CatalogIntegrationCreateItemsStage readModel={readModel} />,
+    "create-items": (
+      <CatalogIntegrationCreateItemsStage readModel={readModel} selectedObservationIds={[...selectedObservationKeys]} />
+    ),
   };
 
-  const workspace = (
+  return (
     <WorkbenchStack>
       {/* Governance (denied/stopped) and health (degraded/blocked) are genuinely
           distinct signals — each fires only on its specific signal and renders
@@ -154,13 +154,5 @@ export function CatalogIntegrationImportToPromotionWorkspace({
         }))}
       />
     </WorkbenchStack>
-  );
-
-  return commandActionPath ? (
-    <CatalogIntegrationCommandActionProvider actionPath={commandActionPath}>
-      {workspace}
-    </CatalogIntegrationCommandActionProvider>
-  ) : (
-    workspace
   );
 }

@@ -13,7 +13,12 @@ import {
   type ReportedContentActionId,
   type TypedUlid,
 } from "../../primitives/typed-ids";
-import type { MarketplaceReviewScoringDispositionProjectedV1Payload } from "../review-scoring-facts";
+import type {
+  MarketplaceReviewScoringDispositionProjectedV1Payload,
+  MarketplaceReviewScoringDisposition,
+  MarketplaceReviewScoringReasonCode,
+  MarketplaceReviewScoringSourceFactVersion,
+} from "../review-scoring-facts";
 import type { ReviewOpportunityChangedV1 } from "../review-opportunity-facts";
 import type { EmptyEventPayload } from "./event-core";
 import type {
@@ -39,6 +44,8 @@ export type MarketplaceOfferAcceptedPayload = Readonly<{
   sellerAccountId: AccountId;
   listingId: string;
   inventoryItemId: string;
+  /** Inventory Item stream version Marketplace relied on for this acceptance. */
+  inventoryItemVersion?: number;
   listingVersion: number;
   catalogItemId: string;
   productId: string;
@@ -211,6 +218,31 @@ export type MarketplaceListingPriceUpdatedPayload = Readonly<{
   termsAgreementId: string | null;
   termsResolvedAt: string;
   feeLocks: readonly MarketplaceListingFeeLockPayload[];
+}>;
+
+export type MarketplaceListingPublishedPayload = Readonly<{
+  /** Absent on historical empty or nested-only publication events. */
+  listingId?: string;
+  sellerAccountId?: AccountId;
+  publishedAt?: string;
+  csatOutcomeFact?: JsonValue;
+}>;
+
+export type MarketplaceReviewSubmittedPayload = Readonly<{
+  reviewId: string;
+  orderId: string;
+  authorAccountId: AccountId;
+  subjectAccountId: AccountId;
+  authorRole: "buyer" | "seller";
+  rating: number;
+  feedback: string | null;
+  submittedAt: string;
+  reviewWindowExpiresAt: string;
+  scoringDisposition?: MarketplaceReviewScoringDisposition;
+  scoringReasonCode?: MarketplaceReviewScoringReasonCode;
+  scoringPolicyVersion?: string;
+  scoringSourceFactVersions?: readonly MarketplaceReviewScoringSourceFactVersion[];
+  scoringOperationalSignal?: "responsibility-missing" | "responsibility-unrecognized" | null;
 }>;
 
 /** Historical creation facts are unchanged; channel-only facts use a closed, versioned record. */
@@ -498,6 +530,21 @@ export type MarketplaceSellerListingAvailabilityPayload = Readonly<{
   accountId: AccountId;
 }>;
 
+type MarketplaceSellerOffersDisabledPayload = MarketplaceSellerListingAvailabilityPayload &
+  Readonly<{
+    reasonCategory: "travel" | "audit" | "operations" | "other" | null;
+    availableAgainOn: string | null;
+    availableAgainAt: string | null;
+    disabledAt: string;
+    disabledBy: "seller" | "scheduled";
+  }>;
+
+type MarketplaceSellerOffersEnabledPayload = MarketplaceSellerListingAvailabilityPayload &
+  Readonly<{
+    enabledAt: string;
+    enabledBy: "seller" | "scheduled";
+  }>;
+
 /** Closed provenance of a Listing Enforcement Action; the source grants no permission. */
 export const marketplaceListingEnforcementSources = ["operator-unlist", "automatic-report-threshold"] as const;
 
@@ -768,13 +815,66 @@ export function parseMarketplaceReportSubmittedPayload(value: unknown): Marketpl
   };
 }
 
+export type MarketplaceListingPriceTarget =
+  | Readonly<{ kind: "native-marketplace" }>
+  | Readonly<{ kind: "channel-connection"; connectionId: string }>;
+export type MarketplaceListingPriceDecision =
+  | Readonly<{ kind: "seller-reference" }>
+  | Readonly<{
+      kind: "pricing-evaluation";
+      evaluationId: string;
+      evaluationRevision: string;
+      basePriceRevision: number;
+      standingAuthorizationId: string;
+      standingAuthorizationRevision: string;
+    }>;
+export type AcceptedListingTargetPriceV1 = Readonly<{
+  schemaVersion: 1;
+  accountId: string;
+  listingId: string;
+  target: MarketplaceListingPriceTarget;
+  priceAmount: string;
+  priceCurrencyCode: string;
+  targetPriceRevision: number;
+  listingRevision: number;
+  acceptedByUserId: string;
+  acceptedAt: string;
+  sourceEventId: string;
+  decision: MarketplaceListingPriceDecision;
+  connectionAuthority: Readonly<{
+    connectionId: string;
+    providerKey: string;
+    environment: "sandbox" | "production";
+    identityRevision: number;
+  }> | null;
+}>;
+
+export type OfferPaymentAuthorizationChanged = Readonly<{
+  buyerAccountId: string;
+  state: "none" | "active" | "payment-method-unavailable" | "held" | "revoked";
+  available: boolean;
+  streamVersion: number;
+}>;
+
 export type MarketplaceEventPayloads = Readonly<{
+  "marketplace.offer-payment-authorization.changed": OfferPaymentAuthorizationChanged;
+  "marketplace.listing.target-price-accepted": Readonly<{
+    schemaVersion: 1;
+    acceptedTargetPrice: AcceptedListingTargetPriceV1;
+  }>;
+  "marketplace.listing.channel-activated": Readonly<{
+    schemaVersion: 1;
+    connectionId: string;
+    targetPriceRevision: number;
+    allocationRevision: number;
+  }>;
   "marketplace.review-opportunity.changed.v1": ReviewOpportunityChangedV1;
   "marketplace.listing.created": MarketplaceListingCreatedPayload;
   "marketplace.listing.price-updated": MarketplaceListingPriceUpdatedPayload;
   "marketplace.listing.quantity-cap-updated": MarketplaceListingQuantityCapUpdatedPayload;
   "marketplace.listing.purchase-limits-updated": MarketplaceListingPurchaseLimitsUpdatedPayload;
-  "marketplace.listing.published": EmptyEventPayload;
+  "marketplace.listing.certification-number-set": Readonly<{ certificationNumber: string }>;
+  "marketplace.listing.published": MarketplaceListingPublishedPayload;
   "marketplace.listing.paused": Readonly<{
     reason?: "seller" | "policy-input-missing" | "channel-inbound-dark" | "inventory-capacity";
     inventoryCapacityRecoveryBlock?:
@@ -791,11 +891,14 @@ export type MarketplaceEventPayloads = Readonly<{
   "marketplace.listing.withdrawn": EmptyEventPayload;
   "marketplace.seller-listing-availability.disabled": MarketplaceSellerListingAvailabilityPayload;
   "marketplace.seller-listing-availability.enabled": MarketplaceSellerListingAvailabilityPayload;
+  "marketplace.seller-listing-availability.offers-disabled": MarketplaceSellerOffersDisabledPayload;
+  "marketplace.seller-listing-availability.offers-enabled": MarketplaceSellerOffersEnabledPayload;
   "marketplace.report.submitted": MarketplaceReportSubmittedPayload;
   "platform-operations.reported-content.action-recorded": PlatformOperationsReportedContentActionRecordedPayload;
   "platform-operations.reported-content.listing-removal-directed": PlatformOperationsListingRemovalDirectedPayload;
   "platform-operations.risk-alert.action-recorded": PlatformOperationsRiskAlertActionRecordedPayload;
   "marketplace.offer.accepted": MarketplaceOfferAcceptedPayload;
+  "marketplace.review.submitted": MarketplaceReviewSubmittedPayload;
   "marketplace.offer.submitted": MarketplaceOfferSubmittedPayload;
   "marketplace.offer.price-updated": MarketplaceOfferPriceUpdatedPayload;
   "marketplace.offer.paused": MarketplaceOfferLifecyclePayload;

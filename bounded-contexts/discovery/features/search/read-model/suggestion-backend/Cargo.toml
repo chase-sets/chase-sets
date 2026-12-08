@@ -1,0 +1,26 @@
+[package]
+name = "chase-sets-discovery-suggestions"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["dep:chase-sets-managed-postgres", "dep:tokio"]
+
+[dependencies]
+chase-sets-managed-postgres = { path = "../../../../../../infrastructure/event-core-postgres/native", optional = true }
+http = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync"], optional = true }
+# Match the incumbent Node runtime's Unicode 17 normalization tables.
+unicode-normalization = "=0.1.25"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "native_suggestion_parity"
+required-features = ["native-postgres"]

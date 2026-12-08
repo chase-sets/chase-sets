@@ -334,7 +334,13 @@ variable "observability_otlp_headers" {
 variable "postgres_version" {
   type        = string
   default     = "16"
-  description = "Latest supported Postgres version that supports required extensions; keep 16 as the known local-compatible fallback."
+  description = "Major version of the production managed Postgres cluster."
+}
+
+variable "staging_postgres_version" {
+  type        = string
+  default     = "18"
+  description = "Major version of the staging managed Postgres cluster. Upgrade and verify staging before changing production."
 }
 
 variable "database_size" {

@@ -2,6 +2,7 @@ import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import type { PricingHostPorts } from "@chase-sets/pricing/server";
+import { MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION } from "@chase-sets/settlement/server";
 import type { BcApiModule, BcEventSubscription } from "@chase-sets/bounded-context-module";
 import {
   buildProjectionInterestIndex,
@@ -20,7 +21,7 @@ import {
   type WorkerHostRuntimeProfile,
 } from "@chase-sets/platform-runtime/worker";
 import { describe, expect, it } from "vitest";
-import { workerContextRegistry } from "../src/generated/worker-context-registry";
+import { workerContextRegistry } from "../src/context-registry";
 import {
   assertWorkerAssembly,
   assertWorkerMembership,
@@ -689,6 +690,109 @@ describe("platform worker projection wake interest graph", () => {
     }
   });
 
+  it("runs Discovery's policy document projection over Discovery's own policy tables", () => {
+    const policyEventTypes = ["platform-policy.document.created", "platform-policy.document.revised"];
+    const runtime = createPlatformWorkerHost();
+    const runners = runtime.subscriptionRunners.filter(
+      (runner) =>
+        runner.targetContextName === "discovery" && runner.projectionName === "platform-policy-document-projection",
+    );
+    expect(runners).toHaveLength(1);
+    expect(runners[0]).toMatchObject({
+      sourceContextName: "discovery",
+      checkpointKey: "platform-policy-document-projection:discovery:v1",
+      subscriptionName: "discovery.platform-policy-document-projection",
+      subscriptionVersion: 1,
+      eventTypes: policyEventTypes,
+      streamPrefixes: ["platform-policy.document-"],
+    });
+    for (const eventType of policyEventTypes) {
+      expect(runners[0]?.handlers?.[eventType]).toBeTypeOf("function");
+    }
+
+    const index = buildPlatformWorkerProjectionWakeRelayInterestIndex();
+    const entries = index.entries.filter(
+      (entry) =>
+        entry.targetContextName === "discovery" && entry.projectionName === "platform-policy-document-projection",
+    );
+    expect(entries).toHaveLength(1);
+    const [entry] = entries;
+    expect(entry).toMatchObject({
+      sourceContextName: "discovery",
+      checkpointKey: "platform-policy-document-projection:discovery:v1",
+      subscriptionName: "discovery.platform-policy-document-projection",
+      owner: "Discovery",
+      ownedTables: ["platform_policy_document_history", "platform_policy_documents"],
+      eventTypes: policyEventTypes,
+      streamPrefixes: ["platform-policy.document-"],
+    });
+    for (const eventType of policyEventTypes) {
+      // A policy revision written to Discovery's store wakes Discovery's projection and no other context's.
+      const interested = lookupProjectionInterests(index, { sourceContextName: "discovery", eventType });
+      expect(interested).toContain(entry);
+      expect(
+        interested.filter((candidate) => candidate.projectionName === "platform-policy-document-projection"),
+      ).toEqual([entry]);
+      expect(lookupProjectionInterests(index, { sourceContextName: "marketplace", eventType })).not.toContain(entry);
+    }
+    expect(
+      lookupProjectionInterests(index, {
+        sourceContextName: "discovery",
+        eventType: "discovery.product-alert.created",
+      }),
+    ).not.toContain(entry);
+  });
+
+  it("runs Ordering's policy document projection over Ordering's own policy tables", () => {
+    const policyEventTypes = ["platform-policy.document.created", "platform-policy.document.revised"];
+    const runtime = createPlatformWorkerHost();
+    const runners = runtime.subscriptionRunners.filter(
+      (runner) =>
+        runner.targetContextName === "ordering" && runner.projectionName === "platform-policy-document-projection",
+    );
+    expect(runners).toHaveLength(1);
+    expect(runners[0]).toMatchObject({
+      sourceContextName: "ordering",
+      checkpointKey: "platform-policy-document-projection:ordering:v1",
+      subscriptionName: "ordering.platform-policy-document-projection",
+      subscriptionVersion: 1,
+      eventTypes: policyEventTypes,
+      streamPrefixes: ["platform-policy.document-"],
+    });
+    for (const eventType of policyEventTypes) {
+      expect(runners[0]?.handlers?.[eventType]).toBeTypeOf("function");
+    }
+
+    const index = buildPlatformWorkerProjectionWakeRelayInterestIndex();
+    const entries = index.entries.filter(
+      (entry) =>
+        entry.targetContextName === "ordering" && entry.projectionName === "platform-policy-document-projection",
+    );
+    expect(entries).toHaveLength(1);
+    const [entry] = entries;
+    expect(entry).toMatchObject({
+      sourceContextName: "ordering",
+      checkpointKey: "platform-policy-document-projection:ordering:v1",
+      subscriptionName: "ordering.platform-policy-document-projection",
+      owner: "Ordering",
+      ownedTables: ["platform_policy_document_history", "platform_policy_documents"],
+      eventTypes: policyEventTypes,
+      streamPrefixes: ["platform-policy.document-"],
+    });
+    for (const eventType of policyEventTypes) {
+      // A Shipping Rates revision written to Ordering's store wakes Ordering's projection and no other context's.
+      const interested = lookupProjectionInterests(index, { sourceContextName: "ordering", eventType });
+      expect(interested).toContain(entry);
+      expect(
+        interested.filter((candidate) => candidate.projectionName === "platform-policy-document-projection"),
+      ).toEqual([entry]);
+      expect(lookupProjectionInterests(index, { sourceContextName: "payments", eventType })).not.toContain(entry);
+    }
+    expect(
+      lookupProjectionInterests(index, { sourceContextName: "ordering", eventType: "ordering.order.created" }),
+    ).not.toContain(entry);
+  });
+
   it("assembles the conditional owner's runner only where its source is mounted", () => {
     const extensions = syntheticConditionalWorkerExtension();
     for (const profile of ["public", "proof", "landing"] as const) {
@@ -947,7 +1051,14 @@ function createPlatformWorkerHost(
       moneyMovementGateway: createFakeMoneyMovementGateway(),
       operationsRecorder: { record: () => undefined },
       postageLabelProvider: createSandboxPostageLabelProvider(),
-      draftListingCreator: { createDraftListings: async () => [] },
+      ...(runtimeProfile === "landing"
+        ? {}
+        : {
+            marketplaceLabelPostageActivation: {
+              policyVersion: MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION,
+              activatedAt: parseIsoUtcTimestamp("2026-06-26T12:00:00.000Z"),
+            },
+          }),
       // Real-registry composition: the worker states the Ordering
       // cleanup-authority capability explicitly as not-mounted (#7222).
       inventoryCleanupAuthority: { kind: "not-mounted" },

@@ -57,6 +57,7 @@ type SellerListingAvailabilityPageRow = {
   away_window_starts_at: string | null;
   away_window_ends_at: string | null;
   away_window_reason_category: string | null;
+  away_window_scope: string;
   updated_at: string;
 };
 
@@ -144,6 +145,13 @@ class ProjectionDb implements PgQueryable {
       return { rows: updated as Row[], rowCount: updated.length };
     }
 
+    if (sql.includes("UPDATE marketplace_listing_pages") && sql.includes("SET graded_card = jsonb_set")) {
+      const row = this.listings.get(String(values[0]));
+      if (!row) return { rows: [], rowCount: 0 };
+      row.graded_card = { ...(row.graded_card as object), certificationNumber: values[1] };
+      row.updated_at = String(values[2]);
+      return { rows: [], rowCount: 1 };
+    }
     if (sql.includes("UPDATE marketplace_listing_pages") && sql.includes("SET status = 'active'")) {
       const row = this.listings.get(String(values[0]));
       if (!row) {
@@ -219,7 +227,15 @@ class ProjectionDb implements PgQueryable {
       return { rows: [], rowCount: 1 };
     }
 
-    if (sql.includes("INSERT INTO marketplace_seller_listing_availability_pages (") && sql.includes("'unavailable'")) {
+    if (
+      sql.includes("INSERT INTO marketplace_seller_listing_availability_pages AS availability (") &&
+      sql.includes("VALUES ($1, 'unavailable', $2, $3, $4, $5, NULL, NULL, NULL, NULL, $6)")
+    ) {
+      const existing = this.sellerListingAvailability.get(String(values[0]));
+      const offersWindow =
+        values[6] === true && (existing?.away_window_scope === "offers" || existing?.away_window_scope === "both")
+          ? existing
+          : undefined;
       const row: SellerListingAvailabilityPageRow = {
         account_id: String(values[0]),
         status: "unavailable",
@@ -228,10 +244,10 @@ class ProjectionDb implements PgQueryable {
         available_again_at: values[3] === null ? null : String(values[3]),
         disabled_at: String(values[4]),
         enabled_at: null,
-        // A disable (manual or scheduled) consumes any pending Away Window.
-        away_window_starts_at: null,
-        away_window_ends_at: null,
-        away_window_reason_category: null,
+        away_window_starts_at: offersWindow?.away_window_starts_at ?? null,
+        away_window_ends_at: offersWindow?.away_window_ends_at ?? null,
+        away_window_reason_category: offersWindow?.away_window_reason_category ?? null,
+        away_window_scope: offersWindow ? "offers" : "listings",
         updated_at: String(values[5]),
       };
       this.sellerListingAvailability.set(row.account_id, row);
@@ -239,6 +255,7 @@ class ProjectionDb implements PgQueryable {
     }
 
     if (sql.includes("INSERT INTO marketplace_seller_listing_availability_pages (") && sql.includes("'available'")) {
+      const existing = this.sellerListingAvailability.get(String(values[0]));
       const row: SellerListingAvailabilityPageRow = {
         account_id: String(values[0]),
         status: "available",
@@ -247,9 +264,10 @@ class ProjectionDb implements PgQueryable {
         available_again_at: null,
         disabled_at: null,
         enabled_at: String(values[1]),
-        away_window_starts_at: null,
-        away_window_ends_at: null,
-        away_window_reason_category: null,
+        away_window_starts_at: existing?.away_window_starts_at ?? null,
+        away_window_ends_at: existing?.away_window_ends_at ?? null,
+        away_window_reason_category: existing?.away_window_reason_category ?? null,
+        away_window_scope: existing?.away_window_scope ?? "listings",
         updated_at: String(values[2]),
       };
       this.sellerListingAvailability.set(row.account_id, row);
@@ -302,7 +320,8 @@ class ProjectionDb implements PgQueryable {
         away_window_starts_at: isCancel ? null : values[1] === null ? null : String(values[1]),
         away_window_ends_at: isCancel ? null : values[2] === null ? null : String(values[2]),
         away_window_reason_category: isCancel ? null : values[3] === null ? null : String(values[3]),
-        updated_at: String(isCancel ? values[1] : values[4]),
+        away_window_scope: isCancel ? "listings" : String(values[4]),
+        updated_at: String(isCancel ? values[1] : values[5]),
       };
       this.sellerListingAvailability.set(row.account_id, row);
       return { rows: [], rowCount: 1 };
@@ -384,7 +403,7 @@ const productMeasureSnapshot = {
   unitWidthInches: 2.5,
   unitHeightInches: 0.01,
   unitWeightOunces: 0.1,
-  physicalFlags: ["raw-card"],
+  physicalFlags: ["bendable"],
   stackBehavior: "stackable-thickness",
   source: "profile",
   confidence: "measured",
@@ -471,6 +490,27 @@ function event(
 }
 
 describe("marketplace listing projection", () => {
+  it("projects the new certification number without changing the grading company or grade", async () => {
+    const db = new ProjectionDb();
+    const gradedCard = {
+      gradingCompany: "PSA",
+      grade: "10",
+      certificationNumber: null,
+      population: null,
+      conditionDescriptors: [],
+    };
+    db.listings.set("lst_graded", listingPage({ listing_id: "lst_graded", graded_card: gradedCard }));
+    const handlers = buildMarketplaceListingProjectionHandlers(db);
+    await handlers["marketplace.listing.certification-number-set"]!(
+      event(
+        "marketplace.listing.certification-number-set",
+        { certificationNumber: "00123456" },
+        "marketplace.listing-lst_graded",
+        2,
+      ),
+    );
+    expect(db.listings.get("lst_graded")?.graded_card).toEqual({ ...gradedCard, certificationNumber: "00123456" });
+  });
   it("writes explicit capacity provenance and the durable recovery condition, clearing both on publication", async () => {
     const db = new ProjectionDb();
     db.listings.set("lst_capacity", listingPage({ listing_id: "lst_capacity" }));
@@ -1062,6 +1102,8 @@ describe("marketplace listing projection", () => {
       away_window_starts_at: "2026-07-20T05:00:00.000Z",
       away_window_ends_at: "2026-07-27T05:00:00.000Z",
       away_window_reason_category: "travel",
+      away_window_scope: "listings",
+      updated_at: "2026-05-09T00:01:00.000Z",
     });
   });
 
@@ -1101,7 +1143,10 @@ describe("marketplace listing projection", () => {
     });
   });
 
-  it("clears the pending away window's columns when the disable that consumes it is projected", async () => {
+  it.each([
+    { name: "clears the pending window when a disable consumes it", preserveOtherSide: undefined },
+    { name: "keeps the Offers window when only Listings are disabled", preserveOtherSide: true },
+  ])("$name", async ({ preserveOtherSide }) => {
     const db = new ProjectionDb();
     const handlers = buildMarketplaceListingProjectionHandlers(db);
 
@@ -1113,6 +1158,7 @@ describe("marketplace listing projection", () => {
           startsAt: "2026-07-20T05:00:00.000Z",
           endsAt: "2026-07-27T05:00:00.000Z",
           reasonCategory: "travel",
+          scope: "both",
           scheduledAt: "2026-07-13T12:00:00.000Z",
         },
         "marketplace.seller-listing-availability-acc_seller",
@@ -1128,6 +1174,7 @@ describe("marketplace listing projection", () => {
           availableAgainAt: "2026-07-27T05:00:00.000Z",
           disabledAt: "2026-07-20T05:00:00.000Z",
           disabledBy: "scheduled",
+          ...(preserveOtherSide ? { preserveOtherSide } : {}),
         },
         "marketplace.seller-listing-availability-acc_seller",
       ),
@@ -1135,9 +1182,10 @@ describe("marketplace listing projection", () => {
 
     expect(db.sellerListingAvailability.get("acc_seller")).toMatchObject({
       status: "unavailable",
-      away_window_starts_at: null,
-      away_window_ends_at: null,
-      away_window_reason_category: null,
+      away_window_starts_at: preserveOtherSide ? "2026-07-20T05:00:00.000Z" : null,
+      away_window_ends_at: preserveOtherSide ? "2026-07-27T05:00:00.000Z" : null,
+      away_window_reason_category: preserveOtherSide ? "travel" : null,
+      away_window_scope: preserveOtherSide ? "offers" : "listings",
     });
   });
 });

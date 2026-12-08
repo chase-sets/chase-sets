@@ -14,13 +14,21 @@ import type {
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createSupportRequestRuntime } from "./runtime";
 import { evidenceActor } from "../domain/evidence-access-policy.test-support";
-import { actorContext, operationsResponseFixture, responseCases } from "./participant-attempt.test-support";
+import {
+  actorContext,
+  operationsResponseFixture,
+  responseCases,
+  legacyCsatResolutionFixture,
+  attemptId,
+  responseSeller,
+} from "./participant-attempt.test-support";
 import {
   attachmentManifestReferences,
   attachmentOperationStreamId,
   createAttachmentManifest,
 } from "../domain/attachment-operation";
 import { getSupportResponsibilityReasonDefinitions } from "../domain/responsibility";
+import { PLATFORM_REMEDY_LAUNCH_POLICY_VALUE } from "../domain/platform-remedy-policy";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
   const checkpoints = new Map<string, GlobalPosition>();
@@ -321,6 +329,17 @@ describe("operations response preservation", () => {
 });
 
 describe("support request runtime", () => {
+  it("platform-operations replays a stream with legacy CSAT events through the runtime visibility reader", async () => {
+    const f = await legacyCsatResolutionFixture();
+    await expect(f.lookup("record-response", f.body, f.id, attemptId, responseSeller)).resolves.toEqual({
+      outcome: "committed",
+      actionKind: "record-response",
+      result: f.result,
+    });
+    expect(f.allEvents.filter((event) => event.eventType === "platform-operations.csat-outcome-fact.v1")).toHaveLength(
+      1,
+    );
+  });
   it("opens, evidences, and resolves an Honor Offline case idempotently", async () => {
     const db = {
       query: vi.fn(async (sql: string) => {
@@ -863,6 +882,57 @@ describe("support request runtime", () => {
       ),
     ).rejects.toThrow("Only the account that opened this support request can cancel it.");
     expect(allEvents).toHaveLength(0);
+  });
+
+  it("offers the remedy choices of the published platform-remedy policy, not the compiled launch defaults", async () => {
+    const published = {
+      ...PLATFORM_REMEDY_LAUNCH_POLICY_VALUE,
+      eligibleReasonCodes: ["published-goodwill"],
+      allowableRefundTriggers: ["delivered" as const],
+      escalationReasonCodes: ["published-escalation"],
+    };
+    const resolvePolicy = vi.fn(async () => ({
+      policyKey: "platform-operations.platform-remedies",
+      value: published,
+      source: "policy" as const,
+      documentId: "pol_remedies",
+      effectiveFrom: "2026-07-01T00:00:00.000Z",
+      effectiveUntil: null,
+      resolvedAt: "2026-07-14T00:00:00.000Z",
+    }));
+    const { eventStore } = createInMemoryEventStore();
+    const runtime = createSupportRequestRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: completeRuntimeDb({ query: async () => ({ rows: [] }) }),
+      policies: { resolvePolicy: resolvePolicy as never },
+      now: () => "2026-07-14T02:00:00.000Z",
+    });
+
+    const offer = await runtime.describeSupportRemedyOffer(
+      {
+        support_request_id: "sup_1",
+        status: "resolved",
+        resolution: { refundAmount: "40.00" },
+        affected_line_items: [],
+        remedy: null,
+        remedy_approval: null,
+      },
+      { accountId: "acc_operator", permissions: ["support.remedies.propose"] },
+    );
+
+    expect(resolvePolicy).toHaveBeenCalledWith(
+      expect.objectContaining({ policyKey: "platform-operations.platform-remedies" }),
+    );
+    expect(offer).toMatchObject({
+      policyVersion: "platform-operations.platform-remedies:pol_remedies:2026-07-01T00:00:00.000Z",
+      choices: {
+        refundTriggers: ["delivered"],
+        eligibleReasonCodes: ["published-goodwill"],
+        escalationReasonCodes: ["published-escalation"],
+      },
+      propose: { idempotencyKey: "sup_1:platform-remedy-proposal", allowed: true },
+    });
   });
 
   it("stamps deadlines from the support-deadline policy's resolved value at open time when a policies dependency is wired", async () => {

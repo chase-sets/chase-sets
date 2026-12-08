@@ -8,7 +8,6 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, CatalogItemId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
-import type { JsonObject } from "@chase-sets/primitives/json";
 import type {
   AcquisitionOccurrence,
   InventoryAdjustmentReason,
@@ -18,7 +17,6 @@ import type { InventoryCatalogItemServices } from "../integrations/catalog/runti
 import {
   createInventoryProductDescriptor,
   parseSelectedOptionsInput,
-  summarizeSelectedOptions,
   type InventorySelectedOptionEntry,
 } from "../integrations/catalog/versioning";
 import {
@@ -52,7 +50,6 @@ import {
   type InventoryItemEvent,
   type InventoryItemState,
 } from "../domain/domain";
-import { createInventoryItemAdjustedCsatOutcomeFact } from "./request-support/customer-feedback-outcome-fact";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 import { buildInventoryItemLedgerProjectionHandlers } from "../read-model/ledger-projection";
 import { getInventoryItem, getInventoryItemForListingStock, listInventoryItems } from "../read-model/queries";
@@ -93,6 +90,27 @@ function createItemGradedCard(
     population: null,
     conditionDescriptors: [],
   };
+}
+
+/**
+ * Listing stock's graded card names the selected Grading Company and Grade, with or without a supplied
+ * card. A supplied card adds evidence about the item (certification number, population, condition
+ * descriptors), so one that names another company or grade is refused rather than stored.
+ */
+function createListingStockGradedCard(
+  graded: InventoryGradedClassification,
+  supplied: GradedCardDetails | null | undefined,
+): GradedCardDetails | null {
+  const selected = createItemGradedCard(graded, null);
+  if (!selected || !supplied) {
+    return selected;
+  }
+
+  if (supplied.gradingCompany.trim() !== selected.gradingCompany || supplied.grade.trim() !== selected.grade) {
+    throw new InventoryDomainError("Graded card details must name the selected grading company and grade.");
+  }
+
+  return { ...supplied, gradingCompany: selected.gradingCompany, grade: selected.grade };
 }
 
 function createListingStockInventoryItemId(
@@ -271,11 +289,6 @@ export function createInventoryItemRuntime(
           type: "CreateInventoryItem",
           itemId,
           accountId: params.accountId,
-          csatOutcomeFact: createInventoryItemAdjustedCsatOutcomeFact({
-            accountId: params.accountId,
-            itemId,
-            idempotencyKey: `inventory:item.adjusted:${itemId}:created`,
-          }),
           catalogItemId: params.catalogItemId as CatalogItemId,
           productId: catalogVersion.productId,
           selectedOptions: catalogVersion.selection,
@@ -352,11 +365,6 @@ export function createInventoryItemRuntime(
 
       let resultVersion: number;
       try {
-        const csatOutcomeFact = createInventoryItemAdjustedCsatOutcomeFact({
-          accountId: params.accountId as AccountId,
-          itemId: params.itemId as InventoryItemId,
-          idempotencyKey: idempotencyKey ?? `inventory:item.adjusted:${params.itemId}:${commandFingerprint}`,
-        });
         if (params.quantityDelta < 0) {
           resultVersion = await appendAuthoritativeNegativeAdjustment({
             deps,
@@ -364,7 +372,7 @@ export function createInventoryItemRuntime(
             codec,
             params,
             context,
-            csatOutcomeFact,
+            ...(idempotencyKey !== null ? { requestIdempotencyKey: idempotencyKey } : {}),
           });
         } else {
           const stock = await loadAuthoritativeInventoryStockSnapshot({
@@ -379,7 +387,7 @@ export function createInventoryItemRuntime(
             streamId: `inventory.item-${params.itemId}`,
             command: {
               type: "AdjustInventoryItemQuantity",
-              csatOutcomeFact,
+              ...(idempotencyKey !== null ? { requestIdempotencyKey: idempotencyKey } : {}),
               quantityDelta: params.quantityDelta,
               heldQuantity: stock.heldQuantity,
               reason: params.reason,
@@ -443,17 +451,14 @@ export function createInventoryItemRuntime(
         productSchema: catalogItem.product_schema,
         selection: parseSelectedOptionsInput(params.selectedOptions),
       });
-      const productSummary = summarizeSelectedOptions(catalogItem.product_schema, catalogVersion.selection);
-      const gradedCard = params.gradedCard ?? null;
-      const isGradedCard = productSummary.includes("Form: Graded");
+      const graded = classifyInventoryGradedSelection(catalogItem.product_schema, catalogVersion.selection);
 
-      if (isGradedCard && !gradedCard) {
-        throw new InventoryDomainError("Graded listing stock requires graded card details.");
-      }
-
-      if (!isGradedCard && gradedCard) {
+      if (graded.kind === "raw" && params.gradedCard) {
         throw new InventoryDomainError("Graded card details are only allowed for graded listing stock.");
       }
+
+      // The selection already names the grading company and grade; the certificate is optional, as for an item.
+      const gradedCard = createListingStockGradedCard(graded, params.gradedCard);
 
       let location = await findDefaultListingStockLocation(params.accountId);
       let createdStorageLocation = false;
@@ -554,11 +559,6 @@ export function createInventoryItemRuntime(
                 type: "CreateInventoryItem",
                 itemId,
                 accountId: params.accountId,
-                csatOutcomeFact: createInventoryItemAdjustedCsatOutcomeFact({
-                  accountId: params.accountId,
-                  itemId,
-                  idempotencyKey: `inventory:item.adjusted:${itemId}:listing-stock-created`,
-                }),
                 catalogItemId: params.catalogItemId as CatalogItemId,
                 productId: catalogVersion.productId,
                 selectedOptions: catalogVersion.selection,
@@ -580,7 +580,6 @@ export function createInventoryItemRuntime(
         totalQuantity = params.quantity;
         availableQuantity = params.quantity;
       } else if (aggregate && availableQuantity < params.quantity) {
-        const adjustedItemId = inventoryItemId;
         adjustedQuantityBy = params.quantity - availableQuantity;
         await child(
           "listing-adjustment",
@@ -601,11 +600,6 @@ export function createInventoryItemRuntime(
               expectedVersion: aggregate.version,
               command: {
                 type: "AdjustInventoryItemQuantity",
-                csatOutcomeFact: createInventoryItemAdjustedCsatOutcomeFact({
-                  accountId: params.accountId,
-                  itemId: adjustedItemId,
-                  idempotencyKey: `inventory:item.adjusted:${inventoryItemId}:listing-stock:${params.quantity}`,
-                }),
                 quantityDelta: adjustedQuantityBy,
                 heldQuantity: totalQuantity - availableQuantity,
                 reason: "Automatic listing stock",
@@ -677,7 +671,7 @@ async function appendAuthoritativeNegativeAdjustment(
       sourceRef?: InventoryAdjustmentSourceRef;
     }>;
     context: EventStoreContext;
-    csatOutcomeFact: JsonObject;
+    requestIdempotencyKey?: string;
   }>,
 ): Promise<number> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -693,7 +687,7 @@ async function appendAuthoritativeNegativeAdjustment(
     });
     const events = decideInventoryItem(aggregate.state, {
       type: "AdjustInventoryItemQuantity",
-      csatOutcomeFact: input.csatOutcomeFact,
+      ...(input.requestIdempotencyKey !== undefined ? { requestIdempotencyKey: input.requestIdempotencyKey } : {}),
       quantityDelta: input.params.quantityDelta,
       heldQuantity: stock.heldQuantity,
       reason: input.params.reason,

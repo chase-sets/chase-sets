@@ -5,6 +5,21 @@ import {
 } from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
 export {
+  readIdentityMountedAgentAuthorizations,
+  type UcpOAuthAgentGrantRevocations,
+  type UcpOAuthLinkedPlatformAuthorizations,
+} from "./support/runtime-support/mounted-agent-authorizations";
+export {
+  readIdentityAccounts,
+  readIdentityListingActivationAuthority,
+  readIdentityOperatorMemberships,
+} from "./support/runtime-support/services";
+export { isDisplayNameRejectionCode } from "./features/accounts/domain/display-name-safeguard";
+export { createIdentityListingActivationAuthority } from "./features/accounts/api/listing-activation-authority";
+export type { ListingActivationAuthorityInput } from "./features/accounts/api/listing-activation-authority";
+export { createIdentityOwnerEpochs } from "./features/accounts/api/owner-epochs";
+export type { IdentitySourceTopology } from "./features/accounts/api/owner-epochs";
+export {
   DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
   parseCapabilityAdministrationAuthority,
 } from "./features/account-capabilities/api/authority";
@@ -18,7 +33,12 @@ import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { createIdentityApiClient, IdentityApiError } from "./support/request-support/api-client";
 import { hasPermission } from "./support/request-support/permissions";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
-export { createIdentityOperatorAuthority } from "./features/memberships/api/operator-authority";
+export { createIdentityManualPayoutReviewBadgeReader } from "./features/accounts/api/runtime";
+export {
+  createIdentityOperatorAuthority,
+  type IdentityOperatorAuthority,
+  type OperatorGrantCreator,
+} from "./features/memberships/api/operator-authority";
 export { createIdentityPaymentsTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
 export type { PaymentsTermsAcceptanceStatus } from "./features/consents/read-model/terms-acceptance";
 
@@ -30,6 +50,7 @@ export {
   displayRole,
 } from "./support/shell-support/current-actor-display";
 export { resolveIdentityShellViewer } from "./support/shell-support/viewer";
+export { resolveCurrentActorDisplay, resolveMarketplaceRootTheme } from "./support/shell-support/marketplace-root";
 export type { IdentityShellViewer, IdentityShellViewerPreferences } from "./support/shell-support/viewer";
 export {
   USER_PREFERENCES_COLOR_MODE_COOKIE_NAME,
@@ -106,6 +127,7 @@ export type {
   IdentityAuthMutationClient,
   IdentityCommandSnapshot,
 } from "./support/request-support/auth-mutation-client";
+export { type SocialLoginSubjectResolution } from "./features/users/api/social-login-ownership";
 import type { IdentityAuthMutationClient } from "./support/request-support/auth-mutation-client";
 
 async function parseJsonResponse<T>(response: Response): Promise<T> {
@@ -155,6 +177,7 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
         providerSubject,
         email,
       }),
+    resolveSocialLoginSubject: (params) => postJson("social-login-subjects/resolve", params),
     claimGuestAccount: ({ accountId, userId, roleKey }) =>
       postJson(`guest-accounts/${accountId}/claim`, {
         userId,
@@ -201,3 +224,4 @@ export {
   revocationActivationProofDigest,
   type RevocationActivationProof,
 } from "./features/agent-grants/api/revocation-floor";
+export { createIdentityPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

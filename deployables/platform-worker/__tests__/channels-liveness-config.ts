@@ -1,4 +1,4 @@
-import type { RegisteredScheduledRunnerConfig } from "../src/scheduled-runners";
+import { RegisteredScheduledRunnerConfig } from "../src/scheduled-runners";
 
 export const livenessConfig: RegisteredScheduledRunnerConfig = {
   workerId: "synthetic-liveness-worker",
@@ -42,7 +42,6 @@ export const livenessConfig: RegisteredScheduledRunnerConfig = {
     intervalMs: 60_000,
     rolloutValue: "false",
     rescueValue: "false",
-    hybridValue: "false",
     queryCacheMaxEntries: 1,
     queryCacheTtlMs: 1000,
     queryTimeoutMs: 800,

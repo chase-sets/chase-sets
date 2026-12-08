@@ -1,8 +1,12 @@
 import { EventEmitter } from "node:events";
+import { createHmac } from "node:crypto";
 import { Writable } from "node:stream";
 import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { loadStripeProviderConfig } from "../infrastructure/platform-runtime/config-schema.ts";
+import { createStripePaymentProcessorGateway } from "../infrastructure/stripe-payments/index.ts";
+import registry from "../infrastructure/stripe-config/webhook-events.json" with { type: "json" };
 import {
   applyPlatformSecretManifest,
   applyManagedPostgresCaSecret,
@@ -13,9 +17,24 @@ import {
   buildPlatformSecretManifest,
   collectPlatformSecretKeys,
   deriveOtlpWriteToken,
+  managedPostgresPodCaPath,
   summarizePlatformSecret,
 } from "./platform-kubernetes-secret.mjs";
-import { buildPlatformHelmValues, isDatabaseSecretKey } from "./render-platform-helm-values.mjs";
+import {
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
+  buildPlatformHelmValues,
+  isDatabaseSecretKey,
+  platformHelmPreviewPostgresName,
+} from "./render-platform-helm-values.mjs";
+import {
+  admitPostgresClientConnection,
+  managedPostgresPodCaPath as runtimePodCaPath,
+  previewPostgresHostEnvName,
+} from "../infrastructure/event-core-postgres/pool.ts";
+
+const stagingPodEnv = { DEPLOYMENT_ENVIRONMENT: "staging", KUBERNETES_SERVICE_HOST: "10.245.0.1" };
+const runnerEnvForPodUrls = { GITHUB_ACTIONS: "true", RUNNER_TEMP: "/home/runner/work/_temp" };
 
 const sampleValues = {
   global: {
@@ -137,6 +156,163 @@ describe("platform Kubernetes secret", () => {
     expect(collectPlatformSecretKeys(sampleValues)).toEqual(["DATABASE_URL_CHECKOUT", "STRIPE_SECRET_KEY"]);
   });
 
+  it.each([
+    ["staging", buildPlatformHelmStagingValues],
+    ["production", buildPlatformHelmProductionValues],
+  ])("writes every key a component deployed on %s reads, including the environment-only apps", (environment, build) => {
+    // No base component reads the Discord invite since public-web left the base values; only the Corten
+    // public app does, from the environment's own components. Dropping it would empty that key on apply.
+    const overlay = build().components;
+    const deployed = { ...buildPlatformHelmValues({ deploymentEnvironment: environment }).components };
+    for (const [name, component] of Object.entries(overlay)) {
+      if (component.enabled === false) delete deployed[name];
+      else if (component.env) deployed[name] = component;
+    }
+    const read = [
+      ...new Set(
+        Object.values(deployed).flatMap((component) =>
+          (component.env ?? [])
+            .filter((entry) => entry.secret && !entry.optional)
+            .map((entry) => entry.secretKey ?? entry.name),
+        ),
+      ),
+    ];
+    const keys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: environment, env: {} });
+    expect(read).toContain("CHASE_SETS_DISCORD_INVITE_URL");
+    expect(read.filter((key) => !keys.includes(key))).toEqual([]);
+    const summary = summarizePlatformSecret({ deploymentEnvironment: environment, env: {}, secretName: "synthetic" });
+    expect(summary.keys).toEqual(keys);
+    const env = Object.fromEntries(keys.map((key) => [key, "synthetic-value"]));
+    const bundle = buildPlatformSecretBundle({
+      deploymentEnvironment: environment,
+      env,
+      secretName: "synthetic",
+      observabilityEnabled: false,
+    });
+    expect(Object.keys(bundle.runtimeSecret.data)).toContain("CHASE_SETS_DISCORD_INVITE_URL");
+  });
+
+  it("keeps the environment-only apps' keys out of previews and out of explicit values", () => {
+    expect(collectPlatformSecretKeys(undefined, { deploymentEnvironment: "preview", env: {} })).not.toContain(
+      "CHASE_SETS_DISCORD_INVITE_URL",
+    );
+    expect(collectPlatformSecretKeys(sampleValues, { deploymentEnvironment: "production", env: {} })).toEqual([
+      "DATABASE_URL_CHECKOUT",
+      "STRIPE_SECRET_KEY",
+    ]);
+  });
+
+  describe("production Payments webhook overlap key", () => {
+    const key = "STRIPE_WEBHOOK_SECRET_PREVIOUS";
+    const current = "whsec_synthetic_current";
+    const previous = "whsec_synthetic_previous";
+
+    it("admits just the production Secret-apply step and renders an optional API Secret reference", () => {
+      const workflow = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8"));
+      expect(workflow.jobs["deploy-production"].environment).toBe("production");
+      const uses = Object.entries(workflow.jobs).flatMap(([id, job]) => [
+        ...(Object.hasOwn(job.env ?? {}, key) ? [[id, "job"]] : []),
+        ...(job.steps ?? []).filter((step) => Object.hasOwn(step.env ?? {}, key)).map((step) => [id, step.name]),
+      ]);
+      expect(uses).toEqual([["deploy-production", "Apply production Kubernetes runtime secrets"]]);
+      const step = workflow.jobs["deploy-production"].steps.find((candidate) =>
+        Object.hasOwn(candidate.env ?? {}, key),
+      );
+      expect(step.env[key]).toBe(`\${{ secrets.${key} }}`);
+      expect(step.run).toContain("--deployment-environment production");
+      const authority = JSON.parse(
+        readFileSync(".github/authority/platform-production/deploy-production.json", "utf8"),
+      );
+      expect(authority.grants.filter((grant) => grant.secretName === key)).toEqual([
+        {
+          file: ".github/workflows/platform-production.yml",
+          jobId: "deploy-production",
+          stepAnchor: "name:Apply production Kubernetes runtime secrets#36",
+          secretName: key,
+          purpose: "application-runtime",
+        },
+      ]);
+      const values = parseYaml(readFileSync("infrastructure/helm/platform/values.yaml", "utf8"));
+      const api = values.components["platform-api"].env;
+      expect(api.filter((entry) => entry.name === "STRIPE_WEBHOOK_SECRET" || entry.name === key)).toEqual([
+        { name: "STRIPE_WEBHOOK_SECRET", secret: true, secretKey: "STRIPE_WEBHOOK_SECRET" },
+        { name: key, secret: true, secretKey: key, optional: true },
+      ]);
+      expect(values.components["platform-worker"].env.some((entry) => entry.name === key)).toBe(false);
+    });
+
+    it.each([undefined, "", previous])(
+      "installs and verifies only the configured Payments keys (%s)",
+      async (overlap) => {
+        const values = buildPlatformHelmValues({ deploymentEnvironment: "production" });
+        const options = { values, deploymentEnvironment: "production", observabilityEnabled: false };
+        const env = Object.fromEntries(
+          collectPlatformSecretKeys(values, { ...options, env: {} }).map((name) => [name, ""]),
+        );
+        Object.assign(env, {
+          STRIPE_SECRET_KEY: "sk_live_synthetic_server",
+          STRIPE_PUBLISHABLE_KEY: "pk_live_synthetic_public",
+          STRIPE_WEBHOOK_SECRET: current,
+          STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_synthetic_connect",
+          ...(overlap !== undefined ? { [key]: overlap } : {}),
+        });
+        const manifest = buildPlatformSecretManifest({ ...options, env });
+        expect(manifest.kind).toBe("Secret");
+        expect(Object.hasOwn(manifest.data, key)).toBe(Boolean(overlap));
+        expect(collectPlatformSecretKeys(values, { deploymentEnvironment: "staging", env })).not.toContain(key);
+        try {
+          for (const name of [
+            "STRIPE_SECRET_KEY",
+            "STRIPE_PUBLISHABLE_KEY",
+            "STRIPE_WEBHOOK_SECRET",
+            "STRIPE_CONNECT_WEBHOOK_SECRET",
+            key,
+            "STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS",
+            "STRIPE_API_BASE_URL",
+            "STRIPE_CONNECT_ACCOUNTS_API",
+          ]) {
+            // Model the API container's Secret-backed env; Kubernetes omits missing optional keys.
+            const ref = values.components["platform-api"].env.find((entry) => entry.name === name && entry.secret);
+            const value = ref && manifest.data[ref.secretKey];
+            vi.stubEnv(name, value ? Buffer.from(value, "base64").toString("utf8") : undefined);
+          }
+          const config = loadStripeProviderConfig({
+            productionLike: true,
+            deploymentEnvironment: "production",
+            productionMissingConfigError:
+              "STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET, and STRIPE_CONNECT_WEBHOOK_SECRET are required for Stripe payment processing and Connect money movement in production.",
+          });
+          expect(config.paymentProcessor.previousWebhookSecrets).toEqual(overlap ? [previous] : []);
+          expect(config.moneyMovement.previousWebhookSecrets).toEqual([]);
+          const gateway = createStripePaymentProcessorGateway(config.paymentProcessor);
+          const timestamp = Math.floor(Date.now() / 1000);
+          const rawBody = JSON.stringify({
+            id: "evt_synthetic_overlap",
+            type: "payment_intent.canceled",
+            api_version: registry.apiVersion,
+            livemode: true,
+            created: timestamp,
+            data: {
+              object: { id: "pi_synthetic_overlap", status: "canceled", metadata: { payment_id: "pay_synthetic" } },
+            },
+          });
+          const signedWith = (secret) => {
+            const digest = createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex");
+            return gateway.parseWebhook({ rawBody, signatureHeader: `t=${timestamp},v1=${digest}` });
+          };
+          await expect(signedWith(current)).resolves.toMatchObject({ eventId: "evt_synthetic_overlap" });
+          if (overlap) await expect(signedWith(previous)).resolves.toMatchObject({ eventId: "evt_synthetic_overlap" });
+          else await expect(signedWith(previous)).rejects.toThrow("Stripe webhook signature verification failed");
+          await expect(signedWith("whsec_synthetic_unrelated")).rejects.toThrow(
+            "Stripe webhook signature verification failed",
+          );
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+  });
+
   describe("optional evidence-window admission key", () => {
     const windowKey = "EVIDENCE_WINDOW_ADMISSION_SECRET";
     const optionalEntry = { name: windowKey, secret: true, secretKey: windowKey, optional: true };
@@ -174,7 +350,7 @@ describe("platform Kubernetes secret", () => {
       const optionalNames = Object.values(values.components).flatMap((component) =>
         component.env.filter((entry) => entry.optional !== undefined).map((entry) => entry.name),
       );
-      expect(optionalNames).toEqual([windowKey, windowKey]);
+      expect(optionalNames).toEqual([windowKey, "STRIPE_WEBHOOK_SECRET_PREVIOUS", windowKey]);
       expect(collectPlatformSecretKeys(values)).not.toContain(windowKey);
     });
   });
@@ -329,6 +505,40 @@ describe("platform Kubernetes secret", () => {
     );
     expect(JSON.stringify(bundle)).not.toContain("super-secret");
     expect(JSON.stringify(bundle)).not.toContain("app-secret");
+    const previewUrl = Buffer.from(bundle.runtimeSecret.data.DATABASE_URL_CATALOG_WAITER, "base64").toString("utf8");
+    // The chart renders the same release's Service name into the pod.
+    const previewPod = {
+      DEPLOYMENT_ENVIRONMENT: "preview",
+      KUBERNETES_SERVICE_HOST: "10.245.0.1",
+      [previewPostgresHostEnvName]: platformHelmPreviewPostgresName({ releaseName: "chase-sets-pr-123" }),
+    };
+    expect(admitPostgresClientConnection(previewUrl, previewPod).transport).toBe("plaintext-preview");
+    expect(() =>
+      admitPostgresClientConnection(previewUrl, {
+        ...previewPod,
+        [previewPostgresHostEnvName]: platformHelmPreviewPostgresName({ releaseName: "chase-sets-pr-124" }),
+      }),
+    ).toThrow("remote-postgres-sslmode-downgraded");
+    for (const environment of ["staging", "production"]) {
+      expect(() =>
+        admitPostgresClientConnection(previewUrl, { ...previewPod, DEPLOYMENT_ENVIRONMENT: environment }),
+      ).toThrow("remote-postgres-sslmode-downgraded");
+    }
+  });
+
+  it("names the #7512 pod mount as the only runtime CA path", () => {
+    expect(managedPostgresPodCaPath).toBe("/var/run/secrets/chase-sets/managed-postgres/ca.crt");
+    expect(runtimePodCaPath).toBe(managedPostgresPodCaPath);
+  });
+
+  it("keeps the Terraform managed URL locals on the same verify-full pod query", () => {
+    const locals = readFileSync("infrastructure/digitalocean/platform/locals.tf", "utf8");
+    expect(locals).toContain(
+      `managed_postgres_pod_url_query = "sslmode=verify-full&sslrootcert=\${urlencode("${managedPostgresPodCaPath}")}&uselibpqcompat=true"`,
+    );
+    expect(locals).not.toMatch(/sslmode=(?:require|prefer|allow|verify-ca)\b/u);
+    expect(locals.match(/"postgresql:\/\/%s:%s@%s:%d\/%s\?%s",/gu)).toHaveLength(3);
+    expect(locals.match(/^ {6}local\.managed_postgres_pod_url_query,$/gmu)).toHaveLength(3);
   });
 
   it("never rewrites non-preview database URLs to sslmode=disable", () => {
@@ -369,22 +579,22 @@ describe("platform Kubernetes secret", () => {
       ],
     });
 
+    const podTrust = `?sslmode=verify-full&sslrootcert=${encodeURIComponent(managedPostgresPodCaPath)}&uselibpqcompat=true`;
     expect(databaseEnv).toEqual({
-      BOOTSTRAP_DATABASE_URL_CATALOG:
-        "postgresql://cs_staging_catalog:catalog-direct-password@staging-db.example:25060/chase_sets_staging_catalog?sslmode=require",
-      BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL:
-        "postgresql://cs_staging_control:control-direct-password@staging-db.example:25060/chase_sets_staging_control?sslmode=require",
-      DATABASE_URL_CATALOG:
-        "postgresql://cs_staging_catalog:catalog-direct-password@staging-pool.example:25061/catalog-runtime?sslmode=require",
-      DATABASE_URL_CATALOG_WAITER:
-        "postgresql://cs_staging_catalog_wake:catalog-wake-password@staging-db.example:25060/chase_sets_staging_catalog?sslmode=require",
-      PLATFORM_CONTROL_DATABASE_URL:
-        "postgresql://cs_staging_control:control-direct-password@staging-pool.example:25061/control-runtime?sslmode=require",
-      PLATFORM_WORK_SIGNAL_DATABASE_URL:
-        "postgresql://cs_staging_control:control-direct-password@staging-db.example:25060/chase_sets_staging_control?sslmode=require",
-      WORKER_LISTENER_DATABASE_URL_CATALOG:
-        "postgresql://cs_staging_catalog_wake:catalog-wake-password@staging-db.example:25060/chase_sets_staging_catalog?sslmode=require",
+      BOOTSTRAP_DATABASE_URL_CATALOG: `postgresql://cs_staging_catalog:catalog-direct-password@staging-db.example:25060/chase_sets_staging_catalog${podTrust}`,
+      BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: `postgresql://cs_staging_control:control-direct-password@staging-db.example:25060/chase_sets_staging_control${podTrust}`,
+      DATABASE_URL_CATALOG: `postgresql://cs_staging_catalog:catalog-direct-password@staging-pool.example:25061/catalog-runtime${podTrust}`,
+      DATABASE_URL_CATALOG_WAITER: `postgresql://cs_staging_catalog_wake:catalog-wake-password@staging-db.example:25060/chase_sets_staging_catalog${podTrust}`,
+      PLATFORM_CONTROL_DATABASE_URL: `postgresql://cs_staging_control:control-direct-password@staging-pool.example:25061/control-runtime${podTrust}`,
+      PLATFORM_WORK_SIGNAL_DATABASE_URL: `postgresql://cs_staging_control:control-direct-password@staging-db.example:25060/chase_sets_staging_control${podTrust}`,
+      WORKER_LISTENER_DATABASE_URL_CATALOG: `postgresql://cs_staging_catalog_wake:catalog-wake-password@staging-db.example:25060/chase_sets_staging_catalog${podTrust}`,
     });
+    for (const url of Object.values(databaseEnv)) {
+      expect(admitPostgresClientConnection(url, stagingPodEnv).transport).toBe("verified-managed");
+      expect(() => admitPostgresClientConnection(url, runnerEnvForPodUrls)).toThrow(
+        "remote-postgres-rootcert-path-unexpected",
+      );
+    }
   });
 
   it("applies the secret manifest through kubectl stdin", async () => {

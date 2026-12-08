@@ -85,11 +85,11 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "Connected Account Agreement, without naming the selected agreement type or its mechanics.",
         decisionRefs: [5685, 5924, 5923],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1669-1693",
+          "infrastructure/stripe-payments/index.ts:1681-1697",
           "infrastructure/stripe-connect/index.ts:1100-1160",
           "infrastructure/stripe-connect/index.ts:879-917 (embedded Account Session onboarding surface)",
           "infrastructure/stripe-connect/index.ts:991-1010 (hosted Account Link onboarding surface)",
-          "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:62-109",
+          "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:56-102",
         ],
         openQuestions: [
           agreementSpecificGateOpenQuestion,
@@ -124,7 +124,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           ...paymentChargeTimingAndCaptureProductTruthRefs,
-          "bounded-contexts/checkout/features/sessions/api/route.ts:1327-1376",
+          "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476",
         ],
         openQuestions: [
           "What, if anything, may the policy say about the descriptor a card or bank statement will display? Sending a suffix does not establish issuer display.",
@@ -143,7 +143,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Checkout creates and records Orders before requesting Payment; neither Order creation nor Payment creation proves nonzero capture.",
             evidenceRef:
-              "bounded-contexts/checkout/features/sessions/api/route.ts:1327-1376; bounded-contexts/payments/features/payments/api/runtime.ts:2477-2484",
+              "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476; bounded-contexts/payments/features/payments/api/runtime.ts:2811-2816",
           },
         ],
         canonicalClaims: [
@@ -174,7 +174,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "clearance SLA or the agreement-specific timing that depends on the #5924/#5923 gate.",
         decisionRefs: [5685, 5924, 5923],
         productTruthRefs: [
-          "bounded-contexts/settlement/GLOSSARY.md:117-125",
+          "bounded-contexts/settlement/GLOSSARY.md:125-133",
           "bounded-contexts/settlement/features/payouts/domain/reason-codes.ts",
           "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
         ],
@@ -265,7 +265,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           "bounded-contexts/settlement/features/payouts/domain/reason-codes.ts:3-16",
-          "bounded-contexts/settlement/GLOSSARY.md:117-125 (Payout Release Hold)",
+          "bounded-contexts/settlement/GLOSSARY.md:125-133 (Payout Release Hold)",
         ],
         openQuestions: [],
         assumptions: [
@@ -274,7 +274,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
               "Chase Sets already models a Settlement-owned Payout Release Hold distinct from Stripe's own " +
               "processor-level holds, plus a payout-unavailable reason for an outstanding provider requirement, " +
               "without publishing a numeric release SLA.",
-            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:117-125",
+            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:125-133",
           },
         ],
         canonicalClaims: [
@@ -305,7 +305,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "own chargeback hold and recovery/release mechanics using the ratified Chargeback Clawback " +
           "vocabulary's effects without naming that internal term, without inventing deadlines.",
         decisionRefs: [5685],
-        productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:127-135 (Chargeback Clawback)"],
+        productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:135-143 (Chargeback Clawback)"],
         openQuestions: [],
         assumptions: [
           {
@@ -314,7 +314,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
               "recovery against the seller's Wallet balance (which may go negative) if the dispute is lost, " +
               "and releases the hold with a matching credit if the dispute is won — a mechanism distinct from " +
               "the operator-directed Wallet Adjustment path, which this section therefore does not name.",
-            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:127-135",
+            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:135-143",
           },
         ],
         canonicalClaims: [
@@ -521,8 +521,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         productTruthRefs: [
           "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
           "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:39-43",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:99-128",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:42-46",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:102-131",
         ],
         openQuestions: [
           "Bank withdrawal of older unspent Prepaid Balance is parked: it stays gated behind a written Stripe " +
@@ -533,7 +533,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "The exact duration of the processor refund window Stripe permits for a card is not yet confirmed by " +
             "repository evidence; this draft states only that a refund is available within whatever window the " +
             "processor's own rules allow, pending the wallet funding lifecycle probe's confirmed value.",
-          "ADR 0020:29 and settlement/GLOSSARY.md:144 " +
+          "ADR 0020:29 and settlement/GLOSSARY.md:158 " +
             "still define Marketplace Credit as 'promotional or prepaid'; #7807 rules 'prepaid' struck by a " +
             "separate Prepaid Balance ADR that has not yet landed. This draft does not restate Marketplace " +
             "Credit's definition.",

@@ -139,7 +139,8 @@ describe("Inventory Listing stock compatibility", () => {
       const db = {
         query: async (sql: string, values: readonly unknown[] = []) => {
           writes.push({ sql, values });
-          return { rows: [] };
+          // Each mirror write returns the row it wrote; the supply read that follows finds none.
+          return { rows: sql.includes("INSERT INTO marketplace_supply_") ? [{}] : [] };
         },
       };
       const { eventStore } = createInMemoryEventStore();
@@ -148,10 +149,33 @@ describe("Inventory Listing stock compatibility", () => {
         eventStore,
         checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
         commercialTermsResolver: {} as never,
+        // Inventory holds the ensured raw item for the account.
+        inventoryItemGradedCardAuthority: {
+          resolve: async () => ({ gradedCard: null, selectedOptions: snapshot.selectedOptions }),
+        },
+        // The direct create writes Inventory's own record, which holds the same values the draft path is sent.
+        inventoryCurrentItemAuthority: {
+          resolve: async () => ({
+            catalogItemId: snapshot.catalogItemId,
+            productId: snapshot.productId,
+            storageLocation: {
+              storageLocationId: snapshot.storageLocationId,
+              name: snapshot.storageLocationName,
+              shipFromCode: snapshot.shipFromCode,
+              shipFromAddress,
+              status: "active" as const,
+            },
+            totalQuantity: snapshot.totalQuantity,
+            availableQuantity: snapshot.totalQuantity,
+            acquisitionCostAmount: "12.34",
+            acquisitionCostCurrencyCode: "CAD",
+          }),
+        },
       });
       await expect(
         runtime[method](
           {
+            idempotencyKey: "inventory_compatibility_attempt_0001",
             ...snapshot,
             accountId: "acc_seller",
             shipFromAddress,

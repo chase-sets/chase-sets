@@ -103,6 +103,8 @@
       "handlers": {
         "inventory.item.created": "<function>",
         "inventory.item.adjusted": "<function>",
+        "inventory.item.stock-authority-claimed": "<function>",
+        "inventory.item.offline-sale-recorded": "<function>",
         "inventory.hold.placed": "<function>",
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
@@ -118,6 +120,8 @@
       "eventTypes": [
         "inventory.item.created",
         "inventory.item.adjusted",
+        "inventory.item.stock-authority-claimed",
+        "inventory.item.offline-sale-recorded",
         "inventory.hold.placed",
         "inventory.hold.converted",
         "inventory.hold.extended",
@@ -188,6 +192,7 @@
         "marketplace.listing.price-updated": "<function>",
         "marketplace.listing.quantity-cap-updated": "<function>",
         "marketplace.listing.purchase-limits-updated": "<function>",
+        "marketplace.listing.certification-number-set": "<function>",
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
         "marketplace.listing.withdrawn": "<function>",
@@ -207,6 +212,7 @@
         "marketplace.listing.price-updated",
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.purchase-limits-updated",
+        "marketplace.listing.certification-number-set",
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.withdrawn",
@@ -545,6 +551,28 @@
       "eventTypes": ["support.support-request.resolved"],
       "streamPrefixes": "<undefined>",
       "order": 65
+    },
+    {
+      "subscriptionName": "ordering.platform-policy-document-projection",
+      "handlerKind": "projection",
+      "projectionName": "platform-policy-document-projection",
+      "sourceContextName": "ordering",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "platform-policy-document-projection:ordering:v1",
+      "handlers": {
+        "platform-policy.document.created": "<function>",
+        "platform-policy.document.revised": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"],
+      "order": 5
     }
   ],
   "subscriptions": [
@@ -622,9 +650,6 @@
         "inventory.reservation.rejected": "<function>",
         "inventory.reservation.released": "<function>"
       },
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure",
       "eventTypes": [
         "inventory.reservation.confirmed",
         "inventory.reservation.rejected",
@@ -643,6 +668,8 @@
       "handlers": {
         "inventory.item.created": "<function>",
         "inventory.item.adjusted": "<function>",
+        "inventory.item.stock-authority-claimed": "<function>",
+        "inventory.item.offline-sale-recorded": "<function>",
         "inventory.hold.placed": "<function>",
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
@@ -652,6 +679,8 @@
       "eventTypes": [
         "inventory.item.created",
         "inventory.item.adjusted",
+        "inventory.item.stock-authority-claimed",
+        "inventory.item.offline-sale-recorded",
         "inventory.hold.placed",
         "inventory.hold.converted",
         "inventory.hold.extended",
@@ -678,9 +707,6 @@
       "handlers": {
         "marketplace.offer.accepted": "<function>"
       },
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure",
       "eventTypes": ["marketplace.offer.accepted"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -723,6 +749,7 @@
         "marketplace.listing.price-updated": "<function>",
         "marketplace.listing.quantity-cap-updated": "<function>",
         "marketplace.listing.purchase-limits-updated": "<function>",
+        "marketplace.listing.certification-number-set": "<function>",
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
         "marketplace.listing.withdrawn": "<function>",
@@ -736,6 +763,7 @@
         "marketplace.listing.price-updated",
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.purchase-limits-updated",
+        "marketplace.listing.certification-number-set",
         "marketplace.listing.published",
         "marketplace.listing.paused",
         "marketplace.listing.withdrawn",
@@ -955,9 +983,6 @@
         "payments.payment-failed": "<function>",
         "payments.payment-cancelled": "<function>"
       },
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure",
       "eventTypes": [
         "payments.payment-created",
         "payments.payment-captured",
@@ -978,9 +1003,6 @@
       "handlers": {
         "support.support-request.resolved": "<function>"
       },
-      "idempotencyPolicy": "idempotent-command-dispatch",
-      "retryPolicy": "retry-from-last-checkpoint",
-      "failurePolicy": "surface-as-reaction-failure",
       "eventTypes": ["support.support-request.resolved"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",

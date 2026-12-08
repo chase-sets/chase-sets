@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { CatalogControlPlaneEvidenceDrawer } from "../evidence/catalog-control-plane-evidence-drawer";
+import { CatalogEntityEvidenceLink } from "../evidence/catalog-entity-evidence-link";
 import {
   Badge,
   BadgeCluster,
@@ -20,7 +22,9 @@ import {
   WorkflowModule,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t as tAttentionQueue } from "../../../../attention-queue/ui/localization/translator";
+import { t } from "../../localization/translator";
 import { operatorSessionProviderKey } from "../../../../operator-session/ui/admin-panel/operator-session-admin-types";
 import { OperatorSessionPanel } from "../../../../operator-session/ui/admin-panel/operator-session-panel";
 import {
@@ -52,6 +56,8 @@ import { ProviderReadinessSection } from "../validation/provider-readiness-secti
 import { SemanticCompareSection } from "../validation/semantic-checks-section";
 import { catalogProviderDetailHref } from "./provider-detail-links";
 import { ProviderDetailHeader } from "./provider-detail-header";
+import { IntegrationUnitHealth } from "../validation/integration-unit-health";
+import { HealthSourceProvenance } from "../validation/health-source-provenance";
 import { ProviderVersionHistory } from "./provider-version-history";
 import { SectionDirtySummary } from "./section-dirty-summary";
 
@@ -99,6 +105,26 @@ export function CatalogProviderDetailPage({
       {commandFeedback ? <CommandFeedbackBanner feedback={commandFeedback} /> : null}
 
       <ProviderDetailHeader readModel={readModel} providerKey={providerKey} />
+      {providerKey ? (
+        <CatalogEntityEvidenceLink
+          location={readModel.auditEvidence.returnToPrimaryHref}
+          reference={{ kind: "provider", id: providerKey }}
+        />
+      ) : null}
+      {selectedProfile ? (
+        <CatalogEntityEvidenceLink
+          location={readModel.auditEvidence.returnToPrimaryHref}
+          reference={{
+            kind: "provider-profile",
+            id: selectedProfile.profileVersion,
+            providerKey: selectedProfile.providerKey,
+          }}
+        />
+      ) : null}
+      <CatalogControlPlaneEvidenceDrawer
+        key={readModel.routeContext.evidenceRef ?? "provider"}
+        auditEvidence={readModel.auditEvidence}
+      />
 
       {operatorSessionKey && providerKey === operatorSessionProviderKey ? (
         <OperatorSessionPanel key={operatorSessionKey} />
@@ -245,8 +271,11 @@ function ProviderParticipatingUnits({
         </WorkbenchStack>
       )}
       {selectedUnitKey && !units.some((unit) => unit.unitKey === selectedUnitKey) ? (
-        <WorkbenchText tone="secondary">{t("catalog.features.attentionQueue.resolution.unavailable")}</WorkbenchText>
+        <WorkbenchText tone="secondary">
+          {tAttentionQueue("catalog.features.attentionQueue.resolution.unavailable")}
+        </WorkbenchText>
       ) : null}
+      <HealthSourceProvenance health={readModel.healthTriage} queryKeys={["integration-health-summary"]} />
     </WorkflowModule>
   );
 }
@@ -264,7 +293,13 @@ function ProviderParticipatingUnit({
   const none = t("catalog.features.sourceObservations.ui.primaryWorkbench.none");
 
   return (
-    <Box element="div" gap={0} data-provider-unit-selected={selected ? "true" : undefined}>
+    <Box
+      element="div"
+      gap={0}
+      data-catalog-health-unit={unit.unitKey}
+      data-provider-unit-selected={selected ? "true" : undefined}
+    >
+      <IntegrationUnitHealth unit={health} />
       <KeyValueList
         density="compact"
         variant="surface"
@@ -279,22 +314,6 @@ function ProviderParticipatingUnit({
             value:
               unit.activeProfile?.profileVersion ??
               t("catalog.features.sourceObservations.ui.primaryWorkbench.not.selected"),
-          },
-          {
-            key: t("catalog.features.sourceObservations.ui.primaryWorkbench.health.table.catalog.semantic"),
-            value: health ? stateLabel(health.semanticReadiness) : none,
-          },
-          {
-            key: t("catalog.features.sourceObservations.ui.primaryWorkbench.health.table.provider.transport"),
-            value: health ? stateLabel(health.transportReadiness) : none,
-          },
-          {
-            key: t("catalog.features.sourceObservations.ui.primaryWorkbench.health.table.freshness"),
-            value: `${stateLabel(readModel.healthTriage.freshness)} · ${formatDateTime(readModel.healthTriage.generatedAt)}`,
-          },
-          {
-            key: t("catalog.features.sourceObservations.ui.primaryWorkbench.health.table.diagnostics"),
-            value: health?.latestDiagnosticText ?? none,
           },
         ]}
       />
@@ -381,6 +400,26 @@ function ProviderRecentJobs({
       cell: (job) => <Badge tone={jobStateTone(job.state)}>{stateLabel(job.operatorStatus)}</Badge>,
     },
     {
+      key: "health",
+      header: t("catalog.features.sourceObservations.ui.healthFacts.progress"),
+      cell: (job) => {
+        const health = readModel.healthTriage.recentJobs.find((row) => row.jobId === job.jobId);
+        return (
+          <WorkbenchStack gap="sm">
+            <WorkbenchText>{job.unitKey}</WorkbenchText>
+            <WorkbenchText>{health?.phase ?? job.state}</WorkbenchText>
+            {health ? (
+              <>
+                <WorkbenchText>{health.progressLabel}</WorkbenchText>
+                <WorkbenchText size="xs">{health.ownerMetricKey}</WorkbenchText>
+                <WorkbenchText>{health.nextAction}</WorkbenchText>
+              </>
+            ) : null}
+          </WorkbenchStack>
+        );
+      },
+    },
+    {
       key: "scope",
       header: t("catalog.features.sourceObservations.ui.providerDetail.jobs.scope"),
       mobileLabel: t("catalog.features.sourceObservations.ui.providerDetail.jobs.scope"),
@@ -408,6 +447,7 @@ function ProviderRecentJobs({
       density="compact"
       data-catalog-provider-recent-jobs="true"
     >
+      <HealthSourceProvenance health={readModel.healthTriage} queryKeys={["import-job-progress-summary"]} />
       <DataTable
         rows={jobs}
         columns={columns}
@@ -418,7 +458,9 @@ function ProviderRecentJobs({
         emptyDescription={t("catalog.features.sourceObservations.ui.providerDetail.jobs.emptyDescription")}
       />
       {selectedJobId && !jobs.some((job) => job.jobId === selectedJobId) ? (
-        <WorkbenchText tone="secondary">{t("catalog.features.attentionQueue.resolution.unavailable")}</WorkbenchText>
+        <WorkbenchText tone="secondary">
+          {tAttentionQueue("catalog.features.attentionQueue.resolution.unavailable")}
+        </WorkbenchText>
       ) : null}
     </WorkflowModule>
   );

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import { createSettlementCheckoutBalanceCreditResolver } from "./balance-credit-hold-port";
 import { balanceCreditHoldId, createSettlementBalanceCreditResolver } from "./balance-credit-resolver";
 
 function fakeDb(availableBalanceAmount: string, activeHoldAmount = "0.00") {
@@ -73,19 +74,27 @@ describe("createSettlementBalanceCreditResolver", () => {
     });
   });
 
-  it("applies wallet balance once the wired resolver reports Terms accepted", async () => {
+  it("applies wallet balance through the checkout binding once the injected resolver reports Terms accepted", async () => {
     const termsAcceptanceResolver = {
       resolveTermsAcceptanceStatus: vi.fn(async () => ({ accepted: true, requiredVersion: "v2" })),
     };
-    const resolver = createSettlementBalanceCreditResolver(fakeDbWithAvailableBalance("30.00"), {
-      termsAcceptanceResolver,
+    const connect = vi.fn(async () => {
+      throw new Error("unexpected wallet write while resolving credit");
     });
+    const resolver = createSettlementCheckoutBalanceCreditResolver(
+      { ...fakeDbWithAvailableBalance("30.00"), connect },
+      termsAcceptanceResolver,
+    );
 
     const result = await resolver.resolveBalanceCredit(input);
 
     expect(result.appliedAmount).toBe("20.00");
     expect(result.remainingExternalAmount).toBe("30.00");
     expect(result.blockedReason).toBeNull();
+    expect(termsAcceptanceResolver.resolveTermsAcceptanceStatus).toHaveBeenCalledWith({
+      accountId: input.buyerAccountId,
+    });
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it("never checks Terms acceptance when no balance would apply anyway", async () => {
@@ -136,12 +145,14 @@ describe("createSettlementBalanceCreditResolver", () => {
       currencyCode: "usd",
       requestedAmount: "20.00",
     };
+    const retireSpendHold = vi.fn(async () => "retired" as const);
+    const setSpendHoldExpiry = vi.fn(async () => {});
 
     it("delegates to the wallet port with the payment-derived hold id and returns the held amount", async () => {
       const placeSpendHold = vi.fn(async () => ({ accountId: "acc_1" as AccountId, holdId: "x", heldAmount: "20.00" }));
       const releaseSpendHold = vi.fn(async () => ({ accountId: "acc_1" as AccountId, holdId: "x", released: true }));
       const resolver = createSettlementBalanceCreditResolver(fakeDb("30.00"), {
-        walletSpendHolds: { placeSpendHold, releaseSpendHold },
+        walletSpendHolds: { placeSpendHold, releaseSpendHold, retireSpendHold, setSpendHoldExpiry },
       });
 
       const result = await resolver.placeSpendHold(holdInput, context);
@@ -154,17 +165,32 @@ describe("createSettlementBalanceCreditResolver", () => {
           paymentId: "pay_1",
           amount: "20.00",
           currencyCode: "usd",
-          expiresAt: expect.any(String),
         }),
         context,
       );
+      const placed = (
+        placeSpendHold.mock.calls as unknown as [{ placedAt: string; expiresAt: string | null }][]
+      )[0]![0];
+      expect(placed.expiresAt).toBe(new Date(Date.parse(placed.placedAt) + 259_200_000).toISOString());
+    });
+
+    it("places a hold with no expiry when the Payment suspends expiry", async () => {
+      const placeSpendHold = vi.fn(async () => ({ accountId: "acc_1" as AccountId, holdId: "x", heldAmount: "20.00" }));
+      const releaseSpendHold = vi.fn(async () => ({ accountId: "acc_1" as AccountId, holdId: "x", released: true }));
+      const resolver = createSettlementBalanceCreditResolver(fakeDb("30.00"), {
+        walletSpendHolds: { placeSpendHold, releaseSpendHold, retireSpendHold, setSpendHoldExpiry },
+      });
+
+      await resolver.placeSpendHold({ ...holdInput, expiresAt: null }, context);
+
+      expect(placeSpendHold).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: null }), context);
     });
 
     it("returns the capped held amount when the port reserves less than requested", async () => {
       const placeSpendHold = vi.fn(async () => ({ accountId: "acc_1" as AccountId, holdId: "x", heldAmount: "5.00" }));
       const releaseSpendHold = vi.fn(async () => ({ accountId: "acc_1" as AccountId, holdId: "x", released: true }));
       const resolver = createSettlementBalanceCreditResolver(fakeDb("30.00"), {
-        walletSpendHolds: { placeSpendHold, releaseSpendHold },
+        walletSpendHolds: { placeSpendHold, releaseSpendHold, retireSpendHold, setSpendHoldExpiry },
       });
 
       const result = await resolver.placeSpendHold(holdInput, context);

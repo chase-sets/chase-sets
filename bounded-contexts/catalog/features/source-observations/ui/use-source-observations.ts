@@ -1,11 +1,8 @@
 import type { CommandResponse, ListResponse } from "@chase-sets/http/responses";
-import type {
-  CatalogBulkActionProgress,
-  CatalogIntegrationJob,
-  CatalogBulkReviewJob,
-} from "../../../support/shell-support/api/client";
 import { api } from "../../../support/shell-support/api/client";
+import type { CatalogBulkActionProgress } from "../../../support/shell-support/api/authoring-client-transport";
 import { useFetch } from "../../../support/shell-support/ui/use-fetch";
+import type { CatalogBulkReviewJob, CatalogIntegrationJob } from "./client-contracts";
 import type {
   BulkSourceObservationPromotionResult,
   BulkSourceObservationReapplyResult,
@@ -22,7 +19,6 @@ import type {
   CatalogProviderProfileDryRunResult,
   CatalogIntegrationControlPlaneOverview,
   CatalogIntegrationControlPlaneReadiness,
-  CatalogProviderProfileSectionUpdateCommand,
   CatalogProviderProfileVersionReview,
   SourceObservationDetail,
   SourceObservationListItem,
@@ -145,13 +141,15 @@ export function updateSourceObservationProviderProfileSection(
   providerKey: string,
   profileVersion: string,
   section: CatalogProviderProfileEditableSectionKey,
-  command: CatalogProviderProfileSectionUpdateCommand,
+  fields: Readonly<Record<string, string>>,
+  sectionFingerprint: string,
 ) {
   return api.updateSourceObservationProviderProfileSection<CatalogProviderProfileVersionReview>(
     providerKey,
     profileVersion,
     section,
-    command,
+    fields,
+    sectionFingerprint,
   );
 }
 
@@ -167,18 +165,39 @@ export function activateSourceObservationProviderProfile(providerKey: string, pr
   return api.activateSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(providerKey, profileVersion);
 }
 
-export function rollbackSourceObservationProviderProfile(providerKey: string, profileVersion: string) {
-  return api.rollbackSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(providerKey, profileVersion);
+export function rollbackSourceObservationProviderProfile(
+  providerKey: string,
+  profileVersion: string,
+  lifecycleConfirmation: string | null,
+) {
+  return api.rollbackSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(
+    providerKey,
+    profileVersion,
+    lifecycleConfirmation,
+  );
 }
 
-export function retireSourceObservationProviderProfile(providerKey: string, profileVersion: string) {
-  return api.retireSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(providerKey, profileVersion);
+export function retireSourceObservationProviderProfile(
+  providerKey: string,
+  profileVersion: string,
+  lifecycleConfirmation: string | null,
+) {
+  return api.retireSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(
+    providerKey,
+    profileVersion,
+    lifecycleConfirmation,
+  );
 }
 
-export function deprecateSourceObservationProviderProfile(providerKey: string, profileVersion: string) {
+export function deprecateSourceObservationProviderProfile(
+  providerKey: string,
+  profileVersion: string,
+  lifecycleConfirmation: string | null,
+) {
   return api.deprecateSourceObservationProviderProfile<CatalogProviderProfileVersionReview>(
     providerKey,
     profileVersion,
+    lifecycleConfirmation,
   );
 }
 

@@ -1,23 +1,33 @@
 import { describe, expect, it } from "vitest";
 import {
   bootstrapContextDatabase,
+  drainContextRuntime,
+  drainLocalProjectionHandlerSets,
   refreshProjectionReplaySummary,
   SCHEMA_MIGRATIONS_TABLE,
 } from "@chase-sets/bounded-context-runtime";
 import { module as identityModule } from "@chase-sets/identity";
+import { resolveOfferPaymentEnforcement, type MarketplaceServices } from "@chase-sets/marketplace/server";
 import { module as paymentsModule } from "@chase-sets/payments";
-import { getApiHostSeedOrder, seedApiHostIfEmpty } from "@chase-sets/platform-runtime/api";
+import { cardAuthenticationPolicy } from "@chase-sets/payments/server";
+import { getApiHostSeedOrder, nonProductionDataProfiles, seedApiHostIfEmpty } from "@chase-sets/platform-runtime/api";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { productMeasurePublicationCompleted } from "@chase-sets/product-measures";
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import type { PlatformApiContextName } from "../src/config";
-import { apiContextRegistry } from "../src/generated/api-context-registry";
+import { apiContextRegistry } from "../src/context-registry";
 import {
   createPlatformApiBootstrapTestHarness,
   listingPhotoStorage,
   requireCatalogContext,
 } from "./bootstrap-db-test-support";
 import type { PlatformApiTestPools } from "./bootstrap-db-test-support";
+
+const testProjectionGroupLeasePort = {
+  runWithLease: async <T>(_group: unknown, _signal: AbortSignal | undefined, work: (context: never) => Promise<T>) =>
+    work(undefined as never),
+};
 
 let databaseUrls: Readonly<Record<PlatformApiContextName, string>>;
 let pools: PlatformApiTestPools;
@@ -27,6 +37,98 @@ createPlatformApiBootstrapTestHarness("platform_api_bootstrap_scenario", (state)
 });
 
 describe("platform api bootstrap scenario", () => {
+  it("exposes the Offer payment consent policy in the console without enabling enforcement on revision", async () => {
+    const runtime = createPlatformApiHost({
+      runtimeProfile: "public",
+      pools,
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        deploymentEnvironment: "staging",
+        processorGateway: createFakePaymentProcessorGateway(),
+        listingPhotoStorage,
+      },
+    });
+    const marketplaceContext = runtime.mountedContexts.find((context) => context.contextName === "marketplace");
+    if (!marketplaceContext) throw new Error("Expected Marketplace to be mounted in the public profile.");
+    await bootstrapContextDatabase(marketplaceContext.module, marketplaceContext.pool);
+    const platformAdmin: ResolvedActor = {
+      sessionId: "ses_offer_payment_consent_admin",
+      tenantId: "tnt_platform",
+      userId: "usr_offer_payment_consent_admin",
+      accountId: "acc_offer_payment_consent_admin",
+      membershipId: "mem_offer_payment_consent_admin",
+      roleKey: "platform-admin",
+      permissions: ["platform-policy.view", "platform-policy.manage"],
+    };
+    const app = buildPlatformApiApp(runtime, { runtimeProfile: "public", resolveActor: async () => platformAdmin });
+    const services = runtime.services.marketplace as MarketplaceServices;
+    const detailPath = "/api/platform/policy-console/marketplace.offer-payment-consent";
+    expect(services.deploymentEnvironment).toBe("staging");
+    const initialDetail = await app.request(detailPath);
+    expect(initialDetail.status).toBe(200);
+    await expect(initialDetail.json()).resolves.toMatchObject({
+      current: { source: "fallback", value: { approvedConsentVersion: null } },
+    });
+
+    const value = { approvedConsentVersion: "offer-automatic-charge-v1" };
+    const revision = await app.request(`${detailPath}/revisions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value, status: "active", effectiveFrom: "2026-01-01T00:00:00.000Z" }),
+    });
+    expect(revision.status).toBe(201);
+    await expect(revision.json()).resolves.toMatchObject({ version: 1, scheduled: false });
+    await drainLocalProjectionHandlerSets("marketplace", pools.marketplace, services.policies.projectors);
+
+    const detail = await app.request(detailPath);
+    expect(detail.status).toBe(200);
+    await expect(detail.json()).resolves.toMatchObject({ current: { source: "policy", value } });
+    await expect(resolveOfferPaymentEnforcement(services.policies.consentActivation)).resolves.toMatchObject({
+      version: null,
+      snapshot: { status: "never-activated", authorityVersion: 0 },
+    });
+
+    // The Card Authentication Policy has no route of its own: the console is its only authoring path.
+    const paymentsContext = runtime.mountedContexts.find((context) => context.contextName === "payments");
+    if (!paymentsContext) throw new Error("Expected Payments to be mounted in the public profile.");
+    await bootstrapContextDatabase(paymentsContext.module, paymentsContext.pool);
+    const paymentsServices = runtime.services.payments as ReturnType<typeof paymentsModule.createServices>;
+    const cardAuthenticationPath = `/api/platform/policy-console/${cardAuthenticationPolicy.policyKey}`;
+    const initialCardAuthentication = await app.request(cardAuthenticationPath);
+    expect(initialCardAuthentication.status).toBe(200);
+    await expect(initialCardAuthentication.json()).resolves.toMatchObject({
+      current: { source: "fallback", value: cardAuthenticationPolicy.defaultValue },
+    });
+    await expect(paymentsServices.policies.resolvePolicy(cardAuthenticationPolicy)).resolves.toMatchObject({
+      source: "fallback",
+      value: cardAuthenticationPolicy.defaultValue,
+    });
+
+    const cardAuthenticationAmounts = { highPaymentAmount: "150.00", highSellerExposureAmount: "400.00" };
+    const cardAuthenticationRevision = await app.request(`${cardAuthenticationPath}/revisions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        value: cardAuthenticationAmounts,
+        status: "active",
+        effectiveFrom: "2026-01-01T00:00:00.000Z",
+      }),
+    });
+    expect(cardAuthenticationRevision.status).toBe(201);
+    await expect(cardAuthenticationRevision.json()).resolves.toMatchObject({ version: 1, scheduled: false });
+    await drainLocalProjectionHandlerSets("payments", pools.payments, paymentsServices.policies.projectors);
+
+    const revisedCardAuthentication = await app.request(cardAuthenticationPath);
+    expect(revisedCardAuthentication.status).toBe(200);
+    await expect(revisedCardAuthentication.json()).resolves.toMatchObject({
+      current: { source: "policy", value: cardAuthenticationAmounts },
+    });
+    await expect(paymentsServices.policies.resolvePolicy(cardAuthenticationPolicy)).resolves.toMatchObject({
+      source: "policy",
+      value: cardAuthenticationAmounts,
+    });
+  });
+
   it("boots with context-owned pools and replays cross-context projections", async () => {
     const runtime = createPlatformApiHost({
       runtimeProfile: "public",
@@ -40,7 +142,11 @@ describe("platform api bootstrap scenario", () => {
 
     expect(pools.auth).not.toBe(pools.identity);
 
-    await seedApiHostIfEmpty(apiContextRegistry, "platform-api", runtime);
+    await seedApiHostIfEmpty(apiContextRegistry, "platform-api", runtime, {
+      projectionGroupLeasePort: testProjectionGroupLeasePort,
+      enabledDataProfiles: nonProductionDataProfiles,
+      environmentName: null,
+    });
 
     const seedOrder = getApiHostSeedOrder(apiContextRegistry, "platform-api");
     expect(seedOrder.indexOf("identity")).toBeLessThan(seedOrder.indexOf("auth"));
@@ -128,6 +234,32 @@ describe("platform api bootstrap scenario", () => {
     expect(Number(orderingOrderCreatedEvents.rows[0]?.count ?? 0)).toBeGreaterThan(0);
     expect(Number(fulfillmentDeliveredEvents.rows[0]?.count ?? 0)).toBeGreaterThan(0);
     expect(Number(reputationReviews.rows[0]?.count ?? 0)).toBeGreaterThan(0);
+
+    // The scenario seed resolved every Catalog Item. The Product Measure reaction caught up on the same items
+    // during bootstrap, and neither that catch-up nor a further drain may publish equal measures again.
+    await drainContextRuntime(runtime);
+    const measurePublications = await pools.catalog.query<Readonly<{ catalog_item_id: string; publications: string }>>(
+      `SELECT item.catalog_item_id,
+              COUNT(event.event_id) FILTER (WHERE event.event_type = ANY($1::text[])) AS publications
+       FROM catalog_items AS item
+       LEFT JOIN event_store_events AS event
+         ON event.stream_id = 'catalog.product-measures-' || item.catalog_item_id
+       GROUP BY item.catalog_item_id
+       ORDER BY item.catalog_item_id`,
+      [["catalog.catalog-item.product-measures-resolved", productMeasurePublicationCompleted]],
+    );
+    const measureReaction = await pools.catalog.query<Readonly<{ caught_up: boolean }>>(
+      `SELECT checkpoint.last_global_position >= (
+                SELECT MAX(global_position)
+                FROM event_store_events
+                WHERE event_type = 'catalog.catalog-item.published'
+              ) AS caught_up
+       FROM event_subscription_checkpoints AS checkpoint
+       WHERE checkpoint.projection_name = 'catalog-product-measure-resolution'`,
+    );
+    expect(measurePublications.rows.length).toBeGreaterThan(0);
+    expect(measurePublications.rows.filter((row) => Number(row.publications) !== 1)).toEqual([]);
+    expect(measureReaction.rows).toEqual([{ caught_up: true }]);
   }, 300_000);
 
   it("revokes agent-owned saved instruments through the composed OAuth route with a valid audit context", async () => {
@@ -245,6 +377,7 @@ describe("platform api bootstrap scenario", () => {
       "20260710_projection_recovery_marker_backfill",
       "20261015_subscription_reaction_output_positions",
       "20261022_configuration_epoch_closure",
+      "20261028_owner_stream_reservations",
       ...(catalogContext.module.schemaMigrations ?? []).map((migration) => migration.migrationId),
     ].sort();
 

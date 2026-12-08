@@ -8,10 +8,8 @@ Sellable card form is modeled as catalog product resolution:
 - `Form = Graded` requires `Grading Company` and `Grade`.
 - Sealed products do not use card condition or grading dimensions.
 
-Inventory owns copy-specific slab details because certification number and population snapshots belong to a specific graded copy, not to the printed card:
+Inventory attaches [Graded Item Details](../../inventory/GLOSSARY.md#graded-item-details), the `gradedCard` snapshot, to graded stock; that glossary entry holds the rule for reading it. Catalog owns the `Grading Company` and `Grade` Options, and the snapshot's `gradingCompany` and `grade` are display copies of the selected Options' labels, written only by Inventory from the selection. Inventory owns the evidence about one graded copy, because certification number and population snapshots belong to a specific copy, not to the printed card:
 
-- `gradingCompany`
-- `grade`
 - `certificationNumber`
 - `population.populationAtGrade` when available
 - `population.populationHigher` when available
@@ -22,4 +20,4 @@ Marketplace listings project the inventory graded card details as nullable `grad
 
 ## Workbench Migration Note
 
-Marketplace validates projected graded-card details when a listing is created or later edited through the listing flow. Existing listings are not retroactively invalidated by this validation, but Catalog and Inventory workbenches that create graded-card sellable stock must capture grading company, grade, and certification number before enabling Marketplace listing creation. Unsupported or malformed graded-card details should remain in workbench review until corrected instead of being promoted into listing-ready supply.
+Marketplace does not validate or rewrite the grading company or grade of graded stock, so a `Grading Company` or `Grade` Option added in Catalog can be listed without a code change. When a listing is created, Marketplace requires a certification number and applies every [Certificate Number Format](../../marketplace/GLOSSARY.md#certificate-number-format) that the Listing Evidence Policy sets for the selected Options; where no rule sets one, any non-empty certification number is accepted. Existing listings are not checked again. Catalog and Inventory workbenches that create graded-card sellable stock must capture grading company, grade, and certification number before enabling Marketplace listing creation. Stock without a certification number, or with one that breaks a format, should remain in workbench review until corrected instead of being promoted into listing-ready supply.

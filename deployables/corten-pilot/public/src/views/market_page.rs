@@ -8,7 +8,11 @@ use corten::{
     i18n::{Currency, DateStyle, parse_timestamp},
     prelude::*,
 };
-use platform::chart::{Chart, Point, TimeSeries};
+use platform::{
+    chart::{Chart, Point, TimeSeries},
+    numeric_value::MoneyDisplay,
+    ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+};
 
 use crate::{
     api::{Aggregate, MarketPage as Page},
@@ -24,13 +28,13 @@ pub struct Screen {
 }
 
 /// An amount in the request's locale (`formatMoney`), or "No data yet" without one.
-fn money(t: MarketMsg, amount: Option<&str>, currency: Option<&str>) -> String {
+fn money(t: MarketMsg, amount: Option<&str>, currency: Option<&str>) -> MoneyDisplay {
     let (Some(amount), Some(currency)) = (amount.map(str::trim).filter(|a| !a.is_empty()), currency) else {
-        return t.page_no_data().to_owned();
+        return MoneyDisplay::Fallback(t.page_no_data().to_owned());
     };
     match (platform::money::decimal(amount), Currency::parse(currency.trim())) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        _ => format!("{amount} {}", currency.trim().to_ascii_uppercase()),
+        (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+        _ => MoneyDisplay::Fallback(format!("{amount} {}", currency.trim().to_ascii_uppercase())),
     }
 }
 
@@ -48,11 +52,11 @@ struct Group {
     chart: Chart,
     summary: String,
     summary_id: String,
-    last_sold: String,
+    last_sold: MoneyDisplay,
     last_sold_on: Option<String>,
-    median30: String,
+    median30: MoneyDisplay,
     trades30: String,
-    median90: String,
+    median90: MoneyDisplay,
     trades90: String,
     sell_through: Option<String>,
 }
@@ -76,7 +80,14 @@ impl Group {
         let chart = Chart::of(points);
         let price = |v: f64| money(t, Some(&format!("{v:.2}")), code);
         let summary = match &chart {
-            Chart::Plot(plot) => p.chart_summary(&page.title, plot.count, &price(plot.min), &price(plot.max)).to_string(),
+            Chart::Plot(plot) => p
+                .chart_summary(crate::text::pilot::ChartSummary {
+                    name: &page.title,
+                    count: plot.count,
+                    min: price(plot.min).text(),
+                    max: price(plot.max).text(),
+                })
+                .to_string(),
             Chart::Empty | Chart::Insufficient => String::new(),
         };
         let (history, stats) = match code.filter(|_| several) {
@@ -121,7 +132,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
     let asks: Vec<String> = page
         .live_asks
         .iter()
-        .map(|ask| t.page_starting_at(&money(t, Some(&ask.min_ask_amount), Some(&ask.currency_code))).to_string())
+        .map(|ask| t.page_starting_at(money(t, Some(&ask.min_ask_amount), Some(&ask.currency_code)).text()).to_string())
         .collect();
     html! {
         <div class={Wide}>
@@ -156,43 +167,32 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                     data-currency={group.currency.as_deref()}
                 >
                     <h2 class={SectionTitle} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
-                    <dl class={Stats}>
-                        <div class={Stat}>
-                            <dt>{t.page_last_sold()}</dt>
-                            <dd class={Value}>{&group.last_sold}</dd>
-                            if let Some(on) = &group.last_sold_on {
-                                <dd>{on}</dd>
-                            }
-                        </div>
-                        <div class={Stat}>
-                            <dt>{t.page_median_30_day()}</dt>
-                            <dd class={Value}>{&group.median30}</dd>
-                            <dd>{&group.trades30}</dd>
-                        </div>
-                        <div class={Stat}>
-                            <dt>{t.page_median_90_day()}</dt>
-                            <dd class={Value}>{&group.median90}</dd>
-                            <dd>{&group.trades90}</dd>
-                        </div>
-                        <div class={Stat}>
-                            <dt>{t.page_active_listings()}</dt>
-                            <dd class={Value}>{&listings.to_string()}</dd>
-                            // The lowest asks are the market's, not a currency's: shown once.
-                            if index == 0 {
-                                if asks.is_empty() {
-                                    <dd>
-                                        {if page.unpriced_buyable_listing_count > 0 {
-                                            t.page_price_unavailable()
-                                        } else {
-                                            t.page_no_live_asks()
-                                        }}
-                                    </dd>
-                                }
-                                for ask in &asks {
-                                    <dd>{ask}</dd>
-                                }
-                            }
-                        </div>
+                    <dl class={(KitStats { surface: StatsSurface::Plain }, StatsGrid)}>
+                        <Stat
+                            label={t.page_last_sold()}
+                            value={&group.last_sold}
+                            note={group.last_sold_on.as_deref()}
+                            tone={StatTone::Neutral}
+                        />
+                        <Stat
+                            label={t.page_median_30_day()}
+                            value={&group.median30}
+                            note={group.trades30.as_str()}
+                            tone={StatTone::Neutral}
+                        />
+                        <Stat
+                            label={t.page_median_90_day()}
+                            value={&group.median90}
+                            note={group.trades90.as_str()}
+                            tone={StatTone::Neutral}
+                        />
+                        // The lowest asks are the market's, not a currency's: shown once.
+                        <Stat
+                            label={t.page_active_listings()}
+                            value={listings.to_string()}
+                            note={(index == 0).then(|| lowest_asks(t, &asks, page.unpriced_buyable_listing_count > 0))}
+                            tone={StatTone::Neutral}
+                        />
                     </dl>
                     if let Some(rate) = &group.sell_through {
                         <p class={Badge}>{rate}</p>
@@ -230,5 +230,26 @@ fn Empty<'a>(title: &'a str, text: &'a str) -> impl Render {
             <p class={EmptyTitle}>{title}</p>
             <p class={Muted}>{text}</p>
         </div>
+    }
+}
+
+/// The market's lowest asks, the note under the first currency's active listings: one per
+/// currency as a list, or why there are none.
+fn lowest_asks<'a>(t: MarketMsg, asks: &'a [String], unpriced: bool) -> impl Render + 'a {
+    html! { <LowestAsks t={t} asks={asks} unpriced={unpriced} /> }
+}
+
+#[component(css = MarketPage)]
+fn LowestAsks<'a>(t: MarketMsg, asks: &'a [String], unpriced: bool) -> impl Render {
+    html! {
+        if asks.is_empty() {
+            {if unpriced { t.page_price_unavailable() } else { t.page_no_live_asks() }}
+        } else {
+            <ul class={Asks}>
+                for ask in asks {
+                    <li>{ask}</li>
+                }
+            </ul>
+        }
     }
 }

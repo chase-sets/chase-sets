@@ -1,4 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import {
@@ -8,11 +9,17 @@ import {
   type CatalogScopeSyncUnitState,
 } from "../../scope-sync-state/domain/state";
 import {
+  failCatalogScopeSyncUnitsLinkedToJob,
   listCatalogScopeSyncState,
   readCatalogScopeSyncUnitState,
   upsertCatalogScopeSyncUnitState,
 } from "../../scope-sync-state/read-model/queries";
-import { listAcceptedProviderScopeMappingsByScopeRecord } from "../../provider-scope-mapping/read-model/queries";
+import {
+  listAcceptedProviderScopeMappingsByScopeRecord,
+  lockCurrentAcceptedProviderScopeMapping,
+} from "../../provider-scope-mapping/read-model/queries";
+import { getCatalogScopeRecord } from "../../scope-registry/read-model/queries";
+import { normalizeCatalogScopeProductDomain } from "../../scope-registry/domain/contract";
 import { type CatalogIntegrationRolloutControlPolicy } from "./governance/catalog-integration-rollout-controls";
 import {
   catalogSyncAcceptedScopeMappingFromRow,
@@ -23,6 +30,10 @@ import {
   type CatalogSyncScope,
 } from "./providers/catalog-sync-scope-planner";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
+import {
+  resolveSealedRequestCoordinates,
+  sealedRequestProductLine,
+} from "./providers/tcgplayer/sealed-request-coordinates";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
   SourceObservationIntegrationJob,
@@ -36,9 +47,12 @@ import type {
   IntegrationJobServices,
   SourceObservationIntegrationJobStore,
   CatalogSyncRunJobStore,
+  CatalogSyncRunPayload,
+  SourceObservationIntegrationDurableJobRecord,
 } from "./source-observation-runtime-contracts";
 import {
   jobMatchesContext,
+  isOperatorCancelledIntegrationJob,
   toSourceObservationIntegrationJob,
   selectedCatalogSyncRunUnits,
   catalogSyncRunIdempotencyKey,
@@ -61,6 +75,84 @@ export type CatalogScopeSyncStateRuntimeDeps = Readonly<{
   integrationJobStore: SourceObservationIntegrationJobStore;
   catalogSyncRunStore: CatalogSyncRunJobStore;
 }>;
+
+export function recordCatalogScopeSyncFailureForLinkedJob(
+  queryable: PgQueryable,
+  job: Pick<SourceObservationIntegrationJob, "jobId" | "result" | "startedAt" | "completedAt">,
+  errorMessage: string | null,
+  recordedAt: string,
+): Promise<boolean> {
+  return failCatalogScopeSyncUnitsLinkedToJob(queryable, {
+    jobId: job.jobId,
+    observedCount: job.result?.observed,
+    changedCount: job.result?.imported,
+    requestedCount: job.result?.requested,
+    failedCount: job.result?.failed,
+    errorMessage,
+    startedAt: job.startedAt,
+    completedAt: job.completedAt,
+    updatedAt: recordedAt,
+  });
+}
+
+async function isActiveExtensionScope(db: PgQueryable, scope: CatalogSyncScope, lock = false) {
+  const record = await getCatalogScopeRecord(db, scope.reference.scopeRecordId, lock);
+  return (
+    record?.lifecycle_status === "active" &&
+    record.scope_kind === scope.reference.kind &&
+    normalizeCatalogScopeProductDomain(record.product_domain) ===
+      normalizeCatalogScopeProductDomain(scope.productDomain)
+  );
+}
+
+export function createCatalogSetNameRequestRecheck(
+  profileIsCurrent: (db: PgQueryable, job: SourceObservationIntegrationDurableJobRecord) => Promise<boolean>,
+) {
+  return async (db: PgQueryable, job: SourceObservationIntegrationDurableJobRecord) => {
+    const parent = (
+      await db.query<{ payload: CatalogSyncRunPayload }>(
+        `SELECT payload FROM catalog_source_observation_integration_durable_jobs
+        WHERE job_id = $1 AND job_kind = 'catalog-sync-scope'`,
+        [job.payload.syncRunId],
+      )
+    ).rows[0]?.payload;
+    const sealed = job.payload.scope.execution === "extension-sealed-products";
+    if (!parent || !(await isActiveExtensionScope(db, parent.scope, sealed))) return false;
+    const mappings = await listAcceptedProviderScopeMappingsByScopeRecord(
+      db,
+      parent.scope.reference.scopeRecordId,
+      sealed,
+    );
+    if (sealed) {
+      const scope = job.payload.scope;
+      const exact = mappings.filter(
+        (mapping) => mapping.provider_key === "tcgplayer" && mapping.unit_key === scope.ingestionUnitKey,
+      );
+      const mapping = exact.length === 1 ? exact[0] : undefined;
+      if (!mapping || !scope.planningFingerprint?.endsWith(`|mapping:${mapping.mapping_id}:${mapping.updated_at}`))
+        return false;
+      const coordinates = await resolveSealedRequestCoordinates(db, catalogSyncAcceptedScopeMappingFromRow(mapping));
+      return !!coordinates &&
+        String(coordinates.productLineId) === scope.productLineId &&
+        String(coordinates.setNameId) === scope.setId &&
+        coordinates.searchName === scope.setName &&
+        (await lockCurrentAcceptedProviderScopeMapping(db, mapping)) &&
+        (await profileIsCurrent(db, job))
+        ? { ...mapping, set_name: coordinates.searchName, set_id: String(coordinates.setNameId) }
+        : false;
+    }
+    if (
+      mappings.some(
+        (mapping) =>
+          mapping.unit_key === job.payload.scope.ingestionUnitKey &&
+          mapping.product_line_id &&
+          mapping.product_line_id !== job.payload.scope.productLineId,
+      )
+    )
+      return false;
+    return profileIsCurrent(db, job);
+  };
+}
 
 /**
  * Scope participation preview plus the durable Catalog scope sync state that
@@ -87,8 +179,18 @@ export function createCatalogScopeSyncStateRuntime({
     // Provider coordinates are resolved from the scope record's accepted
     // Provider Scope Mappings. The scope-sync batch planner has already loaded
     // them and passes them through; the interactive path resolves them here.
-    const acceptedScopeMappings =
-      input.acceptedScopeMappings ?? (await resolveAcceptedScopeMappingsForScope(input.scope));
+    const mappings = input.acceptedScopeMappings ?? (await resolveAcceptedScopeMappingsForScope(input.scope));
+    const isSet = input.scope.reference.kind === "set" || input.scope.reference.kind === "expansion";
+    const acceptedScopeMappings = isSet
+      ? await Promise.all(
+          mappings.map(async (mapping) =>
+            mapping.scopeRecordId === input.scope.reference.scopeRecordId &&
+            sealedRequestProductLine(mapping.unitKey) !== null
+              ? { ...mapping, sealedCoordinates: await resolveSealedRequestCoordinates(deps.db, mapping) }
+              : mapping,
+          ),
+        )
+      : mappings;
     return previewCatalogSyncProviderParticipation({
       scope: input.scope,
       acceptedScopeMappings,
@@ -120,6 +222,7 @@ export function createCatalogScopeSyncStateRuntime({
     scopeKey: string,
     unit: CatalogSyncRunSelectedUnitSnapshot,
   ): Promise<string | null> {
+    if (unit.childExecutionScope.execution === "extension-set-names") return null;
     const currentChildExecutionScope = compactStringRecord(unit.childExecutionScope);
     const state = await readCatalogScopeSyncUnitState(deps.db, {
       scopeKey,
@@ -143,17 +246,15 @@ export function createCatalogScopeSyncStateRuntime({
   }
 
   // Records the initial durable state for every selected unit right after a
-  // sync run's fan-out completes (or fast-forwards). One row write per unit;
-  // safe to call for every run because the upsert is keyed on
-  // (scope, provider, unit) and always reflects the latest known status.
+  // sync run's fan-out completes (or fast-forwards).
   async function recordCatalogScopeSyncStateForRun(run: CatalogSyncRun, recordedAt: string): Promise<void> {
     const scopeKey = computeCatalogSyncScopeKey(catalogScopeSyncStateDescriptor(run.scope));
     await Promise.all(
-      run.childJobs.map((child) => {
+      run.childJobs.map(async (child) => {
         const selectedUnit = run.selectedUnits.find(
           (unit) => unit.providerKey === child.providerKey && unit.unitKey === child.unitKey,
         );
-        return upsertCatalogScopeSyncUnitState(deps.db, {
+        await upsertCatalogScopeSyncUnitState(deps.db, {
           scopeKey,
           providerKey: child.providerKey,
           unitKey: child.unitKey,
@@ -184,22 +285,36 @@ export function createCatalogScopeSyncStateRuntime({
           completedAt: child.job?.completedAt ?? null,
           updatedAt: recordedAt,
         });
+        // The exhaustion sweep may have run before this link was written. Once
+        // the link exists, either this read sees the failure or the sweep links it.
+        if (!child.childJobId) return;
+        const currentJob = await integrationJobStore.get(child.childJobId);
+        if (currentJob?.status === "failed" && !isOperatorCancelledIntegrationJob(currentJob)) {
+          await recordCatalogScopeSyncFailureForLinkedJob(deps.db, currentJob, currentJob.errorMessage, recordedAt);
+        }
       }),
     );
   }
 
   // Records a single child job's terminal (or retried) status against the
-  // durable per-scope state, resolving which unit it belongs to through its
-  // parent sync run's selected-unit snapshot. No-ops for jobs that were never
-  // part of a "Sync scope" fan-out (reapply jobs, or standalone provider
-  // imports started outside a sync run).
+  // durable per-scope state. Failures prefer the current coverage link because
+  // fan-out can reuse a job from a different run or a standalone import.
   async function recordCatalogScopeSyncStateForChildJob(input: {
     job: SourceObservationIntegrationJob;
     status: CatalogScopeSyncUnitObservedStatus;
     errorMessage: string | null;
     recordedAt: string;
   }): Promise<void> {
-    if (input.job.action !== "import" || !input.job.syncRunId) {
+    if (input.job.action !== "import") {
+      return;
+    }
+    if (
+      input.status === "failed" &&
+      (await recordCatalogScopeSyncFailureForLinkedJob(deps.db, input.job, input.errorMessage, input.recordedAt))
+    ) {
+      return;
+    }
+    if (!input.job.syncRunId) {
       return;
     }
     const parent = await catalogSyncRunStore.get(input.job.syncRunId);
@@ -288,7 +403,18 @@ export function createCatalogScopeSyncStateRuntime({
   async function findReusableCatalogSyncRun(
     idempotencyKey: string,
     context: EventStoreContext,
+    includeTerminal = false,
   ): Promise<CatalogSyncRun | null> {
+    if (includeTerminal) {
+      const exact = await deps.db.query<{ job_id: string }>(
+        `SELECT job_id FROM catalog_source_observation_integration_durable_jobs
+          WHERE job_kind = 'catalog-sync-scope' AND payload->>'idempotencyKey' = $1
+          ORDER BY created_at DESC LIMIT 1`,
+        [idempotencyKey],
+      );
+      const candidate = exact.rows[0] && (await catalogSyncRunStore.get(exact.rows[0].job_id));
+      return candidate && jobMatchesContext(candidate, context) ? toCatalogSyncRun(candidate) : null;
+    }
     const candidates = await catalogSyncRunStore.listRecent({
       jobKinds: ["catalog-sync-scope"],
       eventContext: context,
@@ -416,6 +542,12 @@ export type CatalogSyncRunFanoutRuntimeDeps = Readonly<{
   catalogSyncRunStore: CatalogSyncRunJobStore;
   scopeSyncState: Omit<CatalogScopeSyncStateRuntime, "services" | "recordCatalogScopeSyncStateForChildJob">;
   enqueueIntegrationJob: IntegrationJobServices["enqueueIntegrationJob"];
+  enqueueSetNames?: (input: {
+    scope: CatalogSyncRunSelectedUnitSnapshot["childExecutionScope"];
+    syncRunId: string;
+    context: EventStoreContext;
+  }) => Promise<SourceObservationIntegrationJob>;
+  browserFanoutPool?: PgTransactionalPool;
 }>;
 
 /**
@@ -427,6 +559,8 @@ export function createCatalogSyncRunFanoutRuntime({
   catalogSyncRunStore,
   scopeSyncState,
   enqueueIntegrationJob,
+  enqueueSetNames,
+  browserFanoutPool,
 }: CatalogSyncRunFanoutRuntimeDeps) {
   const {
     previewCatalogSyncScope,
@@ -436,10 +570,19 @@ export function createCatalogSyncRunFanoutRuntime({
     completeCatalogSyncRunFanout,
     toCatalogSyncRun,
   } = scopeSyncState;
+  function enqueueBrowserChild(
+    scope: CatalogSyncRunSelectedUnitSnapshot["childExecutionScope"],
+    syncRunId: string,
+    context: EventStoreContext,
+  ) {
+    if (!enqueueSetNames) throw new Error("Operator extension dispatch is unavailable.");
+    return enqueueSetNames({ scope, syncRunId, context });
+  }
 
   async function enqueueCatalogSyncRun(input: {
     scope: CatalogSyncScope;
     context: EventStoreContext;
+    dispatchKey?: string;
   }): Promise<CatalogSyncRun> {
     const preview = await previewCatalogSyncScope(input);
     if (!preview.startAllowed) {
@@ -455,28 +598,50 @@ export function createCatalogSyncRunFanoutRuntime({
       throw new Error("Catalog sync scope has no selected eligible provider units.");
     }
 
-    const idempotencyKey = catalogSyncRunIdempotencyKey(input.context, preview.scope, selectedUnits);
-    const existingRun = await findReusableCatalogSyncRun(idempotencyKey, input.context);
+    const browser = selectedUnits.some((unit) => unit.childExecutionScope.execution);
+    const fingerprint = catalogSyncRunIdempotencyKey(input.context, preview.scope, selectedUnits);
+    const idempotencyKey = browser && input.dispatchKey ? `${fingerprint}:${input.dispatchKey}` : fingerprint;
+    if (browser && browserFanoutPool) {
+      return withPgTransaction(browserFanoutPool, async (lock) => {
+        await lock.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`catalog-fanout:${idempotencyKey}`]);
+        if (!(await isActiveExtensionScope(lock, preview.scope)))
+          throw new Error("Set-name discovery requires an active Catalog scope.");
+        return fanout(input, preview, selectedUnits, idempotencyKey, true);
+      });
+    }
+    return fanout(input, preview, selectedUnits, idempotencyKey, false);
+  }
+
+  async function fanout(
+    input: { context: EventStoreContext; dispatchKey?: string },
+    preview: CatalogSyncProviderParticipationPreview,
+    selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
+    idempotencyKey: string,
+    browser: boolean,
+  ): Promise<CatalogSyncRun> {
+    const existingRun = await findReusableCatalogSyncRun(idempotencyKey, input.context, browser && !!input.dispatchKey);
     if (existingRun) {
-      return existingRun;
+      if (!browser || existingRun.childJobs.length > 0) return existingRun;
     }
 
-    const syncRunId = createId("job");
+    const syncRunId = existingRun?.syncRunId ?? createId("job");
     let parentRecord: CatalogSyncRunDurableJobRecord;
     try {
-      parentRecord = await catalogSyncRunStore.enqueue({
-        jobId: syncRunId,
-        jobKind: "catalog-sync-scope",
-        payload: {
-          runVersion: "catalog-sync-run-v1",
-          idempotencyKey,
-          scope: preview.scope,
-          selectedUnits,
-          preview,
-        },
-        progress: catalogSyncRunFanoutProgress(0, selectedUnits.length, null, null, "processing"),
-        eventContext: input.context,
-      });
+      parentRecord =
+        (existingRun && (await catalogSyncRunStore.get(syncRunId))) ||
+        (await catalogSyncRunStore.enqueue({
+          jobId: syncRunId,
+          jobKind: "catalog-sync-scope",
+          payload: {
+            runVersion: "catalog-sync-run-v1",
+            idempotencyKey,
+            scope: preview.scope,
+            selectedUnits,
+            preview,
+          },
+          progress: catalogSyncRunFanoutProgress(0, selectedUnits.length, null, null, "processing"),
+          eventContext: input.context,
+        }));
     } catch (error) {
       const racedRun = await findReusableCatalogSyncRun(idempotencyKey, input.context);
       if (racedRun) {
@@ -511,12 +676,14 @@ export function createCatalogSyncRunFanoutRuntime({
       }
 
       try {
-        const childJob = await enqueueIntegrationJob({
-          action: "import",
-          scope: unit.childExecutionScope,
-          syncRunId,
-          context: input.context,
-        });
+        const childJob = unit.childExecutionScope.execution
+          ? await enqueueBrowserChild(unit.childExecutionScope, syncRunId, input.context)
+          : await enqueueIntegrationJob({
+              action: "import",
+              scope: unit.childExecutionScope,
+              syncRunId,
+              context: input.context,
+            });
         childJobs.push({
           providerKey: unit.providerKey,
           unitKey: unit.unitKey,

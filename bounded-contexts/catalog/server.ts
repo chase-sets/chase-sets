@@ -1,9 +1,11 @@
 export { createCatalogRequestApiClient } from "./support/request-support/api-client";
+export { catalogApiPermissionMiddleware } from "./support/request-support/permission-middleware";
 export {
   resolveCatalogProductSelection,
   type CatalogProductSelection,
   type CatalogProductSelectionResolution,
 } from "./support/request-support/product-selection";
+export { createCatalogSavedListProductLookup } from "./support/request-support/saved-list-product-lookup";
 export { seedCatalogDatabase as bootstrapCatalogDatabase } from "./support/authoring-support/seed";
 export {
   catalogIntegrationSeedRequirements,
@@ -45,6 +47,7 @@ export {
 export type { CatalogProviderSourceObservationMappingContract } from "./features/source-observations/api/promotion/provider-source-observation-normalizer";
 export { planCatalogProviderPromotionCommands } from "./features/source-observations/api/promotion/provider-promotion-command-planner";
 export type { CatalogProviderPromotionResolvedCatalogMapping } from "./features/source-observations/api/promotion/provider-promotion-command-planner";
+export type { CatalogMergeCandidateApplicationDiagnosticCode } from "./features/source-observations/api/promotion/catalog-merge-candidate-promotion-diagnostics";
 // Synthetic, test-only display identity data for database-free planner
 // evidence (browser e2e support); never production identity validation.
 export { createSyntheticDisplayIdentityQueryable } from "./features/source-observations/api/seeding/synthetic-display-identity-queryable";
@@ -54,6 +57,7 @@ export { sourceObservationLinkExternalKey } from "./features/source-observations
 export type { SourceObservationNormalized } from "./features/source-observations/domain/domain";
 export type { CatalogItemId, ReferenceRecordId } from "./ids";
 export { createOperatorTransport } from "./features/operator-session/domain/extension/transport";
+export type { CatalogOperatorAuthority, OperatorGrantCreator } from "./features/operator-session/api/grants";
 export type {
   BulkSourceObservationPromotionResult,
   BulkSourceObservationReapplyResult,
@@ -62,6 +66,7 @@ export type {
 export type { CatalogBulkReviewJob } from "./support/shell-support/api/client";
 export type { CatalogItemDetail } from "./features/catalog-items/ui/contracts";
 export { createCatalogProviderConnectionsReadSource } from "./features/source-observations/api/admin/provider-connections-read-source";
+export { readCatalogProviderReadiness } from "./support/authoring-support/services";
 export type { CatalogServices } from "./support/authoring-support/services";
 export {
   buildScopeSyncBatchPreviewProbeReceipt,
@@ -92,3 +97,8 @@ export type {
 } from "./features/scope-sync-batches/domain/preview-probe-receipt";
 export type { ScopeSyncBatchPreview } from "./features/scope-sync-batches/domain/batch";
 export { buildCatalogPrimaryWorkbenchReadModelForSurface } from "./features/source-observations/ui/primary-workbench-read-model";
+
+export {
+  createCatalogProviderScopeRefreshRunners,
+  createCatalogBulkJobRunners,
+} from "./support/runtime-support/worker-jobs";

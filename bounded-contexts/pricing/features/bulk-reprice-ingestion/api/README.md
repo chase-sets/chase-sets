@@ -21,7 +21,10 @@ by `pricing.bulk-reprice-ingestion.enabled` at the single API mount in
 `bounded-contexts/pricing/api.ts`; it defaults disabled under the repo's
 pre-launch gated-surface convention, and disabling it hides the entire route tree.
 The Pricing composition root may import this directory only to assemble its
-schema, runtime, API, route adapter, and cross-context ports. The repo-wide
+schema, runtime, API, route adapter, and cross-context ports.
+`bounded-contexts/pricing/support/runtime-support/policy-console-source.ts`
+is the composition-only adapter that imports the feature's policy definition
+for the operator console; it does not mount the feature. The repo-wide
 guard in `bounded-contexts/pricing/tests/bulk-reprice-ingestion-removability.test.ts`
 fails if another slice or an undocumented composition seam imports it.
 

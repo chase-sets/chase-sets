@@ -1,5 +1,6 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { buildMinimalProcessEnvironment } from "./lib/process.mjs";
 import { browserE2eLifecyclePathEnv } from "./browser-e2e-evidence.mjs";
@@ -69,10 +70,12 @@ export function configuredSandboxPostgresSettings(composeSource) {
   return settings;
 }
 
+// The marketplace host's base definition. It names no workspace: the marketplace is the Corten pilot's,
+// and only the Corten marketplace browser target runs it, through the pilot binary that
+// applyDevTargetEnvOverrides puts in its place.
 export function createMarketplaceDevProcessDefinition(sandbox, sandboxEnvironment) {
   return {
     name: "marketplace",
-    workspace: "@chase-sets/app-marketplace-web",
     env: {
       ...sandboxEnvironment,
       PLATFORM_API_URL: sandbox.urls.platformApi,
@@ -84,10 +87,12 @@ export function createMarketplaceDevProcessDefinition(sandbox, sandboxEnvironmen
   };
 }
 
+// The public host's base definition. It names no workspace: the public site is the Corten pilot's, and only
+// the Corten public browser target runs it, through the pilot binary that applyDevTargetEnvOverrides puts in
+// its place.
 export function createPublicWebDevProcessDefinition(sandbox, sandboxEnvironment) {
   return {
     name: "public-web",
-    workspace: "@chase-sets/app-public-web",
     env: {
       ...sandboxEnvironment,
       PLATFORM_API_URL: sandbox.urls.platformApi,
@@ -193,6 +198,23 @@ export function applyCurrentPlatformBootstrapSelectors(explicitEnvironment, curr
   return result;
 }
 
+export function buildPlatformBootstrapEnvironment(
+  workspace,
+  baseEnvironment,
+  explicitEnvironment,
+  { sandbox, disposableRepresentativeCatalogReplay = false } = {},
+) {
+  const environment = buildPlatformChildEnvironment(
+    baseEnvironment,
+    applyCurrentPlatformBootstrapSelectors(explicitEnvironment, baseEnvironment),
+    { minimalBase: true },
+  );
+  if (disposableRepresentativeCatalogReplay && workspace === "@chase-sets/app-platform-api") {
+    environment.POSTGRES_DEV_HOST_PORT = String(sandbox.ports.postgres);
+  }
+  return environment;
+}
+
 export function buildRepresentativeSnapshotCommandEnvironment(baseEnvironment, sandboxEnvironment) {
   const explicit = {};
   for (const name of representativeSandboxEnvironmentNames) {
@@ -271,12 +293,61 @@ export const browserE2ePlatformWorkerCiCommand = Object.freeze(
 );
 
 export const browserE2eProductionTarget = "browser-e2e-production";
+// The browser e2e sandbox with the marketplace served by the Corten pilot's marketplace binary, against
+// the same platform API and seed. As in production, an ingress on the marketplace port sends /api to the
+// platform API and everything else to the pilot, which listens on its own origin port. The binary is
+// built before the system starts (cargo build -p corten-pilot-marketplace in deployables/corten-pilot);
+// this target does not build it.
+export const browserE2eCortenMarketplaceTarget = "browser-e2e-corten-marketplace";
+// The browser e2e sandbox with admin served by the Corten pilot's admin binary, against the same
+// platform API and seed. As in production, an ingress on the admin port sends /api to the platform API
+// and everything else to the pilot, which listens on its own origin port. The binary is built before the
+// system starts (cargo build -p corten-pilot-admin in deployables/corten-pilot); this target does not
+// build it.
+export const browserE2eCortenAdminTarget = "browser-e2e-corten-admin";
+// The browser e2e sandbox with public-web served by the Corten pilot's public binary, against the same
+// platform API and seed. As in production, an ingress on the public port sends /api to the platform API
+// and everything else to the pilot, which listens on its own origin port. The binary is built before the
+// system starts (cargo build -p corten-pilot-public in deployables/corten-pilot); this target does not
+// build it.
+export const browserE2eCortenPublicTarget = "browser-e2e-corten-public";
+// A fixed value both the platform API and the pilot read: the pilot has no development default for
+// the internal capability, and the API's default is not visible to a Rust process.
+const browserE2eCortenInternalAuthSecret = "browser-e2e-corten-marketplace-internal-auth";
+const browserE2eCortenTargets = new Set([
+  browserE2eCortenMarketplaceTarget,
+  browserE2eCortenAdminTarget,
+  browserE2eCortenPublicTarget,
+]);
+
+export function cortenMarketplaceBinaryPath(environment = process.env, platform = process.platform) {
+  const configured = environment.CORTEN_MARKETPLACE_BINARY?.trim();
+  if (configured) return configured;
+  const name = platform === "win32" ? "corten-pilot-marketplace.exe" : "corten-pilot-marketplace";
+  const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  return path.join(repositoryRoot, "deployables", "corten-pilot", "target", "debug", name);
+}
+
+export function cortenAdminBinaryPath(environment = process.env, platform = process.platform) {
+  const configured = environment.CORTEN_ADMIN_BINARY?.trim();
+  if (configured) return configured;
+  const name = platform === "win32" ? "corten-pilot-admin.exe" : "corten-pilot-admin";
+  const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  return path.join(repositoryRoot, "deployables", "corten-pilot", "target", "debug", name);
+}
+
+export function cortenPublicBinaryPath(environment = process.env, platform = process.platform) {
+  const configured = environment.CORTEN_PUBLIC_BINARY?.trim();
+  if (configured) return configured;
+  const name = platform === "win32" ? "corten-pilot-public.exe" : "corten-pilot-public";
+  const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  return path.join(repositoryRoot, "deployables", "corten-pilot", "target", "debug", name);
+}
 
 const browserE2eProductionWorkspaces = Object.freeze({
   "platform-api": "@chase-sets/app-platform-api",
   "platform-worker": "@chase-sets/app-platform-worker",
   "admin-web": "@chase-sets/app-admin-web",
-  marketplace: "@chase-sets/app-marketplace-web",
 });
 
 function resolveBrowserE2eProductionCommand(name, platform) {
@@ -289,11 +360,14 @@ function resolveBrowserE2eProductionCommand(name, platform) {
 
 export const browserE2eProductionBuilds = Object.freeze([
   Object.freeze({ name: "admin-web", workspace: "@chase-sets/app-admin-web" }),
-  Object.freeze({ name: "marketplace", workspace: "@chase-sets/app-marketplace-web" }),
 ]);
 
 const browserE2eProductionWebOriginPortOffset = 4;
-const browserE2eProductionWebNames = new Set(browserE2eProductionBuilds.map(({ name }) => name));
+// The web hosts a browser e2e target serves behind an ingress on their public port: admin and the marketplace.
+const browserE2eIngressWebNames = new Set(["admin-web", "marketplace"]);
+// The web hosts an ingress may front: those, and public-web, which only the Corten public target serves
+// behind one.
+const browserE2eIngressHostNames = new Set([...browserE2eIngressWebNames, "public-web"]);
 
 export const browserE2eDirectCiCommands = Object.freeze({
   "platform-worker": browserE2ePlatformWorkerCiCommand,
@@ -307,11 +381,24 @@ export function resolveBrowserE2eSystemTarget(environment = process.env) {
   if (mode === "production") {
     return browserE2eProductionTarget;
   }
-  throw new Error(`CHASE_SETS_BROWSER_E2E_SYSTEM must be "development" or "production"; received "${mode}".`);
+  if (mode === "corten-marketplace") {
+    return browserE2eCortenMarketplaceTarget;
+  }
+  if (mode === "corten-admin") {
+    return browserE2eCortenAdminTarget;
+  }
+  if (mode === "corten-public") {
+    return browserE2eCortenPublicTarget;
+  }
+  throw new Error(
+    `CHASE_SETS_BROWSER_E2E_SYSTEM must be "development", "production", "corten-marketplace", "corten-admin" or "corten-public"; received "${mode}".`,
+  );
 }
 
 export function isBrowserE2eTarget(targetName) {
-  return targetName === "browser-e2e" || targetName === browserE2eProductionTarget;
+  return (
+    targetName === "browser-e2e" || targetName === browserE2eProductionTarget || browserE2eCortenTargets.has(targetName)
+  );
 }
 
 export function acquireDevSystemHeavySlot(mode, targetName, acquireSlot) {
@@ -321,7 +408,7 @@ export function acquireDevSystemHeavySlot(mode, targetName, acquireSlot) {
 
 export function createBrowserE2eProductionIngressDefinitions(processDefinitions, { apiUrl, ingressScriptPath }) {
   return processDefinitions
-    .filter((definition) => browserE2eProductionWebNames.has(definition.name))
+    .filter((definition) => browserE2eIngressHostNames.has(definition.name) && definition.publicPort !== undefined)
     .map((definition) => ({
       name: `${definition.name}-ingress`,
       command: "node",
@@ -365,6 +452,9 @@ export function applyDevTargetEnvOverrides(
           ...browserE2ePlatformAdminEnv,
           ...browserE2eReadConsistencyEnv,
           ...(targetName === browserE2eProductionTarget ? browserE2eProductionIngressEnv : {}),
+          ...(browserE2eCortenTargets.has(targetName)
+            ? { ...browserE2eProductionIngressEnv, PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret }
+            : {}),
         },
         ...(productionCommand ?? (ci ? browserE2eDirectCiCommands[definition.name] : {})),
       };
@@ -383,8 +473,78 @@ export function applyDevTargetEnvOverrides(
       };
     }
 
+    if (definition.name === "admin-web" && targetName === browserE2eCortenAdminTarget) {
+      const internalApiOrigin = definition.env.CHASE_SETS_INTERNAL_API_ORIGIN ?? definition.env.PLATFORM_API_URL;
+      if (!internalApiOrigin) throw new Error("admin-web requires PLATFORM_API_URL for the Corten admin.");
+      const originPort = definition.port + browserE2eProductionWebOriginPortOffset;
+      return {
+        name: definition.name,
+        command: cortenAdminBinaryPath(environment, platform),
+        args: [],
+        env: {
+          ...definition.env,
+          CHASE_SETS_INTERNAL_API_ORIGIN: internalApiOrigin,
+          PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,
+          // The admin's own public origin, as staging and production set it: the pilot links to,
+          // signs in at and allows forms to post to the host that serves it.
+          ADMIN_WEB_ORIGIN: `http://localhost:${definition.port}`,
+          HOST: "127.0.0.1",
+          PORT: String(originPort),
+        },
+        port: originPort,
+        publicPort: definition.port,
+      };
+    }
+
+    if (definition.name === "public-web" && targetName === browserE2eCortenPublicTarget) {
+      const internalApiOrigin = definition.env.CHASE_SETS_INTERNAL_API_ORIGIN ?? definition.env.PLATFORM_API_URL;
+      if (!internalApiOrigin) throw new Error("public-web requires PLATFORM_API_URL for the Corten public app.");
+      const originPort = definition.port + browserE2eProductionWebOriginPortOffset;
+      const publicOrigin = `http://localhost:${definition.port}`;
+      return {
+        name: definition.name,
+        command: cortenPublicBinaryPath(environment, platform),
+        args: [],
+        env: {
+          ...definition.env,
+          CHASE_SETS_INTERNAL_API_ORIGIN: internalApiOrigin,
+          PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,
+          // The site's own public origin, as staging and production set it: its canonical links and
+          // sitemap name the host that serves it.
+          CHASE_SETS_PUBLIC_ORIGIN: publicOrigin,
+          PUBLIC_WEB_ORIGIN: publicOrigin,
+          HOST: "127.0.0.1",
+          PORT: String(originPort),
+        },
+        port: originPort,
+        publicPort: definition.port,
+      };
+    }
+
+    if (definition.name === "marketplace" && targetName === browserE2eCortenMarketplaceTarget) {
+      const internalApiOrigin = definition.env.CHASE_SETS_INTERNAL_API_ORIGIN ?? definition.env.PLATFORM_API_URL;
+      if (!internalApiOrigin) throw new Error("marketplace requires PLATFORM_API_URL for the Corten marketplace.");
+      const originPort = definition.port + browserE2eProductionWebOriginPortOffset;
+      return {
+        name: definition.name,
+        command: cortenMarketplaceBinaryPath(environment, platform),
+        args: [],
+        env: {
+          ...definition.env,
+          CHASE_SETS_INTERNAL_API_ORIGIN: internalApiOrigin,
+          PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,
+          MARKETPLACE_WEB_ORIGIN: `http://localhost:${definition.port}`,
+          HOST: "127.0.0.1",
+          PORT: String(originPort),
+          CHASE_SETS_MARKETPLACE_INDEXING: "off",
+        },
+        port: originPort,
+        publicPort: definition.port,
+      };
+    }
+
     if (productionCommand) {
-      const isProductionWeb = browserE2eProductionWebNames.has(definition.name);
+      const isProductionWeb = browserE2eIngressWebNames.has(definition.name);
       const originPort = isProductionWeb ? definition.port + browserE2eProductionWebOriginPortOffset : definition.port;
       const internalApiOrigin = definition.env.PLATFORM_API_URL ?? definition.env.VITE_PLATFORM_API_URL;
       if (isProductionWeb && !internalApiOrigin) {

@@ -25,13 +25,12 @@
 //! | `POST /account/desk/settings/session?which=` | JSON `{"secret"}` for `onboarding`, `management` or `notifications`, or `{"code","message"}` when Settlement refuses (`step_up_required` asks the seller to sign in again) |
 use corten::{
     Local,
-    axum::http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use platform::receipt::Receipt;
-use serde::{Deserialize, Serialize};
+use platform::{api::segment, post_write::Surface, receipt::Receipt};
+use serde::Serialize;
 
-use crate::chrome::Chrome;
 use crate::{
     api::{AccountCalls as _, ApiError, ConnectSession, MoneyCalls as _, PayoutReadiness, PayoutSetupProgress, RequirementGroup},
     app::{PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
@@ -41,13 +40,21 @@ use crate::{
     views::{self, Layout},
 };
 
+/// The page's post-write reports (marketplace's `ACCOUNT_PAYOUT_SETUP_POST_WRITE_TELEMETRY`).
+const SETTINGS: Surface = Surface {
+    context: "settlement",
+    surface: "account-desk-settings",
+    route_id: "account-desk-settings",
+    route_template: "/account/desk/settings",
+};
+
 /// The page's path.
 pub const PATH: &str = "/account/desk/settings";
 
 /// What the page's address carries, named as marketplace's: `mode=manage` for account management,
 /// `setup=updated` after a refresh, the account page to go back to once setup is ready, and the
 /// refresh's receipt.
-#[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+#[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
@@ -170,11 +177,11 @@ pub struct SetupScreen {
 }
 
 /// The account may not set up payouts: marketplace's "Account access required", back to the page.
-fn access_required(req: &Req, viewer: &Viewer, place: &Place, cart: Option<u64>) -> HtmlResult {
+fn access_required(req: &Req, viewer: &Viewer, place: &Place) -> HtmlResult {
     let t: MoneyMsg = req.t();
     let back = url::PayoutSetup { place: place.clone() }.href();
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} cart={cart} title={t.setup_route_account_access_required_title()} head={()}>
+        <Layout req={req} viewer={Some(viewer)} title={t.setup_route_account_access_required_title()} head={()}>
             <views::PayoutSetupAccessRequired t={t} back={&back} />
         </Layout>
     };
@@ -190,7 +197,6 @@ async fn render(
     place: &Place,
     error: Option<String>,
     status: StatusCode,
-    chrome: &Chrome,
 ) -> HtmlResult {
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -198,7 +204,7 @@ async fn render(
     let (readiness, progress) = match (readiness, progress) {
         (Ok(readiness), Ok(progress)) => (readiness, progress),
         (Err(error), _) | (_, Err(error)) => {
-            return read_failed(req, Some(viewer), error, place.after_write.as_deref(), chrome.cart().await);
+            return read_failed(req, Some(viewer), error, place.after_write.as_deref());
         }
     };
     let mode = Mode::of(place, &readiness);
@@ -218,9 +224,8 @@ async fn render(
     };
     let t: MoneyMsg = req.t();
     let view = html! { <views::PayoutSetupPage t={t} screen={&screen} /> };
-    let cart = chrome.cart().await;
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} cart={cart} title={t.setup_route_payout_setup_marketplace()} head={()}>
+        <Layout req={req} viewer={Some(viewer)} title={t.setup_route_payout_setup_marketplace()} head={()}>
             {view}
         </Layout>
     };
@@ -230,20 +235,19 @@ async fn render(
 /// The page, read after the refresh whose receipt the address carries.
 pub(crate) async fn page(
     req: Req,
-    chrome: Chrome,
     Caller(PayoutSetter(viewer)): Caller<PayoutSetter>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::PayoutSetup>,
 ) -> HtmlResult {
     if !viewer.actor.can(PAYOUTS_SETUP) {
-        return access_required(&req, &viewer, &route.place, chrome.cart().await);
+        return access_required(&req, &viewer, &route.place);
     }
-    render(&req, &viewer, &config, &headers, &route.place, None, StatusCode::OK, &chrome).await
+    render(&req, &viewer, &config, &headers, &route.place, None, StatusCode::OK).await
 }
 
 /// The page's form: the intent, and the mode it was in.
-#[derive(Clone, Debug, Default, Deserialize, Fields)]
+#[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct SetupForm {
     pub intent: String,
@@ -257,7 +261,6 @@ pub const REFRESH: &str = "refresh-payout-setup";
 /// (marketplace's `navigateAfterWrite`). Any other intent goes back to the page in its mode.
 pub(crate) async fn write(
     req: Req,
-    chrome: Chrome,
     Caller(PayoutSetter(viewer)): Caller<PayoutSetter>,
     State(config): State<Shared>,
     headers: HeaderMap,
@@ -273,8 +276,9 @@ pub(crate) async fn write(
     match caller.refresh_payout_setup().await {
         Ok((readiness, receipt)) => {
             if readiness.status == "ready"
-                && let Some(to) = return_to.as_deref().and_then(|to| destination(&req, to))
+                && let Some(to) = return_to.as_deref().and_then(|to| destination(&req, &carrying(to, receipt.as_ref())))
             {
+                SETTINGS.navigated(receipt.as_ref(), None);
                 return req.redirect(&to);
             }
             let place =
@@ -288,15 +292,31 @@ pub(crate) async fn write(
                 let said =
                     error.refusal().map_or_else(|| t.setup_route_payout_setup_status_could_not().to_owned(), str::to_owned);
                 let place = Place::of(mode, return_to);
-                render(&req, &viewer, &config, &headers, &place, Some(said), StatusCode::UNPROCESSABLE_ENTITY, &chrome).await
+                render(&req, &viewer, &config, &headers, &place, Some(said), StatusCode::UNPROCESSABLE_ENTITY).await
             }
             _ => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         },
     }
 }
 
+/// `path` carrying a write's receipt as its `afterWrite` (`navigateAfterWrite`), in place of any
+/// receipt or post-write handoff it had, with its fragment kept last.
+fn carrying(path: &str, receipt: Option<&Receipt>) -> String {
+    let Some(receipt) = receipt else { return path.to_owned() };
+    let (path, fragment) = path.split_once('#').map_or((path, None), |(path, fragment)| (path, Some(fragment)));
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let mut pairs: Vec<String> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !matches!(pair.split('=').next(), Some("afterWrite" | "postWriteHandoff")))
+        .map(str::to_owned)
+        .collect();
+    pairs.push(format!("afterWrite={}", segment(&receipt.param())));
+    let fragment = fragment.map(|fragment| format!("#{fragment}")).unwrap_or_default();
+    format!("{path}?{}{fragment}", pairs.join("&"))
+}
+
 /// Which session the script asks for.
-#[derive(Clone, Debug, Default, Deserialize, Fields, Route)]
+#[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Which {
     pub which: Option<String>,
@@ -329,7 +349,7 @@ pub(crate) async fn session(
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::PayoutSetupSession>,
-) -> NoStore<JsonResult<Session>> {
+) -> JsonResult<Session> {
     let session = match route.which.which.as_deref() {
         Some("management") => ConnectSession::Management,
         Some("notifications") => ConnectSession::Notifications,
@@ -345,9 +365,24 @@ pub(crate) async fn session(
         Ok(_) => Session { secret: None, code: Some("missing_secret".into()), message: None },
         Err(error) => refused(error),
     };
-    NoStore(Ok(Json(answer)))
+    Ok(Json(answer))
 }
 
 fn refused(error: ApiError) -> Session {
     Session { secret: None, code: error.code().map(str::to_owned), message: error.refusal().map(str::to_owned) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_return_carries_the_receipt_before_its_fragment_and_drops_a_stale_handoff() {
+        let receipt = Receipt::of_event("settlement", "42", "evt_1");
+        let param = segment(&receipt.as_ref().unwrap().param());
+        let to = carrying("/account/desk?tab=money&afterWrite=old&postWriteHandoff=%7B%7D#payouts", receipt.as_ref());
+        assert_eq!(to, format!("/account/desk?tab=money&afterWrite={param}#payouts"));
+        assert_eq!(carrying("/account/desk", receipt.as_ref()), format!("/account/desk?afterWrite={param}"));
+        assert_eq!(carrying("/account/desk#payouts", None), "/account/desk#payouts");
+    }
 }

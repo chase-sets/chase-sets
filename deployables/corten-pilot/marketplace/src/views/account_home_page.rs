@@ -9,6 +9,7 @@ use corten::{
     prelude::*,
 };
 
+use super::on_marketplace;
 use crate::{
     account_home::{AccountScreen, Draft, Place, ProfileInput},
     addresses::Said,
@@ -26,7 +27,9 @@ pub struct ProfileFormId;
 fn machine(known: Option<&'static str>, t: AccountHomeMsg, family: &str, value: &str) -> String {
     match (known, humanized(value)) {
         (Some(word), _) => word.to_owned(),
-        (None, Some(human)) => t.value_unrecognized_with_value(family, &human).to_string(),
+        (None, Some(human)) => t
+            .value_unrecognized_with_value(crate::text::account_home_msg::ValueUnrecognizedWithValue { family, value: &human })
+            .to_string(),
         (None, None) => t.value_unrecognized(family).to_string(),
     }
 }
@@ -227,42 +230,43 @@ pub fn AccountHomePage<'a>(t: AccountHomeMsg, p: Pilot, screen: &'a AccountScree
     }
 }
 
-/// Update Profile: the legal and marketplace names, off while its last write is unconfirmed.
+/// Update Profile: the legal and marketplace names, off while its last write is unconfirmed, with
+/// the marketplace name's guidance and where to read the guidelines or ask for help.
 #[component(css = AccountHomePage)]
 fn ProfileForm<'a>(t: AccountHomeMsg, draft: &'a Draft, held: bool) -> impl Render {
     let f = ProfileInput::FIELDS;
     let (i, e) = (&draft.input, draft.errors.within(ProfileFormId));
-    // A name must have a letter in it: the API takes a blank one (chase-sets/chase-sets#10688).
-    let named = ".*\\S.*";
     html! {
         <form id={ProfileFormId} class={Form} method="post" action={url::AccountHome::default()}>
             {SubmitKey::field(f.attempt)}
             {draft.errors.form_message()}
+            if draft.name_refused {
+                <p class={Muted}>{t.page_draft_kept()}</p>
+            }
             <fieldset class={Row} disabled={held}>
-                <label class={Field}>
-                    <span class={Label}>{t.page_legal_name()}</span>
-                    <input
-                        type="text"
-                        name={f.name}
-                        value={&i.name}
-                        required
-                        pattern={named}
-                        {..e.aria(f.name)}
-                    >
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.page_marketplace_name()}</span>
-                    <input
-                        type="text"
-                        name={f.display_name}
-                        value={&i.display_name}
-                        required
-                        pattern={named}
-                        {..e.aria(f.display_name)}
-                    >
-                </label>
+                <div class={Field}>
+                    <label class={Field}>
+                        <span class={Label}>{t.page_legal_name()}</span>
+                        <input type="text" name={f.name} value={&i.name} required {..e.aria(f.name)}>
+                    </label>
+                    {e.message(f.name)}
+                </div>
+                <div class={Field}>
+                    <label class={Field}>
+                        <span class={Label}>{t.page_marketplace_name()}</span>
+                        <input type="text" name={f.display_name} value={&i.display_name} required {..e.aria(f.display_name)}>
+                    </label>
+                    {e.message(f.display_name)}
+                </div>
                 <button type="submit" class={Secondary}>{t.page_update_profile()}</button>
             </fieldset>
+            <p class={Muted}>{t.page_public_name_guidance()}</p>
+            <p class={Help}>
+                <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
+                    {t.page_community_guidelines()}
+                </a>
+                <a href={&on_marketplace("/contact")}>{t.page_contact_support()}</a>
+            </p>
         </form>
     }
 }

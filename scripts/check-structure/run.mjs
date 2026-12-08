@@ -21,12 +21,18 @@ import {
   isSoftwareDeliveryConceptGuardedFile,
 } from "./software-delivery-concepts.mjs";
 import { findBusinessLiteralGuardViolations, isBusinessLiteralGuardedFile } from "./business-literal-guard.mjs";
+import {
+  findGradedItemDetailsTextViolations,
+  isGradedItemDetailsTextGuardedFile,
+} from "./graded-item-details-text.mjs";
+import { validateCrossContextEventPayloadCasts } from "./cross-context-event-payload-casts.mjs";
 import { validateCrossContextFallbackInventory } from "./cross-context-fallback-inventory.mjs";
 import { validateLinkIntentActionProducers } from "./link-intent-action-producer-inventory.mjs";
 import { validateCrossContextReadInventory } from "./cross-context-read-inventory.mjs";
 import { validateGlossaryCoverage } from "./glossary-coverage.mjs";
 import { validateIaRegistry } from "./ia-registry-guard.mjs";
 import { validateReadAfterWriteRouteInventory } from "./read-after-write-inventory.mjs";
+import { findFeatureRouteReexports } from "./feature-route-reexports.mjs";
 import { validateServerBarrelReactFree } from "./server-barrel-react-free.mjs";
 import { findBootSchemaDdlDisciplineViolations } from "./boot-schema-ddl-discipline.mjs";
 import { validateDoksIngressChartVersion } from "./doks-ingress-chart-version.mjs";
@@ -36,17 +42,28 @@ import { validateResponsiveEvidenceGuard } from "./responsive-evidence-guard.mjs
 import { validateBrandFoilSites } from "./brand-foil-sites.mjs";
 import { validatePublicPolicyPosture } from "./public-policy-posture.mjs";
 import { validatePolicyValueDiscriminantChokepoint } from "./policy-value-discriminant-chokepoint.mjs";
+import { validatePolicyConsoleRegistration } from "./policy-console-registration.mjs";
 import { findGitKeySetTripwireViolations } from "./catalog-localization-keyset-tripwire.mjs";
 import { validateLostUpdateWriteGuard } from "./lost-update-write-guard.mjs";
 import { validateRealClockElapsedBounds } from "./real-clock-elapsed-bounds.mjs";
 import { validateProviderScopePickerShapeGuard } from "./provider-scope-picker-shape-guard.mjs";
 import { validatePricingRegistryConformance } from "./pricing-registry-conformance.mjs";
 import { validateJsonImportAttributes } from "./json-import-attributes.mjs";
+import { validateContextRegistries } from "./context-registry-guard.mjs";
+import { validateScheduledJobs } from "./scheduled-jobs.mjs";
+import { findContextDependencyCycleViolations } from "./context-dependency-cycles.mjs";
+import { findCustomerFeedbackDependencyViolations } from "./customer-feedback-dependencies.mjs";
 import { validateChannelConnectionContractProvenance } from "./channel-connection-contract-provenance.mjs";
 import { validateCancellationProducerUniqueness } from "./cancellation-producer-uniqueness.mjs";
 import { validateConnectorFakeGraph } from "./connector-fake-public-codecs.mjs";
 import { runSqlExecutionSurfaceGuard } from "./sql-execution-surface.mjs";
-import { listWorkspacePackages, loadContextSourceManifest, repoRoot, workspaceRoots } from "../lib/repo.mjs";
+import {
+  listWorkspacePackages,
+  loadContextSourceManifest,
+  METADATA_ONLY_WEB_HOSTS,
+  repoRoot,
+  workspaceRoots,
+} from "../lib/repo.mjs";
 import { defaultSkippedDirectories } from "../lib/files.mjs";
 import { checkDbDurationBaseline } from "./db-duration-baseline.mjs";
 import {
@@ -98,6 +115,7 @@ const placeholderFieldTokens = new Set([
   "unknown",
 ]);
 const crossCuttingRuntimeCompositionSupportDirectories = new Set(["auth-support", "request-support", "seed-support"]);
+const registeredWorkerFactoryFiles = new Set();
 const nonPackageWorkspaceDirectoryExceptions = new Set([
   // A Rust (Corten) app; its scripts run with the root workspace's tools.
   "deployables/corten-pilot",
@@ -234,6 +252,13 @@ const approvedCrossContextTypeContracts = new Map([
     {
       importer: /^bounded-contexts\/pricing\/features\/economics\/[^/]+(?:\/.*)?\.ts$/,
       symbols: new Set(["ChannelEnvironment", "ChannelProviderIdentity"]),
+    },
+  ],
+  [
+    "@chase-sets/channels/server",
+    {
+      importer: /^bounded-contexts\/pricing\/features\/economics\/api\/channel-connection-identity-reader\.ts$/,
+      symbols: new Set(["ChannelConnectionServices"]),
     },
   ],
   [
@@ -812,16 +837,16 @@ export function validateEventReactionDeclaration(reaction, reactionLabel) {
     addDiagnostic("reactionHandlerSetNames must be a non-empty array of strings");
   }
 
-  if (reaction.idempotencyPolicy !== "idempotent-command-dispatch") {
-    addDiagnostic("idempotencyPolicy must be idempotent-command-dispatch");
-  }
-
-  if (reaction.retryPolicy !== "retry-from-last-checkpoint") {
-    addDiagnostic("retryPolicy must be retry-from-last-checkpoint");
-  }
-
-  if (reaction.failurePolicy !== "surface-as-reaction-failure") {
-    addDiagnostic("failurePolicy must be surface-as-reaction-failure");
+  // Legacy guard. Reaction retry and failure behavior is fixed by the shared
+  // runtime, so these retired single-value keys are refused on presence instead
+  // of being ignored: validateEventDeclarationOptions does not reject unknown
+  // declaration keys, and a stale declaration would otherwise pass silently.
+  // Delete this guard when unknown declaration keys are rejected there.
+  const retiredReactionKeys = ["idempotencyPolicy", "retryPolicy", "failurePolicy"];
+  for (const retiredKey of retiredReactionKeys) {
+    if (retiredKey in reaction) {
+      addDiagnostic(`${retiredKey} is retired and must be removed; the shared runtime fixes reaction semantics`);
+    }
   }
 
   if ("eventTypes" in reaction && !isStringArray(reaction.eventTypes)) {
@@ -1407,7 +1432,7 @@ export function isAllowedDeployableBoundedContextImport(relativeFile, specifier,
   }
 
   if (
-    /^deployables\/(admin-web|marketplace)\/e2e\/(?:[^/]+\/)*[^/]+\.spec\.ts$/.test(normalizedFile) &&
+    /^deployables\/(admin-web|corten-pilot)\/e2e\/(?:[^/]+\/)*[^/]+\.spec\.ts$/.test(normalizedFile) &&
     normalizedFile.split("/").every((segment) => segment !== "." && segment !== "..") &&
     targetContext?.packageName === targetContext?.packageJson?.name &&
     targetContext?.packageName === targetContext?.manifest?.packageName &&
@@ -1462,6 +1487,17 @@ function isAllowedContextImporter(relativeFile) {
   );
 }
 
+// A context whose route contributions mount route modules must export ./routes/* publicly. A metadata-only
+// host's contributions name no route module, so they alone do not require the export.
+export function findRoutesExportViolation(manifest) {
+  const mountsRouteModules = (manifest.deployableContributions ?? []).some(
+    (contribution) => !METADATA_ONLY_WEB_HOSTS.includes(contribution?.deployable),
+  );
+  return mountsRouteModules && !(manifest.publicExports ?? []).includes("./routes/*")
+    ? "contexts with route contributions must export ./routes/* publicly"
+    : null;
+}
+
 export function findAuthOwnershipViolations(manifest) {
   if (manifest.contextName !== "auth") return [];
   return ["authentication", "session-journey", "account-selection"]
@@ -1488,6 +1524,7 @@ export function findDeployableBoundaryViolation(relativeFile, content) {
 
 function isAllowedServerSurfaceConsumer(relativeFile) {
   return (
+    registeredWorkerFactoryFiles.has(relativeFile) ||
     relativeFile.includes("/auth-api/") ||
     relativeFile.includes("/support/api-support/") ||
     relativeFile.includes("/routes/") ||
@@ -1579,6 +1616,38 @@ export function isThinRouteAdapter(content) {
     .replace(/^\s*export\s+\{[^}]*\};?\s*$/gm, "")
     .replace(/^\s*export\s+default\s+[^;]+;?\s*$/gm, "");
   return withoutExports.trim().length === 0;
+}
+
+// Public Presence composes its manifest one feature at a time. Remove paths
+// as their adapters move; no new or migrated route inherits this allowance.
+const unmigratedPublicPresenceRoutes = new Set(
+  [
+    "admin/campaign-analytics",
+    "admin/promo-bar",
+    "admin/waitlist",
+    "marketplace/compare-ebay",
+    "marketplace/compare-tcgplayer",
+    "marketplace/contact",
+    "marketplace/faq",
+    "marketplace/help-article",
+    "marketplace/help-category",
+    "marketplace/help",
+    "marketplace/home",
+    "marketplace/order-protection",
+    "marketplace/press",
+    "marketplace/refunds-and-returns",
+    "marketplace/welcome",
+  ].map((route) => `bounded-contexts/public-presence/routes/${route}.tsx`),
+);
+
+export function findSourceBackedRouteAdapterViolation(file, content) {
+  const thin = isThinRouteAdapter(content);
+  if (unmigratedPublicPresenceRoutes.has(file)) {
+    return thin ? "remove the migrated route from unmigratedPublicPresenceRoutes" : null;
+  }
+  return thin
+    ? null
+    : "migrated contexts must keep routes/ modules as thin public adapters; route behavior belongs under features/<slice>";
 }
 
 const catalogAdminMarker = ["catalog", "admin"].join("-");
@@ -2047,6 +2116,7 @@ export async function runStructureCheck(options = {}) {
   warnings.length = 0;
   clientSurfaceConsumers.clear();
   supportFileConsumers.clear();
+  registeredWorkerFactoryFiles.clear();
 
   const sqlExecutionSurface = runSqlExecutionSurfaceGuard({ repoRoot });
   violations.push(...sqlExecutionSurface.violations);
@@ -2064,6 +2134,10 @@ export async function runStructureCheck(options = {}) {
   }
 
   const contextManifests = await loadContextManifests();
+  violations.push(
+    ...findContextDependencyCycleViolations([...contextManifests.values()].map(({ manifest }) => manifest)),
+    ...findCustomerFeedbackDependencyViolations([...contextManifests.values()].map(({ manifest }) => manifest)),
+  );
   for (const context of contextManifests.values()) {
     const indexPath = path.join(repoRoot, context.root, "index.ts");
     const violation = findContextRootExportViolation(await readFile(indexPath, "utf8"), context.root);
@@ -2074,6 +2148,10 @@ export async function runStructureCheck(options = {}) {
 
   const jsonImportAttributesResult = await validateJsonImportAttributes({ repoRoot });
   violations.push(...jsonImportAttributesResult.violations);
+  violations.push(...validateContextRegistries({ repoRoot }).violations);
+  const scheduledJobsValidation = validateScheduledJobs({ repoRoot });
+  violations.push(...scheduledJobsValidation.violations);
+  for (const file of scheduledJobsValidation.factoryFiles) registeredWorkerFactoryFiles.add(file);
   const channelConnectionContractProvenance = await validateChannelConnectionContractProvenance({ repoRoot });
   violations.push(...channelConnectionContractProvenance.violations);
   const cancellationProducerUniqueness = validateCancellationProducerUniqueness({ repoRoot });
@@ -2265,9 +2343,8 @@ export async function runStructureCheck(options = {}) {
       }
     }
 
-    if ((manifest.deployableContributions?.length ?? 0) > 0 && !(manifest.publicExports ?? []).includes("./routes/*")) {
-      addPathViolation(`${root}/context.json`, "contexts with route contributions must export ./routes/* publicly");
-    }
+    const routesExportViolation = findRoutesExportViolation(manifest);
+    if (routesExportViolation) addPathViolation(`${root}/context.json`, routesExportViolation);
 
     if ((manifest.publicExports ?? []).includes("./integration/*")) {
       addPathViolation(
@@ -3015,6 +3092,23 @@ export async function runStructureCheck(options = {}) {
             addPathViolation(routeLabel, "placement must be 'root' or 'layout' when provided");
           }
 
+          if (METADATA_ONLY_WEB_HOSTS.includes(contribution.deployable)) {
+            // The host's pages are served elsewhere; the record keeps only its
+            // link-catalog identity and must not name a module.
+            if (route.fileExport !== undefined || route.pageComponentExport !== undefined) {
+              addPathViolation(
+                routeLabel,
+                `${contribution.deployable} is a metadata-only host; its routes must not name fileExport or pageComponentExport`,
+              );
+            }
+            routesByDeployable.get(contribution.deployable)?.push({
+              ...route,
+              packageName,
+              sourceContext: manifest.contextName,
+            });
+            continue;
+          }
+
           if (typeof route.fileExport !== "string" || !route.fileExport.startsWith("./routes/")) {
             addPathViolation(routeLabel, "fileExport must target a context-owned route module under ./routes/");
             continue;
@@ -3414,6 +3508,15 @@ export async function runStructureCheck(options = {}) {
         }
       }
 
+      if (isGradedItemDetailsTextGuardedFile(normalizedFile, extension)) {
+        for (const message of findGradedItemDetailsTextViolations({
+          relativeFile: normalizedFile,
+          content,
+        })) {
+          addViolation(file, message);
+        }
+      }
+
       if (
         (normalizedFile.startsWith("bounded-contexts/") || normalizedFile.startsWith("deployables/")) &&
         /application\/x-ndjson/i.test(content)
@@ -3581,16 +3684,9 @@ export async function runStructureCheck(options = {}) {
       const contextRoot = getContextRoot(normalizedFile);
       const contextName = contextRoot ? (contextManifests.get(contextRoot)?.manifest.contextName ?? null) : null;
       const context = contextRoot ? contextManifests.get(contextRoot) : null;
-      if (
-        context?.sourceBacked &&
-        normalizedFile.startsWith(`${contextRoot}/routes/`) &&
-        !isTestFile(normalizedFile) &&
-        !isThinRouteAdapter(content)
-      ) {
-        addViolation(
-          file,
-          "migrated contexts must keep routes/ modules as thin public adapters; route behavior belongs under features/<slice>",
-        );
+      if (context?.sourceBacked && normalizedFile.startsWith(`${contextRoot}/routes/`) && !isTestFile(normalizedFile)) {
+        const violation = findSourceBackedRouteAdapterViolation(normalizedFile, content);
+        if (violation) addViolation(file, violation);
       }
       const routeSupportPlacementViolation = findRouteSupportPlacementViolation({
         relativeFile: normalizedFile,
@@ -3621,7 +3717,8 @@ export async function runStructureCheck(options = {}) {
         normalizedFile.startsWith("bounded-contexts/") &&
         routeOrShellSupportClassification === "routes" &&
         !isTestFile(normalizedFile) &&
-        /(export\s+const\s+(?:loader|action|meta|headers)|export\s+default\s+function)/.test(content) === false
+        !/(export\s+const\s+(?:loader|action|meta|headers)|export\s+default\s+function)/.test(content) &&
+        findFeatureRouteReexports(repoRoot, normalizedFile, content).length === 0
       ) {
         addViolation(
           file,
@@ -3805,9 +3902,15 @@ export async function runStructureCheck(options = {}) {
       const message =
         `support file in ${usageRecord.supportDirectory} is imported by only one slice (${sliceName}); ` +
         `relocate it to bounded-contexts/.../${sliceName}/`;
+      // Keep the existing severity until Waitlist migrates; global strict mode still applies.
+      const unmigratedWaitlistSupport =
+        supportFile === "bounded-contexts/public-presence/support/runtime-support/services" &&
+        sliceName === "waitlist" &&
+        unmigratedPublicPresenceRoutes.has("bounded-contexts/public-presence/routes/admin/waitlist.tsx");
       if (
         singleSliceSupportSeverity({
-          sourceBacked: contextManifests.get(usageRecord.contextRoot)?.sourceBacked === true,
+          sourceBacked:
+            contextManifests.get(usageRecord.contextRoot)?.sourceBacked === true && !unmigratedWaitlistSupport,
           enforcementMode: singleSliceSupportEnforcementMode,
         }) === "warn"
       ) {
@@ -3921,6 +4024,17 @@ export async function runStructureCheck(options = {}) {
     warnings.push(warning);
   }
 
+  const crossContextEventPayloadCastsResult = validateCrossContextEventPayloadCasts({
+    repoRoot,
+    contextManifests,
+  });
+  for (const violation of crossContextEventPayloadCastsResult.violations) {
+    violations.push(violation);
+  }
+  for (const warning of crossContextEventPayloadCastsResult.warnings) {
+    warnings.push(warning);
+  }
+
   const glossaryCoverageResult = validateGlossaryCoverage({
     repoRoot,
     contextManifests,
@@ -3982,6 +4096,9 @@ export async function runStructureCheck(options = {}) {
 
   const policyValueDiscriminantChokepointResult = validatePolicyValueDiscriminantChokepoint({ repoRoot });
   violations.push(...policyValueDiscriminantChokepointResult.violations);
+
+  const policyConsoleRegistrationResult = validatePolicyConsoleRegistration({ repoRoot });
+  violations.push(...policyConsoleRegistrationResult.violations);
 
   const workspaceTsconfigResult = await checkWorkspaceTsconfigExtends({ repoRoot });
   for (const violation of workspaceTsconfigResult.violations) {

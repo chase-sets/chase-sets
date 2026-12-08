@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { act, type MouseEvent, useState } from "react";
+import { hydrateRoot } from "react-dom/client";
 import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ import {
 } from "../patterns/app-shells/search-row-phase";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "../theme/theme-toggle";
+import { LiveRegion } from "../primitives/layout";
 import {
   BottomSheet,
   BottomNav,
@@ -55,7 +57,6 @@ import {
   OperationalLockBanner,
   WorkstationLayout,
   QuantityChecklistControl,
-  MarketplaceProductDetailLayout,
   MarketplaceEmptyState,
   MarketplaceStatusTimeline,
   MarketplaceTemplateGallery,
@@ -75,6 +76,65 @@ import {
 } from "../index";
 
 describe("design system panels, navigation, and shells", () => {
+  it("hydrates plain and flow-content empty-state descriptions without replacing parsed nodes", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const cases = [
+        {
+          element: <MarketplaceEmptyState title="No listings" description="There are no listings to show yet." />,
+          expectedStatus: null,
+        },
+        {
+          element: (
+            <MarketplaceEmptyState
+              title="Nothing here yet"
+              description={
+                <LiveRegion politeness="polite" atomic>
+                  We are preparing your checkout.
+                </LiveRegion>
+              }
+            />
+          ),
+          expectedStatus: "We are preparing your checkout.",
+        },
+      ];
+
+      for (const { element, expectedStatus } of cases) {
+        const recoverableErrors: unknown[] = [];
+        const container = document.createElement("div");
+        container.innerHTML = renderToString(element);
+        const parsedSection = container.querySelector("section");
+        const parsedDescription = container.querySelector("section div.m-0.mx-auto.max-w-xl");
+        const parsedStatus = container.querySelector('[role="status"]');
+        expect(parsedSection).not.toBeNull();
+        expect(parsedDescription).not.toBeNull();
+        expect(parsedDescription?.className).toContain("m-0 mx-auto max-w-xl text-sm leading-6 text-secondary");
+        if (expectedStatus) expect(parsedStatus).not.toBeNull();
+
+        let root: ReturnType<typeof hydrateRoot> | undefined;
+        await act(async () => {
+          root = hydrateRoot(container, element, {
+            onRecoverableError: (error) => recoverableErrors.push(error),
+          });
+        });
+
+        expect(recoverableErrors).toEqual([]);
+        expect(container.querySelector("section")).toBe(parsedSection);
+        expect(container.querySelector("section div.m-0.mx-auto.max-w-xl")).toBe(parsedDescription);
+        if (expectedStatus) {
+          expect(container.querySelector('[role="status"]')).toBe(parsedStatus);
+          expect(parsedStatus?.textContent).toBe(expectedStatus);
+        }
+        await act(async () => {
+          root?.unmount();
+        });
+      }
+    } finally {
+      expect(consoleError).not.toHaveBeenCalled();
+      consoleError.mockRestore();
+    }
+  });
+
   it("keeps promoted survivors on the root surface and removed compat helpers off it", () => {
     const surface = DesignSystem as Record<string, unknown>;
 
@@ -449,112 +509,6 @@ describe("design system panels, navigation, and shells", () => {
     expect(comfortableMarkup).toContain("p-4");
   });
 
-  it("renders mobile product commerce as an in-flow sticky action area", () => {
-    const markup = renderToString(
-      <MarketplaceProductDetailLayout
-        summary={<section>Product summary</section>}
-        media={<section>Product media</section>}
-        market={<section>Market summary</section>}
-        commerce={<section>Desktop commerce panel</section>}
-        mobileActionBar={<section>Mobile buy sell panel</section>}
-      >
-        <section>Offers list</section>
-      </MarketplaceProductDetailLayout>,
-    );
-
-    expect(markup).toContain("sticky bottom-[calc(var(--shell-bottom-nav-height,0px)+env(safe-area-inset-bottom))]");
-    expect(markup).not.toContain("fixed inset-x-3");
-    expect(markup).not.toContain("h-32 md:hidden");
-    expect(markup).toContain("xl:col-span-2");
-    expect(markup).toContain("xl:sticky xl:top-20");
-    expect(markup).toContain("xl:max-h-[calc(100dvh-5rem)]");
-    expect(markup).toContain("xl:overflow-x-hidden");
-    expect(markup).toContain("xl:[scrollbar-gutter:stable]");
-    expect(markup.indexOf("Offers list")).toBeLessThan(markup.indexOf("Mobile buy sell panel"));
-  });
-
-  it("keeps --shell-bottom-nav-height symbolic in the mobile action dock after mount and a simulated breakpoint change (#5963 AC1)", () => {
-    class StubResizeObserver {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("ResizeObserver", StubResizeObserver);
-
-    const expectedBottomClass = "bottom-[calc(var(--shell-bottom-nav-height,0px)+env(safe-area-inset-bottom))]";
-
-    const { container } = render(
-      <MarketplaceProductDetailLayout
-        summary={<section>Product summary</section>}
-        media={<section>Product media</section>}
-        market={<section>Market summary</section>}
-        commerce={<section>Desktop commerce panel</section>}
-        mobileActionBar={<section>Mobile buy sell panel</section>}
-      >
-        <section>Offers list</section>
-      </MarketplaceProductDetailLayout>,
-    );
-
-    const dock = screen.getByText("Mobile buy sell panel").closest(".sticky.z-sticky");
-    expect(dock?.className).toContain(expectedBottomClass);
-
-    // A breakpoint change resolves entirely in CSS; nothing in this component reads
-    // --shell-bottom-nav-height in JS, so the class string must be byte-identical
-    // after any DOM update, not just at first paint.
-    fireEvent(window, new Event("resize"));
-
-    const dockAfterResize = screen.getByText("Mobile buy sell panel").closest(".sticky.z-sticky");
-    expect(dockAfterResize?.className).toContain(expectedBottomClass);
-    expect(container.innerHTML).not.toContain("getComputedStyle");
-
-    vi.unstubAllGlobals();
-  });
-
-  it("publishes the measured dock height and composes shell clearance symbolically for shell-subtree descendants (#5963 decisions 2 and 6)", () => {
-    let observedCallback: ResizeObserverCallback | null = null;
-    class StubResizeObserver {
-      constructor(callback: ResizeObserverCallback) {
-        observedCallback = callback;
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("ResizeObserver", StubResizeObserver);
-
-    const { container } = render(
-      <MarketplaceProductDetailLayout
-        summary={<section>Product summary</section>}
-        media={<section>Product media</section>}
-        market={<section>Market summary</section>}
-        commerce={<section>Desktop commerce panel</section>}
-        mobileActionBar={<section>Mobile buy sell panel</section>}
-      >
-        <button data-focus-clearance-target>Selected listing</button>
-      </MarketplaceProductDetailLayout>,
-    );
-
-    const gridRoot = container.querySelector(".grid.gap-6") as HTMLElement;
-    expect(gridRoot.style.getPropertyValue("--product-detail-focus-clearance")).toBe(
-      "calc(var(--product-detail-dock-height, 0px) + var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom))",
-    );
-    // Before the dock has measured itself the pattern publishes no dock-height value at
-    // all, so the composed clearance stays on its declared 0px fallback instead of a
-    // fabricated "0px" measurement that a reader cannot tell apart from a real one.
-    expect(gridRoot.style.getPropertyValue("--product-detail-dock-height")).toBe("");
-
-    act(() => {
-      observedCallback?.(
-        [{ borderBoxSize: [{ blockSize: 66 }], contentRect: { height: 66 } } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
-      );
-    });
-
-    expect(gridRoot.style.getPropertyValue("--product-detail-dock-height")).toBe("66px");
-
-    vi.unstubAllGlobals();
-  });
-
   it("renders marketplace detail, seller, review, and comparison templates", () => {
     const markup = renderToString(
       <div>
@@ -578,6 +532,14 @@ describe("design system panels, navigation, and shells", () => {
     expect(markup).toContain("Total price");
   });
 
+  it("renders a title-only marketplace empty state without an empty description", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<MarketplaceEmptyState title="No shipment exceptions recorded." />);
+    const section = container.querySelector("section");
+    expect(section?.querySelector("h2")?.textContent).toBe("No shipment exceptions recorded.");
+    expect(section?.querySelectorAll("div.text-secondary")).toHaveLength(0);
+    expect(section?.textContent).toBe("No shipment exceptions recorded.");
+  });
   it("renders marketplace recovery, status, messaging, offer, and page templates", () => {
     const markup = renderToString(
       <div>

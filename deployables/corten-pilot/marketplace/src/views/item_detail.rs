@@ -2,12 +2,25 @@
 //! summary and the picture, the product selector (`ProductSelector`), the market summary
 //! (`MarketplaceMarketSummary`), the rail with the listing or offer chosen, and the market book
 //! (`ItemDetailMarketBook`). Every choice is a link to the same page with the choice in its
-//! address (`items::Address`); a dimension with more than five options is a GET form.
+//! address (`items::Address`); a dimension with more than five options is a GET form. Corten's
+//! keep-place navigation keeps the reader on those controls while reading the new selection.
 use corten::prelude::*;
-use platform::chart::{self, Chart, TimeSeries};
+use corten::script::ElementId;
+use platform::{
+    chart::{self, Chart, TimeSeries},
+    numeric_value::MoneyDisplay,
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        segmented::{SegmentedLinks, SegmentedWidth},
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    },
+};
 use serde_json::{Value, json};
 
-use super::on_marketplace;
+use super::{
+    DEFAULT_PRODUCT_IMAGE, on_marketplace,
+    save_dialog::{SaveDialog, SaveToListId},
+};
 use crate::{
     api::{FieldValue, Item, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem},
     app::url,
@@ -17,7 +30,7 @@ use crate::{
         normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
-    saving::{self, SaveInput, SaveState},
+    saving::{self, SaveState},
     selling::{self, SellForm, SellIntent},
     text::{ItemMsg, Pilot},
     watching::{self, Side},
@@ -25,6 +38,7 @@ use crate::{
 
 // The item page's and search's analytics (marketplace-web's `trackItemDetailRailEvent`).
 corten::script::script!(pub mod analytics = "rail_analytics.js");
+corten::script::script!(pub mod book_choices = "item_book_choices.js");
 
 /// A rail form with one set of analytics labels, whichever button sends it.
 const ONE_WAY: [&str; 0] = [];
@@ -33,27 +47,40 @@ const ONE_WAY: [&str; 0] = [];
 #[derive(Id)]
 pub struct SelectOptionsId;
 
+/// Stable focus targets when the item page is drawn again for a same-item choice.
+#[derive(Id)]
+struct ItemChoiceId;
+
+#[derive(Id)]
+struct MarketBookId;
+
+#[derive(Id)]
+struct ItemChoiceBookId(&'static str);
+
+#[derive(Id)]
+struct SalesRangesId<'a>(&'a str);
+
 /// The host Chase Sets' production marketplace answers on: only its pages get structured data
 /// (`isProductionMarketplaceUrl`).
 const PRODUCTION_HOST: &str = "marketplace.chasesets.com";
 
 /// An amount in the request's locale (`formatMoney`): "Unavailable" without an amount or a
 /// currency, `<amount> <CODE>` when it is not money.
-pub fn money(t: ItemMsg, amount: Option<&str>, currency: Option<&str>) -> String {
+fn money(t: ItemMsg, amount: Option<&str>, currency: Option<&str>) -> MoneyDisplay {
     let (Some(amount), Some(currency)) = (amount.filter(|a| !a.is_empty()), currency) else {
-        return t.page_unavailable().to_owned();
+        return MoneyDisplay::Fallback(t.page_unavailable().to_owned());
     };
     match (platform::money::decimal(amount), corten::i18n::Currency::parse(currency.trim())) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        _ => format!("{amount} {}", currency.trim().to_ascii_uppercase()).trim().to_owned(),
+        (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+        _ => MoneyDisplay::Fallback(format!("{amount} {}", currency.trim().to_ascii_uppercase()).trim().to_owned()),
     }
 }
 
-fn listing_price(t: ItemMsg, l: &Listing) -> String {
+fn listing_price(t: ItemMsg, l: &Listing) -> MoneyDisplay {
     money(t, Some(&l.price_amount), l.price_currency_code.as_deref())
 }
 
-fn offer_price(t: ItemMsg, o: &Offer) -> String {
+fn offer_price(t: ItemMsg, o: &Offer) -> MoneyDisplay {
     money(t, Some(&o.price_amount), o.price_currency_code.as_deref())
 }
 
@@ -74,10 +101,11 @@ pub struct Shot {
 
 /// The gallery's pictures (`buildItemDetailImages`, then `ImageGallery`'s): the catalog-detail
 /// rendition, else every image URL, then the fallback when it stays (`permanent`), which
-/// marketplace shows as one more picture.
+/// marketplace shows as one more picture. The default picture shows only for an item with no
+/// picture of its own.
 pub fn item_shots(t: ItemMsg, item: &Item) -> Vec<Shot> {
     let mut shots = Vec::new();
-    let detail = item_image(item)
+    let detail = item_picture(item)
         .filter(|_| item.product_asset_sets.iter().any(|s| s.variants.iter().any(|v| v.role == "catalog-detail")));
     if let Some(image) = detail {
         let thumb = item
@@ -87,12 +115,20 @@ pub fn item_shots(t: ItemMsg, item: &Item) -> Vec<Shot> {
             .filter(|v| v.role == "thumbnail")
             .min_by_key(|v| (v.density != 1, v.width))
             .map_or_else(|| image.src.clone(), |v| on_marketplace(&v.public_url));
-        shots.push(Shot { image, thumb, alt: t.page_image_alt(&item.title, 1).to_string() });
+        shots.push(Shot {
+            image,
+            thumb,
+            alt: t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: 1 }).to_string(),
+        });
     } else {
         for (i, url) in item.image_urls.iter().enumerate() {
             let src = on_marketplace(url);
             let image = Image { src: src.clone(), srcset: None, width: None, height: None };
-            shots.push(Shot { image, thumb: src, alt: t.page_image_alt(&item.title, i + 1).to_string() });
+            shots.push(Shot {
+                image,
+                thumb: src,
+                alt: t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: i + 1 }).to_string(),
+            });
         }
     }
     if let Some(fallback) = item.image_fallback.as_ref().filter(|f| f.usage == "permanent") {
@@ -105,9 +141,21 @@ pub fn item_shots(t: ItemMsg, item: &Item) -> Vec<Shot> {
     shots
 }
 
-/// The item's main picture (`selectItemImage`): its catalog-detail rendition, else its first
+/// The default picture, on marketplace's origin.
+fn default_image() -> Image {
+    Image { src: on_marketplace(DEFAULT_PRODUCT_IMAGE), srcset: None, width: None, height: None }
+}
+
+/// What the page shows as the item's picture: its own ([`item_picture`]), else the default
+/// picture (`discoveryAssetUrls.defaultProductImage`) when the item has no fallback of its own. An
+/// item whose fallback is only for loading shows none.
+fn item_image(item: &Item) -> Option<Image> {
+    item_picture(item).or_else(|| item.image_fallback.is_none().then(default_image))
+}
+
+/// The item's own picture (`selectItemImage`): its catalog-detail rendition, else its first
 /// image, else the fallback when it stays (`permanent`).
-pub fn item_image(item: &Item) -> Option<Image> {
+pub fn item_picture(item: &Item) -> Option<Image> {
     for set in &item.product_asset_sets {
         let mut variants: Vec<_> = set.variants.iter().filter(|v| v.role == "catalog-detail").collect();
         variants.sort_by_key(|v| v.width);
@@ -132,7 +180,8 @@ pub fn item_image(item: &Item) -> Option<Image> {
     })
 }
 
-fn production(canonical: &str) -> bool {
+/// The canonical address is on the production marketplace (`isProductionMarketplaceUrl`).
+pub(super) fn production(canonical: &str) -> bool {
     canonical.strip_prefix("https://").and_then(|rest| rest.split('/').next()) == Some(PRODUCTION_HOST)
 }
 
@@ -140,7 +189,7 @@ fn production(canonical: &str) -> bool {
 /// description, a picture and a price, on the production marketplace.
 pub fn product_json_ld(item: &Item, canonical: &str) -> Option<Value> {
     let description = item.description.as_deref().map(str::trim).filter(|d| !d.is_empty())?;
-    let image = item_image(item)?;
+    let image = item_picture(item)?;
     let summary = item.market_summary.as_ref()?;
     let lowest = summary.lowest_price_amount.as_deref()?;
     if item.status != "active" || !production(canonical) || summary.active_listing_count == 0 {
@@ -341,10 +390,10 @@ pub fn ItemDetail<'a>(
     let image = item_image(item);
     let shots = item_shots(t, item);
     let fallback_alt = item.image_fallback.as_ref().map_or(t.page_default_product_image(), |f| f.alt.as_str());
-    let alt = if item.image_fallback.is_some() && item.product_asset_sets.is_empty() && item.image_urls.is_empty() {
+    let alt = if item.product_asset_sets.is_empty() && item.image_urls.is_empty() {
         fallback_alt.to_owned()
     } else {
-        t.page_image_alt(&item.title, 1).to_string()
+        t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: 1 }).to_string()
     };
     html! {
         <nav class={Crumbs} aria-label="Breadcrumb">
@@ -455,7 +504,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
             .as_ref()
             .map(|_| money(t, summary.lowest_price_amount.as_deref(), summary.lowest_price_currency_code.as_deref())),
     };
-    let price = price.unwrap_or_else(|| t.view_market_price_unavailable().to_owned());
+    let price = price.unwrap_or_else(|| MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned()));
     html! {
         <div class={Dock} id="item-dock">
             <nav class={DockBar} aria-label={t.page_choose_market_intent()}>
@@ -487,7 +536,13 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
         <div class={Gallery}>
             for (i, shot) in shots.iter().enumerate() {
                 <label class={Thumb}>
-                    <input type="radio" name="item-gallery" checked={i == 0} aria-label={&shot.alt}>
+                    <input
+                        id={(ItemChoiceId, "-photo-", i)}
+                        type="radio"
+                        name="item-gallery"
+                        checked={i == 0}
+                        aria-label={&shot.alt}
+                    >
                     <img src={&shot.thumb} alt="" width="64" height="64" loading="lazy" decoding="async">
                 </label>
                 <img
@@ -531,7 +586,9 @@ fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
     let slug = if item.slug.is_empty() { item.catalog_item_id.as_str() } else { item.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() }.href();
     let alt = match item.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        Some(subtitle) => t.identity_title_and_subtitle(&item.title, subtitle).to_string(),
+        Some(subtitle) => t
+            .identity_title_and_subtitle(crate::text::item_msg::IdentityTitleAndSubtitle { title: &item.title, subtitle })
+            .to_string(),
         None => t.identity_title(&item.title).to_string(),
     };
     let title_id = format!("similar-{}", item.catalog_item_id);
@@ -626,7 +683,15 @@ fn Sales<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a
                 }
                 // A refused form's page does not read the history again: the page itself does.
                 None => {
-                    <p class={Count}><a href={&again}>{p.item_sales_again()}</a></p>
+                    <p class={Count}>
+                        <a
+                            data-keep-place
+                            href={&again}
+                            on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Sales.as_str())))}
+                        >
+                            {p.item_sales_again()}
+                        </a>
+                    </p>
                 }
             }
         </div>
@@ -636,12 +701,11 @@ fn Sales<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a
 /// One currency's numbers and chart on the Sales tab.
 struct CurrencySales {
     heading: Option<String>,
-    sold: (String, Option<String>),
-    m30: (String, String),
-    m90: (String, String),
+    sold: (MoneyDisplay, Option<String>),
+    m30: (MoneyDisplay, String),
+    m90: (MoneyDisplay, String),
     chart: SalesChart,
-    /// The chart summary's id, one for each currency.
-    summary_id: String,
+    currency_key: String,
 }
 
 /// The Sales tab's numbers and chart, once read.
@@ -672,49 +736,49 @@ fn SalesRead<'a>(
                 m30: median(t, aggregate, 30, minimum),
                 m90: median(t, aggregate, 90, minimum),
                 chart: SalesChart::of(t, points, currency, markers),
-                summary_id: format!("sales-summary-{}", currency.unwrap_or("none").to_ascii_lowercase()),
+                currency_key: currency.unwrap_or("none").to_ascii_lowercase(),
             }
         })
         .collect();
     let label = t.panel_chart_label(title).to_string();
     html! {
-        <dl class={Stats}>
-            <div class={Stat}>
-                <dt>{t.panel_spread_label()}</dt>
-                <dd class={StatValue}>{&spread}</dd>
-                if let Some(note) = &spread_note {
-                    <dd class={Muted}>{note}</dd>
-                }
-            </div>
+        <dl class={KitStats { surface: StatsSurface::Cards }}>
+            <Stat label={t.panel_spread_label()} value={&spread} note={spread_note.as_deref()} tone={StatTone::Neutral} />
         </dl>
         for group in &groups {
             <section class={SalesGroup}>
                 if let Some(heading) = &group.heading {
                     <h3 class={Label}>{heading}</h3>
                 }
-                <dl class={(Stats, Three)}>
-                    <div class={Stat}>
-                        <dt>{t.panel_last_sold_label()}</dt>
-                        <dd class={StatValue}>{&group.sold.0}</dd>
-                        if let Some(note) = &group.sold.1 {
-                            <dd class={Muted}>{note}</dd>
-                        }
-                    </div>
-                    <div class={Stat}>
-                        <dt>{t.panel_median30d_label()}</dt>
-                        <dd class={StatValue}>{&group.m30.0}</dd>
-                        <dd class={Muted}>{&group.m30.1}</dd>
-                    </div>
-                    <div class={Stat}>
-                        <dt>{t.panel_median90d_label()}</dt>
-                        <dd class={StatValue}>{&group.m90.0}</dd>
-                        <dd class={Muted}>{&group.m90.1}</dd>
-                    </div>
+                <dl class={KitStats { surface: StatsSurface::Cards }}>
+                    <Stat
+                        label={t.panel_last_sold_label()}
+                        value={&group.sold.0}
+                        note={group.sold.1.as_deref()}
+                        tone={StatTone::Neutral}
+                    />
+                    <Stat
+                        label={t.panel_median30d_label()}
+                        value={&group.m30.0}
+                        note={group.m30.1.as_str()}
+                        tone={StatTone::Neutral}
+                    />
+                    <Stat
+                        label={t.panel_median90d_label()}
+                        value={&group.m90.0}
+                        note={group.m90.1.as_str()}
+                        tone={StatTone::Neutral}
+                    />
                 </dl>
-                <Ranges t={t} address={address} slug={slug} />
+                <Ranges t={t} address={address} slug={slug} currency_key={&group.currency_key} />
                 match &group.chart.chart {
                     Chart::Plot(plot) => {
-                        <TimeSeries plot={plot} label={&label} summary={&group.chart.summary} summary_id={&group.summary_id} />
+                        <TimeSeries
+                            plot={plot}
+                            label={&label}
+                            summary={&group.chart.summary}
+                            summary_id={&format!("sales-summary-{}", group.currency_key)}
+                        />
                     }
                     Chart::Empty => {
                         <div class={Empty}>
@@ -734,17 +798,31 @@ fn SalesRead<'a>(
     }
 }
 
-/// The chart's time range, each a link to the page with it (`SegmentedControl`). Marketplace
+/// The chart's time range, each a link to the page with it (`SegmentedControl`, as wide as its
+/// choices: the kit's `SegmentedLinks`). Marketplace
 /// draws it only above a plot; the pilot draws it above an empty chart too, since a wider range
 /// may have the sales a narrow one lacks.
 #[component(css = ItemDetail)]
-fn Ranges<'a>(t: ItemMsg, address: &'a Address, slug: &'a str) -> impl Render {
-    let range = move |r: Range| url::Item { slug, state: address.with_range(r), after: Default::default() }.href();
-    let current = move |r: Range| (address.range == r).then_some("true");
+fn Ranges<'a>(t: ItemMsg, address: &'a Address, slug: &'a str, currency_key: &'a str) -> impl Render {
+    let range = move |r: Range| {
+        url::Item { slug, state: address.with_range(r), after: Default::default() }.at(SalesRangesId(currency_key)).href()
+    };
+    let current = move |r: Range| (address.range == r).then_some("page");
     html! {
-        <nav class={(Segmented, ChartRanges)} aria-label={t.panel_range_selector_label()}>
+        <nav
+            id={SalesRangesId(currency_key)}
+            class={(SegmentedLinks { width: SegmentedWidth::Fit }, ChartRanges)}
+            aria-label={t.panel_range_selector_label()}
+        >
             for r in Range::EVERY {
-                <a class={Segment} href={&range(r)} aria-current={current(r)}>{range_label(t, r)}</a>
+                <a
+                    id={(ItemChoiceId, "-sales-summary-", currency_key, format!("-{}", r.as_str()))}
+                    data-keep-place
+                    href={&range(r)}
+                    aria-current={current(r)}
+                >
+                    {range_label(t, r)}
+                </a>
             }
         </nav>
     }
@@ -760,17 +838,20 @@ fn range_label(t: ItemMsg, range: Range) -> &'static str {
 }
 
 /// The spread and what it is between (`formatSpread`): ask and bid, or only one of them.
-fn spread(t: ItemMsg, state: Option<&MarketState>) -> (String, Option<String>) {
+fn spread(t: ItemMsg, state: Option<&MarketState>) -> (MoneyDisplay, Option<String>) {
     // Marketplace formats these without a currency, which it reads as dollars.
     let usd = |amount: &str| money(t, Some(amount), Some("USD"));
-    let unavailable = || t.panel_unavailable().to_owned();
+    let unavailable = || MoneyDisplay::Fallback(t.panel_unavailable().to_owned());
     let Some(state) = state else { return (unavailable(), None) };
     let ask = state.min_ask_amount.as_deref().filter(|a| !a.is_empty());
     let bid = state.max_bid_amount.as_deref().filter(|a| !a.is_empty());
     match (ask, bid) {
         (Some(ask), Some(bid)) => (
             state.spread_amount.as_deref().filter(|a| !a.is_empty()).map_or_else(unavailable, usd),
-            Some(t.panel_ask_and_bid(&usd(ask), &usd(bid)).to_string()),
+            Some(
+                t.panel_ask_and_bid(crate::text::item_msg::PanelAskAndBid { ask: usd(ask).text(), bid: usd(bid).text() })
+                    .to_string(),
+            ),
         ),
         (Some(ask), None) => (usd(ask), Some(t.panel_ask_only().to_owned())),
         (None, Some(bid)) => (usd(bid), Some(t.panel_bid_only().to_owned())),
@@ -779,9 +860,9 @@ fn spread(t: ItemMsg, state: Option<&MarketState>) -> (String, Option<String>) {
 }
 
 /// The last sale and when (`formatLastSold`).
-fn last_sold(t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (String, Option<String>) {
+fn last_sold(t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (MoneyDisplay, Option<String>) {
     let Some((aggregate, at)) = aggregate.and_then(|a| a.last_sold_at.as_deref().map(|at| (a, at))) else {
-        return (t.panel_no_sales_yet().to_owned(), None);
+        return (MoneyDisplay::Fallback(t.panel_no_sales_yet().to_owned()), None);
     };
     let date = corten::i18n::parse_timestamp(at)
         .map(|at| t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string())
@@ -794,7 +875,7 @@ fn last_sold(t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (String, Option
 
 /// A window's median, or why it is not shown (`formatMedianWindow`): no sales, or fewer than
 /// the minimum sample.
-fn median(t: ItemMsg, aggregate: Option<&MarketAggregate>, days: u32, minimum: u64) -> (String, String) {
+fn median(t: ItemMsg, aggregate: Option<&MarketAggregate>, days: u32, minimum: u64) -> (MoneyDisplay, String) {
     let (amount, volume, trades) = match (aggregate, days) {
         (Some(a), 30) => (a.median_price30d.as_deref(), a.volume30d, a.trade_count30d),
         (Some(a), _) => (a.median_price90d.as_deref(), a.volume90d, a.trade_count90d),
@@ -808,14 +889,24 @@ fn median(t: ItemMsg, aggregate: Option<&MarketAggregate>, days: u32, minimum: u
         };
         return (money(t, Some(amount), Some(&a.currency_code)), sold);
     }
-    let unavailable = t.panel_unavailable().to_owned();
+    let unavailable = MoneyDisplay::Fallback(t.panel_unavailable().to_owned());
     if trades == 0 {
         return (unavailable, t.panel_no_sales_in_window(days).to_string());
     }
     let note = if trades == 1 {
-        t.panel_median_suppressed_singular(trades, days, minimum).to_string()
+        t.panel_median_suppressed_singular(crate::text::item_msg::PanelMedianSuppressedSingular {
+            count: trades,
+            days,
+            minimum_sample: minimum,
+        })
+        .to_string()
     } else {
-        t.panel_median_suppressed_plural(trades, days, minimum).to_string()
+        t.panel_median_suppressed_plural(crate::text::item_msg::PanelMedianSuppressedPlural {
+            count: trades,
+            days,
+            minimum_sample: minimum,
+        })
+        .to_string()
     };
     (unavailable, note)
 }
@@ -842,7 +933,12 @@ impl SalesChart {
                 .map(|point| {
                     let value = amount(&point.last_price_amount);
                     let mark = value.filter(|_| markers && point.verified_trade_count > 0).map(|v| {
-                        let label = t.panel_verified_sale_marker(&price(v), &point.day).to_string();
+                        let label = t
+                            .panel_verified_sale_marker(crate::text::item_msg::PanelVerifiedSaleMarker {
+                                price: price(v).text(),
+                                date: &point.day,
+                            })
+                            .to_string();
                         marks.push(label.clone());
                         label
                     });
@@ -854,12 +950,19 @@ impl SalesChart {
         );
         let name = t.panel_chart_series_name();
         let mut summary = match &chart {
-            Chart::Plot(plot) => p.item_chart_summary(name, plot.count, &price(plot.min), &price(plot.max)).to_string(),
+            Chart::Plot(plot) => p
+                .item_chart_summary(crate::text::pilot::ItemChartSummary {
+                    name,
+                    count: plot.count,
+                    min: price(plot.min).text(),
+                    max: price(plot.max).text(),
+                })
+                .to_string(),
             Chart::Empty | Chart::Insufficient => String::new(),
         };
         for label in &marks {
             summary.push(' ');
-            summary.push_str(&p.item_chart_marker(name, label).to_string());
+            summary.push_str(&p.item_chart_marker(crate::text::pilot::ItemChartMarker { name, label }).to_string());
         }
         SalesChart { chart, summary }
     }
@@ -877,25 +980,43 @@ fn Stale<'a>(title: &'a str, text: &'a str) -> impl Render {
 }
 
 /// Buy, Sell or Watch (`SegmentedControl` "Choose market intent"), each a link to the same page
-/// on that side.
+/// on that side, sharing the rail's width (the kit's `SegmentedLinks` with `Fill`).
 #[component(css = ItemDetail)]
 fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
     let link = move |market: Market| url::Item { slug, state: address.with_market(market), after: Default::default() }.href();
-    let current = move |market: Market| (screen.market == market).then_some("true");
+    let current = move |market: Market| (screen.market == market).then_some("page");
     let track = move |market: Market| {
         let (workflow, selection) = screen.rail_labels(market);
         let changed = screen.market != market;
         analytics::railIntent(changed, market.as_str(), workflow, selection, screen.rail_viewer(), "desktop_rail")
     };
     html! {
-        <nav class={Segmented} aria-label={t.page_choose_market_intent()}>
-            <a class={Segment} href={&link(Market::Buy)} aria-current={current(Market::Buy)} on:click={track(Market::Buy)}>
+        <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={t.page_choose_market_intent()}>
+            <a
+                id={(ItemChoiceId, "-intent-buy")}
+                data-keep-place
+                href={&link(Market::Buy)}
+                aria-current={current(Market::Buy)}
+                on:click={track(Market::Buy)}
+            >
                 {t.page_buy()}
             </a>
-            <a class={Segment} href={&link(Market::Sell)} aria-current={current(Market::Sell)} on:click={track(Market::Sell)}>
+            <a
+                id={(ItemChoiceId, "-intent-sell")}
+                data-keep-place
+                href={&link(Market::Sell)}
+                aria-current={current(Market::Sell)}
+                on:click={track(Market::Sell)}
+            >
                 {t.page_sell()}
             </a>
-            <a class={Segment} href={&link(Market::Watch)} aria-current={current(Market::Watch)} on:click={track(Market::Watch)}>
+            <a
+                id={(ItemChoiceId, "-intent-watch")}
+                data-keep-place
+                href={&link(Market::Watch)}
+                aria-current={current(Market::Watch)}
+                on:click={track(Market::Watch)}
+            >
                 {t.page_watch()}
             </a>
         </nav>
@@ -908,9 +1029,10 @@ fn option_note(t: ItemMsg, market: Market, summary: Option<&OptionMarket>) -> St
     let Some(summary) = summary else { return t.page_none().to_owned() };
     let price = summary.price.as_ref().map_or_else(|| money(t, None, None), |p| money(t, Some(&p.amount), Some(&p.currency)));
     if market == Market::Sell {
-        t.page_offer_option_summary(summary.count, &price).to_string()
+        t.page_offer_option_summary(crate::text::item_msg::PageOfferOptionSummary { count: summary.count, price: price.text() })
+            .to_string()
     } else {
-        t.page_option_summary(summary.count, &price).to_string()
+        t.page_option_summary(crate::text::item_msg::PageOptionSummary { count: summary.count, price: price.text() }).to_string()
     }
 }
 
@@ -979,9 +1101,6 @@ fn DimensionChoice<'a>(
         url::Item { slug, state: address.with_picks(schema, &next, option.is_none().then_some(id)), after: Default::default() }
             .href()
     };
-    // The other options, which the form sends along with this one.
-    let others: Vec<(String, &String)> =
-        picks.iter().filter(|(d, _)| d.as_str() != id).map(|(d, o)| (format!("dimension.{d}"), o)).collect();
     let name = format!("dimension.{id}");
     html! {
         <div class={DimensionBlock}>
@@ -989,14 +1108,22 @@ fn DimensionChoice<'a>(
                 <p class={Label} id={&format!("dim-{id}")}>{&dimension.dimension_name}</p>
                 <ul class={Options} aria-labelledby={&format!("dim-{id}")}>
                     <li>
-                        <a class={OptionLink} href={&with(None)} aria-current={selected.is_none().then_some("true")}>
+                        <a
+                            id={(ItemChoiceId, "-any-", id)}
+                            class={OptionLink}
+                            data-keep-place
+                            href={&with(None)}
+                            aria-current={selected.is_none().then_some("true")}
+                        >
                             {t.selector_any()}
                         </a>
                     </li>
                     for option in &options {
                         <li>
                             <a
+                                id={(ItemChoiceId, "-option-", format!("{id}-{}", option.option_id))}
                                 class={OptionLink}
+                                data-keep-place
                                 href={&with(Some(&option.option_id))}
                                 aria-current={(selected == Some(&option.option_id)).then_some("true")}
                             >
@@ -1007,12 +1134,12 @@ fn DimensionChoice<'a>(
                     }
                 </ul>
             } else {
-                <form class={Pick} method="get">
-                    if address.market != Market::Buy {
-                        <input type="hidden" name="market" value={match address.market { Market::Sell => "sell", _ => "watch" }}>
-                    }
-                    for (key, value) in &others {
-                        <input type="hidden" name={key} value={*value}>
+                let other_picks: Picks = picks.iter().filter(|(d, _)| d.as_str() != id).map(|(d, o)| (d.clone(), o.clone())).collect();
+                let state = schema.map_or_else(Vec::new, |schema| address.with_picks(schema, &other_picks, None).pairs());
+                let action = url::Item { slug, state: Default::default(), after: Default::default() };
+                <form class={Pick} method="get" action={action} autocomplete="off" data-keep-place>
+                    for (key, value) in &state {
+                        <input type="hidden" name={key} value={value}>
                     }
                     <label class={Label} for={&format!("dim-{id}")}>{&dimension.dimension_name}</label>
                     <div class={PickRow}>
@@ -1024,7 +1151,7 @@ fn DimensionChoice<'a>(
                                 </option>
                             }
                         </select>
-                        <button type="submit">{t.page_select()}</button>
+                        <button id={(ItemChoiceId, "-apply-", id)} type="submit">{t.page_select()}</button>
                     </div>
                 </form>
             }
@@ -1051,7 +1178,7 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
     } else if s.lowest_price_currency_code.is_some() {
         money(t, s.lowest_price_amount.as_deref(), s.lowest_price_currency_code.as_deref())
     } else {
-        t.view_market_price_unavailable().to_owned()
+        MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned())
     };
     let chosen = screen.chosen();
     let note = match (chosen.is_empty(), sell, screen.picks.is_empty()) {
@@ -1204,12 +1331,26 @@ fn Rail<'a>(
                     {l.seller_display_name.as_deref().unwrap_or(t.page_seller())} " \u{b7} "
                     {t.page_listing_available_count(available(l))}
                 </p>
+                <SellerBadges t={t} listing={l} />
             } else if let Some(o) = offer {
                 <p class={Price}>{&offer_price(t, o)}</p>
                 <p class={Muted}>
                     {o.buyer_display_name.as_deref().unwrap_or(&o.buyer_account_id)} " \u{b7} "
                     {t.page_offer_requested_count(o.quantity_requested)}
                 </p>
+                // A seller whose listing matches the offer sees whether it can fill it.
+                if let Some(m) = screen.selected_match() {
+                    <p>
+                        <span
+                            class={Badge {
+                                tone: if m.can_fulfill { BadgeTone::Success } else { BadgeTone::Warning },
+                                emphasis: BadgeEmphasis::Soft,
+                            }}
+                        >
+                            {if m.can_fulfill { t.route_can_fulfill() } else { t.route_needs_supply() }}
+                        </span>
+                    </p>
+                }
             }
             if let Some(BuyNotice::Added(to)) = notice {
                 // The add is a form the browser posts, so this page is a full load and its nav has the count.
@@ -1261,7 +1402,14 @@ fn Rail<'a>(
                     }
                     <Quantity t={t} id="buy-listing-quantity" value={typed(RailForm::Listing)} />
                     <fieldset class={BuyActions} disabled={held}>
-                        <button type="submit" class={(Button, Primary)} formaction={&buy_now} disabled={at_capacity}>
+                        <button
+                            type="submit"
+                            class={(Button, Primary)}
+                            formaction={&buy_now}
+                            name={field::INTENT}
+                            value="buy-now"
+                            disabled={at_capacity}
+                        >
                             if at_capacity {
                                 {t.route_seller_at_capacity()}
                             } else if screen.listing_explicit {
@@ -1292,7 +1440,9 @@ fn Rail<'a>(
                         <Hidden pairs={&page} />
                         <input type="hidden" name={field::PRODUCT} value={product}>
                         if matches > 0 {
-                            <p class={Muted}>{t.route_listing_match_count(matches, match_label)}</p>
+                            <p class={Muted}>
+                                {t.route_listing_match_count(crate::text::item_msg::RouteListingMatchCount { count: matches, listing_label: match_label })}
+                            </p>
                         } else {
                             <p class={Muted}>{t.route_add_to_cart_saves_buyer_intent()}</p>
                         }
@@ -1333,7 +1483,7 @@ fn Rail<'a>(
                         <Hidden pairs={&page} />
                         <input type="hidden" name={field::PRODUCT} value={product}>
                         if let Some(lowest) = &lowest {
-                            <p class={Muted}>{t.route_current_lowest_listing_summary(lowest)}</p>
+                            <p class={Muted}>{t.route_current_lowest_listing_summary(lowest.text())}</p>
                         }
                         if let Some(message) = error(RailForm::Offer) {
                             <p class={Error} role="alert" on:connect={analytics::refused("buy", "make_offer", "", "make_offer")}>
@@ -1421,11 +1571,21 @@ fn payout(t: ItemMsg, offer: &Offer, terms: &crate::api::StandardTerms) -> Optio
     let write = |c: i128| money(t, Some(&cents_text(c)), currency);
     Some(vec![
         (t.route_requested().to_owned(), t.route_requested_count(offer.quantity_requested).to_string()),
-        (t.route_seller_payout().to_owned(), t.route_seller_payout_after_fee(&write(net), &write(fee)).to_string()),
+        (
+            t.route_seller_payout().to_owned(),
+            t.route_seller_payout_after_fee(crate::text::item_msg::RouteSellerPayoutAfterFee {
+                payout: write(net).text(),
+                fee: write(fee).text(),
+            })
+            .to_string(),
+        ),
         (
             t.route_shipping_allowance().to_owned(),
-            t.route_shipping_allowance_amount(&write(allowance), &bps_percent(t, terms.shipping_allowance_percentage_bps))
-                .to_string(),
+            t.route_shipping_allowance_amount(crate::text::item_msg::RouteShippingAllowanceAmount {
+                amount: write(allowance).text(),
+                percentage: &bps_percent(t, terms.shipping_allowance_percentage_bps),
+            })
+            .to_string(),
         ),
     ])
 }
@@ -1450,8 +1610,21 @@ fn SellForms<'a>(
     };
     let error = move |form: SellForm| refused.filter(|(_, f, _)| *f == form).map(|(m, _, _)| m);
     let typed = refused.filter(|(_, f, _)| *f == SellForm::Product).map_or("1", |(_, _, q)| q);
+    // An add not known to have applied holds both forms until it is sent again or the page is read
+    // again (`SellListAttemptBoundary`).
+    let resend = match notice {
+        Some(BuyNotice::SellAmbiguous { resend }) => Some(resend.as_slice()),
+        _ => None,
+    };
+    let held = resend.is_some();
     let action = url::ItemSellList { slug }.href();
     let accept = if screen.seller_features { SellIntent::SellNow } else { SellIntent::AddOffer };
+    // A seller's match says whether their listing can fill the offer and whether it is already on
+    // their Sell List (`selectedOfferCanFulfill`, `selectedOfferInSellList`); without one, both
+    // buttons are offered.
+    let matched = screen.selected_match();
+    let can_fill = matched.is_none_or(|m| m.can_fulfill);
+    let listed = matched.is_some_and(|m| m.in_sell_list);
     let total = offer.and_then(|o| {
         let cents = platform::money::cents(&o.price_amount)? as i128 * i128::from(o.quantity_requested);
         Some(money(t, Some(&cents_text(cents)), o.price_currency_code.as_deref()))
@@ -1464,6 +1637,15 @@ fn SellForms<'a>(
     let accept_labels = [offer_workflow, offer_selection, "accept_offer", "commit"];
     let sell_list_labels = [offer_workflow, offer_selection, "offer_sell_list", "sell_list"];
     html! {
+        if let Some(resend) = resend {
+            <div class={Banner} role="status">
+                <p class={Strong} tabindex="-1" autofocus>{t.sell_attempt_ambiguous()}</p>
+                <form class={Resend} method="post" action={&action}>
+                    <Hidden pairs={resend} />
+                    <button type="submit" class={Button}>{t.sell_attempt_retry()}</button>
+                </form>
+            </div>
+        }
         if let Some(o) = offer {
             <form
                 class={Buy}
@@ -1471,10 +1653,11 @@ fn SellForms<'a>(
                 action={&action}
                 on:submit={analytics::submitted(event, "sell", accept_labels, sell_list_labels, SellIntent::AddOffer.as_str())}
             >
+                {SubmitKey::field(selling::SellFields::FIELDS.attempt)}
                 <Hidden pairs={page} />
                 <input type="hidden" name={selling::field::OFFER} value={&o.offer_id}>
                 if let Some(total) = &total {
-                    <p class={Strong}>{t.route_offer_total(total)}</p>
+                    <p class={Strong}>{t.route_offer_total(total.text())}</p>
                 }
                 if let Some(rows) = &rows {
                     <dl class={Pairs} on:connect={analytics::payout(true, offer_workflow, offer_selection)}>
@@ -1495,12 +1678,24 @@ fn SellForms<'a>(
                         {message}
                     </p>
                 }
-                <fieldset class={BuyActions}>
-                    <button type="submit" class={(Button, Primary)} name={selling::field::INTENT} value={accept.as_str()}>
+                <fieldset class={BuyActions} disabled={held}>
+                    <button
+                        type="submit"
+                        class={(Button, Primary)}
+                        name={selling::field::INTENT}
+                        value={accept.as_str()}
+                        disabled={!can_fill}
+                    >
                         {t.route_sell_now()}
                     </button>
-                    <button type="submit" class={Button} name={selling::field::INTENT} value={SellIntent::AddOffer.as_str()}>
-                        {t.route_add_to_sell_list()}
+                    <button
+                        type="submit"
+                        class={Button}
+                        name={selling::field::INTENT}
+                        value={SellIntent::AddOffer.as_str()}
+                        disabled={!can_fill || listed}
+                    >
+                        {if listed { t.route_in_sell_list() } else { t.route_add_to_sell_list() }}
                     </button>
                 </fieldset>
             </form>
@@ -1521,6 +1716,7 @@ fn SellForms<'a>(
                     action={&action}
                     on:submit={analytics::submitted(event, "sell", ["selected_product", "", "product_sell_list", ""], ONE_WAY, "")}
                 >
+                    {SubmitKey::field(selling::SellFields::FIELDS.attempt)}
                     <Hidden pairs={page} />
                     <input type="hidden" name={selling::field::PRODUCT} value={product}>
                     if let Some(message) = error(SellForm::Product) {
@@ -1538,6 +1734,7 @@ fn SellForms<'a>(
                         class={(Button, offer.is_none().then_some(Primary))}
                         name={selling::field::INTENT}
                         value={SellIntent::AddProduct.as_str()}
+                        disabled={held}
                     >
                         {t.route_add_product_to_sell_list()}
                     </button>
@@ -1637,7 +1834,9 @@ fn ListForms<'a>(
                 </div>
                 <a class={Button} href={&manage(id)}>{t.route_manage_listing()}</a>
             } else if let Some(l) = own {
-                <p class={Muted}>{t.route_your_listing_summary(&l.status, &listing_price(t, l))}</p>
+                <p class={Muted}>
+                    {t.route_your_listing_summary(crate::text::item_msg::RouteYourListingSummary { status: &l.status, price: listing_price(t, l).text() })}
+                </p>
                 <a class={Button} href={&manage(&l.listing_id)}>{t.route_manage_listing()}</a>
             } else {
                 <form
@@ -1650,7 +1849,7 @@ fn ListForms<'a>(
                     <Hidden pairs={page} />
                     <input type="hidden" name={listing::field::PRODUCT} value={product}>
                     if let Some(l) = best {
-                        <p class={Muted}>{t.route_current_best_listing_summary(&listing_price(t, l))}</p>
+                        <p class={Muted}>{t.route_current_best_listing_summary(listing_price(t, l).text())}</p>
                     }
                     <p class={Muted}>
                         {if screen.guest_listing_draft {
@@ -1803,7 +2002,6 @@ fn WatchForms<'a>(
     slug: &'a str,
     notice: Option<&'a BuyNotice>,
 ) -> impl Render {
-    let p = Pilot::default();
     let product = screen.product_id.as_deref();
     let refused = match notice {
         Some(BuyNotice::WatchRefused { message, input }) => Some((message.as_str(), input)),
@@ -1843,9 +2041,9 @@ fn WatchForms<'a>(
         <p class={Muted}>{t.route_watch_card_description()}</p>
         if let Some(BuyNotice::Watched(alerts)) = notice {
             <div class={(Banner, Added)} role="status">
-                <p class={Strong}>{p.item_watch_saved()}</p>
-                <p>{p.item_watch_saved_description()}</p>
-                <p><a class={Button} href={alerts}>{p.item_manage_alerts()}</a></p>
+                <p class={Strong}>{t.route_watch_saved()}</p>
+                <p>{t.route_watch_saved_description()}</p>
+                <p><a class={Button} href={alerts}>{t.route_watch_manage_alerts()}</a></p>
             </div>
         }
         if let Some(product) = product {
@@ -1862,6 +2060,7 @@ fn WatchForms<'a>(
                         on:submit={analytics::submitted(event, "watch", [labels(side).0, "", labels(side).1, ""], ONE_WAY, "")}
                     >
                         <Hidden pairs={page} />
+                        {SubmitKey::field(watching::WatchFields::FIELDS.attempt)}
                         <input type="hidden" name={watching::field::PRODUCT} value={product}>
                         <input type="hidden" name={watching::field::SIDE} value={side.as_str()}>
                         if screen.viewer_account_id.is_none() {
@@ -1927,9 +2126,6 @@ fn Quantity<'a>(t: ItemMsg, id: &'a str, value: &'a str) -> impl Render {
     }
 }
 
-/// Add to List's dialog's id.
-const SAVE_DIALOG: &str = "save-to-list";
-
 /// Add to List (marketplace's `AddToSavedListControl`), above the market's side, for the product
 /// chosen. An account's button opens the dialog the page drew (`command="show-modal"`, no
 /// script); a guest's posts the product, which goes to registration. After Add Product the page
@@ -1946,10 +2142,11 @@ fn SaveToList<'a>(
     let product = screen.product_id.as_deref().unwrap_or_default();
     let label = saving::product_label(screen);
     let accessible = t.saved_accessible(&label).to_string();
-    let action = url::ItemSave { slug }.href();
+    let action = url::Item { slug, state: Default::default(), after: Default::default() }.href();
     let page = address.pairs();
     let refused = match notice {
-        Some(BuyNotice::SaveRefused { message, input }) => Some((message.as_str(), input)),
+        Some(BuyNotice::SaveRefused { message, input }) => Some((Some(message.as_str()), input)),
+        Some(BuyNotice::SaveOpen { input }) => Some((None, input)),
         _ => None,
     };
     let saved = match notice {
@@ -1963,24 +2160,25 @@ fn SaveToList<'a>(
             <form class={Save} method="post" action={&action}>
                 <Hidden pairs={&page} />
                 <input type="hidden" name={saving::field::PRODUCT} value={product}>
-                if let Some((message, _)) = refused {
+                if let Some((Some(message), _)) = refused {
                     <p class={Error} role="alert">{message}</p>
                 }
                 <button type="submit" class={Button} aria-label={&accessible}>{t.saved_button()}</button>
             </form>
         } else if opens {
             <div class={Save}>
-                <button type="button" class={Button} command="show-modal" commandfor={SAVE_DIALOG} aria-label={&accessible}>
+                <button type="button" class={Button} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
                     {t.saved_button()}
                 </button>
                 <SaveDialog
                     t={t}
-                    save={&screen.save}
+                    save={Some(&screen.save)}
                     label={&label}
                     product={product}
                     page={&page}
                     action={&action}
-                    refused={refused}
+                    input={refused.map(|(_, input)| input)}
+                    message={refused.and_then(|(message, _)| message)}
                 />
             </div>
         }
@@ -2003,155 +2201,40 @@ fn SaveToList<'a>(
     }
 }
 
-/// Add to List's dialog (marketplace's sheet): the product, a recent list or a new one (its title
-/// shown only while it is chosen, by CSS), and the tracked quantity, with the ids the addition is
-/// made with. Drawn `open` when its form came back refused, so it is in front of the buyer
-/// without JavaScript; `corten_ui::dialog::modal` makes it modal when it joins the page.
-#[component(css = ItemDetail)]
-pub fn SaveDialog<'a>(
-    t: ItemMsg,
-    save: &'a SaveState,
-    label: &'a str,
-    product: &'a str,
-    page: &'a [(String, String)],
-    action: &'a str,
-    refused: Option<(&'a str, &'a SaveInput)>,
-) -> impl Render {
-    let title_id = format!("{SAVE_DIALOG}-title");
-    let lists = match save {
-        SaveState::Ready { lists } => Some(lists.as_slice()),
-        _ => None,
-    };
-    let tokens = refused.map_or_else(saving::Tokens::new, |(_, i)| i.tokens.clone());
-    let chosen = refused
-        .map(|(_, i)| i.list.clone())
-        .unwrap_or_else(|| lists.and_then(|l| l.first()).map_or_else(|| saving::NEW_LIST.to_owned(), |l| l.list_id.clone()));
-    let typed_title = refused.map_or("", |(_, i)| i.title.as_str());
-    let typed_quantity = refused.map_or("1", |(_, i)| i.quantity.as_str());
-    html! {
-        <dialog
-            class={(RefDialog, SaveSheet)}
-            id={SAVE_DIALOG}
-            aria-labelledby={&title_id}
-            open={refused.is_some()}
-            on:connect={corten_ui::dialog::modal(target)}
-        >
-            <div class={RefHead}>
-                <div>
-                    <h2 class={CardTitle} id={&title_id}>{t.saved_sheet_title()}</h2>
-                    <p class={Muted}>{t.saved_sheet_description()}</p>
-                </div>
-            </div>
-            match save {
-                SaveState::Forbidden => {
-                    <p class={Error} role="alert">{t.saved_api_account_forbidden()}</p>
-                }
-                SaveState::Ready { .. } => {
-                    <form class={(Buy, SaveForm)} method="post" action={action}>
-                        <Hidden pairs={page} />
-                        <input type="hidden" name={saving::field::PRODUCT} value={product}>
-                        <input type="hidden" name={saving::field::ADD_COMMAND} value={&tokens.add_command}>
-                        <input type="hidden" name={saving::field::LINE} value={&tokens.line}>
-                        <input type="hidden" name={saving::field::NEW_LIST} value={&tokens.new_list}>
-                        <input type="hidden" name={saving::field::NEW_LIST_COMMAND} value={&tokens.new_list_command}>
-                        if let Some((message, _)) = refused {
-                            <div class={Banner} role="alert">
-                                <p class={(Strong, Error)}>{t.saved_error_title()}</p>
-                                <p>{message}</p>
-                            </div>
-                        }
-                        <p class={Strong}>{label}</p>
-                        if lists.is_some_and(<[_]>::is_empty) {
-                            <p class={Muted}>{t.saved_no_lists()}</p>
-                        }
-                        <fieldset class={SaveLists}>
-                            <legend class={Label}>{t.saved_destination_label()}</legend>
-                            for list in lists.unwrap_or_default() {
-                                <label class={SaveChoice}>
-                                    <input
-                                        type="radio"
-                                        name={saving::field::LIST}
-                                        value={&list.list_id}
-                                        checked={chosen == list.list_id}
-                                    >
-                                    <span>
-                                        <span class={Strong}>{&list.title}</span>
-                                        <span class={Muted}>
-                                            {t.saved_list_summary(list.line_count, list.tracked_unit_count)}
-                                        </span>
-                                    </span>
-                                </label>
-                            }
-                            <label class={SaveChoice}>
-                                <input
-                                    type="radio"
-                                    name={saving::field::LIST}
-                                    value={saving::NEW_LIST}
-                                    checked={chosen == saving::NEW_LIST}
-                                >
-                                <span>
-                                    <span class={Strong}>{t.saved_create_new()}</span>
-                                    <span class={Muted}>{t.saved_create_new_description()}</span>
-                                </span>
-                            </label>
-                        </fieldset>
-                        <div class={(QuantityField, SaveTitle)}>
-                            <label class={Label} for="save-title">{t.saved_title_label()}</label>
-                            <input
-                                id="save-title"
-                                type="text"
-                                name={saving::field::TITLE}
-                                maxlength="120"
-                                placeholder={t.saved_title_placeholder()}
-                                value={typed_title}
-                            >
-                        </div>
-                        <div class={QuantityField}>
-                            <label class={Label} for="save-quantity">{t.saved_quantity_label()}</label>
-                            <input
-                                id="save-quantity"
-                                type="number"
-                                name={saving::field::QUANTITY}
-                                min="1"
-                                max="1000000"
-                                step="1"
-                                inputmode="numeric"
-                                required
-                                aria-describedby="save-quantity-help"
-                                value={typed_quantity}
-                            >
-                            <p class={Muted} id="save-quantity-help">{t.saved_quantity_description()}</p>
-                        </div>
-                        <div class={SaveActions}>
-                            <button type="button" class={Button} command="close" commandfor={SAVE_DIALOG}>
-                                {t.saved_cancel()}
-                            </button>
-                            <button type="submit" class={(Button, Primary)}>{t.saved_submit()}</button>
-                        </div>
-                    </form>
-                }
-                _ => {
-                    <div class={Banner} role="alert">
-                        <p class={(Strong, Error)}>{t.saved_error_title()}</p>
-                        <p>{t.saved_error_description()}</p>
-                    </div>
-                }
-            }
-            if !matches!(save, SaveState::Ready { .. }) {
-                <div class={SaveActions}>
-                    <button type="button" class={Button} command="close" commandfor={SAVE_DIALOG}>{t.saved_cancel()}</button>
-                </div>
-            }
-        </dialog>
-    }
-}
-
 /// Fields a form posts as they are: the page's address, or a write sent again.
 #[component(css = ItemDetail)]
 fn Hidden<'a>(pairs: &'a [(String, String)]) -> impl Render {
     html! {
         for (name, value) in pairs {
             <input type="hidden" name={name} value={value}>
+        }
+    }
+}
+
+/// The chosen listing's seller's trusted seller and founder badges, in the public profile's words
+/// (marketplace's `PurchaseSection` drew `TrustedSellerBadge` and `FounderBadge`). Other account badges,
+/// such as manual payout review, are not the buyer's to see.
+#[component(css = ItemDetail)]
+fn SellerBadges<'a>(t: ItemMsg, listing: &'a Listing) -> impl Render {
+    let trusted = listing.seller_badges.iter().any(|b| b == "trusted-seller");
+    let founder = listing.seller_badges.iter().any(|b| b == "founding-account").then(|| match listing.seller_founder_number {
+        Some(n) if n > 0 => format!("{} #{n:03}", t.badges_founder()),
+        _ => t.badges_founder().to_owned(),
+    });
+    let badge = |tone| Badge { tone, emphasis: BadgeEmphasis::Soft };
+    html! {
+        if trusted || founder.is_some() {
+            <p data-seller-badges>
+                if trusted {
+                    <span class={badge(BadgeTone::Info)} title={t.badges_trusted_seller_explainer()}>
+                        {t.badges_trusted_seller()}
+                    </span>
+                    " "
+                }
+                if let Some(founder) = &founder {
+                    <span class={badge(BadgeTone::Primary)} title={t.badges_founder_explainer()}>{founder}</span>
+                }
+            </p>
         }
     }
 }
@@ -2179,13 +2262,11 @@ fn Reputation<'a>(t: ItemMsg, name: &'a str, slug: Option<&'a str>, rating: Opti
     }
 }
 
-/// The market book (`ItemDetailMarketBook`): the listings, the offers and the details, a tab
-/// each, as links. The Sales tab (the market's history) is not ported.
+/// The market book (`ItemDetailMarketBook`): the listings, the offers, the sales (the market's
+/// history, `Sales`) and the details, a tab each, as links.
 #[component(css = ItemDetail)]
 fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
     let book = address.book();
-    let tab = move |b: Book| url::Item { slug, state: address.with_book(b), after: Default::default() }.href();
-    let current = move |b: Book| (book == b).then_some("page");
     let schema = screen.item.product_schema.as_ref();
     let filtered = !screen.picks.is_empty();
     let clear = schema.map(|schema| {
@@ -2197,14 +2278,9 @@ fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug
         .href()
     });
     html! {
-        <section class={BookSection} id="market-book-section" aria-labelledby="market-book">
-            <h2 class={CardTitle} id="market-book">{t.page_market_book()}</h2>
-            <nav class={Tabs} aria-label={t.page_market_book()}>
-                <a class={Tab} href={&tab(Book::Listings)} aria-current={current(Book::Listings)}>{t.page_listings_2()}</a>
-                <a class={Tab} href={&tab(Book::Offers)} aria-current={current(Book::Offers)}>{t.page_offers_2()}</a>
-                <a class={Tab} href={&tab(Book::Sales)} aria-current={current(Book::Sales)}>{t.page_sales()}</a>
-                <a class={Tab} href={&tab(Book::Details)} aria-current={current(Book::Details)}>{t.page_details()}</a>
-            </nav>
+        <section class={BookSection} id="market-book-section" aria-labelledby={MarketBookId}>
+            <h2 class={CardTitle} id={MarketBookId}>{t.page_market_book()}</h2>
+            <BookLinks t={t} address={address} slug={slug} />
             match book {
                 Book::Listings => {
                     <Listings t={t} screen={screen} address={address} slug={slug} clear={clear.as_deref().filter(|_| filtered)} />
@@ -2219,14 +2295,41 @@ fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug
     }
 }
 
+#[component(css = ItemDetail)]
+fn BookLinks<'a>(t: ItemMsg, address: &'a Address, slug: &'a str) -> impl Render {
+    let tab = move |b: Book| url::Item { slug, state: address.with_book(b), after: Default::default() }.at(MarketBookId).href();
+    let current = move |b: Book| (address.book() == b).then_some("page");
+    html! {
+        <nav id={(ItemChoiceId, "-book")} class={Tabs} aria-label={t.page_market_book()}>
+            for (b, label) in [
+                (Book::Listings, t.page_listings_2()), (Book::Offers, t.page_offers_2()),
+                (Book::Sales, t.page_sales()), (Book::Details, t.page_details()),
+            ] {
+                <a id={ItemChoiceBookId(b.as_str())} class={Tab} data-keep-place href={&tab(b)} aria-current={current(b)}>
+                    {label}
+                </a>
+            }
+        </nav>
+    }
+}
+
 /// The listings that match the options, the lowest marked, each with a Select link.
 #[component(css = ItemDetail)]
 fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = |n: usize| if n == 1 { t.page_listing_singular() } else { t.page_listing_plural() };
     let count = if clear.is_some() {
-        t.page_filtered_listing_count(screen.listings.len(), screen.all_listings, label(screen.all_listings)).to_string()
+        t.page_filtered_listing_count(crate::text::item_msg::PageFilteredListingCount {
+            visible_count: screen.listings.len(),
+            total_count: screen.all_listings,
+            listing_label: label(screen.all_listings),
+        })
+        .to_string()
     } else {
-        t.page_active_listing_count(screen.listings.len(), label(screen.listings.len())).to_string()
+        t.page_active_listing_count(crate::text::item_msg::PageActiveListingCount {
+            count: screen.listings.len(),
+            listing_label: label(screen.listings.len()),
+        })
+        .to_string()
     };
     let lowest = screen
         .listings
@@ -2249,7 +2352,14 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
             <p class={Count}>
                 <span class={Muted}>{&count}</span>
                 if let Some(clear) = clear {
-                    " " <a href={clear}>{t.page_clear_filters()}</a>
+                    " "
+                    <a
+                        data-keep-place
+                        href={clear}
+                        on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Listings.as_str())))}
+                    >
+                        {t.page_clear_filters()}
+                    </a>
                 }
             </p>
             if screen.listings.is_empty() {
@@ -2274,7 +2384,8 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                             limit={purchase_limit(l)}
                             selected={screen.listing_id.as_deref() == Some(l.listing_id.as_str())}
                             select={&url::Item { slug, state: address.with_listing(&l.listing_id), after: Default::default() }.href()}
-                            label={&t.page_listing_row_label(&listing_price(t, l), l.seller_display_name.as_deref().unwrap_or(t.page_seller())).to_string()}
+                            select_id={("listing", &l.listing_id)}
+                            label={&t.page_listing_row_label(crate::text::item_msg::PageListingRowLabel { price: listing_price(t, l).text(), seller: l.seller_display_name.as_deref().unwrap_or(t.page_seller()) }).to_string()}
                         />
                     }
                 </ul>
@@ -2300,9 +2411,18 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
     html! {
         <div class={Panel}>
             <p class={Count}>
-                <span class={Muted}>{t.page_matching_offer_count(screen.offers.len(), label)}</span>
+                <span class={Muted}>
+                    {t.page_matching_offer_count(crate::text::item_msg::PageMatchingOfferCount { count: screen.offers.len(), offer_label: label })}
+                </span>
                 if let Some(clear) = clear {
-                    " " <a href={clear}>{t.page_clear_filters_3()}</a>
+                    " "
+                    <a
+                        data-keep-place
+                        href={clear}
+                        on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Offers.as_str())))}
+                    >
+                        {t.page_clear_filters_3()}
+                    </a>
                 }
             </p>
             if screen.offers.is_empty() {
@@ -2326,7 +2446,8 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
                             limit={None}
                             selected={screen.offer_id.as_deref() == Some(o.offer_id.as_str())}
                             select={&url::Item { slug, state: address.with_offer(&o.offer_id), after: Default::default() }.href()}
-                            label={&t.page_offer_row_label(&offer_price(t, o), o.buyer_display_name.as_deref().unwrap_or(&o.buyer_account_id)).to_string()}
+                            select_id={("offer", &o.offer_id)}
+                            label={&t.page_offer_row_label(crate::text::item_msg::PageOfferRowLabel { price: offer_price(t, o).text(), buyer: o.buyer_display_name.as_deref().unwrap_or(&o.buyer_account_id) }).to_string()}
                         />
                     }
                 </ul>
@@ -2339,7 +2460,7 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
 #[component(css = ItemDetail)]
 fn Row<'a, W: Render>(
     t: ItemMsg,
-    price: &'a str,
+    price: &'a MoneyDisplay,
     badge: Option<&'a str>,
     mine: Option<(&'a str, &'a str)>,
     who: W,
@@ -2348,6 +2469,7 @@ fn Row<'a, W: Render>(
     limit: Option<String>,
     selected: bool,
     select: &'a str,
+    select_id: (&'a str, &'a str),
     label: &'a str,
 ) -> impl Render {
     html! {
@@ -2375,7 +2497,13 @@ fn Row<'a, W: Render>(
                 }
             </p>
             <p class={Cell}>
-                <a class={(SelectLink, selected.then_some(On))} href={select} aria-current={selected.then_some("true")}>
+                <a
+                    id={(ItemChoiceId, "-row-", format!("{}-{}", select_id.0, select_id.1))}
+                    class={(SelectLink, selected.then_some(On))}
+                    data-keep-place
+                    href={select}
+                    aria-current={selected.then_some("true")}
+                >
                     {if selected { t.page_selected() } else { t.page_select() }}
                 </a>
             </p>
@@ -2418,7 +2546,7 @@ fn Details<'a>(t: ItemMsg, item: &'a Item) -> impl Render {
                                         command="show-modal"
                                         commandfor={&reference_dialog_id(r)}
                                         aria-haspopup="dialog"
-                                        aria-label={&t.page_reference_value_aria(label, value).to_string()}
+                                        aria-label={&t.page_reference_value_aria(crate::text::item_msg::PageReferenceValueAria { label, value }).to_string()}
                                     >
                                         {value}
                                     </button>
@@ -2556,7 +2684,50 @@ fn relationship_label(kind: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{compact, percent_of};
+    use super::{Address, Book, BookLinks, ItemMsg, Market, Range, Ranges, Render, compact, percent_of};
+
+    #[test]
+    fn market_book_links_keep_their_focus_targets_and_send_the_rest_of_the_selection() {
+        let state = Address {
+            market: Market::Sell,
+            range: Range::Year,
+            options: vec![("form".into(), "raw".into())],
+            ..Address::default()
+        };
+        let sales = state.with_book(Book::Sales);
+        let before = BookLinks { t: ItemMsg::default(), address: &state, slug: "charizard" }.to_html();
+        let after = BookLinks { t: ItemMsg::default(), address: &sales, slug: "charizard" }.to_html();
+        for book in ["listings", "offers", "sales", "details"] {
+            let id = format!(r#"id="item-choice-book-{book}""#);
+            assert!(before.contains(&id) && after.contains(&id));
+        }
+        assert_eq!(after.matches("data-keep-place").count(), 4);
+        assert!(before.contains(
+            r#"href="/items/charizard?market=sell&amp;range=1y&amp;dimension.form=raw#market-book" aria-current="page""#
+        ));
+        assert!(after.contains(r#"href="/items/charizard?market=sell&amp;book=sales&amp;range=1y&amp;dimension.form=raw#market-book" aria-current="page""#));
+    }
+
+    #[test]
+    fn sales_ranges_keep_focus_without_sharing_ids_between_currencies() {
+        let state = Address { book: Some(Book::Sales), listing: Some("lst_example".into()), ..Address::default() };
+        let usd = Ranges { t: ItemMsg::default(), address: &state, slug: "charizard", currency_key: "usd" }.to_html();
+        let cad = Ranges { t: ItemMsg::default(), address: &state, slug: "charizard", currency_key: "cad" }.to_html();
+        assert!(usd.contains(r#"id="sales-ranges-usd""#) && !cad.contains(r#"id="sales-ranges-usd""#));
+        assert!(cad.contains(r#"id="sales-ranges-cad""#) && !usd.contains(r#"id="sales-ranges-cad""#));
+        for range in Range::EVERY {
+            let range = range.as_str();
+            let usd_id = format!(r#"id="item-choice-sales-summary-usd-{range}""#);
+            let cad_id = format!(r#"id="item-choice-sales-summary-cad-{range}""#);
+            assert!(usd.contains(&usd_id) && !cad.contains(&usd_id) && cad.contains(&cad_id));
+        }
+        assert_eq!(usd.matches("data-keep-place").count(), 4);
+        assert!(
+            usd.contains(r#"href="/items/charizard?listing=lst_example&amp;book=sales#sales-ranges-usd" aria-current="page""#)
+        );
+        assert!(usd.contains(r#"href="/items/charizard?listing=lst_example&amp;book=sales&amp;range=30d#sales-ranges-usd""#));
+        assert!(cad.contains(r#"href="/items/charizard?listing=lst_example&amp;book=sales&amp;range=30d#sales-ranges-cad""#));
+    }
 
     #[test]
     fn a_percent_of_basis_points_has_at_most_two_decimals() {

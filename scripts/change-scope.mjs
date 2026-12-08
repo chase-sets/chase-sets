@@ -3,9 +3,18 @@ import { appendFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { batchBrowserE2eSuiteIds, e2eSuites, e2eSuiteIdsForChangedFile, orderE2eSuiteIds } from "./e2e-suites.mjs";
+import {
+  batchBrowserE2eSuiteIds,
+  cortenMarketplaceBrowserSelectedByChangedFile,
+  e2eSuites,
+  e2eSuiteIdsForChangedFile,
+  orderE2eSuiteIds,
+} from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
+import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
+import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
+import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -135,13 +144,70 @@ export function deriveStaticChangedFiles({
 
 const docsOnlyPatterns = [/^docs\//, /^artifacts\//, /^\.codex\//, /^README\.md$/, /^AGENTS\.md$/, /^.*\.md$/];
 const platformApiParityDocPatterns = [/^docs\/api\/marketplace\.openapi\.json$/];
+// The Catalog staging provider UAT spec's synthetic tests answer every request with page.route, so
+// they run on PR CI without staging. A change to the spec, the support modules it imports, the
+// Playwright config or the Corten admin's catalog screens can turn them red.
+const catalogUatSyntheticPatterns = [
+  /^deployables\/admin-web\/e2e\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
+  /^deployables\/admin-web\/e2e\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
+  /^playwright\.config\.ts$/,
+  /^deployables\/corten-pilot\/admin\/src\/catalog\//,
+];
+// The Corten marketplace browser tests run the kept browser specs in deployables/corten-pilot/e2e against
+// the Corten pilot's marketplace, which serves production. A change to the pilot's marketplace or platform
+// code, its build inputs, those specs and their support modules or the dev-system target that boots it can
+// turn them red. The Bounded Context, route and spec ownership in e2e-suites.mjs selects it too, wherever
+// that ownership picked a marketplace suite before the Corten marketplace replaced marketplace-web.
+const cortenMarketplaceBrowserPatterns = [
+  /^deployables\/corten-pilot\/(?:marketplace|platform)\/(?!.*\.md$)/,
+  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
+  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
+  /^deployables\/corten-pilot\/e2e\/(?!admin\/|public\/|account-payment-stripe-embed\.uat\.spec\.ts$|support\/stripe-embed-uat-identity\.ts$)/,
+  /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress)\.mjs$/,
+];
+// The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
+// against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
+// code, its build inputs, those specs and their support modules or the dev-system target that boots it can
+// turn them red. The staging provider UAT, the rendered-copy sweep and the visual-identity evidence spec stay
+// in admin-web and are not kept specs.
+const cortenAdminBrowserPatterns = [
+  /^deployables\/corten-pilot\/(?:admin|platform)\/(?!.*\.md$)/,
+  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
+  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
+  /^deployables\/corten-pilot\/e2e\/admin\//,
+  /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+];
+// The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
+// against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
+// specs or the dev-system target that boots it can turn them red. The specs import no support modules.
+const cortenPublicBrowserPatterns = [
+  /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
+  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
+  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
+  /^deployables\/corten-pilot\/e2e\/public\//,
+  /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+];
+const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
+// The Corten pilot check is required for the apps, their build and export files, the action,
+// and the sources that feed the marketplace route and analytics exports.
+const cortenPilotCheckPatterns = [
+  /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
+  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
+  /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
+  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
+  /^\.github\/actions\/corten-pilot-check\//,
+  boundedContextManifest,
+  /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
+];
 // The source-context wake registry is a static aggregate over per-context
 // shard modules plus a shared entry builder. Every member of that file
 // family must classify exactly like the pre-split single file did, including
 // the platform-api contract coverage it feeds; a shard-only match would
 // silently stop running those tests on a rollout-state change.
 const contextMetadataRoutePatterns = [
-  /^bounded-contexts\/[^/]+\/context\.json$/,
+  boundedContextManifest,
   /^infrastructure\/platform-runtime\/source-context-wake-registry(?:-entry)?\.ts$/,
   /^infrastructure\/platform-runtime\/source-context-wake-registry\/[^/]+\.ts$/,
   /^docs\/architecture\/push-first-projection-migration\.md$/,
@@ -178,8 +244,12 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
+  /^Dockerfile\.corten-(?:admin|marketplace|public)(?:\.dockerignore)?$/,
+  // What the three Dockerfile.corten-* images build from: the pilot's crates, its Cargo files and the
+  // export they run. Markdown in the pilot (README, AGENTS.md, workarounds/) ships in no image.
+  /^deployables\/corten-pilot\/(?:(?:admin|marketplace|platform|public)\/(?!.*\.md$)|Cargo\.(?:toml|lock)$|scripts\/export\.mjs$)/,
   /^\.github\/workflows\/platform-production-stale-helm-recovery\.yml$/,
-  /^scripts\/digitalocean-/,
+  /^scripts\/digitalocean-(?![^/]*\.test\.mjs$)/,
   /^scripts\/platform-kubernetes-deployment\.mjs$/,
   /^scripts\/platform-smoke/,
   /^scripts\/stripe-money-smoke-test/,
@@ -198,7 +268,7 @@ const workflowLintScriptPatterns = [
 // "will this promote to staging/production" release-status signal), which
 // must not widen just because the cluster-preview surface widens.
 const clusterPreviewScriptPatterns = [
-  /^scripts\/doks-/,
+  /^scripts\/doks-(?!.*\.(?:test|spec)\.[^/]+$)/,
   /^scripts\/digitalocean-(?!.*\.(?:test|spec)\.[^/]+$)/,
   /^scripts\/platform-kubernetes-deployment\.mjs$/,
   /^scripts\/platform-kubernetes-secret\.mjs$/,
@@ -359,6 +429,7 @@ export function classifyChanges({
   changedFiles,
   workspaces = listWorkspacePackages({ repoRoot: rootDir }),
   baseDir = rootDir,
+  unrelatedPlatformPrChange = false,
 }) {
   const normalizedFiles = changedFiles.map(normalizeFilePath).filter(Boolean).sort();
   const directlyRuntimeAffectedWorkspaces = new Set();
@@ -378,6 +449,15 @@ export function classifyChanges({
   let clusterPreviewScriptChanged = false;
   let clusterPreviewWorkflowChanged = false;
   let scriptOrConfigChanged = false;
+  let catalogUatSyntheticChanged = false;
+  let cortenMarketplaceBrowserChanged = false;
+  let cortenAdminBrowserChanged = false;
+  let cortenPublicBrowserChanged = false;
+  let cortenPilotCheckChanged = false;
+  const parityFiles = unrelatedPlatformPrChange
+    ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
+    : normalizedFiles;
+  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -390,6 +470,12 @@ export function classifyChanges({
   )?.name;
 
   for (const filePath of normalizedFiles) {
+    catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
+    cortenMarketplaceBrowserChanged ||=
+      matchesAny(filePath, cortenMarketplaceBrowserPatterns) || cortenMarketplaceBrowserSelectedByChangedFile(filePath);
+    cortenAdminBrowserChanged ||= matchesAny(filePath, cortenAdminBrowserPatterns);
+    cortenPublicBrowserChanged ||= matchesAny(filePath, cortenPublicBrowserPatterns);
+    cortenPilotCheckChanged ||= matchesAny(filePath, cortenPilotCheckPatterns);
     for (const [category, patterns] of Object.entries(exposurePosturePatterns)) {
       if (matchesAny(filePath, patterns)) {
         exposurePostureCategories.add(category);
@@ -467,6 +553,13 @@ export function classifyChanges({
   if (rootTestConfigChanged) {
     for (const workspace of workspaces) {
       directlyTestOnlyAffectedWorkspaces.add(workspace.name);
+    }
+  }
+
+  if (discoverySuggestionParityRequired && !normalizedFiles.includes(".github/workflows/platform-pr.yml")) {
+    const discovery = workspaces.find(({ name }) => name === "@chase-sets/discovery");
+    if (discovery) {
+      directlyTestOnlyAffectedWorkspaces.add(discovery.name);
     }
   }
 
@@ -560,7 +653,7 @@ export function classifyChanges({
     schedulerOwnedArtifactChanged &&
     [...affectedWorkspaceSet].some((workspaceName) => dbTestScripts(workspaceByName.get(workspaceName)).length > 0);
   const dbTestsRequired =
-    normalizedFiles.includes(".github/workflows/platform-pr.yml") ||
+    discoverySuggestionParityRequired ||
     [...runtimeAffectedWorkspaceSet, ...devDependencyTestAffectedWorkspaceSet].some((workspaceName) => {
       const workspace = workspaces.find((entry) => entry.name === workspaceName);
       return dbTestScripts(workspace).length > 0;
@@ -610,10 +703,20 @@ export function classifyChanges({
     composeSmokeRequired,
     exposurePostureChanged: exposurePostureCategories.size > 0,
     exposurePostureCategories: [...exposurePostureCategories].sort(),
+    requiredProofPaths: resolveRequiredProofPaths({ changedFiles: normalizedFiles, baseDir }),
+    catalogUatSyntheticRequired: catalogUatSyntheticChanged,
+    cortenMarketplaceBrowserRequired: cortenMarketplaceBrowserChanged,
+    cortenAdminBrowserRequired: cortenAdminBrowserChanged,
+    cortenPublicBrowserRequired: cortenPublicBrowserChanged,
+    cortenPilotCheckRequired: cortenPilotCheckChanged,
   };
 }
 
 export function listChangedFiles(base, head, options = {}) {
+  return readChangeSet(base, head, options).changedFiles;
+}
+
+function readChangeSet(base, head, options) {
   const exec = options.execFileSync ?? execFileSync;
   const cwd = options.cwd ?? repoRoot;
   let mergeBase = options.mergeBase;
@@ -663,10 +766,40 @@ export function listChangedFiles(base, head, options = {}) {
   if (typeof output !== "string") {
     throw new ScopeDerivationError("diff-invalid");
   }
-  return output
+  const changedFiles = output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+  return { changedFiles, comparisonBase: mergeBase };
+}
+
+function hasUnrelatedPlatformPrChange(comparisonBase, head, options) {
+  const exec = options.execFileSync ?? execFileSync;
+  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  try {
+    const diffRef = `${comparisonBase}...${head}`;
+    // Verify the single path losslessly without changing the other selectors.
+    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
+    if (names !== `${platformPrWorkflow}\0`) return false;
+    const status = exec(
+      "git",
+      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
+      gitOptions,
+    ).trim();
+    if (status !== `M\t${platformPrWorkflow}`) return false;
+    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
+    const readSetupAction = () => {
+      const before = readBlob(comparisonBase, setupPnpmAction);
+      return before === readBlob(head, setupPnpmAction) ? before : undefined;
+    };
+    return platformPrChangeDoesNotAffectDb(
+      readBlob(comparisonBase, platformPrWorkflow),
+      readBlob(head, platformPrWorkflow),
+      { readSetupAction },
+    );
+  } catch {
+    return false;
+  }
 }
 
 class ScopeDerivationError extends Error {
@@ -677,7 +810,7 @@ class ScopeDerivationError extends Error {
   }
 }
 
-function fullScopeForUnavailableChangeSet(workspaces, reason) {
+function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
   const workspaceNames = workspaces.map((workspace) => workspace.name).sort();
   return {
     changedFiles: [],
@@ -704,29 +837,71 @@ function fullScopeForUnavailableChangeSet(workspaces, reason) {
     composeSmokeRequired: true,
     exposurePostureChanged: true,
     exposurePostureCategories: Object.keys(exposurePosturePatterns).sort(),
+    requiredProofPaths: resolveRequiredProofPaths({
+      changedFiles: [],
+      selectionMode: unavailableChangeSetSelectionMode,
+      baseDir,
+    }),
+    requiredProofSelectionMode: unavailableChangeSetSelectionMode,
+    catalogUatSyntheticRequired: true,
+    cortenMarketplaceBrowserRequired: true,
+    cortenAdminBrowserRequired: true,
+    cortenPublicBrowserRequired: true,
+    cortenPilotCheckRequired: true,
   };
 }
 
 export function resolveChangeScope(base, head, options = {}) {
-  const workspaces = options.workspaces ?? listWorkspacePackages({ repoRoot: rootDir });
+  let inventoryComplete = true;
+  const workspaces =
+    options.workspaces ??
+    listWorkspacePackages({
+      repoRoot: rootDir,
+      onSkippedWorkspace({ packageJsonPath, reason }) {
+        inventoryComplete = false;
+        console.warn(`[repo] Skipping workspace package at ${path.relative(rootDir, packageJsonPath)}: ${reason}.`);
+      },
+    });
   const baseDir = options.baseDir ?? rootDir;
   let changedFiles;
+  let comparisonBase;
   try {
-    changedFiles = listChangedFiles(base, head, options);
+    ({ changedFiles, comparisonBase } = readChangeSet(base, head, options));
     if (changedFiles.length === 0) {
       throw new ScopeDerivationError("diff-empty");
     }
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
-      scope: fullScopeForUnavailableChangeSet(workspaces, reason),
+      scope: fullScopeForUnavailableChangeSet(workspaces, reason, baseDir),
       fallbackReason: reason,
     };
   }
-  return {
-    scope: classifyChanges({ changedFiles, workspaces, baseDir }),
-    fallbackReason: null,
-  };
+  const input = { changedFiles, workspaces, baseDir };
+  const scope = classifyChanges(input);
+  const hasDbCapability = (name) =>
+    workspaces.some(
+      (workspace) =>
+        workspace.name === name &&
+        typeof workspace.packageJson.scripts?.["test:db"] === "string" &&
+        workspace.packageJson.scripts["test:db"].trim() !== "",
+    );
+  if (
+    scope.dbTestsRequired &&
+    changedFiles.length === 1 &&
+    changedFiles[0] === platformPrWorkflow &&
+    inventoryComplete &&
+    hasDbCapability("@chase-sets/discovery") &&
+    hasDbCapability("@chase-sets/app-platform-api") &&
+    hasUnrelatedPlatformPrChange(comparisonBase, head, options)
+  ) {
+    const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
+    // Preserve the entire existing DB profile when any other input selects it.
+    if (!withoutWorkflowDbTrigger.dbTestsRequired) {
+      return { scope: withoutWorkflowDbTrigger, fallbackReason: null };
+    }
+  }
+  return { scope, fallbackReason: null };
 }
 
 function parseArgs(argv) {
@@ -782,6 +957,7 @@ export function toOutputMap(scope) {
     exposure_posture_changed: String(scope.exposurePostureChanged),
     exposure_posture_categories: scope.exposurePostureCategories.join(","),
     exposure_posture_categories_json: JSON.stringify(scope.exposurePostureCategories),
+    required_proof_paths_json: JSON.stringify(scope.requiredProofPaths),
   };
 }
 
@@ -803,7 +979,6 @@ function main() {
   const { command, options } = parseArgs(process.argv.slice(2));
   const { scope, fallbackReason } = resolveChangeScope(options.base, options.head, {
     firstParent: options.firstParent,
-    workspaces: listWorkspacePackages({ repoRoot }),
     baseDir: repoRoot,
   });
   if (fallbackReason) {

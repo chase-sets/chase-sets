@@ -96,24 +96,6 @@
       "runAttempt": 1,
       "jobId": 89364607063,
       "invocation": "test--exclude-test-profile=db",
-      "workspace": "@chase-sets/app-marketplace-web",
-      "script": "test",
-      "observedDurationMs": 33051
-    },
-    {
-      "runId": 30054895589,
-      "runAttempt": 1,
-      "jobId": 89364607063,
-      "invocation": "test--exclude-test-profile=db",
-      "workspace": "@chase-sets/app-public-web",
-      "script": "test",
-      "observedDurationMs": 14535
-    },
-    {
-      "runId": 30054895589,
-      "runAttempt": 1,
-      "jobId": 89364607063,
-      "invocation": "test--exclude-test-profile=db",
       "workspace": "@chase-sets/auth-context",
       "script": "test",
       "observedDurationMs": 3050
@@ -333,15 +315,6 @@
       "workspace": "@chase-sets/realtime",
       "script": "test",
       "observedDurationMs": 3733
-    },
-    {
-      "runId": 30054895589,
-      "runAttempt": 1,
-      "jobId": 89364607063,
-      "invocation": "test--exclude-test-profile=db",
-      "workspace": "@chase-sets/review-eligibility",
-      "script": "test",
-      "observedDurationMs": 3890
     },
     {
       "runId": 30054895589,
@@ -609,24 +582,6 @@
       "runAttempt": 1,
       "jobId": 89380059115,
       "invocation": "test--exclude-test-profile=db",
-      "workspace": "@chase-sets/app-marketplace-web",
-      "script": "test",
-      "observedDurationMs": 33742
-    },
-    {
-      "runId": 30060154233,
-      "runAttempt": 1,
-      "jobId": 89380059115,
-      "invocation": "test--exclude-test-profile=db",
-      "workspace": "@chase-sets/app-public-web",
-      "script": "test",
-      "observedDurationMs": 16034
-    },
-    {
-      "runId": 30060154233,
-      "runAttempt": 1,
-      "jobId": 89380059115,
-      "invocation": "test--exclude-test-profile=db",
       "workspace": "@chase-sets/authenticity",
       "script": "test",
       "observedDurationMs": 6611
@@ -830,13 +785,13 @@
       "observedDurationMs": 4544
     },
     {
-      "runId": 36277253497,
+      "runId": 44763649516,
       "runAttempt": 1,
-      "jobId": 108502346013,
+      "jobId": 136383666535,
       "invocation": "test--exclude-test-profile=db",
-      "workspace": "@chase-sets/stripe-appearance",
+      "workspace": "@chase-sets/app-agent-apps",
       "script": "test",
-      "observedDurationMs": 5798
+      "observedDurationMs": 2504
     }
   ]
 }

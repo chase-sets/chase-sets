@@ -149,19 +149,7 @@ export const VERIFY_STATIC_SCOPED_EXCLUSIONS = Object.freeze({
   "test:scripts": "complete scripts battery is a hosted-CI gate; run named focused script tests locally",
 });
 
-export function parseVerifyStaticChain(packageJson) {
-  const chain = packageJson?.scripts?.["verify:static"];
-  if (typeof chain !== "string" || chain.trim() === "") {
-    throw new Error("package.json scripts.verify:static must be a non-empty command chain");
-  }
-  return chain.split(/\s*&&\s*/).map((command) => {
-    const match = /^pnpm run ([^\s]+)(?:\s+(.*))?$/.exec(command.trim());
-    if (!match) throw new Error(`Unsupported verify:static link: ${command}`);
-    const link = { name: match[1], command: command.trim(), forwarded: match[2] ?? "" };
-    Object.defineProperty(link, "script", { value: packageJson.scripts[match[1]], enumerable: false });
-    return link;
-  });
-}
+export { parseVerifyStaticChain } from "./lib/verify-static-chain.mjs";
 
 export function verifyStaticSurfaceMapCompleteness(chain, surfaces = VERIFY_STATIC_SURFACES) {
   const chainNames = new Set(chain.map((link) => link.name));
@@ -423,14 +411,13 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/deployed-browser-e2e-profile.test.mjs": {
-    rule: "deployed browser config, three web E2E roots, and the guard source",
+    rule: "deployed browser config, two web E2E roots, and the guard source",
     evidence: ["scripts/check-structure/deployed-browser-e2e-profile.test.mjs:1-9,64-73"],
     include: [
       ...exact("playwright.config.ts", "pnpm-lock.yaml"),
       ...prefix(
-        "deployables/marketplace/e2e",
+        "deployables/corten-pilot/e2e",
         "deployables/admin-web/e2e",
-        "deployables/public-web/e2e",
         "scripts",
         "packages/typescript-compiler-api",
       ),
@@ -447,12 +434,42 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/json-import-attributes.test.mjs": {
-    rule: "repository-wide tracked JSON-import census (tracked TypeScript inventory, git grep, workspace vite/vitest partition), script analyzers and registry-builder helpers, plus the live Channels context-root contract",
+    rule: "repository-wide tracked JSON-import census (tracked TypeScript inventory, git grep, workspace vite/vitest partition), script analyzers and the context-registry host admission arms, plus the live Channels context-root contract",
     evidence: [
-      "scripts/check-structure/json-import-attributes.test.mjs:1-15,139-140,489-497,700-760,880-906,1020-1027",
-      "scripts/check-structure/json-import-attributes.mjs:44-82,584-645",
+      "scripts/check-structure/json-import-attributes.test.mjs:1-14,340-354,476-670,703-727",
+      "scripts/check-structure/json-import-attributes.mjs:8-17,41-73,637-641,661-793",
     ],
     include: [{ kind: "any" }],
+  },
+  "scripts/check-structure/context-registry-guard.test.mjs": {
+    rule: "five hand-authored context registries, bounded-context admission manifests and packages, host admission arms, and the seven retired registry paths",
+    evidence: [
+      "scripts/check-structure/context-registry-guard.mjs:11-57,422-463",
+      "scripts/lib/repo.mjs:43-79,167-202",
+    ],
+    include: [
+      ...exact(
+        "scripts/check-structure/context-registry-guard.mjs",
+        "scripts/check-structure/context-registry-guard.test.mjs",
+        "scripts/lib/repo.mjs",
+        "scripts/verify-static-surfaces.mjs",
+        "pnpm-lock.yaml",
+        "deployables/platform-api/src/context-registry.ts",
+        "deployables/platform-worker/src/context-registry.ts",
+        "deployables/admin-web/app/context-registry.ts",
+        "deployables/marketplace/app/context-registry.ts",
+        "deployables/public-web/app/context-registry.ts",
+        "deployables/platform-api/src/generated/api-context-registry.ts",
+        "deployables/platform-worker/src/generated/worker-context-registry.ts",
+        "deployables/admin-web/app/generated/web-context-registry.ts",
+        "deployables/marketplace/app/generated/web-context-registry.ts",
+        "deployables/public-web/app/generated/web-context-registry.ts",
+        "infrastructure/platform-runtime/api-context-registry.generated.ts",
+        "infrastructure/platform-runtime/web-context-registry.generated.ts",
+      ),
+      ...prefix("packages/typescript-compiler-api"),
+      ...regex("^bounded-contexts/[^/]+/(?:package\\.json|context\\.json|context\\.source\\.mjs)$"),
+    ],
   },
   "scripts/check-structure/regenerate-lockfile-bound-artifacts.test.mjs": {
     rule: "root command and lockfile, compiler wrapper, and script-owned artifact provenance chain",
@@ -522,7 +539,12 @@ export const VERIFY_STATIC_SURFACES = {
   "check:managed-postgres-authority": {
     classification: ALWAYS_RUN,
     rule: "workflow steps transitively resolve arbitrary executables and package scripts",
-    evidence: ["scripts/managed-postgres-authority-guard.mjs:429-508"],
+    evidence: ["scripts/managed-postgres-authority-guard.mjs:503-751"],
+  },
+  "check:managed-postgres-client-policy": {
+    classification: ALWAYS_RUN,
+    rule: "classifies every git-tracked file and derives entrypoint reachability from workflows, actions, chart values, Dockerfiles and Terraform",
+    evidence: ["scripts/check-structure/managed-postgres-client-policy.mjs:106-170,1001-1091,1092-1180"],
   },
   "check:managed-registry-authority": {
     classification: ALWAYS_RUN,
@@ -700,16 +722,16 @@ export const VERIFY_STATIC_SURFACES = {
         "/routes/",
         "/support/(?:api-support|request-support|shell-support)/",
       ),
-      ...prefix("deployables/marketplace/app", "deployables/admin-web/app"),
+      ...prefix("deployables/admin-web/app"),
     ],
   },
   "check:buyer-seller-jargon": {
     classification: MAY_NARROW,
-    rule: "English locales, bounded contexts, or marketplace app sources",
+    rule: "English locales or bounded contexts",
     evidence: ["scripts/check-buyer-seller-jargon.mjs:6-11,81-101"],
     include: [
       ...exact("contracts/localization/locales/en.ts"),
-      ...prefix("contracts/localization/locales/en", "bounded-contexts", "deployables/marketplace/app"),
+      ...prefix("contracts/localization/locales/en", "bounded-contexts"),
     ],
   },
   "check:operator-surface-pm": {

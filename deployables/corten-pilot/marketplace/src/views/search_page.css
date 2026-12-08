@@ -7,14 +7,6 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -67,22 +59,20 @@
 .words {
   display: flex;
   flex: 1 1 18rem;
+  flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
 }
 .words label {
-  flex: 1;
   min-width: 0;
 }
-.words input {
-  width: 100%;
-  min-height: 2.75rem;
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
+@media (--sm) {
+  .words {
+    flex-direction: row;
+  }
+  .words label {
+    flex: 1;
+  }
 }
 
 .controls {
@@ -151,7 +141,16 @@
 
 .hero {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
+}
+.hero .chip {
+  gap: var(--space-2);
+  min-height: var(--control-height-sm);
+  border-radius: var(--radius-md);
+}
+.hero .chip[aria-current] {
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
 }
 .badges {
   display: flex;
@@ -179,14 +178,37 @@
 }
 .headline {
   margin: 0;
-  font: 600 clamp(1.75rem, 6vw, 3rem)/1.1 var(--font-display);
+  font: 600 2.25rem/1.25 var(--font-display);
   text-wrap: balance;
 }
-.foil {
-  background: linear-gradient(100deg, #8a6416, #e9c46a 45%, #8a6416);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+@media (--md) {
+  .headline {
+    font-size: 3rem;
+    line-height: 1.15;
+  }
+}
+.trust-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--color-primary-soft);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+.trust-icon {
+  display: inline-flex;
+  flex: none;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-size: 1.5rem;
+}
+.trust-title {
+  margin: 0 0 var(--space-1);
+  font: 600 1.25rem/1.25 var(--font-display);
 }
 .lead {
   margin: 0;
@@ -308,10 +330,8 @@
 .choices {
   display: grid;
   gap: var(--space-1);
-  max-height: 20rem;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   border: 0;
   list-style: none;
 }
@@ -329,6 +349,42 @@
   background: var(--color-primary-soft);
   color: var(--color-primary);
   font-weight: 600;
+}
+/* A group's choices past the first six wait behind its Show more (`ShowMore`), unless a search of
+   the facet's values is under way (`data-finding`, set by `handlers::find`), which shows every
+   match and no Show more. */
+.choices:not([data-finding]):has(.more:not([open])) [data-waits] {
+  display: none;
+}
+.choices[data-finding] .more,
+.choices [hidden] {
+  display: none;
+}
+.more summary {
+  min-height: 2.5rem;
+  align-content: center;
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.more[open] .more-label,
+.more:not([open]) .less-label {
+  display: none;
+}
+.find {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-input);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+.find:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
 }
 .check {
   display: flex;
@@ -441,7 +497,11 @@
   border-radius: var(--radius-md);
 }
 .no-image {
+  display: grid;
+  place-items: center;
   background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: 1.5rem;
 }
 .card-body {
   display: grid;
@@ -465,6 +525,10 @@
 .card-title a:hover {
   text-decoration: underline;
 }
+/* A result's market, its own element for the live stream: its price and intents are the card's. */
+.market-part {
+  display: contents;
+}
 .price {
   margin: var(--space-1) 0 0;
 }
@@ -479,6 +543,14 @@
   min-height: 2.5rem;
   padding: var(--space-1) var(--space-3);
   font-size: 0.875rem;
+}
+/* Add to List's form, whose button sits among the intents. */
+.save {
+  display: contents;
+}
+/* Add matching products to Buy Cart's form, whose button sits among the controls as one of them. */
+.bulk {
+  display: contents;
 }
 
 /* The home page's shelf: featured categories (1, 2 from md, 4 from xl) and new arrivals (1, 2
@@ -513,14 +585,29 @@
 }
 .feature {
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-2);
   align-content: start;
   justify-items: start;
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-2);
+  box-shadow: var(--shadow-sm);
+}
+.feature > :not(.feature-icon) {
+  grid-column: 2;
+}
+.feature-icon {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--color-primary);
+  font-size: 1.25rem;
+}
+.feature .card-title {
+  font: 600 1.125rem/1.4 var(--font-display);
+  overflow-wrap: anywhere;
 }
 .description {
   margin: 0;
@@ -531,7 +618,7 @@
   margin-top: auto;
 }
 
-@media (min-width: 48rem) {
+@media (--md) {
   .card {
     grid-template-columns: 10.25rem minmax(0, 1fr);
   }
@@ -549,11 +636,15 @@
   .arrivals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  /* The dialog drawn in place as the rail: a closed dialog is only hidden by display. */
+  /* The dialog drawn in place as the rail, by the rule Corten's styles guide gives for a closed
+     dialog drawn from a breakpoint: components.css hides a closed dialog with !important, and
+     this one outranks it while leaving a rail hidden with `hidden` hidden. */
+  .filters:not([open], [hidden]) {
+    display: block !important;
+  }
   .filters {
     position: sticky;
     top: var(--space-4);
-    display: block;
     height: auto;
     max-height: calc(100vh - 2 * var(--space-4));
     overflow-y: auto;

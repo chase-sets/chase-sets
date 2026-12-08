@@ -185,22 +185,22 @@ const shippedEvidenceChecks: readonly {
 }[] = [
   {
     subjectId: "service-nature",
-    ref: "bounded-contexts/authenticity/support/runtime-support/common.ts:18",
+    ref: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
     keyword: "passed",
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:124-131",
+    ref: "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:138-145",
     keyword: "commercial-terms.authenticity-fee",
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/checkout/features/sessions/domain/domain.ts:803-825",
+    ref: "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
     keyword: "SelectAuthenticityCheckOptIn",
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:92-118",
+    ref: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
     keyword: "optInThresholdAmount",
   },
   {
@@ -210,7 +210,7 @@ const shippedEvidenceChecks: readonly {
   },
   {
     subjectId: "verification-outcomes",
-    ref: "bounded-contexts/authenticity/support/runtime-support/common.ts:18",
+    ref: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
     keyword: "inconclusive",
   },
   {
@@ -268,7 +268,7 @@ describe("authenticity service terms artifact: product-truth provenance matrix",
 
     // Mutant: an adjacent line range describing an unrelated type does not
     // support the counterfeit-handling return-path claim.
-    const mutantRef = "bounded-contexts/authenticity/support/runtime-support/common.ts:33-36";
+    const mutantRef = "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:33-36";
     expect(readCitedText(mutantRef).toLowerCase()).not.toContain("returnauthenticitycase");
   });
 

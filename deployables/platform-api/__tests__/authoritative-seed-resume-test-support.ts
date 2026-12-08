@@ -31,7 +31,7 @@ import { createSupportEvidenceSeedContext } from "@chase-sets/platform-operation
 import { expect } from "vitest";
 import { createPlatformApiHost } from "../src/app";
 import type { PlatformApiContextName } from "../src/config";
-import { apiContextRegistry } from "../src/generated/api-context-registry";
+import { apiContextRegistry } from "../src/context-registry";
 import {
   createPlatformApiRetainedStateHandoff,
   listingPhotoStorage,
@@ -450,7 +450,7 @@ export const frozenSeedIdentityCorpus: readonly string[] = [
   "identity|Invitation|ivt_seed_cancelled|cancelled@chasesets.test",
   "identity|Invitation|ivt_seed_declined|declined@chasesets.test",
   "identity|Invitation|ivt_seed_expired|expired@chasesets.test",
-  "identity|Invitation|ivt_seed_support_accept|support@chasesets.test",
+  "identity|Invitation|ivt_seed_support_accept_sha256|support@chasesets.test",
   "identity|Membership|mbr_seed_card_vault_membership|Card Vault owner",
   "identity|Membership|mbr_seed_collector_membership|Demo Collector owner",
   "identity|Membership|mbr_seed_demo_membership|Demo Account owner",
@@ -1493,9 +1493,15 @@ export function createHost(runtimeProfile: PlatformApiRuntimeProfile = "public")
   });
 }
 
-export const seedOptions: BcSeedOptions = {
+const testProjectionGroupLeasePort = {
+  runWithLease: async <T>(_group: unknown, _signal: AbortSignal | undefined, work: (context: never) => Promise<T>) =>
+    work(undefined as never),
+};
+
+export const seedOptions: BcSeedOptions & { projectionGroupLeasePort: typeof testProjectionGroupLeasePort } = {
   enabledDataProfiles: ["critical-bootstrap", "catalog-integration-bootstrap", "scenario-seed"],
   environmentName: "test",
+  projectionGroupLeasePort: testProjectionGroupLeasePort,
 };
 
 export async function ordinaryBoot(runtime: ReturnType<typeof createHost>): Promise<void> {

@@ -4,7 +4,7 @@ import type { AgentGrantSpendPolicy } from "@chase-sets/platform-runtime/agent-g
 
 export function fenceAgentGrantActor(
   resolveActor: (request: Request) => Promise<ResolvedActor | null>,
-  owner: AgentGrantRevocations | undefined,
+  owner: Pick<AgentGrantRevocations, "isActiveGrant"> | undefined,
 ) {
   return async (request: Request): Promise<ResolvedActor | null> => {
     const actor = await resolveActor(request);

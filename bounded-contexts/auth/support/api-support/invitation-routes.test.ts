@@ -22,7 +22,7 @@ import {
 } from "@chase-sets/http/responses";
 import * as journey from "../../features/invitation-acceptance/api/journey";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
-import type { AuthServices } from "../runtime-support/services";
+import type { AuthServices, RegistrationAdmissionHostConfig } from "../runtime-support/services";
 import { createInvitationProjectionFreshnessWaiter } from "../runtime-support/invitation-projection-freshness";
 import { registerInvitationRoutes } from "./invitation-routes";
 import type { AuthApiEnv } from "./support";
@@ -131,7 +131,9 @@ function createServices() {
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
       verifySecret: vi.fn((value: string, hash: string) => hash === `hashed:${value}`),
       hashPassword: vi.fn(async (value: string) => `password:${value}`),
-      verifyPassword: vi.fn(async (value: string, hash: string) => ({ valid: hash === `hashed:${value}` })),
+      verifyPassword: vi.fn<AuthServices["auth"]["verifyPassword"]>(async (value, hash) => ({
+        valid: hash === `hashed:${value}`,
+      })),
     },
     identity: {
       normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
@@ -538,7 +540,7 @@ describe("invitation auth routes", () => {
 
   it("waits for the forwarded invitation projection version before reading, then emails", async () => {
     const services = createServices();
-    const awaitInvitationProjectionFreshness = vi.fn(async (_receipt: FreshWriteReceipt) => undefined);
+    const awaitInvitationProjectionFreshness = vi.fn(async (_receipt: FreshWriteReceipt) => "fresh" as const);
     const withWaiter = { ...services, awaitInvitationProjectionFreshness };
     const identityMutations = createIdentityMutations();
     mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
@@ -568,7 +570,7 @@ describe("invitation auth routes", () => {
 
   it("still reads and emails without a forwarded receipt (unchanged behavior)", async () => {
     const services = createServices();
-    const awaitInvitationProjectionFreshness = vi.fn(async (_receipt: FreshWriteReceipt) => undefined);
+    const awaitInvitationProjectionFreshness = vi.fn(async (_receipt: FreshWriteReceipt) => "fresh" as const);
     const identityMutations = createIdentityMutations();
     mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
     const app = buildApp({ ...services, awaitInvitationProjectionFreshness });
@@ -584,7 +586,7 @@ describe("invitation auth routes", () => {
     expect(services.identity.getInvitation).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to emailing when the invitation projection never catches up within the bound", async () => {
+  it("emails a pending invitation the projection already shows even when the wait runs out", async () => {
     const services = createServices();
     // Real bounded waiter whose checkpoint never reaches the forwarded version.
     const awaitInvitationProjectionFreshness = createInvitationProjectionFreshnessWaiter({
@@ -611,6 +613,67 @@ describe("invitation auth routes", () => {
     expect(response.status).toBe(200);
     expect(services.identity.getInvitation).toHaveBeenCalledTimes(1);
     expect(services.notificationOutbox.enqueueNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks the caller to try again when the projection has not reached the write and lacks the invitation", async () => {
+    const services = createServices();
+    const awaitInvitationProjectionFreshness = createInvitationProjectionFreshnessWaiter({
+      readInvitationProjectionPosition: async () => "1",
+      timeoutMs: 40,
+      pollIntervalMs: 1,
+    });
+    const identityMutations = createIdentityMutations();
+    mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
+    const app = buildApp({
+      ...services,
+      identity: { ...services.identity, getInvitation: vi.fn(async (_invitationId: string) => null) },
+      awaitInvitationProjectionFreshness,
+    });
+
+    const response = await app.request("https://marketplace.test/invitations/acceptance-link/request", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-forwarded-for": "203.0.113.13",
+        ...invitationFreshWriteHeader("999"),
+      },
+      body: JSON.stringify({ invitationId: "ivt_behind" }),
+    });
+
+    // Not "unavailable": the invitation was written but this read cannot see it yet.
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: {
+        code: "projection_freshness_timeout",
+        message: "This invitation cannot be sent yet. Try again in a moment.",
+      },
+    });
+    expect(identityMutations.issueInvitationAcceptanceToken).not.toHaveBeenCalled();
+    expect(services.notificationOutbox.enqueueNotification).not.toHaveBeenCalled();
+  });
+
+  it("still answers unavailable for an invitation the caught-up projection lacks", async () => {
+    const services = createServices();
+    const identityMutations = createIdentityMutations();
+    mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
+    const app = buildApp({
+      ...services,
+      identity: { ...services.identity, getInvitation: vi.fn(async (_invitationId: string) => null) },
+      awaitInvitationProjectionFreshness: vi.fn(async (_receipt: FreshWriteReceipt) => "fresh" as const),
+    });
+
+    const response = await app.request("https://marketplace.test/invitations/acceptance-link/request", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-forwarded-for": "203.0.113.14",
+        ...invitationFreshWriteHeader("42"),
+      },
+      body: JSON.stringify({ invitationId: "ivt_gone" }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(identityMutations.issueInvitationAcceptanceToken).not.toHaveBeenCalled();
   });
 
   it("completes the invite, email link, acceptance, and invited-account session journey", async () => {
@@ -987,5 +1050,117 @@ describe("invitation auth routes", () => {
     expect(identityMutations.createPersonalIdentity).toHaveBeenCalledWith(
       expect.objectContaining({ registrationConsent: SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION }),
     );
+  });
+
+  describe("Founders Window qualification at acceptance", () => {
+    const admittedSignup = { signup_id: "wls_admitted", beta_invitation_id: "bin_admitted", admitted_wave: 1 };
+    type WaveLookup = NonNullable<RegistrationAdmissionHostConfig["findAdmittedWaitlistSignupByEmail"]>;
+
+    function arrange(mode: RegistrationAdmissionHostConfig["mode"], lookup: WaveLookup) {
+      const registrationAdmission: RegistrationAdmissionHostConfig = {
+        mode,
+        disposableEmailMode: "log-only",
+        disposableEmailDomains: [],
+        findAdmittedWaitlistSignupByEmail: lookup,
+      };
+      const services = { ...createServices(), registrationAdmission };
+      const identityMutations = createIdentityMutations();
+      mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
+      mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
+      return { services, identityMutations };
+    }
+
+    function accept(services: unknown, credential: Record<string, unknown>) {
+      return buildApp(services).request("/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.210" },
+        body: JSON.stringify({ invitationId: "ivt_1", token: "invite_token", ...credential }),
+      });
+    }
+
+    const password = { password: "correct horse battery staple" };
+
+    it.each([
+      ["no admitted Waitlist Signup", "invitation", null],
+      ["open registration, even with an admitted Waitlist Signup", "open", admittedSignup],
+    ] as const)("creates a new User without a founders start given %s", async (_label, mode, signup) => {
+      const { services, identityMutations } = arrange(
+        mode,
+        vi.fn(async () => signup),
+      );
+
+      const response = await accept(services, password);
+
+      expect(response.status).toBe(200);
+      expect(identityMutations.createPersonalIdentity).toHaveBeenCalledTimes(1);
+      expect(identityMutations.createPersonalIdentity).toHaveBeenCalledWith(
+        expect.not.objectContaining({ foundersBetaAccessStartedAt: expect.anything() }),
+      );
+    });
+
+    it("passes a founders start for an admitted wave member who also holds an Invitation", async () => {
+      const lookup = vi.fn<WaveLookup>(async () => admittedSignup);
+      const { services, identityMutations } = arrange("invitation", lookup);
+      const before = Date.now();
+
+      const response = await accept(services, password);
+
+      expect(response.status).toBe(200);
+      expect(lookup).toHaveBeenCalledWith("seller@example.com");
+      const params = identityMutations.createPersonalIdentity.mock.calls[0] as unknown as [
+        { foundersBetaAccessStartedAt?: string },
+      ];
+      const startedAt = Date.parse(params[0].foundersBetaAccessStartedAt ?? "");
+      expect(startedAt).toBeGreaterThanOrEqual(before);
+      expect(startedAt).toBeLessThanOrEqual(Date.now());
+    });
+
+    it("answers 500 when the wave lookup fails, before spending the passkey challenge or registering", async () => {
+      const { services, identityMutations } = arrange(
+        "invitation",
+        vi.fn<WaveLookup>(async () => {
+          throw new Error("synthetic wave lookup fault");
+        }),
+      );
+
+      const response = await accept(services, {
+        challengeId: "cmd_challenge",
+        challenge: "challenge",
+        webauthnResponse: "response",
+      });
+
+      expect(response.status).toBe(500);
+      expect(await response.text()).not.toContain("synthetic wave lookup fault");
+      expect(mockConsumeChallenge).not.toHaveBeenCalled();
+      expect(identityMutations.createPersonalIdentity).not.toHaveBeenCalled();
+    });
+
+    it("never reads the wave for an existing User", async () => {
+      const lookup = vi.fn<WaveLookup>(async () => admittedSignup);
+      const { services, identityMutations } = arrange("invitation", lookup);
+      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+
+      const response = await accept(services, password);
+
+      expect(response.status).toBe(200);
+      expect(lookup).not.toHaveBeenCalled();
+      expect(identityMutations.createPersonalIdentity).not.toHaveBeenCalled();
+    });
+
+    // The journey lets a failed wave lookup propagate unclassified (journey.test.ts); this is the route's half.
+    it("answers 503 ambiguous for an unclassified keyed attempt failure such as a failed wave lookup", async () => {
+      const attempt = vi
+        .spyOn(journey, "acceptInvitationAttempt")
+        .mockRejectedValueOnce(new Error("synthetic wave lookup fault"));
+      try {
+        const response = await buildApp(createServices()).request("/invitations/accept", keyedRequest);
+        expect(response.status).toBe(503);
+        const body = await response.text();
+        expect(JSON.parse(body)).toMatchObject({ error: { code: "invitation_attempt_ambiguous" } });
+        expect(body).not.toContain("synthetic wave lookup fault");
+      } finally {
+        attempt.mockRestore();
+      }
+    });
   });
 });

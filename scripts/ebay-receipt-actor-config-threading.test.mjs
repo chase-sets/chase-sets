@@ -34,7 +34,20 @@ describe("staging eBay receipt actor configuration threading", () => {
     const stagingOverlay = buildPlatformHelmStagingValues({ repoRoot });
     const baseApiEnv = base.components["platform-api"].env;
     const stagingApiEnv = staging.components["platform-api"].env;
-    expect(stagingApiEnv).toEqual([...baseApiEnv, { name: actorKey, secret: true, secretKey: actorKey }]);
+    expect(stagingApiEnv).toEqual([
+      ...baseApiEnv.map((entry) => ({
+        ...entry,
+        ...(entry.name === "EBAY_APPLICATION_CLIENT_ID" ? { secretKey: "EBAY_SANDBOX_APP_ID" } : {}),
+        ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
+      })),
+      { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: actorKey, secret: true, secretKey: actorKey },
+      {
+        name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+        secret: true,
+        secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      },
+    ]);
     expect(stagingOverlay.components["platform-api"].env).toEqual(stagingApiEnv);
     expect(staging.components["platform-worker"].env.some((entry) => entry.name === actorKey)).toBe(false);
     expect(staging.components["platform-bootstrap"].env.some((entry) => entry.name === actorKey)).toBe(false);
@@ -89,6 +102,9 @@ describe("staging eBay receipt actor configuration threading", () => {
       namespace: "chase-sets-platform",
       timeout: "10m",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
+      cortenAdminImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"c".repeat(64)}`,
+      cortenMarketplaceImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-marketplace@sha256:${"c".repeat(64)}`,
+      cortenPublicImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-public@sha256:${"c".repeat(64)}`,
       managedPostgresCaSha256,
       envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
       env: { GITHUB_RUN_ID: "107110001", GITHUB_RUN_ATTEMPT: "2" },
@@ -101,8 +117,11 @@ describe("staging eBay receipt actor configuration threading", () => {
       namespace: "chase-sets-platform",
       timeout: "10m",
       image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
+      cortenAdminImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"c".repeat(64)}`,
+      cortenMarketplaceImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-marketplace@sha256:${"c".repeat(64)}`,
+      cortenPublicImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-public@sha256:${"c".repeat(64)}`,
       managedPostgresCaSha256,
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "production" },
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "production", PROXIES: "10.244.0.0/25" },
       env: { GITHUB_RUN_ID: "107110001", GITHUB_RUN_ATTEMPT: "2" },
     });
     expect(productionArgs.join(" ")).not.toContain("staging-runtime-revision");
@@ -112,6 +131,9 @@ describe("staging eBay receipt actor configuration threading", () => {
         namespace: "chase-sets-platform",
         timeout: "10m",
         image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
+        cortenAdminImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@sha256:${"c".repeat(64)}`,
+        cortenMarketplaceImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-marketplace@sha256:${"c".repeat(64)}`,
+        cortenPublicImage: `registry.digitalocean.com/chase-sets/chase-sets-corten-public@sha256:${"c".repeat(64)}`,
         managedPostgresCaSha256,
         envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
         env: { GITHUB_RUN_ID: "0", GITHUB_RUN_ATTEMPT: "2" },

@@ -34,11 +34,41 @@ const hostedOnlyReasons = Object.freeze({
 export const CI_GATE_DEFINITIONS = Object.freeze([
   gate("known-failure-guard", "Known Failure Guard", "always-required", "HOSTED_ONLY"),
   gate("change-scope", "Change Scope", "always-required", "REPOSITORY_LOCAL"),
-  gate("static", "Static Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
+  // Both hosted static jobs share static_required, but the local runner only proves source checks.
+  gate("static", "Static Source Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
   gate("typecheck", "Typecheck", "always-required", "REPOSITORY_LOCAL"),
   gate("unit-tests", "Unit Tests", "scope-gated", "REPOSITORY_LOCAL", "unitTestsRequired"),
   gate("db-tests", "DB Profile Tests", "scope-gated", "REPOSITORY_LOCAL", "dbTestsRequired"),
   gate("e2e-tests", "E2E Tests", "scope-gated", "REPOSITORY_LOCAL", "e2eTestsRequired"),
+  gate(
+    "catalog-uat-synthetic",
+    "Catalog UAT Synthetic Tests",
+    "scope-gated",
+    "REPOSITORY_LOCAL",
+    "catalogUatSyntheticRequired",
+  ),
+  gate(
+    "corten-marketplace-browser",
+    "Corten Marketplace Browser Tests",
+    "scope-gated",
+    "REPOSITORY_LOCAL",
+    "cortenMarketplaceBrowserRequired",
+  ),
+  gate(
+    "corten-admin-browser",
+    "Corten Admin Browser Tests",
+    "scope-gated",
+    "REPOSITORY_LOCAL",
+    "cortenAdminBrowserRequired",
+  ),
+  gate(
+    "corten-public-browser",
+    "Corten Public Browser Tests",
+    "scope-gated",
+    "REPOSITORY_LOCAL",
+    "cortenPublicBrowserRequired",
+  ),
+  gate("corten-pilot-check", "Corten Pilot Check", "scope-gated", "REPOSITORY_LOCAL", "cortenPilotCheckRequired"),
   gate("build", "Build", "full-battery-only", "REPOSITORY_LOCAL", "buildRequired"),
   gate("docker-image", "Docker Image Build", "full-battery-only", "HOSTED_ONLY", "dockerImageRequired"),
   gate("workflow-lint", "Workflow Lint", "scope-gated", "HOSTED_ONLY", "workflowLintRequired"),
@@ -115,6 +145,11 @@ export function validateCiGateScope(scope) {
     "workflowLintRequired",
     "clusterPreviewRequired",
     "composeSmokeRequired",
+    "catalogUatSyntheticRequired",
+    "cortenMarketplaceBrowserRequired",
+    "cortenAdminBrowserRequired",
+    "cortenPublicBrowserRequired",
+    "cortenPilotCheckRequired",
   ];
   for (const key of booleans) {
     if (typeof scope[key] !== "boolean") throw new Error(`MALFORMED_SCOPE: ${key} must be boolean`);

@@ -9,6 +9,7 @@ import {
 import { parseOptionalTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { ShippingAddressId, AccountId, CheckoutSessionId } from "@chase-sets/primitives/typed-ids";
 import type { CheckoutApiEnv } from "../../../api";
+import { checkoutConfirmationNeedsPaymentStart, checkoutPaymentStartRefusalCode } from "./payment-start-eligibility";
 import {
   checkoutEntryAttemptKey,
   checkoutEntryPayload,
@@ -24,8 +25,11 @@ import {
   createCheckoutOrdersThroughOrdering,
   createCheckoutInventoryReservations,
   createCheckoutPaymentThroughPayments,
+  isPaymentConfirmationTokenId,
   normalizeRequestedBalanceCreditAmount,
   previewCheckoutFulfillmentThroughOrdering,
+  readGuestContactAuthorityThroughAuth,
+  requiresBoundGuestContact,
   submitPurchaseIntentThroughMarketplace,
 } from "../../../support/request-support/checkout-confirmation";
 import { readCheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
@@ -74,6 +78,28 @@ function requireCheckoutAccess(c: { get(key: "actor"): CheckoutApiEnv["Variables
   return { actor, response: null };
 }
 
+/**
+ * The 403 body for a buyer who cannot start a payment (`checkoutPaymentStartRefusalCode`), or null
+ * when they can. Confirm sends it before it reserves stock, creates orders or resumes a committed
+ * order's cart cleanup.
+ */
+export function checkoutPaymentStartRefusal(actor: NonNullable<CheckoutApiEnv["Variables"]["actor"]>) {
+  const code = checkoutPaymentStartRefusalCode(actor);
+  if (!code) {
+    return null;
+  }
+
+  return {
+    error: {
+      code,
+      message:
+        code === "email_verification_required"
+          ? t("checkout.features.sessions.api.route.payment.email.verification.required")
+          : t("checkout.features.sessions.api.route.payment.authority.required"),
+    },
+  };
+}
+
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("checkout.features.sessions.api.route.request.failed");
 }
@@ -100,9 +126,9 @@ function errorCode(error: unknown) {
     return error.code;
   }
 
-  const body = errorBody(error);
-  if (body?.error?.code === "account_sign_in_required") {
-    return "account_sign_in_required";
+  const code = errorBody(error)?.error?.code;
+  if (code === "account_sign_in_required" || code === "payment_start_ambiguous" || code === "payment_declined") {
+    return code;
   }
   return "validation_failed";
 }
@@ -407,6 +433,19 @@ function sessionHasCommittedCheckoutSideEffects(session: CheckoutSessionRow) {
   );
 }
 
+/** A confirm's authenticity choice, read as the authenticity-check-opt-in route reads its body. */
+function parseFinalAuthenticityCheckOptIn(value: unknown) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const choice = value as { selected?: unknown; quoteFingerprint?: unknown };
+  return {
+    selected: choice.selected === true,
+    quoteFingerprint:
+      typeof choice.quoteFingerprint === "string" && choice.quoteFingerprint.trim() ? choice.quoteFingerprint : null,
+  };
+}
+
 function fulfillmentPreviewRevisionRequired() {
   return new CheckoutDomainError("Fulfillment preview must include a revision.", "fulfillment_preview_required");
 }
@@ -652,12 +691,18 @@ export function createAccountCheckoutSessionRoutes(
             return c.json(checkoutSessionStartedResponse(result), 201);
           }
 
+          // The first preview is computed for the address the page will send, so Pay now matches it.
           const fulfillmentPreviewResult = await recordCheckoutFulfillmentPreviewSnapshot(
             c.req.raw,
             services,
             session,
             access.actor.accountId as AccountId,
             context,
+            {
+              shippingAddress:
+                session.shipping_address ??
+                (await services.firstPreviewShippingAddress(access.actor.accountId as AccountId)),
+            },
           );
           return c.json(
             checkoutSessionStartedResponse({
@@ -742,6 +787,7 @@ export function createAccountCheckoutSessionRoutes(
         sellerPreferenceId,
         shippingOption: buyNowShippingOption,
         optimizationGoal,
+        previewShippingAddress: await services.firstPreviewShippingAddress(access.actor.accountId as AccountId),
       });
       return c.json(
         checkoutSessionStartedResponse({ ...prepared, ...checkoutCommitMetadataFromSources(prepared.writeSources) }),
@@ -794,7 +840,7 @@ export function createAccountCheckoutSessionRoutes(
       return access.response;
     }
 
-    const paymentSummary = await services.getPaymentSummary(c.req.param("paymentId"));
+    const paymentSummary = await services.getPaymentSummary(c.req.param("paymentId"), access.actor.accountId);
     if (!paymentSummary) {
       return c.json(
         { error: { code: "not_found", message: t("checkout.features.sessions.api.route.payment.summary.not.found") } },
@@ -1150,6 +1196,22 @@ export function createAccountCheckoutSessionRoutes(
       );
     }
 
+    // A guest orders and pays only once Auth holds its contact, checked before anything is read or written.
+    if (requiresBoundGuestContact(access.actor)) {
+      const authority = await readGuestContactAuthorityThroughAuth(c.req.raw);
+      if (authority.state !== "bound") {
+        return c.json(
+          {
+            error: {
+              code: "guest_contact_required",
+              message: t("checkout.features.sessions.api.route.guest.contact.required"),
+            },
+          },
+          409,
+        );
+      }
+    }
+
     const sessionId = c.req.param("sessionId");
     const body = await c.req.json().catch(() => ({}));
     const requestedBalanceCreditAmount = normalizeRequestedBalanceCreditAmount(body.requestedBalanceCreditAmount);
@@ -1165,6 +1227,10 @@ export function createAccountCheckoutSessionRoutes(
     const savePaymentMethodForFuture =
       body.savePaymentMethodForFuture === true && access.actor.roleKey !== "guest-buyer" && !savedCheckoutInstrumentId;
     const requestedSavePaymentMethodForFuture = body.savePaymentMethodForFuture === true;
+    // Shipping and authenticity choices sent with confirm are written here rather than before it,
+    // so a confirm the guard above refuses has written nothing.
+    const finalShippingOption = typeof body.shippingOption === "string" ? body.shippingOption : null;
+    const finalAuthenticityCheckOptIn = parseFinalAuthenticityCheckOptIn(body.authenticityCheckOptIn);
     const confirmationInput = {
       shippingAddress:
         body.shippingAddress === null || body.shippingAddress === undefined
@@ -1179,6 +1245,7 @@ export function createAccountCheckoutSessionRoutes(
       savePaymentMethodForFuture,
     };
     const writeSources: unknown[] = [];
+    let deferredPaymentRecorded = false;
 
     try {
       assertNoUnsupportedCustomerEconomicsInput(body);
@@ -1199,6 +1266,25 @@ export function createAccountCheckoutSessionRoutes(
         );
       }
 
+      const confirmationTokenId = body.confirmationTokenId;
+      if (
+        confirmationTokenId != null &&
+        (!isPaymentConfirmationTokenId(confirmationTokenId) ||
+          savedCheckoutInstrumentId ||
+          paymentMethodCategory !== "card" ||
+          session.source_type === "offer-intent")
+      ) {
+        return c.json(
+          {
+            error: {
+              code: "invalid_payment_confirmation",
+              message: t("checkout.routes.checkoutSession.payment.details.required"),
+            },
+          },
+          400,
+        );
+      }
+
       // A confirm that changes an input a recorded side effect was bound to is
       // refused with the Session as it stands, before any owner call.
       const binding = checkoutConfirmationBinding(confirmationInput, session);
@@ -1215,6 +1301,15 @@ export function createAccountCheckoutSessionRoutes(
             },
             409,
           );
+        }
+      }
+
+      // A confirmation that would still start a payment is refused before any owner write, the
+      // committed orders' retained cart cleanup included; a paid, cancelled or offer Session replays.
+      if (checkoutConfirmationNeedsPaymentStart(session)) {
+        const paymentStartRefusal = checkoutPaymentStartRefusal(access.actor);
+        if (paymentStartRefusal) {
+          return c.json(paymentStartRefusal, 403);
         }
       }
 
@@ -1255,6 +1350,23 @@ export function createAccountCheckoutSessionRoutes(
           status: "purchase-intent-submitted",
           session,
         });
+      }
+
+      if (session.order_ids.length === 0 && finalShippingOption !== null) {
+        const shippingOptionResult = await services.selectShippingOption(
+          { sessionId, accountId: access.actor.accountId as AccountId, shippingOption: finalShippingOption },
+          context,
+        );
+        writeSources.push(shippingOptionResult);
+        session = shippingOptionResult.session;
+      }
+      if (session.order_ids.length === 0 && finalAuthenticityCheckOptIn && session.source_type !== "offer-intent") {
+        const authenticityCheckOptInResult = await services.selectAuthenticityCheckOptIn(
+          { sessionId, accountId: access.actor.accountId as AccountId, ...finalAuthenticityCheckOptIn },
+          context,
+        );
+        writeSources.push(authenticityCheckOptInResult);
+        session = authenticityCheckOptInResult.session;
       }
 
       if (
@@ -1384,6 +1496,8 @@ export function createAccountCheckoutSessionRoutes(
               fulfilledLineKeys: checkoutOrders.readyLineKeys,
               orderWriteCommitPositions: orderingCommitPositionsFromSource(orderCreationWriteResult),
               orderHash: checkoutConfirmationBinding(confirmationInput, readySession).orderHash,
+              fulfillmentPreviewRevision,
+              acknowledgedMaterialChanges,
             },
             context,
           );
@@ -1410,8 +1524,10 @@ export function createAccountCheckoutSessionRoutes(
         access.actor.roleKey === "guest-buyer" ? "/checkout/payments/:paymentId" : "/account/payments/:paymentId",
         null,
         orderInputFreshnessSource,
+        ...(confirmationTokenId ? [{ confirmationTokenId }] : []),
       );
       const paymentId = payment.payment_id;
+      deferredPaymentRecorded = Boolean(confirmationTokenId);
       const paymentResult = await services.recordPaymentStarted(
         {
           sessionId,
@@ -1426,12 +1542,26 @@ export function createAccountCheckoutSessionRoutes(
       recordConfirmationPendingHandoff(checkoutObservabilityTelemetry, access.actor, session, "payment-started");
       return c.json({
         payment_id: paymentId,
+        ...(confirmationTokenId && payment.processor_status === "requires_action"
+          ? { payment_authentication_url: payment.processor_redirect_url }
+          : {}),
         order_ids: orderIds,
         status: "confirmed",
         session,
         ...checkoutCommitMetadataFromSources([...writeSources, payment, paymentResult]),
       });
     } catch (error) {
+      if (deferredPaymentRecorded) {
+        return c.json(
+          {
+            error: {
+              code: "payment_start_ambiguous",
+              message: t("checkout.features.sessions.ui.checkoutPage.confirmation.ambiguous.description"),
+            },
+          },
+          409,
+        );
+      }
       if (error instanceof OrderCartCleanupError) {
         return c.json(
           {
@@ -1459,7 +1589,11 @@ export function createAccountCheckoutSessionRoutes(
       recordDisabledSavedInstrumentFailure(checkoutObservabilityTelemetry, access.actor, code);
       return c.json(
         { error: { code, message: errorMessage(error) } },
-        code === unsupportedCustomerEconomicsInputCode || code === savedCheckoutInstrumentUnavailableCode ? 409 : 400,
+        code === unsupportedCustomerEconomicsInputCode ||
+          code === savedCheckoutInstrumentUnavailableCode ||
+          code === "payment_start_ambiguous"
+          ? 409
+          : 400,
       );
     }
   });

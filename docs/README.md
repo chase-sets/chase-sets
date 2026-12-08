@@ -125,9 +125,17 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 
 ## Runbooks
 
+- [DOKS Add-on Maintenance Before App Cutover](./runbooks/doks-app-release-addon-cutover.md): protected readback, evidence boundaries, and prerequisites for the later app gate.
+
 - [Customer Feedback Privacy Operations](./runbooks/customer-feedback-privacy.md): retention preview/execution, privacy holds, redaction propagation, and sensitive export incident response.
 - [Facility Return Intake](./runbooks/facility-return-intake.md) — custody, discrepancy, unidentified-package, outage, wrong-facility, and correction procedures.
 
+- [Staging Admin App](./runbooks/staging-admin-app.md): the Corten admin serving admin.staging, what each staging deploy checks, and rollback by earlier release.
+- [Staging Marketplace App](./runbooks/staging-marketplace-app.md): the Corten marketplace serving marketplace.staging, what each staging deploy checks, and rollback by earlier release.
+- [Staging Public App](./runbooks/staging-public-app.md): the Corten public app serving www.staging, and rolling back by deploying an earlier release.
+- [Production Admin App](./runbooks/production-admin-app.md): the Corten admin serving admin.chasesets.com, rollback by earlier release, and recovering from a refused deploy.
+- [Production Marketplace App](./runbooks/production-marketplace-app.md): the Corten marketplace serving marketplace.chasesets.com, rollback by earlier release, and recovering from a refused deploy.
+- [Production Public App](./runbooks/production-public-app.md): the Corten public app serving chasesets.com and www.chasesets.com, rolling back by deploying an earlier release, and recovering from a refused deploy.
 - [Beta Wave Exposure](./runbooks/beta-wave-exposure.md): policy-gated waitlist admission, proportional Argo exposure, monitoring, halt, and rollback procedure.
 - [Platform Loop Rollback](./runbooks/platform-loop-rollback.md): procedure for releasing a milestone from the orchestration-platform loop back to the host orchestrator, Todd-only authorization and ownership-change boundary, and exact run/supervisor identity binding.
 - [Money Operations](./runbooks/money-operations.md): checkout, wallet, Stripe payments, Connect payouts, launch checks, and smoke tests.
@@ -170,6 +178,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Remote Dev](./runbooks/remote-dev.md): disposable DigitalOcean preview sessions.
 - [Social Login Operations](./runbooks/social-login-operations.md): Google and Facebook provider setup, callback URLs, smoke tests, and secret rotation.
 - [DigitalOcean Platform Deployment](./runbooks/digitalocean-platform-deployment.md): current DOKS deployment workflow, durable Terraform state ownership, recovery, and destructive-plan approval boundaries; [ADR 0018](./adr/0018-doks-compute-runtime.md) records the pre-launch compute migration decision.
+- [Discovery Suggestion Reader View](./runbooks/discovery-suggestion-reader-view.md): restricted read access and the rebuild and rollback order for the Discovery suggestion view.
 - [DigitalOcean DOKS Foundation](../infrastructure/digitalocean/doks/README.md): ADR 0018-aligned DOKS cluster, node-pool, and DOCR integration Terraform scaffold; #4044 remains open until live DigitalOcean evidence is recorded.
 - [DOKS Platform Operations](./runbooks/doks-platform-operations.md): Kubernetes operator runbook for rollout status, diagnostics, rollback, runtime Secret rotation, ingress, certificates, and bootstrap-hook drills.
 - [Credential Rotation](./runbooks/credential-rotation.md): credential inventory, daily credential age and liveness levels, alert response, and the rotation GitHub App.
@@ -192,7 +201,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Section Navigation](../packages/design-system/SECTION_NAVIGATION.md)
 - [Checkout Primitives](../packages/design-system/CHECKOUT_PRIMITIVES.md)
 - [Operational Workflows](../packages/design-system/OPERATIONAL_WORKFLOWS.md)
-- [Embedded Stripe Appearance](../infrastructure/stripe-appearance/README.md)
+- [Default Embedded Stripe Appearance](./architecture/embedded-stripe-appearance.md)
 - [Design System Milestones](../packages/design-system/DESIGN_SYSTEM_MILESTONES.md): completed form-system (#10) and legacy-eradication (#12) traceability and verification commands.
 - [Localization Contract](../contracts/localization/README.md)
 

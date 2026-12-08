@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ProjectorHandler, ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
@@ -158,6 +159,7 @@ export type AuthIdentityMembershipRow = Readonly<{
   user_id: string;
   account_id: string;
   role_key: string;
+  /** Display snapshot; resolve authority from role_key and the current role table. */
   role_permissions: readonly string[];
   status: string;
   updated_at: string;
@@ -186,6 +188,7 @@ export type AuthIdentitySessionMembership = Readonly<{
   accountId: string;
   roleKey: string;
   status: string;
+  /** Display snapshot; not a source of grants. */
   rolePermissions: readonly string[];
 }>;
 
@@ -530,6 +533,113 @@ export async function upsertRegisteredAuthIdentityUserMirror(
   await syncContactMethodLookups(db, params.userId, contactMethods, params.updatedAt);
 }
 
+/**
+ * Pending Registration's User mirror. It is inserted only while the projector
+ * has not written the row yet, so a retried registration can never regress a
+ * newer projected profile, verification or credential.
+ */
+export async function insertRegisteredAuthIdentityUserMirror(
+  db: PgQueryable,
+  params: Readonly<{
+    userId: string;
+    displayName: string;
+    givenName: string;
+    familyName: string;
+    email: string;
+    emailVerifiedAt: string;
+    authMethods: readonly string[];
+    passwordCredentialId: string | null;
+    passkeyCredentialIds: readonly string[];
+    updatedAt: string;
+  }>,
+) {
+  const normalizedEmail = normalizeAuthEmail(params.email);
+  const contactMethods: ContactMethodRow[] = normalizedEmail
+    ? [
+        {
+          contactMethodId: `${params.userId}-primary-email`,
+          type: "email",
+          value: normalizedEmail,
+          verifiedAt: params.emailVerifiedAt,
+        },
+      ]
+    : [];
+
+  const inserted = await upsertRow(db, {
+    table: "auth_identity_users",
+    insertColumns: [
+      "user_id",
+      "display_name",
+      "given_name",
+      "family_name",
+      "primary_email",
+      "status",
+      "contact_methods",
+      "auth_methods",
+      "password_credential_id",
+      "passkey_credential_ids",
+      "social_login_links",
+      "updated_at",
+    ],
+    conflictColumns: ["user_id"],
+    updateColumns: [],
+    values: {
+      user_id: params.userId,
+      display_name: params.displayName,
+      given_name: params.givenName,
+      family_name: params.familyName,
+      primary_email: normalizedEmail || null,
+      status: "active",
+      contact_methods: contactMethods,
+      auth_methods: [...new Set(params.authMethods)].sort((left, right) => left.localeCompare(right)),
+      password_credential_id: params.passwordCredentialId,
+      passkey_credential_ids: [...new Set(params.passkeyCredentialIds)].sort(),
+      social_login_links: [],
+      updated_at: params.updatedAt,
+    },
+    casts: {
+      contact_methods: "jsonb",
+      auth_methods: "jsonb",
+      passkey_credential_ids: "jsonb",
+      social_login_links: "jsonb",
+    },
+    returning: ["user_id"],
+  });
+
+  if (inserted.rows.length > 0) {
+    await syncContactMethodLookups(db, params.userId, contactMethods, params.updatedAt);
+  }
+}
+
+/** Pending Registration's owner Membership mirror; an already projected row is left as it is. */
+export async function insertActiveAuthIdentityMembershipMirror(
+  db: PgQueryable,
+  params: Readonly<{
+    membershipId: string;
+    userId: string;
+    accountId: string;
+    roleKey: keyof typeof ROLE_PERMISSIONS;
+    updatedAt: string;
+  }>,
+) {
+  await upsertRow(db, {
+    table: "auth_identity_user_memberships",
+    insertColumns: ["membership_id", "user_id", "account_id", "role_key", "role_permissions", "status", "updated_at"],
+    conflictColumns: ["membership_id"],
+    updateColumns: [],
+    values: {
+      membership_id: params.membershipId,
+      user_id: params.userId,
+      account_id: params.accountId,
+      role_key: params.roleKey,
+      role_permissions: ROLE_PERMISSIONS[params.roleKey],
+      status: "active",
+      updated_at: params.updatedAt,
+    },
+    casts: { role_permissions: "jsonb" },
+  });
+}
+
 async function upsertMembershipMirror(
   db: PgQueryable,
   membershipId: string,
@@ -575,6 +685,17 @@ export async function upsertActiveAuthIdentityMembershipMirror(
     "active",
     params.updatedAt,
   );
+}
+
+const SOCIAL_LOGIN_LINK_CONFLICT_USER_ID_LIMIT = 10;
+
+/** Bounded, subject-free signal for a replayed link naming a second User; the same shape Identity's projection emits. */
+function reportSocialLoginLinkConflict(providerName: string, providerSubject: string, userIds: readonly string[]) {
+  console.warn("social_login_link_conflict", {
+    providerName,
+    linkKey: createHash("sha256").update(`${providerName}:${providerSubject.trim()}`, "utf8").digest("hex"),
+    userIds: [...new Set(userIds)].sort().slice(0, SOCIAL_LOGIN_LINK_CONFLICT_USER_ID_LIMIT),
+  });
 }
 
 export function buildAuthIdentityUserProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
@@ -776,19 +897,34 @@ export function buildAuthIdentityUserProjectionHandlers(db: PgQueryable): Projec
         ],
         updatedAt: { value: event.timing.recordedAt },
       });
-      await upsertRow(db, {
-        table: "auth_identity_user_social_login_links",
-        insertColumns: ["provider_name", "provider_subject", "user_id", "email", "linked_at", "updated_at"],
-        conflictColumns: ["provider_name", "provider_subject"],
-        values: {
-          provider_name: link.providerName,
-          provider_subject: link.providerSubject,
-          user_id: userId,
-          email: normalizeAuthEmail(link.email),
-          linked_at: link.linkedAt,
-          updated_at: event.timing.recordedAt,
-        },
-      });
+      // A view, never an authority: Identity's ownership claim decides; a second User keeps the first row.
+      const kept = await db.query<{ user_id: string }>(
+        `INSERT INTO auth_identity_user_social_login_links
+           (provider_name, provider_subject, user_id, email, linked_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (provider_name, provider_subject) DO UPDATE
+         SET email = EXCLUDED.email, linked_at = EXCLUDED.linked_at, updated_at = EXCLUDED.updated_at
+         WHERE auth_identity_user_social_login_links.user_id = EXCLUDED.user_id
+         RETURNING user_id`,
+        [
+          link.providerName,
+          link.providerSubject,
+          userId,
+          normalizeAuthEmail(link.email),
+          link.linkedAt,
+          event.timing.recordedAt,
+        ],
+      );
+      if (kept.rows.length === 0) {
+        const owner = await db.query<{ user_id: string }>(
+          `SELECT user_id FROM auth_identity_user_social_login_links WHERE provider_name = $1 AND provider_subject = $2`,
+          [link.providerName, link.providerSubject],
+        );
+        reportSocialLoginLinkConflict(link.providerName, link.providerSubject, [
+          ...owner.rows.map((row) => row.user_id),
+          userId,
+        ]);
+      }
     },
     "identity.user.suspended": async (event) => {
       const userId = extractIdFromStreamId(event.streamId, "identity.user-");
@@ -1154,21 +1290,6 @@ export async function getAuthIdentityUserByPhone(db: PgQueryable, phone: string)
      INNER JOIN auth_identity_users AS users ON users.user_id = phones.user_id
      WHERE phones.phone = $1`,
     [normalizeAuthPhoneNumber(phone)],
-  );
-  return result.rows[0] ?? null;
-}
-
-export async function getAuthIdentityUserBySocialLogin(
-  db: PgQueryable,
-  params: Readonly<{ providerName: string; providerSubject: string }>,
-) {
-  const result = await db.query<AuthIdentityUserRow>(
-    `SELECT users.*
-     FROM auth_identity_user_social_login_links AS links
-     INNER JOIN auth_identity_users AS users ON users.user_id = links.user_id
-     WHERE links.provider_name = $1
-       AND links.provider_subject = $2`,
-    [params.providerName, params.providerSubject],
   );
   return result.rows[0] ?? null;
 }

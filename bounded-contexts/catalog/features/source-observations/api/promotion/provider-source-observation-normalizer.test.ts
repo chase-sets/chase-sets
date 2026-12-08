@@ -31,8 +31,30 @@ import { scrydexOnePieceCardPrintSourceObservationMappingContract } from "../scr
 import { tcgplayerOnePieceSingleCardProviderProductSourceObservationMappingContract } from "../tcgplayer-executable-mapping-contract";
 import scrydexOnePieceCardFixture from "../__fixtures__/scrydex-one-piece-card-print/normal.json";
 import tcgplayerOnePieceFixture from "../__fixtures__/tcgplayer-one-piece-single-card/normal.json";
+import ygojsonSealedProductFixture from "../__fixtures__/ygojson-yugioh-sealed-product-reference-data/normal.json";
+import { ygojsonYugiohSealedProductReferenceSourceObservationMappingContract } from "../ygojson-executable-mapping-contract";
 
 describe("provider Source Observation normalizer", () => {
+  it.each([true, false])("maps optional YGOJSON sealed-product image evidence (has image: %s)", (hasImage) => {
+    const payload = structuredClone(ygojsonSealedProductFixture);
+    if (!hasImage) Reflect.deleteProperty(payload.sealedProduct.locales.en, "image");
+
+    const { observation, diagnostics } = normalizeCatalogProviderSourceObservation({
+      contract: ygojsonYugiohSealedProductReferenceSourceObservationMappingContract,
+      payload,
+      observedAt: "2026-11-23T00:00:00.000Z",
+    });
+
+    expect(diagnostics).toEqual([]);
+    expect(observation).toMatchObject({
+      providerKey: "ygojson",
+      normalized: {
+        kind: "yugioh-sealed-product",
+        imageUrls: hasImage ? [ygojsonSealedProductFixture.sealedProduct.locales.en.image] : [],
+      },
+    });
+  });
+
   it("builds a provider-product Source Observation from mapping config", () => {
     const contract = providerProductContract();
 
@@ -149,6 +171,61 @@ describe("provider Source Observation normalizer", () => {
           path: "normalizedObservation.fields.setName.selector.path",
         }),
       ]),
+    );
+  });
+
+  it.each([
+    {
+      field: "externalCatalogItemReferences",
+      value: [{ providerKey: "tcgplayer" }],
+      path: "externalCatalogItemReferences.0.externalKey",
+      diagnosticText: "External reference externalKey must be a string.",
+    },
+    {
+      field: "mergeIdentity",
+      value: { languageCode: "English" },
+      path: "mergeIdentity.languageCode",
+      diagnosticText: "Locale codes must be valid BCP 47 language tags.",
+    },
+  ] as const)("identifies the failing natural key within $field", ({ field, value, path, diagnosticText }) => {
+    const contract = providerProductContract();
+    const result = normalizeCatalogProviderSourceObservation({
+      contract: {
+        ...contract,
+        normalizedObservation: {
+          ...contract.normalizedObservation,
+          fields: {
+            ...contract.normalizedObservation.fields,
+            [field]: constantExpr(value, "catalog-truth", ["normalized-observation"]),
+          },
+        },
+      },
+      payload: providerProductPayload(),
+      observedAt: "2026-06-03T00:00:00.000Z",
+    });
+
+    const fieldPath = `normalizedObservation.fields.${path}`;
+    expect(result.observation).toBeNull();
+    expect(result.diagnostics).toEqual([
+      { code: "transform-type-mismatch", path: fieldPath, redaction: "none", diagnosticText },
+    ]);
+    expect(formatCatalogProviderNormalizationDiagnostics("tcgplayer", result.diagnostics)).toBe(
+      `Catalog provider 'tcgplayer' source observation normalization failed at ${fieldPath}: ${diagnosticText}`,
+    );
+  });
+
+  it("withholds the text of a redacted normalization diagnostic from the job reason", () => {
+    expect(
+      formatCatalogProviderNormalizationDiagnostics("tcgplayer", [
+        {
+          code: "transform-type-mismatch",
+          path: "normalizedObservation.fields.name",
+          redaction: "secret",
+          diagnosticText: "Synthetic redacted diagnostic text.",
+        },
+      ]),
+    ).toBe(
+      "Catalog provider 'tcgplayer' source observation normalization failed at normalizedObservation.fields.name.",
     );
   });
 

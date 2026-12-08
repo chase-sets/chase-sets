@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render as renderTesting, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderTesting, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider, useLoaderData } from "react-router";
 import { AccountMutationBoundary } from "../../account-management/ui/controller";
 import {
@@ -38,7 +38,7 @@ function membership(id: string, name: string, status = "active"): Membership {
   };
 }
 
-function invitation(id: string, email: string, status = "pending"): Invitation {
+function invitation(id: string, email: string, status = "pending", expiresAt = "2099-12-15T12:00:00.000Z"): Invitation {
   return {
     invitation_id: id,
     account_id: actor.accountId,
@@ -47,7 +47,7 @@ function invitation(id: string, email: string, status = "pending"): Invitation {
     email,
     role_key: "viewer",
     status,
-    expires_at: "2026-12-15T12:00:00.000Z",
+    expires_at: expiresAt,
     accepted_by_user_id: null,
     accepted_by_user_display_name: null,
     accepted_by_user_primary_email: null,
@@ -57,6 +57,16 @@ function invitation(id: string, email: string, status = "pending"): Invitation {
 
 function busy(button: HTMLElement) {
   return { disabled: button.matches(":disabled"), busy: button.getAttribute("aria-busy") };
+}
+
+/**
+ * Resolves once the canonical dialog's own deferred initial focus has landed on its unique header Close control,
+ * so it cannot overtake the explicit confirmation focus that follows. Observes focus only; never assigns it.
+ */
+function dialogInitialFocus(confirmation: HTMLElement) {
+  const close = within(confirmation.closest<HTMLElement>('[role="dialog"]')!).getByRole("button", { name: "Close" });
+  if (document.activeElement === close) return Promise.resolve();
+  return new Promise<void>((resolve) => close.addEventListener("focus", () => resolve(), { once: true }));
 }
 
 describe("TeamPage pending state", () => {
@@ -108,6 +118,7 @@ describe("TeamPage pending state", () => {
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Revoke" })[0].matches(":disabled")).toBe(false));
     fireEvent.click(screen.getAllByRole("button", { name: "Revoke" })[0]);
     const confirm = await screen.findByRole("button", { name: "Confirm revoke" });
+    await dialogInitialFocus(confirm);
     confirm.focus();
     fireEvent.click(confirm);
     await waitFor(() => expect(transport.posts()).toHaveLength(1));
@@ -241,6 +252,7 @@ describe("TeamPage pending state", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" }).matches(":disabled")).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     const confirm = await screen.findByRole("button", { name: "Confirm cancellation" });
+    await dialogInitialFocus(confirm);
     confirm.focus();
     fireEvent.click(confirm);
     await waitFor(() => expect(transport.posts()).toHaveLength(1));
@@ -314,5 +326,86 @@ describe("account team page heading hierarchy", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1, name: "Team" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2, name: "Alex Seller" })).toBeTruthy();
+  });
+});
+
+describe("account team page invitation delivery", () => {
+  it("offers Resend on a pending invitation only, posting it as an account-management write", async () => {
+    const transport = stubHeldAccountManagementTransport();
+    renderHeldAccountManagementRoute(
+      "/account/team",
+      {
+        memberships: [membership("mem_1", "Alex")],
+        invitations: [
+          invitation("ivt_1", "invitee@example.test"),
+          invitation("ivt_2", "gone@example.test", "cancelled"),
+        ],
+      },
+      ({ memberships, invitations }) => <TeamPage invitations={invitations} memberships={memberships} />,
+    );
+    const resend = screen.getByRole("button", { name: "Resend" });
+    expect(screen.getAllByRole("button", { name: "Resend" })).toHaveLength(1);
+    await waitFor(() => expect(resend.matches(":disabled")).toBe(false));
+    fireEvent.click(resend);
+    await waitFor(() => expect(transport.posts()).toHaveLength(1));
+    expect(transport.posts()[0].body?.get("intent")).toBe("resend-invitation");
+    expect(transport.posts()[0].body?.get("invitationId")).toBe("ivt_1");
+  });
+
+  it("says a saved invitation was not emailed while it is pending, and nothing once it is not", () => {
+    render(
+      <TeamPage
+        invitations={[invitation("ivt_1", "invitee@example.test")]}
+        memberships={[]}
+        unsentInvitationId="ivt_1"
+      />,
+      "/account/team",
+    );
+    expect(screen.getByText("Invitation saved but not emailed")).toBeTruthy();
+    expect(
+      screen.getByText("The invitation to invitee@example.test could not be emailed. Use Resend to email it."),
+    ).toBeTruthy();
+    cleanup();
+
+    render(<TeamPage invitations={[]} memberships={[]} unsentInvitationId="ivt_1" />, "/account/team");
+    expect(
+      screen.getByText("The invitation could not be emailed. Use Resend on it once it appears below."),
+    ).toBeTruthy();
+    cleanup();
+
+    render(
+      <TeamPage
+        invitations={[invitation("ivt_1", "invitee@example.test", "cancelled")]}
+        memberships={[]}
+        unsentInvitationId="ivt_1"
+      />,
+      "/account/team",
+    );
+    expect(screen.queryByText("Invitation saved but not emailed")).toBeNull();
+  });
+
+  it("offers neither Resend nor the unsent warning for a pending invitation past its expiry", () => {
+    render(
+      <TeamPage
+        invitations={[
+          invitation("ivt_1", "expired@example.test", "pending", "2000-01-01T00:00:00.000Z"),
+          invitation("ivt_2", "open@example.test"),
+        ]}
+        memberships={[]}
+        unsentInvitationId="ivt_1"
+      />,
+      "/account/team",
+    );
+    expect(screen.queryByText("Invitation saved but not emailed")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Resend" })).toHaveLength(1);
+    expect(screen.getByText(/Expired/)).toBeTruthy();
+    cleanup();
+
+    render(
+      <TeamPage invitations={[invitation("ivt_2", "open@example.test")]} memberships={[]} unsentInvitationId="ivt_2" />,
+      "/account/team",
+    );
+    expect(screen.getByText("Invitation saved but not emailed")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Resend" })).toHaveLength(1);
   });
 });

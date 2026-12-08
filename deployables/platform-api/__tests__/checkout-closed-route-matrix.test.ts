@@ -14,7 +14,9 @@ import type { McpAuditSink, McpToolHandler } from "@chase-sets/platform-runtime/
 import { UCP_MCP_TOOLS, UCP_VERSION } from "@chase-sets/platform-runtime/ucp";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { module as checkoutModule } from "@chase-sets/checkout";
+import * as checkoutServer from "@chase-sets/checkout/server";
 import { module as orderingModule } from "@chase-sets/ordering";
+import { module as identityModule } from "@chase-sets/identity";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -35,12 +37,28 @@ import {
 } from "@chase-sets/platform-runtime/api";
 import { getObservabilityRuntime } from "@chase-sets/observability";
 import { buildPlatformApiApp, type BuildPlatformApiOptions } from "../src/app";
-import { createCheckoutClosedMiddleware } from "../src/middleware/checkout-closed";
 import type { TenantContextEnv } from "../src/middleware/auth-context";
 
 afterEach(() => vi.restoreAllMocks());
 
 type PaymentRuntime = ReturnType<typeof paymentsModule.createServices>["payments"];
+// The checkout processing-fee policy value this matrix quotes against: 2.9% plus $0.30 for card,
+// 0.5% for bank account and nothing for platform credit.
+const quotedCheckoutProcessingFeePolicyValue: Parameters<typeof quoteMarketplaceCheckoutFee>[1] = {
+  enabledJurisdictions: ["US"],
+  base: { percentageBps: 290, fixedAmount: "0.30" },
+  methodAdjustments: [
+    { paymentMethodCategory: "card", percentageBpsDelta: 0, fixedAmountDelta: "0.00" },
+    { paymentMethodCategory: "bank-account", percentageBpsDelta: -240, fixedAmountDelta: "-0.30" },
+    { paymentMethodCategory: "platform-credit", percentageBpsDelta: -290, fixedAmountDelta: "-0.30" },
+  ],
+};
+// Confirm reads a guest's contact from Auth first; these synthetic guests have saved one unless a case says otherwise.
+const guestContact = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("@chase-sets/auth/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@chase-sets/auth/server")>()),
+  createInternalAuthRequestApiClient: () => ({ getGuestCheckoutContact: guestContact.read }),
+}));
 const memoryStores = vi.hoisted(() => new WeakMap<object, ReturnType<typeof createInMemoryEventStore>>());
 vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@chase-sets/event-core-postgres")>();
@@ -172,6 +190,9 @@ function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServi
     throw new Error("Synthetic fixture forbids database access");
   });
   const pool: PgTransactionalPool = { query: outside, connect: outside };
+  guestContact.read
+    .mockReset()
+    .mockResolvedValue({ contactEmail: "guest@example.com", contactName: "Synthetic Guest" });
   const payments = {
     ...paymentsModule.createServices(pool, {}),
     ...(paymentRuntime ? { payments: paymentRuntime } : {}),
@@ -211,7 +232,7 @@ function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServi
     })),
     mountedModules,
     services: { payments, checkout, ordering, auth: {}, identity: {} },
-    projectionGroups: mountedModules.flatMap(({ module }) =>
+    projectionGroups: [...mountedModules, { module: identityModule }].flatMap(({ module }) =>
       (module.projectionGroups ?? []).map((group) => ({
         ...group,
         projectionRevision: group.projectionRevision ?? 1,
@@ -333,7 +354,7 @@ function retainedCartLine(lineId: string): CartLine {
           unitWidthInches: 2.5,
           unitHeightInches: 0.02,
           unitWeightOunces: 0.08,
-          physicalFlags: ["raw-card"],
+          physicalFlags: ["bendable"],
           stackBehavior: "stackable-thickness",
           source: "profile",
           confidence: "measured",
@@ -379,7 +400,9 @@ const preservedRoutes = [
     ...["", "/readiness", "/bulk", "/commands", "/:lineId/quantity", "/:lineId/fulfillment", "/:lineId/remove"].map(
       (suffix) => `POST /api/marketplace/${actor}/cart${suffix}`,
     ),
-    ...["", "/readiness", "/:lineId/remove"].map((suffix) => `POST /api/marketplace/${actor}/sell-list${suffix}`),
+    ...["", "/readiness", "/commands", "/:lineId/remove"].map(
+      (suffix) => `POST /api/marketplace/${actor}/sell-list${suffix}`,
+    ),
   ]),
   "POST /api/marketplace/guest/cart/merge-to-account",
   "POST /api/marketplace/guest/sell-list/merge-to-account",
@@ -708,7 +731,42 @@ describe("checkout-closed-native-mcp", () => {
       { sessionId: "chk_synthetic", shippingAddressId: "adr_synthetic" },
       "absent",
     );
-    expect(await result.text()).not.toContain("checkout_closed");
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      result: {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: expect.stringContaining(
+              "No runtime handler is registered for MCP tool 'checkout.select-saved-address'.",
+            ),
+          },
+        ],
+      },
+    });
+    expect(f.outside).not.toHaveBeenCalled();
+  });
+
+  it("uses the caller's native handler ahead of the mounted Checkout handler when open", async () => {
+    const f = fixture();
+    const override = vi.fn<McpToolHandler>(() => ({ selectedBy: "caller" }));
+    const app = buildPlatformApiApp(f.runtime, {
+      ...f.options,
+      mcp: {
+        toolHandlers: { "checkout.select-saved-address": override },
+        allowInMemoryIdempotencyStoreForTests: true,
+      },
+    });
+    const result = await nativeTool(
+      app,
+      "checkout.select-saved-address",
+      { sessionId: "chk_synthetic", shippingAddressId: "adr_synthetic" },
+      "open-override",
+    );
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ result: { structuredContent: { selectedBy: "caller" } } });
+    expect(override).toHaveBeenCalledTimes(1);
     expect(f.outside).not.toHaveBeenCalled();
   });
 });
@@ -726,7 +784,9 @@ describe("checkout-closed-session-lifecycle", () => {
     let cartLineId: string | undefined;
     const checkoutQuery = vi.fn<PgQueryable["query"]>().mockImplementation(async (sql, values = []) => {
       if (sql.includes("FROM checkout_catalog_items"))
-        return { rows: [{ catalog_item_id: "cat_synthetic", status: "active", product_schema: null }] };
+        return {
+          rows: [{ catalog_item_id: "cat_synthetic", title: "Synthetic item", status: "active", product_schema: null }],
+        };
       if (sql.includes("checkout_cart_line_pages"))
         return {
           rows:
@@ -800,7 +860,7 @@ describe("checkout-closed-session-lifecycle", () => {
                 unitWidthInches: 2.5,
                 unitHeightInches: 0.02,
                 unitWeightOunces: 0.08,
-                physicalFlags: ["raw-card"],
+                physicalFlags: ["bendable"],
                 stackBehavior: "stackable-thickness",
                 source: "profile",
                 confidence: "measured",
@@ -894,6 +954,15 @@ describe("checkout-closed-session-lifecycle", () => {
     });
     const payments = paymentsModule.createServices(memoryPool(paymentStore, paymentQuery), {
       processorGateway: gateway,
+      checkoutProcessingFeePolicyResolver: {
+        resolveCheckoutProcessingFeePolicy: async () => ({
+          value: quotedCheckoutProcessingFeePolicyValue,
+          source: "policy",
+          documentId: "pol_synthetic_checkout_processing_fee",
+          effectiveFrom: "2026-01-01T00:00:00.000Z",
+          resolvedAt: "2026-01-01T00:00:00.000Z",
+        }),
+      },
     }).payments;
     const f = fixture(checkoutServices, payments);
     // Capture the real runtime receipt, not a hand-written payment snapshot.
@@ -948,6 +1017,13 @@ describe("checkout-closed-session-lifecycle", () => {
     );
     orderIds = created.orderIds;
     expect(orderIds).toHaveLength(1);
+    // Ordering's own services pass the Shipping Rates Policy resolver to the order runtime.
+    expect(
+      orderQuery.mock.calls.filter(
+        ([sql, values]) =>
+          sql.includes("FROM platform_policy_documents") && values?.includes("ordering.shipping-rates"),
+      ),
+    ).toHaveLength(1);
     const createdEvent = orderStore.allEvents.find((event) => event.eventType === "ordering.order.created");
     const requests = createdEvent?.payload.reservationRequests;
     if (!Array.isArray(requests) || requests.length !== 1) throw new Error("Synthetic C reservation missing");
@@ -968,12 +1044,15 @@ describe("checkout-closed-session-lifecycle", () => {
     expect(checkoutStore.allEvents.filter((event) => event.eventType === "checkout.cart.line-removed")).toHaveLength(1);
     expect(await checkoutServices.cart.listAuthorizedCartLines({ accountId: "acc_synthetic" })).toEqual([]);
     expect(paymentStore.allEvents).toHaveLength(0);
-    const quote = quoteMarketplaceCheckoutFee({
-      orderAmount: "20.00",
-      externalBasisAmount: "20.00",
-      balanceCreditAmount: "0.00",
-      paymentMethodCategory: "card",
-    });
+    const quote = quoteMarketplaceCheckoutFee(
+      {
+        orderAmount: "20.00",
+        externalBasisAmount: "20.00",
+        balanceCreditAmount: "0.00",
+        paymentMethodCategory: "card",
+      },
+      quotedCheckoutProcessingFeePolicyValue,
+    );
     const payment = await post(f.open, "/payments", "acc_synthetic", "owner", "C-payment", {
       orderIds,
       sourceContext: "checkout",
@@ -983,6 +1062,13 @@ describe("checkout-closed-session-lifecycle", () => {
     expect(payment.status, await payment.clone().text()).toBe(201);
     if (!paymentRow) throw new Error("Synthetic C payment did not start");
     expect(paymentRow.status).toBe("pending-confirmation");
+    // Payments' own services pass the Card Authentication Policy resolver to the payment runtime.
+    expect(
+      paymentQuery.mock.calls.filter(
+        ([sql, values]) =>
+          sql.includes("FROM platform_policy_documents") && values?.includes("payments.card-authentication"),
+      ),
+    ).toHaveLength(1);
     await sessions.recordPaymentStarted(
       { sessionId, accountId: "acc_synthetic", paymentId: paymentRow.payment_id },
       context,
@@ -1031,7 +1117,7 @@ describe("checkout-closed-session-lifecycle", () => {
     expect(
       orderStore.allEvents.some((event) => event.eventType === "ordering.order.ready-for-fulfillment-recorded"),
     ).toBe(true);
-    expect(await sessions.getPaymentSummary(paymentRow.payment_id)).toMatchObject({
+    expect(await sessions.getPaymentSummary(paymentRow.payment_id, "acc_synthetic")).toMatchObject({
       payment_id: paymentRow.payment_id,
       status: "captured",
     });
@@ -1076,7 +1162,7 @@ describe("checkout-closed-session-lifecycle", () => {
     let retainedLineId: string | undefined;
     const query = vi.fn<PgQueryable["query"]>().mockImplementation(async (sql) => ({
       rows: sql.includes("FROM checkout_catalog_items")
-        ? [{ catalog_item_id: "cat_synthetic", status: "active", product_schema: null }]
+        ? [{ catalog_item_id: "cat_synthetic", title: "Synthetic item", status: "active", product_schema: null }]
         : sql.includes("checkout_cart_line_pages") && retainedLineId
           ? [retainedCartLine(retainedLineId)]
           : [],
@@ -1344,7 +1430,13 @@ describe("checkout-closed-route-matrix: shared Payments admission", () => {
         c.set("context", null);
         await next();
       });
-      app.use("*", createCheckoutClosedMiddleware(closed));
+      app.use(
+        "*",
+        checkoutServer.createCheckoutClosedMiddleware(closed, {
+          preflightPaymentStart: paymentsServer.preflightPaymentStart,
+          logInfo: (message, fields) => getObservabilityRuntime().logger.info(message, fields),
+        }),
+      );
       app.route(paymentMount.mountPath, router);
       return app;
     };
@@ -1426,6 +1518,16 @@ describe("checkout-closed-route-matrix: shared Payments admission", () => {
 });
 
 describe("checkout-closed-route-matrix: composition attachment", () => {
+  it("wires the Checkout middleware factory to Payments preflight in the real platform host", () => {
+    const createMiddleware = vi.spyOn(checkoutServer, "createCheckoutClosedMiddleware");
+    fixture();
+    const ports = expect.objectContaining({ preflightPaymentStart: paymentsServer.preflightPaymentStart });
+    expect(createMiddleware.mock.calls).toEqual([
+      [false, ports],
+      [true, ports],
+    ]);
+  });
+
   it.each(closedRoutes)("retains anonymous authentication bytes for %s", async (route) => {
     const f = fixture();
     const path = route.slice("POST /api/marketplace/account".length).replace(":sessionId", "chk_synthetic");
@@ -1456,7 +1558,9 @@ describe("checkout-closed-route-matrix: composition attachment", () => {
     const path = route.slice("POST /api/marketplace/account".length).replace(":sessionId", "chk_synthetic");
     const response = await post(f.closed, path, `matrix-${path}`);
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: "checkout_closed" } });
+    expect(await response.json()).toEqual({
+      error: { code: "checkout_closed", message: "Checkout is closed until public launch." },
+    });
     expect(log.mock.calls.filter(([message]) => message === "checkout_closed_refusal")).toEqual([
       [
         "checkout_closed_refusal",
@@ -1497,6 +1601,22 @@ describe("checkout-closed-route-matrix: composition attachment", () => {
     },
     {
       path: "/checkout-sessions/chk_synthetic/confirm",
+      body: { savedCheckoutInstrumentId: "sci_synthetic" },
+      role: "guest-buyer",
+      contact: {},
+      status: 409,
+      code: "guest_contact_required",
+    },
+    {
+      path: "/checkout-sessions/chk_synthetic/confirm",
+      body: { paymentMethodCategory: "card" },
+      role: "guest-buyer",
+      contact: { contactEmail: {}, contactName: true },
+      status: 409,
+      code: "guest_contact_required",
+    },
+    {
+      path: "/checkout-sessions/chk_synthetic/confirm",
       body: { promoCode: "synthetic" },
       role: "owner",
       status: 409,
@@ -1512,21 +1632,25 @@ describe("checkout-closed-route-matrix: composition attachment", () => {
       status: 409,
       code: "payment_quote_required",
     },
-  ])("precedes body-derived $code without changing the open route", async ({ path, body, role, status, code }) => {
-    const f = fixture();
-    const open = await post(f.open, path, `body-${code}`, role, code, body);
-    expect(open.status).toBe(status);
-    expect(await open.json()).toMatchObject({ error: { code } });
-    expect(f.recordCheckoutEvent).toHaveBeenCalledTimes(
-      ["saved_checkout_instrument_unavailable", "checkout_economics_unsupported"].includes(code) ? 1 : 0,
-    );
-    const telemetry = [...f.recordCheckoutEvent.mock.calls];
-    const closed = await post(f.closed, path, `body-${code}`, role, code, body);
-    expect(closed.status).toBe(503);
-    expect(await closed.json()).toMatchObject({ error: { code: "checkout_closed" } });
-    expect(f.recordCheckoutEvent.mock.calls).toEqual(telemetry);
-    expect(f.outside).not.toHaveBeenCalled();
-  });
+  ])(
+    "precedes body-derived $code without changing the open route",
+    async ({ path, body, role, contact, status, code }) => {
+      const f = fixture();
+      if (contact) guestContact.read.mockResolvedValue(contact);
+      const open = await post(f.open, path, `body-${code}`, role, code, body);
+      expect(open.status).toBe(status);
+      expect(await open.json()).toMatchObject({ error: { code } });
+      expect(f.recordCheckoutEvent).toHaveBeenCalledTimes(
+        ["saved_checkout_instrument_unavailable", "checkout_economics_unsupported"].includes(code) ? 1 : 0,
+      );
+      const telemetry = [...f.recordCheckoutEvent.mock.calls];
+      const closed = await post(f.closed, path, `body-${code}`, role, code, body);
+      expect(closed.status).toBe(503);
+      expect(await closed.json()).toMatchObject({ error: { code: "checkout_closed" } });
+      expect(f.recordCheckoutEvent.mock.calls).toEqual(telemetry);
+      expect(f.outside).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(preservedRoutes)("retains the owner response for sibling %s", async (route) => {
     const f = fixture();

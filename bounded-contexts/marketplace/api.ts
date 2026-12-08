@@ -14,7 +14,12 @@ import { createMarketplaceReportRoutes } from "./features/reports/api/route";
 import { createListingEvidencePolicyRoutes } from "./features/listing-evidence-policy/api/route";
 import { createSellerAttentionQueueRoutes } from "./features/seller-desk/api/route";
 import { createBuyerOfferPolicyRoutes } from "./features/offer-policy/api/route";
+import { createOfferPaymentAuthorizationRoutes } from "./features/offer-payment-authorization/api/route";
 import { createMarketplaceMutationRecoveryRoutes } from "./features/mutation-recovery/api/route";
+import {
+  createOfferPaymentConsentActivationRoutes,
+  type OfferPaymentConsentActivationRouteOptions,
+} from "./features/offer-payment-consent/api/activation-route";
 
 export type MarketplaceApiEnv = AuthenticatedApiEnv;
 
@@ -25,10 +30,14 @@ export function createMarketplaceCommercialTermsResolver(db: PgQueryable): Comme
   return createCommercialTermsResolver({ db });
 }
 
-export function buildMarketplaceApi(services: MarketplaceServices) {
+export function buildMarketplaceApi(
+  services: MarketplaceServices,
+  activationOptions: Omit<OfferPaymentConsentActivationRouteOptions, "deploymentEnvironment"> = {},
+) {
   const app = new Hono<MarketplaceApiEnv>();
   app.route("/", createMarketplaceMutationRecoveryRoutes(services.mutationRecovery));
   app.route("/account/offer-policies", createBuyerOfferPolicyRoutes(services.buyerOfferPolicies));
+  app.route("/account/offer-payment", createOfferPaymentAuthorizationRoutes(services.offerPaymentAuthorization));
 
   app.route("/account", createAccountSubmittedOfferRoutes(services.offers));
   app.route("/account", createAccountListingRoutes(services.listings, services.rateLimitPolicyResolver));
@@ -38,6 +47,13 @@ export function buildMarketplaceApi(services: MarketplaceServices) {
   app.route("/", createMarketplaceReportRoutes(services.reports));
   app.route("/listing-gate-policy", createListingGatePolicyRoutes(services.policies));
   app.route("/listing-evidence-policy", createListingEvidencePolicyRoutes(services.listingEvidencePolicies));
+  app.route(
+    "/",
+    createOfferPaymentConsentActivationRoutes(services.policies, {
+      ...activationOptions,
+      deploymentEnvironment: services.deploymentEnvironment,
+    }),
+  );
 
   return app;
 }

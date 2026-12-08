@@ -15,6 +15,7 @@ import {
   pricingRecommendationSourceSchemaSql,
 } from "../../features/recommendations/integrations/source/source-schema";
 import {
+  pricingMarketTradeLinkageExpansionSchemaSql,
   pricingMarketTradesSchemaMigrations,
   pricingMarketTradesSchemaSql,
 } from "../../features/market-trades/read-model/schema";
@@ -34,6 +35,7 @@ import {
   pricingRepricingDryRunSchemaMigrations,
 } from "../../features/repricing-engine/read-model/migrations";
 import {
+  pricingEvaluationAuthoritySchemaSql,
   pricingRepricingEngineSchemaSql,
   pricingRepricingEngineSchemaMigrations,
 } from "../../features/repricing-engine/read-model/schema";
@@ -75,6 +77,7 @@ export const pricingSchemaSql = [
   pricingProviderObservationsSchemaSql,
   pricingRecommendationSchemaSql,
   pricingMarketTradesSchemaSql,
+  pricingMarketTradeLinkageExpansionSchemaSql,
   pricingEconomicsSchemaSql,
   pricingMarketRollupsSchemaSql,
   pricingMarketEstimatesSchemaSql,
@@ -83,6 +86,7 @@ export const pricingSchemaSql = [
   // pricing_market_listing_inputs and pricing_catalog_item_inputs.
   pricingRepricingPolicySchemaSql,
   pricingRepricingEngineSchemaSql,
+  pricingEvaluationAuthoritySchemaSql,
   pricingRepricingDryRunSchemaSql,
   pricingForecastLedgerSchemaSql,
   // Adopts the shared platform-policy machinery (see infrastructure/platform-policy)

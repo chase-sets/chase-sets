@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type {
@@ -9,6 +9,8 @@ import type {
   StoredEvent,
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { createPolicyCache } from "./cache";
 import { gracePeriodPolicy } from "./examples/grace-period-policy";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
@@ -43,6 +45,32 @@ const syntheticConsentPolicy = definePolicy({
 });
 
 describe("guarded consent document activation", () => {
+  it("refuses an advance-only repeat without moving the authority", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const runtime = createPolicyRuntime({ eventStore, db });
+    const version = "offer-automatic-charge-v1";
+    const actorUserId = "synthetic-operator";
+    const { documentId } = await runtime.createPolicyDocument(
+      syntheticConsentPolicy,
+      {
+        value: { version },
+        status: "active",
+        effectiveFrom: "2026-09-01T00:00:00.000Z",
+        effectiveUntil: null,
+        actorUserId,
+      },
+      context,
+    );
+    const params = { version, documentId, actorUserId, advanceOnly: true };
+    const first = await runtime.activateConsentPolicyVersion(syntheticConsentPolicy, params, context);
+    expect(first).toMatchObject({ activeVersion: version, authorityVersion: 2 });
+    await expect(runtime.activateConsentPolicyVersion(syntheticConsentPolicy, params, context)).rejects.toMatchObject({
+      code: "version_not_newer",
+    });
+    expect(await runtime.consentActivation.read(syntheticConsentPolicy.policyKey)).toEqual(first);
+  });
+
   it("folds beyond one page without projection authority and guards an exact-repeat no-op", async () => {
     const { eventStore } = createInMemoryEventStore();
     const { db, queryLog } = createFakePolicyDb();
@@ -152,6 +180,8 @@ describe("guarded consent document activation", () => {
  * shapes this package's own queries.ts and projection.ts emit. It lets the
  * runtime test exercise the real command handler, the real projection
  * handlers, and the real resolver/cache together without a live Postgres.
+ * A document write is skipped for a row at the same or a later stream
+ * version only when the statement itself carries that comparison.
  */
 function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }> = {}) {
   const documents = new Map<string, Record<string, unknown>>();
@@ -202,7 +232,13 @@ function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }
           effectiveFrom,
           effectiveUntil,
           recordedAt,
+          streamVersion,
         ] = params;
+        const existing = documents.get(documentId as string);
+        const newerOnly = sql.includes("WHERE platform_policy_documents.stream_version < EXCLUDED.stream_version");
+        if (existing && newerOnly && !(Number(existing.stream_version) < Number(streamVersion))) {
+          return { rows: [] };
+        }
         documents.set(documentId as string, {
           document_id: documentId,
           policy_key: policyKey,
@@ -212,16 +248,18 @@ function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }
           value: JSON.parse(value as string),
           effective_from: effectiveFrom,
           effective_until: effectiveUntil,
-          created_at: recordedAt,
+          created_at: existing?.created_at ?? recordedAt,
           updated_at: recordedAt,
+          stream_version: streamVersion,
         });
         return { rows: [] };
       }
 
       if (sql.includes("UPDATE platform_policy_documents")) {
-        const [documentId, status, value, effectiveFrom, effectiveUntil, recordedAt] = params;
+        const [documentId, status, value, effectiveFrom, effectiveUntil, recordedAt, streamVersion] = params;
         const existing = documents.get(documentId as string);
-        if (existing) {
+        const newerOnly = sql.includes("AND stream_version < $7");
+        if (existing && (!newerOnly || Number(existing.stream_version) < Number(streamVersion))) {
           documents.set(documentId as string, {
             ...existing,
             status,
@@ -229,6 +267,7 @@ function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }
             effective_from: effectiveFrom,
             effective_until: effectiveUntil,
             updated_at: recordedAt,
+            stream_version: streamVersion,
           });
         }
         return { rows: [] };
@@ -288,6 +327,23 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
     expect(runtime.projectors[0]?.streamPrefixes).toEqual(["platform-policy.document-"]);
   });
 
+  it("names the adopting context as the source of a document write's commit receipt", async () => {
+    // The adopting context's projection subscribes under its own name, so a read
+    // carrying the receipt can only wait for it when the receipt names that context.
+    const receiptSources = async (runtime: ReturnType<typeof createPolicyRuntime>) =>
+      runWithEventCommitMetadata(async () => {
+        await runtime.createPolicyDocument(gracePeriodPolicy, createParams, context);
+        return getEventCommitMetadata().sources.map((source) => source.sourceContextName);
+      });
+    const { eventStore } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+
+    expect(
+      await receiptSources(createPolicyRuntime({ eventStore, db, commitSourceContextName: "marketplace" })),
+    ).toEqual(["marketplace"]);
+    expect(await receiptSources(createPolicyRuntime({ eventStore, db }))).toEqual(["platform-policy"]);
+  });
+
   it("resolves the compiled default before any document exists", async () => {
     const { eventStore } = createInMemoryEventStore();
     const { db } = createFakePolicyDb();
@@ -301,7 +357,8 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
   it("creates a document, resolves it, revises it, and reflects the revision without a stale cache read", async () => {
     const { eventStore } = createInMemoryEventStore();
     const { db, documents } = createFakePolicyDb();
-    const cache = createPolicyCache();
+    // A pinned age clock: this test is about the projection's invalidation, not the age bound.
+    const cache = createPolicyCache({ now: () => 0 });
     const runtime = createPolicyRuntime({ eventStore, db, cache });
     // Wire the same projection handlers the runtime exposes, mirroring how a
     // host process would apply projected events after appendToStream.
@@ -324,6 +381,7 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
     const [createdStoredEvent] = await eventStore.readStream({ streamId: `platform-policy.document-${documentId}` });
     await handlers[createdStoredEvent!.eventType]?.({
       id: createdStoredEvent!.eventId,
+      streamVersion: createdStoredEvent!.streamVersion,
       data: createdStoredEvent!.payload,
       timing: { recordedAt: createdStoredEvent!.recordedAt },
       audit: { performedByUserId: createdStoredEvent!.performedByUserId },
@@ -354,18 +412,19 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
 
     const streamEvents = await eventStore.readStream({ streamId: `platform-policy.document-${documentId}` });
     const revisedStoredEvent = streamEvents[streamEvents.length - 1]!;
-    // The cache still holds the pre-revision candidate until the projection
-    // (the push-based invalidation trigger) actually applies the event.
+    // Inside the age bound the cache still holds the pre-revision candidate
+    // until the projection actually applies the event.
     expect(cache.get(gracePeriodPolicy.policyKey)).toBeDefined();
     await handlers[revisedStoredEvent.eventType]?.({
       id: revisedStoredEvent.eventId,
+      streamVersion: revisedStoredEvent.streamVersion,
       data: revisedStoredEvent.payload,
       timing: { recordedAt: revisedStoredEvent.recordedAt },
       audit: { performedByUserId: revisedStoredEvent.performedByUserId },
     } as never);
 
     // The projection handler invalidated the cache as part of applying the
-    // revised event -- push-based, no TTL.
+    // revised event, so the applying process does not wait out the age bound.
     expect(cache.get(gracePeriodPolicy.policyKey)).toBeUndefined();
 
     const resolvedAfterRevise = await runtime.resolvePolicy(gracePeriodPolicy, { at: "2026-05-01T00:00:00.000Z" });
@@ -374,6 +433,37 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
       documentId,
       value: { graceDays: 10 },
     });
+  });
+
+  it("leaves a document at its latest revision while its stream is replayed over the kept row", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const { db, documents } = createFakePolicyDb();
+    const runtime = createPolicyRuntime({ eventStore, db });
+    const handlers = runtime.projectors[0]!.handlers;
+    const { documentId } = await runtime.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    await runtime.revisePolicyDocument(
+      gracePeriodPolicy,
+      documentId,
+      { ...createParams, value: { graceDays: 10 } },
+      context,
+    );
+    await runtime.revisePolicyDocument(
+      gracePeriodPolicy,
+      documentId,
+      { ...createParams, value: { graceDays: 20 } },
+      context,
+    );
+    const stream = await eventStore.readStream({ streamId: `platform-policy.document-${documentId}` });
+    for (const stored of stream) {
+      await handlers[stored.eventType]?.(toTransportEvent(stored));
+    }
+    const latest = { ...documents.get(documentId) };
+    expect(latest).toMatchObject({ value: { graceDays: 20 }, stream_version: 3 });
+
+    for (const stored of stream) {
+      await handlers[stored.eventType]?.(toTransportEvent(stored));
+      expect(documents.get(documentId)).toEqual(latest);
+    }
   });
 
   it("rejects a value that fails the policy's own decodeValue before any event is appended", async () => {
@@ -454,6 +544,181 @@ async function seedDocumentStream(eventStore: EventStore, documentId: string, re
     events: Array.from({ length: revisions }, () => revisedEvent(documentId, 7)),
   });
 }
+
+/**
+ * Two runtimes over one event store and one read model, as two processes
+ * are: `worker` applies the policy projection, `api` never does. One wall
+ * clock drives both the age of each cache and the instant a resolution
+ * without `at` asks about.
+ */
+function createWorkerAndApi(startAt: string) {
+  const { eventStore } = createInMemoryEventStore();
+  const { db, queryLog } = createFakePolicyDb();
+  let wallMs = Date.parse(startAt);
+  const now = () => new Date(wallMs);
+  const apiCache = createPolicyCache({ now: () => wallMs });
+  const apiInvalidate = vi.fn(apiCache.invalidate);
+  const apiInvalidateAll = vi.fn(apiCache.invalidateAll);
+  const worker = createPolicyRuntime({ eventStore, db, cache: createPolicyCache({ now: () => wallMs }), now });
+  const api = createPolicyRuntime({
+    eventStore,
+    db,
+    cache: { ...apiCache, invalidate: apiInvalidate, invalidateAll: apiInvalidateAll },
+    now,
+  });
+
+  return {
+    worker,
+    api,
+    apiInvalidate,
+    apiInvalidateAll,
+    activeDocumentReads: () => queryLog.filter((sql) => sql.includes("WHERE policy_key = $1")).length,
+    moveTo: (at: string) => {
+      wallMs = Date.parse(at);
+    },
+    advance: (ms: number) => {
+      wallMs += ms;
+    },
+    /** Applies a document's latest event through the worker's own projector, as its host would. */
+    projectThroughWorker: async (documentId: string) => {
+      const stored = (await eventStore.readStream({ streamId: `platform-policy.document-${documentId}` })).at(-1)!;
+      await worker.projectors[0]!.handlers[stored.eventType]?.({
+        id: stored.eventId,
+        streamVersion: stored.streamVersion,
+        data: stored.payload,
+        timing: { recordedAt: stored.recordedAt },
+        audit: { performedByUserId: stored.performedByUserId },
+      } as never);
+    },
+  };
+}
+
+describe("a revision reaching a process that does not apply the projection", () => {
+  it("serves the old value until one second after that process's read began, then the revision", async () => {
+    const processes = createWorkerAndApi("2026-05-01T00:00:00.000Z");
+    const { worker, api } = processes;
+    const { documentId } = await worker.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    await processes.projectThroughWorker(documentId);
+
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ source: "policy", value: { graceDays: 5 } });
+
+    processes.advance(200);
+    await worker.revisePolicyDocument(
+      gracePeriodPolicy,
+      documentId,
+      { ...createParams, value: { graceDays: 10 } },
+      context,
+    );
+    await processes.projectThroughWorker(documentId);
+
+    expect(await worker.resolvePolicy(gracePeriodPolicy)).toMatchObject({ value: { graceDays: 10 } });
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ value: { graceDays: 5 } });
+
+    processes.advance(799);
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ value: { graceDays: 5 } });
+
+    processes.advance(1);
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({
+      source: "policy",
+      documentId,
+      value: { graceDays: 10 },
+    });
+    expect(processes.apiInvalidate).not.toHaveBeenCalled();
+    expect(processes.apiInvalidateAll).not.toHaveBeenCalled();
+  });
+
+  it("serves the first document to a process that cached the compiled default", async () => {
+    const processes = createWorkerAndApi("2026-05-01T00:00:00.000Z");
+    const { worker, api } = processes;
+
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ source: "fallback", value: { graceDays: 3 } });
+
+    const { documentId } = await worker.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    await processes.projectThroughWorker(documentId);
+
+    processes.advance(999);
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ source: "fallback" });
+
+    processes.advance(1);
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ source: "policy", value: { graceDays: 5 } });
+    expect(processes.apiInvalidate).not.toHaveBeenCalled();
+  });
+
+  const scheduledFrom = "2026-06-01T00:00:00.000Z";
+
+  /** Ends the current document at `scheduledFrom` and creates its successor from that instant. */
+  async function scheduleRevision(processes: ReturnType<typeof createWorkerAndApi>, currentDocumentId: string) {
+    await processes.worker.revisePolicyDocument(
+      gracePeriodPolicy,
+      currentDocumentId,
+      { ...createParams, effectiveUntil: scheduledFrom },
+      context,
+    );
+    await processes.projectThroughWorker(currentDocumentId);
+    const scheduled = await processes.worker.createPolicyDocument(
+      gracePeriodPolicy,
+      { ...createParams, value: { graceDays: 9 }, effectiveFrom: scheduledFrom },
+      context,
+    );
+    await processes.projectThroughWorker(scheduled.documentId);
+    return scheduled.documentId;
+  }
+
+  it("switches to a scheduled revision at effectiveFrom when its cache predates the schedule", async () => {
+    const processes = createWorkerAndApi("2026-05-31T23:00:00.000Z");
+    const { worker, api } = processes;
+    const current = await worker.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    await processes.projectThroughWorker(current.documentId);
+
+    // The latest read the process can hold that still predates the schedule:
+    // it began one millisecond before the projection applied.
+    processes.moveTo("2026-05-31T23:59:58.999Z");
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ value: { graceDays: 5 } });
+
+    processes.moveTo("2026-05-31T23:59:59.000Z");
+    const scheduledDocumentId = await scheduleRevision(processes, current.documentId);
+
+    processes.moveTo("2026-05-31T23:59:59.998Z");
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({
+      documentId: current.documentId,
+      value: { graceDays: 5 },
+    });
+
+    processes.moveTo(scheduledFrom);
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({
+      documentId: scheduledDocumentId,
+      value: { graceDays: 9 },
+      effectiveFrom: scheduledFrom,
+    });
+    expect(processes.apiInvalidate).not.toHaveBeenCalled();
+  });
+
+  it("switches at effectiveFrom from one cached set that holds both documents", async () => {
+    const processes = createWorkerAndApi("2026-05-31T23:00:00.000Z");
+    const { worker, api } = processes;
+    const current = await worker.createPolicyDocument(gracePeriodPolicy, createParams, context);
+    await processes.projectThroughWorker(current.documentId);
+    await api.resolvePolicy(gracePeriodPolicy);
+    const scheduledDocumentId = await scheduleRevision(processes, current.documentId);
+
+    processes.moveTo("2026-05-31T23:59:59.500Z");
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({ value: { graceDays: 5 } });
+    const readsBeforeTheBoundary = processes.activeDocumentReads();
+
+    processes.moveTo("2026-05-31T23:59:59.999Z");
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({
+      documentId: current.documentId,
+      value: { graceDays: 5 },
+    });
+
+    processes.moveTo(scheduledFrom);
+    expect(await api.resolvePolicy(gracePeriodPolicy)).toMatchObject({
+      documentId: scheduledDocumentId,
+      value: { graceDays: 9 },
+    });
+    expect(processes.activeDocumentReads()).toBe(readsBeforeTheBoundary);
+  });
+});
 
 describe("authoritative policy document state read", () => {
   it("returns exactly state and version from a complete replay whose decisive event is 501", async () => {
