@@ -95,7 +95,8 @@
   "packageName": "@chase-sets/pricing",
   "localeCatalogs": [
     "contracts/localization/locales/en/pricing.ts",
-    "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts"
+    "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts",
+    "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts"
   ],
   "ownedNouns": [
     "market-price",

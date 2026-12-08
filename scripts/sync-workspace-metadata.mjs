@@ -96,19 +96,30 @@ const localizationRoot = "contracts/localization/locales";
 const englishLocaleRoot = `${localizationRoot}/en`;
 const legacyPricingLocale = `${englishLocaleRoot}/pricing.ts`;
 const pricingHealthLocale = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
-const pricingHealthKeyPrefix = "pricing.features.pricingHealth.";
-const pricingHealthStart = "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY";
-const pricingHealthEnd = "  // END GENERATED PRICING HEALTH COMPATIBILITY";
+const bulkRepriceLocale = "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts";
+const pricingCompatibilityBlocks = [
+  ["Pricing Health", pricingHealthLocale, "pricing.features.pricingHealth."],
+  ["Bulk Reprice Ingestion", bulkRepriceLocale, "pricing.features.bulkRepriceIngestion."],
+  ["Bulk Reprice Route", bulkRepriceLocale, "pricing.routes.marketplace.bulkReprice."],
+].map(([title, ownerPath, keyPrefix]) => ({
+  title,
+  label: title.toLowerCase().replaceAll(" ", "-"),
+  ownerPath,
+  keyPrefix,
+  begin: `  // BEGIN GENERATED ${title.toUpperCase()} COMPATIBILITY`,
+  end: `  // END GENERATED ${title.toUpperCase()} COMPATIBILITY`,
+}));
 
-function readPricingHealthCompatibility(sourceFile) {
+function readPricingCompatibility(sourceFile) {
   const source = sourceFile.text;
-  const beginText = pricingHealthStart.trimStart();
-  const endText = pricingHealthEnd.trimStart();
+  const markerTexts = new Set(
+    pricingCompatibilityBlocks.flatMap(({ begin, end }) => [begin.trimStart(), end.trimStart()]),
+  );
   const markers = new Map();
   function record(ranges) {
     for (const { pos, end } of ranges ?? []) {
       const comment = source.slice(pos, end);
-      if (comment === beginText || comment === endText) markers.set(pos, comment);
+      if (markerTexts.has(comment)) markers.set(pos, comment);
     }
   }
   function visit(node) {
@@ -122,30 +133,39 @@ function readPricingHealthCompatibility(sourceFile) {
     node.getChildren(sourceFile).forEach(visit);
   }
   visit(sourceFile);
-  if (markers.size === 0) return null;
-
-  const starts = [...markers.keys()].filter((pos) => markers.get(pos) === beginText);
-  const ends = [...markers.keys()].filter((pos) => markers.get(pos) === endText);
-  const invalidMarkers = () => new Error(`Invalid pricing-health compatibility markers in "${legacyPricingLocale}".`);
-  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw invalidMarkers();
-  const [startComment] = starts;
-  const [endComment] = ends;
-  const start = startComment - (pricingHealthStart.length - beginText.length);
-  const end = endComment - (pricingHealthEnd.length - endText.length);
-  const before = source.slice(0, start);
-  const body = source.slice(startComment + beginText.length, end);
-  const after = source.slice(endComment + endText.length);
-  if (
-    source.slice(start, startComment + beginText.length) !== pricingHealthStart ||
-    source.slice(end, endComment + endText.length) !== pricingHealthEnd ||
-    !before.endsWith("\n") ||
-    !/^\r?\n/.test(body) ||
-    !body.endsWith("\n") ||
-    !/^\r?\n/.test(after)
-  ) {
-    throw invalidMarkers();
+  const ranges = [];
+  for (const block of pricingCompatibilityBlocks) {
+    const beginText = block.begin.trimStart();
+    const endText = block.end.trimStart();
+    const starts = [...markers.keys()].filter((pos) => markers.get(pos) === beginText);
+    const ends = [...markers.keys()].filter((pos) => markers.get(pos) === endText);
+    if (starts.length === 0 && ends.length === 0) continue;
+    const invalidMarkers = () => new Error(`Invalid ${block.label} compatibility markers in "${legacyPricingLocale}".`);
+    if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw invalidMarkers();
+    const [startComment] = starts;
+    const [endComment] = ends;
+    const start = startComment - (block.begin.length - beginText.length);
+    const bodyStart = startComment + beginText.length;
+    const bodyEnd = endComment - (block.end.length - endText.length);
+    const end = endComment + endText.length;
+    const body = source.slice(bodyStart, bodyEnd);
+    if (
+      source.slice(start, bodyStart) !== block.begin ||
+      source.slice(bodyEnd, end) !== block.end ||
+      source[start - 1] !== "\n" ||
+      !/^\r?\n/.test(body) ||
+      !body.endsWith("\n") ||
+      !/^\r?\n/.test(source.slice(end))
+    ) {
+      throw invalidMarkers();
+    }
+    ranges.push({ block, start, end, startComment, endComment });
   }
-  return { before, after, startComment, endComment };
+  ranges.sort((left, right) => left.start - right.start);
+  if (ranges.some(({ start }, index) => index > 0 && start < ranges[index - 1].end)) {
+    throw new Error(`Overlapping pricing compatibility blocks in "${legacyPricingLocale}".`);
+  }
+  return ranges;
 }
 
 function gitErrorMessage(error) {
@@ -254,16 +274,14 @@ function hasExportModifier(node) {
 
 export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
   const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  if (
-    (filePath === legacyPricingLocale || filePath === pricingHealthLocale) &&
-    sourceFile.parseDiagnostics.length > 0
-  ) {
+  const ownedBlocks = pricingCompatibilityBlocks.filter(({ ownerPath }) => ownerPath === filePath);
+  if ((filePath === legacyPricingLocale || ownedBlocks.length > 0) && sourceFile.parseDiagnostics.length > 0) {
     const { messageText } = sourceFile.parseDiagnostics[0];
     throw new Error(
       `Invalid localization syntax in "${filePath}": ${ts.flattenDiagnosticMessageText(messageText, "\n")}`,
     );
   }
-  const compatibility = filePath === legacyPricingLocale ? readPricingHealthCompatibility(sourceFile) : null;
+  const compatibility = filePath === legacyPricingLocale ? readPricingCompatibility(sourceFile) : [];
   const catalogDeclarations = new Map();
   const exportedNames = new Map();
 
@@ -313,9 +331,8 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
   }
 
   const { exportName, expression, entries: catalogEntries } = candidates[0];
-  let entries = catalogEntries;
-  let compatibilityEntries = filePath === pricingHealthLocale ? catalogEntries : [];
-  if (compatibility) {
+  const generatedEntries = new Set();
+  if (compatibility.length > 0) {
     // Markers must be actual comments between complete properties of the exported catalog.
     const { properties } = expression;
     const boundaries = properties.map(({ pos }) => pos);
@@ -324,21 +341,38 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
       boundaries.findIndex((boundary) =>
         ts.getLeadingCommentRanges(source, boundary)?.some(({ pos }) => pos === offset),
       );
-    const first = markerIndex(compatibility.startComment);
-    const next = markerIndex(compatibility.endComment);
-    // Ending an existing block needs no trailing comma; inserting after an authored property does.
-    const emptyAfterUndelimitedProperty =
-      properties.length > 0 && !properties.hasTrailingComma && first === properties.length;
-    if (first < 0 || next < first || emptyAfterUndelimitedProperty) {
-      throw new Error(`Invalid pricing-health compatibility marker placement in "${filePath}".`);
+    for (const { block, startComment, endComment } of compatibility) {
+      const first = markerIndex(startComment);
+      const next = markerIndex(endComment);
+      // Ending an existing block needs no trailing comma; inserting after an authored property does.
+      const emptyAfterUndelimitedProperty =
+        properties.length > 0 && !properties.hasTrailingComma && first === properties.length;
+      if (first < 0 || next < first || emptyAfterUndelimitedProperty) {
+        throw new Error(`Invalid ${block.label} compatibility marker placement in "${filePath}".`);
+      }
+      for (let index = first; index < next; index++) {
+        const [key] = catalogEntries[index];
+        if (!key.startsWith(block.keyPrefix)) {
+          throw new Error(`Invalid ${block.label} compatibility entry "${key}" in "${filePath}".`);
+        }
+        generatedEntries.add(index);
+      }
     }
-    compatibilityEntries = entries.slice(first, next);
-    // Stale generated literals are not authorship; leave all other properties in collision detection.
-    entries = [...entries.slice(0, first), ...entries.slice(next)];
   }
-  for (const [key] of compatibilityEntries) {
-    if (!key.startsWith(pricingHealthKeyPrefix)) {
-      throw new Error(`Invalid pricing-health compatibility entry "${key}" in "${filePath}".`);
+  // Stale generated literals are not authorship; leave all other properties in collision detection.
+  const entries = catalogEntries.filter((_, index) => !generatedEntries.has(index));
+  const compatibilityBodies = new Map(ownedBlocks.map((block) => [block, ""]));
+  if (ownedBlocks.length > 0) {
+    for (const [index, [key]] of catalogEntries.entries()) {
+      const block = ownedBlocks.find(({ keyPrefix }) => key.startsWith(keyPrefix));
+      if (!block) {
+        throw new Error(`Invalid ${ownedBlocks[0].label} compatibility entry "${key}" in "${filePath}".`);
+      }
+      // Preserve each parsed literal property's wrapping, but own the delimiters between properties.
+      compatibilityBodies.set(
+        block,
+        `${compatibilityBodies.get(block)}  ${expression.properties[index].getText(sourceFile)},\n`,
+      );
     }
   }
   return {
@@ -347,11 +381,8 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     exportName,
     keys: entries.map(([key]) => key),
     entries,
-    ...(compatibility && { compatibility }),
-    ...(filePath === pricingHealthLocale && {
-      // Preserve each parsed literal property's wrapping, but own the delimiters between properties.
-      body: expression.properties.map((property) => `  ${property.getText(sourceFile)},\n`).join(""),
-    }),
+    ...(compatibility.length > 0 && { compatibility }),
+    ...(ownedBlocks.length > 0 && { compatibilityBodies }),
   };
 }
 
@@ -556,19 +587,27 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
     };
   });
 
-  const pricingHealth = leafModules.find(({ filePath }) => filePath === pricingHealthLocale);
-  const compatibility = leafModules.find(({ filePath }) => filePath === legacyPricingLocale)?.compatibility;
-  if (pricingHealth || compatibility) {
-    if (!pricingHealth || !compatibility) {
+  const compatibility = leafModules.find(({ filePath }) => filePath === legacyPricingLocale)?.compatibility ?? [];
+  for (const block of pricingCompatibilityBlocks) {
+    const hasOwner = leafModules.some(({ filePath }) => filePath === block.ownerPath);
+    const hasRange = compatibility.some((range) => range.block === block);
+    if (hasOwner !== hasRange) {
       throw new Error(
-        `Pricing Health requires both "${pricingHealthLocale}" and the compatibility block in "${legacyPricingLocale}".`,
+        `${block.title} requires both "${block.ownerPath}" and the compatibility block in "${legacyPricingLocale}".`,
       );
     }
-    // Corten serializes in catalog order. Keep the generated literals at their original position.
-    outputs.push({
-      outputPath: legacyPricingLocale,
-      content: `${compatibility.before}${pricingHealthStart}\n${pricingHealth.body}${pricingHealthEnd}${compatibility.after}`,
-    });
+  }
+  if (compatibility.length > 0) {
+    // Corten serializes in catalog order. Replace each block in place and keep the intervening bytes.
+    const source = sources.get(legacyPricingLocale);
+    let cursor = 0;
+    let content = "";
+    for (const { block, start, end } of compatibility) {
+      const owner = leafModules.find(({ filePath }) => filePath === block.ownerPath);
+      content += `${source.slice(cursor, start)}${block.begin}\n${owner.compatibilityBodies.get(block)}${block.end}`;
+      cursor = end;
+    }
+    outputs.push({ outputPath: legacyPricingLocale, content: content + source.slice(cursor) });
   }
 
   return {

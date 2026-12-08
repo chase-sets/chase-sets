@@ -1,0 +1,3 @@
+{
+  "localeCatalogs": ["bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts"]
+}

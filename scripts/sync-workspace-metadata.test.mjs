@@ -796,6 +796,88 @@ describe("owner-local localization bridge", () => {
     }
   });
 
+  it("refreshes both Bulk Reprice blocks around unrelated copy and the Pricing Health block", async () => {
+    const fixture = await createMetadataFixture();
+    const legacy = "contracts/localization/locales/en/pricing.ts";
+    const bulk = "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts";
+    const health = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+    const rows = "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.rows.of.total";
+    const route = "pricing.routes.marketplace.bulkReprice.action.failed";
+    const healthKey = "pricing.features.pricingHealth.title";
+    const sibling = '  "pricing.features.recommendations.ui.recommendationListPage.bulk.reprice": "Bulk reprice",';
+    const bulkEnd = "  // END GENERATED BULK REPRICE INGESTION COMPATIBILITY";
+    const stale = [
+      "export const pricingEnglishTranslations = {",
+      "  // BEGIN GENERATED BULK REPRICE INGESTION COMPATIBILITY",
+      `  "${rows}": "Old rows",`,
+      bulkEnd,
+      sibling,
+      "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY",
+      `  "${healthKey}": "Pricing Health",`,
+      "  // END GENERATED PRICING HEALTH COMPATIBILITY",
+      "  // BEGIN GENERATED BULK REPRICE ROUTE COMPATIBILITY",
+      `  "${route}": "Old failure",`,
+      "  // END GENERATED BULK REPRICE ROUTE COMPATIBILITY",
+      "} as const;",
+      "",
+    ].join("\n");
+    writeFixtureSource(fixture, legacy, stale);
+    writeFixtureSource(
+      fixture,
+      bulk,
+      `export const bulk = { "${route}": "Bulk reprice action failed.", "${rows}": "of {total} rows" } as const;`,
+    );
+    writeFixtureSource(fixture, health, `export const health = { "${healthKey}": "Pricing Health" } as const;`);
+    fixture.trackedLocaleFiles.push(legacy, bulk, health);
+
+    syncWorkspaceMetadata(fixture);
+    const generated = stale
+      .replace("Old rows", "of {total} rows")
+      .replace("Old failure", "Bulk reprice action failed.");
+    const legacyPath = path.join(fixture.rootDir, legacy);
+    const snapshotPath = path.join(fixture.rootDir, "contracts/localization/locales/en.ts");
+    expect(readFileSync(legacyPath, "utf8")).toBe(generated);
+    expect(loadLocalizationModule(snapshotPath, snapshotPath).englishTranslations).toMatchObject({
+      [rows]: "of {total} rows",
+      [route]: "Bulk reprice action failed.",
+      [healthKey]: "Pricing Health",
+    });
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
+
+    const invalid = [
+      [
+        generated.replace(`${bulkEnd}\n${sibling}`, `${sibling}\n${bulkEnd}`),
+        /Invalid bulk-reprice-ingestion compatibility entry/,
+      ],
+      [
+        generated
+          .replace(`\n${bulkEnd}`, "")
+          .replace(
+            "  // END GENERATED BULK REPRICE ROUTE COMPATIBILITY",
+            `${bulkEnd}\n  // END GENERATED BULK REPRICE ROUTE COMPATIBILITY`,
+          ),
+        /Overlapping pricing compatibility blocks/,
+      ],
+      [
+        generated.replace(
+          /  \/\/ BEGIN GENERATED BULK REPRICE ROUTE COMPATIBILITY\n[^\n]+\n  \/\/ END GENERATED BULK REPRICE ROUTE COMPATIBILITY\n/,
+          "",
+        ),
+        /Bulk Reprice Route requires both/,
+      ],
+      [`${generated}${bulkEnd}\n`, /Invalid bulk-reprice-ingestion compatibility markers/],
+      [generated.replace(sibling, `  "${rows}": "Duplicate",`), /Duplicate localization key/],
+    ];
+    for (const [source, error] of invalid) {
+      writeFixtureSource(fixture, legacy, source);
+      const before = snapshotFiles(fixture.rootDir);
+      for (const check of [false, true]) {
+        expect(() => syncWorkspaceMetadata({ ...fixture, check })).toThrow(error);
+        expect(snapshotFiles(fixture.rootDir)).toEqual(before);
+      }
+    }
+  });
+
   it("reports added, missing and deleted membership/output without mutation", async () => {
     const fixture = await createMetadataFixture();
     const nested = "contracts/localization/locales/en/nested/leaf.ts";

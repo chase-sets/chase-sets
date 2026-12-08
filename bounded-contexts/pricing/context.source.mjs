@@ -1,3 +1,4 @@
+import bulkRepriceIngestion from "./features/bulk-reprice-ingestion/metadata.json" with { type: "json" };
 import marketEstimates from "./features/market-estimates/metadata.json" with { type: "json" };
 import marketRollups from "./features/market-rollups/metadata.json" with { type: "json" };
 import marketTrades from "./features/market-trades/metadata.json" with { type: "json" };
@@ -81,7 +82,11 @@ export const contextManifest = {
   ],
   contextName: "pricing",
   packageName: "@chase-sets/pricing",
-  localeCatalogs: ["contracts/localization/locales/en/pricing.ts", ...pricingHealth.localeCatalogs],
+  localeCatalogs: [
+    "contracts/localization/locales/en/pricing.ts",
+    ...pricingHealth.localeCatalogs,
+    ...bulkRepriceIngestion.localeCatalogs,
+  ],
   ownedNouns: [
     "market-price",
     "market-price-snapshot",
