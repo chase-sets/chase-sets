@@ -8,8 +8,8 @@ import IntegrationsRoute, { action, loader } from "../routes/admin/integrations"
 import ScopeDetailRoute from "../routes/admin/scope-detail";
 import { loader as providersLoader, action as providerDetailAction } from "../routes/admin/catalog-provider-detail";
 import { action as governanceAction } from "../routes/admin/integrations-governance";
-import type { CatalogIntegrationsCommandResult } from "../support/route-support/admin-integrations/integrations-command-result";
-import { commandResultNeedsRoutableHandoff } from "../support/route-support/admin-integrations/integrations-command-result";
+import type { CatalogIntegrationsCommandResult } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
+import { commandResultNeedsRoutableHandoff } from "../features/source-observations/ui/route-support/admin-integrations/integrations-command-result";
 import { useOriginalPromotionReceipt } from "../features/source-observations/ui/integrations-surface-route-view";
 import { CatalogIntegrationCreateItemsStage } from "../features/source-observations/ui/admin-control-plane/import-to-promotion/create-items-stage";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../features/source-observations/ui/primary-workbench-read-model";

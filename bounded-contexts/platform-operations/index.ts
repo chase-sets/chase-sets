@@ -63,6 +63,11 @@ import {
 import { platformOperationsUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
 import { reportedContentResponseSchemaMigrations } from "./features/reported-content/read-model/schema";
 import { inspectPlatformOperationsSeedState, seedPlatformOperationsDatabase } from "./support/runtime-support/seed";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import {
+  platformOperationsRealtimeManifest,
+  platformOperationsRealtimeTopicPolicyManifest,
+} from "./features/operations-attention-queue/api/realtime-topics";
 import {
   createPlatformOperationsServices,
   type PlatformOperationsHostPorts,
@@ -209,6 +214,11 @@ const contextModule = defineBoundedContextModule<
 
 export const module = {
   ...contextModule,
+  realtime: {
+    store: platformOperationsRealtimeManifest,
+    wakeAndMaintenance: true,
+    topicPolicy: platformOperationsRealtimeTopicPolicyManifest,
+  } satisfies RealtimeContextOwner,
   workerJobFactories: {
     createPlatformOperationsSellerComplianceCohortSweepRunners,
     createPlatformOperationsSupportRequestDeadlineSweepRunners,

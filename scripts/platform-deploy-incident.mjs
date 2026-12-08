@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { DIGITALOCEAN_REGISTRY_GC_GATE_VERSION, REGISTRY_GC_READ_ONLY_CODE } from "./digitalocean-registry-gc-gate.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
@@ -483,10 +484,14 @@ export function parsePlatformDeployIncidentOptions(argv, env = process.env) {
     format: readOption(argv, "--format") ?? readEnv("PLATFORM_DEPLOY_INCIDENT_FORMAT", env) ?? "json",
     diagnosticsPaths: readRepeatedOptions(argv, "--diagnostics"),
     classificationPhase: readOption(argv, "--phase") ?? readEnv("DEPLOY_ROOT_CAUSE_PHASE", env) ?? "",
+    cortenAdmissionRegistry: readOption(argv, "--corten-admission-registry"),
     outPath: readOption(argv, "--out") ?? readEnv("DEPLOY_ROOT_CAUSE_OUT", env) ?? "",
     githubSummary: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env) ?? "",
     resolveReleaseResult: readOption(argv, "--resolve-release-result") ?? readEnv("RESOLVE_RELEASE_RESULT", env),
     buildImageResult: readOption(argv, "--build-image-result") ?? readEnv("BUILD_IMAGE_RESULT", env),
+    cortenImageResult: readEnv("CORTEN_IMAGE_RESULT", env),
+    cortenImageReceiptsResult: readEnv("CORTEN_IMAGE_RECEIPTS_RESULT", env),
+    cortenGcRefusal: readEnv("CORTEN_GC_REFUSAL", env),
     deployStagingResult: readOption(argv, "--deploy-staging-result") ?? readEnv("DEPLOY_STAGING_RESULT", env),
     stagingApplied: readOption(argv, "--staging-applied") ?? readEnv("STAGING_APPLIED", env),
     stagingDeployed: readOption(argv, "--staging-deployed") ?? readEnv("STAGING_DEPLOYED", env),
@@ -534,10 +539,30 @@ function rootCauseFromCode(code, input = {}) {
   };
 }
 
+function classifyCortenImageAdmission(diagnostics, registry) {
+  const [record] = diagnostics;
+  if (
+    diagnostics.length === 1 &&
+    registry &&
+    record?.schemaVersion === DIGITALOCEAN_REGISTRY_GC_GATE_VERSION &&
+    record.repository === registry &&
+    record.result === "refused" &&
+    record.reason === "active-garbage-collection" &&
+    record.active === true &&
+    record.rootCauseCode === REGISTRY_GC_READ_ONLY_CODE &&
+    typeof record.detail === "string" &&
+    record.detail.trim() !== ""
+  ) {
+    return rootCauseFromCode(REGISTRY_GC_READ_ONLY_CODE, { providerReason: record.detail });
+  }
+  return rootCauseFromCode("unknown", { affectedComponent: "corten-images", rootCausePhase: "corten-image-admission" });
+}
+
 export function classifyPlatformDeployRun(input = {}) {
   const successfulPrerequisites = [
     input.resolveReleaseResult,
     input.buildImageResult,
+    input.cortenImageResult ?? "success",
     input.deployStagingResult,
     input.recordStagingHealthResult,
   ].every((result) => result === "success");
@@ -550,7 +575,9 @@ export function classifyPlatformDeployRun(input = {}) {
     input.deployStagingResult === "success" &&
     input.deployProductionResult === "skipped" &&
     stagingWasNotApplied;
-  const supersededNoOp = successfulPrerequisites && (productionSuperseded || stagingSuperseded);
+  const missingCortenReceipts = ["failure", "cancelled"].includes(input.cortenImageReceiptsResult);
+  const supersededNoOp =
+    successfulPrerequisites && !missingCortenReceipts && (productionSuperseded || stagingSuperseded);
 
   let rootCause;
   if (supersededNoOp) {
@@ -564,6 +591,20 @@ export function classifyPlatformDeployRun(input = {}) {
     rootCause = rootCauseFromCode(input.productionRootCauseCode || "production-verification", input);
   } else if (input.buildImageResult === "failure") {
     rootCause = rootCauseFromCode(input.buildRootCauseCode || "unknown", input);
+  } else if (["failure", "cancelled"].includes(input.cortenImageResult)) {
+    rootCause = input.cortenGcRefusal
+      ? rootCauseFromCode("registry-gc-read-only", { providerReason: boundedProviderReason(input.cortenGcRefusal) })
+      : rootCauseFromCode("unknown", {
+          affectedComponent: "corten-images",
+          rootCausePhase: "corten-image-build",
+          rootCauseSummary: "A required Corten image job did not succeed. Inspect the failed matrix leg.",
+        });
+  } else if (missingCortenReceipts) {
+    rootCause = rootCauseFromCode("unknown", {
+      affectedComponent: "corten-images",
+      rootCausePhase: "corten-image-receipts",
+      rootCauseSummary: "Deployment was blocked because a required Corten image reference was not received.",
+    });
   } else {
     rootCause = rootCauseFromCode("unknown", input);
   }
@@ -668,9 +709,15 @@ async function runCli() {
   const options = parsePlatformDeployIncidentOptions(process.argv.slice(2));
   if (options.command === "classify-root-cause") {
     const diagnostics = readDeployDiagnostics(options.diagnosticsPaths);
-    const steps = diagnostics.flatMap((diagnostic) => diagnostic.steps ?? []);
-    const logs = diagnostics.flatMap((diagnostic) => diagnostic.logs ?? []);
-    const result = classifyDeploymentRootCause({ phase: options.classificationPhase, diagnostics, steps, logs });
+    const result =
+      options.classificationPhase === "corten-image-admission"
+        ? classifyCortenImageAdmission(diagnostics, options.cortenAdmissionRegistry)
+        : classifyDeploymentRootCause({
+            phase: options.classificationPhase,
+            diagnostics,
+            steps: diagnostics.flatMap((diagnostic) => diagnostic.steps ?? []),
+            logs: diagnostics.flatMap((diagnostic) => diagnostic.logs ?? []),
+          });
     if (options.outPath) await writeJsonRecord(options.outPath, result);
     if (options.githubSummary) appendFileSync(options.githubSummary, `${renderDeployRootCauseSummary(result)}\n`);
     writeResult(result, options.format);

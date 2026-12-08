@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useBlueprintList(query: string, initialData?: ListResponse<Blueprint> | null) {
@@ -73,13 +74,13 @@ export function archiveBlueprint(id: string) {
   return api.archiveBlueprint<CommandResponse>(id);
 }
 
-export function previewBulkBlueprintLifecycle(action: string, selection: unknown) {
+export function previewBulkBlueprintLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkBlueprintLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkBlueprintLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkBlueprintLifecycle<BulkLifecycleResult>(action, selection, options);

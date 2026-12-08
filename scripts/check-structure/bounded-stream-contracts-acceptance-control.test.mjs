@@ -112,7 +112,7 @@ const expectedInventory = [
   // Listing-attempt owner lookup forwards the complete history request unchanged.
   ["bounded-contexts/marketplace/features/listings/api/listing-attempt.ts#readStream#1", null],
   // Synthetic policy discovery rejects streams that reach this bounded lifecycle cap.
-  ["bounded-contexts/pricing/support/runtime-support/pricing-health-browser-seed.ts#readStream#1", "10"],
+  ["bounded-contexts/pricing/features/pricing-health/read-model/pricing-health-browser-seed.ts#readStream#1", "10"],
   // The existing corpus includes slice-local .test-support.ts history assertions.
   [
     "bounded-contexts/identity/features/account-capabilities/api/assignment-contract.test-support.ts#readStream#1",
@@ -242,7 +242,7 @@ describe("bounded-stream-contracts-acceptance-control", () => {
   });
 
   it("retains the synthetic Pricing Health lifecycle cap and truncation refusal", () => {
-    const file = "bounded-contexts/pricing/support/runtime-support/pricing-health-browser-seed.ts";
+    const file = "bounded-contexts/pricing/features/pricing-health/read-model/pricing-health-browser-seed.ts";
     const site = candidateInventory.find((candidate) => candidate.file === file);
     expect(site.limit).toBe("10");
     expect(readSource(file)).toContain("events.length >= 10");

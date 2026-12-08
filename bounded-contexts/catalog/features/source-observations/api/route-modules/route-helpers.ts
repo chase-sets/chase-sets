@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { Context } from "hono";

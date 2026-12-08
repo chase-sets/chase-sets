@@ -1,5 +1,6 @@
 import { KeyValueList, WorkbenchStack, WorkbenchText } from "@chase-sets/design-system";
-import { formatDateTime, t } from "@chase-sets/localization";
+import { formatDateTime } from "@chase-sets/localization/core";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import { stateLabel } from "../import-to-promotion/workbench-formatting";
 

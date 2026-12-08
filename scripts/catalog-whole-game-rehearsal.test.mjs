@@ -1235,6 +1235,7 @@ describe("paid whole-game preview and confirm dispatches", () => {
 
   function startProbe(live = {}, hidden = {}) {
     const actions = [];
+    const diagnostics = [];
     const fields = {};
     const confirmForm = {
       count: async () => 1,
@@ -1257,13 +1258,49 @@ describe("paid whole-game preview and confirm dispatches", () => {
         expect(selector).toBe("form");
         return { filter: ({ has }) => (has.name === "Preview batch" ? form : confirmForm) };
       },
-      getByRole: (_role, { name }) => ({ name }),
+      getByText: (text, options) => {
+        expect(options).toEqual({ exact: true });
+        return { text };
+      },
+      getByRole: (role, { name, exact }) => {
+        if (role !== "heading") return { name };
+        expect(name).toBe("Preview");
+        expect(exact).toBe(true);
+        return {
+          count: async () => live.previewHeadingCount ?? 1,
+          locator: (ancestor) => {
+            expect(ancestor).toBe("xpath=ancestor::section[1]");
+            return {
+              locator: (banners) => {
+                expect(banners).toBe('[role="alert"], [role="status"]');
+                return {
+                  locator: (title) => {
+                    expect(title).toBe("xpath=(.//p)[1]");
+                    return {
+                      and: ({ text }) => ({
+                        filter: (filter) => {
+                          expect(filter).toEqual({ visible: true });
+                          return {
+                            count: async () =>
+                              (live.previewNoticeTitles ?? []).filter((title) => title === text).length,
+                          };
+                        },
+                      }),
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
       url: () => `${rehearsal.wholeGameStagingOrigin}/catalog/scopes/sync-batches?batchId=batch-requested`,
       waitForURL: async () => {},
     };
     const context = vm.createContext({
       ...rehearsal,
       URL,
+      console: { log: (line) => diagnostics.push(line) },
       expect: () => ({ toHaveCount: async () => {}, toHaveValue: async () => {} }),
       pageReadyTimeoutMs: 1,
       syncTimeoutMs: 1,
@@ -1277,12 +1314,18 @@ describe("paid whole-game preview and confirm dispatches", () => {
         return { planFingerprint: fingerprint };
       },
     });
-    const declarations = ["runWholeGameJourney", "wholeGameRunIdentity", "wholeGameStart"]
+    const declarations = [
+      "runWholeGameJourney",
+      "wholeGameRunIdentity",
+      "wholeGameStart",
+      "readWholeGamePreviewBlockerCodes",
+    ]
       .map((name) => journeyFunction(name).getText(journeySource))
       .join("\n");
     vm.runInContext(ts.transpile(declarations), context);
     return {
       actions,
+      diagnostics,
       fields,
       run: (scope, env = {}) =>
         context.runWholeGameJourney(page, scope, 0, vi.fn(), {
@@ -1326,6 +1369,93 @@ describe("paid whole-game preview and confirm dispatches", () => {
     expect(validateWholeGameReceipt({ ...result, batchId: "batch-requested" })).toContain("preview-only-batch-id");
   });
 
+  it.each([{ zeroRows: [] }, { zeroRows: [{ providerKey: "scrydex", units: 0, plannedRequests: 0 }] }])(
+    "reports a confirmable zero-spend Magic preview without confirming (%j)",
+    async ({ zeroRows }) => {
+      const providers = [...preview().providers, ...zeroRows];
+      const probe = startProbe({ providers });
+      const result = await probe.run("full-game-preview", {
+        CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "magic",
+        CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=0",
+        CATALOG_WHOLE_GAME_APPROVED_PREVIEW_FINGERPRINT: "",
+      });
+      expect(probe.actions).toEqual(["Preview batch"]);
+      expect(probe.diagnostics).toEqual([]);
+      expect(result).toMatchObject({
+        batchId: null,
+        state: "previewed",
+        preview: { providers, confirmAllowed: true, scrydexRequestLimit: 0 },
+      });
+      expect(validateWholeGameReceipt(result)).toEqual([]);
+    },
+  );
+
+  it("reports only known blocker codes in a blocked zero-spend Magic preview", async () => {
+    const probe = startProbe({
+      providers: preview().providers,
+      confirmAllowed: false,
+      previewNoticeTitles: ["mapping-missing", "mapping-missing", "fixture-private-text"],
+    });
+    const result = await probe.run("full-game-preview", {
+      CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "magic",
+      CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=0",
+    });
+    expect(probe.actions).toEqual(["Preview batch"]);
+    expect(probe.diagnostics).toEqual([
+      "Catalog whole-game preview not confirmable: scope count=3; blocker codes=mapping-missing.",
+    ]);
+    expect(result).toMatchObject({ batchId: null, state: "previewed", preview: { confirmAllowed: false } });
+    expect(validateWholeGameReceipt(result)).toEqual([]);
+  });
+
+  it("does not interpret an unknown Scrydex request count as zero spend", async () => {
+    const probe = startProbe({ providers: [{ providerKey: "scrydex", units: 0, plannedRequests: null }] });
+    await expect(probe.run("full-game-preview", { CATALOG_WHOLE_GAME_BUDGET: "" })).rejects.toMatchObject({
+      code: "scrydex-participation-required",
+    });
+    expect(probe.actions).toEqual(["Preview batch"]);
+  });
+
+  it("keeps the empty zero-credit preview receipt without admitting an ordinary start", async () => {
+    const options = {
+      scopeCount: 0,
+      providers: [],
+      confirmAllowed: false,
+      previewNoticeTitles: ["empty-selection"],
+    };
+    const env = {
+      CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "magic",
+      CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=0",
+    };
+    const probe = startProbe(options);
+    const result = await probe.run("full-game-preview", env);
+    expect(probe.actions).toEqual(["Preview batch"]);
+    expect(probe.diagnostics).toEqual([
+      "Catalog whole-game preview not confirmable: scope count=0; blocker codes=empty-selection.",
+    ]);
+    expect(result).toMatchObject({
+      batchId: null,
+      state: "previewed",
+      preview: { scopeCount: 0, providers: [], confirmAllowed: false, scrydexRequestLimit: 0 },
+    });
+    expect(validateWholeGameReceipt(result)).toEqual([]);
+
+    const start = startProbe(options);
+    await expect(start.run("full-game-start", env)).rejects.toMatchObject({ code: "preview-empty" });
+    expect(start.actions).toEqual(["Preview batch"]);
+  });
+
+  it("refuses a supposedly confirmable empty zero-credit preview", async () => {
+    const probe = startProbe({ scopeCount: 0, providers: [], confirmAllowed: true });
+    await expect(
+      probe.run("full-game-preview", {
+        CATALOG_WHOLE_GAME_PRODUCT_DOMAIN: "magic",
+        CATALOG_WHOLE_GAME_BUDGET: "scrydexRequestLimit=0",
+      }),
+    ).rejects.toMatchObject({ code: "preview-empty" });
+    expect(probe.actions).toEqual(["Preview batch"]);
+  });
+
   it("confirms exactly once after a fresh match and rounds the 25% buffer up", async () => {
     const probe = startProbe();
     const result = await probe.run("full-game-confirm");
@@ -1349,6 +1479,38 @@ describe("paid whole-game preview and confirm dispatches", () => {
     const paid = startProbe();
     await expect(paid.run("full-game-start")).rejects.toMatchObject({ code: "scrydex-host-decision-required" });
     expect(paid.actions).toEqual(["Preview batch"]);
+    expect(paid.diagnostics).toEqual([]);
+  });
+
+  it("reports only known blocker codes for a blocked zero-spend start without confirming", async () => {
+    const probe = startProbe({
+      providers: preview().providers,
+      confirmAllowed: false,
+      previewNoticeTitles: [
+        "scope-planning-blocked",
+        "mapping-missing",
+        "mapping-missing",
+        "unrecognized-fixture-code",
+      ],
+    });
+    await expect(probe.run("full-game-start", { CATALOG_WHOLE_GAME_BUDGET: "" })).rejects.toMatchObject({
+      code: "preview-not-confirmable",
+    });
+    expect(probe.actions).toEqual(["Preview batch"]);
+    expect(probe.diagnostics).toEqual([
+      "Catalog whole-game start refused before confirm: scope count=3; blocker codes=mapping-missing,scope-planning-blocked.",
+    ]);
+  });
+
+  it("reports unavailable diagnostics for an ambiguous preview without changing the refusal", async () => {
+    const probe = startProbe({ providers: [], confirmAllowed: false, previewHeadingCount: 2 });
+    await expect(probe.run("full-game-start", { CATALOG_WHOLE_GAME_BUDGET: "" })).rejects.toMatchObject({
+      code: "preview-not-confirmable",
+    });
+    expect(probe.actions).toEqual(["Preview batch"]);
+    expect(probe.diagnostics).toEqual([
+      "Catalog whole-game start refused before confirm: scope count=3; blocker codes=unavailable.",
+    ]);
   });
 
   it.each([

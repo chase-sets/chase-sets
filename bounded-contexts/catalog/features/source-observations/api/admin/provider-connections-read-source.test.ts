@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readCatalogProviderReadiness } from "../../../../support/authoring-support/services";
 import { createCatalogProviderConnectionsReadSource } from "./provider-connections-read-source";
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import { createScrydexOnePieceProviderAdapter } from "../provider-adapters/scrydex-one-piece";
@@ -19,10 +20,14 @@ describe("Catalog provider connections source", () => {
       const result = await buildCatalogIntegrationControlPlaneReadiness(registry);
       return { ...result, generatedAt: "2020-01-01T00:00:00.000Z" };
     });
-    const source = createCatalogProviderConnectionsReadSource(() => ({ getCatalogIntegrationControlPlaneReadiness }));
+    const sourceObservations = { getCatalogIntegrationControlPlaneReadiness };
+    const source = createCatalogProviderConnectionsReadSource(() =>
+      readCatalogProviderReadiness({ sourceObservations }),
+    );
     expect(getCatalogIntegrationControlPlaneReadiness).not.toHaveBeenCalled();
     const result = await source();
     expect(getCatalogIntegrationControlPlaneReadiness).toHaveBeenCalledTimes(1);
+    expect(getCatalogIntegrationControlPlaneReadiness.mock.contexts[0]).toBe(sourceObservations);
     expect(transport.mock.calls.length).toBeLessThanOrEqual(overviewCalls);
     expect(fetch).not.toHaveBeenCalled();
     expect(result.rows).toHaveLength(overview.providerReadiness.providers.length);
@@ -46,7 +51,34 @@ describe("Catalog provider connections source", () => {
     ]);
   });
 
-  it("fails closed when the lazy runtime is missing", async () => {
-    await expect(createCatalogProviderConnectionsReadSource(() => undefined)()).rejects.toThrow("unavailable");
+  it.each([
+    ["unmounted Catalog", undefined],
+    ["malformed Catalog services", false],
+    ["missing source observations", {}],
+    ["malformed source observations", { sourceObservations: null }],
+    ["missing readiness method", { sourceObservations: {} }],
+    ["non-callable readiness method", { sourceObservations: { getCatalogIntegrationControlPlaneReadiness: true } }],
+  ])("fails closed for %s", async (_case, mountedServices) => {
+    const source = createCatalogProviderConnectionsReadSource(() => readCatalogProviderReadiness(mountedServices));
+    await expect(source()).rejects.toThrow("Catalog provider connections source unavailable");
+  });
+
+  it("reads the mounted Catalog services on demand", async () => {
+    let mountedServices: unknown;
+    const getServices = vi.fn(() => mountedServices);
+    const source = createCatalogProviderConnectionsReadSource(() => readCatalogProviderReadiness(getServices()));
+    expect(getServices).not.toHaveBeenCalled();
+    await expect(source()).rejects.toThrow("Catalog provider connections source unavailable");
+
+    const getCatalogIntegrationControlPlaneReadiness = vi.fn(() =>
+      buildCatalogIntegrationControlPlaneReadiness(new ProviderAdapterRegistry([])),
+    );
+    mountedServices = { sourceObservations: { getCatalogIntegrationControlPlaneReadiness } };
+    await expect(source()).resolves.toEqual({ complete: true, rows: [] });
+
+    mountedServices = undefined;
+    await expect(source()).rejects.toThrow("Catalog provider connections source unavailable");
+    expect(getServices).toHaveBeenCalledTimes(3);
+    expect(getCatalogIntegrationControlPlaneReadiness).toHaveBeenCalledOnce();
   });
 });

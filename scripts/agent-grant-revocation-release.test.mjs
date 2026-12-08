@@ -1560,6 +1560,8 @@ function executeStep(step, env = {}) {
         ARGO_ROLLOUTS_ENABLED: "false",
         PLATFORM_IMAGE_REF: "registry.example/synthetic@sha256:synthetic",
         CORTEN_ADMIN_IMAGE: `registry.example/synthetic-corten@sha256:${"c".repeat(64)}`,
+        CORTEN_MARKETPLACE_IMAGE: `registry.example/synthetic-corten-marketplace@sha256:${"d".repeat(64)}`,
+        CORTEN_PUBLIC_IMAGE: `registry.example/synthetic-corten-public@sha256:${"e".repeat(64)}`,
         ADMISSION_RETRY_READINESS_RESULT: "success",
         ADMISSION_RETRY_ROLLBACK_COMMIT: "a".repeat(40),
         RELEASE_COMMIT: "a".repeat(40),

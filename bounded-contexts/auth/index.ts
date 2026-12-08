@@ -20,6 +20,7 @@ import {
   buildAuthIdentityUserProjectionHandlers,
 } from "./support/auth-support/identity-projection";
 import {
+  authAdminSocialSchemaMigrations,
   authSchemaSql,
   authSessionGenerationSchemaMigrations,
   authSessionEpochSchemaMigrations,
@@ -50,6 +51,7 @@ const contextModule = defineBoundedContextModule<AuthServices, PgTransactionalPo
     ...agentWebhookGrantFenceSchemaMigrations,
     ...authSessionGenerationSchemaMigrations,
     ...authSessionEpochSchemaMigrations,
+    ...authAdminSocialSchemaMigrations,
   ],
   createServices: (pool, ports) => createAuthServices(pool, ports),
   buildApis: (services) => [{ mountPath: "/api/auth", contextMountOrdinal: 1, router: buildAuthApi(services) }],

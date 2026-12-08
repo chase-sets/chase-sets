@@ -1,4 +1,5 @@
-import { localizedTextMapFromEnglish, t } from "@chase-sets/localization";
+import { localizedTextMapFromEnglish } from "@chase-sets/localization/core";
+import { t } from "./localization/translator";
 import { useState } from "react";
 import {
   Button,

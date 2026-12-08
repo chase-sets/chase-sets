@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../localization/translator";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   BulkActionBar,

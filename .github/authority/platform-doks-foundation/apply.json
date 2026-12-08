@@ -3,34 +3,6 @@
     {
       "file": ".github/workflows/platform-doks-foundation.yml",
       "jobId": "apply",
-      "stepAnchor": "name:Confirm DOKS foundation apply#1",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-doks-foundation.yml",
-      "jobId": "apply",
-      "stepAnchor": "name:Confirm DOKS foundation apply#1",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-doks-foundation.yml",
-      "jobId": "apply",
-      "stepAnchor": "name:Confirm DOKS foundation apply#1",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-doks-foundation.yml",
-      "jobId": "apply",
-      "stepAnchor": "name:Confirm DOKS foundation apply#1",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-doks-foundation.yml",
-      "jobId": "apply",
       "stepAnchor": "name:Preflight DOKS version change#8",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"

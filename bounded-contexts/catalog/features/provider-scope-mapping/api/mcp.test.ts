@@ -70,11 +70,17 @@ describe("Provider Scope Mapping MCP handlers", () => {
       "catalog.propose-scope-mapping",
     ]);
     expect(contextManifest.agentCoverage["scope-landing"]).toEqual({ pending: "#9685" });
-    const route = readFileSync(new URL("../../../routes/admin/scope-coverage.tsx", import.meta.url), "utf8");
-    const detail = readFileSync(new URL("../../../routes/admin/scope-coverage-detail.tsx", import.meta.url), "utf8");
-    const landing = readFileSync(new URL("../../../routes/admin/scope-landing.tsx", import.meta.url), "utf8");
+    const route = readFileSync(new URL("../ui/routes/scope-coverage.tsx", import.meta.url), "utf8");
+    const detail = readFileSync(new URL("../ui/routes/scope-coverage-detail.tsx", import.meta.url), "utf8");
+    const landing = readFileSync(
+      new URL("../../source-observations/ui/routes/scope-landing.tsx", import.meta.url),
+      "utf8",
+    );
     const landingLoader = readFileSync(
-      new URL("../../../support/route-support/admin-scope-landing/scope-landing-loader.ts", import.meta.url),
+      new URL(
+        "../../source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.ts",
+        import.meta.url,
+      ),
       "utf8",
     );
     expect([...new Set([...landingLoader.matchAll(/api\.(\w+)/g)].map((match) => match[1]))].sort()).toEqual(

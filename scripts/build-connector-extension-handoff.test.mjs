@@ -120,6 +120,7 @@ describe("build-connector-extension-handoff", () => {
     expectNoHandoff(root);
   });
 
+  // This build can exceed the script battery's default timeout on a loaded runner.
   it("buildOnce emits the real staging artifact with the supplied public client", async () => {
     const outDir = mkdtempSync(join(tmpdir(), "connector-real-staging-"));
     roots.push(outDir);
@@ -139,7 +140,7 @@ describe("build-connector-extension-handoff", () => {
     expect(bundle).toContain(clientId);
     expect(bundle).toContain("https://marketplace.staging.chasesets.com");
     expect(Object.keys(operatorFileInventory(outDir))).toEqual(["background.js", "manifest.json"]);
-  });
+  }, 30_000);
 });
 
 function expectNoHandoff(root) {

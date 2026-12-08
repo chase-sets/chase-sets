@@ -1,8 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
+import CsatDashboardView, { meta as viewMeta } from "../../features/csat-dashboard/ui/routes/admin-csat-dashboard";
+import { loader as serverLoader } from "../../features/csat-dashboard/ui/routes/admin-csat-dashboard.server";
 import { ExperienceApiError } from "../../support/request-support/platform-feedback-client";
-import { loader } from "./csat-dashboard";
+import CsatDashboardRoute, { loader, meta } from "./csat-dashboard";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("re-exports the feature view, metadata, and loader", () => {
+  expect(CsatDashboardRoute).toBe(CsatDashboardView);
+  expect(meta).toBe(viewMeta);
+  expect(loader).toBe(serverLoader);
+});
 
 function load(query: string) {
   const url = new URL(`https://admin.test/admin/csat-dashboard?${query}`);

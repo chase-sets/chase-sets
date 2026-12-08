@@ -155,6 +155,9 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       const prior = priorCreateCiGatePlan(inputs);
       const candidate = planner(inputs);
       const expected = withPostBaseGates(structuredClone(prior), entry.scope);
+      const staticGate = expected.gates.find(({ id }) => id === "static");
+      expect(staticGate.name).toBe("Static Checks");
+      staticGate.name = "Static Source Checks";
       const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
       expect(e2e.e2eBatches).toEqual(entry.batches);
       e2e.e2eBatches = expectedRenderedCopyBatches(entry.batches);
@@ -916,7 +919,7 @@ describe("shared CI gate plan", () => {
     },
   );
 
-  it("locks baseline-versus-candidate selection with only enumerated E2E deltas", () => {
+  it("locks baseline-versus-candidate selection with enumerated E2E and static label deltas", () => {
     expect(selectionFixture.baseSha).toBe(E2E_SELECTION_BASE_SHA);
     assertPreservedSelection();
   });
@@ -1653,15 +1656,34 @@ describe("shared CI gate plan", () => {
     }
   });
 
+  it("labels local static evidence after the source job, not the installed browser boundary", () => {
+    const scope = classifyChanges({ changedFiles: ["scripts/ci-gate-plan.mjs"] });
+    const plan = createCiGatePlan({ mode: "merge-group", scope });
+    expect(plan.gates.find(({ id }) => id === "static")).toMatchObject({
+      name: "Static Source Checks",
+      selection: "REQUIRED",
+      executability: "REPOSITORY_LOCAL",
+    });
+    expect(ciGatePlanOutputMap(plan).static_required).toBe("true");
+    expect(workflowJob(headWorkflow, "static-source").text).toContain(
+      "- phase: checks\n            name: Static Source Checks",
+    );
+    expect(workflowJob(headWorkflow, "static").text).toContain("name: Static Checks");
+  });
+
   it("runs the TCGplayer boundary guard in static checks before preview deployment", () => {
     const staticSource = workflowJob(headWorkflow, "static-source").text;
     const preview = workflowJob(headWorkflow, "preview-deploy-smoke").text;
+    const compose = workflowJob(headWorkflow, "compose-preview-smoke").text;
     const rootPackage = JSON.parse(readFileSync("package.json", "utf8"));
     const structureEntrypoint = readFileSync("scripts/check-structure.mjs", "utf8");
     const structureRun = readFileSync("scripts/check-structure/run.mjs", "utf8");
-    expect(staticSource).toContain("run: pnpm run verify:static");
+    expect(staticSource).toContain("run: pnpm run check:static -- --checks-only\n");
     expect(staticSource).toContain("Run static checks");
-    expect(preview).toContain("needs.static.result == 'success'");
+    for (const consumer of [preview, compose]) {
+      expect(consumer).toContain("      - static-source\n      - static\n");
+      expect(consumer).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
+    }
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");
     expect(rootPackage.scripts["check:structure"]).toMatch(/^node \.\/scripts\/check-structure\.mjs/);

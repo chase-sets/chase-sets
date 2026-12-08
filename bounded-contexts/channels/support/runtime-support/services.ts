@@ -56,6 +56,20 @@ export type ChannelsServices = Readonly<{
   db: PgTransactionalPool;
 }>;
 
+export function readChannelConnectionAuthority(services: unknown): ChannelsServices["connectionAuthority"] | undefined {
+  if (!isObject(services) || !("connectionAuthority" in services)) return undefined;
+  const authority = services.connectionAuthority;
+  return isConnectionAuthority(authority) ? authority : undefined;
+}
+
+function isConnectionAuthority(value: unknown): value is ChannelsServices["connectionAuthority"] {
+  return (
+    isObject(value) &&
+    typeof Reflect.get(value, "capture") === "function" &&
+    typeof Reflect.get(value, "registerConsumer") === "function"
+  );
+}
+
 export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayConnection",
   "ebaySellerSetup",
@@ -127,9 +141,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(credentials, "rewrap") === "function" &&
     isObject(connections) &&
     typeof Reflect.get(connections, "getConnection") === "function" &&
-    isObject(connectionAuthority) &&
-    typeof Reflect.get(connectionAuthority, "capture") === "function" &&
-    typeof Reflect.get(connectionAuthority, "registerConsumer") === "function" &&
+    isConnectionAuthority(connectionAuthority) &&
     isObject(storageLocationAuthority) &&
     typeof Reflect.get(storageLocationAuthority, "resolve") === "function" &&
     isObject(connectionHealth) &&

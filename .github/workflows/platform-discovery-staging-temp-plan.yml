@@ -1,0 +1,53 @@
+name: Plan staging Discovery PUBLIC TEMP policy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "plan staging Discovery TEMP preservation".
+        required: true
+        type: string
+      staging_postgres_id:
+        description: Independently approved staging Postgres primary UUID.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  plan-public-temp:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'chase-sets/chase-sets' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      inputs.confirm == 'plan staging Discovery TEMP preservation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment: staging
+    concurrency:
+      group: staging-discovery-public-temp-plan
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Read the exact staging Discovery TEMP plan
+        env:
+          DEPLOYMENT_ENVIRONMENT: staging
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --import tsx scripts/discovery-staging-temp-plan.mjs | tee -a "$GITHUB_STEP_SUMMARY"

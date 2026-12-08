@@ -149,19 +149,7 @@ export const VERIFY_STATIC_SCOPED_EXCLUSIONS = Object.freeze({
   "test:scripts": "complete scripts battery is a hosted-CI gate; run named focused script tests locally",
 });
 
-export function parseVerifyStaticChain(packageJson) {
-  const chain = packageJson?.scripts?.["verify:static"];
-  if (typeof chain !== "string" || chain.trim() === "") {
-    throw new Error("package.json scripts.verify:static must be a non-empty command chain");
-  }
-  return chain.split(/\s*&&\s*/).map((command) => {
-    const match = /^pnpm run ([^\s]+)(?:\s+(.*))?$/.exec(command.trim());
-    if (!match) throw new Error(`Unsupported verify:static link: ${command}`);
-    const link = { name: match[1], command: command.trim(), forwarded: match[2] ?? "" };
-    Object.defineProperty(link, "script", { value: packageJson.scripts[match[1]], enumerable: false });
-    return link;
-  });
-}
+export { parseVerifyStaticChain } from "./lib/verify-static-chain.mjs";
 
 export function verifyStaticSurfaceMapCompleteness(chain, surfaces = VERIFY_STATIC_SURFACES) {
   const chainNames = new Set(chain.map((link) => link.name));

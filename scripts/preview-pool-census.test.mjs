@@ -112,6 +112,33 @@ describe("preview-pool-census reducers and controls", () => {
     });
   });
 
+  it("sizes the current generated overlay without the retired preview web apps", () => {
+    const values = parseYaml(readFileSync(resolve("infrastructure/helm/platform/values.preview.yaml"), "utf8"));
+    expect(computeSizing(values, [], 3).namespaceRequestMi).toBe(3840);
+    delete values.components["platform-worker"];
+    expect(() => computeSizing(values, [], 3)).toThrow(/preview workload memory requests.*components\.platform-worker/);
+  });
+
+  it("counts all configured deployment replicas before claiming a free node", () => {
+    const values = parseYaml(readFileSync(resolve("infrastructure/helm/platform/values.preview.yaml"), "utf8"));
+    const extra = { enabled: true, kind: "worker", replicas: 2, resources: { requests: { memory: "512Mi" } } };
+    values.components["synthetic-extra-worker"] = extra;
+    const node = { pool: "preview", ready: true, previewNamespaces: [], allocatable: { memoryMi: 4352 } };
+    expect(computeSizing(values, [node], 3)).toEqual({
+      namespaceRequestMi: 4864,
+      perNode: [0],
+      N: { live: 0, maxNodes: 0 },
+    });
+    extra.replicas = 0;
+    expect(computeSizing(values, [node], 3).namespaceRequestMi).toBe(3840);
+    for (const invalid of [null, -1, 1.5, "2", 2_147_483_648]) {
+      extra.replicas = invalid;
+      expect(() => computeSizing(values, [node], 3)).toThrow(
+        /replica count.*components\.synthetic-extra-worker\.replicas/,
+      );
+    }
+  });
+
   it("uses the bootstrap phase when it exceeds the five steady-state deployments", () => {
     const values = structuredClone(fixtureValues);
     values.components["platform-bootstrap"].resources.requests.memory = "4Gi";

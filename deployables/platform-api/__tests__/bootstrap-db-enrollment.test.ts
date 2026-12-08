@@ -319,7 +319,7 @@ async function createDbCensusFixture(includeReserveUnit = false): Promise<Fixtur
   return underRetainedScheduleModel({ ...fixture, nonBootstrapCensus: { ...fixture.nonBootstrapCensus, entries } });
 }
 
-/** Preserve the earlier synthetic controls' file costs using their immutable oracle corpus. */
+/** Preserve the earlier synthetic controls' grouping and file costs. */
 function shippedShapedFiles(includeReserveUnit = false): FixtureFile[] {
   const entries = Object.entries(bootstrapDbEnrollmentManifest).filter(
     ([fileName]) => fileName !== "settlement-label-postage-deferral.db.test.ts",
@@ -345,7 +345,7 @@ function shippedShapedFiles(includeReserveUnit = false): FixtureFile[] {
       executionUnit:
         !includeReserveUnit && fileName === "bootstrap-shared-seed-command.db.test.ts"
           ? "test:db:2"
-          : partition.executionUnit,
+          : capturedAssignment[fileName]!,
       bootBearingCases: partition.bootBearingCases,
       cases: cases.map((testCase, index) => ({
         name: testCase.name,
@@ -656,10 +656,11 @@ function withUnappliedMeasuredFloor<T extends { schedule: { minimumUnitCount: nu
 }
 
 // The current schedule model's own minimum unit count for the current manifest.
-// Enrollment-derived projections from the frozen r3 measurement.
+// Both projections use the frozen r3 timing inputs; only the shipped assignment changed.
 const currentMinimumUnitCount = 3;
 const retainedMinimumUnitCount = 2;
-const currentProjectedMakespans = [483171, 327054, 340439, 276520];
+const capturedProjectedMakespans = [483171, 327054, 340439, 276520];
+const currentProjectedMakespans = [307637, 483171, 384865, 276520];
 const postCaptureOfferConsent = {
   fileName: "bootstrap-scenario.db.test.ts",
   testCase: {
@@ -680,22 +681,33 @@ const postCaptureCaseIdentities: Readonly<Record<string, string>> = Object.freez
   "boots with context-owned pools and replays cross-context projections": "a8d0c5cb21c9870d",
   "completes representative commerce seeds, projections, fan-outs and post-state": "82a36472c9bb9213",
 });
-const derivedShippedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> =
-  Object.freeze({
-    "bootstrap-production-reconciliation.db.test.ts": "test:db:1",
-    "authoritative-seed-resume-core.db.test.ts": "test:db:1",
-    "authoritative-seed-resume-reconciliation.db.test.ts": "test:db:1",
-    "connector-mount-gate-isolation.db.test.ts": "test:db:2",
-    "bootstrap-lock-contention.db.test.ts": "test:db:2",
-    "seed-command-full-pools.db.test.ts": "test:db:2",
-    "bootstrap-scenario.db.test.ts": "test:db:2",
-    "catalog-seed-aggregate-state.db.test.ts": "test:db:2",
-    "bootstrap-shared-seed-command.db.test.ts": "test:db:4",
-    "inventory-seed-resume.db.test.ts": "test:db:3",
-    "catalog-seed-interruption-resume.db.test.ts": "test:db:3",
-    "authoritative-seed-resume-recovery.db.test.ts": "test:db:3",
-    "settlement-label-postage-deferral.db.test.ts": "test:db:4",
-  });
+const capturedAssignment: Readonly<Record<string, BootstrapDbEnrollmentPartition["executionUnit"]>> = Object.freeze({
+  "bootstrap-production-reconciliation.db.test.ts": "test:db:1",
+  "authoritative-seed-resume-core.db.test.ts": "test:db:1",
+  "authoritative-seed-resume-reconciliation.db.test.ts": "test:db:1",
+  "connector-mount-gate-isolation.db.test.ts": "test:db:2",
+  "bootstrap-lock-contention.db.test.ts": "test:db:2",
+  "seed-command-full-pools.db.test.ts": "test:db:2",
+  "bootstrap-scenario.db.test.ts": "test:db:2",
+  "catalog-seed-aggregate-state.db.test.ts": "test:db:2",
+  "bootstrap-shared-seed-command.db.test.ts": "test:db:4",
+  "inventory-seed-resume.db.test.ts": "test:db:3",
+  "catalog-seed-interruption-resume.db.test.ts": "test:db:3",
+  "authoritative-seed-resume-recovery.db.test.ts": "test:db:3",
+  "settlement-label-postage-deferral.db.test.ts": "test:db:4",
+});
+const derivedShippedAssignment: typeof capturedAssignment = Object.freeze({
+  ...capturedAssignment,
+  "bootstrap-production-reconciliation.db.test.ts": "test:db:2",
+  "authoritative-seed-resume-core.db.test.ts": "test:db:3",
+  "authoritative-seed-resume-reconciliation.db.test.ts": "test:db:2",
+  "connector-mount-gate-isolation.db.test.ts": "test:db:1",
+  "bootstrap-lock-contention.db.test.ts": "test:db:3",
+  "seed-command-full-pools.db.test.ts": "test:db:1",
+  "bootstrap-scenario.db.test.ts": "test:db:1",
+  "catalog-seed-aggregate-state.db.test.ts": "test:db:1",
+  "catalog-seed-interruption-resume.db.test.ts": "test:db:2",
+});
 const derivedBootBearingCaseCeilings = Object.freeze({
   "test:db:1": 26,
   "test:db:2": 32,
@@ -2923,7 +2935,7 @@ describe("Platform API bootstrap DB enrollment", () => {
       fileName: "bootstrap-db-capture-44915048546.json",
       fixtureSha256: "cf9d7144664ac7097ac79ba42eef690507f975aa5e8956afba20b119fc40fed2",
       minimumUnitCount: currentMinimumUnitCount,
-      unitProjections: currentProjectedMakespans,
+      unitProjections: capturedProjectedMakespans,
       provenance: {
         runId: "44915048546",
         runAttempt: "1",
@@ -2997,7 +3009,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(capture.provenance).toMatchObject(provenance);
     if (current) {
       expect(bootstrapDbScheduleModel).toEqual(capture.model);
-      expect(capture.acceptedAssignment).toEqual(derivedShippedAssignment);
+      expect(capture.acceptedAssignment).toEqual(capturedAssignment);
       expect(capture.acceptedBootBearingCaseCeilings).toEqual(derivedBootBearingCaseCeilings);
       expect(bootstrapDbExecutionUnitBootBearingCaseCeilings).toEqual(derivedBootBearingCaseCeilings);
       expect(platformApiNonBootstrapDbCensus).toEqual({
@@ -3189,8 +3201,8 @@ describe("Platform API bootstrap DB enrollment", () => {
       [19, 19],
       [2, 2],
     ]);
-    expect(schedule.aggregateMs).toBe(1427184);
-    expect(schedule.aggregateWithOverheadMs).toBe(1476931);
+    expect(schedule.aggregateMs).toBe(1452193);
+    expect(schedule.aggregateWithOverheadMs).toBe(1501940);
     expect(schedule.minimumUnitCount).toBe(currentMinimumUnitCount);
     expect(schedule.effectiveMinimumUnitCount).toBe(4);
     expect(schedule.observedUnitCount).toBe(4);

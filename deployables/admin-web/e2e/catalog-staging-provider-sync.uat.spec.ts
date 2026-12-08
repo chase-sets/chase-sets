@@ -7655,10 +7655,31 @@ async function wholeGameStart(
     preview: { planFingerprint, scopeCount, providers },
     settle: null,
   } as const;
-  const paidPreview = { ...receipt.preview, confirmAllowed, scrydexRequestLimit };
+  const previewEvidence = { ...receipt.preview, confirmAllowed, scrydexRequestLimit };
+  const refusal = mode.scope === "full-game-confirm" ? null : startConfirmationRefusal(preview, input.budget);
+  if (refusal === "preview-not-confirmable" || (mode.scope === "full-game-preview" && !confirmAllowed)) {
+    const blockerCodes = await readWholeGamePreviewBlockerCodes(page);
+    const safeScopeCount = Number.isSafeInteger(scopeCount) && scopeCount <= 5000 ? scopeCount : "unavailable";
+    const message = mode.scope === "full-game-preview" ? "preview not confirmable" : "start refused before confirm";
+    console.log(
+      `Catalog whole-game ${message}: scope count=${safeScopeCount}; blocker codes=${blockerCodes.join(",") || "unavailable"}.`,
+    );
+  }
   if (mode.scope === "full-game-preview") {
-    assertPaidWholeGamePreview(preview);
-    return { ...receipt, batchId: null, state: "previewed", preview: paidPreview };
+    const scrydex = providers.filter(({ providerKey }) => providerKey === "scrydex");
+    const zeroSpend =
+      scrydexRequestLimit === 0 &&
+      scrydex.length <= 1 &&
+      scrydex.every(({ units, plannedRequests }) => units === 0 && plannedRequests === 0);
+    if (zeroSpend) {
+      const emptyBlockedPreview = refusal === "preview-empty" && scopeCount === 0 && !confirmAllowed;
+      if (refusal && refusal !== "preview-not-confirmable" && !emptyBlockedPreview) {
+        throw new WholeGameRehearsalRefusal(refusal);
+      }
+    } else {
+      assertPaidWholeGamePreview(preview);
+    }
+    return { ...receipt, batchId: null, state: "previewed", preview: previewEvidence };
   }
 
   let confirm = page.getByRole("button", { name: "Confirm and enqueue", exact: true });
@@ -7673,10 +7694,7 @@ async function wholeGameStart(
       throw new WholeGameRehearsalRefusal("scrydex-confirm-form-mismatch");
     }
     confirm = confirmationForm.getByRole("button", { name: "Confirm and enqueue", exact: true });
-  } else {
-    const refusal = startConfirmationRefusal(preview, input.budget);
-    if (refusal) throw new WholeGameRehearsalRefusal(refusal);
-  }
+  } else if (refusal) throw new WholeGameRehearsalRefusal(refusal);
   assertWholeGameOrigin(page.url());
   await clickWholeGameControl(page, confirm);
   await page.waitForURL(/[?&]batchId=/, { timeout: syncTimeoutMs });
@@ -7689,8 +7707,40 @@ async function wholeGameStart(
     ...receipt,
     batchId,
     state: "confirmed",
-    preview: mode.scope === "full-game-confirm" ? paidPreview : receipt.preview,
+    preview: mode.scope === "full-game-confirm" ? previewEvidence : receipt.preview,
   };
+}
+
+async function readWholeGamePreviewBlockerCodes(page: Page): Promise<readonly string[]> {
+  // Log only known Catalog codes, never the adjacent blocker descriptions or HTML.
+  const codes = [
+    "empty-selection",
+    "scope-inactive",
+    "mapping-missing",
+    "scope-planning-blocked",
+    "provider-request-budget-exceeded",
+    "credited-provider-estimate-unavailable",
+    "credited-provider-budget-exceeded",
+    "provider-circuit-open",
+  ];
+  try {
+    const heading = page.getByRole("heading", { name: "Preview", exact: true });
+    if ((await heading.count()) !== 1) return [];
+    const banners = heading.locator("xpath=ancestor::section[1]").locator('[role="alert"], [role="status"]');
+    const titles = banners.locator("xpath=(.//p)[1]");
+    const present = await Promise.all(
+      codes.map(
+        async (code) =>
+          (await titles
+            .and(page.getByText(code, { exact: true }))
+            .filter({ visible: true })
+            .count()) > 0,
+      ),
+    );
+    return codes.filter((_, index) => present[index]);
+  } catch {
+    return [];
+  }
 }
 
 async function readRenderedBatchPreview(page: Page): Promise<WholeGamePreviewRecord> {
@@ -9254,6 +9304,29 @@ test.describe("catalog whole-game rehearsal journeys", () => {
       expect(admin.calls.filter((call) => call.startsWith("POST /api/catalog/items/bulk-publish/confirm"))).toEqual([]);
     });
   }
+  for (const noticeRole of ["alert", "status"]) {
+    test(`AC1 blocked preview diagnostics read only visible Catalog codes in the Preview ${noticeRole}`, async ({
+      page,
+    }) => {
+      await page.setContent(`
+        <section><h2>New batch</h2><div role="${noticeRole}"><p>scope-inactive</p></div></section>
+        <section><h2>Preview</h2>
+          <div role="${noticeRole}"><p>provider-circuit-open</p><p>scope-planning-blocked</p></div>
+          <div role="${noticeRole}"><div><div><p>mapping-missing</p><p>synthetic blocker detail</p></div></div></div>
+          <div role="${noticeRole}"><p>mapping-missing</p><p>repeated on another scope</p></div>
+          <div role="${noticeRole}"><p hidden>credited-provider-budget-exceeded</p><p>scope-inactive</p></div>
+          <div role="${noticeRole}"><p>unrecognized-fixture-code</p></div>
+          <p>empty-selection</p>
+        </section>`);
+      expect(await readWholeGamePreviewBlockerCodes(page)).toEqual(["mapping-missing", "provider-circuit-open"]);
+
+      await page.setContent(`
+        <section><h2>Preview</h2><div role="${noticeRole}"><p>mapping-missing</p></div></section>
+        <section><h2>Preview</h2></section>`);
+      expect(await readWholeGamePreviewBlockerCodes(page)).toEqual([]);
+    });
+  }
+
   test("AC1 start refuses Scrydex and records the no-Scrydex preview and batch ID", async ({ page }) => {
     const providers = [
       ["tcgdex", 3, 120],

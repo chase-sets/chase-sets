@@ -43,6 +43,8 @@ import {
   buildMarketPriceRepricingReactionHandlers,
 } from "./features/repricing-engine/integrations/signal-reactions";
 import { composePricingInventoryEconomicsProjectionHandlers } from "./features/economics/integrations/inventory/projection";
+import type { RealtimeContextOwner } from "@chase-sets/platform-runtime/realtime";
+import { pricingRealtimeManifest } from "./features/market-rollups/read-model/realtime-topics";
 
 const pricingContextManifest = contextManifest as BcContextManifest;
 
@@ -116,6 +118,7 @@ const contextModule = defineBoundedContextModule<PricingServices, PgTransactiona
 
 export const module = {
   ...contextModule,
+  realtime: { store: pricingRealtimeManifest, wakeAndMaintenance: false } satisfies RealtimeContextOwner,
   workerJobFactories: {
     createPricingMarketRollupsCloserRunners,
     createPricingEvaluatedDecisionRecoveryRunners,

@@ -371,6 +371,7 @@ it("required Static keeps the complete source gate and native matrix under the a
   const workflow = read("../../../.github/workflows/platform-pr.yml");
   const source = workflow.slice(workflow.indexOf("  static-source:"), workflow.indexOf("  static:"));
   const native = workflow.slice(workflow.indexOf("  static:"), workflow.indexOf("  typecheck:"));
+  const required = workflow.slice(workflow.indexOf("  pr-required:"), workflow.indexOf("  release-status:"));
   expect(source).toContain("timeout-minutes: 20");
   expect(native).toContain("timeout-minutes: 30");
   for (const job of [source, native]) {
@@ -378,15 +379,19 @@ it("required Static keeps the complete source gate and native matrix under the a
     expect(job).not.toContain("continue-on-error");
   }
   expect(source).toContain("FORMAT_CHECK_SCOPE: full");
-  expect(source).toContain("run: pnpm run verify:static");
-  expect(native).toContain("needs: [change-scope, static-source]");
+  expect(source).toContain("run: pnpm run check:static -- --checks-only\n");
+  expect(source).toContain("run: pnpm run test:scripts\n");
+  expect(native).toContain("needs: change-scope\n");
   expect(native).toContain("if: ${{ !cancelled() && needs['change-scope'].result == 'success'");
   expect(native).toContain("node scripts/provider-object-disposition/browser-boundary/hosted-controls.mjs");
   expect(native).toContain("name: Remove owned provider browser boundary\n        if: always()");
-  expect(native).toContain("name: Require full source checks\n        if: always()");
-  expect(native).toContain("SOURCE_RESULT: ${{ needs.static-source.result }}");
-  expect(native).toContain('run: test "$SOURCE_RESULT" = success');
-  expect(workflow).toContain('require_job "Static Checks" "${{ needs.static.result }}"');
+  expect(required).toContain("      - static-source\n      - static\n");
+  expect(required).toContain(
+    'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
+  );
+  expect(required).toContain(
+    'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
+  );
 });
 
 it("missing-key survival binds its own pre-stimulus snapshot, not the preceding browser case", () => {

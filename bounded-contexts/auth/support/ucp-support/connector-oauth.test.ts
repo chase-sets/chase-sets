@@ -11,6 +11,7 @@ import {
   normalizeAgentOAuthScopes,
   resolveAgentOAuthScopedPermissions,
 } from "@chase-sets/auth-context";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   compareConnectorSecret,
   connectorRecord,
@@ -132,5 +133,80 @@ describe("connector-redirect-pin", () => {
         code_challenge_method: "S256",
       }),
     ).rejects.toMatchObject({ code: "invalid-request" });
+  });
+});
+
+describe("mounted connector OAuth", () => {
+  const callback = "https://synthetic.example/connector/callback";
+  const registration = {
+    redirect_uri: callback,
+    scope: CHANNEL_CONNECTOR_SCOPE_FAMILY.scopes.join(" "),
+    token_endpoint_auth_method: "none",
+  };
+
+  it("reads only the late connector capabilities, refuses malformed mounts and preserves receivers", async () => {
+    const query = vi.fn<PgQueryable["query"]>().mockResolvedValue({ rows: [] });
+    const getMembership = vi.fn(async (_userId: string, _accountId: string) => null);
+    const unavailable = vi.fn((): never => {
+      throw new Error("Unexpected synthetic capability call.");
+    });
+    const port = {
+      db: { query },
+      pool: { connect: unavailable },
+      auth: { issueOpaqueToken: unavailable, hashSecret: unavailable },
+      identity: {
+        bootstrapTenantId: "tenant_synthetic",
+        getActiveMembershipForUserAccount: getMembership,
+        getUser: unavailable,
+      },
+      sessions: { readAuthenticatedSession: unavailable, getSession: unavailable },
+      securityLifetimes: {
+        ucpAccessTokenTtlMs: 600_000,
+        ucpRefreshTokenTtlMs: 86_400_000,
+        ucpAuthorizationCodeTtlMs: 60_000,
+      },
+    };
+    let mounted: unknown;
+    const getAuth = vi.fn(() => mounted);
+    const service = authServer.createMountedConnectorOAuthService(getAuth, { connectorRedirectUris: [callback] });
+    for (const input of [
+      { ...registration, redirect_uri: callback + "?unlisted=1" },
+      { ...registration, scope: "ucp:checkout" },
+      { ...registration, token_endpoint_auth_method: "client_secret_basic" },
+      { ...registration, extra: true },
+    ]) {
+      await expect(service.register(input)).rejects.toMatchObject({ code: "invalid-request" });
+    }
+    expect(getAuth).not.toHaveBeenCalled();
+
+    for (const invalidMount of [
+      undefined,
+      null,
+      { db: port.db },
+      { ...port, db: { query: "invalid" } },
+      { ...port, pool: {} },
+      { ...port, auth: { issueOpaqueToken: unavailable } },
+      { ...port, identity: { ...port.identity, listGrantedAccountCapabilities: "invalid" } },
+      { ...port, sessions: { readAuthenticatedSession: unavailable } },
+      { ...port, securityLifetimes: { ...port.securityLifetimes, ucpAccessTokenTtlMs: Infinity } },
+    ]) {
+      mounted = invalidMount;
+      await expect(service.register(registration)).rejects.toThrow("Connector authentication is unavailable.");
+    }
+    expect(query).not.toHaveBeenCalled();
+
+    mounted = port;
+    const registered = await service.register(registration);
+    expect(registered).toEqual({ ...registration, client_id: expect.stringMatching(/^cc_client_/) });
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("INSERT INTO auth_connector_clients"), [
+      registered.client_id,
+      callback,
+      expect.any(String),
+    ]);
+    expect(query.mock.contexts[0]).toBe(port.db);
+    await expect(service.hasMembership("user_synthetic", "account_synthetic")).resolves.toBe(false);
+    expect(getMembership).toHaveBeenCalledExactlyOnceWith("user_synthetic", "account_synthetic");
+    expect(getMembership.mock.contexts[0]).toBe(port.identity);
+    expect(unavailable).not.toHaveBeenCalled();
   });
 });

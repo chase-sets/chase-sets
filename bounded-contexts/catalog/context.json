@@ -66,7 +66,54 @@
   ],
   "contextName": "catalog",
   "packageName": "@chase-sets/catalog",
-  "localeCatalogs": ["contracts/localization/locales/en/catalog.ts"],
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/alias-equivalence/ui/localization/locales/en/evidence-labels.ts",
+    "bounded-contexts/catalog/features/attention-queue/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/blueprints/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/blueprints/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/catalog-items/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/catalog-items/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/catalog-items/ui/localization/locales/en/realtime.ts",
+    "bounded-contexts/catalog/features/categories/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/categories/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/components/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/components/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/dimensions/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/dimensions/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/dimensions/ui/localization/locales/en/list-filters.ts",
+    "bounded-contexts/catalog/features/display-templates/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/display-templates/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/fields/ui/localization/locales/en/list-filters.ts",
+    "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/operator-session/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/provider-scope-discovery/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/scope-coverage.ts",
+    "bounded-contexts/catalog/features/reference-data/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/reference-data/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/scope-registry/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/scope-sync-batches/ui/localization/locales/en.ts",
+    "bounded-contexts/catalog/features/scope-sync-batches/ui/localization/locales/en/count.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/alias-review.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/api-detail-mapping.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/control-plane.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/count-spend.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/scope-alias-review.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/scope-detail.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/scope-landing.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-health-copy.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-operations.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-profile-validation.ts",
+    "bounded-contexts/catalog/features/source-observations/ui/localization/locales/en/workbench-provider-detail.ts",
+    "bounded-contexts/catalog/support/authoring-support/localization/locales/en.ts",
+    "bounded-contexts/catalog/support/shell-support/localization/locales/en/shell.ts",
+    "bounded-contexts/catalog/support/shell-support/localization/locales/en/boolean-filters.ts"
+  ],
   "ownedNouns": [
     "catalog-item",
     "category",
@@ -115,13 +162,20 @@
     "projection-support",
     "realtime-support",
     "request-support",
-    "route-support",
     "runtime-support",
     "seed-support",
     "shell-support",
     "test-support"
   ],
-  "publicExports": [".", "./client", "./context", "./routes/*", "./server", "./test-support", "./web"],
+  "publicExports": [
+    ".",
+    "./client",
+    "./context",
+    "./routes/*",
+    "./server",
+    "./test-support",
+    "./web"
+  ],
   "allowedContextDependencies": [],
   "seedRequirements": [],
   "hostPorts": [
@@ -151,8 +205,12 @@
       "purpose": "Emits bounded Catalog Integration Control Plane telemetry for provider option queries, integration jobs, and bulk review work units."
     }
   ],
-  "apiDeployables": ["platform-api"],
-  "runtimeDeployables": ["platform-worker"],
+  "apiDeployables": [
+    "platform-api"
+  ],
+  "runtimeDeployables": [
+    "platform-worker"
+  ],
   "apiMounts": [
     {
       "mountPath": "/api/catalog",
@@ -161,37 +219,81 @@
       "readFreshnessRoutes": [
         {
           "routePath": "/items/:id",
-          "methods": ["GET", "HEAD"],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
           "dependencies": [
-            { "readModelTable": "catalog_admin_catalog_item_detail_pages" },
-            { "projectionName": "catalog-admin-catalog-item-projection" },
-            { "readModelTable": "catalog_items" },
-            { "readModelTable": "catalog_fields" },
-            { "readModelTable": "catalog_display_templates" },
-            { "readModelTable": "catalog_item_aliases" },
-            { "readModelTable": "catalog_reference_record_aliases" }
+            {
+              "readModelTable": "catalog_admin_catalog_item_detail_pages"
+            },
+            {
+              "projectionName": "catalog-admin-catalog-item-projection"
+            },
+            {
+              "readModelTable": "catalog_items"
+            },
+            {
+              "readModelTable": "catalog_fields"
+            },
+            {
+              "readModelTable": "catalog_display_templates"
+            },
+            {
+              "readModelTable": "catalog_item_aliases"
+            },
+            {
+              "readModelTable": "catalog_reference_record_aliases"
+            }
           ]
         },
         {
           "routePath": "/items",
-          "methods": ["GET", "HEAD"],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
           "dependencies": [
-            { "readModelTable": "catalog_admin_catalog_item_list_pages" },
-            { "readModelTable": "catalog_external_product_references" },
-            { "readModelTable": "catalog_external_catalog_item_references" },
-            { "readModelTable": "catalog_admin_catalog_item_detail_pages" },
-            { "readModelTable": "catalog_blueprints" }
+            {
+              "readModelTable": "catalog_admin_catalog_item_list_pages"
+            },
+            {
+              "readModelTable": "catalog_external_product_references"
+            },
+            {
+              "readModelTable": "catalog_external_catalog_item_references"
+            },
+            {
+              "readModelTable": "catalog_admin_catalog_item_detail_pages"
+            },
+            {
+              "readModelTable": "catalog_blueprints"
+            }
           ]
         },
         {
           "routePath": "/product-contents/containers/:id",
-          "methods": ["GET", "HEAD"],
-          "dependencies": [{ "readModelTable": "catalog_resolved_product_contents" }]
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "readModelTable": "catalog_resolved_product_contents"
+            }
+          ]
         },
         {
           "routePath": "/product-contents/contained/:id",
-          "methods": ["GET", "HEAD"],
-          "dependencies": [{ "readModelTable": "catalog_resolved_product_contents" }]
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "readModelTable": "catalog_resolved_product_contents"
+            }
+          ]
         }
       ]
     },
@@ -212,13 +314,17 @@
         "catalog.catalog-item.category-removed"
       ],
       "order": 100,
-      "reactionHandlerSetNames": ["catalog-product-measure-resolution"]
+      "reactionHandlerSetNames": [
+        "catalog-product-measure-resolution"
+      ]
     }
   ],
   "projectionGroups": [
     {
       "projectionName": "catalog-item-projection",
-      "sourceContextNames": ["catalog"],
+      "sourceContextNames": [
+        "catalog"
+      ],
       "ownedTables": [
         "catalog_items",
         "catalog_external_catalog_item_references",
@@ -230,14 +336,21 @@
     },
     {
       "projectionName": "catalog-admin-catalog-item-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_admin_catalog_item_list_pages", "catalog_admin_catalog_item_detail_pages"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_admin_catalog_item_list_pages",
+        "catalog_admin_catalog_item_detail_pages"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "catalog-source-observation-projection",
-      "sourceContextNames": ["catalog"],
+      "sourceContextNames": [
+        "catalog"
+      ],
       "ownedTables": [
         "catalog_source_observations",
         "catalog_source_observation_integration_scope_summaries",
@@ -249,65 +362,100 @@
     },
     {
       "projectionName": "catalog-product-contents-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_resolved_product_contents"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_resolved_product_contents"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "catalog-scope-registry-projection",
-      "sourceContextNames": ["catalog"],
+      "sourceContextNames": [
+        "catalog"
+      ],
       "projectionRevision": 2,
-      "ownedTables": ["catalog_scope_records"],
+      "ownedTables": [
+        "catalog_scope_records"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "catalog-provider-scope-mapping-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_provider_scope_mappings"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_provider_scope_mappings"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "catalog-attention-dismissal-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_attention_dismissals"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_attention_dismissals"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "catalog-field-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_fields"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_fields"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "catalog-display-template-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_display_templates"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_display_templates"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "catalog-alias-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_item_aliases", "catalog_reference_record_aliases"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_item_aliases",
+        "catalog_reference_record_aliases"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "catalog-blueprint-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["catalog_blueprints"],
+      "sourceContextNames": [
+        "catalog"
+      ],
+      "ownedTables": [
+        "catalog_blueprints"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "catalog-product-measure-resolution",
       "handlerKind": "reaction",
-      "sourceContextNames": ["catalog"],
+      "sourceContextNames": [
+        "catalog"
+      ],
       "ownedTables": [],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
@@ -315,93 +463,344 @@
   ],
   "mcpCapabilities": {
     "tools": [
-      { "name": "catalog.archive-blueprint", "ownerSlice": "blueprints" },
-      { "name": "catalog.attach-component", "ownerSlice": "blueprints" },
-      { "name": "catalog.confirm-bulk-blueprint-lifecycle", "ownerSlice": "blueprints" },
-      { "name": "catalog.create-blueprint", "ownerSlice": "blueprints" },
-      { "name": "catalog.deprecate-blueprint", "ownerSlice": "blueprints" },
-      { "name": "catalog.detach-component", "ownerSlice": "blueprints" },
-      { "name": "catalog.get-authoring-job", "ownerSlice": "blueprints" },
-      { "name": "catalog.get-blueprint", "ownerSlice": "blueprints" },
-      { "name": "catalog.list-blueprints", "ownerSlice": "blueprints" },
-      { "name": "catalog.preview-bulk-blueprint-lifecycle", "ownerSlice": "blueprints" },
-      { "name": "catalog.publish-blueprint", "ownerSlice": "blueprints" },
-      { "name": "catalog.revise-blueprint", "ownerSlice": "blueprints" },
-      { "name": "catalog.set-blueprint-dimensions", "ownerSlice": "blueprints" },
-      { "name": "catalog.set-blueprint-fields", "ownerSlice": "blueprints" },
-      { "name": "catalog.set-blueprint-product-resolution-rules", "ownerSlice": "blueprints" },
-      { "name": "catalog.archive-category", "ownerSlice": "categories" },
-      { "name": "catalog.confirm-bulk-category-lifecycle", "ownerSlice": "categories" },
-      { "name": "catalog.create-category", "ownerSlice": "categories" },
-      { "name": "catalog.deprecate-category", "ownerSlice": "categories" },
-      { "name": "catalog.get-category", "ownerSlice": "categories" },
-      { "name": "catalog.list-categories", "ownerSlice": "categories" },
-      { "name": "catalog.preview-bulk-category-lifecycle", "ownerSlice": "categories" },
-      { "name": "catalog.publish-category", "ownerSlice": "categories" },
-      { "name": "catalog.revise-category", "ownerSlice": "categories" },
-      { "name": "catalog.list-provider-refresh-schedules", "ownerSlice": "provider-scope-discovery" },
-      { "name": "catalog.run-provider-refresh", "ownerSlice": "provider-scope-discovery" },
-      { "name": "catalog.pause-provider-refresh", "ownerSlice": "provider-scope-discovery" },
-      { "name": "catalog.resume-provider-refresh", "ownerSlice": "provider-scope-discovery" },
-      { "name": "catalog.list-scope-observations", "ownerSlice": "provider-scope-discovery" },
-      { "name": "catalog.list-scope-record-proposals", "ownerSlice": "provider-scope-discovery" },
-      { "name": "catalog.create-reference-record", "ownerSlice": "reference-data" },
-      { "name": "catalog.publish-reference-record", "ownerSlice": "reference-data" },
-      { "name": "catalog.list-scope-records", "ownerSlice": "scope-registry" },
-      { "name": "catalog.get-scope-record", "ownerSlice": "scope-registry" },
-      { "name": "catalog.get-scope-mapping-inbox", "ownerSlice": "provider-scope-mapping" },
-      { "name": "catalog.get-scope-coverage", "ownerSlice": "provider-scope-mapping" },
-      { "name": "catalog.propose-scope-mapping", "ownerSlice": "provider-scope-mapping" },
-      { "name": "catalog.review-scope-mappings", "ownerSlice": "provider-scope-mapping" },
-      { "name": "catalog.preview-scope-sync-batch", "ownerSlice": "scope-sync-batches" },
-      { "name": "catalog.confirm-scope-sync-batch", "ownerSlice": "scope-sync-batches" },
-      { "name": "catalog.get-scope-sync-batch", "ownerSlice": "scope-sync-batches" },
-      { "name": "catalog.cancel-scope-sync-batch", "ownerSlice": "scope-sync-batches" },
-      { "name": "catalog.resume-scope-sync-batch", "ownerSlice": "scope-sync-batches" },
-      { "name": "catalog.retry-scope-sync-unit", "ownerSlice": "scope-sync-batches" },
-      { "name": "catalog.list-source-observations", "ownerSlice": "source-observations" },
-      { "name": "catalog.archive-item", "ownerSlice": "catalog-items" },
-      { "name": "catalog.assign-blueprint", "ownerSlice": "catalog-items" },
-      { "name": "catalog.assign-category", "ownerSlice": "catalog-items" },
-      { "name": "catalog.clear-field-value", "ownerSlice": "catalog-items" },
-      { "name": "catalog.clear-image-fallback", "ownerSlice": "catalog-items" },
-      { "name": "catalog.confirm-bulk-catalog-item-edit", "ownerSlice": "catalog-items" },
-      { "name": "catalog.confirm-bulk-catalog-item-lifecycle", "ownerSlice": "catalog-items" },
-      { "name": "catalog.confirm-bulk-publish-catalog-items", "ownerSlice": "catalog-items" },
-      { "name": "catalog.create-item", "ownerSlice": "catalog-items" },
-      { "name": "catalog.get-item", "ownerSlice": "catalog-items" },
-      { "name": "catalog.link-external-catalog-item-reference", "ownerSlice": "catalog-items" },
-      { "name": "catalog.link-external-product-reference", "ownerSlice": "catalog-items" },
-      { "name": "catalog.list-fields", "ownerSlice": "fields" },
-      { "name": "catalog.list-product-containers-for-contained", "ownerSlice": "product-contents" },
-      { "name": "catalog.list-product-content-inclusion-policies", "ownerSlice": "product-contents" },
-      { "name": "catalog.list-product-content-types", "ownerSlice": "product-contents" },
-      { "name": "catalog.list-product-contents-for-container", "ownerSlice": "product-contents" },
-      { "name": "catalog.list-reference-records", "ownerSlice": "reference-data" },
-      { "name": "catalog.preview-bulk-catalog-item-edit", "ownerSlice": "catalog-items" },
-      { "name": "catalog.preview-bulk-catalog-item-lifecycle", "ownerSlice": "catalog-items" },
-      { "name": "catalog.preview-bulk-publish-catalog-items", "ownerSlice": "catalog-items" },
-      { "name": "catalog.publish-item", "ownerSlice": "catalog-items" },
-      { "name": "catalog.remove-category", "ownerSlice": "catalog-items" },
-      { "name": "catalog.remove-draft-item", "ownerSlice": "catalog-items" },
-      { "name": "catalog.replace-product-contents", "ownerSlice": "product-contents" },
-      { "name": "catalog.revise-item-metadata", "ownerSlice": "catalog-items" },
-      { "name": "catalog.search-items", "ownerSlice": "catalog-items" },
-      { "name": "catalog.set-field-value", "ownerSlice": "catalog-items" },
-      { "name": "catalog.set-image-fallback", "ownerSlice": "catalog-items" },
-      { "name": "catalog.set-image-urls", "ownerSlice": "catalog-items" },
-      { "name": "catalog.set-tags", "ownerSlice": "catalog-items" },
-      { "name": "catalog.unlink-external-catalog-item-reference", "ownerSlice": "catalog-items" },
-      { "name": "catalog.unlink-external-product-reference", "ownerSlice": "catalog-items" }
+      {
+        "name": "catalog.archive-blueprint",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.attach-component",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.confirm-bulk-blueprint-lifecycle",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.create-blueprint",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.deprecate-blueprint",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.detach-component",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.get-authoring-job",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.get-blueprint",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.list-blueprints",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.preview-bulk-blueprint-lifecycle",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.publish-blueprint",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.revise-blueprint",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.set-blueprint-dimensions",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.set-blueprint-fields",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.set-blueprint-product-resolution-rules",
+        "ownerSlice": "blueprints"
+      },
+      {
+        "name": "catalog.archive-category",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.confirm-bulk-category-lifecycle",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.create-category",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.deprecate-category",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.get-category",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.list-categories",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.preview-bulk-category-lifecycle",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.publish-category",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.revise-category",
+        "ownerSlice": "categories"
+      },
+      {
+        "name": "catalog.list-provider-refresh-schedules",
+        "ownerSlice": "provider-scope-discovery"
+      },
+      {
+        "name": "catalog.run-provider-refresh",
+        "ownerSlice": "provider-scope-discovery"
+      },
+      {
+        "name": "catalog.pause-provider-refresh",
+        "ownerSlice": "provider-scope-discovery"
+      },
+      {
+        "name": "catalog.resume-provider-refresh",
+        "ownerSlice": "provider-scope-discovery"
+      },
+      {
+        "name": "catalog.list-scope-observations",
+        "ownerSlice": "provider-scope-discovery"
+      },
+      {
+        "name": "catalog.list-scope-record-proposals",
+        "ownerSlice": "provider-scope-discovery"
+      },
+      {
+        "name": "catalog.create-reference-record",
+        "ownerSlice": "reference-data"
+      },
+      {
+        "name": "catalog.publish-reference-record",
+        "ownerSlice": "reference-data"
+      },
+      {
+        "name": "catalog.list-scope-records",
+        "ownerSlice": "scope-registry"
+      },
+      {
+        "name": "catalog.get-scope-record",
+        "ownerSlice": "scope-registry"
+      },
+      {
+        "name": "catalog.get-scope-mapping-inbox",
+        "ownerSlice": "provider-scope-mapping"
+      },
+      {
+        "name": "catalog.get-scope-coverage",
+        "ownerSlice": "provider-scope-mapping"
+      },
+      {
+        "name": "catalog.propose-scope-mapping",
+        "ownerSlice": "provider-scope-mapping"
+      },
+      {
+        "name": "catalog.review-scope-mappings",
+        "ownerSlice": "provider-scope-mapping"
+      },
+      {
+        "name": "catalog.preview-scope-sync-batch",
+        "ownerSlice": "scope-sync-batches"
+      },
+      {
+        "name": "catalog.confirm-scope-sync-batch",
+        "ownerSlice": "scope-sync-batches"
+      },
+      {
+        "name": "catalog.get-scope-sync-batch",
+        "ownerSlice": "scope-sync-batches"
+      },
+      {
+        "name": "catalog.cancel-scope-sync-batch",
+        "ownerSlice": "scope-sync-batches"
+      },
+      {
+        "name": "catalog.resume-scope-sync-batch",
+        "ownerSlice": "scope-sync-batches"
+      },
+      {
+        "name": "catalog.retry-scope-sync-unit",
+        "ownerSlice": "scope-sync-batches"
+      },
+      {
+        "name": "catalog.list-source-observations",
+        "ownerSlice": "source-observations"
+      },
+      {
+        "name": "catalog.archive-item",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.assign-blueprint",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.assign-category",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.clear-field-value",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.clear-image-fallback",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.confirm-bulk-catalog-item-edit",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.confirm-bulk-catalog-item-lifecycle",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.confirm-bulk-publish-catalog-items",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.create-item",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.get-item",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.link-external-catalog-item-reference",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.link-external-product-reference",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.list-fields",
+        "ownerSlice": "fields"
+      },
+      {
+        "name": "catalog.list-product-containers-for-contained",
+        "ownerSlice": "product-contents"
+      },
+      {
+        "name": "catalog.list-product-content-inclusion-policies",
+        "ownerSlice": "product-contents"
+      },
+      {
+        "name": "catalog.list-product-content-types",
+        "ownerSlice": "product-contents"
+      },
+      {
+        "name": "catalog.list-product-contents-for-container",
+        "ownerSlice": "product-contents"
+      },
+      {
+        "name": "catalog.list-reference-records",
+        "ownerSlice": "reference-data"
+      },
+      {
+        "name": "catalog.preview-bulk-catalog-item-edit",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.preview-bulk-catalog-item-lifecycle",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.preview-bulk-publish-catalog-items",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.publish-item",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.remove-category",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.remove-draft-item",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.replace-product-contents",
+        "ownerSlice": "product-contents"
+      },
+      {
+        "name": "catalog.revise-item-metadata",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.search-items",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.set-field-value",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.set-image-fallback",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.set-image-urls",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.set-tags",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.unlink-external-catalog-item-reference",
+        "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.unlink-external-product-reference",
+        "ownerSlice": "catalog-items"
+      }
     ],
     "resources": []
   },
   "agentCoverage": {
     "blueprints": {
-      "tools": ["catalog.list-blueprints", "catalog.create-blueprint", "catalog.preview-bulk-blueprint-lifecycle", "catalog.confirm-bulk-blueprint-lifecycle", "catalog.get-authoring-job"]
+      "tools": [
+        "catalog.list-blueprints",
+        "catalog.create-blueprint",
+        "catalog.preview-bulk-blueprint-lifecycle",
+        "catalog.confirm-bulk-blueprint-lifecycle",
+        "catalog.get-authoring-job"
+      ]
     },
     "blueprints-detail": {
-      "tools": ["catalog.get-blueprint", "catalog.publish-blueprint", "catalog.deprecate-blueprint", "catalog.archive-blueprint", "catalog.revise-blueprint", "catalog.attach-component", "catalog.detach-component", "catalog.set-blueprint-product-resolution-rules", "catalog.set-blueprint-fields", "catalog.set-blueprint-dimensions"]
+      "tools": [
+        "catalog.get-blueprint",
+        "catalog.publish-blueprint",
+        "catalog.deprecate-blueprint",
+        "catalog.archive-blueprint",
+        "catalog.revise-blueprint",
+        "catalog.attach-component",
+        "catalog.detach-component",
+        "catalog.set-blueprint-product-resolution-rules",
+        "catalog.set-blueprint-fields",
+        "catalog.set-blueprint-dimensions"
+      ]
     },
     "catalog-items": {
       "tools": [
@@ -447,31 +846,85 @@
       ]
     },
     "categories": {
-      "tools": ["catalog.list-categories", "catalog.create-category", "catalog.preview-bulk-category-lifecycle", "catalog.confirm-bulk-category-lifecycle", "catalog.get-authoring-job"]
+      "tools": [
+        "catalog.list-categories",
+        "catalog.create-category",
+        "catalog.preview-bulk-category-lifecycle",
+        "catalog.confirm-bulk-category-lifecycle",
+        "catalog.get-authoring-job"
+      ]
     },
     "categories-detail": {
-      "tools": ["catalog.get-category", "catalog.publish-category", "catalog.deprecate-category", "catalog.archive-category", "catalog.revise-category"]
+      "tools": [
+        "catalog.get-category",
+        "catalog.publish-category",
+        "catalog.deprecate-category",
+        "catalog.archive-category",
+        "catalog.revise-category"
+      ]
     },
-    "components": { "pending": "#9238" },
-    "components-detail": { "pending": "#9238" },
-    "dimensions": { "pending": "#9238" },
-    "dimensions-detail": { "pending": "#9238" },
-    "display-templates": { "pending": "#9238" },
-    "display-templates-detail": { "pending": "#9238" },
-    "fields": { "pending": "#9238" },
-    "fields-detail": { "pending": "#9238" },
-    "reference-types": { "pending": "#9238" },
-    "reference-types-detail": { "pending": "#9238" },
-    "reference-records": { "pending": "#9238" },
-    "reference-records-detail": { "pending": "#9238" },
-    "integrations": { "pending": "#9238" },
-    "provider-detail": { "pending": "#9822" },
-    "integrations-governance": { "pending": "#9238" },
-    "integrations-settings": { "pending": "#9238" },
-    "integrations-health": { "pending": "#9238" },
-    "integrations-observation-evidence": { "pending": "#9238" },
-    "source-observations-detail": { "pending": "#9238" },
-    "scope-coverage": { "tools": ["catalog.get-scope-mapping-inbox"] },
+    "components": {
+      "pending": "#9238"
+    },
+    "components-detail": {
+      "pending": "#9238"
+    },
+    "dimensions": {
+      "pending": "#9238"
+    },
+    "dimensions-detail": {
+      "pending": "#9238"
+    },
+    "display-templates": {
+      "pending": "#9238"
+    },
+    "display-templates-detail": {
+      "pending": "#9238"
+    },
+    "fields": {
+      "pending": "#9238"
+    },
+    "fields-detail": {
+      "pending": "#9238"
+    },
+    "reference-types": {
+      "pending": "#9238"
+    },
+    "reference-types-detail": {
+      "pending": "#9238"
+    },
+    "reference-records": {
+      "pending": "#9238"
+    },
+    "reference-records-detail": {
+      "pending": "#9238"
+    },
+    "integrations": {
+      "pending": "#9238"
+    },
+    "provider-detail": {
+      "pending": "#9822"
+    },
+    "integrations-governance": {
+      "pending": "#9238"
+    },
+    "integrations-settings": {
+      "pending": "#9238"
+    },
+    "integrations-health": {
+      "pending": "#9238"
+    },
+    "integrations-observation-evidence": {
+      "pending": "#9238"
+    },
+    "source-observations-detail": {
+      "pending": "#9238"
+    },
+    "scope-coverage": {
+      "tools": [
+        "catalog.get-scope-mapping-inbox"
+      ]
+    },
     "scope-coverage-detail": {
       "tools": [
         "catalog.get-scope-coverage",
@@ -479,9 +932,15 @@
         "catalog.propose-scope-mapping"
       ]
     },
-    "scope-landing": { "pending": "#9685" },
-    "scope-sync-batches": { "pending": "#9822" },
-    "scope-detail": { "pending": "#9822" }
+    "scope-landing": {
+      "pending": "#9685"
+    },
+    "scope-sync-batches": {
+      "pending": "#9822"
+    },
+    "scope-detail": {
+      "pending": "#9822"
+    }
   },
   "deployableContributions": [
     {
@@ -740,7 +1199,9 @@
       "href": "/dimensions",
       "order": 10,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -752,7 +1213,9 @@
       "href": "/fields",
       "order": 20,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -764,7 +1227,9 @@
       "href": "/components",
       "order": 30,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -776,7 +1241,9 @@
       "href": "/blueprints",
       "order": 40,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -788,7 +1255,9 @@
       "href": "/categories",
       "order": 50,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -800,7 +1269,9 @@
       "href": "/catalog-items",
       "order": 60,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -812,7 +1283,9 @@
       "href": "/display-templates",
       "order": 62,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -824,7 +1297,9 @@
       "href": "/reference-records",
       "order": 65,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -836,7 +1311,9 @@
       "href": "/scopes",
       "order": 67,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -848,7 +1325,9 @@
       "href": "/scope-coverage",
       "order": 68,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog"
     },
     {
@@ -859,7 +1338,9 @@
       "icon": "rocket",
       "order": 70,
       "visibility": "signed-in",
-      "requiredPermissions": ["catalog.view"],
+      "requiredPermissions": [
+        "catalog.view"
+      ],
       "section": "catalog",
       "children": [
         {
@@ -869,7 +1350,9 @@
           "href": "/integrations",
           "order": 10,
           "visibility": "signed-in",
-          "requiredPermissions": ["catalog.view"]
+          "requiredPermissions": [
+            "catalog.view"
+          ]
         },
         {
           "key": "integrations-settings",
@@ -878,7 +1361,9 @@
           "href": "/integrations/settings",
           "order": 30,
           "visibility": "signed-in",
-          "requiredPermissions": ["catalog.view"]
+          "requiredPermissions": [
+            "catalog.view"
+          ]
         },
         {
           "key": "integrations-health",
@@ -887,7 +1372,9 @@
           "href": "/integrations/health",
           "order": 40,
           "visibility": "signed-in",
-          "requiredPermissions": ["catalog.view"]
+          "requiredPermissions": [
+            "catalog.view"
+          ]
         }
       ]
     }
@@ -896,47 +1383,69 @@
     "alias-equivalence": {
       "classification": "slice",
       "purpose": "Own Catalog Alias persistence: typed alias candidates from Source Observations and accepted aliases for Catalog Items and Reference Records, with review-state lifecycle and revocation.",
-      "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "source-observations",
+        "Internal catalog module composition"
+      ]
     },
     "attention-queue": {
       "classification": "slice",
       "purpose": "Own the unified needs-you attention queue for the catalog control plane: a composite read model over unmapped provider-scope-mapping records, source-observations merge candidates and import jobs, provider health, pending alias-equivalence candidates, and stale scope-record syncs, plus the dismiss/defer aggregate that parks and ages items back in.",
-      "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "source-observations",
+        "Internal catalog module composition"
+      ]
     },
     "blueprints": {
       "classification": "slice",
       "purpose": "Own blueprints feature behavior, read models, and UI contracts for the catalog context.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "catalog-items": {
       "classification": "slice",
       "purpose": "Own catalog-items feature behavior, read models, and UI contracts for the catalog context.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "categories": {
       "classification": "slice",
       "purpose": "Own categories feature behavior, read models, and UI contracts for the catalog context.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "components": {
       "classification": "slice",
       "purpose": "Own components feature behavior, read models, and UI contracts for the catalog context.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "dimensions": {
       "classification": "slice",
       "purpose": "Own dimensions feature behavior, read models, and UI contracts for the catalog context.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "fields": {
       "classification": "slice",
       "purpose": "Own fields feature behavior, read models, and UI contracts for the catalog context.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "display-templates": {
       "classification": "slice",
       "purpose": "Own Catalog display title and subtitle template policy so display identity derives from Fields, Reference Records, Categories, Blueprints, and scoped overrides.",
-      "expectedConsumers": ["catalog-items", "source-observations", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "catalog-items",
+        "source-observations",
+        "Internal catalog module composition"
+      ]
     },
     "operator-session": {
       "classification": "slice",
@@ -959,32 +1468,52 @@
     "product-contents": {
       "classification": "slice",
       "purpose": "Own Catalog Product Contents configuration, resolved product-to-product containment facts, and forward/reverse read models.",
-      "expectedConsumers": ["Internal catalog module composition", "Discovery product contents projections"]
+      "expectedConsumers": [
+        "Internal catalog module composition",
+        "Discovery product contents projections"
+      ]
     },
     "scope-registry": {
       "classification": "slice",
       "purpose": "Own canonical Catalog Scope Records derived from Reference Records for product-line, series, expansion, and set sync identity.",
-      "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "source-observations",
+        "Internal catalog module composition"
+      ]
     },
     "provider-scope-mapping": {
       "classification": "slice",
       "purpose": "Own reviewed provider execution coordinates that map one provider unit to one canonical Catalog Scope Record.",
-      "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "source-observations",
+        "Internal catalog module composition"
+      ]
     },
     "scope-sync-state": {
       "classification": "slice",
       "purpose": "Own durable per-(Catalog sync scope, provider unit) sync state that survives across sync runs, so a scope page can show who settled/failed/never-synced and a failed provider can be retried without re-running the whole scope.",
-      "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "source-observations",
+        "Internal catalog module composition"
+      ]
     },
     "scope-sync-batches": {
       "classification": "slice",
       "purpose": "Own server-resolved Scope Sync Batch previews, stale-evidence confirmation, bounded durable progress, and recovery over existing Catalog Sync Runs.",
-      "expectedConsumers": ["source-observations", "routes", "Internal catalog module composition"]
+      "expectedConsumers": [
+        "source-observations",
+        "routes",
+        "Internal catalog module composition"
+      ]
     },
     "completion-report": {
       "classification": "slice",
       "purpose": "Own the versioned Production Catalog Completion Report contract, the read-model reconciliation query, and the deterministic completeness verifier that gates launch on a frozen Scope Sync Batch manifest.",
-      "expectedConsumers": ["scope-sync-batches", "source-observations", "Retained ops completion verifier"]
+      "expectedConsumers": [
+        "scope-sync-batches",
+        "source-observations",
+        "Retained ops completion verifier"
+      ]
     },
     "provider-scope-discovery": {
       "classification": "slice",
@@ -999,12 +1528,16 @@
     "source-observations": {
       "classification": "slice",
       "purpose": "Own provider source observations, review workflow, and promotion of candidate provider facts into canonical Catalog Items.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "reference-data": {
       "classification": "slice",
       "purpose": "Own reference types and reference records that attach rich reusable facts to catalog item field values.",
-      "expectedConsumers": ["Internal catalog module composition"]
+      "expectedConsumers": [
+        "Internal catalog module composition"
+      ]
     },
     "authoring-support": {
       "classification": "support",
@@ -1041,9 +1574,6 @@
         "components",
         "dimensions",
         "display-templates",
-        "fields",
-        "product-measures",
-        "reference-data",
         "source-observations"
       ]
     },
@@ -1066,18 +1596,34 @@
     "realtime-support": {
       "classification": "support",
       "purpose": "Provide Catalog-owned SSE topic contracts and projection patch factories for admin projection refresh outside deployables.",
-      "expectedConsumers": ["projection-support", "routes", "Deployable realtime composition for Catalog"]
+      "expectedConsumers": [
+        "blueprints",
+        "catalog-items",
+        "categories",
+        "components",
+        "dimensions",
+        "display-templates",
+        "fields",
+        "reference-data"
+      ]
     },
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
-      "expectedConsumers": ["Multiple catalog slices", "Deployable composition for catalog"],
+      "expectedConsumers": [
+        "blueprints",
+        "catalog-items",
+        "categories",
+        "components",
+        "dimensions",
+        "display-templates",
+        "fields",
+        "provider-scope-mapping",
+        "reference-data",
+        "scope-sync-batches",
+        "source-observations"
+      ],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide admin integrations route loader/action modules that orchestrate Catalog source observation workflows without mixing route adapters into shell support.",
-      "expectedConsumers": ["routes"]
     },
     "runtime-support": {
       "classification": "support",
@@ -1107,6 +1653,8 @@
       "classification": "support",
       "purpose": "Provide reusable shell-support assets shared by catalog-owned features and admin shell composition.",
       "expectedConsumers": [
+        "alias-equivalence",
+        "attention-queue",
         "blueprints",
         "catalog-items",
         "categories",
@@ -1114,20 +1662,29 @@
         "dimensions",
         "display-templates",
         "fields",
+        "product-contents",
+        "provider-scope-discovery",
         "provider-scope-mapping",
         "reference-data",
+        "scope-registry",
+        "scope-sync-batches",
         "source-observations"
       ]
     },
     "test-support": {
       "classification": "support",
       "purpose": "Provide reusable test fixture builders shared by Catalog source-observation tests.",
-      "expectedConsumers": ["completion-report", "source-observations"]
+      "expectedConsumers": [
+        "completion-report",
+        "source-observations"
+      ]
     },
     "routes": {
       "classification": "routes",
       "purpose": "Expose catalog-owned route modules consumed by generated deployable adapters.",
-      "expectedConsumers": ["Generated deployable route adapters"]
+      "expectedConsumers": [
+        "Generated deployable route adapters"
+      ]
     },
     "seed-support": {
       "classification": "support",
@@ -1158,7 +1715,10 @@
         "p99Ms": 5000
       },
       "source": {
-        "routeIds": ["catalog-items-detail", "catalog-items"],
+        "routeIds": [
+          "catalog-items-detail",
+          "catalog-items"
+        ],
         "actions": [
           "Revise Catalog Item metadata, fields, categories, tags, images and references",
           "Publish, archive or bulk-edit Catalog Items"
@@ -1177,7 +1737,9 @@
           "catalog_item_aliases",
           "catalog_reference_record_aliases"
         ],
-        "projectionDependencies": ["catalog-admin-catalog-item-projection"],
+        "projectionDependencies": [
+          "catalog-admin-catalog-item-projection"
+        ],
         "freshnessDependencyReason": "Publication readiness reads catalog_item_display_identities, which the admin Catalog Item projector persists but does not own as a truncated table, so the route names that projection group directly.",
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
@@ -1201,8 +1763,13 @@
         "p99Ms": 5000
       },
       "source": {
-        "routeIds": ["catalog-items", "catalog-items-detail"],
-        "actions": ["Create, publish, archive or bulk-edit Catalog Items"],
+        "routeIds": [
+          "catalog-items",
+          "catalog-items-detail"
+        ],
+        "actions": [
+          "Create, publish, archive or bulk-edit Catalog Items"
+        ],
         "command": "Catalog Item commands returning catalog.catalog-item-api-command-snapshots"
       },
       "destination": {
@@ -1222,7 +1789,9 @@
         }
       },
       "proof": {
-        "tests": ["bounded-contexts/catalog/tests/catalog-item-read-freshness.test.ts"]
+        "tests": [
+          "bounded-contexts/catalog/tests/catalog-item-read-freshness.test.ts"
+        ]
       }
     },
     {
@@ -1236,14 +1805,18 @@
       },
       "source": {
         "routeId": "catalog-items-detail",
-        "actions": ["Replace or remove Product Contents"],
+        "actions": [
+          "Replace or remove Product Contents"
+        ],
         "command": "Product Contents commands returning catalog.product-contents-api-command-snapshots"
       },
       "destination": {
         "routeId": "catalog-items-detail",
         "apiContextName": "catalog",
         "apiRoutePath": "/product-contents/containers/:id",
-        "readModelTables": ["catalog_resolved_product_contents"],
+        "readModelTables": [
+          "catalog_resolved_product_contents"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "The Catalog Item detail page shows the command-returned Product Contents snapshot and refreshes the forward list through the browser client, which carries no receipt. A receipted API read returns the bounded 503 projection_freshness_timeout until the Product Contents projection reaches the receipt, and the caller retries while its receipt is valid."
@@ -1267,14 +1840,18 @@
       },
       "source": {
         "routeId": "catalog-items-detail",
-        "actions": ["Replace or remove Product Contents"],
+        "actions": [
+          "Replace or remove Product Contents"
+        ],
         "command": "Product Contents commands returning catalog.product-contents-api-command-snapshots"
       },
       "destination": {
         "routeId": "catalog-items-detail",
         "apiContextName": "catalog",
         "apiRoutePath": "/product-contents/contained/:id",
-        "readModelTables": ["catalog_resolved_product_contents"],
+        "readModelTables": [
+          "catalog_resolved_product_contents"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "The Catalog Item detail page refreshes the reverse Product Contents list through the browser client, which carries no receipt. A receipted API read returns the bounded 503 projection_freshness_timeout until the Product Contents projection reaches the receipt, and the caller retries while its receipt is valid."
@@ -1358,8 +1935,8 @@
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/cancel",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/resume",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H177ef9ab663a#1",
-        "route-action:bounded-contexts/catalog/support/route-support/admin-scope-sync-batches/scope-sync-batches-route.ts"
+        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1",
+        "route-action:bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.ts"
       ],
       "visibleDestination": {
         "routeId": "scope-sync-batches",
@@ -1376,8 +1953,26 @@
           "bounded-contexts/catalog/features/scope-sync-batches/api/count-capture-lifecycle.db.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/worker.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.db.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-scope-sync-batches/scope-sync-batches-route.test.ts",
+          "bounded-contexts/catalog/features/scope-sync-batches/ui/route-support/scope-sync-batches-route.test.ts",
           "bounded-contexts/catalog/features/scope-sync-batches/ui/scope-sync-batch-page.test.tsx"
+        ]
+      }
+    },
+    {
+      "id": "catalog.scope-sync-batch-no-provider-send-diagnostic",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /diagnostics/no-provider-send"
+      ],
+      "visibleDestination": {
+        "description": "The caller receives a one-scope planning diagnostic or a provider-send-required refusal directly, not a batch or confirmation token."
+      },
+      "proof": {
+        "authoritativeResponse": "The guarded planner supplies the status, counts, and blocker codes for the requested scope. A required provider send stops the diagnostic; neither outcome can confirm a batch.",
+        "tests": [
+          "bounded-contexts/catalog/features/scope-sync-batches/api/no-provider-send.test.ts"
         ]
       }
     },
@@ -1390,15 +1985,17 @@
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/pause",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/resume",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H830d297a76b5#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hc9bd09455201#1"
+        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hf75161b3140f#1",
+        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hc9bd09455201#1"
       ],
       "visibleDestination": {
         "description": "Provider refresh schedule pause/resume return the updated schedule row and run-now returns the per-provider run result; the providers surface then reloads the schedule read directly from the same catalog_provider_refresh_schedule table the command mutated, so no projection lag exists on the visible destination."
       },
       "proof": {
         "authoritativeResponse": "Pause and resume respond with the UPDATE ... RETURNING schedule row and run-now responds with the synchronous refresh result; the schedule list read is a direct read of the mutated table, never a projection. bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.db.test.ts proves a pause is visible on the immediately following schedule list read and that run outcomes land on the schedule row before the command returns.",
-        "tests": ["bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.db.test.ts"]
+        "tests": [
+          "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.db.test.ts"
+        ]
       }
     },
     {
@@ -1560,8 +2157,8 @@
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:DELETE /containers/:id",
         "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:PUT /containers/:id",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:DELETE Hd5857f664c2d#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:PUT H0c44af063b63#1"
+        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:DELETE He2d347a8a2ea#1",
+        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:PUT H9456904a8afa#1"
       ],
       "visibleDestination": {
         "routeId": "catalog-items-detail",
@@ -1661,28 +2258,28 @@
       "risk": "important",
       "strategy": "realtime-correction",
       "surfaces": [
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:PATCH H18b1dec8f36c#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H0be18cbb16a4#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H17cd86e76cd7#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H2ccae70b986c#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H4713b23308ae#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H49906495e168#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H8d43e99581ed#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H5f1753bd561a#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H6646e478f939#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H6c60f0691cb7#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H7503ecdfed3e#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H785a9293c67b#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H876c5e305fd2#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hefce8946403d#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H8ca59b7e95dc#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H8fb4eb8e717e#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST He563b1cdce47#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hc9176fca9b33#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hd82bcf180987#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST He3dad3268adf#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hfc8f3ecbaae5#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hfd5a82933793#1"
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:PATCH H18b1dec8f36c#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H0be18cbb16a4#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H17cd86e76cd7#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H2ccae70b986c#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H4713b23308ae#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H49906495e168#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H8d43e99581ed#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H5f1753bd561a#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H6646e478f939#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H6c60f0691cb7#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST Hdf30fbd63c8d#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H785a9293c67b#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H876c5e305fd2#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST Hefce8946403d#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H8ca59b7e95dc#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H8fb4eb8e717e#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST He563b1cdce47#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H4b4ff50a2014#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST Hd82bcf180987#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST He3dad3268adf#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST Hfc8f3ecbaae5#1",
+        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST Hfd5a82933793#1"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -1692,7 +2289,7 @@
         "fallback": "The client parses initial command-owned job/profile/review/preview snapshots, reconnects durable job streams with last-event-id, retries transient 429/503 stream overloads, and treats sync.required.snapshot as the authoritative durable job snapshot when a stream cannot replay all events. Non-stream workbench commands return the same scoped API snapshot directly.",
         "tests": [
           "bounded-contexts/catalog/support/shell-support/api/client.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
           "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
         ]
       }
@@ -1703,7 +2300,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/support/route-support/admin-integrations/integrations-action.ts"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/integrations-action.ts"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -1712,7 +2309,7 @@
       "proof": {
         "authoritativeResponse": "integrationsAction dispatches CatalogIntegrationsCommandResult snapshots from command handlers; promotion execution re-previews live context to suppress stale preview submissions, durable job commands return job ids/status, and actions clear stale preview/job context when a new command snapshot supersedes it.",
         "tests": [
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx",
+          "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx",
           "bounded-contexts/catalog/tests/catalog-admin-post-write-default-safe-contract.test.ts"
         ]
       }
@@ -1724,7 +2321,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/alias-equivalence/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H70c7da49db00#1"
+        "api-client:bounded-contexts/catalog/features/alias-equivalence/ui/client.ts:POST H70c7da49db00#1"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -1734,7 +2331,7 @@
         "authoritativeResponse": "The alias-review POST /commands route dispatches the #1905 AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands keyed by alias hash with the operator as actor, and responds from the command handler's evolved aggregate state (reviewStatus + version per applied alias hash). It reads every named candidate before any write and refuses the whole request if one is missing; an accept with eligibleOnly then applies only the candidates the review read model marks auto-accept eligible and lists the rest under skipped as not-eligible. The client dispatchCatalogAliasReviewCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the alias-review read model.",
         "tests": [
           "bounded-contexts/catalog/features/alias-equivalence/api/route.test.ts",
-          "bounded-contexts/catalog/tests/admin-integrations-route.test.tsx"
+          "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx"
         ]
       }
     },
@@ -1745,7 +2342,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/attention-queue/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST H739d2b8d9de5#1"
+        "api-client:bounded-contexts/catalog/features/attention-queue/ui/client.ts:POST H739d2b8d9de5#1"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -1755,7 +2352,7 @@
         "authoritativeResponse": "The attention-queue POST /commands route dispatches the DismissAttentionItem/DeferAttentionItem/RestoreAttentionItem aggregate commands keyed by the item key with the operator as actor, and responds from the command handler's evolved aggregate state (disposition + version). The client dispatchCatalogAttentionQueueCommand returns that committed snapshot directly, and the daily route action result stays on the import-to-promotion surface so the next loader re-reads the attention-queue read model.",
         "tests": [
           "bounded-contexts/catalog/features/attention-queue/api/route.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-integrations/attention-queue-command-handler.test.ts"
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts"
         ]
       }
     },
@@ -1767,8 +2364,8 @@
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /commands",
         "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /propose",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hdcd26315160c#1",
-        "api-client:bounded-contexts/catalog/support/shell-support/api/client.ts:POST Hfba4475095e7#1"
+        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST Hdcd26315160c#1",
+        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST H257d20a0ffe1#1"
       ],
       "visibleDestination": {
         "routeId": "scope-coverage-detail",
@@ -1776,7 +2373,9 @@
       },
       "proof": {
         "authoritativeResponse": "POST /commands dispatches AcceptProviderScopeMapping/RejectProviderScopeMapping/RevokeProviderScopeMapping keyed by mapping id with the operator as actor and responds from the command handler's evolved aggregate state; POST /propose dispatches ProposeProviderScopeMapping and optionally an immediate AcceptProviderScopeMapping, returning the final committed snapshot. Both client wrappers (dispatchProviderScopeMappingReviewCommand, proposeProviderScopeMapping) return that snapshot directly, and the inbox/coverage-detail pages call refresh() afterward to re-read the read model.",
-        "tests": ["bounded-contexts/catalog/features/provider-scope-mapping/api/route.test.ts"]
+        "tests": [
+          "bounded-contexts/catalog/features/provider-scope-mapping/api/route.test.ts"
+        ]
       }
     },
     {
@@ -1785,7 +2384,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-action.ts"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.ts"
       ],
       "visibleDestination": {
         "routeId": "scope-detail",
@@ -1794,8 +2393,8 @@
       "proof": {
         "authoritativeResponse": "The scope-detail route action dispatches the AcceptCatalogAlias/RejectCatalogAlias/RevokeCatalogAlias aggregate commands through the same alias-equivalence command endpoint the generic alias-review table uses, and returns the command outcome directly; defer is acknowledged without an aggregate write. The route stays on the scope-detail page after every command, so a full navigation re-runs the loader against the same scope.",
         "tests": [
-          "bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-action.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-scope-detail/scope-detail-loader.test.ts"
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-action.test.ts",
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-detail/scope-detail-loader.test.ts"
         ]
       }
     },
@@ -1805,7 +2404,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "route-action:bounded-contexts/catalog/routes/admin/scope-landing.tsx"
+        "route-action:bounded-contexts/catalog/features/source-observations/ui/routes/scope-landing.tsx"
       ],
       "visibleDestination": {
         "routeId": "scope-landing",
@@ -1816,14 +2415,22 @@
         "tests": [
           "bounded-contexts/catalog/tests/admin-scope-landing-route-action.test.tsx",
           "bounded-contexts/catalog/features/source-observations/ui/admin-control-plane/scope-landing/scope-landing-page.test.tsx",
-          "bounded-contexts/catalog/support/route-support/admin-scope-landing/scope-landing-loader.test.ts",
-          "bounded-contexts/catalog/support/route-support/admin-integrations/attention-queue-command-handler.test.ts",
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-scope-landing/scope-landing-loader.test.ts",
+          "bounded-contexts/catalog/features/source-observations/ui/route-support/admin-integrations/attention-queue-command-handler.test.ts",
           "bounded-contexts/catalog/tests/admin-integrations-route-governance.test.tsx",
           "bounded-contexts/catalog/tests/admin-integrations-route-action.test.tsx"
         ]
       }
     }
   ],
-  "apiRuntimeProfiles": ["landing", "proof", "public"],
-  "workerRuntimeProfiles": ["landing", "proof", "public"]
+  "apiRuntimeProfiles": [
+    "landing",
+    "proof",
+    "public"
+  ],
+  "workerRuntimeProfiles": [
+    "landing",
+    "proof",
+    "public"
+  ]
 }

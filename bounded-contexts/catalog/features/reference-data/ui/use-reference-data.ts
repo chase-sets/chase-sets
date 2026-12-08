@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useReferenceTypeList(query: string, initialData?: ListResponse<ReferenceType> | null) {
@@ -59,13 +60,13 @@ export function archiveReferenceType(id: string) {
   return api.archiveReferenceType<CommandResponse>(id);
 }
 
-export function previewBulkReferenceTypeLifecycle(action: string, selection: unknown) {
+export function previewBulkReferenceTypeLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkReferenceTypeLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkReferenceTypeLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkReferenceTypeLifecycle<BulkLifecycleResult>(action, selection, options);
@@ -109,13 +110,13 @@ export function archiveReferenceRecord(id: string) {
   return api.archiveReferenceRecord<CommandResponse>(id);
 }
 
-export function previewBulkReferenceRecordLifecycle(action: string, selection: unknown) {
+export function previewBulkReferenceRecordLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkReferenceRecordLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkReferenceRecordLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkReferenceRecordLifecycle<BulkLifecycleResult>(action, selection, options);

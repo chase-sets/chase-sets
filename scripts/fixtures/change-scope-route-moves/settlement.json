@@ -3,15 +3,18 @@
   "families": {
     "contextSuiteOwnership:settlement": {
       "trackedCandidates": 44
-    },
-    "boundedContextRouteSuiteOwnership:53": {
+    }
+  },
+  "appendedFamilies": [
+    {
+      "family": "boundedContextRouteSuiteOwnership:58",
       "pattern": "/^bounded-contexts\\/settlement\\/features\\/payouts\\/ui\\/routes\\/money-health\\.tsx$/",
       "suites": ["admin_commerce"],
       "path": "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx",
       "trackedCandidates": 1,
       "synthetic": false
     }
-  },
+  ],
   "selectorCases": [
     {
       "file": "bounded-contexts/settlement/routes/admin/money-health.tsx",

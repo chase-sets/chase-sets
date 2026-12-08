@@ -28,13 +28,13 @@
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/public-presence": "workspace:*",
     "@chase-sets/settlement": "workspace:*",
-    "@react-router/express": "7.18.4",
-    "@react-router/node": "7.18.4",
+    "@react-router/express": "7.18.5",
+    "@react-router/node": "7.18.5",
     "express": "^4.22.3",
     "isbot": "^5",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "react-router": "^7.18.4",
+    "react-router": "^7.18.5",
     "tsx": "^4.21.0"
   },
   "devDependencies": {

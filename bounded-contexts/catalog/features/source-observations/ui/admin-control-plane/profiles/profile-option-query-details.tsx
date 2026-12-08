@@ -8,7 +8,7 @@ import {
   WorkbenchText,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import { optionQueryHealthTone, type ProfileSectionWorkspace } from "./profile-formatting";
 
 export function ProviderOptionQueryDetails({ workspace }: { workspace: ProfileSectionWorkspace }) {

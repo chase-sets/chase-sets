@@ -1,0 +1,187 @@
+name: Publish fixed Discovery suggestion image for staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "publish fixed Discovery rehearsal image". Reserve a quiet registry window through publish job scheduling.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  admit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CONFIRM: ${{ inputs.confirm }}
+      PROTECTED_REF: ${{ github.ref_protected }}
+    steps:
+      - name: Require trusted main and explicit operator intent
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == chase-sets/chase-sets &&
+             "$GITHUB_REF" == refs/heads/main && "$PROTECTED_REF" == true &&
+             "$CONFIRM" == 'publish fixed Discovery rehearsal image' ]]
+
+  prove:
+    needs: admit
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      image_id: ${{ steps.fixture.outputs.image_id }}
+      archive_sha: ${{ steps.fixture.outputs.archive_sha }}
+    services:
+      postgres:
+        image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: 4ee2acf7435017f25ecff3120e7588efe1226b80
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+
+      - name: Build once and prove the exact packaged image against the disposable fixture
+        id: fixture
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: |
+          set -euo pipefail
+          expected_source=4ee2acf7435017f25ecff3120e7588efe1226b80
+          [[ "$(git rev-parse HEAD)" == "$expected_source" ]]
+          discovery=bounded-contexts/discovery
+          target="$RUNNER_TEMP/discovery-suggestion-parity"
+          tag=chase-sets-discovery-suggestion:publish-proof
+          node ./bounded-contexts/discovery/features/search/read-model/suggestion-backend/generate-unicode17.mjs --check
+          cargo build --manifest-path "$discovery/features/search/read-model/suggestion-backend/Cargo.toml" \
+            --locked --target-dir "$target" --features native-postgres \
+            --example suggestion_parity --example native_suggestion_parity
+          cargo build --manifest-path deployables/corten-pilot/Cargo.toml \
+            --locked --target-dir "$target" -p corten-discovery-api --example corten_suggestion_parity
+          [[ -x "$target/debug/examples/suggestion_parity" &&
+             -x "$target/debug/examples/native_suggestion_parity" &&
+             -x "$target/debug/examples/corten_suggestion_parity" ]] || {
+            echo "Missing a required Discovery suggestion proof executable." >&2
+            exit 1
+          }
+          docker buildx build --load --platform linux/amd64 --file Dockerfile.corten-discovery-api --tag "$tag" .
+          image_id="$(docker image inspect --format '{{.Id}}' "$tag")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          runtime_config="$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{len .Config.Entrypoint}} {{json .Config.Cmd}}' "$image_id")"
+          [[ "$runtime_config" == 'linux/amd64 65532:65532 0 ["/usr/local/bin/corten-discovery-api"]' ]]
+          DISCOVERY_SUGGESTION_PARITY_IMAGE_ID="$image_id" \
+            DISCOVERY_SUGGESTION_PARITY_BIN="$target/debug/examples/suggestion_parity" \
+            pnpm --dir "$discovery" exec vitest run --config ./tests/vitest.config.mjs \
+              features/search/read-model/queries.db.test.ts -t 'matches the seeded suggestion HTTP contract' \
+              | tee "$RUNNER_TEMP/discovery-image-parity.log"
+          grep -Fxq 'Packaged Corten image retained one login across rebuild rollback, commit and repeat commit, then exited on disposable Postgres disconnect.' \
+            "$RUNNER_TEMP/discovery-image-parity.log"
+
+          [[ "$(docker image inspect --format '{{.Id}}' "$tag")" == "$image_id" ]]
+          docker image save --output "$RUNNER_TEMP/discovery-image.tar" "$tag"
+          read -r archive_sha _ < <(sha256sum "$RUNNER_TEMP/discovery-image.tar")
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
+          echo "archive_sha=$archive_sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: discovery-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/discovery-image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [admit, prove]
+    if: ${{ needs.admit.result == 'success' && needs.prove.result == 'success' }}
+    # A denied dispatch must never enter the registry group. The host must keep
+    # the window quiet through this job's scheduling: a new pending job can
+    # displace an existing pending job even with cancel-in-progress disabled.
+    concurrency:
+      group: platform-registry-mutation
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: package.json
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: discovery-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/discovery-image
+
+      - name: Admit only the tested archive and image ID from this run
+        env:
+          IMAGE_ID: ${{ needs.prove.outputs.image_id }}
+          ARCHIVE_SHA: ${{ needs.prove.outputs.archive_sha }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/discovery-image/discovery-image.tar"
+          read -r actual_sha _ < <(sha256sum "$archive")
+          node ./scripts/discovery-suggestion-image-publish.mjs archive "$actual_sha" "$ARCHIVE_SHA"
+          docker image load --input "$archive"
+          docker image inspect "$IMAGE_ID" > "$RUNNER_TEMP/discovery-loaded-image.json"
+          node ./scripts/discovery-suggestion-image-publish.mjs inspect "$RUNNER_TEMP/discovery-loaded-image.json" "$IMAGE_ID"
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        with:
+          no_auth: true
+
+      - name: Publish a new fixed tag and verify its immutable digest
+        env:
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN }}
+          IMAGE_ID: ${{ needs.prove.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          tag="$(node ./scripts/discovery-suggestion-image-publish.mjs target)"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          # Preserve only the Buildx plugin installation, not the default registry auth config.
+          export DOCKER_CLI_PLUGIN_EXTRA_DIRS="$HOME/.docker/cli-plugins"
+          node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry=chase-sets > /dev/null 2>&1
+          doctl registry login --expiry-seconds 900 > /dev/null 2>&1
+          docker tag "$IMAGE_ID" "$tag"
+          node ./scripts/discovery-suggestion-image-publish.mjs preflight
+          docker image push --platform linux/amd64 "$tag" > /dev/null 2>&1
+          digest="$(node ./scripts/discovery-suggestion-image-publish.mjs digest)"
+          docker buildx imagetools inspect --raw "$tag" > "$RUNNER_TEMP/discovery-manifest.json" 2> /dev/null
+          node ./scripts/discovery-suggestion-image-publish.mjs receipt \
+            "$RUNNER_TEMP/discovery-manifest.json" "$digest" "$IMAGE_ID" "$RUNNER_TEMP/discovery-publication.json"
+
+      - name: Attach verified rehearsal image receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: discovery-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/discovery-publication.json
+          if-no-files-found: error
+          retention-days: 30

@@ -103,7 +103,7 @@ export function checkLocalization(options = {}) {
       file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
     );
 
-    visit(sourceFile, sourceFile);
+    visit(sourceFile, sourceFile, featureTranslatorAliases(sourceFile));
   }
 
   return { violations, checked: files.length };
@@ -131,8 +131,30 @@ export function checkLocalization(options = {}) {
     );
   }
 
-  function visit(sourceFile, node) {
-    if (ts.isCallExpression(node) && isTranslateCall(node)) {
+  function featureTranslatorAliases(sourceFile) {
+    const aliases = new Set();
+    for (const statement of sourceFile.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        !/^\.{1,2}\/(?:[^/]+\/)*localization\/translator(?:\.[cm]?ts)?$/.test(statement.moduleSpecifier.text)
+      ) {
+        continue;
+      }
+      const clause = statement.importClause;
+      if (!clause || clause.isTypeOnly || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
+      for (const specifier of clause.namedBindings.elements) {
+        if (!specifier.isTypeOnly && specifier.propertyName?.text === "t") aliases.add(specifier.name.text);
+      }
+    }
+    return aliases;
+  }
+
+  function visit(sourceFile, node, translatorAliases) {
+    if (
+      ts.isCallExpression(node) &&
+      (isTranslateCall(node) || (ts.isIdentifier(node.expression) && translatorAliases.has(node.expression.text)))
+    ) {
       const key = node.arguments[0];
       if (key && ts.isStringLiteral(key) && !englishKeys.has(key.text)) {
         report(sourceFile, key, `missing English translation for "${key.text}"`);
@@ -175,7 +197,7 @@ export function checkLocalization(options = {}) {
       report(sourceFile, node, `hardcoded template copy "${templateStaticText(node)}"`);
     }
 
-    ts.forEachChild(node, (child) => visit(sourceFile, child));
+    ts.forEachChild(node, (child) => visit(sourceFile, child, translatorAliases));
   }
 
   function isTranslateCall(node) {

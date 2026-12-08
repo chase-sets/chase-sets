@@ -15,7 +15,8 @@ import {
   type BadgeTone,
   type DataColumn,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t as tSourceObservations } from "../../source-observations/ui/localization/translator";
+import { t } from "./localization/translator";
 import { useMemo, useState } from "react";
 import { publishReferenceRecord } from "../../reference-data/ui/use-reference-data";
 import { useToasts } from "../../../support/shell-support/ui/toasts";
@@ -182,7 +183,7 @@ export function CatalogScopeCoverageMatrixPanel({
     <>
       <WorkflowModule
         title={t("catalog.features.providerScopeMapping.ui.scopeCoverageDetailPage.coverage.matrix")}
-        description={t("catalog.features.sourceObservations.ui.scopeDetail.description")}
+        description={tSourceObservations("catalog.features.sourceObservations.ui.scopeDetail.description")}
         status={<CoverageStatus counts={counts} />}
         actions={
           data ? (

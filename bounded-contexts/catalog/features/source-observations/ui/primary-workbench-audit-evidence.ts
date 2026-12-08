@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { catalogScopeRecordIdFromPath } from "../api/admin/scope-detail-workbench-location";
 import { isSafePrimaryWorkbenchReturnPath } from "../api/admin/primary-workbench-shared-contracts";
 import type { CatalogIntegrationUnitKey } from "../api/integration-unit";

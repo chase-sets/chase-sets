@@ -5,6 +5,7 @@ import {
   ProviderSendStoppedError,
   currentProviderSendAdmission,
   currentProviderSendBinding,
+  requireCatalogProviderActivityOutsideDiagnostic,
 } from "../provider-send-admission";
 import { runCountCaptureUsage } from "../count-capture-transport";
 import { reportCountSourceWinner } from "../count-capture-winners";
@@ -20,7 +21,7 @@ import {
   type ScrydexCountSource,
 } from "../../../../scope-sync-batches/domain/count-acquisition";
 
-import { t } from "@chase-sets/localization";
+import { t } from "../../../ui/localization/translator";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogProviderIntegrationProfileVersionReader } from "../../source-observation-runtime-contracts";
 import {
@@ -1992,6 +1993,8 @@ function createScrydexUsageObservationCache(options: ScrydexOnePieceProviderAdap
       if (latest && secondsSince(latest.attemptedAt, now()) < SCRYDEX_USAGE_FRESH_WITHIN_SECONDS) {
         return Promise.resolve(latest);
       }
+      // Diagnostics may read completed observations, but never create or join a shared refresh.
+      requireCatalogProviderActivityOutsideDiagnostic();
       pending ??= refresh(purpose).finally(() => {
         pending = null;
       });

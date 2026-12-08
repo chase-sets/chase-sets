@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 
 export type ProfileAuthoringReadModel = CatalogPrimaryWorkbenchReadModel["profileAuthoring"];

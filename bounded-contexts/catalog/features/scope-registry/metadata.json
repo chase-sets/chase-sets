@@ -1,0 +1,23 @@
+{
+  "slice": "scope-registry",
+  "localeCatalogs": ["bounded-contexts/catalog/features/scope-registry/ui/localization/locales/en.ts"],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own canonical Catalog Scope Records derived from Reference Records for product-line, series, expansion, and set sync identity.",
+    "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+  },
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-scope-registry-projection",
+      "sourceContextNames": ["catalog"],
+      "projectionRevision": 2,
+      "ownedTables": ["catalog_scope_records"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
+    }
+  ],
+  "mcpTools": [
+    { "name": "catalog.list-scope-records", "ownerSlice": "scope-registry" },
+    { "name": "catalog.get-scope-record", "ownerSlice": "scope-registry" }
+  ]
+}

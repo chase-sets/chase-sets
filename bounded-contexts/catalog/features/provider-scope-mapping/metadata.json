@@ -1,0 +1,90 @@
+{
+  "slice": "provider-scope-mapping",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/routes.ts",
+    "bounded-contexts/catalog/features/provider-scope-mapping/ui/localization/locales/en/scope-coverage.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own reviewed provider execution coordinates that map one provider unit to one canonical Catalog Scope Record.",
+    "expectedConsumers": ["source-observations", "Internal catalog module composition"]
+  },
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-provider-scope-mapping-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["catalog_provider_scope_mappings"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "truncate-owned-tables"
+    }
+  ],
+  "mcpTools": [
+    { "name": "catalog.get-scope-mapping-inbox", "ownerSlice": "provider-scope-mapping" },
+    { "name": "catalog.get-scope-coverage", "ownerSlice": "provider-scope-mapping" },
+    { "name": "catalog.propose-scope-mapping", "ownerSlice": "provider-scope-mapping" },
+    { "name": "catalog.review-scope-mappings", "ownerSlice": "provider-scope-mapping" }
+  ],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "scope-coverage",
+        "routePath": "scope-coverage",
+        "fileExport": "./routes/admin/scope-coverage",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "tools": ["catalog.get-scope-mapping-inbox"]
+      }
+    },
+    {
+      "route": {
+        "routeId": "scope-coverage-detail",
+        "routePath": "scope-coverage/:id",
+        "fileExport": "./routes/admin/scope-coverage-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "tools": ["catalog.get-scope-coverage", "catalog.review-scope-mappings", "catalog.propose-scope-mapping"]
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "scope-coverage",
+    "label": "Scope Coverage",
+    "icon": "checkCircle",
+    "href": "/scope-coverage",
+    "order": 68,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  },
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.provider-scope-mapping-review-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /commands",
+        "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /propose",
+        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST Hdcd26315160c#1",
+        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST H257d20a0ffe1#1"
+      ],
+      "visibleDestination": {
+        "routeId": "scope-coverage-detail",
+        "description": "#3797 unmapped-scope inbox and coverage matrix accept/reject/revoke/propose actions stay on the scope coverage detail surface and return the committed Provider Scope Mapping aggregate snapshot (reviewStatus + version); the page calls refresh() to re-read the coverage matrix / inbox read model after every write, so the operator never sees a stale row."
+      },
+      "proof": {
+        "authoritativeResponse": "POST /commands dispatches AcceptProviderScopeMapping/RejectProviderScopeMapping/RevokeProviderScopeMapping keyed by mapping id with the operator as actor and responds from the command handler's evolved aggregate state; POST /propose dispatches ProposeProviderScopeMapping and optionally an immediate AcceptProviderScopeMapping, returning the final committed snapshot. Both client wrappers (dispatchProviderScopeMappingReviewCommand, proposeProviderScopeMapping) return that snapshot directly, and the inbox/coverage-detail pages call refresh() afterward to re-read the read model.",
+        "tests": ["bounded-contexts/catalog/features/provider-scope-mapping/api/route.test.ts"]
+      }
+    }
+  ]
+}

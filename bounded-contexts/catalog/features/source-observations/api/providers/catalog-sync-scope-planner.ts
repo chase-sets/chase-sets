@@ -1,6 +1,6 @@
 import { ProviderSendStoppedError } from "./provider-send-admission";
 import { mapCountCaptureUnits } from "./count-capture-transport";
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import type { CatalogIntegrationUnitKey } from "../governance/integration-unit";
 import type { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import type { ProviderUsageEstimate } from "../provider-adapters/provider-adapter";

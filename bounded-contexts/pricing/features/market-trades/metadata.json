@@ -1,0 +1,8 @@
+{
+  "slice": "market-trades",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own the pricing trades-tape: the normalized, replay-backfilled trade history projected from Ordering and Fulfillment events, plus its tape-integrity reactions (fraud exclusions from Identity/Payments risk flags, pair-scoped self-dealing exclusions from Settlement linkage facts, verified markers from Authenticity verdicts) and stat-hygiene policy.",
+    "expectedConsumers": ["Internal pricing module composition"]
+  }
+}

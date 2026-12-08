@@ -12,6 +12,7 @@ const minimumNode24ActionVersions = new Map([
   ["actions/create-github-app-token", "v3.0.0"],
   ["actions/download-artifact", "v7.0.0"],
   ["actions/github-script", "v8.0.0"],
+  ["actions/setup-go", "v7.1.0"],
   ["actions/setup-node", "v6.0.0"],
   ["actions/upload-artifact", "v7.0.0"],
   ["digitalocean/action-doctl", "v2.5.2"],
@@ -299,21 +300,43 @@ function jobCompositionViolations(filePath, workflowText) {
 }
 
 function previewCleanupPolicyViolations(filePath) {
-  if (
-    path.basename(path.dirname(filePath)) !== "workflows" ||
-    path.basename(filePath) !== "platform-preview-cleanup.yml"
-  ) {
+  const name = path.basename(filePath);
+  const worker = name === "platform-preview-cleanup-worker.yml";
+  if (path.basename(path.dirname(filePath)) !== "workflows" || (!worker && name !== "platform-preview-cleanup.yml"))
     return [];
-  }
 
   const lines = readWorkflowLines(filePath);
   const violations = [];
   const workflowText = lines.join("\n");
+  const discoveryJobBlock = findBlock(lines, /^ {2}discover-preview-cleanup:\s*$/, 2);
+  const resolveStepBlock = findBlock(discoveryJobBlock ?? [], /^ {6}- name: Resolve cleanup targets\s*$/, 6);
   const cleanupJobBlock = findBlock(lines, /^\s{2}destroy-preview:\s*$/, 2);
-  const checkoutStepBlock = findBlock(lines, /^\s{6}- uses: actions\/checkout@/, 6);
+  const checkoutStepBlock = findBlock(cleanupJobBlock ?? [], /^\s{6}- uses: actions\/checkout@/, 6);
+  const eventBlock = findBlock(lines, /^on:\s*$/, 0);
+  const eventNames = (eventBlock ?? [])
+    .filter((line) => lineIndent(line) === 2 && !/^\s*(?:#|$)/.test(line))
+    .map((line) => line.match(/^ {2}(schedule|workflow_dispatch|workflow_call):\s*(?:#.*)?$/)?.[1] ?? "unexpected")
+    .sort();
 
-  if (!/pull_request_target:\n\s+types:\n\s+- closed/.test(workflowText)) {
-    violations.push(`${relativePath(filePath)}: pull_request_target preview cleanup must stay closed-only.`);
+  if (eventNames.join(",") !== (worker ? "workflow_call" : "schedule,workflow_dispatch")) {
+    violations.push(
+      `${relativePath(filePath)}: preview cleanup must be triggered only by ${worker ? "workflow_call" : "schedule and workflow_dispatch"}.`,
+    );
+  }
+  if (/\bgithub\.event\.pull_request\b/.test(workflowText)) {
+    violations.push(`${relativePath(filePath)}: preview cleanup must not consume pull-request event payloads.`);
+  }
+
+  if (!worker) {
+    if (
+      !cleanupJobBlock?.some((line) => line.trim() === "uses: ./.github/workflows/platform-preview-cleanup-worker.yml")
+    ) {
+      violations.push(`${relativePath(filePath)}: preview cleanup must call the shared per-PR worker.`);
+    }
+    if (!resolveStepBlock?.some((line) => /^ {10}CHECKOUT_REF: \$\{\{ github\.sha \}\}\s*$/.test(line))) {
+      violations.push(`${relativePath(filePath)}: preview cleanup discovery must pin the workflow commit.`);
+    }
+    return violations;
   }
 
   const timeoutLine = cleanupJobBlock?.find((line) => /^\s{4}timeout-minutes:\s*\d+\s*$/.test(line));
@@ -324,18 +347,10 @@ function previewCleanupPolicyViolations(filePath) {
     );
   }
 
-  const checkoutStepText = checkoutStepBlock?.join("\n") ?? "";
-  if (!checkoutStepText.includes("never checks") || !checkoutStepText.includes("PR head code")) {
-    violations.push(
-      `${relativePath(filePath)}: checkout step must document why pull_request_target is safe for preview cleanup.`,
-    );
-  }
-
   const checkoutRefLine = checkoutStepBlock?.find((line) => /^\s{10}ref:\s*/.test(line)) ?? "";
-  if (/\bpull_request\.head\.(?:ref|sha)\b/.test(checkoutRefLine)) {
-    violations.push(`${relativePath(filePath)}: checkout ref must not use untrusted pull_request.head code.`);
+  if (checkoutRefLine.trim() !== "ref: ${{ matrix.checkout_ref }}") {
+    violations.push(`${relativePath(filePath)}: preview cleanup checkout must use the trusted discovery matrix ref.`);
   }
-
   return violations;
 }
 

@@ -1,6 +1,6 @@
-import type { module as authModule } from "@chase-sets/auth";
-import { createIdentityListingActivationAuthority, type IdentityServices } from "@chase-sets/identity/server";
-import type { ChannelsServices } from "@chase-sets/channels/server";
+import type { readAuthSessionAuthority } from "@chase-sets/auth/server";
+import type { readIdentityListingActivationAuthority } from "@chase-sets/identity/server";
+import type { readChannelConnectionAuthority } from "@chase-sets/channels/server";
 import { createInventoryStockAuthorityForPool } from "@chase-sets/inventory/server";
 import {
   createMarketplaceListingConsumer,
@@ -20,16 +20,16 @@ import {
   type ReserveOwnerStreamInput,
 } from "@chase-sets/event-core/owner-stream-reservation";
 import { ListingRequestConflictError } from "@chase-sets/marketplace/server";
-import type { PricingEvaluationAuthority } from "@chase-sets/pricing/server";
+import type { readListingPricingAuthority } from "@chase-sets/pricing/server";
 
 export function createPlatformListingTargetAuthority(
   input: Readonly<{
     marketplace: PgTransactionalPool;
     inventory: PgTransactionalPool;
-    auth: () => ReturnType<typeof authModule.createServices>;
-    identity: () => IdentityServices;
-    channels: () => ChannelsServices;
-    pricing?: () => PricingEvaluationAuthority | undefined;
+    auth: () => ReturnType<typeof readAuthSessionAuthority>;
+    identity: () => ReturnType<typeof readIdentityListingActivationAuthority>;
+    channels: () => ReturnType<typeof readChannelConnectionAuthority>;
+    pricing?: () => ReturnType<typeof readListingPricingAuthority>;
   }>,
 ) {
   const consumer = createMarketplaceListingConsumer(input.marketplace);
@@ -156,17 +156,14 @@ export function createPlatformListingTargetAuthority(
     },
     async authorizeManage({ accountId, principal }, context) {
       const identity = await consumer.initialize();
-      const sessionAuthority = input.auth().sessionAuthority;
+      const sessionAuthority = input.auth();
       if (!sessionAuthority) throw new Error("Auth Session authority is unavailable.");
       const sessionInput = { ...principal, tenantId: context.tenantId, consumer: identity };
       await sessionAuthority.registerConsumer(sessionInput);
       const session = await sessionAuthority.capture(sessionInput);
       if (session.kind !== "granted") throw new Error("Session authority is unavailable.");
-      const services = input.identity();
-      const identityAuthority = createIdentityListingActivationAuthority(
-        services.mutationPersistence,
-        services.ownerEpochs,
-      );
+      const identityAuthority = input.identity();
+      if (!identityAuthority) throw new Error("Identity Listing activation authority is unavailable.");
       const identityInput = {
         tenantId: context.tenantId,
         accountId,
@@ -204,7 +201,8 @@ export function createPlatformListingTargetAuthority(
     },
     async resolveConnection({ accountId, connectionId }) {
       const identity = await consumer.initialize();
-      const source = input.channels().connectionAuthority;
+      const source = input.channels();
+      if (!source) throw new Error("Connection authority is unavailable.");
       await source.registerConsumer({ connectionId, consumer: identity });
       const result = await source.capture({ accountId, connectionId, consumer: identity });
       if (result.kind !== "granted") {

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { timingRecordLine } from "./provider-browser-install-timing.mjs";
 import {
   DELIVERY_FAILURE_SIGNATURE_VERSION,
   advanceCircuitRecovery,
@@ -200,6 +201,158 @@ describe("delivery failure fingerprint normalization", () => {
     expect(failures[0].errorShape).not.toBe("unknown failure");
     expect(failures[0].rootCauseSignature).toBe(failures[1].rootCauseSignature);
     expect(failures[0].signature).toBe(failures[1].signature);
+  });
+
+  describe("provider browser boundary failures", () => {
+    const observation = {
+      reason: "authority-resolved",
+      observation: 1,
+      elapsedMs: 706,
+      jobCount: 18,
+      candidateCount: 1,
+      status: "in_progress",
+      runMatch: true,
+      attemptMatch: true,
+      headMatch: true,
+      runnerMatch: true,
+      runnerPending: false,
+      validJobId: true,
+    };
+    const record = {
+      runId: "101",
+      runAttempt: 1,
+      jobId: "201",
+      headSha: "a".repeat(40),
+      step: "Install provider browser boundary",
+      startedAt: "2026-12-01T14:25:52.372Z",
+      endedAt: "2026-12-01T14:27:30.875Z",
+      elapsedMs: 98503,
+      phase: "native-dependencies",
+      source: "provider-download",
+      cache: "miss",
+      retryCount: 0,
+      terminalOutcome: "refused",
+    };
+    const retry = {
+      ...record,
+      runId: "102",
+      runAttempt: 2,
+      jobId: "202",
+      headSha: "b".repeat(40),
+      startedAt: "2026-12-01T14:52:20.071Z",
+      endedAt: "2026-12-01T14:54:16.869Z",
+      elapsedMs: 116798,
+    };
+    const authorityLine = (value = observation) =>
+      `provider-browser-install-authority-observation ${JSON.stringify(value)}`;
+    const timing = timingRecordLine(record);
+    const authority = authorityLine();
+    const extract = (lines, { jobId = 201, stepName = record.step } = {}) =>
+      extractFailureSignatures(completeFailedStepLog(lines.join("\n")), {
+        lane: "merge-group",
+        jobName: "Static Checks",
+        stepName,
+        jobId,
+        ...FAILED_STEP_CONTEXT,
+      })[0];
+    const signature = (lines, context) => extract(lines, context).signature;
+
+    it("groups only valid observations of the same failure across owning jobs", () => {
+      const baseline = extract([authority, timing]);
+      const repeated = extract([authorityLine({ ...observation, elapsedMs: 655 }), timingRecordLine(retry)], {
+        jobId: 202,
+      });
+      expect(baseline.rootCauseCode).toBe("staging-browser-install");
+      expect(repeated).toEqual({ ...baseline, jobId: 202 });
+      expect(baseline.errorShape).not.toContain("elapsedms");
+      expect(signature([authority, timingRecordLine({ ...record, phase: "browser-download" })])).not.toBe(
+        baseline.signature,
+      );
+      expect(signature([authority, timingRecordLine({ ...record, terminalOutcome: "timeout" })])).not.toBe(
+        baseline.signature,
+      );
+      expect(signature([authorityLine({ ...observation, jobCount: 19 }), timing])).not.toBe(baseline.signature);
+      expect(signature([authorityLine({ ...observation, runnerMatch: false }), timing])).not.toBe(baseline.signature);
+      expect(signature([authority, timing], { jobId: 202 })).not.toBe(baseline.signature);
+      expect(signature([authority, timing], { jobId: null })).not.toBe(baseline.signature);
+      expect(extract([authority, timing], { stepName: "Other installer" }).errorShape).toContain('"elapsedms":98503');
+    });
+
+    it("keeps incomplete projections and ambiguous JSON out of validated identities", () => {
+      const { elapsedMs: _elapsed, ...incompleteAuthority } = observation;
+      const incompleteTiming =
+        'provider-browser-install-timing/v1 {"phase":"native-dependencies","source":"provider-download","cache":"miss","retryCount":0,"terminalOutcome":"refused"}';
+      const baseline = signature([authority, timing]);
+      expect(signature([authority, incompleteTiming])).not.toBe(baseline);
+      expect(signature([authorityLine(incompleteAuthority), timing])).not.toBe(baseline);
+      expect(signature([authority, timing.replace('{"runId"', '{"phase":"runner-identity","runId"')])).not.toBe(
+        baseline,
+      );
+      expect(
+        signature([authority.replace('"runnerMatch":true', '"runner\\u004datch":false,"runnerMatch":true'), timing]),
+      ).not.toBe(baseline);
+      expect(signature([authority, timing.replace('"elapsedMs":98503', '"elapsedMs":98504')])).not.toBe(baseline);
+    });
+
+    it("binds validated evidence to the exact compact producer wire form", () => {
+      const baseline = signature([authority, timing]);
+      const { validJobId, ...orderedAuthority } = observation;
+      const { jobId, ...orderedTiming } = record;
+      expect(signature([` ${authority}`, timing])).not.toBe(baseline);
+      expect(signature([authority, `\t${timing}`])).not.toBe(baseline);
+      const unrelatedStep = { stepName: "Other installer" };
+      expect(extract([` ${authority}`, `\t${timing}`], unrelatedStep)).toEqual(
+        extract([authority, timing], unrelatedStep),
+      );
+      expect(signature([`${authority} `, timing])).not.toBe(baseline);
+      expect(signature([authority, `${timing}\t`])).not.toBe(baseline);
+      expect(signature([authority.replace('{"reason":', '{ "reason":'), timing])).not.toBe(baseline);
+      expect(signature([authorityLine({ validJobId, ...orderedAuthority }), timing])).not.toBe(baseline);
+      expect(signature([authority, timingRecordLine({ jobId, ...orderedTiming })])).not.toBe(baseline);
+    });
+
+    it("groups elapsed-only changes in exact pending visibility observations", () => {
+      const noCandidate = {
+        reason: "pending-visibility",
+        observation: 1,
+        elapsedMs: 7,
+        jobCount: 0,
+        candidateCount: 0,
+      };
+      const runnerPending = {
+        ...observation,
+        reason: "pending-visibility",
+        observation: 2,
+        elapsedMs: 21,
+        runnerMatch: false,
+        runnerPending: true,
+      };
+      const resolved = authorityLine({ ...observation, observation: 3 });
+      const pendingSignature = (first, second) =>
+        signature([authorityLine(first), authorityLine(second), resolved, timing]);
+      const baseline = pendingSignature(noCandidate, runnerPending);
+      expect(pendingSignature({ ...noCandidate, elapsedMs: 17 }, { ...runnerPending, elapsedMs: 31 })).toBe(baseline);
+      expect(pendingSignature({ ...noCandidate, jobCount: 1 }, runnerPending)).not.toBe(baseline);
+      expect(pendingSignature(noCandidate, { ...runnerPending, status: "queued" })).not.toBe(baseline);
+      expect(pendingSignature(noCandidate, { ...runnerPending, runnerMatch: true })).not.toBe(baseline);
+      for (const pending of [
+        { ...runnerPending, status: "queued" },
+        { ...runnerPending, status: "queued", runnerMatch: true, runnerPending: false },
+      ]) {
+        expect(pendingSignature(noCandidate, { ...pending, elapsedMs: 123 })).toBe(
+          pendingSignature(noCandidate, pending),
+        );
+      }
+    });
+
+    it("keeps every recognized record even if the display classifiers select other lines", () => {
+      const lines = [authority, timing, "wrapper exited unsuccessfully"];
+      const baseline = signature(lines);
+      expect(signature(["provider-browser-install-timing/v1 {", ...lines])).not.toBe(baseline);
+      expect(signature([authorityLine({ ...observation, jobCount: 19 }), ...lines])).not.toBe(baseline);
+      expect(signature([timingRecordLine({ ...record, phase: "runner-identity" }), ...lines])).not.toBe(baseline);
+      expect(signature([authority, ...lines])).not.toBe(baseline);
+    });
   });
 
   it("ignores workflow-command and ANSI tails after a keyword-free semantic line", () => {

@@ -3,7 +3,7 @@ import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event
 import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { coerceLocalizedTextMap, resolveLocalizedTextMap, type LocalizedTextMap } from "@chase-sets/localization";
-import { createPricingCatalogItemSlug } from "../../../../support/runtime-support/slugs";
+import { createPricingCatalogItemSlug } from "./slugs";
 
 type CatalogItemDisplayIdentityResolvedEventData = Readonly<{
   catalogItemId: string;

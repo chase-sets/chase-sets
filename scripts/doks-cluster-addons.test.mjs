@@ -1,7 +1,18 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
@@ -32,6 +43,7 @@ import {
   pinned,
   planClusterAddons,
   readDoksIngressChartVersion,
+  runClusterAddons,
 } from "./doks-cluster-addons.mjs";
 
 const ingressNginxValues = readFileSync(
@@ -45,7 +57,7 @@ const goldenProvenance = "dae5e288572b52a559654343ec229f3a988c4b07";
 const historicalNonexistentProvenance = "93172b2173e40bdd0089c63a28b58cd86466a6b9";
 const committedGoldens = readCommittedGoldens(repositoryRoot);
 const movingMainRef = "refs/remotes/fixture/moving-main";
-const maintenanceBackendDelta = [
+const plannerDeltas = [
   {
     name: "maintenance backend",
     decision: "Refs #10392: enable the ratified backend in staging and production",
@@ -53,7 +65,61 @@ const maintenanceBackendDelta = [
     currentFragment:
       "--values <repo>/infrastructure/helm/doks-ingress/ingress-nginx-values.yaml --set defaultBackend.enabled=true --set-string",
   },
+  {
+    name: "remove ingress-nginx repo registration",
+    decision: "Refs #12238: use the unmodified, checksummed chart without a GitHub asset redirect during deployment",
+    goldenFragment: [
+      "    {",
+      '      "name": "add ingress-nginx repo",',
+      '      "command": "helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update"',
+      "    },",
+      "",
+    ].join("\n"),
+    currentFragment: "",
+  },
+  {
+    name: "remove Argo repo registration",
+    decision: "Refs #12238: use the same checksummed Argo chart without a release asset redirect",
+    goldenFragment: [
+      "    {",
+      '      "name": "add Argo repo",',
+      '      "command": "helm repo add argo https://argoproj.github.io/argo-helm --force-update"',
+      "    },",
+      "",
+    ].join("\n"),
+    currentFragment: "",
+  },
+  {
+    name: "refresh only the remaining remote chart repos",
+    decision: "Refs #12238: ingress-nginx and Argo Rollouts use local archives",
+    goldenFragment: "helm repo update ingress-nginx jetstack argo",
+    currentFragment: "helm repo update jetstack",
+  },
+  {
+    name: "install the local ingress-nginx chart archive",
+    decision: "Refs #12238: use the pinned final upstream chart without changing values or Helm flags",
+    goldenFragment: "ingress-nginx/ingress-nginx --version 4.11.3",
+    currentFragment: "<repo>/infrastructure/helm/vendor/ingress-nginx/ingress-nginx-4.15.1.tgz --version 4.15.1",
+  },
+  {
+    name: "install the local Argo Rollouts chart archive",
+    decision: "Refs #12238: pin Argo acquisition without changing chart version or Helm flags",
+    goldenFragment: "argo/argo-rollouts --version 2.41.0",
+    currentFragment: "<repo>/infrastructure/helm/vendor/argo-rollouts/argo-rollouts-2.41.0.tgz --version 2.41.0",
+  },
 ];
+const productionArgoDelta = {
+  name: "upgrade only the existing production Argo Rollouts release",
+  decision: "Production recovery permits no Argo release installation or namespace creation",
+  goldenFragment: [
+    '"name": "install Argo Rollouts controller and CRDs",',
+    '      "command": "helm upgrade --install argo-rollouts <repo>/infrastructure/helm/vendor/argo-rollouts/argo-rollouts-2.41.0.tgz --version 2.41.0 --namespace argo-rollouts --create-namespace --values',
+  ].join("\n"),
+  currentFragment: [
+    '"name": "upgrade Argo Rollouts controller and CRDs",',
+    '      "command": "helm upgrade argo-rollouts <repo>/infrastructure/helm/vendor/argo-rollouts/argo-rollouts-2.41.0.tgz --version 2.41.0 --namespace argo-rollouts --values',
+  ].join("\n"),
+};
 
 function isOutsideSourceCheckout(root) {
   const pathFromSource = relative(repositoryRoot, root);
@@ -118,12 +184,10 @@ describe("doks cluster addons planner", () => {
     expect(importSpecifiers.every((specifier) => specifier.startsWith("node:"))).toBe(true);
   });
 
-  it("plans repos, controller, cert-manager, and issuers in order", () => {
+  it("plans both pinned controllers, cert-manager, and issuers in order", () => {
     const steps = planClusterAddons({ environment: "staging" });
     expect(steps.map((step) => step.name)).toEqual([
-      "add ingress-nginx repo",
       "add cert-manager repo",
-      "add Argo repo",
       "refresh repos",
       "install ingress-nginx controller and DigitalOcean load balancer",
       "install cert-manager",
@@ -132,20 +196,153 @@ describe("doks cluster addons planner", () => {
     ]);
   });
 
-  it("supports an ingress-nginx-only selector for staging recovery", () => {
+  it.each(dryRunEnvironments)("plans the unchanged Argo chart from the pinned local archive in %s", (environment) => {
+    const steps = planClusterAddons({ environment });
+    const refresh = steps.find((step) => step.name === "refresh repos");
+    expect(refresh.command).toEqual(["helm", "repo", "update", "jetstack"]);
+    const production = environment === "production";
+    const argo = steps.find(
+      (step) => step.name === `${production ? "upgrade" : "install"} Argo Rollouts controller and CRDs`,
+    );
+    expect(argo.command).toEqual([
+      "helm",
+      "upgrade",
+      ...(production ? [] : ["--install"]),
+      "argo-rollouts",
+      pinned.argoRollouts.chartPath,
+      "--version",
+      "2.41.0",
+      "--namespace",
+      "argo-rollouts",
+      ...(production ? [] : ["--create-namespace"]),
+      "--values",
+      pinned.argoRollouts.valuesFile,
+      "--atomic",
+      "--wait",
+      "--timeout",
+      "10m",
+    ]);
+  });
+
+  it("uses only the local archive in the ingress-nginx-only selector", () => {
     const steps = planClusterAddons({ environment: "staging", component: "ingress-nginx" });
 
-    expect(steps.map((step) => step.name)).toEqual([
-      "add ingress-nginx repo",
-      "refresh repos",
-      "install ingress-nginx controller and DigitalOcean load balancer",
+    expect(steps.map((step) => step.name)).toEqual(["install ingress-nginx controller and DigitalOcean load balancer"]);
+    expect(steps[0].command.slice(0, 7)).toEqual([
+      "helm",
+      "upgrade",
+      "--install",
+      "ingress-nginx",
+      pinned.ingressNginx.chartPath,
+      "--version",
+      "4.15.1",
     ]);
-    expect(steps[1].command).toEqual(["helm", "repo", "update", "ingress-nginx"]);
     expect(steps.map((step) => step.command.join(" ")).join(" ")).not.toMatch(/cert-manager|argo|issuer|access-token/i);
+  });
+
+  it.each([
+    [false, "DOKS_INGRESS_CHART_UNREADABLE"],
+    [true, "DOKS_INGRESS_CHART_DIGEST_MISMATCH"],
+  ])("refuses before any Helm step if the ingress archive is unavailable or altered (%s)", (exists, error) => {
+    withTemporaryDirectory("doks-ingress-archive-", (root) => {
+      const script = join(root, "scripts", "doks-cluster-addons.mjs");
+      mkdirSync(join(root, "scripts"));
+      copyFileSync(resolve("scripts", "doks-cluster-addons.mjs"), script);
+      if (exists) {
+        const chartDir = join(root, "infrastructure", "helm", "vendor", "ingress-nginx");
+        mkdirSync(chartDir, { recursive: true });
+        writeFileSync(join(chartDir, "ingress-nginx-4.15.1.tgz"), "changed archive");
+      }
+      const result = spawnSync(
+        process.execPath,
+        ["--permission", `--allow-fs-read=${root}`, script, "--environment", "production"],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { PATH: root, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+        },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).toBe("");
+    });
   });
 
   it("rejects an unknown component instead of broadening the selector", () => {
     expect(() => planClusterAddons({ component: "all" })).toThrow("component must be one of ingress-nginx");
+  });
+
+  it("upgrades existing staging ingress without enabling release or namespace installation", () => {
+    const [upgrade, ...otherSteps] = planClusterAddons({
+      environment: "staging",
+      component: "ingress-nginx",
+      existingIngressOnly: true,
+    });
+
+    expect(otherSteps).toEqual([]);
+    expect(upgrade.command.slice(0, 4)).toEqual(["helm", "upgrade", "ingress-nginx", pinned.ingressNginx.chartPath]);
+    expect(upgrade.command).not.toContain("--install");
+    expect(upgrade.command).not.toContain("--create-namespace");
+    expect(upgrade.command).toContain("--atomic");
+    for (const options of [{ environment: "staging" }, { environment: "production", component: "ingress-nginx" }]) {
+      expect(() => planClusterAddons({ ...options, existingIngressOnly: true })).toThrow(
+        "--existing-ingress-only requires staging and --component ingress-nginx.",
+      );
+    }
+  });
+
+  it("sets the apply ID only on the existing staging controller Deployment", () => {
+    const options = { environment: "staging", component: "ingress-nginx", existingIngressOnly: true };
+    const applyId = "staging-ingress-900000001-1";
+    const [upgrade] = planClusterAddons({ ...options, ingressApplyId: applyId });
+    const value = `controller.annotations.chasesets\\.com/ingress-apply-id=${applyId}`;
+    expect(upgrade.command[upgrade.command.indexOf(value) - 1]).toBe("--set-string");
+    expect(upgrade.command.filter((part) => part.includes(applyId))).toEqual([value]);
+    for (const invalid of [
+      { ...options, existingIngressOnly: false, ingressApplyId: applyId },
+      { ...options, ingressApplyId: `${applyId},controller.replicaCount=0` },
+      { ...options, ingressApplyId: "" },
+    ]) {
+      expect(() => planClusterAddons(invalid)).toThrow("--ingress-apply-id requires");
+    }
+  });
+
+  it.each([
+    [false, "DOKS_ARGO_CHART_UNREADABLE"],
+    [true, "DOKS_ARGO_CHART_DIGEST_MISMATCH"],
+  ])("refuses the full plan before Helm but retains the ingress-only rehearsal (%s)", (exists, error) => {
+    withTemporaryDirectory("doks-argo-archive-", (root) => {
+      const script = join(root, "scripts", "doks-cluster-addons.mjs");
+      const localVendor = join(root, "infrastructure", "helm", "vendor");
+      mkdirSync(join(root, "scripts"));
+      copyFileSync(resolve("scripts", "doks-cluster-addons.mjs"), script);
+      const ingressDir = join(localVendor, "ingress-nginx");
+      mkdirSync(ingressDir, { recursive: true });
+      copyFileSync(pinned.ingressNginx.chartPath, join(ingressDir, "ingress-nginx-4.15.1.tgz"));
+      if (exists) {
+        const argoDir = join(localVendor, "argo-rollouts");
+        mkdirSync(argoDir, { recursive: true });
+        writeFileSync(join(argoDir, "argo-rollouts-2.41.0.tgz"), "changed archive");
+      }
+      const run = (args) =>
+        spawnSync(process.execPath, ["--permission", `--allow-fs-read=${root}`, script, ...args], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            PATH: root,
+            ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          },
+        });
+      const full = run(["--environment", "production"]);
+      expect(full.status).toBe(1);
+      expect(full.stderr).toContain(error);
+      expect(full.stdout).toBe("");
+      const isolated = run(["--environment", "staging", "--component", "ingress-nginx", "--dry-run"]);
+      expect(isolated.status).toBe(0);
+      expect(JSON.parse(isolated.stdout).steps.map((step) => step.name)).toEqual([
+        "install ingress-nginx controller and DigitalOcean load balancer",
+      ]);
+    });
   });
 
   it.each([undefined, "ingress-nginx"])("enables maintenance in both environments (component=%s)", (component) => {
@@ -414,6 +611,190 @@ describe("doks cluster addons planner", () => {
   });
 });
 
+describe("production Argo Rollouts existing-release guard", () => {
+  const context = "synthetic-production-context";
+  const release = {
+    name: "argo-rollouts",
+    namespace: "argo-rollouts",
+    chart: "argo-rollouts",
+    version: "2.41.0",
+    appVersion: "v1.9.0",
+    revision: 27,
+    status: "deployed",
+  };
+  const deployment = {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: {
+      name: "argo-rollouts",
+      namespace: "argo-rollouts",
+      labels: { "app.kubernetes.io/managed-by": "Helm" },
+      annotations: {
+        "meta.helm.sh/release-name": "argo-rollouts",
+        "meta.helm.sh/release-namespace": "argo-rollouts",
+      },
+    },
+  };
+  const probes = [
+    ["kubectl", "config", "current-context"],
+    [
+      "helm",
+      "get",
+      "metadata",
+      "argo-rollouts",
+      "--namespace",
+      "argo-rollouts",
+      "--kube-context",
+      context,
+      "--output",
+      "json",
+    ],
+    [
+      "kubectl",
+      "get",
+      "deployment",
+      "argo-rollouts",
+      "--namespace",
+      "argo-rollouts",
+      "--context",
+      context,
+      "--output",
+      "json",
+    ],
+  ];
+
+  function recordRun(argv, override) {
+    const calls = [];
+    const outputs = [`${context}\n`, JSON.stringify(release), JSON.stringify(deployment)];
+    const spawn = (command, args, { stdio }) => {
+      const index = calls.length;
+      calls.push([command, ...args]);
+      const child = new EventEmitter();
+      if (Array.isArray(stdio) && stdio[1] === "pipe") child.stdout = new PassThrough();
+      child.stdin = { end() {} };
+      queueMicrotask(() => {
+        const [code, output] = override?.index === index ? override.response : [0, outputs[index]];
+        child.stdout?.end(output);
+        child.emit("close", code);
+      });
+      return child;
+    };
+    const result = runClusterAddons(argv, { spawn, env: { DIGITALOCEAN_ACCESS_TOKEN: "synthetic-argo-test-token" } });
+    return { calls, result };
+  }
+
+  it("probes the established context before the first Helm write and upgrades only the existing Argo release", async () => {
+    const { calls, result } = recordRun(["--environment", "production"]);
+    await expect(result).resolves.toBe(0);
+    expect(calls.slice(0, probes.length)).toEqual(probes);
+    expect(calls[probes.length]).toEqual([
+      "helm",
+      "repo",
+      "add",
+      "jetstack",
+      "https://charts.jetstack.io",
+      "--force-update",
+    ]);
+    const upgrades = calls.filter((call) => call[0] === "helm" && call[1] === "upgrade");
+    expect(upgrades.map((call) => call.slice(-2))).toEqual(Array(4).fill(["--kube-context", context]));
+    expect(upgrades.filter((call) => call.includes("argo-rollouts"))).toEqual([
+      [
+        "helm",
+        "upgrade",
+        "argo-rollouts",
+        pinned.argoRollouts.chartPath,
+        "--version",
+        "2.41.0",
+        "--namespace",
+        "argo-rollouts",
+        "--values",
+        pinned.argoRollouts.valuesFile,
+        "--atomic",
+        "--wait",
+        "--timeout",
+        "10m",
+        "--kube-context",
+        context,
+      ],
+    ]);
+  });
+
+  it.each([
+    ["missing context", 0, [0, "\n"], "DOKS_ARGO_CONTEXT_INVALID"],
+    ["ambiguous context output", 0, [0, "context-a\ncontext-b\n"], "DOKS_ARGO_CONTEXT_INVALID"],
+    ["missing release", 1, [1, ""], 'Helm metadata" failed with exit code 1'],
+    [
+      "failed Helm probe with plausible stdout",
+      1,
+      [1, JSON.stringify(release)],
+      'Helm metadata" failed with exit code 1',
+    ],
+    ["malformed Helm JSON", 1, [0, "{"], "DOKS_ARGO_PROBE_INVALID_JSON"],
+    ["empty Helm record", 1, [0, "null"], "DOKS_ARGO_RELEASE_MISMATCH"],
+    ...Object.entries({
+      name: "other-release",
+      namespace: "other-namespace",
+      chart: "other-chart",
+      version: "2.42.0",
+      appVersion: "1.9.0",
+      status: "pending-upgrade",
+      revision: "27",
+    }).map(([key, value]) => [
+      `wrong Helm ${key}`,
+      1,
+      [0, JSON.stringify({ ...release, [key]: value })],
+      "DOKS_ARGO_RELEASE_MISMATCH",
+    ]),
+    ["missing Deployment", 2, [1, ""], 'Deployment" failed with exit code 1'],
+    ["malformed Deployment JSON", 2, [0, "{"], "DOKS_ARGO_PROBE_INVALID_JSON"],
+    ["Deployment list", 2, [0, JSON.stringify({ kind: "List", items: [deployment] })], "DOKS_ARGO_OWNERSHIP_MISMATCH"],
+    ...Object.entries({
+      name: "other-deployment",
+      namespace: "other-namespace",
+      labels: { "app.kubernetes.io/managed-by": "kubectl" },
+      annotations: { ...deployment.metadata.annotations, "meta.helm.sh/release-name": "other-release" },
+    }).map(([key, value]) => [
+      `wrong Deployment ${key}`,
+      2,
+      [0, JSON.stringify({ ...deployment, metadata: { ...deployment.metadata, [key]: value } })],
+      "DOKS_ARGO_OWNERSHIP_MISMATCH",
+    ]),
+    [
+      "wrong Helm owner namespace",
+      2,
+      [
+        0,
+        JSON.stringify({
+          ...deployment,
+          metadata: {
+            ...deployment.metadata,
+            annotations: { ...deployment.metadata.annotations, "meta.helm.sh/release-namespace": "other-namespace" },
+          },
+        }),
+      ],
+      "DOKS_ARGO_OWNERSHIP_MISMATCH",
+    ],
+  ])("refuses %s before any Helm mutation", async (_label, index, response, error) => {
+    const { calls, result } = recordRun(["--environment", "production"], { index, response });
+    await expect(result).rejects.toThrow(error);
+    expect(calls).toEqual(probes.slice(0, index + 1));
+  });
+
+  it.each([
+    { args: [], component: undefined },
+    { args: ["--component", "ingress-nginx"], component: "ingress-nginx" },
+  ])("uses the staging plan without the production ownership probe ($args)", async ({ args, component }) => {
+    const { calls, result } = recordRun(["--environment", "staging", ...args]);
+    await expect(result).resolves.toBe(0);
+    const steps = planClusterAddons({ environment: "staging", component });
+    expect(calls).toEqual(
+      steps.flatMap(({ name, command }) =>
+        name === "install cert-manager" ? [command, ["kubectl", "apply", "-f", "-"]] : [command],
+      ),
+    );
+  });
+});
+
 describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
   let syntheticSuiteRoot;
   let captureFixture;
@@ -501,7 +882,7 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
         environment,
         golden: committedGoldens[environment],
         actual: runRealDryRun({ repositoryRoot, environment }),
-        allowlist: maintenanceBackendDelta,
+        allowlist: environment === "production" ? [...plannerDeltas, productionArgoDelta] : plannerDeltas,
       });
     }
   });
@@ -642,9 +1023,14 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
 
   it.each(dryRunEnvironments)("reaches the %s line diff when one command token is added", (environment) => {
     const actual = runRealDryRun({ repositoryRoot, environment }).replace("--force-update", "--force-update --debug");
-    expect(() => assertDryRunMatchesGolden({ environment, golden: committedGoldens[environment], actual })).toThrow(
-      `dry-run-parity-mismatch: ${environment} line 7`,
-    );
+    expect(() =>
+      assertDryRunMatchesGolden({
+        environment,
+        golden: committedGoldens[environment],
+        actual,
+        allowlist: plannerDeltas,
+      }),
+    ).toThrow(`dry-run-parity-mismatch: ${environment} line 7`);
   });
 
   it("rejects an unallowlisted normalized delta", () => {
@@ -653,12 +1039,17 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
       "--force-update --debug",
     );
     expect(() =>
-      assertDryRunMatchesGolden({ environment: "production", golden: committedGoldens.production, actual }),
+      assertDryRunMatchesGolden({
+        environment: "production",
+        golden: committedGoldens.production,
+        actual,
+        allowlist: plannerDeltas,
+      }),
     ).toThrow("dry-run-parity-mismatch: production line 7");
   });
 
   it("permits a temporary exact normalized-delta allowlist entry", () => {
-    const goldenFragment = "helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update";
+    const goldenFragment = "helm repo add jetstack https://charts.jetstack.io --force-update";
     const currentFragment = `${goldenFragment} --debug`;
     const actual = runRealDryRun({ repositoryRoot, environment: "staging" }).replace(goldenFragment, currentFragment);
     expect(() =>
@@ -667,9 +1058,9 @@ describe("DOKS add-on dry-run ancestry-safe golden contract", () => {
         golden: committedGoldens.staging,
         actual,
         allowlist: [
-          ...maintenanceBackendDelta,
+          ...plannerDeltas,
           {
-            name: "test-only ingress repo debug token",
+            name: "test-only cert-manager repo debug token",
             decision: "synthetic proof for #6166; not committed policy",
             goldenFragment,
             currentFragment,

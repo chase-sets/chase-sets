@@ -14,6 +14,7 @@ import type { McpAuditSink, McpToolHandler } from "@chase-sets/platform-runtime/
 import { UCP_MCP_TOOLS, UCP_VERSION } from "@chase-sets/platform-runtime/ucp";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { module as checkoutModule } from "@chase-sets/checkout";
+import * as checkoutServer from "@chase-sets/checkout/server";
 import { module as orderingModule } from "@chase-sets/ordering";
 import { module as identityModule } from "@chase-sets/identity";
 import type { ResolvedActor } from "@chase-sets/auth-context";
@@ -36,7 +37,6 @@ import {
 } from "@chase-sets/platform-runtime/api";
 import { getObservabilityRuntime } from "@chase-sets/observability";
 import { buildPlatformApiApp, type BuildPlatformApiOptions } from "../src/app";
-import { createCheckoutClosedMiddleware } from "../src/middleware/checkout-closed";
 import type { TenantContextEnv } from "../src/middleware/auth-context";
 
 afterEach(() => vi.restoreAllMocks());
@@ -731,7 +731,42 @@ describe("checkout-closed-native-mcp", () => {
       { sessionId: "chk_synthetic", shippingAddressId: "adr_synthetic" },
       "absent",
     );
-    expect(await result.text()).not.toContain("checkout_closed");
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      result: {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: expect.stringContaining(
+              "No runtime handler is registered for MCP tool 'checkout.select-saved-address'.",
+            ),
+          },
+        ],
+      },
+    });
+    expect(f.outside).not.toHaveBeenCalled();
+  });
+
+  it("uses the caller's native handler ahead of the mounted Checkout handler when open", async () => {
+    const f = fixture();
+    const override = vi.fn<McpToolHandler>(() => ({ selectedBy: "caller" }));
+    const app = buildPlatformApiApp(f.runtime, {
+      ...f.options,
+      mcp: {
+        toolHandlers: { "checkout.select-saved-address": override },
+        allowInMemoryIdempotencyStoreForTests: true,
+      },
+    });
+    const result = await nativeTool(
+      app,
+      "checkout.select-saved-address",
+      { sessionId: "chk_synthetic", shippingAddressId: "adr_synthetic" },
+      "open-override",
+    );
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ result: { structuredContent: { selectedBy: "caller" } } });
+    expect(override).toHaveBeenCalledTimes(1);
     expect(f.outside).not.toHaveBeenCalled();
   });
 });
@@ -1395,7 +1430,13 @@ describe("checkout-closed-route-matrix: shared Payments admission", () => {
         c.set("context", null);
         await next();
       });
-      app.use("*", createCheckoutClosedMiddleware(closed));
+      app.use(
+        "*",
+        checkoutServer.createCheckoutClosedMiddleware(closed, {
+          preflightPaymentStart: paymentsServer.preflightPaymentStart,
+          logInfo: (message, fields) => getObservabilityRuntime().logger.info(message, fields),
+        }),
+      );
       app.route(paymentMount.mountPath, router);
       return app;
     };
@@ -1477,6 +1518,16 @@ describe("checkout-closed-route-matrix: shared Payments admission", () => {
 });
 
 describe("checkout-closed-route-matrix: composition attachment", () => {
+  it("wires the Checkout middleware factory to Payments preflight in the real platform host", () => {
+    const createMiddleware = vi.spyOn(checkoutServer, "createCheckoutClosedMiddleware");
+    fixture();
+    const ports = expect.objectContaining({ preflightPaymentStart: paymentsServer.preflightPaymentStart });
+    expect(createMiddleware.mock.calls).toEqual([
+      [false, ports],
+      [true, ports],
+    ]);
+  });
+
   it.each(closedRoutes)("retains anonymous authentication bytes for %s", async (route) => {
     const f = fixture();
     const path = route.slice("POST /api/marketplace/account".length).replace(":sessionId", "chk_synthetic");
@@ -1507,7 +1558,9 @@ describe("checkout-closed-route-matrix: composition attachment", () => {
     const path = route.slice("POST /api/marketplace/account".length).replace(":sessionId", "chk_synthetic");
     const response = await post(f.closed, path, `matrix-${path}`);
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: "checkout_closed" } });
+    expect(await response.json()).toEqual({
+      error: { code: "checkout_closed", message: "Checkout is closed until public launch." },
+    });
     expect(log.mock.calls.filter(([message]) => message === "checkout_closed_refusal")).toEqual([
       [
         "checkout_closed_refusal",

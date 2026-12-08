@@ -7,7 +7,7 @@ import { sendCatalogProviderRequest } from "../provider-send-admission";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { t } from "@chase-sets/localization";
+import { t } from "../../../ui/localization/translator";
 import { runCatalogIntegrationDryRun } from "../../governance/catalog-integration-engine";
 import type { CatalogIntegrationDryRunResult } from "../../governance/catalog-integration-engine";
 import { createCatalogProviderCredentialReadiness } from "../../governance/catalog-integration-credential-readiness";

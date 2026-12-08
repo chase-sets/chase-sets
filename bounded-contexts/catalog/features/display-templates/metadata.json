@@ -1,0 +1,61 @@
+{
+  "slice": "display-templates",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/display-templates/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/display-templates/ui/localization/locales/en/routes.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own Catalog display title and subtitle template policy so display identity derives from Fields, Reference Records, Categories, Blueprints, and scoped overrides.",
+    "expectedConsumers": ["catalog-items", "source-observations", "Internal catalog module composition"]
+  },
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-display-template-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["catalog_display_templates"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    }
+  ],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "display-templates",
+        "routePath": "display-templates",
+        "fileExport": "./routes/admin/display-templates",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    },
+    {
+      "route": {
+        "routeId": "display-templates-detail",
+        "routePath": "display-templates/:id",
+        "fileExport": "./routes/admin/display-templates-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "pending": "#9238"
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "display-templates",
+    "label": "Display Templates",
+    "icon": "copy",
+    "href": "/display-templates",
+    "order": 62,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

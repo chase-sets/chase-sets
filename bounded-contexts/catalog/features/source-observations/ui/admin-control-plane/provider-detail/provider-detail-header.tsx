@@ -6,7 +6,7 @@ import {
   WorkbenchStack,
   WorkflowModule,
 } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import { stateLabel } from "../import-to-promotion/workbench-formatting";
 import { ProviderUsageBudget } from "./provider-usage-budget";

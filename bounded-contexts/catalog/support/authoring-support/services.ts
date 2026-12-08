@@ -82,6 +82,26 @@ export type CatalogServices = Readonly<{
   db: PgQueryable;
 }>;
 
+type ProviderReadinessReader = Pick<
+  CatalogServices["sourceObservations"],
+  "getCatalogIntegrationControlPlaneReadiness"
+>;
+
+export function readCatalogProviderReadiness(services: unknown): ProviderReadinessReader | undefined {
+  if (!services || typeof services !== "object" || !("sourceObservations" in services)) return undefined;
+  const observations = services.sourceObservations;
+  return isProviderReadinessReader(observations) ? observations : undefined;
+}
+
+function isProviderReadinessReader(value: unknown): value is ProviderReadinessReader {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "getCatalogIntegrationControlPlaneReadiness" in value &&
+    typeof value.getCatalogIntegrationControlPlaneReadiness === "function"
+  );
+}
+
 export function createCatalogAuthoringPersistence(pool: PgTransactionalPool, consumerPool?: PgTransactionalPool) {
   return createPostgresEventStore({
     pool,

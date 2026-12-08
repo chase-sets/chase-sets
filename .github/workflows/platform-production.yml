@@ -950,17 +950,13 @@ jobs:
   build-corten-pilot-images:
     name: Build Corten pilot image (${{ matrix.pilot }})
     runs-on: ubuntu-latest
-    # Above the sum of the step limits, so only a runner-level failure can fail the job.
     timeout-minutes: 35
     needs:
       - resolve-release
       - deployment-contract-preflight
     if: needs.resolve-release.outputs.deployment_required == 'true'
-    # The staging-only Corten pilots build beside Build Release Image, so their
-    # build time stays off the production path. Only Deploy Staging needs this
-    # job. Every step continues on error, so the job itself succeeds and a
-    # failed leg only leaves its output empty; the deploy then drops that
-    # advisory pilot, and no descendant ever sees a failed ancestor.
+    # Required for staging, built beside Build Release Image. A failed leg
+    # blocks deployment without cancelling the other image builds.
     environment: staging
     strategy:
       fail-fast: false
@@ -974,9 +970,11 @@ jobs:
       corten_admin_image: ${{ steps.corten_pilot_image.outputs.corten_admin_image }}
       corten_marketplace_image: ${{ steps.corten_pilot_image.outputs.corten_marketplace_image }}
       corten_public_image: ${{ steps.corten_pilot_image.outputs.corten_public_image }}
+      corten_admin_gc_refusal: ${{ steps.corten_gc_refusal.outputs.corten_admin_gc_refusal }}
+      corten_marketplace_gc_refusal: ${{ steps.corten_gc_refusal.outputs.corten_marketplace_gc_refusal }}
+      corten_public_gc_refusal: ${{ steps.corten_gc_refusal.outputs.corten_public_gc_refusal }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        continue-on-error: true
         timeout-minutes: 3
         with:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
@@ -988,11 +986,9 @@ jobs:
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         if: steps.buildx.outcome == 'failure'
-        continue-on-error: true
         timeout-minutes: 3
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        continue-on-error: true
         timeout-minutes: 3
         env:
           NODE_OPTIONS: --no-deprecation
@@ -1001,7 +997,6 @@ jobs:
 
       - name: Admit the Corten pilot image write
         id: corten_pilot_gate
-        continue-on-error: true
         timeout-minutes: 5
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1010,7 +1005,6 @@ jobs:
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
           # Read only: Build Release Image owns the registry's create-only fallback.
           registry_name="$(doctl registry get --format Name --no-header | tr -d '[:space:]')"
           test -n "$registry_name"
@@ -1030,16 +1024,17 @@ jobs:
             echo "Staging-only recovery cannot build a missing Corten image." >&2
             exit 1
           fi
+          diagnostics="$(mktemp -d "${RUNNER_TEMP}/corten-${PILOT}-gc.XXXXXXXX")/admission.json"
+          printf 'gc_diagnostics=%s\ngc_registry=%s\n' "$diagnostics" "$registry_name" >> "$GITHUB_OUTPUT"
           node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
             --registry="$registry_name" \
-            --out="artifacts/release-health/registry-gc-corten-${PILOT}.json"
+            --out="$diagnostics"
           echo "exists=false" >> "$GITHUB_OUTPUT"
 
       - name: Build and push Corten pilot image
         id: corten_pilot_push
         # A refused or failed gate skips the push.
         if: steps.corten_pilot_gate.outcome == 'success'
-        continue-on-error: true
         timeout-minutes: 15
         env:
           IMAGE: ${{ steps.corten_pilot_gate.outputs.image }}
@@ -1076,14 +1071,42 @@ jobs:
       - name: Publish the Corten pilot image reference
         id: corten_pilot_image
         if: steps.corten_pilot_push.outcome == 'success'
-        continue-on-error: true
         timeout-minutes: 1
         env:
+          IMAGE: ${{ steps.corten_pilot_gate.outputs.image }}
           IMAGE_REF: ${{ steps.corten_pilot_push.outputs.image }}
           PILOT: ${{ matrix.pilot }}
         run: |
           set -euo pipefail
+          digest="${IMAGE_REF##*@}"
+          if [[ -z "$IMAGE" || "$IMAGE_REF" != "${IMAGE}@${digest}" || ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Corten ${PILOT} image publication requires its admitted tag and an immutable sha256 digest."
+            exit 1
+          fi
           echo "corten_${PILOT}_image=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Classify Corten registry admission failure
+        id: corten_gc_refusal
+        if: failure() && steps.corten_pilot_gate.outcome == 'failure'
+        timeout-minutes: 1
+        env:
+          PILOT: ${{ matrix.pilot }}
+          GC_DIAGNOSTICS: ${{ steps.corten_pilot_gate.outputs.gc_diagnostics }}
+          GC_REGISTRY: ${{ steps.corten_pilot_gate.outputs.gc_registry }}
+        run: |
+          set -euo pipefail
+          # Classify the admission decision, not a later probe of the registry.
+          if [[ ! -f "$GC_DIAGNOSTICS" || -z "$GC_REGISTRY" ]]; then
+            exit 0
+          fi
+          node ./scripts/platform-deploy-incident.mjs \
+            --command classify-root-cause \
+            --phase corten-image-admission \
+            --corten-admission-registry "$GC_REGISTRY" \
+            --diagnostics "$GC_DIAGNOSTICS" \
+            --github-summary "$GITHUB_STEP_SUMMARY" \
+            | jq -r --arg pilot "$PILOT" 'select(.rootCauseCode == "registry-gc-read-only") | "corten_\($pilot)_gc_refusal=\(.providerReason)"' \
+            >> "$GITHUB_OUTPUT"
 
   reconcile-managed-postgres-ca-staging:
     name: Reconcile Managed Postgres CA (staging)
@@ -1375,17 +1398,18 @@ jobs:
       - resolve-release
       - build-image
       - build-corten-pilot-images
-    # Deploy Staging starts whatever the pilot images job's result, and never after a
-    # cancellation. The deploy script then fails on a missing image for a pilot that
-    # serves its host (admin-corten, marketplace-corten and public-corten).
     if: >-
       !cancelled() &&
       needs.resolve-release.result == 'success' &&
       needs.build-image.result == 'success' &&
-      needs.resolve-release.outputs.deployment_required == 'true'
+      needs.build-corten-pilot-images.result == 'success' &&
+      needs.resolve-release.outputs.deployment_required == 'true' &&
+      needs.build-corten-pilot-images.outputs.corten_admin_image != '' &&
+      needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' &&
+      needs.build-corten-pilot-images.outputs.corten_public_image != ''
     environment: staging
     outputs:
-      # Only this output can admit Deploy Production. The actual staging result is applied.
+      # Staging-only recovery must not promote, even when staging applied.
       deployed: ${{ inputs.staging_recovery_only != true && (steps.staging_applied.outputs.deployed || 'false') || 'false' }}
       applied: ${{ steps.staging_applied.outputs.applied || 'false' }}
       # Set only when staging deployed and so smoked the Corten admin; production deploys this digest.
@@ -1752,6 +1776,12 @@ jobs:
               exit 1
             fi
           fi
+          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
+            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Candidate ${RELEASE_COMMIT} has no immutable ${name} reference; refusing staging mutation." >&2
+              exit 1
+            fi
+          done
 
           latest_main="$RELEASE_COMMIT"
           if [ "$AUTOMATIC_RELEASE" = "true" ]; then
@@ -3447,6 +3477,50 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  check-corten-image-receipts:
+    name: Check Required Corten Image Receipts
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    needs:
+      - resolve-release
+      - build-image
+      - build-corten-pilot-images
+      - deploy-staging
+    # A successful producer can still lose a job output. Fail rather than report a neutral deploy skip.
+    if: >-
+      !cancelled() &&
+      needs.resolve-release.result == 'success' &&
+      (
+        (
+          needs.deploy-staging.result == 'skipped' &&
+          needs.resolve-release.outputs.deployment_required == 'true' &&
+          needs.build-image.result == 'success' &&
+          needs.build-corten-pilot-images.result == 'success' &&
+          (
+            needs.build-corten-pilot-images.outputs.corten_admin_image == '' ||
+            needs.build-corten-pilot-images.outputs.corten_marketplace_image == '' ||
+            needs.build-corten-pilot-images.outputs.corten_public_image == ''
+          )
+        ) ||
+        (
+          needs.deploy-staging.result == 'success' &&
+          needs.deploy-staging.outputs.deployed == 'true' &&
+          (
+            needs.deploy-staging.outputs.corten_admin_image == '' ||
+            needs.deploy-staging.outputs.corten_marketplace_image == '' ||
+            needs.deploy-staging.outputs.corten_public_image == ''
+          )
+        )
+      )
+    steps:
+      - name: Fail on missing Corten image receipts
+        env:
+          DEPLOY_BOUNDARY: ${{ needs.deploy-staging.result == 'success' && 'production' || 'staging' }}
+        run: |
+          echo "::error::${DEPLOY_BOUNDARY} deployment was blocked because at least one of the required admin, marketplace, and public Corten image references was not received."
+          exit 1
+
   deploy-production:
     name: Deploy Production
     runs-on: ubuntu-latest
@@ -3454,7 +3528,11 @@ jobs:
     needs:
       - resolve-release
       - deploy-staging
-    if: needs.deploy-staging.outputs.deployed == 'true'
+    if: >-
+      needs.deploy-staging.outputs.deployed == 'true' &&
+      needs.deploy-staging.outputs.corten_admin_image != '' &&
+      needs.deploy-staging.outputs.corten_marketplace_image != '' &&
+      needs.deploy-staging.outputs.corten_public_image != ''
     environment: production
     outputs:
       rollback_result: ${{ steps.production_rollback.outputs.result || 'not-attempted' }}
@@ -3630,6 +3708,9 @@ jobs:
       - name: Validate production configuration
         if: env.SHOULD_DEPLOY != 'false'
         env:
+          CORTEN_ADMIN_IMAGE: ${{ needs.deploy-staging.outputs.corten_admin_image }}
+          CORTEN_MARKETPLACE_IMAGE: ${{ needs.deploy-staging.outputs.corten_marketplace_image }}
+          CORTEN_PUBLIC_IMAGE: ${{ needs.deploy-staging.outputs.corten_public_image }}
           CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE":') }}
@@ -3642,6 +3723,12 @@ jobs:
           PRODUCTION_TAX_PROVIDER_BACKED_QUOTES_REQUIRED_RAW: ${{ vars.TAX_PROVIDER_BACKED_QUOTES_REQUIRED || '' }}
         run: |
           set -euo pipefail
+          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
+            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Deploy Staging provided no immutable ${name} reference; refusing production mutation." >&2
+              exit 1
+            fi
+          done
           missing=()
           for name in \
             AWS_ACCESS_KEY_ID \
@@ -5559,6 +5646,8 @@ jobs:
       - resolve-release
       - deployment-contract-preflight
       - build-image
+      - build-corten-pilot-images
+      - check-corten-image-receipts
       - deploy-staging
       - deploy-production
       - record-staging-release-health
@@ -5570,6 +5659,8 @@ jobs:
         contains(fromJSON('["failure", "cancelled"]'), needs.resolve-release.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deployment-contract-preflight.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.build-image.result) ||
+        contains(fromJSON('["failure", "cancelled"]'), needs.build-corten-pilot-images.result) ||
+        contains(fromJSON('["failure", "cancelled"]'), needs.check-corten-image-receipts.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deploy-staging.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.deploy-production.result) ||
         contains(fromJSON('["failure", "cancelled"]'), needs.record-staging-release-health.result) ||
@@ -5595,6 +5686,9 @@ jobs:
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit || inputs.release_ref || 'unresolved' }}
           BUILD_IMAGE_RESULT: ${{ needs.build-image.result }}
           BUILD_ROOT_CAUSE_CODE: ${{ needs.build-image.outputs.root_cause_code || 'unknown' }}
+          CORTEN_IMAGE_RESULT: ${{ needs.build-corten-pilot-images.result }}
+          CORTEN_IMAGE_RECEIPTS_RESULT: ${{ needs.check-corten-image-receipts.result }}
+          CORTEN_GC_REFUSAL: ${{ needs.build-corten-pilot-images.outputs.corten_admin_gc_refusal || needs.build-corten-pilot-images.outputs.corten_marketplace_gc_refusal || needs.build-corten-pilot-images.outputs.corten_public_gc_refusal }}
           DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
           DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
           RECORD_STAGING_HEALTH_RESULT: ${{ needs.record-staging-release-health.result }}

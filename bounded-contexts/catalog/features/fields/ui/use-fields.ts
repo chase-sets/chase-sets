@@ -7,6 +7,7 @@ import type {
   BulkLifecycleProgressOptions,
   BulkLifecyclePreview,
   BulkLifecycleResult,
+  BulkLifecycleSelection,
 } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 
 export function useFieldList(query: string, initialData?: ListResponse<Field> | null) {
@@ -53,13 +54,13 @@ export function archiveField(id: string) {
   return api.archiveField<CommandResponse>(id);
 }
 
-export function previewBulkFieldLifecycle(action: string, selection: unknown) {
+export function previewBulkFieldLifecycle(action: string, selection: BulkLifecycleSelection) {
   return api.previewBulkFieldLifecycle<BulkLifecyclePreview>(action, selection);
 }
 
 export function confirmBulkFieldLifecycle(
   action: string,
-  selection: unknown,
+  selection: BulkLifecycleSelection,
   options: BulkLifecycleProgressOptions = {},
 ) {
   return api.confirmBulkFieldLifecycle<BulkLifecycleResult>(action, selection, options);

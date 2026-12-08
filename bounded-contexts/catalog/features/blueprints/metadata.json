@@ -1,0 +1,95 @@
+{
+  "slice": "blueprints",
+  "localeCatalogs": [
+    "bounded-contexts/catalog/features/blueprints/ui/localization/locales/en/messages.ts",
+    "bounded-contexts/catalog/features/blueprints/ui/localization/locales/en/routes.ts"
+  ],
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own blueprints feature behavior, read models, and UI contracts for the catalog context.",
+    "expectedConsumers": ["Internal catalog module composition"]
+  },
+  "projectionGroups": [
+    {
+      "projectionName": "catalog-blueprint-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["catalog_blueprints"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    }
+  ],
+  "mcpTools": [
+    { "name": "catalog.archive-blueprint", "ownerSlice": "blueprints" },
+    { "name": "catalog.attach-component", "ownerSlice": "blueprints" },
+    { "name": "catalog.confirm-bulk-blueprint-lifecycle", "ownerSlice": "blueprints" },
+    { "name": "catalog.create-blueprint", "ownerSlice": "blueprints" },
+    { "name": "catalog.deprecate-blueprint", "ownerSlice": "blueprints" },
+    { "name": "catalog.detach-component", "ownerSlice": "blueprints" },
+    { "name": "catalog.get-authoring-job", "ownerSlice": "blueprints" },
+    { "name": "catalog.get-blueprint", "ownerSlice": "blueprints" },
+    { "name": "catalog.list-blueprints", "ownerSlice": "blueprints" },
+    { "name": "catalog.preview-bulk-blueprint-lifecycle", "ownerSlice": "blueprints" },
+    { "name": "catalog.publish-blueprint", "ownerSlice": "blueprints" },
+    { "name": "catalog.revise-blueprint", "ownerSlice": "blueprints" },
+    { "name": "catalog.set-blueprint-dimensions", "ownerSlice": "blueprints" },
+    { "name": "catalog.set-blueprint-fields", "ownerSlice": "blueprints" },
+    { "name": "catalog.set-blueprint-product-resolution-rules", "ownerSlice": "blueprints" }
+  ],
+  "adminRoutes": [
+    {
+      "route": {
+        "routeId": "blueprints",
+        "routePath": "blueprints",
+        "fileExport": "./routes/admin/blueprints",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "tools": [
+          "catalog.list-blueprints",
+          "catalog.create-blueprint",
+          "catalog.preview-bulk-blueprint-lifecycle",
+          "catalog.confirm-bulk-blueprint-lifecycle",
+          "catalog.get-authoring-job"
+        ]
+      }
+    },
+    {
+      "route": {
+        "routeId": "blueprints-detail",
+        "routePath": "blueprints/:id",
+        "fileExport": "./routes/admin/blueprints-detail",
+        "routeType": "route",
+        "sourceContext": "catalog",
+        "section": "catalog"
+      },
+      "agentCoverage": {
+        "tools": [
+          "catalog.get-blueprint",
+          "catalog.publish-blueprint",
+          "catalog.deprecate-blueprint",
+          "catalog.archive-blueprint",
+          "catalog.revise-blueprint",
+          "catalog.attach-component",
+          "catalog.detach-component",
+          "catalog.set-blueprint-product-resolution-rules",
+          "catalog.set-blueprint-fields",
+          "catalog.set-blueprint-dimensions"
+        ]
+      }
+    }
+  ],
+  "adminNavigation": {
+    "deployable": "admin-web",
+    "slot": "primary-nav",
+    "key": "blueprints",
+    "label": "Blueprints",
+    "icon": "copy",
+    "href": "/blueprints",
+    "order": 40,
+    "visibility": "signed-in",
+    "requiredPermissions": ["catalog.view"],
+    "section": "catalog"
+  }
+}

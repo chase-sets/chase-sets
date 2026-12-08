@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { useState } from "react";
 import { Button, Image, Inline, KeyValueList, Stack, TextInput } from "@chase-sets/design-system";
 import { EntityDetailPage } from "../../../support/shell-support/ui/entity-detail-page";

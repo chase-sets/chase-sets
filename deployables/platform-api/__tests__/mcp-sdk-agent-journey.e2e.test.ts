@@ -705,6 +705,7 @@ describe("native MCP SDK full commerce journey @mcp-sdk-journey", () => {
       createOfferIntent: vi.fn(),
       createBuyNowSession: vi.fn(),
       getSession: vi.fn(),
+      getPaymentSummary: vi.fn(async () => null),
       getLastRecordedQuote: vi.fn(
         async () =>
           ({

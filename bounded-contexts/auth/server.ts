@@ -17,6 +17,7 @@ export type { RevokeAgentGrantPaymentInstruments } from "./features/agent-grants
 export { fenceAgentGrantActor, fenceAgentGrantSpendPolicy } from "./features/agent-grants/api/authority";
 export {
   createConnectorOAuthService,
+  createMountedConnectorOAuthService,
   ConnectorOAuthError,
   connectorRecord,
   connectorString,
@@ -30,7 +31,14 @@ export {
   bootstrapPlatformAdminPassword,
   type PlatformAdminPasswordBootstrapConfig,
 } from "./support/runtime-support/production-bootstrap";
-export { resolveActorFromSessionId } from "./support/runtime-support/services";
+export {
+  createRegistrationAdmissionHostPort,
+  readAuthBootstrapServices,
+  readAuthOperatorAuthority,
+  readAuthSessionAuthority,
+  resolveActorFromSessionId,
+  type RegistrationAdmissionHostConfig,
+} from "./support/runtime-support/services";
 export {
   SESSION_GENERATION_CAPABILITY_VERSION,
   sessionGenerationCapabilityReport,
@@ -68,6 +76,7 @@ export {
   UCP_OAUTH_SCOPE_FAMILIES,
   UCP_OAUTH_SUPPORTED_SCOPES,
 } from "./support/ucp-support/oauth";
+export { readAuthUcpOAuthServices } from "./support/ucp-support/oauth-services";
 export {
   AGENT_ORDER_UPDATE_TYPE,
   AGENT_ORDER_WEBHOOK_PROJECTION,

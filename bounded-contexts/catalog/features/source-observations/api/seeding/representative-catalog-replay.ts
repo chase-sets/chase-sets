@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import { toJsonValue, type JsonValue } from "@chase-sets/primitives/json";
 
 import type { CatalogServices } from "../../../../support/authoring-support/services";

@@ -1,4 +1,4 @@
-import { t } from "@chase-sets/localization";
+import { t } from "../../ui/localization/translator";
 import manifest from "../../../../context.json" with { type: "json" };
 import type { CatalogIntegrationUnitKey } from "../governance/integration-unit";
 import type { CatalogAdminProfileVersionPointer } from "./admin-control-plane-read-model-contracts";

@@ -1,4 +1,5 @@
-import { formatLanguageCodeLabel, t } from "@chase-sets/localization";
+import { formatLanguageCodeLabel } from "@chase-sets/localization";
+import { t } from "./localization/translator";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { useState, useMemo, type ReactNode } from "react";
 import { useRevalidator } from "react-router";

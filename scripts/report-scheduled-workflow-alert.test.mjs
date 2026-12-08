@@ -173,6 +173,7 @@ const callerCases = [
   { file: "platform-merge-queue-posture.yml", producers: ["posture"], schedules: ["17 11 * * *"] },
   {
     file: "platform-preview-cleanup.yml",
+    prerequisite: "validate-cleanup-ref",
     producers: [
       "discover-preview-cleanup",
       "discover-stale-verification",
@@ -203,6 +204,8 @@ function condition(expression, { needs = {}, status = "success", success = statu
     if (value === "success()") return success;
     if (value === "failure()") return status === "failure";
     if (value === "cancelled()") return status === "cancelled";
+    const dependency = /^needs\.([\w-]+)\.result == '([^']+)'$/.exec(value);
+    if (dependency) return needs[dependency[1]]?.result === dependency[2];
     const contains = /^contains\(needs\.\*\.(result|outputs\.alert_status), '([^']+)'\)$/.exec(value);
     if (contains) {
       return Object.values(needs).some(
@@ -256,10 +259,11 @@ function assertFailureObserved(workflow, producer, failedStep = 0) {
   expect(reachedAlerts(workflow, { [producer]: { result: "failure", failedStep } })).toHaveLength(1);
 }
 
-function assertReporterBoundary(workflow, { producers, advisory }) {
+function assertReporterBoundary(workflow, { producers, prerequisite, advisory }) {
   const reporter = workflow.jobs.reporter;
-  expect(Object.keys(workflow.jobs).sort()).toEqual([...producers, "reporter"].sort());
-  expect(dependencies(reporter).sort()).toEqual([...producers].sort());
+  const expectedNeeds = prerequisite ? [prerequisite, ...producers] : [...producers];
+  expect(Object.keys(workflow.jobs).sort()).toEqual([...expectedNeeds, "reporter"].sort());
+  expect(dependencies(reporter).sort()).toEqual(expectedNeeds.sort());
   expect(reporter.permissions).toEqual({ contents: "read", issues: "write" });
   expect(reporter.environment).toBeUndefined();
   expect(reporter.env).toBeUndefined();
@@ -304,17 +308,27 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
   });
 
   for (const producer of entry.producers) {
-    it.each(["setup", "command", "late"])(`observes ${producer} %s failure even when the summary succeeds`, (phase) => {
-      const steps = workflow.jobs[producer].steps;
-      const failedStep =
-        phase === "setup"
-          ? 0
-          : phase === "command"
-            ? steps.findIndex((candidate) => candidate.run)
-            : steps.length - (entry.advisory ? 2 : 1);
-      expect(failedStep).toBeGreaterThanOrEqual(0);
-      assertFailureObserved(workflow, producer, failedStep);
-    });
+    const producerJob = workflow.jobs[producer];
+    if (producerJob.uses) {
+      it(`observes the aggregate failure from reusable job ${producer}`, () => {
+        assertFailureObserved(workflow, producer);
+      });
+    } else {
+      it.each(["setup", "command", "late"])(
+        `observes ${producer} %s failure even when the summary succeeds`,
+        (phase) => {
+          const steps = producerJob.steps;
+          const failedStep =
+            phase === "setup"
+              ? 0
+              : phase === "command"
+                ? steps.findIndex((candidate) => candidate.run)
+                : steps.length - (entry.advisory ? 2 : 1);
+          expect(failedStep).toBeGreaterThanOrEqual(0);
+          assertFailureObserved(workflow, producer, failedStep);
+        },
+      );
+    }
 
     it.each(["success", "skipped", "cancelled"])(`does not classify ${producer} %s as failure`, (result) => {
       expect(reachedAlerts(workflow, { [producer]: { result } })).toEqual([]);
@@ -324,6 +338,14 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
       const mutant = structuredClone(workflow);
       mutant.jobs.reporter.needs = dependencies(mutant.jobs.reporter).filter((id) => id !== producer);
       expect(() => assertFailureObserved(mutant, producer)).toThrow();
+    });
+  }
+
+  if (entry.prerequisite) {
+    it.each(["failure", "skipped", "cancelled"])("does not report from an untrusted (%s) ref", (result) => {
+      expect(
+        reachedAlerts(workflow, { [entry.prerequisite]: { result }, [entry.producers[0]]: { result: "failure" } }),
+      ).toEqual([]);
     });
   }
 

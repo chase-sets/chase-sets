@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { PageStepper, type PageStepperItem } from "@chase-sets/design-system";
-import { t } from "@chase-sets/localization";
+import { t } from "../../localization/translator";
 import type { CatalogPrimaryWorkbenchReadModel } from "../../../api/primary-workbench-admin-contracts";
 import type { ImportToPromotionStageKey } from "./use-import-to-promotion-workspace";
 

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { module as authModule } from "@chase-sets/auth";
+import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { CatalogOperatorAuthority } from "@chase-sets/catalog/server";
 import { module as identityModule } from "@chase-sets/identity";
 import type { IdentityServices } from "@chase-sets/identity/server";
@@ -113,15 +115,28 @@ describe("platform-api Catalog operator authority composition", () => {
       await closePlatformApiPools(pools);
     }
   });
-  it("passes the real Identity authority and evaluates the live Membership aggregate", async () => {
+  it("uses the late-mounted Identity Membership reader for Auth and Catalog", async () => {
     const pools = createPlatformApiPools({
       runtimeProfile: "landing",
       sharedDatabaseUrl: "postgresql://localhost/synthetic",
       contextDatabaseUrls: {},
       port: 6182,
     });
+    const creator = { userId: "usr_creator", membershipId: "mbr_creator" };
+    const actor: ResolvedActor = {
+      ...creator,
+      sessionId: "ses_creator",
+      tenantId: "tnt_synthetic",
+      accountId: "acc_creator",
+      roleKey: "platform-admin",
+      permissions: [],
+    };
+    const compositionError = new Error("Identity services are not composed on this host.");
+    let beforeMount: Promise<unknown> | undefined;
     const originalIdentityCreateServices = identityModule.createServices;
     const identitySpy = vi.spyOn(identityModule, "createServices").mockImplementation((...args) => {
+      const catalogAuthority = captured.ports?.catalogOperatorAuthority as CatalogOperatorAuthority;
+      beforeMount = expect(catalogAuthority.forGrantCreator(creator)).rejects.toThrow(compositionError);
       stores.constructingIdentity = true;
       try {
         return originalIdentityCreateServices(...args);
@@ -138,10 +153,14 @@ describe("platform-api Catalog operator authority composition", () => {
           processorGateway: createFakePaymentProcessorGateway(),
         },
       });
-      const catalogAuthority = captured.ports?.catalogOperatorAuthority as CatalogOperatorAuthority | undefined;
-      expect(catalogAuthority).toBeDefined();
-      expect(catalogAuthority?.forActor).toBe(captured.ports?.operatorAuthority);
-      expect(typeof catalogAuthority?.forGrantCreator).toBe("function");
+      expect(beforeMount).toBeDefined();
+      await beforeMount;
+
+      const catalogAuthority = captured.ports?.catalogOperatorAuthority as CatalogOperatorAuthority;
+      const auth = runtime.services.auth as ReturnType<typeof authModule.createServices>;
+      const authAuthority = auth.identity.operatorAuthority!;
+      expect(catalogAuthority.forActor).toBe(authAuthority);
+      expect(authAuthority).toBe(captured.ports?.operatorAuthority);
 
       const identity = runtime.services.identity as IdentityServices;
       expect(stores.identity).toBeDefined();
@@ -161,24 +180,22 @@ describe("platform-api Catalog operator authority composition", () => {
         roleKey: "platform-admin",
         assignmentAuthority: { type: "platform-bootstrap" },
       });
-      await expect(
-        catalogAuthority!.forGrantCreator({ userId: "usr_creator", membershipId: "mbr_creator" }),
-      ).resolves.toMatchObject({
-        kind: "granted",
-        membershipId: "mbr_creator",
-      });
+      const granted = { kind: "granted", membershipId: creator.membershipId };
+      await expect(authAuthority(actor)).resolves.toMatchObject(granted);
+      await expect(catalogAuthority.forGrantCreator(creator)).resolves.toMatchObject(granted);
 
       await run("mbr_creator", {
         type: "ChangeMembershipRole",
         roleKey: "owner",
         assignmentAuthority: { type: "system" },
       });
-      await expect(
-        catalogAuthority!.forGrantCreator({ userId: "usr_creator", membershipId: "mbr_creator" }),
-      ).resolves.toEqual({
-        kind: "denied",
-        reason: "not-platform-admin",
-      });
+      const denied = { kind: "denied", reason: "not-platform-admin" };
+      await expect(authAuthority(actor)).resolves.toEqual(denied);
+      await expect(catalogAuthority.forGrantCreator(creator)).resolves.toEqual(denied);
+
+      expect(Reflect.deleteProperty(identity.memberships, "getMembershipState")).toBe(true);
+      await expect(authAuthority(actor)).rejects.toThrow(compositionError);
+      await expect(catalogAuthority.forGrantCreator(creator)).rejects.toThrow(compositionError);
     } finally {
       identitySpy.mockRestore();
       await closePlatformApiPools(pools);

@@ -3,84 +3,84 @@
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#6",
+      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#7",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#6",
+      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#7",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#6",
+      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#7",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Install dependencies#5",
+      "stepAnchor": "name:Install dependencies#6",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Install dependencies#5",
+      "stepAnchor": "name:Install dependencies#6",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Install dependencies#5",
+      "stepAnchor": "name:Install dependencies#6",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Resolve cleanup targets#7",
+      "stepAnchor": "name:Resolve cleanup targets#8",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Resolve cleanup targets#7",
+      "stepAnchor": "name:Resolve cleanup targets#8",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Resolve cleanup targets#7",
+      "stepAnchor": "name:Resolve cleanup targets#8",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Summarize scheduled preview cleanup sweep#8",
+      "stepAnchor": "name:Summarize scheduled preview cleanup sweep#9",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Summarize scheduled preview cleanup sweep#8",
+      "stepAnchor": "name:Summarize scheduled preview cleanup sweep#9",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Summarize scheduled preview cleanup sweep#8",
+      "stepAnchor": "name:Summarize scheduled preview cleanup sweep#9",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
