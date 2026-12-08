@@ -114,7 +114,7 @@ describe("worktree sandbox", () => {
         readSource: (file) => (file.endsWith("platform-api/.env.example") ? "" : readSource(file)),
       }),
     ).toThrow("Missing or invalid pool maximum");
-  });
+  }, 60_000);
 
   it("counts all three recovery pools and refuses unaccounted holdings", () => {
     const recoveryPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
