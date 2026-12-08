@@ -170,6 +170,26 @@ function isMountedServiceRead(expression: ts.Expression): boolean {
   );
 }
 
+const payoutHoldOwner = "@chase-sets/settlement/server:createMountedSettlementPayoutReviewHoldPort";
+const payoutHoldSelectionViolation = "Settlement payout holds: pass the whole late-mounted service to the owner";
+
+function passesWholeMountedSettlement(call: ts.CallExpression): boolean {
+  const [resolve] = call.arguments;
+  if (call.arguments.length !== 1 || !resolve || !ts.isArrowFunction(resolve) || resolve.parameters.length !== 0) {
+    return false;
+  }
+  const { body } = resolve;
+  if (!ts.isPropertyAccessExpression(body) || body.name.text !== "settlement") return false;
+  const services = body.expression;
+  return (
+    ts.isPropertyAccessExpression(services) &&
+    services.name.text === "services" &&
+    !!services.questionDotToken &&
+    ts.isIdentifier(services.expression) &&
+    services.expression.text === "runtime"
+  );
+}
+
 function ownershipViolations(text: string): string[] {
   // Lexical symbol provenance only. Workspace Typecheck resolves the real modules and checks their contracts.
   const source = ts.createSourceFile("app.ts", text, ts.ScriptTarget.Latest, true);
@@ -192,6 +212,14 @@ function ownershipViolations(text: string): string[] {
   function visit(node: ts.Node, use?: (key: string) => void) {
     if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && isMountedServiceRead(node.expression)) {
       violations.push(`mounted service assertion: ${node.expression.getText(source)}`);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      ownerImport(checker, node.expression) === payoutHoldOwner &&
+      !passesWholeMountedSettlement(node)
+    ) {
+      violations.push(payoutHoldSelectionViolation);
     }
     if (use) {
       const values = ts.isCallExpression(node)
@@ -266,7 +294,10 @@ it.each([
   [
     "private owner import",
     '} from "@chase-sets/marketplace/server";\n\nexport type BuildPlatformApiOptions',
-    '} from "@chase-sets/marketplace/features/listings/api/inventory-draft-consumer";\n\nexport type BuildPlatformApiOptions',
+    [
+      '} from "@chase-sets/marketplace',
+      '/features/listings/api/inventory-draft-consumer";\n\nexport type BuildPlatformApiOptions',
+    ].join(""),
     missingDraftListing,
   ],
   [
@@ -292,6 +323,12 @@ it.each([
     "createMountedOrderingApiBindings(\n    runtime.services.ordering,",
     "createLocalOrderingApiBindings(\n    runtime.services.ordering,",
     "UCP product service selection and Checkout cross-context reads: missing value use from @chase-sets/ordering/server:createMountedOrderingApiBindings",
+  ],
+  [
+    "host-owned payout hold selector that still calls the Settlement factory",
+    "createMountedSettlementPayoutReviewHoldPort(() => runtime?.services.settlement)",
+    "createMountedSettlementPayoutReviewHoldPort(() => ({ payoutReviewHold: runtime?.services.settlement?.payoutReviewHold }))",
+    payoutHoldSelectionViolation,
   ],
 ])("rejects a parse-valid %s", (_name, before, after, violation) => {
   const mutated = hostSource.replace(before, after);

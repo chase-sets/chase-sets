@@ -18,6 +18,7 @@ import { module as checkoutModule } from "@chase-sets/checkout";
 import type { module as collectionsModule } from "@chase-sets/collections";
 import type { SavedListId } from "@chase-sets/collections/server";
 import { createDiscoveryPublicListingLookup, type DiscoveryServices } from "@chase-sets/discovery/server";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as identityModule } from "@chase-sets/identity";
 import type { AgentGrantRevocations, LinkedPlatformAuthorizationStore } from "@chase-sets/identity/server";
 import { module as inventoryModule } from "@chase-sets/inventory";
@@ -44,7 +45,12 @@ import {
   type EvidenceWindowRegistration,
   type PlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
-import { deriveProjectionTriage, deriveWakeAttentionItems } from "@chase-sets/platform-operations/server";
+import {
+  deriveProjectionTriage,
+  deriveWakeAttentionItems,
+  type PlatformOperationsServices,
+} from "@chase-sets/platform-operations/server";
+import type { SettlementServices } from "@chase-sets/settlement/server";
 import {
   CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV,
   PLATFORM_INTERNAL_AUTH_HEADER,
@@ -558,6 +564,61 @@ describe("platform api app wiring", () => {
       const revokeInstruments = payments?.payments?.revokeSavedCheckoutInstrumentsForAgentGrant;
       expectTypeOf(revokeInstruments).toExtend<RevokeAgentGrantPaymentInstruments | undefined>();
       expect(revokeInstruments).toEqual(expect.any(Function));
+    });
+  });
+
+  it("passes the mounted risk-alert action to Settlement before recording an action receipt", async () => {
+    await withUninstrumentedPlatformApiRuntime(async (runtime) => {
+      const operations = runtime.services["platform-operations"] as PlatformOperationsServices | undefined;
+      const settlement = runtime.services.settlement as SettlementServices | undefined;
+      if (!operations || !settlement) throw new Error("Expected mounted Platform Operations and Settlement.");
+      const context: EventStoreContext = {
+        tenantId: "tnt_synthetic_review",
+        audit: { performedByUserId: "usr_synthetic_operator", forAccountId: "acc_synthetic_operator" },
+      };
+      const query = vi.spyOn(operations.db, "query").mockResolvedValue({
+        rows: [
+          {
+            alert_id: "risk_synthetic_review",
+            account_id: "acc_synthetic_seller",
+            manual_payout_review_candidate: true,
+          },
+        ],
+      });
+      const connect = vi
+        .spyOn(operations.db, "connect")
+        .mockRejectedValue(new Error("Unexpected action receipt write."));
+      const refusal = new Error("Synthetic Settlement refusal.");
+      const place = vi.spyOn(settlement.payoutReviewHold, "place").mockRejectedValue(refusal);
+      try {
+        await expect(
+          operations.riskAlerts.recordRiskAlertAction(
+            {
+              alertId: "risk_synthetic_review",
+              action: "request-manual-payout-review",
+              note: null,
+              operatorUserId: "usr_synthetic_operator",
+              actorPermissions: ["payout-review-holds.manage"],
+            },
+            context,
+          ),
+        ).rejects.toBe(refusal);
+        expect(place).toHaveBeenCalledExactlyOnceWith(
+          {
+            accountId: "acc_synthetic_seller",
+            reason: "Risk alert risk_synthetic_review",
+            source: "risk-alert",
+            sourceReference: "risk_synthetic_review",
+            actorPermissions: ["payout-review-holds.manage"],
+          },
+          context,
+        );
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        place.mockRestore();
+        connect.mockRestore();
+        query.mockRestore();
+      }
     });
   });
 
