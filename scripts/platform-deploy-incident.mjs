@@ -487,6 +487,8 @@ export function parsePlatformDeployIncidentOptions(argv, env = process.env) {
     githubSummary: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env) ?? "",
     resolveReleaseResult: readOption(argv, "--resolve-release-result") ?? readEnv("RESOLVE_RELEASE_RESULT", env),
     buildImageResult: readOption(argv, "--build-image-result") ?? readEnv("BUILD_IMAGE_RESULT", env),
+    cortenImageResult: readEnv("CORTEN_IMAGE_RESULT", env),
+    cortenGcRefusal: readEnv("CORTEN_GC_REFUSAL", env),
     deployStagingResult: readOption(argv, "--deploy-staging-result") ?? readEnv("DEPLOY_STAGING_RESULT", env),
     stagingApplied: readOption(argv, "--staging-applied") ?? readEnv("STAGING_APPLIED", env),
     stagingDeployed: readOption(argv, "--staging-deployed") ?? readEnv("STAGING_DEPLOYED", env),
@@ -538,6 +540,7 @@ export function classifyPlatformDeployRun(input = {}) {
   const successfulPrerequisites = [
     input.resolveReleaseResult,
     input.buildImageResult,
+    input.cortenImageResult ?? "success",
     input.deployStagingResult,
     input.recordStagingHealthResult,
   ].every((result) => result === "success");
@@ -564,6 +567,14 @@ export function classifyPlatformDeployRun(input = {}) {
     rootCause = rootCauseFromCode(input.productionRootCauseCode || "production-verification", input);
   } else if (input.buildImageResult === "failure") {
     rootCause = rootCauseFromCode(input.buildRootCauseCode || "unknown", input);
+  } else if (["failure", "cancelled"].includes(input.cortenImageResult)) {
+    rootCause = input.cortenGcRefusal
+      ? rootCauseFromCode("registry-gc-read-only", { providerReason: boundedProviderReason(input.cortenGcRefusal) })
+      : rootCauseFromCode("unknown", {
+          affectedComponent: "corten-images",
+          rootCausePhase: "corten-image-build",
+          rootCauseSummary: "A required Corten image job did not succeed. Inspect the failed matrix leg.",
+        });
   } else {
     rootCause = rootCauseFromCode("unknown", input);
   }

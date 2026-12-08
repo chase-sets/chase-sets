@@ -1441,6 +1441,7 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
   // [GitHub secret or variable name the message names, deploy-production env name the step reads]
   const catalogInputs = [...providerCredentials, ...enforcedSignoffReferences.map((name) => [name, name])];
   const syntheticValue = (name) => `SYNTHETIC-${name}-VALUE`;
+  const cortenPilots = ["admin", "marketplace", "public"];
 
   // Executes the real step body in a scratch root holding a copy of the shipped runtime values,
   // with every other production requirement satisfied by synthetic values.
@@ -1471,6 +1472,12 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
         TF_VAR_production_runtime_profile: "landing",
         TF_VAR_production_marketplace_public_enabled: "false",
         TF_VAR_notification_email_provider: "noop",
+        ...Object.fromEntries(
+          cortenPilots.map((pilot) => [
+            `CORTEN_${pilot.toUpperCase()}_IMAGE`,
+            `registry.digitalocean.com/chase-sets/chase-sets-corten-${pilot}:${"a".repeat(40)}@sha256:${"b".repeat(64)}`,
+          ]),
+        ),
         ...Object.fromEntries(catalogInputs.map(([name, envName]) => [envName, syntheticValue(name)])),
         ...Object.fromEntries(
           optionalSignoffReferences.map((name) => [`${name}_PRESENT`, String(Object.hasOwn(optionalVariables, name))]),
@@ -1503,6 +1510,16 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
     const result = runCatalogPreflight();
     expect(result.status, result.output).toBe(0);
     expectNoInputValue(result.output);
+  });
+
+  it.each(cortenPilots)("refuses production mutation without the staged %s image reference", (pilot) => {
+    const variable = `CORTEN_${pilot.toUpperCase()}_IMAGE`;
+    expect(jobStep("Validate production configuration").env[variable]).toBe(
+      `\${{ needs.deploy-staging.outputs.corten_${pilot}_image }}`,
+    );
+    const refused = runCatalogPreflight({ [variable]: "" });
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain(`no immutable ${variable} reference`);
   });
 
   it("admits absent optional game signoffs without activating those games", () => {
@@ -1778,6 +1795,7 @@ describe("Platform Deploy staging recovery", () => {
       return {
         status: result.status,
         output: existsSync(join(root, "output")) ? readFileSync(join(root, "output"), "utf8") : "",
+        stderr: result.stderr,
         calls: existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8") : "",
       };
     } finally {
@@ -1998,6 +2016,41 @@ describe("Platform Deploy staging recovery", () => {
       expect(refused.status).toBe(1);
       expect(refused.output).toBe("");
     }
+    const ordinary = { ...env, STAGING_RECOVERY_ONLY: "false" };
+    expect(run(ordinary).output).toContain(`active_image_digest=${digests[0]}`);
+    for (const name of ["CORTEN_ADMIN_IMAGE", "CORTEN_MARKETPLACE_IMAGE", "CORTEN_PUBLIC_IMAGE"]) {
+      const refused = run({ ...ordinary, [name]: "" });
+      expect(refused.status).toBe(1);
+      expect(refused.output).toBe("");
+      expect(refused.stderr).toContain(`no immutable ${name} reference`);
+    }
+  });
+
+  it.each(["failure", "cancelled"])("blocks deploy on a Corten %s and still admits the incident job", (result) => {
+    const failed = {
+      ...needs,
+      "build-corten-pilot-images": jobResult(result),
+      "deploy-staging": jobResult("skipped"),
+    };
+    expect(admitted("deploy-staging", inputs)).toBe(true);
+    expect(admitted("deploy-staging", inputs, failed)).toBe(false);
+    expect(admitted("deploy-production", inputs, failed)).toBe(false);
+    expect(admitted("notify-production-deploy-incident", inputs, failed)).toBe(true);
+    expect(admitted("notify-production-deploy-incident", recovery, failed)).toBe(false);
+  });
+
+  it("passes admission evidence from any failed Corten leg to the incident classifier", () => {
+    const classify = jobs["notify-production-deploy-incident"].steps.find(
+      (step) => step.id === "classify_deploy_outcome",
+    );
+    for (const pilot of ["admin", "marketplace", "public"]) {
+      const key = `corten_${pilot}_gc_refusal`;
+      expect(jobs["build-corten-pilot-images"].outputs[key]).toBe(`\${{ steps.corten_gc_refusal.outputs.${key} }}`);
+      const failed = { ...needs, "build-corten-pilot-images": jobResult("failure", { [key]: "running" }) };
+      expect(evalExpression(classify.env.CORTEN_IMAGE_RESULT, inputs, failed)).toBe("failure");
+      expect(evalExpression(classify.env.CORTEN_GC_REFUSAL, inputs, failed)).toBe("running");
+    }
+    expect(evalExpression(classify.env.CORTEN_GC_REFUSAL, inputs)).toBeUndefined();
   });
 
   it("runs only no-op plans in staging recovery and keeps normal infrastructure steps", () => {
