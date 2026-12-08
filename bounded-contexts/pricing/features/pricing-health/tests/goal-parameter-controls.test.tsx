@@ -70,6 +70,14 @@ describe("Pricing Health goal parameter controls", () => {
     expect(disclosures.every((trigger) => trigger.getAttribute("aria-expanded") === "true")).toBe(true);
   });
 
+  it("falls back for a goal parameter without a localized label", async () => {
+    const user = userEvent.setup();
+    const [goal] = goals;
+    render(<GoalPicker goals={[{ ...goal!, goalId: "future-goal" }]} />);
+    await user.click(screen.getByRole("button", { name: "Advanced controls and provenance" }));
+    expect(screen.getByRole("spinbutton", { name: "Market-evidence pricing goal" })).toBeTruthy();
+  });
+
   it("shows the localized unavailable reason and formats resolved Economics facts", () => {
     const economicsGoal: GoalChoice = {
       ...goals[0]!,

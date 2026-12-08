@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { formatDateTime, formatMoney, hasTranslation } from "@chase-sets/localization";
+import { formatDateTime, formatMoney } from "@chase-sets/localization";
 import {
   Banner,
   Card,
@@ -28,6 +28,7 @@ import {
   localizedGoalStatus,
   recommendationCopy,
 } from "./copy";
+import { hasTranslation } from "./localization/translator";
 
 export function GoalPicker({
   goals,

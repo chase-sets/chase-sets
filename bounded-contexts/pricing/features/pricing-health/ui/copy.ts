@@ -1,5 +1,6 @@
-import { formatMachineValue, hasTranslation, t, type TranslationValues } from "@chase-sets/localization";
+import { formatMachineValue, type TranslationValues } from "@chase-sets/localization";
 import type { GoalChoice, Recommendation } from "../api/goal-comparison";
+import { hasTranslation, t } from "./localization/translator";
 
 export const healthCopy = (key: string, values?: TranslationValues) =>
   t(`pricing.features.pricingHealth.${key}`, values);
