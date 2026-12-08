@@ -5,11 +5,11 @@ import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
 import type {
-  AgentGrantRevocations,
   LinkedPlatformAuthorizationRow,
-  LinkedPlatformAuthorizationStore,
   RevocationBinding,
   RevocationState,
+  UcpOAuthAgentGrantRevocations,
+  UcpOAuthLinkedPlatformAuthorizations,
 } from "@chase-sets/identity/server";
 import { resumeAgentGrantRevocation } from "../../features/agent-grants/api/revocation";
 import { Hono, type Context } from "hono";
@@ -34,10 +34,10 @@ import {
 import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/mcp-audit-log";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
-import { authSecurityLifetimesOf } from "../../features/sessions/domain/auth-flow";
+import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/domain/auth-flow";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-import type { AuthServices } from "../runtime-support/services";
+import type { UcpOAuthAuthServices } from "./oauth-services";
 import type { AgentWebhookOutbox } from "./agent-webhooks/agent-webhook-outbox";
 import { generateAgentWebhookSigningSecret, previewAgentWebhookSigningSecret } from "./agent-webhooks/webhook-signing";
 import { parseWebhookConfiguration, parseWebhookRegistration } from "./agent-webhooks/agent-webhook-registration";
@@ -114,9 +114,9 @@ ${consentSchemaStatements.join("\n")}
 `;
 
 export type UcpOAuthRoutesOptions = Readonly<{
-  auth: AuthServices;
-  linkedPlatformAuthorizations: LinkedPlatformAuthorizationStore;
-  agentGrantRevocations?: AgentGrantRevocations;
+  auth: UcpOAuthAuthServices;
+  linkedPlatformAuthorizations: UcpOAuthLinkedPlatformAuthorizations;
+  agentGrantRevocations?: UcpOAuthAgentGrantRevocations;
   resolveActor: (request: Request) => Promise<ResolvedActor | null>;
   fetchClientIdMetadata?: (url: string) => Promise<unknown>;
   /** Test-only seams for the production pinned HTTPS transport. Never wire these in a deployable. */
@@ -247,7 +247,7 @@ function isInteractiveSessionActor(actor: ResolvedActor | null): actor is Resolv
   return Boolean(actor?.sessionId && !actor.agentGrant && !isGuestCheckoutActor(actor));
 }
 
-async function readConsentRequest(auth: AuthServices, token: string, actor: ResolvedActor) {
+async function readConsentRequest(auth: UcpOAuthAuthServices, token: string, actor: ResolvedActor) {
   if (!token) return null;
   const result = await auth.db.query<ConsentRequestRow>(
     `SELECT * FROM identity_ucp_oauth_consent_requests
@@ -617,7 +617,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     }
     const code = options.auth.auth.issueOpaqueToken("ucp_code");
     const expiresAt = new Date(
-      Date.now() + authSecurityLifetimesOf(options.auth).ucpAuthorizationCodeTtlMs,
+      Date.now() + (options.auth.securityLifetimes ?? DEFAULT_AUTH_SECURITY_LIFETIMES_MS).ucpAuthorizationCodeTtlMs,
     ).toISOString();
     await options.auth.db.query(
       `INSERT INTO identity_ucp_oauth_authorization_codes (
@@ -693,7 +693,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     const accessToken = options.auth.auth.issueOpaqueToken("ucp_at");
     const refreshToken = options.auth.auth.issueOpaqueToken("ucp_rt");
     const now = new Date();
-    const tokenLifetimes = authSecurityLifetimesOf(options.auth);
+    const tokenLifetimes = options.auth.securityLifetimes ?? DEFAULT_AUTH_SECURITY_LIFETIMES_MS;
     const accessTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpAccessTokenTtlMs).toISOString();
     const refreshTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpRefreshTokenTtlMs).toISOString();
     const scopes = normalizeScopes(codeRow.scopes);
@@ -1192,7 +1192,10 @@ type WebhookClientRow = Readonly<{
   webhook_signing_secret_created_at: string | Date | null;
 }>;
 
-async function resolveWebhookClient(db: AuthServices["db"], clientId: string): Promise<WebhookClientRow | null> {
+async function resolveWebhookClient(
+  db: UcpOAuthAuthServices["db"],
+  clientId: string,
+): Promise<WebhookClientRow | null> {
   const result = await db.query<WebhookClientRow>(
     `SELECT webhook_callback_url, webhook_signing_secret, webhook_signing_secret_created_at
      FROM identity_ucp_oauth_clients
@@ -1266,7 +1269,7 @@ async function authorizationToJson(
 // clients (bare https:// client_id, never persisted here) fall back to null and the UI shows
 // the platform_profile_url instead. Batched by client_id so the list route stays O(1) queries.
 async function resolveClientDisplayMap(
-  auth: AuthServices,
+  auth: UcpOAuthAuthServices,
   clientIds: readonly string[],
 ): Promise<ReadonlyMap<string, ClientDisplayInfo>> {
   const uniqueIds = [...new Set(clientIds)];
@@ -1333,7 +1336,7 @@ async function refreshAccessToken(c: Context, options: UcpOAuthRoutesOptions, bo
   const accessToken = options.auth.auth.issueOpaqueToken("ucp_at");
   const newRefreshToken = options.auth.auth.issueOpaqueToken("ucp_rt");
   const now = new Date();
-  const tokenLifetimes = authSecurityLifetimesOf(options.auth);
+  const tokenLifetimes = options.auth.securityLifetimes ?? DEFAULT_AUTH_SECURITY_LIFETIMES_MS;
   const accessTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpAccessTokenTtlMs).toISOString();
   const refreshTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpRefreshTokenTtlMs).toISOString();
   const authorization = await options.linkedPlatformAuthorizations.rotateRefreshToken({
@@ -1367,7 +1370,7 @@ async function refreshAccessToken(c: Context, options: UcpOAuthRoutesOptions, bo
 }
 
 async function consumeAuthorizationCode(
-  auth: AuthServices,
+  auth: UcpOAuthAuthServices,
   codeHash: string,
   redirectUri: string | undefined,
   codeVerifier: string,
@@ -1533,7 +1536,10 @@ async function resolveOAuthClientMetadata(options: UcpOAuthRoutesOptions, client
   return readClientIdMetadataDocument(options, clientId);
 }
 
-async function readRegisteredOAuthClient(auth: AuthServices, clientId: string): Promise<OAuthClientMetadata | null> {
+async function readRegisteredOAuthClient(
+  auth: UcpOAuthAuthServices,
+  clientId: string,
+): Promise<OAuthClientMetadata | null> {
   const result = await auth.db.query<OAuthClientRow>(
     `SELECT client_id, client_name, client_uri, platform_profile_url, redirect_uris, scopes,
             grant_types, response_types, token_endpoint_auth_method

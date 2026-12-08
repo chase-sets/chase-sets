@@ -11,6 +11,7 @@
     "bounded-contexts/auth/support/ucp-support/agent-webhooks/agent-webhook-outbox.ts",
     "bounded-contexts/auth/support/ucp-support/agent-webhooks/agent-webhook-registration.ts",
     "bounded-contexts/auth/support/ucp-support/connector-oauth.ts",
+    "bounded-contexts/auth/support/ucp-support/oauth-services.ts",
     "bounded-contexts/auth/support/ucp-support/oauth.ts",
     "bounded-contexts/authenticity/features/cases/read-model/projection.ts",
     "bounded-contexts/authenticity/features/cases/read-model/queries.ts",
