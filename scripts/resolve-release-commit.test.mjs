@@ -256,7 +256,12 @@ describe("resolve release commit", () => {
     expect(stagingHealth).toContain('{type:"active", commit:$commit, imageDigest:$digest, mode:$mode}');
     const incident = workflowStep(workflow, "Classify deploy outcome");
     expect(incident).toContain("STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}");
-    expect(workflowJob(workflow, "deploy-production")).toContain("if: needs.deploy-staging.outputs.deployed == 'true'");
+    expect(parse(workflow).jobs["deploy-production"].if.split(" && ")).toEqual([
+      "needs.deploy-staging.outputs.deployed == 'true'",
+      "needs.deploy-staging.outputs.corten_admin_image != ''",
+      "needs.deploy-staging.outputs.corten_marketplace_image != ''",
+      "needs.deploy-staging.outputs.corten_public_image != ''",
+    ]);
   });
 });
 
