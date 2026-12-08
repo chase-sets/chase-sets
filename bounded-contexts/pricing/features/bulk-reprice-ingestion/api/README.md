@@ -23,8 +23,8 @@ pre-launch gated-surface convention, and disabling it hides the entire route tre
 The Pricing composition root may import this directory only to assemble its
 schema, runtime, API, route adapter, and cross-context ports.
 `bounded-contexts/pricing/context.source.mjs` imports only this feature's
-`metadata.json` and spreads `bulkRepriceIngestion.localeCatalogs` into the Pricing
-manifest to register `localization/locales/en.ts`. It does not import runtime code.
+`metadata.json` to compose the locale catalog, slice, noun, directory intent,
+job schedule, mutation evidence and Marketplace route. It does not import runtime code.
 `bounded-contexts/pricing/support/runtime-support/policy-console-source.ts`
 is the composition-only adapter that imports the feature's policy definition
 for the operator console; it does not mount the feature. The repo-wide
@@ -35,7 +35,7 @@ Removal is deliberately mechanical: delete this feature directory and stage
 the deletion before regenerating workspace metadata (the generator reads
 catalog paths from the Git index). Delete the one
 `app.route("/account/bulk-reprice", ...)` product-mount line, then remove the
-guard-listed composition references. Remove the metadata import and spread,
+guard-listed composition references. Remove the metadata import and references,
 and remove both generated Bulk Reprice compatibility blocks together with the
 catalog owner before regenerating workspace metadata. See the
 [removal checklist](../../../docs/bulk-reprice-ingestion.md#removal-checklist).

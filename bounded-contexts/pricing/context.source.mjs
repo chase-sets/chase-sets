@@ -67,18 +67,7 @@ export const contextManifest = {
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:job:pricing.repricing-evaluation-jobs.lane-{lane}",
     },
-    {
-      id: "pricing.bulk-reprice-jobs",
-      schedule: {
-        kind: "durable",
-        laneCount: "pricingBulkRepriceJobLaneCount",
-      },
-      runnerExport: "createBulkRepriceIngestionJobRunners",
-      group: "jobs",
-      order: 40,
-      runtimeProfiles: ["proof", "public"],
-      lockScope: "job:job:pricing.bulk-reprice-jobs.lane-{lane}",
-    },
+    bulkRepriceIngestion.scheduledJob,
   ],
   contextName: "pricing",
   packageName: "@chase-sets/pricing",
@@ -111,7 +100,7 @@ export const contextManifest = {
     "scope-preview",
     "repricing-policy-assignment",
     "repricing-dry-run",
-    "bulk-reprice-job",
+    bulkRepriceIngestion.ownedNoun,
     "market-capture",
     "demand-curve",
     "condition-ladder",
@@ -145,7 +134,7 @@ export const contextManifest = {
     "repricing-policies",
     "repricing-engine",
     publicMarketPages.slice,
-    "bulk-reprice-ingestion",
+    bulkRepriceIngestion.slice,
     "own-sale-observations",
     "economics",
     "forecast-ledger",
@@ -720,31 +709,7 @@ export const contextManifest = {
         tests: ["bounded-contexts/pricing/features/recommendations/api/route.test.ts"],
       },
     },
-    {
-      id: "pricing.bulk-reprice-ingestion-job-snapshots",
-      owner: "pricing",
-      risk: "important",
-      strategy: "snapshot-return",
-      surfaces: [
-        "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /",
-        "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /jobs/:jobId/cancel",
-        "post-form:bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/bulk-reprice-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/bulk-reprice-page.tsx:H5572ea7ef0df#1",
-      ],
-      visibleDestination: {
-        routeId: "account-bulk-reprice",
-        description:
-          "The Corten bulk reprice page follows the job ID returned by an upload or named in the cancel request URL. It reads fresh job status from Pricing and disables upload while the job is running.",
-      },
-      proof: {
-        authoritativeResponse:
-          "The Pricing API serializes the records returned by enqueueJob and cancelJob with toBulkRepriceJobStatus. On success Corten redirects using the upload response's job_id or the job ID from the cancel request URL. The destination reads fresh status from Pricing.",
-        tests: [
-          "bounded-contexts/pricing/features/bulk-reprice-ingestion/tests/bulk-reprice-ingestion.db.test.ts",
-          "deployables/corten-pilot/marketplace/src/tests.rs",
-        ],
-      },
-    },
+    bulkRepriceIngestion.mutationConsistencyEntry,
     {
       id: "pricing.account-repricing-job-correction",
       owner: "pricing",
@@ -912,30 +877,7 @@ export const contextManifest = {
             reason: "Portable data operations have not been extracted for this route.",
           },
         },
-        {
-          routeId: "account-bulk-reprice",
-          routePath: "account/bulk-reprice",
-          routeType: "route",
-          sourceContext: "pricing",
-          delivery: "server-only",
-          authorization: {
-            kind: "authenticated",
-            requiredPermissions: [],
-          },
-          canonicalLink: {
-            kind: "not-applicable",
-            reason: "Canonical-link publication is deferred with mobile route extraction.",
-          },
-          availability: {
-            web: true,
-            mobile: false,
-          },
-          unsupportedMobile: {
-            owner: "pricing",
-            followUp: "#5238",
-            reason: "Portable data operations have not been extracted for this route.",
-          },
-        },
+        bulkRepriceIngestion.marketplaceRoute,
       ],
     },
     publicMarketPages.deployableContribution,
@@ -1002,12 +944,7 @@ export const contextManifest = {
       expectedConsumers: ["Internal pricing module composition", "platform-worker"],
     },
     "public-market-pages": publicMarketPages.directoryIntent,
-    "bulk-reprice-ingestion": {
-      classification: "slice",
-      purpose:
-        "Own the removable bulk reprice ingestion on-ramp (m113 #4328): diff-first CSV/API upload, seller-SKU/listingId resolution, chunked apply through Marketplace's bulk price-update port, per-row outcome tracking, and the results-CSV export. Deletable as one directory plus the mount lines documented in docs/bulk-reprice-ingestion.md -- nothing outside this directory (besides the documented mount points) imports from it.",
-      expectedConsumers: ["Internal pricing module composition"],
-    },
+    "bulk-reprice-ingestion": bulkRepriceIngestion.directoryIntent,
     "own-sale-observations": {
       classification: "slice",
       purpose:
