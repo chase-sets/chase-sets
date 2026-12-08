@@ -1,0 +1,49 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/prerelease: "false"
+  artifacthub.io/signKey: |
+    fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+    url: https://cert-manager.io/public-keys/cert-manager-keyring-2021-09-20-1020CF3C033D4F35BAE1C19E1226061C665DF13E.gpg
+apiVersion: v2
+appVersion: v1.16.2
+description: A Helm chart for cert-manager
+home: https://cert-manager.io
+icon: https://raw.githubusercontent.com/cert-manager/community/4d35a69437d21b76322157e6284be4cd64e6d2b7/logo/logo-small.png
+keywords:
+- - cert-manager
+- - kube-lego
+- - letsencrypt
+- - tls
+kubeVersion: '>= 1.22.0-0'
+maintainers:
+- - email: cert-manager-maintainers@googlegroups.com
+  name: cert-manager-maintainers
+  url: https://cert-manager.io
+name: cert-manager
+sources:
+- - https://github.com/cert-manager/cert-manager
+version: v1.16.2
+
+...
+files:
+  cert-manager-v1.16.2.tgz: sha256:0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef
+-----BEGIN PGP SIGNATURE-----
+
+wsFcBAEBCgAQBQJnPhkTCRASJgYcZl3xPgAAOKwQAEM21EonH+T5ND25YD+Jw1fT
+eVvtKnzn2vBcML/+lefPpunWbV+G2c1ituqBtthEgsWa7gKibhWhY7/isgiRw09A
+BwENrew/Odmq439FR6XA7ynqYMcQNjH5g0KQx4rZxRnU4/CHwIgePsZLaSyT4kzW
+z3yYFq9YRwrmHtT2FE23bSfqaRCPEVjkyNLfSg3YO1I/ZDjI9UhLJ2yNX0w/8Gho
+3//XZval+/GF6iVohUKIsZkNlHDn61lr39OLQRTHsU3oEHj/Qc3CyNN2cQIZ9JCM
+TtWf0xuMAn3o6vJe6qIhHocV+NeIQGfvknkJ5LroYnv2qv3BtjA/Rpu9JPCNRQ85
+x0yTRoDefQxRC8nbErOhAWirlAD1G1sOpzwTOyISuwvzNvtBBsFsaEbcKDnNPyaV
+3MLQTFRq9IeLXjAcdhN8SFXsP+O77Q82GAUtogtxZJnTeeBituR/uNI+Jzt7nU7I
+88QUtAzyu967L53zpmspYKferoYL3FF4A+Hg1HDAni4D5rriockk5vQ/EtYB174H
+WwVinJl61adPsPFV59BrqWgAt4KWR6wRsoEpUrV0SXIGZkSCUHnG2BVW3psgTJNv
+azTKLaLSzVmBwmY66/GiItrRpO0cYRjk04+pb0hNIYhAdTOIeTZO3KWfunllrK8P
+Rn55yHZUIoC1ONSOuhAi
+=ua4r
+-----END PGP SIGNATURE-----
