@@ -178,6 +178,7 @@ jobs:
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
           install: true
+          cache-pnpm: ${{ matrix.phase != 'checks' }}
 
       - name: Check Corten pilot export
         if: matrix.phase == 'checks'
