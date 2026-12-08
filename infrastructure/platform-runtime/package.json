@@ -69,6 +69,7 @@
     "./web-server": "./web-server.ts",
     "./work-signal-store": "./work-signal-store.ts",
     "./worker-jobs": "./worker-jobs.ts",
+    "./worker-lease": "./worker-lease.ts",
     "./worker": "./worker.ts",
     "./worker-observer": "./worker-observer.ts",
     "./worker-capacity": "./worker-capacity.ts",
