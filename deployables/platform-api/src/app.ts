@@ -133,14 +133,13 @@ import {
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
   createSettlementCheckoutBalanceCreditResolver,
-  createSettlementPayoutReviewHoldPort,
+  createMountedSettlementPayoutReviewHoldPort,
   createSettlementPublicPolicySources,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
   lookupPayoutBySupportReference,
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
-  type SettlementServices,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -320,9 +319,7 @@ export function createPlatformApiHost(
     ...(pricingPool ? [createRepricingAttentionSourceFromReadModel(pricingPool, () => runtime?.services.pricing)] : []),
   ];
   const payoutReviewHoldCrossContext: PayoutReviewHoldCrossContextPort | undefined = settlementPool
-    ? createSettlementPayoutReviewHoldPort(
-        () => (runtime?.services.settlement as SettlementServices | undefined)?.payoutReviewHold,
-      )
+    ? createMountedSettlementPayoutReviewHoldPort(() => runtime?.services.settlement)
     : undefined;
   const opsMarketAnalyticsCrossContext: OpsMarketAnalyticsCrossContextPort | undefined = pricingPool
     ? createPlatformMarketAnalyticsReads(pricingPool)

@@ -2,12 +2,27 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PayoutReviewHoldServices } from "./payout-review-hold-runtime";
 
+type PayoutReviewHoldWriter = Pick<PayoutReviewHoldServices, "place">;
+
+export function createMountedSettlementPayoutReviewHoldPort(resolveServices: () => unknown) {
+  return createSettlementPayoutReviewHoldPort(() => {
+    const services = resolveServices();
+    if (!services || typeof services !== "object" || !("payoutReviewHold" in services)) return undefined;
+    const holds = services.payoutReviewHold;
+    return isPayoutReviewHoldWriter(holds) ? holds : undefined;
+  });
+}
+
+function isPayoutReviewHoldWriter(value: unknown): value is PayoutReviewHoldWriter {
+  return !!value && typeof value === "object" && "place" in value && typeof value.place === "function";
+}
+
 /**
  * Settlement's side of Platform Operations' `payoutReviewHoldCrossContext` host port: the risk-alert
  * action places a `risk-alert` hold through this function, and Settlement re-checks the operator's
  * `payout-review-holds.manage` grant itself rather than trusting the calling context.
  */
-export function createSettlementPayoutReviewHoldPort(resolveHolds: () => PayoutReviewHoldServices | undefined) {
+export function createSettlementPayoutReviewHoldPort(resolveHolds: () => PayoutReviewHoldWriter | undefined) {
   return {
     placeRiskAlertHold: async (
       input: Readonly<{

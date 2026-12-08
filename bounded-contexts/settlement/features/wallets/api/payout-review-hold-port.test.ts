@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createSettlementPayoutReviewHoldPort } from "./payout-review-hold-port";
+import {
+  createMountedSettlementPayoutReviewHoldPort,
+  createSettlementPayoutReviewHoldPort,
+} from "./payout-review-hold-port";
 import { createPayoutReviewHoldRuntime } from "./payout-review-hold-runtime";
 
 const operatorContext: EventStoreContext = {
@@ -18,7 +21,7 @@ describe("Settlement payout review hold port", () => {
   it("re-checks the operator permission before placing a risk-alert hold", async () => {
     const store = createInMemoryEventStore();
     const holds = createPayoutReviewHoldRuntime({ eventStore: store.eventStore });
-    const port = createSettlementPayoutReviewHoldPort(() => holds);
+    const port = createMountedSettlementPayoutReviewHoldPort(() => ({ payoutReviewHold: holds }));
 
     for (const actorPermissions of [[], ["reported-content.view"], ["payouts.platform.view"]]) {
       await expect(port.placeRiskAlertHold({ ...input, actorPermissions }, operatorContext)).rejects.toThrow(
@@ -53,5 +56,37 @@ describe("Settlement payout review hold port", () => {
     await expect(
       port.placeRiskAlertHold({ ...input, actorPermissions: ["payout-review-holds.manage"] }, operatorContext),
     ).rejects.toThrow("Settlement services are not composed on this host.");
+  });
+
+  it("resolves the mounted capability at each use and preserves its method receiver", async () => {
+    let services: unknown;
+    let reads = 0;
+    const writes: string[] = [];
+    const port = createMountedSettlementPayoutReviewHoldPort(() => {
+      reads += 1;
+      return services;
+    });
+    const request = { ...input, actorPermissions: ["payout-review-holds.manage"] };
+    expect(reads).toBe(0);
+
+    await expect(port.placeRiskAlertHold(request, operatorContext)).rejects.toThrow(
+      "Settlement services are not composed on this host.",
+    );
+    services = {
+      payoutReviewHold: {
+        label: "mounted",
+        async place() {
+          writes.push(this.label);
+          return { outcome: "placed", version: 1 };
+        },
+      },
+    };
+    await expect(port.placeRiskAlertHold(request, operatorContext)).resolves.toEqual({ outcome: "placed", version: 1 });
+    services = { payoutReviewHold: { place: false } };
+    await expect(port.placeRiskAlertHold(request, operatorContext)).rejects.toThrow(
+      "Settlement services are not composed on this host.",
+    );
+    expect(reads).toBe(3);
+    expect(writes).toEqual(["mounted"]);
   });
 });
