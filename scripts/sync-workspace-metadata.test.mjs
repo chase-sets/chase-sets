@@ -640,6 +640,45 @@ describe("owner-local localization bridge", () => {
     );
   });
 
+  it("refreshes a terminal Pricing Health block without a trailing comma", async () => {
+    const fixture = await createMetadataFixture();
+    const legacy = "contracts/localization/locales/en/pricing.ts";
+    const owner = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+    const key = "pricing.features.pricingHealth.title";
+    const stale = [
+      "export const pricingEnglishTranslations = {",
+      '  "pricing.features.repricingPolicies.ui.editor.create": "Create repricing policy",',
+      "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY",
+      `  "${key}": "Stale"`,
+      "  // END GENERATED PRICING HEALTH COMPATIBILITY",
+      "} as const;",
+      "",
+    ].join("\n");
+    expect(ts.createSourceFile(legacy, stale, ts.ScriptTarget.Latest).parseDiagnostics).toEqual([]);
+    writeFixtureSource(fixture, legacy, stale);
+    writeFixtureSource(fixture, owner, `export const health = { "${key}": "Pricing Health" } as const;\n`);
+    fixture.trackedLocaleFiles.push(legacy, owner);
+
+    syncWorkspaceMetadata(fixture);
+    const refreshed = readFileSync(path.join(fixture.rootDir, legacy), "utf8");
+    expect(refreshed).toBe(stale.replace(`"${key}": "Stale"`, `"${key}": "Pricing Health",`));
+    expect(ts.createSourceFile(legacy, refreshed, ts.ScriptTarget.Latest).parseDiagnostics).toEqual([]);
+    expect(() => syncWorkspaceMetadata({ ...fixture, check: true })).not.toThrow();
+
+    const unsafe = stale
+      .replace('"Create repricing policy",', '"Create repricing policy"')
+      .replace(`  "${key}": "Stale"\n`, "");
+    expect(ts.createSourceFile(legacy, unsafe, ts.ScriptTarget.Latest).parseDiagnostics).toEqual([]);
+    writeFixtureSource(fixture, legacy, unsafe);
+    const before = snapshotFiles(fixture.rootDir);
+    for (const check of [false, true]) {
+      expect(() => syncWorkspaceMetadata({ ...fixture, check })).toThrow(
+        /Invalid pricing-health compatibility marker placement/,
+      );
+      expect(snapshotFiles(fixture.rootDir)).toEqual(before);
+    }
+  });
+
   it("rejects a Pricing Health end marker moved over the next sibling before writing any files", async () => {
     const fixture = await createMetadataFixture();
     const legacy = "contracts/localization/locales/en/pricing.ts";

@@ -286,7 +286,7 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     // Markers must be actual comments between complete properties of the exported catalog.
     const { properties } = expression;
     const boundaries = properties.map(({ pos }) => pos);
-    if (properties.hasTrailingComma || properties.length === 0) boundaries.push(properties.end);
+    boundaries.push(properties.end);
     const markerIndex = (offset, marker) =>
       boundaries.findIndex((boundary) =>
         ts
@@ -295,7 +295,10 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
       );
     const first = markerIndex(compatibility.before.length, pricingHealthStart);
     const next = markerIndex(source.length - compatibility.after.length - pricingHealthEnd.length, pricingHealthEnd);
-    if (first < 0 || next < first) {
+    // Ending an existing block needs no trailing comma; inserting after an authored property does.
+    const emptyAfterUndelimitedProperty =
+      properties.length > 0 && !properties.hasTrailingComma && first === properties.length;
+    if (first < 0 || next < first || emptyAfterUndelimitedProperty) {
       throw new Error(`Invalid pricing-health compatibility marker placement in "${filePath}".`);
     }
     compatibilityEntries = entries.slice(first, next);
