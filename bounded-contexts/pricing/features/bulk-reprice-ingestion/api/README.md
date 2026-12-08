@@ -31,7 +31,9 @@ for the operator console; it does not mount the feature. The repo-wide
 guard in `bounded-contexts/pricing/tests/bulk-reprice-ingestion-removability.test.ts`
 fails if another slice or an undocumented composition seam imports it.
 
-Removal is deliberately mechanical: delete this directory, delete the one
+Removal is deliberately mechanical: delete this feature directory and stage
+the deletion before regenerating workspace metadata (the generator reads
+catalog paths from the Git index). Delete the one
 `app.route("/account/bulk-reprice", ...)` product-mount line, then remove the
 guard-listed composition references. Remove the metadata import and spread,
 and remove both generated Bulk Reprice compatibility blocks together with the

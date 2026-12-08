@@ -56,23 +56,29 @@ mechanical:
 Deleting this feature is one directory plus a small, fully-enumerated set of mount-point edits -- nothing
 else in the codebase references the feature's internals.
 
-### 1. Delete the directory
+### 1. Delete the directory and stage the deletion
 
-```
-rm -rf bounded-contexts/pricing/features/bulk-reprice-ingestion/
+```sh
+git rm -r -- bounded-contexts/pricing/features/bulk-reprice-ingestion/
 ```
 
 This removes all domain logic, the read-model schema (job tables + row-outcome table), the job engine, the
 HTTP routes, the UI page, and the feature-owned localization catalog and `metadata.json`.
+The metadata generator discovers tracked catalogs through the Git index, so the catalog deletion
+must be staged before regeneration. If the directory was already deleted from the worktree,
+stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-reprice-ingestion/`.
 
 ### 2. Remove the mount points (all outside that directory)
 
 | File | Change |
 | --- | --- |
 | `bounded-contexts/pricing/api.ts` | Remove the `createBulkRepriceIngestionRoutes` import and the `app.route("/account/bulk-reprice", ...)` line. |
-| `bounded-contexts/pricing/server.ts` | Remove the `BulkRepriceIngestionServices` type export used by the platform-worker composition root. |
+| `bounded-contexts/pricing/index.ts` | Remove the `createBulkRepriceIngestionJobRunners` import and its registration in the Pricing module's scheduled-job exports. |
+| `bounded-contexts/pricing/server.ts` | Remove the `BulkRepriceIngestionServices` type export and the `bulkRepriceIngestionPolicy` and `createBulkRepriceIngestionJobRunners` re-exports. |
 | `bounded-contexts/pricing/support/runtime-support/services.ts` | Remove the `createBulkRepriceIngestionRuntime` import, the `bulkRepriceIngestion` field on `PricingServices`, and its construction. |
 | `bounded-contexts/pricing/support/runtime-support/schema.ts` | Remove the `pricingBulkRepriceIngestionSchemaSql` import and its entry in `pricingSchemaSql` (the DDL is dropped with it -- add a migration to `DROP TABLE` the three owned tables if historical data must be purged, otherwise leaving inert tables is safe). Keep `platformPolicySchemaSql` if any other Pricing feature has since adopted platform-policy. |
+| `bounded-contexts/pricing/support/runtime-support/worker-jobs.ts` | Remove `createBulkRepriceIngestionJobRunners`, including its read of `pricing?.bulkRepriceIngestion`. Keep the other Pricing runners and generic worker composition. |
+| `bounded-contexts/pricing/support/runtime-support/policy-console-source.ts` | Remove the `bulkRepriceIngestionPolicy` import and its entry in the Pricing policy-definition list. |
 | `bounded-contexts/pricing/support/request-support/api-client.ts` | Remove the `createBulkRepriceJob` / `getBulkRepriceJob` / `cancelBulkRepriceJob` methods and the `BulkRepriceJobStatus` import. |
 | `bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx` | Remove the "Bulk reprice" `LinkButton` (a plain href, not an import -- safe to delete independently). |
 | `bounded-contexts/pricing/context.source.mjs` | Remove the import of `./features/bulk-reprice-ingestion/metadata.json` and `...bulkRepriceIngestion.localeCatalogs` from `localeCatalogs`. Remove the feature's entries from `slices`, `directoryIntent`, `mutationConsistencyInventory`, `deployableContributions`, and its `pricing.bulk-reprice-jobs` entry from `scheduledJobs`. Remove `bulk-reprice-job` from `ownedNouns`; remove `route-support` from `allowedSupportDirectories` if nothing else in Pricing uses it; remove `@chase-sets/inventory` from `allowedContextDependencies` if nothing else in Pricing depends on it. Regenerate `context.json`; do not edit it by hand. |
@@ -80,7 +86,6 @@ HTTP routes, the UI page, and the feature-owned localization catalog and `metada
 | `bounded-contexts/pricing/GLOSSARY.md` | Remove the "Bulk Reprice Job" entry. |
 | `bounded-contexts/pricing/docs/bulk-reprice-ingestion.md` | Delete this doc. |
 | `contracts/localization/locales/en/pricing.ts` | In the same change as deleting the feature catalog, remove both complete generated compatibility blocks (`BULK REPRICE INGESTION` and `BULK REPRICE ROUTE`, including their begin and end markers). Leave the `PRICING HEALTH` block intact. Remove the separately authored `pricing.features.recommendations.ui.recommendationListPage.bulk.reprice` key when removing its link. |
-| `deployables/platform-worker/src/main.ts` | Remove `createBulkRepriceIngestionJobRunners` and its call site. |
 | `deployables/platform-worker/src/config.ts` | Remove the three `pricingBulkRepriceJob*` config fields. |
 | `deployables/platform-worker/.env.example` | Remove the three `PRICING_BULK_REPRICE_JOB_*` env lines. |
 | `bounded-contexts/inventory/features/import-batches/read-model/account-sku-mappings.ts`, `api/runtime.ts`, `api/route.ts`, `client.ts`, `server.ts`, `support/request-support/api-client.ts` | The batch SKU-resolution endpoint (`resolveAccountSellerSkusToInventoryItems` and its HTTP surface) may be kept -- it is Inventory-owned, general-purpose, and has no dependency back on this feature -- or removed if nothing else has adopted it by then. |
@@ -88,7 +93,7 @@ HTTP routes, the UI page, and the feature-owned localization catalog and `metada
 
 ### 3. Verify
 
-Run `pnpm run sync:workspace-metadata` to regenerate the Pricing manifest and the shared English catalog,
+With the feature catalog deletion staged, run `pnpm run sync:workspace-metadata` to regenerate the Pricing manifest and the shared English catalog,
 then `node scripts/sync-workspace-metadata.mjs --check` to verify the generated outputs.
 Run `pnpm --filter @chase-sets/pricing run test`, `pnpm --filter @chase-sets/inventory run test` (if the
 Inventory endpoint was also removed), and `pnpm run check:structure` to confirm no dangling references
