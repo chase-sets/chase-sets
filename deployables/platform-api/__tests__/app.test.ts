@@ -793,6 +793,63 @@ describe("platform api app wiring", () => {
     expect((await landing.request("/ucp/oauth/authorizations")).status).toBe(404);
   });
 
+  it.each(["auth", "securityLifetimes"])(
+    "does not read Auth OAuth %s before an unauthenticated denial",
+    async (key) => {
+      const readCapability = vi.fn(() => {
+        throw new Error("capability was read before use");
+      });
+      const auth = Object.defineProperty({}, key, { get: readCapability });
+      const app = buildPlatformApiApp(createEmptyRuntime({ auth }));
+
+      const response = await app.request("/ucp/oauth/authorizations");
+      expect(response.status).toBe(401);
+      await expect(response.json()).resolves.toEqual({ error: "login_required" });
+      expect(readCapability).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not reuse a withdrawn OAuth token adapter", async () => {
+    const hashSecret = vi.fn(() => "synthetic-hash");
+    const authAdapters = { hashSecret };
+    let currentAdapters: typeof authAdapters | undefined = authAdapters;
+    const auth = {
+      get auth() {
+        return currentAdapters;
+      },
+    };
+    const resolveRevocationToken = vi.fn(async () => null);
+    const app = buildPlatformApiApp(
+      createEmptyRuntime({ auth, identity: { linkedPlatformAuthorizations: { resolveRevocationToken } } }),
+    );
+    const revoke = () =>
+      app.request("/ucp/oauth/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "synthetic-token" }),
+      });
+
+    expect((await revoke()).status).toBe(200);
+    expect(hashSecret).toHaveBeenCalledOnce();
+    expect(resolveRevocationToken).toHaveBeenCalledWith("synthetic-hash");
+    currentAdapters = undefined;
+    expect((await revoke()).status).toBe(500);
+    expect(hashSecret).toHaveBeenCalledOnce();
+    expect(resolveRevocationToken).toHaveBeenCalledOnce();
+  });
+
+  it("does not read the OAuth authorization store on the landing profile", async () => {
+    const readStore = vi.fn(() => {
+      throw new Error("OAuth store is not a landing capability");
+    });
+    const identity = Object.defineProperty({}, "linkedPlatformAuthorizations", { get: readStore });
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity }), { runtimeProfile: "landing" });
+
+    expect((await app.request("/health")).status).toBe(200);
+    expect((await app.request("/ucp/oauth/authorizations")).status).toBe(404);
+    expect(readStore).not.toHaveBeenCalled();
+  });
+
   it("uses the mounted Auth operator authority only without an explicit MCP override and fences the grant first", async () => {
     const tool = "platform-operations.get-offer-economics-summary";
     const operator: ResolvedActor = {
@@ -1530,9 +1587,9 @@ describe("platform api app wiring", () => {
       buildApis: () => [{ mountPath: "/api/identity", contextMountOrdinal: 1, router }],
       projectionHandlerSets: () => [],
     };
-    const runtime: Parameters<typeof buildPlatformApiApp>[0] = createEmptyRuntime({
-      auth: { identity: { bootstrapTenantId: "tenant_auth" } },
-    });
+    const readBootstrapTenant = vi.fn(() => "tenant_auth");
+    const identity = Object.defineProperty({}, "bootstrapTenantId", { get: readBootstrapTenant });
+    const runtime: Parameters<typeof buildPlatformApiApp>[0] = createEmptyRuntime({ auth: { identity } });
     const app = buildPlatformApiApp(
       {
         ...runtime,
@@ -1549,6 +1606,7 @@ describe("platform api app wiring", () => {
       expect(denied.status).toBe(401);
     }
     expect(route).not.toHaveBeenCalled();
+    expect(readBootstrapTenant).not.toHaveBeenCalled();
 
     const admitted = await app.request("/api/identity/internal/auth/probe", {
       method: "POST",
@@ -1556,6 +1614,7 @@ describe("platform api app wiring", () => {
     });
     expect(admitted.status).toBe(200);
     await expect(admitted.json()).resolves.toEqual({ actor: null, tenantId: "tenant_auth" });
+    expect(readBootstrapTenant).toHaveBeenCalledOnce();
     expect(resolveActor).not.toHaveBeenCalled();
   });
 

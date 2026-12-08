@@ -58,7 +58,7 @@ function hasInternalCapability(request: Request, secret: string) {
 }
 
 export function createIdentityAuthMiddleware(
-  bootstrapServices: AuthBootstrapServices | undefined,
+  resolveBootstrapServices: () => AuthBootstrapServices | undefined,
   options: Readonly<{
     internalAuthSecret?: string;
     anonymousRoutes?: readonly AnonymousRouteDeclaration[];
@@ -68,6 +68,7 @@ export function createIdentityAuthMiddleware(
   const internalAuthSecret = options.internalAuthSecret ?? resolvePlatformInternalAuthSecret();
   const anonymousRoutes = options.anonymousRoutes ?? [];
   function bootstrapContext() {
+    const bootstrapServices = resolveBootstrapServices();
     if (!bootstrapServices) throw new Error("Auth bootstrap services are unavailable.");
     return attachActiveTraceContext(createAuthBootstrapContext(bootstrapServices));
   }

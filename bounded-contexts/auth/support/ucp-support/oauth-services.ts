@@ -38,8 +38,7 @@ function readLifetime(lifetimes: object, key: keyof OAuthSecurityLifetimes): num
 export function readAuthUcpOAuthServices(services: unknown): UcpOAuthAuthServices {
   const mount = services && typeof services === "object" ? services : undefined;
   const db = mount && "db" in mount ? mount.db : undefined;
-  const auth = mount && "auth" in mount ? mount.auth : undefined;
-  const lifetimes = mount && "securityLifetimes" in mount ? mount.securityLifetimes : undefined;
+  const readSecretAdapters = () => (mount && "auth" in mount ? mount.auth : undefined);
 
   // Routes can validate or deny a request before touching storage or token adapters.
   // Keep each capability's check at its first use, including the outbox's queries.
@@ -52,10 +51,12 @@ export function readAuthUcpOAuthServices(services: unknown): UcpOAuthAuthService
     },
     auth: {
       hashSecret(secret) {
+        const auth = readSecretAdapters();
         if (!hasHashSecret(auth)) throw new Error("Auth OAuth token hashing is unavailable.");
         return auth.hashSecret(secret);
       },
       issueOpaqueToken(prefix) {
+        const auth = readSecretAdapters();
         if (!hasIssueOpaqueToken(auth)) throw new Error("Auth OAuth token issuance is unavailable.");
         return auth.issueOpaqueToken(prefix);
       },
@@ -66,6 +67,7 @@ export function readAuthUcpOAuthServices(services: unknown): UcpOAuthAuthService
       },
     },
     get securityLifetimes() {
+      const lifetimes = mount && "securityLifetimes" in mount ? mount.securityLifetimes : undefined;
       if (lifetimes == null) return undefined;
       if (typeof lifetimes !== "object") throw new Error("Auth OAuth lifetimes are unavailable.");
       return {

@@ -43,12 +43,11 @@ function readMountedOwner<Owner extends keyof MountedOwners>(services: unknown, 
   };
 }
 
-export function readIdentityMountedAgentAuthorizations(services: unknown) {
+function readLinkedPlatformAuthorizations(services: unknown): UcpOAuthLinkedPlatformAuthorizations {
   const linked = readMountedOwner(services, "linkedPlatformAuthorizations");
-  const revocations = readMountedOwner(services, "agentGrantRevocations");
 
   // Resolve methods independently and only when used, not when registering routes.
-  const linkedPlatformAuthorizations: UcpOAuthLinkedPlatformAuthorizations = {
+  return {
     get grant() {
       return linked.require("grant");
     },
@@ -71,6 +70,10 @@ export function readIdentityMountedAgentAuthorizations(services: unknown) {
       return linked.require("listForAccount");
     },
   };
+}
+
+export function readIdentityMountedAgentAuthorizations(services: unknown) {
+  const revocations = readMountedOwner(services, "agentGrantRevocations");
   const agentGrantRevocations: UcpOAuthAgentGrantRevocations | undefined = !revocations.present
     ? undefined
     : {
@@ -105,7 +108,9 @@ export function readIdentityMountedAgentAuthorizations(services: unknown) {
         },
       };
   return {
-    linkedPlatformAuthorizations,
+    get linkedPlatformAuthorizations() {
+      return readLinkedPlatformAuthorizations(services);
+    },
     agentGrantRevocations,
     grantActivity,
     get withActiveGrants() {

@@ -23,7 +23,7 @@ function buildApp(resolveActor: PlatformActorResolver) {
   const app = new Hono<TenantContextEnv>();
   app.use(
     "*",
-    createIdentityAuthMiddleware(undefined, {
+    createIdentityAuthMiddleware(() => undefined, {
       internalAuthSecret: "server-secret",
       resolveActor,
     }),

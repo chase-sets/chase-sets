@@ -801,7 +801,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     apiMounts
       .filter((mount) => mount.contextName === "auth" || mount.contextName === "identity")
       .map((mount) => mount.mountPath),
-    createIdentityAuthMiddleware(readAuthBootstrapServices(authServices), {
+    createIdentityAuthMiddleware(() => readAuthBootstrapServices(authServices), {
       internalAuthSecret: options.internalAuthSecret,
       anonymousRoutes,
       resolveActor,
