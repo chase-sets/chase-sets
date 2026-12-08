@@ -520,6 +520,7 @@ function executeClosedSchedule(namespaces, overrides = {}) {
     [
       "-c",
       [
+        'export PATH="/usr/bin:$PATH"',
         'timeout() { test "$1" = 15s || return 9; shift; "$@"; }',
         "gh() {",
         '  printf "%s\\n" "$*" >> calls',
@@ -549,7 +550,8 @@ function executeClosedSchedule(namespaces, overrides = {}) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  return { ...child, calls };
+  const lookupFiles = readdirSync(root).filter((name) => name.startsWith("preview-cleanup-pr."));
+  return { ...child, calls, lookupFiles };
 }
 
 const scheduledNamespace = (prNumber, decision = "not-open") => ({
@@ -594,6 +596,7 @@ describe("automatic closed preview cleanup", () => {
       "GitHub PR lookup failed for preview 12269 (exit 124); no cleanup was dispatched.",
     ]);
     expect(result.stderr).toBe("");
+    expect(result.lookupFiles).toEqual([]);
   });
 
   it("bounds and orders the discovery work without expanding the full daily sweep", () => {
