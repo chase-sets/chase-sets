@@ -530,6 +530,10 @@ const boundedContextRouteSuiteOwnership = [
       /^bounded-contexts\/catalog\/features\/(?:source-observations\/ui\/routes\/(?:catalog-provider-detail|source-observations-detail|scope-landing|scope-detail)|scope-sync-batches\/ui\/routes\/scope-sync-batches)\.tsx$/,
     suites: ["catalog_admin_modeling"],
   },
+  {
+    pattern: /^bounded-contexts\/settlement\/features\/payouts\/ui\/routes\/money-health\.tsx$/,
+    suites: ["admin_commerce"],
+  },
 ];
 
 function normalizeFilePath(filePath) {

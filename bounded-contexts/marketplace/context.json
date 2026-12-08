@@ -123,7 +123,13 @@
   ],
   "contextName": "marketplace",
   "packageName": "@chase-sets/marketplace",
-  "localeCatalogs": ["contracts/localization/locales/en/marketplace.ts"],
+  "localeCatalogs": [
+    "bounded-contexts/marketplace/features/reviews/api/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/integrations/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/read-model/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/ui/localization/locales/en.ts",
+    "contracts/localization/locales/en/marketplace.ts"
+  ],
   "ownedNouns": [
     "offer-policy",
     "channel-inbound-clamp",

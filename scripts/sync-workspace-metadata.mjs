@@ -94,6 +94,10 @@ function buildTsconfigPaths(workspaces, rootDir) {
 
 const localizationRoot = "contracts/localization/locales";
 const englishLocaleRoot = `${localizationRoot}/en`;
+const legacyReputationLocale = `${englishLocaleRoot}/reputation.ts`;
+const reviewsLocalePaths = ["api", "integrations", "read-model", "ui"].map(
+  (layer) => `bounded-contexts/marketplace/features/reviews/${layer}/localization/locales/en.ts`,
+);
 const legacyPricingLocale = `${englishLocaleRoot}/pricing.ts`;
 const pricingHealthLocale = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
 const bulkRepriceLocale = "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts";
@@ -381,6 +385,19 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     exportName,
     keys: entries.map(([key]) => key),
     entries,
+    ...(reviewsLocalePaths.includes(filePath) && {
+      reviewProperties: expression.properties.map((property, index) => {
+        const [key, value] = entries[index];
+        const { name, initializer } = property;
+        const wrappedKey = ts.isComputedPropertyName(name) && unwrapExpression(name.expression) !== name.expression;
+        // A wrapper can reference types that only exist in the authored module.
+        const text =
+          wrappedKey || unwrapExpression(initializer) !== initializer
+            ? `${JSON.stringify(key)}: ${JSON.stringify(value)}`
+            : property.getText(sourceFile);
+        return { key, literal: `  ${text},\n` };
+      }),
+    }),
     ...(compatibility.length > 0 && { compatibility }),
     ...(ownedBlocks.length > 0 && { compatibilityBodies }),
   };
@@ -430,6 +447,11 @@ function buildLocaleCatalogOwnership(contexts, knownModulePaths) {
 
     for (const entry of context.manifest.localeCatalogs) {
       const modulePath = normalizePath(entry).replace(/^\.\//, "");
+      if (modulePath === legacyReputationLocale) {
+        throw new Error(
+          `Invalid localeCatalogs entry "${entry}" in ${normalizePath(context.manifestPath)}: the generated reputation replica is not a catalog owner.`,
+        );
+      }
       if (!knownModulePaths.has(modulePath)) {
         throw new Error(
           `Invalid localeCatalogs entry "${entry}" in ${normalizePath(context.manifestPath)}: no tracked or generated locale module exists at that path.`,
@@ -499,7 +521,35 @@ ${spreads.join("\n")}
 ${keyType}`;
 }
 
+function buildReputationCompatibility(leafModules) {
+  const [api, integrations, readModel, ui] = reviewsLocalePaths.map((filePath) => {
+    const module = leafModules.find((leaf) => leaf.filePath === filePath);
+    if (!module) {
+      throw new Error(`Reputation compatibility requires the Reviews catalog "${filePath}".`);
+    }
+    return module.reviewProperties.filter(({ key }) => key.startsWith("reputation."));
+  });
+  // The old catalog placed notifications just before the context-only rating copy.
+  const isNotification = ({ key }) => key.startsWith("reputation.features.reviews.integrations.notifications.");
+  const contextOnly = ui.findIndex(
+    ({ key }) => key === "reputation.features.reviews.ui.context.only.rating.explanation",
+  );
+  const boundary = contextOnly === -1 ? ui.length : contextOnly;
+  const properties = [
+    ...api,
+    ...integrations.filter((property) => !isNotification(property)),
+    ...readModel,
+    ...ui.slice(0, boundary),
+    ...integrations.filter(isNotification),
+    ...ui.slice(boundary),
+  ];
+  return `${generatedRegistryComment}export const reputationEnglishTranslations = {\n${properties.map(({ literal }) => literal).join("")}} as const;\n`;
+}
+
 function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
+  const needsReputationCompatibility =
+    trackedModulePaths.includes(legacyReputationLocale) ||
+    reviewsLocalePaths.some((filePath) => trackedModulePaths.includes(filePath));
   const sources = new Map();
   const generatedPaths = [];
   for (const filePath of [...new Set(trackedModulePaths)].sort()) {
@@ -533,10 +583,11 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
         return directories;
       }),
   ]);
-  const outputPaths = [...namespaceDirectories]
-    .map((directory) => `${directory}.ts`)
-    .sort((left, right) => left.localeCompare(right));
-  const outputPathSet = new Set(outputPaths);
+  const outputPathSet = new Set([...namespaceDirectories].map((directory) => `${directory}.ts`));
+  if (needsReputationCompatibility) {
+    outputPathSet.add(legacyReputationLocale);
+  }
+  const outputPaths = [...outputPathSet].sort((left, right) => left.localeCompare(right));
   for (const outputPath of outputPaths.filter((candidate) => trackedModulePaths.includes(candidate))) {
     const currentContent = readFileSync(path.join(rootDir, outputPath), "utf8");
     if (!currentContent.startsWith(generatedRegistryComment)) {
@@ -560,6 +611,9 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
   const outputs = outputPaths.map((outputPath) => {
     if (outputPath === `${englishLocaleRoot}.ts`) {
       return { outputPath, content: buildLocaleMergeContent(outputPath, leafModules, rootDir) };
+    }
+    if (outputPath === legacyReputationLocale) {
+      return { outputPath, content: buildReputationCompatibility(leafModules) };
     }
     const namespaceDirectory = outputPath.slice(0, -".ts".length);
     const members = [
