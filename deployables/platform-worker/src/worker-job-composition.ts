@@ -5,8 +5,12 @@ import {
 } from "@chase-sets/platform-runtime/worker-jobs";
 import { workerContextRegistry } from "./context-registry";
 import { createInfrastructureScheduledRunners } from "./scheduled-runners";
+import type { RevokeAgentGrantPaymentInstruments } from "@chase-sets/auth/server";
 import type { GoogleShoppingWorkerPorts } from "@chase-sets/discovery/server";
-import { createOrderPaymentDeadlineWorkerPorts } from "@chase-sets/payments/server";
+import {
+  bindAgentGrantPaymentInstrumentRevocation,
+  createOrderPaymentDeadlineWorkerPorts,
+} from "@chase-sets/payments/server";
 import type { PlatformWorkerConfig } from "./config";
 
 type PlatformWorkerJobInput = WorkerJobInput<PlatformWorkerConfig> &
@@ -18,9 +22,18 @@ export function createPlatformWorkerJobComposition(
   registry: WorkerJobRegistry<WorkerJobInput<PlatformWorkerConfig>> = workerContextRegistry,
 ) {
   const active = input.config.runtimeProfile !== "landing";
+  const revokeAgentGrantPaymentInstruments: RevokeAgentGrantPaymentInstruments | undefined =
+    bindAgentGrantPaymentInstrumentRevocation(input.runtime.services);
   const jobs = composeWorkerJobs(
     registry,
-    { ...input, ports: { ...input.ports, ...createOrderPaymentDeadlineWorkerPorts(input.services) } },
+    {
+      ...input,
+      ports: {
+        ...input.ports,
+        revokeAgentGrantPaymentInstruments,
+        ...createOrderPaymentDeadlineWorkerPorts(input.services),
+      },
+    },
     input.config.runtimeProfile,
     active
       ? [

@@ -4,7 +4,6 @@ import { getWorkerHostEntries, type WorkerHostRuntime } from "@chase-sets/platfo
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { getContextDatabaseEnvName } from "@chase-sets/platform-runtime/config-schema";
 import { workerContextRegistry } from "../src/context-registry";
-import { createAgentGrantRevocationWorkerPorts } from "@chase-sets/auth/server";
 import { getPlatformWorkerContextsForRuntimeProfile, loadConfig, type PlatformWorkerConfig } from "../src/config";
 import { createNoopNotificationAdapter } from "@chase-sets/outbound-messaging";
 import { collectNotificationOutboxContextNames } from "@chase-sets/notifications/server";
@@ -84,7 +83,6 @@ export function censusInput(profile: "landing" | "proof" | "public", enabled = t
     services,
     runtime,
     ports: {
-      ...createAgentGrantRevocationWorkerPorts(runtime),
       googleShoppingMerchantClientForMode: () => {
         throw new Error("census must not construct a merchant client");
       },

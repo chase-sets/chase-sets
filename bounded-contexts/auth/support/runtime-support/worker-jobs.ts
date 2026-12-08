@@ -8,19 +8,9 @@ import { createFetchAgentWebhookSender } from "../../support/ucp-support/agent-w
 import { createPostgresAgentWebhookOutbox } from "../../support/ucp-support/agent-webhooks";
 import { resolveAgentWebhookSigningSecret } from "../../support/ucp-support/agent-webhooks";
 import { resumeAgentGrantRevocation } from "../../features/agent-grants/api/revocation";
-import type { PaymentsServices } from "@chase-sets/payments/server";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { resolveAgentWebhookTargets } from "../ucp-support/agent-webhooks";
 import type { AgentWebhookOrderResolvers } from "./services";
-
-export function createAgentGrantRevocationWorkerPorts(runtime: WorkerJobInput<unknown>["runtime"]) {
-  const payments = runtime.services.payments as PaymentsServices | undefined;
-  return {
-    revokeAgentGrantPaymentInstruments: payments?.payments?.revokeSavedCheckoutInstrumentsForAgentGrant satisfies
-      | RevokeAgentGrantPaymentInstruments
-      | undefined,
-  };
-}
 
 export function createAgentWebhookOrderResolvers({
   ordering,

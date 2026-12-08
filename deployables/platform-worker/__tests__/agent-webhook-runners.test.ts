@@ -1,10 +1,9 @@
 import type { WorkerHostRuntime } from "@chase-sets/platform-runtime/worker";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentGrantRevocations, RevocationState } from "@chase-sets/identity/server";
-import type { PaymentServices } from "@chase-sets/payments/server";
+import { bindAgentGrantPaymentInstrumentRevocation, type PaymentServices } from "@chase-sets/payments/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createAgentWebhookDispatchRunners } from "@chase-sets/auth/server";
-import { createAgentGrantRevocationWorkerPorts } from "@chase-sets/auth/server";
 
 describe("agent webhook worker runners", () => {
   it("recovery-isolation completes healthy work after a throwing operation", async () => {
@@ -51,11 +50,11 @@ describe("agent webhook worker runners", () => {
       },
     } as unknown as WorkerHostRuntime;
     const recovery = createAgentWebhookDispatchRunners({
-      runtime: runtime,
-      ports: createAgentGrantRevocationWorkerPorts(runtime),
+      runtime,
+      ports: { revokeAgentGrantPaymentInstruments: bindAgentGrantPaymentInstrumentRevocation(runtime.services) },
       config: { workerId: "worker_1" },
     }).find((runner) => runner.name === "auth.agent-grant-revocation-recovery")!;
-    await recovery.runOnce().catch(() => undefined);
+    await expect(recovery.runOnce()).rejects.toThrow("agent_grant_revocation_recovery_pending");
     expect(states[0].phase).toBe("identity-terminal");
     expect(states[1].phase).toBe("completed");
   });
@@ -84,6 +83,7 @@ describe("agent webhook worker runners", () => {
       .fn<PaymentServices["revokeSavedCheckoutInstrumentsForAgentGrant"]>()
       .mockRejectedValueOnce(new Error("synthetic_cleanup_loss"))
       .mockResolvedValue({ detached: 0, alreadyRemoved: 0, instrumentIds: [] });
+    const paymentService = { revokeSavedCheckoutInstrumentsForAgentGrant: cleanup };
     const pool = { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) };
     const runtime = {
       mountedContexts: [
@@ -92,13 +92,13 @@ describe("agent webhook worker runners", () => {
       ],
       services: {
         identity: { agentGrantRevocations: owner },
-        payments: { payments: { revokeSavedCheckoutInstrumentsForAgentGrant: cleanup } },
+        payments: { payments: paymentService },
       },
     } as unknown as WorkerHostRuntime;
     const recovery = () =>
       createAgentWebhookDispatchRunners({
-        runtime: runtime,
-        ports: createAgentGrantRevocationWorkerPorts(runtime),
+        runtime,
+        ports: { revokeAgentGrantPaymentInstruments: bindAgentGrantPaymentInstrumentRevocation(runtime.services) },
         config: { workerId: "worker_1" },
       }).find((runner) => runner.name === "auth.agent-grant-revocation-recovery")!;
     await expect(recovery().runOnce()).rejects.toThrow("agent_grant_revocation_recovery_pending");
@@ -107,10 +107,32 @@ describe("agent webhook worker runners", () => {
     expect(state.phase).toBe("completed");
     expect(await recovery().runOnce()).toMatchObject({ processed: 0 });
     expect(cleanup).toHaveBeenCalledTimes(2);
+    expect(cleanup.mock.contexts[0]).toBe(paymentService);
+    expect(cleanup.mock.contexts[1]).toBe(paymentService);
     expect(cleanup).toHaveBeenLastCalledWith(
       { accountId: "acc_a", agentGrantId: "grant_a", revokedAt: state.revokedAt, operationId: state.operationId },
       context,
     );
+  });
+  it.each([
+    ["unmounted Payments", {}],
+    ["no nested Payments service", { payments: {} }],
+    ["no revocation capability", { payments: { payments: {} } }],
+  ])("keeps dispatch without recovery for %s", (_description, serviceEntries) => {
+    const runtime: WorkerHostRuntime = {
+      ...createRuntimeWithAuth(),
+      services: { ...serviceEntries, identity: { agentGrantRevocations: { pending: vi.fn() } } },
+    };
+    const revokeAgentGrantPaymentInstruments = bindAgentGrantPaymentInstrumentRevocation(runtime.services);
+    expect(revokeAgentGrantPaymentInstruments).toBeUndefined();
+    const runners = createAgentWebhookDispatchRunners({
+      runtime,
+      ports: { revokeAgentGrantPaymentInstruments },
+      config: { workerId: "worker_1" },
+    });
+    expect(runners.map(({ name, kind }) => ({ name, kind }))).toEqual([
+      { name: "auth.agent-webhook-dispatcher", kind: "job" },
+    ]);
   });
   it("registers the Auth agent webhook dispatcher as a platform-worker job", () => {
     const runners = createAgentWebhookDispatchRunners({

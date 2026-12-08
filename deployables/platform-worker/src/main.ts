@@ -124,11 +124,11 @@ import {
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
-import { createAgentGrantRevocationWorkerPorts, createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
+import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
 import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
 import { workerContextRegistry } from "./context-registry";
-import { createGoogleShoppingMerchantClient } from "./google-shopping-merchant-binding";
+import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
 
@@ -404,9 +404,13 @@ const jobComposition = createPlatformWorkerJobComposition(
     services: runtime.services,
     runtime,
     ports: {
-      ...createAgentGrantRevocationWorkerPorts(runtime),
       googleShoppingMerchantClientForMode: (mode) =>
-        createGoogleShoppingMerchantClient(config.googleMerchant, mode, logger),
+        createGoogleShoppingMerchantClient(
+          config.googleMerchant,
+          mode,
+          logger,
+          (secretName) => process.env[secretName],
+        ),
     },
     config,
     controlPlane,

@@ -42,6 +42,7 @@ export {
   hasPaymentsFreshReadAfterWriteSource,
 } from "./features/payments/api/request-client";
 export {
+  bindAgentGrantPaymentInstrumentRevocation,
   createOrderPaymentDeadlineWorkerPorts,
   createPaymentsWalletFundingReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";

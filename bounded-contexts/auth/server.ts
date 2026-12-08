@@ -106,7 +106,6 @@ export {
   type AgentWebhookTarget,
 } from "./support/ucp-support/agent-webhooks";
 export {
-  createAgentGrantRevocationWorkerPorts,
   createAgentWebhookDispatchRunners,
   createAgentWebhookOrderResolvers,
 } from "./support/runtime-support/worker-jobs";

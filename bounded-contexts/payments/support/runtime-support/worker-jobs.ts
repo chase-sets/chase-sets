@@ -4,6 +4,11 @@ import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 
+export function bindAgentGrantPaymentInstrumentRevocation(services: WorkerJobInput<unknown>["services"]) {
+  const payments = (services.payments as PaymentsServices | undefined)?.payments;
+  return payments?.revokeSavedCheckoutInstrumentsForAgentGrant?.bind(payments);
+}
+
 export function createOrderPaymentDeadlineWorkerPorts(services: WorkerJobInput<unknown>["services"]) {
   const payments = services.payments as PaymentsServices | undefined;
   return {
