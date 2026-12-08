@@ -1,11 +1,12 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { formatSqlPartition, sqlPartitionPath } from "./sql-execution-surface-partition-format.mjs";
-import {
-  classifySqlExecutionSurface,
-  exceptionalSqlPartition,
-  listNonTestTypeScriptModules,
-} from "./sql-execution-surface.mjs";
+import { acquireHeavySlot } from "../lib/heavy-slot.mjs";
+
+acquireHeavySlot("script-battery");
+
+const { formatSqlPartition, sqlPartitionPath } = await import("./sql-execution-surface-partition-format.mjs");
+const { classifySqlExecutionSurface, exceptionalSqlPartition, listNonTestTypeScriptModules } =
+  await import("./sql-execution-surface.mjs");
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const files = listNonTestTypeScriptModules(repoRoot);
