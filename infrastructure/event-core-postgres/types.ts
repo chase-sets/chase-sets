@@ -41,7 +41,7 @@ export async function withPgTransaction<T>(
     afterCommit?: (client: PgPoolClient, result: T) => Promise<void>;
   }> = {},
 ): Promise<T> {
-  const client = await pool.connect();
+  const client: PgPoolClient = await pool.connect();
   let committed = false;
   let releaseError: unknown;
 
