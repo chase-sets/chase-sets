@@ -77,6 +77,7 @@ fn proof() -> Result<(), ()> {
             Ok(Some(run)) => json!({
                 "runId": run.run_id,
                 "status": format!("{:?}", run.status).to_ascii_lowercase(),
+                "supportDiagnostic": run.support_diagnostic,
             }),
             Err(LinkedRunError::InvalidSnapshot) => json!({ "error": "invalid-snapshot" }),
             Err(_) => return Err(()),

@@ -7,7 +7,9 @@ use serde::Deserialize;
 
 use crate::{
     ChildStatus, DurableStatus, IntegrationJob, LinkState, OPERATOR_CANCELLED, Phase, RunStatus,
-    child_status, run_status,
+    child_status,
+    failure_diagnostic::{FailureChild, FailureResult, PlannedUnit, terminal_failure_diagnostic},
+    run_status,
 };
 
 // Read one authorized parent and its stored links in the same statement.
@@ -56,6 +58,7 @@ pub trait LinkedRunRead {
 pub struct LinkedRunRow {
     job_id: String,
     fanout: String,
+    run_error: Option<String>,
     selected: Option<usize>,
     links: Option<Vec<LinkRow>>,
 }
@@ -63,6 +66,9 @@ pub struct LinkedRunRow {
 #[derive(Deserialize)]
 struct LinkRow {
     link: String,
+    provider: Option<String>,
+    unit: Option<String>,
+    link_error: Option<String>,
     job: Option<JobRow>,
 }
 
@@ -74,12 +80,17 @@ struct JobRow {
     lease_expired: bool,
     failed_outcomes: bool,
     operator_cancelled: bool,
+    job_error: Option<String>,
+    result_failed: Option<u64>,
+    failed_reasons: Option<Vec<String>>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct LinkedRun {
     pub run_id: String,
     pub status: RunStatus,
+    /// Classified here in Source Observations; stored error text never crosses the worker port.
+    pub support_diagnostic: Option<String>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -114,15 +125,13 @@ pub async fn observe_linked_run<T: LinkedRunRead>(
     if row.job_id != run_id {
         return Err(LinkedRunError::InvalidSnapshot);
     }
-    let status = row.status().ok_or(LinkedRunError::InvalidSnapshot)?;
-    Ok(Some(LinkedRun {
-        run_id: row.job_id,
-        status,
-    }))
+    row.observe()
+        .map(Some)
+        .ok_or(LinkedRunError::InvalidSnapshot)
 }
 
 impl LinkedRunRow {
-    fn status(&self) -> Option<RunStatus> {
+    fn observe(self) -> Option<LinkedRun> {
         let fanout = durable(self.fanout.as_str())?;
         let selected = self.selected?;
         let links = self.links.as_ref()?;
@@ -133,11 +142,64 @@ impl LinkedRunRow {
             .iter()
             .map(LinkRow::status)
             .collect::<Option<Vec<_>>>()?;
-        Some(run_status(&children, selected, fanout))
+        let status = run_status(&children, selected, fanout);
+        let support_diagnostic = match status {
+            RunStatus::Failed | RunStatus::Partial | RunStatus::Cancelled => {
+                let reasons: Vec<Vec<&str>> = links.iter().map(LinkRow::failed_reasons).collect();
+                let failures: Vec<_> = links
+                    .iter()
+                    .zip(children)
+                    .zip(&reasons)
+                    .map(|((link, status), reasons)| link.failure_child(status, reasons))
+                    .collect();
+                terminal_failure_diagnostic(status, self.run_error.as_deref(), &failures)
+            }
+            _ => None,
+        };
+        Some(LinkedRun {
+            run_id: self.job_id,
+            status,
+            support_diagnostic,
+        })
     }
 }
 
 impl LinkRow {
+    fn failed_reasons(&self) -> Vec<&str> {
+        self.job
+            .as_ref()
+            .and_then(|job| job.failed_reasons.as_deref())
+            .unwrap_or_default()
+            .iter()
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn failure_child<'a>(
+        &'a self,
+        status: ChildStatus,
+        reasons: &'a [&'a str],
+    ) -> FailureChild<'a> {
+        FailureChild {
+            status,
+            planned_unit: self
+                .provider
+                .as_deref()
+                .zip(self.unit.as_deref())
+                .and_then(|(provider, unit)| PlannedUnit::from_plan(provider, unit)),
+            link_error: self.link_error.as_deref(),
+            job_error: self.job.as_ref().and_then(|job| job.job_error.as_deref()),
+            result: self
+                .job
+                .as_ref()
+                .and_then(|job| job.result_failed)
+                .map(|failed| FailureResult {
+                    failed,
+                    failed_reasons: reasons,
+                }),
+        }
+    }
+
     fn status(&self) -> Option<ChildStatus> {
         let link = match self.link.as_str() {
             "attached-to-child-payload" => LinkState::Attached,

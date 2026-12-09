@@ -153,14 +153,16 @@ fn one_snapshot_distinguishes_an_unsettled_child_from_a_pruned_settled_reuse() {
             observe(snapshot),
             Ok(Some(LinkedRun {
                 run_id: "cat-run".into(),
-                status
+                status,
+                support_diagnostic: (status == RunStatus::Partial)
+                    .then(|| "Scope Sync Run ended partial.".into()),
             })),
         );
     }
 }
 
 #[test]
-fn projects_only_status_and_preserves_the_operator_cancellation_and_extension_cases() {
+fn preserves_the_operator_cancellation_and_extension_cases() {
     let mut cancelled = job("failed", "completed");
     cancelled["operator_cancelled"] = json!(true);
     let mut extension = job("running", "waiting-for-extension");
@@ -177,10 +179,44 @@ fn projects_only_status_and_preserves_the_operator_cancellation_and_extension_ca
             observe(row(1, vec![linked(facts)])),
             Ok(Some(LinkedRun {
                 run_id: "cat-run".into(),
-                status
+                status,
+                support_diagnostic: match status {
+                    RunStatus::Cancelled => Some("Scope Sync Run ended cancelled.".into()),
+                    RunStatus::Partial => Some("Scope Sync Run ended partial.".into()),
+                    _ => None,
+                },
             }))
         );
     }
+}
+
+#[test]
+fn reports_only_the_classified_owned_result_from_the_status_snapshot() {
+    let mut child = job("completed", "completed");
+    child["job_error"] = json!("SYNTHDATA");
+    child["failed_outcomes"] = json!(true);
+    child["result_failed"] = json!(2);
+    child["failed_reasons"] = json!([
+        "MTGJSON request failed with HTTP 503. SYNTHDATA",
+        "Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.setName.0: SYNTHDATA"
+    ]);
+    let mut link = linked(child);
+    link["provider"] = json!("scrydex");
+    link["unit"] = json!("scrydex:lorcana:single-card");
+    link["link_error"] = json!("SYNTHDATA");
+    let mut snapshot = row(1, vec![link]);
+    snapshot["run_error"] = json!("SYNTHDATA");
+    assert_eq!(
+        observe(snapshot),
+        Ok(Some(LinkedRun {
+            run_id: "cat-run".into(),
+            status: RunStatus::Partial,
+            support_diagnostic: Some(
+                "source-observation-normalization-failed: normalizedObservation.fields.setName"
+                    .into(),
+            ),
+        }))
+    );
 }
 
 #[test]

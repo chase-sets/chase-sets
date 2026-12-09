@@ -13,6 +13,7 @@ import {
 import { createPostgresDurableJobStore, durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
+import { createScopeSyncBatchWorker, type ScopeSyncBatchWorkerRepository } from "../../scope-sync-batches/api/worker";
 import { createCatalogIntegrationRolloutControlPolicy } from "./governance/catalog-integration-rollout-controls";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import { createCatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
@@ -159,7 +160,7 @@ async function seedRun(
   db: PgQueryable,
   id: string,
   childJobs: readonly ReturnType<typeof link>[],
-  options: { selected?: number; result?: object } = {},
+  options: { selected?: number; result?: object; error?: string } = {},
 ) {
   return seedJob(db, {
     id,
@@ -168,7 +169,47 @@ async function seedRun(
     payload: { selectedUnits: Array.from({ length: options.selected ?? childJobs.length }, () => ({})), scope: {} },
     phase: "completed",
     result: options.result ?? { childJobs },
+    ...(options.error === undefined ? {} : { error: options.error }),
   });
+}
+
+async function incumbentDiagnostic(
+  getCatalogSyncRun: Parameters<typeof createScopeSyncBatchWorker>[0]["getCatalogSyncRun"],
+  syncRunId: string,
+) {
+  const scopeRecordId = "synthetic-scope";
+  const scope = {
+    scopeVersion: "catalog-sync-scope-v2",
+    productDomain: "pokemon",
+    reference: { kind: "expansion", scopeRecordId },
+  } as const;
+  const recordTerminal = vi.fn<ScopeSyncBatchWorkerRepository["recordTerminal"]>();
+  const enqueueCatalogSyncRun = vi.fn().mockRejectedValue(new Error("unexpected enqueue"));
+  const worker = createScopeSyncBatchWorker({
+    repository: {
+      claimNext: vi
+        .fn()
+        .mockResolvedValueOnce({
+          batchId: "synthetic-batch",
+          scopeRecordId,
+          state: "running",
+          syncRunId,
+          budget: { maxScopesPerTurn: 1 },
+          context,
+          plan: { scope },
+        })
+        .mockResolvedValueOnce(null),
+      recordRunning: vi.fn(),
+      recordTerminal,
+    },
+    enqueueCatalogSyncRun,
+    getCatalogSyncRun,
+  });
+  await worker.processNext({ claimOwnerId: "fixture-worker", claimTtlMs: 30_000 });
+  expect(enqueueCatalogSyncRun).not.toHaveBeenCalled();
+  expect(recordTerminal).toHaveBeenCalledOnce();
+  expect(recordTerminal).toHaveBeenCalledWith(expect.objectContaining({ state: "failed" }));
+  return recordTerminal.mock.calls[0]![0].errorMessage;
 }
 
 describe.skipIf(!config)("Catalog linked-run disposable PostgreSQL parity", () => {
@@ -233,6 +274,7 @@ describe.skipIf(!config)("Catalog linked-run disposable PostgreSQL parity", () =
             status: "completed",
             payload,
             phase: "completed",
+            error: "extension-unavailable",
             owner: otherUser,
           });
           await seedRun(db, "run-ready", [link("ready")]);
@@ -263,8 +305,58 @@ describe.skipIf(!config)("Catalog linked-run disposable PostgreSQL parity", () =
             const ts = await incumbent({ syncRunId: run, context: owner });
             const expected = ts && { runId: ts.syncRunId, status: ts.status };
             expect(expected, run).toEqual(status && { runId: run, status });
-            expect(await observeNativeLinkedRun(db, config.executable, request(run, owner)), run).toEqual(expected);
+            const supportDiagnostic =
+              status === "partial" || status === "cancelled" ? await incumbentDiagnostic(incumbent, run) : null;
+            expect(await observeNativeLinkedRun(db, config.executable, request(run, owner)), run).toEqual(
+              expected && { ...expected, supportDiagnostic },
+            );
           }
+          const rawMarker = "SYNTHETIC_PROVIDER_DETAIL";
+          await seedJob(db, {
+            id: "partial-scrydex",
+            kind: "import",
+            status: "completed",
+            payload,
+            phase: "completed",
+            error: rawMarker,
+            result: {
+              failed: 2,
+              outcomes: [
+                { status: "imported", reason: "MTGJSON request failed with HTTP 500." },
+                { status: "failed", reason: `MTGJSON request failed with HTTP 503. ${rawMarker}` },
+                {
+                  status: "failed",
+                  reason: `Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.setName.0: ${rawMarker}`,
+                },
+              ],
+            },
+          });
+          const diagnosticLink = {
+            ...link("partial-scrydex"),
+            providerKey: "scrydex",
+            unitKey: "scrydex:lorcana:single-card:source-observation-import",
+            errorMessage: rawMarker,
+          };
+          const classified = "source-observation-normalization-failed: normalizedObservation.fields.setName";
+          await seedRun(db, "run-diagnostic", [diagnosticLink], { error: rawMarker });
+          expect(await incumbentDiagnostic(incumbent, "run-diagnostic")).toBe(classified);
+          expect(await observeNativeLinkedRun(db, config.executable, request("run-diagnostic", context))).toEqual({
+            runId: "run-diagnostic",
+            status: "partial",
+            supportDiagnostic: classified,
+          });
+          // A settled reuse proves status, not authority to read another actor's error.
+          await seedRun(db, "run-diagnostic-with-foreign-reuse", [
+            link("other-actor-settled", "reused-settled-child-job"),
+            diagnosticLink,
+          ]);
+          expect(
+            await observeNativeLinkedRun(db, config.executable, request("run-diagnostic-with-foreign-reuse", context)),
+          ).toEqual({
+            runId: "run-diagnostic-with-foreign-reuse",
+            status: "partial",
+            supportDiagnostic: classified,
+          });
           await seedRun(db, "run-corrupt-links", [], { result: { childJobs: {} } });
           expect(await observeNativeLinkedRun(db, config.executable, request("run-corrupt-links", context))).toEqual({
             error: "invalid-snapshot",
@@ -277,6 +369,7 @@ describe.skipIf(!config)("Catalog linked-run disposable PostgreSQL parity", () =
           ).toEqual({
             runId: "run-foreign-active-link",
             status: "queued",
+            supportDiagnostic: null,
           });
         } finally {
           await db.query("ROLLBACK");
