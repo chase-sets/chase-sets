@@ -1630,13 +1630,19 @@ describe("shared CI gate plan", () => {
       ["preview", "preview-label"],
       ["full-ci", "scope"],
       ["ci-circuit-repair", "scope"],
-      ["area:infrastructure", "scope"],
     ])("retains preview with the %s label", (label, reason) => {
       const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
       expect(previewGate(createCiGatePlan({ ...pr, scope, labels: [label] }))).toMatchObject({
         selection: "REQUIRED",
         reason,
       });
+    });
+
+    it("plans an ordinary tracking label exactly like no labels", () => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(createCiGatePlan({ ...pr, scope, labels: ["area:infrastructure"] })).toEqual(
+        createCiGatePlan({ ...pr, scope }),
+      );
     });
 
     it.each([

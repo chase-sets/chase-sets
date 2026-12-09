@@ -262,7 +262,7 @@ export function createCiGatePlan({ mode, labels = [], provenance, scope, definit
       definition.category === "pr-complement"
         ? complementSelection(definition, {
             mode,
-            labels: labels ?? [],
+            labels: normalizedLabels,
             provenance: normalizedProvenance,
             scope,
           })
