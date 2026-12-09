@@ -2935,6 +2935,7 @@ describe("delivery-health/v1", () => {
             head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
             run_attempt: runAttempt,
             created_at: checkedAt,
+            run_started_at: checkedAt,
             conclusion,
             jobs: control.noJobs
               ? []
