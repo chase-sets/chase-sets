@@ -18,6 +18,9 @@ export const CI_GATE_CATEGORIES = Object.freeze([
 ]);
 export const FULL_BATTERY_LABELS = Object.freeze(["ci-circuit-repair", "full-ci", "preview"]);
 
+const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+const previewCleanupSweepTest = "scripts/digitalocean-preview-cleanup-sweep.test.mjs";
+
 const hostedOnlyReasons = Object.freeze({
   "known-failure-guard": "Requires the hosted merge-group payload and live GitHub issue authority",
   "docker-image": "Requires hosted DigitalOcean registry authentication and credentials",
@@ -223,6 +226,14 @@ function complementSelection(definition, { mode, labels, provenance, scope }) {
     if (provenance === null) return { selection: "UNDECIDABLE", reason: "missing-provenance" };
     if (provenance === "fork") return { selection: "NOT_REQUIRED", reason: "fork" };
     if (previewLabel) return { selection: "REQUIRED", reason: "preview-label" };
+    if (
+      labels.length === 0 &&
+      scope.clusterPreviewRequired &&
+      scope.changedFiles.includes(previewCleanupSweep) &&
+      scope.changedFiles.every((file) => file === previewCleanupSweep || file === previewCleanupSweepTest)
+    ) {
+      return { selection: "NOT_REQUIRED", reason: "cleanup-only" };
+    }
     return scope.clusterPreviewRequired
       ? { selection: "REQUIRED", reason: "scope" }
       : { selection: "NOT_REQUIRED", reason: "not-affected" };

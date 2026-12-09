@@ -6,6 +6,14 @@
     "httpStatus": 200,
     "body": "{\"ok\":true,\"service\":\"marketplace\",\"checkedAt\":\"2026-08-12T00:04:31.570Z\",\"origin\":\"http://marketplace.staging.chasesets.com\"}"
   },
+  "cortenWeb": {
+    "observedOn": "2026-12-08",
+    "url": "https://marketplace.staging.chasesets.com/health/ready",
+    "httpStatus": 200,
+    "mediaType": "text/plain",
+    "cacheControl": "no-store",
+    "body": "ok"
+  },
   "backend": {
     "url": "https://marketplace.staging.chasesets.com/api/health/ready",
     "httpStatus": 200,

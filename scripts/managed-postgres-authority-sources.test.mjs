@@ -220,6 +220,37 @@ const reviewedPreviewWildcardDelta = [
     purpose: "digitalocean-ops",
   },
 ];
+// #6126: the existing production maintenance grants, independent of the generated manifest.
+const productionAddonMaintenanceDelta = [
+  {
+    file: ".github/workflows/platform-production-cluster-addons.yml",
+    jobId: "maintain",
+    stepAnchor: "name:Bind the production DOKS state and current context#6",
+    secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+    purpose: "digitalocean-ops",
+  },
+  {
+    file: ".github/workflows/platform-production-cluster-addons.yml",
+    jobId: "maintain",
+    stepAnchor: "name:Bind the production DOKS state and current context#6",
+    secretName: "SPACES_ACCESS_ID",
+    purpose: "spaces-evidence",
+  },
+  {
+    file: ".github/workflows/platform-production-cluster-addons.yml",
+    jobId: "maintain",
+    stepAnchor: "name:Bind the production DOKS state and current context#6",
+    secretName: "SPACES_SECRET_KEY",
+    purpose: "spaces-evidence",
+  },
+  {
+    file: ".github/workflows/platform-production-cluster-addons.yml",
+    jobId: "maintain",
+    stepAnchor: "name:Execute the one production add-on maintenance attempt#7",
+    secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+    purpose: "digitalocean-ops",
+  },
+];
 // #9591 threads the canonical staging Admin keys into only the count preparation run and receipt-validation steps.
 const catalogCountPreparationDelta = [
   {
@@ -1232,6 +1263,7 @@ describe("managed Postgres authority source generator", () => {
         ...doksVersionChangePreflightDelta,
         ...previewRuntimeSecretsDelta,
         ...reviewedPreviewWildcardDelta,
+        ...productionAddonMaintenanceDelta,
         ...ebayAccountDeletionDelta,
         ...ebayAccountDeletionDelta.map((entry) => ({
           ...entry,
