@@ -8,6 +8,8 @@ import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.m
 import { readEnv, readOption } from "./lib/cli-options.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 
+const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+
 const forceDeployOutput = {
   deploy: "true",
   exposure_posture_changed: "false",
@@ -58,16 +60,24 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
     cwd,
     execFileSync: exec,
   });
-  const scope = (dependencies.classifyChanges ?? classifyChanges)({
+  const classify = dependencies.classifyChanges ?? classifyChanges;
+  const scopeInput = {
     changedFiles,
     workspaces: dependencies.workspaces ?? listWorkspacePackages({ repoRoot: cwd }),
     baseDir: cwd,
-  });
-  const output = toOutputMap(scope);
+  };
+  const scope = classify(scopeInput);
+  // The sweep runs in separate preview cleanup workflows. Keep the full scope for downstream policy.
+  const deploy =
+    scope.deployRequired &&
+    (!changedFiles.includes(previewCleanupSweep) ||
+      classify({ ...scopeInput, changedFiles: changedFiles.filter((file) => file !== previewCleanupSweep) })
+        .deployRequired);
+  const output = { ...toOutputMap(scope), deploy: String(deploy) };
   writeOutputs(append, options.githubOutputPath, output);
   writeChangedFilesFile(writeFile, options.changedFilesOutPath, output.changed_files_json);
   log(JSON.stringify(output, null, 2));
-  return { deploy: scope.deployRequired, reason: "scoped", baseCommit, latestMain: null, output, scope };
+  return { deploy, reason: "scoped", baseCommit, latestMain: null, output, scope };
 }
 
 export function resolveReleaseDiffBase({ exec = execFileSync, gitPath = "git", cwd = repoRoot, releaseCommit }) {
