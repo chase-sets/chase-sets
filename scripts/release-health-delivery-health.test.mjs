@@ -1861,6 +1861,94 @@ describe("canonical advisory collection", () => {
     }
   });
 
+  it.each([null, "wrong-attempt", "no-quota", "transient"])(
+    "uses only exact attempt timing, separately from the unchanged latest-activity outcomes (%s)",
+    async (defect) => {
+      const fixture = qualificationTransport({ disabled: true });
+      const pull = {
+        id: 26196733348,
+        workflow_id: 274293632,
+        event: "pull_request",
+        repository: { full_name: qualificationRepository },
+        head_sha: "a".repeat(40),
+        status: "completed",
+        conclusion: "success",
+        run_attempt: 1,
+        created_at: "2026-05-20T23:50:58Z",
+        run_started_at: "2026-05-20T23:50:58Z",
+        updated_at: "2026-07-21T11:00:00Z",
+      };
+      const rerun = {
+        ...pull,
+        id: pull.id + 1,
+        run_attempt: 2,
+        run_started_at: "2026-07-21T10:00:00Z",
+        updated_at: "2026-07-21T10:55:00Z",
+      };
+      const merge = {
+        ...pull,
+        id: pull.id + 2,
+        event: "merge_group",
+        run_started_at: "2026-07-17T10:00:00Z",
+        updated_at: "2026-07-17T10:59:00Z",
+      };
+      const attempted = [];
+      const { record } = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          updateIssues: false,
+          publicationMode: "hourly",
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const path = new URL(input).pathname;
+            const rateHeaders = defect === "no-quota" ? { "x-ratelimit-remaining": "50" } : {};
+            let response;
+            if (path.endsWith("/workflows/platform-pr.yml/runs"))
+              response = Response.json({ total_count: 3, workflow_runs: [pull, rerun, merge] });
+            else if (path.endsWith(`/runs/${rerun.id}/attempts/1`))
+              response = Response.json({ ...rerun, run_attempt: 1 });
+            else if (path.includes("/attempts/")) {
+              attempted.push(path);
+              if (path.endsWith(`/runs/${rerun.id}/attempts/2`))
+                response =
+                  defect === "transient"
+                    ? new Response(null, { status: 503 })
+                    : Response.json({
+                        ...rerun,
+                        updated_at: "2026-07-21T10:02:23Z",
+                        run_attempt: defect === "wrong-attempt" ? 1 : 2,
+                      });
+              else if (path.endsWith(`/runs/${merge.id}/attempts/1`))
+                response = Response.json({ ...merge, updated_at: "2026-07-17T10:03:00Z" });
+              else throw new Error("unexpected historical timing lookup");
+            } else response = await fixture.fetchImpl(input, request);
+            for (const [name, value] of Object.entries(rateHeaders)) response.headers.set(name, value);
+            return response;
+          },
+        },
+        { policy: { ...policy, windows: { ...policy.windows, lastN: 1 } } },
+      );
+      expect(record.windows.rolling24h.prs.platformPr.combined.runCount).toBe(2);
+      expect(record.windows.rolling24h.prs.platformPr.combined.executionSeconds).toEqual({
+        sampleCount: defect ? 0 : 1,
+        p50: defect ? null : 143,
+        p90: defect ? null : 143,
+        collectionComplete: !defect,
+      });
+      expect(record.windows.rolling7d.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 180);
+      expect(record.windows.lastN.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 143);
+      expect(attempted.sort()).toEqual(
+        defect === "no-quota"
+          ? []
+          : [
+              `/repos/${qualificationRepository}/actions/runs/${rerun.id}/attempts/2`,
+              `/repos/${qualificationRepository}/actions/runs/${merge.id}/attempts/1`,
+            ],
+      );
+    },
+  );
+
   it("partitioned history reconciles exact parents split by the page policy", async () => {
     const end = Date.parse(qualificationCheckedAt);
     const runs = Array.from({ length: 201 }, (_, index) => {

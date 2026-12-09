@@ -180,12 +180,12 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return [];
     }
   };
-  const [pulls, platformPrRuns, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues] = await Promise.all([
+  const [pulls, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues] = await Promise.all([
     safely("pull-requests", () =>
       fetchPullRequests(client, options.repository, window, policy.collection.maxPages, policy.collection.concurrency),
     ),
     safely("platform-pr-runs", () =>
-      fetchWorkflowRuns(client, workflows.platformPr, window, policy.collection.maxPages),
+      fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
     ),
     safely("release-dispatch-runs", () =>
       fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
@@ -201,6 +201,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     ),
   ]);
 
+  const platformPrRuns = selectWorkflowActivity(platformPrHistory, window);
   const attemptCache = new Map();
   const runIdCounts = countBy(platformPrRuns, (run) => String(run.id));
   await mapConcurrent(platformPrRuns, policy.collection.concurrency, async (run) => {
@@ -304,8 +305,19 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     qualification.metrics = summarizeQualificationMetrics(qualification);
   }
 
+  const platformPrTiming = await collectPlatformPrTiming({
+    history: platformPrHistory,
+    window,
+    recentStart: buildWindows(window.end, policy.windows).rolling24h.start,
+    concurrency: policy.collection.concurrency,
+    historyComplete: firstAttemptCollectionComplete,
+    repository: options.repository,
+    client,
+  });
+
   return {
     pulls,
+    platformPrTiming,
     platformPrRuns: platformPrRuns.map((run) => ({ ...run, jobs: jobsByRun.get(String(run.id)) ?? [] })),
     dispatchRuns,
     deployRuns: deployRuns.map((run) => ({
@@ -995,6 +1007,7 @@ function normalizeSource(source = {}, repository) {
   return {
     pulls: Array.isArray(source.pulls) ? source.pulls : [],
     platformPrRuns: Array.isArray(source.platformPrRuns) ? source.platformPrRuns : [],
+    platformPrTiming: source.platformPrTiming ?? { historyComplete: false, runs: [] },
     dispatchRuns: Array.isArray(source.dispatchRuns)
       ? source.dispatchRuns
       : combinedDeployRuns.filter((run) => run.event === "push"),
@@ -1444,6 +1457,24 @@ function summarizeWindow(source, window, policy) {
   const bounds = window.kind === "last-n" ? deriveLastNBounds(window.end, window.limit, lastNSeries) : window;
   const failureSignatures = summarizeFailureSignatures(selectMetricSeries(circuits, window, circuitTimestamp));
   const prs = summarizePullRequests(pulls, platformRuns, policy.collection.generatedPaths, window);
+  for (const [group, event] of [
+    ["pullRequest", "pull_request"],
+    ["mergeGroup", "merge_group"],
+    ["combined", null],
+  ]) {
+    const timing = selectMetricSeries(
+      source.platformPrTiming.runs.filter((run) => event === null || run.event === event),
+      window,
+      (run) => run.startedAt,
+    );
+    const duration = percentileSummary(timing.map((run) => run.seconds));
+    const collectionComplete = source.platformPrTiming.historyComplete && duration.sampleCount === timing.length;
+    prs.platformPr[group].executionSeconds = {
+      ...duration,
+      ...(!collectionComplete && { p50: null, p90: null }),
+      collectionComplete,
+    };
+  }
   for (const event of ["pullRequest", "mergeGroup"]) {
     if (!source.collection.firstAttemptCollectionComplete) {
       prs.platformPr[event].firstAttempt.coverage = "partial";
@@ -1574,13 +1605,14 @@ function summarizeRuns(runs) {
     queueWaitSeconds: percentileSummary(
       runs.map((run) => durationSeconds(run.created_at ?? run.createdAt, run.run_started_at ?? run.runStartedAt)),
     ),
-    executionSeconds: percentileSummary(
-      runs.map((run) => durationSeconds(run.run_started_at ?? run.runStartedAt, run.updated_at ?? run.completedAt)),
-    ),
   };
 }
 
 function validateFirstAttempt(attempt, run, repository) {
+  return validateWorkflowAttempt(attempt, run, repository, 1);
+}
+
+function validateWorkflowAttempt(attempt, run, repository, expectedAttempt) {
   if (
     !attempt ||
     !Number.isSafeInteger(run.id) ||
@@ -1596,7 +1628,7 @@ function validateFirstAttempt(attempt, run, repository) {
     attempt.event !== run.event ||
     attempt.head_sha !== run.head_sha ||
     attempt.repository?.full_name !== repository ||
-    attempt.run_attempt !== 1 ||
+    attempt.run_attempt !== expectedAttempt ||
     !(typeof attempt.conclusion === "string" || attempt.conclusion === null) ||
     !["completed", "queued", "in_progress", "waiting", "requested", "pending"].includes(attempt.status)
   )
@@ -1665,7 +1697,14 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
   const production = summarizeStage(actualRuns, "production");
   const ephemeral = summarizeEphemeral(ephemeralRuns, window);
   return {
-    dispatch: summarizeRuns(dispatchRuns),
+    dispatch: {
+      ...summarizeRuns(dispatchRuns),
+      executionSeconds: percentileSummary(
+        dispatchRuns.map((run) =>
+          durationSeconds(run.run_started_at ?? run.runStartedAt, run.updated_at ?? run.completedAt),
+        ),
+      ),
+    },
     actual: {
       runCount: actualRuns.length,
       outcomes: actualCounts,
@@ -1976,7 +2015,14 @@ export function renderDeliveryHealthMarkdown(record) {
       `| ${name} | ${formatRate(window.prs.platformPr.pullRequest)} | ${formatRate(window.prs.platformPr.mergeGroup)} | ${formatRate(window.releases.actual)} | ${formatRate(window.releases.ephemeral)} | ${formatSeconds(window.prs.platformPr.combined.executionSeconds.p90)} | ${formatSeconds(window.prs.creationToMergeSeconds.p90)} |`,
     );
   }
-  lines.push("", "### Advisory qualification evidence", "", `Evidence: ${record.qualification.status}.`);
+  lines.push(
+    "",
+    "PR CI timing uses exact completed attempt durations grouped by latest attempt start. An incomplete timing cohort has no percentile.",
+    "",
+    "### Advisory qualification evidence",
+    "",
+    `Evidence: ${record.qualification.status}.`,
+  );
   if (record.qualification.status === "disabled")
     lines.push("Qualification is disabled; no advisory assertion is made.");
   lines.push(
@@ -2192,10 +2238,12 @@ export function createGitHubClient(options, collection = {}) {
       ? String(pathOrUrl)
       : `${API_BASE_URL}/repos/${options.repository}${pathOrUrl}`;
     let lastError;
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const retryLimit = requestOptions.retry === false ? 0 : retries;
+    for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       try {
         const response = await options.fetchImpl(url, {
           method: requestOptions.method ?? "GET",
+          ...(requestOptions.signal && { signal: requestOptions.signal }),
           headers: {
             Accept: requestOptions.accept ?? "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -2213,14 +2261,14 @@ export function createGitHubClient(options, collection = {}) {
         if (![502, 503, 504].includes(response.status) && !rateLimitResponse) {
           throw new Error(`GitHub API request failed for ${safeRequestLabel(url)}: ${response.status}`);
         }
-        if (attempt === retries)
+        if (attempt === retryLimit)
           throw new Error(`GitHub API request failed for ${safeRequestLabel(url)}: ${response.status}`);
         status.retryCount += 1;
         if (rateLimitResponse) status.rateLimited = true;
         await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
       } catch (error) {
         lastError = error;
-        if (attempt === retries || !isRetryableError(error)) break;
+        if (attempt === retryLimit || !isRetryableError(error)) break;
         status.retryCount += 1;
         await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
       }
@@ -2231,13 +2279,14 @@ export function createGitHubClient(options, collection = {}) {
   }
 
   async function jsonPage(path, requestOptions = {}) {
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const retryLimit = requestOptions.retry === false ? 0 : retries;
+    for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       const response = await request(path, requestOptions);
       if (response.status === 204) return { payload: null, link: "" };
       try {
         return { payload: await response.json(), link: response.headers?.get?.("link") ?? "" };
       } catch (error) {
-        if (attempt === retries) {
+        if (attempt === retryLimit) {
           const message = "github-response-invalid";
           if (!requestOptions.advisory) status.errors.push(message);
           throw new Error(message);
@@ -2567,8 +2616,12 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency) {
 }
 
 async function fetchWorkflowRuns(client, workflow, window, maxPages) {
-  const runs = await collectPartitionedHistory({
-    end: window.end,
+  return selectWorkflowActivity(await fetchWorkflowRunHistory(client, workflow, window.end, maxPages), window);
+}
+
+async function fetchWorkflowRunHistory(client, workflow, end, maxPages) {
+  return collectPartitionedHistory({
+    end,
     maxPages,
     identity: (run) => run.id,
     createdAt: (run) => run.created_at,
@@ -2592,6 +2645,9 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
       };
     },
   });
+}
+
+function selectWorkflowActivity(runs, window) {
   return selectCollectedWindow(
     runs,
     window,
@@ -2600,6 +2656,65 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
       runTimestamp,
     ]),
   );
+}
+
+async function collectPlatformPrTiming({
+  history,
+  window,
+  recentStart,
+  concurrency,
+  historyComplete,
+  repository,
+  client,
+}) {
+  // The list supplies the latest attempt's start, not its finish. Keep both last-N event series
+  // independently of the mutable outcome/activity cohort before looking up terminal witnesses.
+  const terminal = history.filter(
+    (run) => run.status === "completed" && ["pull_request", "merge_group"].includes(run.event),
+  );
+  const startedAt = (run) => normalizeIso(run.run_started_at);
+  if (!historyComplete || !terminal.every(startedAt)) return { historyComplete: false, runs: [] };
+  const lastN = ["pull_request", "merge_group"].flatMap((event) =>
+    selectMetricSeries(
+      terminal.filter((run) => run.event === event),
+      { kind: "last-n", limit: window.limit, end: window.end },
+      startedAt,
+    ),
+  );
+  const recent = terminal
+    .filter((run) => inBounds(startedAt(run), window))
+    .sort((left, right) => Date.parse(startedAt(right)) - Date.parse(startedAt(left)));
+  const ordered = [...new Set([...recent.filter((run) => startedAt(run) >= recentStart), ...lastN, ...recent])];
+  // Keep separate bounds for ordinary runs and bursts. Do not consume the remaining quota
+  // needed by issue publication, or substitute list timestamps for unavailable attempts.
+  const { rateLimitRemaining } = client.status();
+  const available = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - 50) : 300;
+  const admitted = new Set(ordered.slice(0, Math.min(300, available)));
+  const signal = AbortSignal.timeout(20_000);
+  const runs = await mapConcurrent(ordered, concurrency, async (run) => {
+    const started = startedAt(run);
+    const timing = { event: run.event, startedAt: started, seconds: null };
+    if (signal.aborted || !admitted.has(run) || !validateWorkflowAttempt(run, run, repository, run.run_attempt))
+      return timing;
+    try {
+      const exact = await client.json(`/actions/runs/${run.id}/attempts/${run.run_attempt}`, {
+        advisory: true,
+        retry: false,
+        signal,
+      });
+      if (
+        validateWorkflowAttempt(exact, run, repository, run.run_attempt)?.status !== "completed" ||
+        exact.conclusion !== run.conclusion ||
+        normalizeIso(exact.run_started_at) !== started ||
+        !inBounds(exact.updated_at, { start: started, end: window.end })
+      )
+        return timing;
+      return { ...timing, seconds: durationSeconds(started, exact.updated_at) };
+    } catch {
+      return timing;
+    }
+  });
+  return { historyComplete: true, runs };
 }
 
 async function fetchRunJobs(client, runId, maxPages, runAttempt = null) {
