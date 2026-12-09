@@ -16,6 +16,7 @@ import {
   createEvidenceWindowCorrelation,
   createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
+  EVIDENCE_WINDOW_MIN_RETENTION_SECONDS,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -411,7 +412,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     if (mode === "governed") {
       const registry = createPostgresEvidenceWindowRegistration(pools.control);
       const windowId = "a".repeat(32);
-      await registry.open({ windowId, retentionSeconds: 60 });
+      await registry.open({ windowId, retentionSeconds: EVIDENCE_WINDOW_MIN_RETENTION_SECONDS });
       const correlation = createEvidenceWindowCorrelation(registry);
       options = { correlation, journal: createPostgresEvidenceWindowProviderWrite(pools.control) };
     }
