@@ -2158,6 +2158,67 @@ describe("canonical advisory collection", () => {
     }
   });
 
+  it.each([false, true])(
+    "overlaps disjoint deploy history reads without accepting a partial sibling (changed total: %s)",
+    async (changedTotal) => {
+      const fixture = qualificationTransport({ disabled: true });
+      const end = Date.parse(qualificationCheckedAt);
+      const rows = ["1990-01-01T00:00:00Z", "2026-07-20T00:00:00Z"].flatMap((created, group) =>
+        Array.from({ length: 60 }, (_, offset) =>
+          deployRun(52000 + group * 60 + offset, "success", {
+            created_at: created,
+            run_started_at: created,
+            updated_at: created,
+          }),
+        ),
+      );
+      let active = 0;
+      let peak = 0;
+      const attempted = [];
+      const result = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          publicationMode: "hourly",
+          updateIssues: false,
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const url = new URL(input);
+            if (!url.pathname.endsWith("/workflows/platform-production.yml/runs"))
+              return fixture.fetchImpl(input, request);
+            const range = url.searchParams.get("created");
+            const [start, finish] = range.split("..").map(Date.parse);
+            const root = start === 0 && finish === end + 999;
+            attempted.push(range);
+            active += 1;
+            peak = Math.max(peak, active);
+            try {
+              await new Promise((resolve) => setTimeout(resolve, start === 0 ? 10 : 2));
+              const selected = rows.filter(
+                (row) => Date.parse(row.created_at) >= start && Date.parse(row.created_at) <= finish,
+              );
+              return Response.json({
+                total_count: selected.length + (!root && start > 0 && changedTotal ? 1 : 0),
+                workflow_runs: selected.slice(0, 100),
+              });
+            } finally {
+              active -= 1;
+            }
+          },
+        },
+        { policy: { ...policy, collection: { ...policy.collection, maxPages: 1 } } },
+      );
+      expect(peak).toBe(2);
+      expect(active).toBe(0);
+      expect(new Set(attempted).size).toBe(3);
+      expect(attempted).toHaveLength(3);
+      expect(result.record.query.sourceRunIds.platformDeploy).toEqual(
+        changedTotal ? [] : rows.slice(60).map((row) => row.id),
+      );
+      expect(result.record.completeness.reasons.includes("source:platform-deploy-runs")).toBe(changedTotal);
+    },
+  );
+
   it("partitioned history refuses changed totals, shifted rows, unsplittable caps and budget exhaustion", async () => {
     for (const defect of [
       null,

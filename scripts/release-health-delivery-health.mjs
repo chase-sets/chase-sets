@@ -2455,27 +2455,67 @@ export function createGitHubClient(options, collection = {}) {
 
 // A created-date window alone loses old runs retried today. Reconcile disjoint
 // historical partitions before selecting latest-activity and independent last-N series.
-async function collectPartitionedHistory({ end, maxPages, read, identity, createdAt }) {
+async function collectPartitionedHistory({ end, maxPages, read, identity, createdAt, concurrency = 1 }) {
   let queries = 0;
+  let active = 0;
+  let failure;
+  const waiters = [];
   const seen = new Map();
-  const visit = async (start, finish) => {
-    if (++queries > maxPages * 8) throw new Error("history_partition_limit");
+  async function withReadSlot(operation) {
+    if (active < concurrency) active += 1;
+    else await new Promise((resolve) => waiters.push(resolve));
+    try {
+      if (failure) throw failure;
+      return await operation();
+    } catch (error) {
+      failure ??= error;
+      throw error;
+    } finally {
+      const next = waiters.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  }
+
+  async function visit(start, finish) {
+    try {
+      return await collectRange(start, finish);
+    } catch (error) {
+      failure ??= error;
+      throw error;
+    }
+  }
+
+  async function collectRange(start, finish) {
     const range = `${new Date(start * 1000).toISOString()}..${new Date(finish * 1000 + 999).toISOString()}`;
-    const collection = await read(range);
+    const collection = await withReadSlot(() => {
+      if (++queries > maxPages * 8) throw new Error("history_partition_limit");
+      return read(range);
+    });
     if (!Number.isSafeInteger(collection.total) || collection.total < 0)
       throw new Error("history_collection_incomplete");
     if (collection.total >= 1000 || collection.total > maxPages * 100) {
       if (start >= finish) throw new Error("history_provider_cap");
       const midpoint = Math.floor((start + finish) / 2);
-      const left = await visit(start, midpoint);
-      const right = await visit(midpoint + 1, finish);
+      let left;
+      let right;
+      if (concurrency === 1) {
+        left = await visit(start, midpoint);
+        right = await visit(midpoint + 1, finish);
+      } else {
+        // Reconcile in date order, but let disjoint metadata and page reads overlap.
+        // Settle both sides before returning so no request outlives the source result.
+        const children = await Promise.allSettled([visit(start, midpoint), visit(midpoint + 1, finish)]);
+        if (children.some((child) => child.status === "rejected")) throw failure;
+        [left, right] = children.map((child) => child.value);
+      }
       const total = left.total + right.total;
       // A saturated provider count is a lower bound, not an exact parent total.
       if (collection.saturated ? total < collection.total : total !== collection.total)
         throw new Error("history_total_changed");
       return { total, values: [...left.values, ...right.values] };
     }
-    const values = await collection.collect();
+    const values = await withReadSlot(collection.collect);
     if (values.length !== collection.total) throw new Error("history_total_changed");
     for (const value of values) {
       const key = identity(value);
@@ -2493,7 +2533,7 @@ async function collectPartitionedHistory({ end, maxPages, read, identity, create
       seen.set(String(key), range);
     }
     return { total: collection.total, values };
-  };
+  }
   return (await visit(0, Math.floor(Date.parse(end) / 1000))).values;
 }
 
@@ -2670,7 +2710,7 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
 }
 
 async function fetchPlatformDeployRuns(client, workflow, window, maxPages) {
-  const runs = (await fetchWorkflowRunHistory(client, workflow, window.end, maxPages)).filter(
+  const runs = (await fetchWorkflowRunHistory(client, workflow, window.end, maxPages, 2)).filter(
     (run) => run.event === "workflow_dispatch",
   );
   if (runs.some((run) => !deployAttemptTimestamp(run))) throw new Error("deploy_attempt_start_unavailable");
@@ -2684,10 +2724,11 @@ function deployScopeSeries(runs) {
   return [...byScope.values()].map((group) => [group, deployAttemptTimestamp]);
 }
 
-async function fetchWorkflowRunHistory(client, workflow, end, maxPages) {
+async function fetchWorkflowRunHistory(client, workflow, end, maxPages, concurrency = 1) {
   return collectPartitionedHistory({
     end,
     maxPages,
+    concurrency,
     identity: (run) => run.id,
     createdAt: (run) => run.created_at,
     read: async (range) => {
