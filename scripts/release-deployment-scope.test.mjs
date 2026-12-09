@@ -1,11 +1,15 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { listChangedFiles } from "./change-scope.mjs";
+import { listChangedFiles, toOutputMap } from "./change-scope.mjs";
 import { resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 
 const productionCommit = "a".repeat(40);
 const deployableCommit = "b".repeat(40);
 const docsCommit = "c".repeat(40);
+const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
 
 function workspace(baseDir, root, dirName, name, dependencies = {}) {
   return {
@@ -43,16 +47,30 @@ function failure() {
   return error;
 }
 
-function resolveWithGit({ eventName = "push", forceDeploy = false, productionRef, changedFiles }) {
+function resolveWithGit({
+  eventName = "push",
+  forceDeploy = false,
+  productionRef,
+  parentRef = deployableCommit,
+  mergeBase = productionRef ?? parentRef,
+  changedFiles,
+  diffFails = false,
+  losslessDiff = Buffer.from(changedFiles.map((file) => `${file}\0`).join("")),
+}) {
   const baseDir = path.join(process.cwd(), "repo");
   const appended = [];
   const listedDiffs = [];
+  const writes = [];
   const showProductionRef = productionRef === null ? failure() : "";
+  const base = productionRef ?? parentRef;
   const exec = execRecorder({
     "fetch origin production": "",
     "show-ref --verify --quiet refs/remotes/origin/production": showProductionRef,
     "rev-parse origin/production": productionRef ? `${productionRef}\n` : "",
-    [`rev-parse ${docsCommit}^`]: `${deployableCommit}\n`,
+    [`rev-parse ${docsCommit}^`]: parentRef ? `${parentRef}\n` : failure(),
+    [`merge-base ${base} ${docsCommit}`]: `${mergeBase}\n`,
+    [`diff --no-renames --name-only ${mergeBase}...${docsCommit}`]: diffFails ? failure() : changedFiles.join("\n"),
+    [`diff --no-renames --name-only -z ${mergeBase}...${docsCommit}`]: losslessDiff,
   });
 
   const result = resolveReleaseDeploymentScope(
@@ -61,22 +79,24 @@ function resolveWithGit({ eventName = "push", forceDeploy = false, productionRef
       releaseCommit: docsCommit,
       forceDeploy,
       githubOutputPath: "github-output.txt",
+      changedFilesOutPath: "changed-files.json",
       gitPath: "git",
     },
     {
       cwd: baseDir,
       execFileSync: exec.execFileSync,
       appendFileSync: (outputPath, value) => appended.push({ outputPath, value }),
-      listChangedFiles: (base, head) => {
+      writeFileSync: (outputPath, value) => writes.push({ outputPath, value }),
+      listChangedFiles: (base, head, options) => {
         listedDiffs.push({ base, head });
-        return changedFiles;
+        return listChangedFiles(base, head, options);
       },
       log: () => {},
       workspaces: [workspace(baseDir, "deployables", "platform-api", "@test/platform-api")],
     },
   );
 
-  return { result, appended, listedDiffs, gitCalls: exec.calls };
+  return { result, appended, listedDiffs, writes, gitCalls: exec.calls };
 }
 
 describe("release deployment scope", () => {
@@ -131,6 +151,146 @@ describe("release deployment scope", () => {
     expect(listedDiffs).toEqual([{ base: deployableCommit, head: docsCommit }]);
     expect(appended[0].value).toContain("deploy=false");
     expect(appended[0].value).toContain('changed_files_json=["docs/index.md"]');
+  });
+
+  it("excludes only the preview cleanup sweep from the deploy decision and keeps the full policy output", () => {
+    const changedFiles = [
+      "scripts/ci-gate-plan.mjs",
+      "scripts/ci-gate-plan.test.mjs",
+      previewCleanupSweep,
+      "scripts/digitalocean-preview-cleanup-sweep.test.mjs",
+    ];
+    const { result, appended, listedDiffs, writes, gitCalls } = resolveWithGit({
+      eventName: "workflow_dispatch",
+      productionRef: productionCommit,
+      mergeBase: deployableCommit,
+      changedFiles,
+    });
+    const changedFilesJson = JSON.stringify(changedFiles);
+
+    expect(result.deploy).toBe(false);
+    expect(listedDiffs).toEqual([{ base: productionCommit, head: docsCommit }]);
+    expect(gitCalls).toContainEqual([
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      `${deployableCommit}...${docsCommit}`,
+    ]);
+    expect(result.scope.changedFiles).toEqual(changedFiles);
+    expect(result.output).toEqual({ ...toOutputMap(result.scope), deploy: "false" });
+    expect(result.output).toMatchObject({ terraform: "true", cluster_preview: "true" });
+    expect(appended[0].value).toContain("\ndeploy=false\n");
+    expect(appended[0].value).toContain(`changed_files_json=${changedFilesJson}\n`);
+    expect(writes).toEqual([{ outputPath: "changed-files.json", value: `${changedFilesJson}\n` }]);
+  });
+
+  it("still deploys for a real Git path with leading whitespace before the sweep path", () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "release-deployment-scope-"));
+    const git = (args) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "core.autocrlf=false",
+          "-c",
+          "core.hooksPath=.git/hooks",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      );
+    try {
+      git(["init", "--quiet", "--template="]);
+      git(["commit", "--quiet", "--allow-empty", "-m", "synthetic base"]);
+      const actualPath = ` ${previewCleanupSweep}`;
+      mkdirSync(path.join(cwd, path.dirname(actualPath)));
+      writeFileSync(path.join(cwd, actualPath), "inert fixture\n");
+      git(["add", "--", actualPath]);
+      git(["commit", "--quiet", "-m", "synthetic path change"]);
+      const head = git(["rev-parse", "HEAD"]).trim();
+      expect(git(["diff", "--no-renames", "--name-only", "-z", `${head}^...${head}`])).toBe(`${actualPath}\0`);
+
+      const result = resolveReleaseDeploymentScope(
+        { eventName: "push", releaseCommit: head },
+        {
+          cwd,
+          execFileSync: (command, args, options) => (args[0] === "fetch" ? "" : execFileSync(command, args, options)),
+          log: () => {},
+          workspaces: [],
+        },
+      );
+
+      expect(result.scope.changedFiles).toEqual([previewCleanupSweep]);
+      expect(result.deploy).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["failed read", failure()],
+    ["empty read", Buffer.alloc(0)],
+    ["non-binary output", `docs/index.md\0${previewCleanupSweep}\0`],
+    ["missing terminator", Buffer.from(`docs/index.md\0${previewCleanupSweep}`)],
+    ["empty path entry", Buffer.from(`docs/index.md\0\0${previewCleanupSweep}\0`)],
+    ["extra path", Buffer.from(`docs/index.md\0${previewCleanupSweep}\0zz-unlisted.mjs\0`)],
+    ["mismatched companion path", Buffer.from(`docs/index.md \0${previewCleanupSweep}\0`)],
+  ])("keeps the original deploy decision on lossless diff %s", (_name, losslessDiff) => {
+    const changedFiles = ["docs/index.md", previewCleanupSweep];
+    const { result } = resolveWithGit({ productionRef: productionCommit, changedFiles, losslessDiff });
+
+    expect(result.deploy).toBe(true);
+    expect(result.scope.changedFiles).toEqual(changedFiles);
+    expect(result.output).toEqual(toOutputMap(result.scope));
+  });
+
+  it.each([
+    "deployables/platform-api/src/main.ts",
+    "infrastructure/helm/platform/Chart.yaml",
+    "infrastructure/digitalocean/platform/main.tf",
+    "scripts/digitalocean-drift-digest.mjs",
+    "scripts/digitalocean-preview-cleanup-sweep-support.mjs",
+  ])("still deploys when the preview cleanup sweep changes alongside %s", (file) => {
+    const { result } = resolveWithGit({ productionRef: productionCommit, changedFiles: [previewCleanupSweep, file] });
+
+    expect(result.deploy).toBe(true);
+    expect(result.output.deploy).toBe("true");
+    expect(JSON.parse(result.output.changed_files_json)).toEqual([previewCleanupSweep, file].sort());
+  });
+
+  it("retains a deployable rename source when git reports it alongside the cleanup path", () => {
+    const renameSource = "scripts/digitalocean-terraform-state-snapshot.mjs";
+    const { result, gitCalls } = resolveWithGit({
+      productionRef: productionCommit,
+      changedFiles: [previewCleanupSweep, renameSource],
+    });
+
+    expect(gitCalls).toContainEqual(["diff", "--no-renames", "--name-only", `${productionCommit}...${docsCommit}`]);
+    expect(result.deploy).toBe(true);
+    expect(JSON.parse(result.output.changed_files_json)).toEqual([previewCleanupSweep, renameSource]);
+  });
+
+  it("requires deployment when neither a production marker nor a parent is available", () => {
+    const { result, listedDiffs } = resolveWithGit({
+      productionRef: null,
+      parentRef: null,
+      changedFiles: [previewCleanupSweep],
+    });
+
+    expect(result).toMatchObject({ deploy: true, reason: "missing-base", baseCommit: null });
+    expect(listedDiffs).toEqual([]);
+  });
+
+  it("does not turn a failed release diff into a no-deploy decision", () => {
+    expect(() => resolveWithGit({ productionRef: productionCommit, changedFiles: [], diffFails: true })).toThrow(
+      "diff-failed",
+    );
   });
 
   it("scopes a queued push even when newer main exists so the pending deploy can apply", () => {
@@ -233,16 +393,17 @@ describe("release deployment scope", () => {
   });
 
   it("keeps manual force_deploy as an explicit deployment override", () => {
-    const { result, appended, listedDiffs } = resolveWithGit({
+    const { result, appended, listedDiffs, gitCalls } = resolveWithGit({
       eventName: "workflow_dispatch",
       forceDeploy: true,
       productionRef: deployableCommit,
-      changedFiles: ["docs/index.md"],
+      changedFiles: [previewCleanupSweep],
     });
 
     expect(result.reason).toBe("manual-force");
     expect(result.deploy).toBe(true);
     expect(listedDiffs).toEqual([]);
+    expect(gitCalls).toEqual([["fetch", "origin", "production"]]);
     expect(appended[0].value).toContain("deploy=true");
     expect(appended[0].value).toContain("changed_files_json=[]");
   });
