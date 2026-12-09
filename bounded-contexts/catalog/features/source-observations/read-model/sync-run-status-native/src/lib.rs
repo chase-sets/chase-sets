@@ -2,8 +2,6 @@
 //! The fanout parent's durable status describes fanout, not provider completion.
 //! This reducer does not fetch jobs, authorize a read, or dispatch providers.
 
-pub mod failure_diagnostic;
-
 const OPERATOR_CANCELLED: &str = "Operator cancelled provider import job.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,3 +145,5 @@ pub fn run_status(
         RunStatus::Completed
     }
 }
+
+pub mod failure_diagnostic;
