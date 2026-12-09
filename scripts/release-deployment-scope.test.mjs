@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { listChangedFiles, toOutputMap } from "./change-scope.mjs";
@@ -49,8 +52,10 @@ function resolveWithGit({
   forceDeploy = false,
   productionRef,
   parentRef = deployableCommit,
+  mergeBase = productionRef ?? parentRef,
   changedFiles,
   diffFails = false,
+  losslessDiff = Buffer.from(changedFiles.map((file) => `${file}\0`).join("")),
 }) {
   const baseDir = path.join(process.cwd(), "repo");
   const appended = [];
@@ -63,8 +68,9 @@ function resolveWithGit({
     "show-ref --verify --quiet refs/remotes/origin/production": showProductionRef,
     "rev-parse origin/production": productionRef ? `${productionRef}\n` : "",
     [`rev-parse ${docsCommit}^`]: parentRef ? `${parentRef}\n` : failure(),
-    [`merge-base ${base} ${docsCommit}`]: `${base}\n`,
-    [`diff --no-renames --name-only ${base}...${docsCommit}`]: diffFails ? failure() : changedFiles.join("\n"),
+    [`merge-base ${base} ${docsCommit}`]: `${mergeBase}\n`,
+    [`diff --no-renames --name-only ${mergeBase}...${docsCommit}`]: diffFails ? failure() : changedFiles.join("\n"),
+    [`diff --no-renames --name-only -z ${mergeBase}...${docsCommit}`]: losslessDiff,
   });
 
   const result = resolveReleaseDeploymentScope(
@@ -154,21 +160,94 @@ describe("release deployment scope", () => {
       previewCleanupSweep,
       "scripts/digitalocean-preview-cleanup-sweep.test.mjs",
     ];
-    const { result, appended, listedDiffs, writes } = resolveWithGit({
+    const { result, appended, listedDiffs, writes, gitCalls } = resolveWithGit({
       eventName: "workflow_dispatch",
       productionRef: productionCommit,
+      mergeBase: deployableCommit,
       changedFiles,
     });
     const changedFilesJson = JSON.stringify(changedFiles);
 
     expect(result.deploy).toBe(false);
     expect(listedDiffs).toEqual([{ base: productionCommit, head: docsCommit }]);
+    expect(gitCalls).toContainEqual([
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      `${deployableCommit}...${docsCommit}`,
+    ]);
     expect(result.scope.changedFiles).toEqual(changedFiles);
     expect(result.output).toEqual({ ...toOutputMap(result.scope), deploy: "false" });
     expect(result.output).toMatchObject({ terraform: "true", cluster_preview: "true" });
     expect(appended[0].value).toContain("\ndeploy=false\n");
     expect(appended[0].value).toContain(`changed_files_json=${changedFilesJson}\n`);
     expect(writes).toEqual([{ outputPath: "changed-files.json", value: `${changedFilesJson}\n` }]);
+  });
+
+  it("still deploys for a real Git path with leading whitespace before the sweep path", () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "release-deployment-scope-"));
+    const git = (args) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "core.autocrlf=false",
+          "-c",
+          "core.hooksPath=.git/hooks",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      );
+    try {
+      git(["init", "--quiet", "--template="]);
+      git(["commit", "--quiet", "--allow-empty", "-m", "synthetic base"]);
+      const actualPath = ` ${previewCleanupSweep}`;
+      mkdirSync(path.join(cwd, path.dirname(actualPath)));
+      writeFileSync(path.join(cwd, actualPath), "inert fixture\n");
+      git(["add", "--", actualPath]);
+      git(["commit", "--quiet", "-m", "synthetic path change"]);
+      const head = git(["rev-parse", "HEAD"]).trim();
+      expect(git(["diff", "--no-renames", "--name-only", "-z", `${head}^...${head}`])).toBe(`${actualPath}\0`);
+
+      const result = resolveReleaseDeploymentScope(
+        { eventName: "push", releaseCommit: head },
+        {
+          cwd,
+          execFileSync: (command, args, options) => (args[0] === "fetch" ? "" : execFileSync(command, args, options)),
+          log: () => {},
+          workspaces: [],
+        },
+      );
+
+      expect(result.scope.changedFiles).toEqual([previewCleanupSweep]);
+      expect(result.deploy).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["failed read", failure()],
+    ["empty read", Buffer.alloc(0)],
+    ["non-binary output", `docs/index.md\0${previewCleanupSweep}\0`],
+    ["missing terminator", Buffer.from(`docs/index.md\0${previewCleanupSweep}`)],
+    ["empty path entry", Buffer.from(`docs/index.md\0\0${previewCleanupSweep}\0`)],
+    ["extra path", Buffer.from(`docs/index.md\0${previewCleanupSweep}\0zz-unlisted.mjs\0`)],
+    ["mismatched companion path", Buffer.from(`docs/index.md \0${previewCleanupSweep}\0`)],
+  ])("keeps the original deploy decision on lossless diff %s", (_name, losslessDiff) => {
+    const changedFiles = ["docs/index.md", previewCleanupSweep];
+    const { result } = resolveWithGit({ productionRef: productionCommit, changedFiles, losslessDiff });
+
+    expect(result.deploy).toBe(true);
+    expect(result.scope.changedFiles).toEqual(changedFiles);
+    expect(result.output).toEqual(toOutputMap(result.scope));
   });
 
   it.each([
@@ -314,7 +393,7 @@ describe("release deployment scope", () => {
   });
 
   it("keeps manual force_deploy as an explicit deployment override", () => {
-    const { result, appended, listedDiffs } = resolveWithGit({
+    const { result, appended, listedDiffs, gitCalls } = resolveWithGit({
       eventName: "workflow_dispatch",
       forceDeploy: true,
       productionRef: deployableCommit,
@@ -324,6 +403,7 @@ describe("release deployment scope", () => {
     expect(result.reason).toBe("manual-force");
     expect(result.deploy).toBe(true);
     expect(listedDiffs).toEqual([]);
+    expect(gitCalls).toEqual([["fetch", "origin", "production"]]);
     expect(appended[0].value).toContain("deploy=true");
     expect(appended[0].value).toContain("changed_files_json=[]");
   });

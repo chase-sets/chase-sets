@@ -71,6 +71,7 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
   const deploy =
     scope.deployRequired &&
     (!changedFiles.includes(previewCleanupSweep) ||
+      !corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) ||
       classify({ ...scopeInput, changedFiles: changedFiles.filter((file) => file !== previewCleanupSweep) })
         .deployRequired);
   const output = { ...toOutputMap(scope), deploy: String(deploy) };
@@ -78,6 +79,21 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
   writeChangedFilesFile(writeFile, options.changedFilesOutPath, output.changed_files_json);
   log(JSON.stringify(output, null, 2));
   return { deploy, reason: "scoped", baseCommit, latestMain: null, output, scope };
+}
+
+function corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) {
+  try {
+    // Match listChangedFiles' comparison range, but bypass its display-path quoting and trimming.
+    const mergeBase = exec("git", ["merge-base", baseCommit, releaseCommit], { cwd, encoding: "utf8" }).trim();
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mergeBase)) return false;
+    const paths = exec("git", ["diff", "--no-renames", "--name-only", "-z", `${mergeBase}...${releaseCommit}`], {
+      cwd,
+      encoding: "buffer",
+    });
+    return Buffer.isBuffer(paths) && paths.equals(Buffer.from(`${changedFiles.join("\0")}\0`));
+  } catch {
+    return false;
+  }
 }
 
 export function resolveReleaseDiffBase({ exec = execFileSync, gitPath = "git", cwd = repoRoot, releaseCommit }) {
