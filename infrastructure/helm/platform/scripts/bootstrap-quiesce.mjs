@@ -441,9 +441,18 @@ export function createKubernetesClient(options = {}) {
         if (waitOptions.signal?.aborted) return;
         lastDeployment = await request("GET", deploymentPath(name));
         const status = lastDeployment.status ?? {};
+        const generation = lastDeployment.metadata?.generation;
+        // The seed asks KEDA to scale asynchronously. An empty status from before
+        // the scale-down cannot authorize it to start work.
+        const seedScaleObserved =
+          options.mode !== "scenario-seed" ||
+          (lastDeployment.spec?.replicas === 0 &&
+            Number.isSafeInteger(generation) &&
+            generation > 0 &&
+            status.observedGeneration === generation);
         const ready =
           replicas === 0
-            ? Number(status.replicas ?? 0) === 0 && Number(status.availableReplicas ?? 0) === 0
+            ? seedScaleObserved && Number(status.replicas ?? 0) === 0 && Number(status.availableReplicas ?? 0) === 0
             : Number(status.readyReplicas ?? 0) >= replicas;
 
         if (ready) {

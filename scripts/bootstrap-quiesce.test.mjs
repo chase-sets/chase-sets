@@ -265,6 +265,36 @@ describe("owner-fenced seed yield", () => {
 
 describe("Kubernetes replica wait diagnostics", () => {
   it.each([
+    ["the worker is still desired", { generation: 12 }, { replicas: 1 }, { observedGeneration: 12 }],
+    ["the scale-down is unobserved", { generation: 12 }, { replicas: 0 }, { observedGeneration: 11 }],
+    ["the generation is missing", {}, { replicas: 0 }, {}],
+    ["the desired count is missing", { generation: 12 }, {}, { observedGeneration: 12 }],
+  ])("waits for current zero replicas when %s", async (_reason, metadata, spec, status) => {
+    vi.useFakeTimers();
+    try {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ metadata, spec, status })
+        .mockResolvedValue({ metadata: { generation: 13 }, spec: { replicas: 0 }, status: { observedGeneration: 13 } });
+      const client = createKubernetesClient({
+        mode: "scenario-seed",
+        request,
+        namespace: "test",
+        host: "synthetic.invalid",
+        token: "synthetic",
+        ca: "synthetic",
+      });
+
+      const result = client.waitForReplicas("worker", 0, { timeoutMs: 20, pollIntervalMs: 10 });
+      await vi.advanceTimersByTimeAsync(10);
+      await expect(result).resolves.toBeUndefined();
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
     [
       "scenario-seed",
       {
