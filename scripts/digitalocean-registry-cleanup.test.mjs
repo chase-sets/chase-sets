@@ -507,6 +507,70 @@ describe("digitalocean-registry-cleanup", () => {
     expect(calls).toContainEqual(["registry", "garbage-collection", "list", "chase-sets", "--output", "json"]);
   });
 
+  it.each([
+    ["late terminal success", "succeeded", 125, "terminal"],
+    ["different operation at the cutoff", "wait-timeout", 120, "other"],
+    ["missing identity at the cutoff", "wait-timeout", 120, "unknown"],
+    ["identity lost during grace", "wait-timeout", 123, "unknown"],
+    ["still active at the extended cutoff", "wait-timeout", 130, "active"],
+  ])("observes only the already-started cleanup: %s", async (_name, status, expectedMinutes, finalObservation) => {
+    const uuid = "c5cf2bde-b606-4663-b6ec-7320b0f8b262";
+    const otherUuid = "00000000-0000-4000-8000-000000000000";
+    const mutations = [];
+    let terminalReads = 0;
+    let now = 0;
+    const result = await runDigitalOceanRegistryCleanup(
+      {
+        repository: "chase-sets-platform",
+        registry: "chase-sets",
+        retentionDays: 7,
+        dryRun: false,
+        requestedDryRun: false,
+        protectedTags: [],
+        checkedAt: "2026-05-15T12:00:00.000Z",
+      },
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+          if (now > 131 * 60_000) throw new Error("cleanup wait exceeded the test budget");
+        },
+        commandOutput: async (_command, [_registry, resource, command]) => {
+          if (resource === "repository" && command === "list-tags") {
+            return JSON.stringify([{ tag: "old-main", updated_at: "2026-03-01T00:00:00.000Z" }]);
+          }
+          if (resource === "repository" && command === "delete-tag") {
+            mutations.push(command);
+            return "";
+          }
+          if (resource === "garbage-collection" && command === "start") {
+            mutations.push(command);
+            return JSON.stringify([{ uuid, registry_name: "chase-sets", status: "started" }]);
+          }
+          if (resource === "garbage-collection" && command === "get-active") {
+            const observation = now >= expectedMinutes * 60_000 ? finalObservation : "active";
+            if (observation === "terminal") {
+              throw Object.assign(new Error("none"), { stderr: `404 ${ACTIVE_GC_NOT_FOUND_PHRASE}` });
+            }
+            if (observation === "unknown") return "{}";
+            const activeUuid = observation === "other" ? otherUuid : uuid;
+            return JSON.stringify([{ uuid: activeUuid, registry_name: "chase-sets", status: "scanning" }]);
+          }
+          if (resource === "garbage-collection" && command === "list") {
+            terminalReads++;
+            return JSON.stringify([{ uuid, registry_name: "chase-sets", status: "succeeded" }]);
+          }
+          throw new Error(`Unexpected command ${resource}/${command}`);
+        },
+      },
+    );
+    expect(now / 60_000).toBe(expectedMinutes);
+    expect(result.passesCleanupGate).toBe(status === "succeeded");
+    expect(result.record.garbageCollection).toMatchObject({ uuid, status });
+    expect(mutations).toEqual(["delete-tag", "start"]);
+    expect(terminalReads).toBe(status === "succeeded" ? 1 : 0);
+  });
+
   it("accepts the sanitized real-run godo 412 shape at the cleanup client seam and writes the canonical record", async () => {
     const calls = [];
     const directory = mkdtempSync(join(tmpdir(), "registry-cleanup-provider-managed-"));

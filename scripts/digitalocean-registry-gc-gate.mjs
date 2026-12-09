@@ -184,18 +184,21 @@ export async function waitForRegistryGarbageCollection(options, dependencies = {
         records,
       };
     }
-    if (now() - startedAt >= maxWaitMs) {
+    const waitLimitMs =
+      maxWaitMs + (active.kind === "active" && active.uuid === uuid ? (options.matchingActiveGraceMs ?? 0) : 0);
+    const remainingMs = waitLimitMs - (now() - startedAt);
+    if (remainingMs <= 0) {
       return {
         ...refusal(
           registry,
           "wait-timeout",
-          `garbage collection did not become terminal within ${maxWaitMs / 60_000} minutes`,
+          `garbage collection did not become terminal within ${waitLimitMs / 60_000} minutes`,
         ),
         uuid,
         records,
       };
     }
-    await sleep(Math.min(pollIntervalMs, Math.max(0, maxWaitMs - (now() - startedAt))));
+    await sleep(Math.min(pollIntervalMs, remainingMs));
   }
 }
 

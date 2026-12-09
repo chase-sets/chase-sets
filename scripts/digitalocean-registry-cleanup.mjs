@@ -6,6 +6,8 @@ import { parseStartedGarbageCollection, waitForRegistryGarbageCollection } from 
 
 export const DIGITALOCEAN_REGISTRY_CLEANUP_VERSION = "digitalocean-registry-cleanup/v1";
 const DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS = 25;
+// Leave five minutes in the scheduled job for setup and evidence after the 130-minute observation ceiling.
+const MATCHED_ACTIVE_GC_GRACE_MS = 10 * 60_000;
 const SHA_TAG_PATTERN = /^[0-9a-f]{40}$/i;
 const TREE_TAG_PATTERN = /^tree-[0-9a-f]{40}$/i;
 const PROVIDER_MANAGED_GC_REFUSAL =
@@ -269,7 +271,7 @@ export async function cleanupDigitalOceanRegistry(options, dependencies = {}) {
       uuid: garbageCollectionUuid,
     };
     const wait = await waitForRegistryGarbageCollection(
-      { registry: options.registry, uuid: garbageCollectionUuid },
+      { registry: options.registry, uuid: garbageCollectionUuid, matchingActiveGraceMs: MATCHED_ACTIVE_GC_GRACE_MS },
       dependencies,
     );
     if (wait.result !== "succeeded") {
