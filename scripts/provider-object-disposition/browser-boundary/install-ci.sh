@@ -162,11 +162,38 @@ timing build-inventory
   uname -srvm
   printf 'ImageOS=%s\nImageVersion=%s\nUID=%s\nGID=%s\nAdministrator=sudo-capable\n' "$ImageOS" "$ImageVersion" "$uid" "$gid"
 } > "$target/build.txt"
+inventory_paths() {
+  find "$target/source" "$target/root" -type f ! -name installation.h -print0 | sort -z
+  printf '%s\0' "$target/build.txt"
+}
+
+write_file_inventory() {
+  case "$1" in
+    pristine)
+      inventory_paths > "$target/files.paths"
+      xargs -0 sha256sum < "$target/files.paths" > "$target/files.sha256"
+      ;;
+    os-mutant)
+      inventory_paths > "$target/original/mutant.paths"
+      cmp -s "$target/files.paths" "$target/original/mutant.paths" || refuse os-mutant-inventory-paths
+      # Keep the original digest for every other file. The launcher still checks
+      # every inventory entry before it can reach the mutant's interface refusal.
+      local replacement
+      replacement="$(sha256sum "$target/source/browser-boundary/launcher.c")"
+      awk -v replacement="$replacement" '
+        substr($0, 65) == substr(replacement, 65) { print replacement; ++matches; next }
+        { print }
+        END { if (matches != 1) exit 1 }
+      ' "$target/original/files.sha256" > "$target/files.sha256" || refuse os-mutant-inventory-row
+      ;;
+    *) refuse inventory-mode ;;
+  esac
+}
+
 build_launcher() {
   mark build-launcher
   source_digest="$(cd "$target/source"; sha256sum "${sources[@]}" | sha256sum | cut -d ' ' -f 1)"
-  find "$target/source" "$target/root" -type f ! -name installation.h -print0 | sort -z | xargs -0 sha256sum > "$target/files.sha256"
-  sha256sum "$target/build.txt" >> "$target/files.sha256"
+  write_file_inventory "$1"
   files_digest="$(sha256sum "$target/files.sha256" | cut -d ' ' -f 1)"
   printf '#define ADMITTED_UID %s\n#define ADMITTED_GID %s\n#define SOURCE_DIGEST "%s"\n#define FILES_DIGEST "%s"\n' \
     "$uid" "$gid" "$source_digest" "$files_digest" > "$target/source/browser-boundary/installation.h"
@@ -177,7 +204,7 @@ build_launcher() {
   sha256sum "$target/launcher" | cut -d ' ' -f 1 > "$target/launcher.sha256"
   printf '%s\n' "$source_digest" > "$target/source.sha256"
 }
-build_launcher
+build_launcher pristine
 mark load-profile
 timing load-profile
 install -o root -g root -m 0644 "$target/source/browser-boundary/apparmor.profile" "$profile"
@@ -295,7 +322,7 @@ cp -p -- "$target/source/browser-boundary/installation.h" "$target/original/inst
 sed 's/unshare(CLONE_NEWNET | CLONE_NEWNS/unshare(CLONE_NEWNS/' \
   "$target/original/launcher.c" > "$target/source/browser-boundary/launcher.c"
 require os-mutant-predicate test "$(grep -c 'unshare(CLONE_NEWNET | CLONE_NEWNS' "$target/original/launcher.c")" = 1
-build_launcher
+build_launcher os-mutant
 mark negative-os-mutant
 printf 'SYNTHETIC governing OS mutant source-sha256:%s\n' "$source_digest"
 refusal external-interface probe
@@ -305,6 +332,7 @@ done
 cp -p -- "$target/original/launcher.c" "$target/source/browser-boundary/launcher.c"
 cp -p -- "$target/original/installation.h" "$target/source/browser-boundary/installation.h"
 require os-mutant-restore-path test "$(realpath -e -- "$target/original")" = "$target/original"
+rm -- "$target/files.paths"
 rm -rf -- "$target/original"
 source_digest="$(cat "$target/source.sha256")"
 files_digest="$(sha256sum "$target/files.sha256" | cut -d ' ' -f 1)"
