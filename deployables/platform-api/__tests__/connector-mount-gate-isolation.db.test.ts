@@ -5,14 +5,27 @@ import { module as authModule } from "@chase-sets/auth";
 import { module as channelsModule, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { module as identityModule } from "@chase-sets/identity";
 import { createConnectorOAuthService, resolveActorFromRequest } from "@chase-sets/auth/server";
-import { isChannelsServices, type ChannelsServices } from "@chase-sets/channels/server";
+import {
+  createChannelsConnectorLivenessSweepRunners,
+  isChannelsServices,
+  type ChannelsServices,
+} from "@chase-sets/channels/server";
 import {
   AUTH_SESSION_COOKIE_NAME,
   CHANNEL_CONNECTOR_SCOPE_FAMILY,
   resolveRolePermissions,
 } from "@chase-sets/auth-context";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  bootstrapPlatformControlPlane,
+  createPostgresPlatformControlPlane,
+} from "@chase-sets/platform-runtime/control-plane";
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import {
   createPlatformApiBootstrapTestHarness,
@@ -31,6 +44,7 @@ import {
 let pools: PlatformApiTestPools;
 let auth: ReturnType<typeof authModule.createServices>;
 let app: ReturnType<typeof buildPlatformApiApp>;
+let runtime: ReturnType<typeof createPlatformApiHost>;
 let connectorFeed: ChannelsServices["connectorFeed"];
 let channels: ChannelsServices;
 let originContext: EventStoreContext;
@@ -123,7 +137,7 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
     const oauth = createConnectorOAuthService(() => auth, {
       connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
     });
-    const runtime = createPlatformApiHost({
+    runtime = createPlatformApiHost({
       pools,
       hostPorts: {
         capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
@@ -316,7 +330,168 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
     await assertContextFreeBoundSettlement("missing-origin");
   });
 
-  it("runs public registration, seller pairing, credential exchange and denies both principal substitutions", async () => {
+  async function assertComposedHeartbeat(accessToken: string) {
+    const group = runtime.projectionGroups.find(
+      (entry) => entry.targetContextName === "channels" && entry.projectionName === "channel-connection-projection",
+    );
+    if (!group) throw new Error("Missing mounted Channels connection projection");
+    await syncProjectionGroup(group);
+    // Only the fixture database supplies the scheduler lease; no worker loop or provider is started.
+    await bootstrapPlatformControlPlane(pools.channels);
+    let beforeWorkerQuery: ((sql: string, values?: readonly unknown[]) => Promise<void>) | undefined;
+    const workerPool: PgTransactionalPool = {
+      query: pools.channels.query.bind(pools.channels),
+      connect: async () => {
+        const client = await pools.channels.connect();
+        const query: PgQueryable["query"] = async <Row>(sql: string, values?: readonly unknown[]) => {
+          await beforeWorkerQuery?.(sql, values);
+          return client.query<Row>(sql, values);
+        };
+        return { query, release: client.release.bind(client) };
+      },
+    };
+    const workerChannels = channelsModule.createServices(createProjectionAwarePool(workerPool), {
+      channelSaleRecorder: async () => {
+        throw new Error("Heartbeat fixture must not record a sale");
+      },
+    });
+    const [runner] = createChannelsConnectorLivenessSweepRunners({
+      services: { channels: workerChannels },
+      config: { channelsConnectorLivenessSweepIntervalMs: 1 },
+      controlPlane: createPostgresPlatformControlPlane(pools.channels),
+    });
+    if (runner?.name !== "channels.connector-liveness-sweep") throw new Error("Missing Channels liveness runner");
+
+    const target = { connectionId, accountId };
+    const connector = (operation: "claim" | "report" | "ingest", body: unknown = {}) =>
+      app.request(`http://localhost/channel-connector/oauth/connections/${connectionId}/${operation}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const authority = () => connectorFeed.readConnectorLivenessAuthority({ connectionId });
+    const health = () => channels.connectionHealth.readConnectionHealth(target);
+    const effects = async () =>
+      (
+        await pools.channels.query(
+          `SELECT jsonb_build_object(
+          'health', (SELECT to_jsonb(h) FROM channel_connection_health h WHERE connection_id=$1),
+          'observations', (SELECT jsonb_agg(to_jsonb(o) ORDER BY reason_code, reason_generation, source_attempt, result_ordinal)
+                           FROM channel_health_observations o WHERE connection_id=$1),
+          'attention', (SELECT jsonb_agg(to_jsonb(a) ORDER BY reason_code, reason_generation)
+                        FROM channel_connection_attention a WHERE connection_id=$1),
+          'events', (SELECT jsonb_agg(to_jsonb(e) ORDER BY global_position) FROM event_store_events e)
+        ) AS effects`,
+          [connectionId],
+        )
+      ).rows;
+    const sweep = async (at: number) => {
+      vi.setSystemTime(at);
+      await pools.channels.query(
+        "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 minute' WHERE runner_name=$1",
+        [runner.name],
+      );
+      return runner.runOnce();
+    };
+    const poll = async () => {
+      const response = await connector("claim");
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.reservation).toBeNull();
+      expect(Number.isInteger(body.pollWindowSeconds)).toBe(true);
+      expect(body.pollWindowSeconds).toBeGreaterThanOrEqual(1);
+      expect(body.pollWindowSeconds).toBeLessThanOrEqual(3600);
+      const detail = await app.request(`http://localhost/api/channels/connections/${connectionId}/connector-pairing`, {
+        headers: { cookie },
+      });
+      expect(detail.status).toBe(200);
+      const { lastSeenAt } = await detail.json();
+      expect(lastSeenAt).toBe(new Date().toISOString());
+      const due = Date.parse(lastSeenAt) + body.pollWindowSeconds * 1000;
+      expect(await authority()).toMatchObject({
+        lastSeenAt,
+        servedPollWindowSeconds: body.pollWindowSeconds,
+        heartbeatDueAt: new Date(due).toISOString(),
+      });
+      return due;
+    };
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect(await authority()).toMatchObject({ heartbeatRevision: 0, lastSeenAt: null });
+      expect(await health()).toMatchObject({ connection: { status: "active" }, systemPaused: false });
+      const before = await effects();
+      const firstDue = await poll();
+      expect(await authority()).toMatchObject({ heartbeatRevision: 1 });
+      expect((await sweep(firstDue - 1000)).processed).toBe(0);
+      expect(await effects()).toEqual(before);
+      expect(await health()).toMatchObject({ connection: { status: "active" }, systemPaused: false });
+
+      let nextDue: number | undefined;
+      beforeWorkerQuery = async (sql, values) => {
+        if (
+          sql === "SELECT stream_id FROM event_store_streams WHERE stream_id=$1 FOR UPDATE" &&
+          values?.[0] === `channels.connection-${connectionId}`
+        ) {
+          // The sweep computed an observation and has not yet taken its write fence.
+          beforeWorkerQuery = undefined;
+          nextDue = await poll();
+        }
+      };
+      try {
+        expect((await sweep(firstDue)).processed).toBe(0);
+      } finally {
+        beforeWorkerQuery = undefined;
+      }
+      if (nextDue === undefined) throw new Error("Sweep never reached its post-evaluation write fence");
+      expect(nextDue).toBeGreaterThan(firstDue);
+      expect(await authority()).toMatchObject({ heartbeatRevision: 2, lastSeenAt: new Date(firstDue).toISOString() });
+      expect(await effects()).toEqual(before);
+      expect(await health()).toMatchObject({ connection: { status: "active" }, systemPaused: false });
+
+      expect((await sweep(nextDue - 1000)).processed).toBe(0);
+      expect(await effects()).toEqual(before);
+      expect((await sweep(nextDue)).processed).toBe(1);
+      expect(await health()).toMatchObject({ connection: { status: "active" }, systemPaused: true });
+      expect(await channels.connectionHealth.listOpenReasonGenerations(target)).toMatchObject([
+        { reasonCode: "connector-liveness", state: "failing", generation: 1 },
+      ]);
+      const events = await pools.channels.query(
+        "SELECT payload FROM event_store_events WHERE event_type='channels.connection.health-changed'",
+      );
+      expect(events.rows).toMatchObject([{ payload: { reasonCode: "connector-liveness", generation: 1 } }]);
+      const held = await effects();
+      expect((await sweep(nextDue)).processed).toBe(0);
+      expect(await effects()).toEqual(held);
+
+      const heldAuthority = await authority();
+      const ingest = async (externalReference: string) => {
+        const response = await connector("ingest", {
+          inboundKind: "order",
+          externalReference,
+          payload: { version: 1, records: [{ order: "opaque", revision: 1 }] },
+        });
+        expect(response.status).toBe(202);
+        expect(await response.text()).toBe("{}");
+      };
+      await ingest("fixture-order-during-hold");
+      await pools.auth.query("UPDATE auth_identity_user_memberships SET status='revoked' WHERE user_id=$1", [userId]);
+      expect((await connector("claim")).status).toBe(403);
+      expect((await connector("report", { reservationId: "cor_absent", outcomes: [] })).status).toBe(403);
+      await ingest("fixture-order-without-membership");
+      await ingest("fixture-order-without-membership");
+      const inbox = await connectorFeed.readAdmittedConnectorInboundEvents({ connectionId, inboundKind: "order" });
+      expect(inbox.completeness).toEqual({ kind: "complete", total: 2 });
+      expect(await authority()).toEqual(heldAuthority);
+      expect(await effects()).toEqual(held);
+      // Restore the synthetic membership before the original OAuth revocation control.
+      await pools.auth.query("UPDATE auth_identity_user_memberships SET status='active' WHERE user_id=$1", [userId]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("connector-heartbeat-pause-composed: registration and pairing deny principal substitution; a missed poll opens one fenced hold", async () => {
     const paired = await pairThroughHttp();
     const refresh = await request("/channel-connector/oauth/token", {
       grant_type: "refresh_token",
@@ -349,6 +524,7 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
     expect(connectorAndCookie.status).toBe(401);
     const noSeller = await request(`/api/channels/connections/${connectionId}/connector-pairing/code`, {});
     expect(noSeller.status).toBe(401);
+    await assertComposedHeartbeat(paired.tokens.access_token);
     const revoked = await request("/channel-connector/oauth/revoke", { token: paired.tokens.access_token });
     expect(revoked.status).toBe(200);
     expect(
