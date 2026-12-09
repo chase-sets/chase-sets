@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
@@ -102,6 +103,7 @@ const EPHEMERAL_RECORD_MAX_BYTES = 256 * 1024;
 const QUALIFICATION_RECORD_MAX_BYTES = 64 * 1024;
 
 export function parseDeliveryHealthArgs(argv, env = process.env) {
+  const timeout = readEnv("DELIVERY_HEALTH_TIMEOUT_MS", env);
   return {
     repository: readOption(argv, "--repository") ?? readEnv("GITHUB_REPOSITORY", env),
     token: readOption(argv, "--token") ?? readEnv("GH_TOKEN", env) ?? readEnv("GITHUB_TOKEN", env),
@@ -112,9 +114,10 @@ export function parseDeliveryHealthArgs(argv, env = process.env) {
     githubOutputPath: readOption(argv, "--github-output") ?? readEnv("GITHUB_OUTPUT", env),
     githubSummaryPath: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env),
     updateIssues: parseBoolean(readOption(argv, "--update-issues") ?? "false"),
+    timeoutMs: timeout === null ? undefined : /^[0-9]+$/.test(timeout) ? Number(timeout) : NaN,
     policyPath: readOption(argv, "--policy") ?? DELIVERY_HEALTH_POLICY_PATH,
     fetchImpl: globalThis.fetch,
-    sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+    sleep: (milliseconds, signal) => delay(milliseconds, undefined, { signal }),
   };
 }
 
@@ -150,20 +153,46 @@ export async function collectDeliveryHealth(options, dependencies = {}) {
   validateOptions(options);
   const policy = dependencies.policy ?? (await readDeliveryHealthPolicy(options.policyPath));
   validatePolicy(policy);
-  const client = dependencies.client ?? createGitHubClient(options, policy.collection);
+  const deadlineSignal = options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
+  const client = dependencies.client ?? createGitHubClient({ ...options, deadlineSignal }, policy.collection);
   const end = new Date(options.checkedAt);
   const queryStart = new Date(end.getTime() - policy.windows.rolling7dDays * 86_400_000).toISOString();
-  const source = dependencies.source ?? (await collectSourceData({ options, policy, client, queryStart }));
-  const result = buildDeliveryHealth({
-    checkedAt: options.checkedAt,
-    publicationMode: options.publicationMode,
-    repository: options.repository,
-    policy,
-    source,
-    apiStatus: source.apiStatus ?? client.status(),
+  let source;
+  try {
+    source =
+      dependencies.source ??
+      (await collectSourceData({ options: { ...options, deadlineSignal }, policy, client, queryStart }));
+  } catch (error) {
+    if (!deadlineSignal?.aborted) throw error;
+    source = {};
+  }
+  const build = (deadlinePhase) => ({
+    ...buildDeliveryHealth({
+      checkedAt: options.checkedAt,
+      publicationMode: options.publicationMode,
+      repository: options.repository,
+      policy,
+      source: deadlinePhase
+        ? {
+            ...source,
+            sourceFailures: [...(source.sourceFailures ?? []), { source: `${deadlinePhase}-deadline` }],
+          }
+        : source,
+      apiStatus: source.apiStatus ?? client.status(),
+    }),
+    ...(deadlinePhase && { deadlinePhase }),
   });
+  if (deadlineSignal?.aborted) return build("collection");
+  const result = build();
+  if (deadlineSignal?.aborted) return build("collection");
   if (options.updateIssues) {
-    result.issueUpdates = await publishSliIssues({ client, repository: options.repository, record: result.record });
+    try {
+      result.issueUpdates = await publishSliIssues({ client, repository: options.repository, record: result.record });
+      if (deadlineSignal?.aborted) return build("publication");
+    } catch (error) {
+      if (!deadlineSignal?.aborted) throw error;
+      return build("publication");
+    }
   }
   return result;
 }
@@ -172,7 +201,9 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const workflows = policy.collection.workflowSources;
   const window = { start: queryStart, end: options.checkedAt, limit: policy.windows.lastN };
   const sourceFailures = [];
+  const running = () => !options.deadlineSignal?.aborted;
   const safely = async (source, collect) => {
+    if (!running()) return [];
     try {
       return await collect();
     } catch (error) {
@@ -205,6 +236,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const attemptCache = new Map();
   const runIdCounts = countBy(platformPrRuns, (run) => String(run.id));
   await mapConcurrent(platformPrRuns, policy.collection.concurrency, async (run) => {
+    if (!running()) return;
     if (!["pull_request", "merge_group"].includes(run.event)) return;
     const key = String(run.id);
     if (runIdCounts[key] !== 1 || !validateFirstAttempt({ ...run, run_attempt: 1 }, run, options.repository)) {
@@ -271,6 +303,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const ephemeralArtifactStatusByRun = new Map();
   const artifactFailures = [];
   await mapConcurrent(actualRuns, policy.collection.concurrency, async (run) => {
+    if (!running()) return;
     try {
       const records = await fetchReleaseHealthArtifacts(client, run.id);
       releaseRecordsByRun.set(String(run.id), records);
@@ -279,6 +312,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   });
   await mapConcurrent(ephemeralRuns, policy.collection.concurrency, async (run) => {
+    if (!running()) return;
     try {
       const result = await fetchEphemeralVerificationArtifact(client, run);
       ephemeralArtifactStatusByRun.set(String(run.id), result.status);
@@ -289,8 +323,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   });
 
-  const qualification = await collectQualificationEvidence({ options, client });
-  if (qualification.schemaVersion === "delivery-health-qualification/v2") {
+  const qualification = running() ? await collectQualificationEvidence({ options, client }) : undefined;
+  if (running() && qualification?.schemaVersion === "delivery-health-qualification/v2") {
     await collectStagingEvidence({
       options,
       policy,
@@ -310,7 +344,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     window,
     recentStart: buildWindows(window.end, policy.windows).rolling24h.start,
     concurrency: policy.collection.concurrency,
-    historyComplete: firstAttemptCollectionComplete,
+    historyComplete: running() && firstAttemptCollectionComplete,
     repository: options.repository,
     client,
   });
@@ -2233,6 +2267,10 @@ export function createGitHubClient(options, collection = {}) {
   };
   const maxPages = collection.maxPages ?? 10;
   const retries = collection.retries ?? 3;
+  const operationSignal = ({ signal }) =>
+    options.deadlineSignal && signal
+      ? AbortSignal.any([options.deadlineSignal, signal])
+      : (options.deadlineSignal ?? signal);
 
   async function request(pathOrUrl, requestOptions = {}) {
     const url = String(pathOrUrl).startsWith("http")
@@ -2240,11 +2278,13 @@ export function createGitHubClient(options, collection = {}) {
       : `${API_BASE_URL}/repos/${options.repository}${pathOrUrl}`;
     let lastError;
     const retryLimit = requestOptions.retry === false ? 0 : retries;
+    const signal = operationSignal(requestOptions);
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
+      signal?.throwIfAborted();
       try {
         const response = await options.fetchImpl(url, {
           method: requestOptions.method ?? "GET",
-          ...(requestOptions.signal && { signal: requestOptions.signal }),
+          ...(signal && { signal }),
           headers: {
             Accept: requestOptions.accept ?? "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -2253,6 +2293,7 @@ export function createGitHubClient(options, collection = {}) {
           },
           ...(requestOptions.body === undefined ? {} : { body: JSON.stringify(requestOptions.body) }),
         });
+        signal?.throwIfAborted();
         updateRateLimit(status, response.headers);
         if (response.ok) return response;
         if (response.status === 404) throw new Error("github-not-found");
@@ -2266,12 +2307,13 @@ export function createGitHubClient(options, collection = {}) {
           throw new Error(`GitHub API request failed for ${safeRequestLabel(url)}: ${response.status}`);
         status.retryCount += 1;
         if (rateLimitResponse) status.rateLimited = true;
-        await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
+        await options.sleep(Math.min(4_000, 250 * 2 ** attempt), signal);
       } catch (error) {
+        signal?.throwIfAborted();
         lastError = error;
         if (attempt === retryLimit || !isRetryableError(error)) break;
         status.retryCount += 1;
-        await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
+        await options.sleep(Math.min(4_000, 250 * 2 ** attempt), signal);
       }
     }
     const message = boundedError(lastError);
@@ -2281,19 +2323,21 @@ export function createGitHubClient(options, collection = {}) {
 
   async function jsonPage(path, requestOptions = {}) {
     const retryLimit = requestOptions.retry === false ? 0 : retries;
+    const signal = operationSignal(requestOptions);
     for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       const response = await request(path, requestOptions);
       if (response.status === 204) return { payload: null, link: "" };
       try {
         return { payload: await response.json(), link: response.headers?.get?.("link") ?? "" };
       } catch (error) {
+        signal?.throwIfAborted();
         if (attempt === retryLimit) {
           const message = "github-response-invalid";
           if (!requestOptions.advisory) status.errors.push(message);
           throw new Error(message);
         }
         status.retryCount += 1;
-        await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
+        await options.sleep(Math.min(4_000, 250 * 2 ** attempt), signal);
       }
     }
     throw new Error("github-response-invalid");
@@ -3302,6 +3346,11 @@ function validateOptions(options) {
   if (!["hourly", "daily"].includes(options.publicationMode))
     throw new Error("publicationMode must be hourly or daily.");
   if (typeof options.fetchImpl !== "function") throw new Error("A fetch implementation is required.");
+  if (
+    options.timeoutMs !== undefined &&
+    (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 900_000)
+  )
+    throw new Error("DELIVERY_HEALTH_TIMEOUT_MS must be an integer from 1 to 900000.");
 }
 
 function validatePolicy(policy) {
@@ -3359,6 +3408,10 @@ export async function runDeliveryHealthCommand(argv, env = process.env, dependen
     const result = await collectDeliveryHealth(options, dependencies);
     await writeOutputs(options, result);
     if (!options.githubSummaryPath) console.log(result.markdown);
+    if (result.deadlinePhase) {
+      console.error(`Delivery Health exceeded its ${result.deadlinePhase} deadline; incomplete record retained.`);
+      return 2;
+    }
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

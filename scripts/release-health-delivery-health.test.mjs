@@ -809,6 +809,94 @@ describe("canonical advisory collection", () => {
     }
   });
 
+  it.each(["collection", "publication"])(
+    "keeps partial evidence and exits as failed when the hosted %s deadline is reached",
+    async (phase) => {
+      const workflow = parse(
+        await readFile(new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url), "utf8"),
+      );
+      const collector = workflow.jobs.publish.steps.find((step) => step.id === "collect");
+      expect(Number(collector.env.DELIVERY_HEALTH_TIMEOUT_MS)).toBeLessThan(
+        (workflow.jobs.publish["timeout-minutes"] - 3) * 60_000,
+      );
+      expect(workflow.jobs.publish.steps.find((step) => step.name === "Upload delivery-health record").if).toBe(
+        "always()",
+      );
+      expect(workflow.jobs.reporter.steps.find((step) => step.name === "Report workflow failure").if).toContain(
+        "contains(needs.*.result, 'failure')",
+      );
+      const fixture = qualificationTransport({ disabled: true });
+      const directory = await mkdtemp(join(tmpdir(), "delivery-health-deadline-"));
+      const out = join(directory, "health.json");
+      const markdownOut = join(directory, "health.md");
+      const outputs = join(directory, "outputs");
+      const summary = join(directory, "summary");
+      let stalled = 0;
+      let aborted = 0;
+      const writes = [];
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, request) => {
+        const url = new URL(input);
+        if (url.pathname.includes("/issues") && request.method !== "GET") writes.push(request.method);
+        const publication =
+          url.pathname.endsWith("/search/issues") && url.searchParams.get("q").includes("delivery-health-sli/v1");
+        const collection = url.pathname.endsWith("/workflows/platform-pr.yml/runs");
+        if ((phase === "collection" && collection) || (phase === "publication" && publication)) {
+          stalled += 1;
+          return new Promise((_, reject) => {
+            const signal = request.signal;
+            const refuse = () => {
+              aborted += 1;
+              reject(signal.reason);
+            };
+            if (signal.aborted) refuse();
+            else signal.addEventListener("abort", refuse, { once: true });
+          });
+        }
+        return fixture.fetchImpl(input, request);
+      });
+      try {
+        expect(
+          await runDeliveryHealthCommand(
+            [
+              "--repository",
+              qualificationRepository,
+              "--checked-at",
+              qualificationCheckedAt,
+              "--out",
+              out,
+              "--markdown-out",
+              markdownOut,
+              "--github-output",
+              outputs,
+              "--github-summary",
+              summary,
+              "--update-issues",
+              "true",
+            ],
+            { DELIVERY_HEALTH_TIMEOUT_MS: "250" },
+            { policy },
+          ),
+        ).toBe(2);
+        expect(stalled).toBe(1);
+        expect(aborted).toBe(1);
+        expect(writes).toEqual([]);
+        const record = JSON.parse(await readFile(out, "utf8"));
+        expect(record.completeness.status).toBe("partial");
+        expect(record.completeness.reasons).toContain(`source:${phase}-deadline`);
+        expect(record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+        expect(await readFile(markdownOut, "utf8")).toContain("completeness: **partial**");
+        expect(await readFile(summary, "utf8")).toContain(`source:${phase}-deadline`);
+        expect(await readFile(outputs, "utf8")).toContain("p0_breach_count=0");
+        expect(error).toHaveBeenCalledWith(expect.stringContaining(`${phase} deadline`));
+      } finally {
+        fetchSpy.mockRestore();
+        error.mockRestore();
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("renders independent twenty-candidate metrics without aggregate injection", async () => {
     const incident = JSON.parse(
       await readFile(
