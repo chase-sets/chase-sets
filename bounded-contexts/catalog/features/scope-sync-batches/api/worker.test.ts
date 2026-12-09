@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
+import failureDiagnostics from "../../source-observations/read-model/sync-run-status-native/tests/fixtures/failure-diagnostic.json";
 import { scopeSyncBatchStatusFromUnits } from "../domain/batch";
 import { createScopeSyncBatchWorker, type ClaimedScopeSyncBatchUnit } from "./worker";
 
@@ -9,8 +10,6 @@ const context: EventStoreContext = {
   audit: { performedByUserId: "usr_test", forAccountId: "acc_test" },
 };
 const syntheticResponseMarker = "SYNTHDATA";
-const partialProviderSummary =
-  "Scope Sync Run ended partial: mtgjson / mtgjson:mtg:single-card:reference-data (partial, 1 failed).";
 
 function claim(overrides: Partial<ClaimedScopeSyncBatchUnit> = {}): ClaimedScopeSyncBatchUnit {
   const scopeRecordId = overrides.scopeRecordId ?? "scope-1";
@@ -129,42 +128,8 @@ describe("Scope Sync Batch worker", () => {
     );
   });
 
-  it.each([
-    {
-      diagnostic: "a synthetic JSON parser failure",
-      transportReason: null,
-      expected: partialProviderSummary,
-    },
-    {
-      diagnostic: "a known-safe HTTP status",
-      transportReason: "MTGJSON request failed with HTTP 503.",
-      expected: "MTGJSON request failed with HTTP 503.",
-    },
-    {
-      diagnostic: "an HTTP status followed by unclassified text",
-      transportReason: `MTGJSON request failed with HTTP 503. ${syntheticResponseMarker}`,
-      expected: partialProviderSummary,
-    },
-    {
-      diagnostic: "a Scrydex normalization failure with a provider-valued detail",
-      providerKey: "scrydex",
-      transportReason: `Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.cardNumber: ${syntheticResponseMarker} https://provider.invalid/card.`,
-      expected: "source-observation-normalization-failed: normalizedObservation.fields.cardNumber",
-    },
-    {
-      diagnostic: "a Scrydex external-reference failure",
-      providerKey: "scrydex",
-      transportReason: `Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.externalCatalogItemReferences.0.externalKey: ${syntheticResponseMarker}`,
-      expected: "source-observation-normalization-failed: normalizedObservation.fields.externalCatalogItemReferences",
-    },
-    {
-      diagnostic: "a Scrydex failure with an unclassified provider-valued path",
-      providerKey: "scrydex",
-      transportReason: `Catalog provider 'scrydex' source observation normalization failed at normalizedObservation.fields.${syntheticResponseMarker}.`,
-      expected:
-        "Scope Sync Run ended partial: scrydex / scrydex:lorcana:single-card:source-observation-import (partial, 1 failed).",
-    },
-  ])("reconciles a partial child with $diagnostic", async ({ providerKey = "mtgjson", transportReason, expected }) => {
+  it.each(failureDiagnostics)("reconciles a partial child with $diagnostic", async (fixture) => {
+    const { providerKey = "mtgjson", runError, linkError, jobError, transportReason, expected } = fixture;
     const partialRun = run("partial");
     const scope = { provider: providerKey, setName: "TSP" };
     const reason =
@@ -182,7 +147,7 @@ describe("Scope Sync Batch worker", () => {
       childExecutionScope: scope,
       childJobId: "job-child",
       syncRunLinkState: "attached-to-child-payload",
-      errorMessage: null,
+      errorMessage: linkError ?? null,
       status: "partial",
       job: {
         jobId: "job-child",
@@ -220,7 +185,7 @@ describe("Scope Sync Batch worker", () => {
             },
           ],
         },
-        errorMessage: null,
+        errorMessage: jobError ?? null,
         createdAt: partialRun.createdAt,
         startedAt: partialRun.createdAt,
         completedAt: partialRun.updatedAt,
@@ -239,7 +204,11 @@ describe("Scope Sync Batch worker", () => {
     const worker = createScopeSyncBatchWorker({
       repository,
       enqueueCatalogSyncRun,
-      getCatalogSyncRun: vi.fn().mockResolvedValue({ ...partialRun, childJobs: [child] }),
+      getCatalogSyncRun: vi.fn().mockResolvedValue({
+        ...partialRun,
+        errorMessage: runError ?? null,
+        childJobs: [child],
+      }),
     });
     await worker.processNext({ claimOwnerId: "worker-1", claimTtlMs: 30_000 });
     expect(enqueueCatalogSyncRun).not.toHaveBeenCalled();
