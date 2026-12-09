@@ -19,6 +19,15 @@
       "lockScope": "job:channels.ebay-credential-refresh"
     },
     {
+      "id": "channels.ebay-seller-setup-reconciliation",
+      "schedule": { "kind": "interval", "intervalMs": 60000 },
+      "runnerExport": "createChannelsEbaySellerSetupReconciliationRunners",
+      "group": "scheduled",
+      "order": 103,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:channels.ebay-seller-setup-reconciliation"
+    },
+    {
       "id": "channels.ebay-account-deletion-receipt-expiry",
       "schedule": {
         "kind": "interval",
@@ -436,6 +445,13 @@
       "ownedTables": ["channel_connections"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "truncate-owned-tables"
+    },
+    {
+      "projectionName": "ebay-seller-setup-reconciliation",
+      "sourceContextNames": ["channels"],
+      "ownedTables": ["channels_ebay_setup_lifecycle", "channels_ebay_setup_cycles"],
+      "requiredDuringBootstrap": true,
+      "resetStrategy": "replay-only"
     },
     {
       "projectionName": "channel-marketplace-publication-facts",

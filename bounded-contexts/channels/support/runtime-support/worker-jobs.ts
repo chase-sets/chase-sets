@@ -10,6 +10,23 @@ import type { ChannelProviderRegistry } from "../../features/publication-port/do
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { ebayCredentialMaintenancePolicy } from "../../features/ebay-connection/domain/credential-maintenance";
+import { ebaySellerSetupSweepIntervalMs } from "../../features/ebay-connection/domain/setup-reconciliation";
+
+export function createChannelsEbaySellerSetupReconciliationRunners({
+  services,
+  controlPlane,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services" | "controlPlane">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels)) return [];
+  return [
+    createScheduledJobRunner(
+      "channels.ebay-seller-setup-reconciliation",
+      ebaySellerSetupSweepIntervalMs,
+      controlPlane,
+      channels.ebaySellerSetupReconciliation.sweep,
+    ),
+  ];
+}
 
 export function createChannelsEbayCredentialRefreshRunners({
   services,

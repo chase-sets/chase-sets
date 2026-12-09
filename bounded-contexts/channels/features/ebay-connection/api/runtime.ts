@@ -165,16 +165,13 @@ export function createEbayConnectionRuntime(deps: {
     work: (db: PgQueryable, envelope: ChannelCredentialEnvelope, material: ChannelOAuthTokenSet) => Promise<T>,
     transaction?: PgQueryable,
   ): Promise<T> {
-    configured();
+    if (configured().config.environment !== "sandbox") throw new EbaySetupError("credential-not-current");
     const execute = async (db: PgQueryable) => {
       const { binding, envelope } = await current(db, target);
+      if (binding.environment !== "sandbox" || !binding.capabilities.includes("sellerSetup"))
+        throw new EbaySetupError("credential-not-current");
       const material = await tokens(db, envelope);
-      if (
-        binding.environment !== "sandbox" ||
-        !binding.capabilities.includes("sellerSetup") ||
-        !material.accessExpiresAt ||
-        Date.parse(material.accessExpiresAt) <= now().getTime()
-      )
+      if (!material.accessExpiresAt || Date.parse(material.accessExpiresAt) <= now().getTime())
         throw new EbaySetupError("credential-not-current");
       return work(db, envelope, material);
     };

@@ -9,13 +9,21 @@ import { createPlatformWorkerJobComposition } from "../src/worker-job-compositio
 import baseline from "./fixtures/pre-registry-runner-census.json" with { type: "json" };
 import { censusInput, censusRetention } from "./runner-census-test-support";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 type Input = WorkerJobInput<PlatformWorkerConfig>;
 type Registry = WorkerJobRegistry<Input>;
 const registry: Registry = workerContextRegistry;
 const recoveryRunner = {
   name: "pricing.evaluated-decision-recovery",
   lease: "job:pricing.evaluated-decision-recovery",
+  intervalMs: 60_000,
+};
+const sellerSetupRunner = {
+  name: "channels.ebay-seller-setup-reconciliation",
+  lease: "job:channels.ebay-seller-setup-reconciliation",
   intervalMs: 60_000,
 };
 type RunnerCensus = Record<
@@ -31,6 +39,10 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       intervalMs: null,
     });
   if (profile !== "landing") {
+    const setupPredecessor = expected.scheduled.findIndex(
+      ({ name }) => name === "marketplace.review-opportunity-backfill",
+    );
+    expected.scheduled.splice(setupPredecessor + 1, 0, sellerSetupRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, recoveryRunner);
     else {
@@ -48,6 +60,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
       .concat(Object.values(baseline.alternateCapabilities).map((branch) => branch.runner.name)),
   );
   expectedIntervals.add(recoveryRunner.name);
+  expectedIntervals.add(sellerSetupRunner.name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
   for (const entry of entries)
@@ -115,7 +128,7 @@ describe("static worker job registry", () => {
     expect(sweepBreachedPaymentDeadlines).toHaveBeenCalledTimes(1);
   });
 
-  it("registry preserves the historical runner census plus the deletion consumer and Pricing recovery", async () => {
+  it("registry preserves the historical census plus eBay deletion, seller setup and Pricing recovery", async () => {
     expect(baseline.head).toBe("7102e3d56ac12516cde7ee3ef8638c4afd38bfa5");
     for (const profile of ["landing", "proof", "public"] as const)
       for (const enabled of [false, true]) {
@@ -126,6 +139,57 @@ describe("static worker job registry", () => {
           expect.objectContaining({ runtimeProfile: profile, type: "worker.registry-jobs" }),
         );
       }
+  });
+  it("registers the actual seller setup runner but does no work with OAuth configuration alone", async () => {
+    const input = censusInput("proof");
+    const channels = workerContextRegistry.find((entry) => entry.contextName === "channels")!;
+    expect(channels.manifest.scheduledJobs).toContainEqual(
+      expect.objectContaining({
+        id: sellerSetupRunner.name,
+        schedule: { kind: "interval", intervalMs: 60_000 },
+      }),
+    );
+    const { module: channelsModule } = await import("@chase-sets/channels");
+    const denied = vi.fn(async (): Promise<never> => {
+      throw new Error("must not access database or provider");
+    });
+    vi.stubGlobal("fetch", denied);
+    const services = channelsModule.createServices(
+      { query: denied, connect: denied },
+      {
+        channelSaleRecorder: denied,
+        ebayOAuthConfiguration: {
+          environment: "sandbox",
+          clientId: "synthetic",
+          clientSecret: "synthetic",
+          ruName: "synthetic",
+        },
+      },
+    );
+    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
+    const runners = createPlatformWorkerJobComposition(
+      { ...input, services: { ...input.services, channels: services } },
+      censusRetention,
+    ).scheduled;
+    const runner = runners.find(({ name }) => name === sellerSetupRunner.name);
+    expect(runner).toBeDefined();
+    await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(denied).not.toHaveBeenCalled();
+    const omitted = registry.map((entry) =>
+      entry.contextName !== "channels"
+        ? entry
+        : {
+            ...entry,
+            module: {
+              ...entry.module,
+              workerJobFactories: {
+                ...entry.module.workerJobFactories,
+                createChannelsEbaySellerSetupReconciliationRunners: () => [],
+              },
+            },
+          },
+    );
+    expect(await census(censusInput("proof"), omitted)).not.toEqual(expectedCensus("proof"));
   });
   it("does not schedule Pricing recovery without the evaluation authority port", async () => {
     for (const profile of ["proof", "public"] as const) {

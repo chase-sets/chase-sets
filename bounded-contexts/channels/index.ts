@@ -3,6 +3,7 @@ import {
   createChannelsEbayAccountDeletionConsumerRunners,
   createChannelsConnectorLivenessSweepRunners,
   createChannelsEbayCredentialRefreshRunners,
+  createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -118,6 +119,10 @@ import {
   ebaySellerSetupSchemaMigrations,
 } from "./features/ebay-connection/read-model/schema";
 import { createEbaySellerSetupRuntime } from "./features/ebay-connection/api/setup-runtime";
+import { createEbaySellerSetupReconciliation } from "./features/ebay-connection/api/setup-reconciliation";
+import type { EbaySellerSetupReconciliationAdmission } from "./features/ebay-connection/domain/setup-reconciliation";
+import { createEbaySellerSetupReconciliationProjector } from "./features/ebay-connection/read-model/setup-reconciliation-projection";
+import { ebaySellerSetupReconciliationMigrations } from "./features/ebay-connection/read-model/setup-reconciliation-schema";
 import { ebaySetupDeclaration, type EbayOAuthConfiguration } from "./features/ebay-connection/domain/configuration";
 import { createEbayReceiptStaffRoutes } from "./features/ebay-account-deletion/api/staff-route";
 import { createEbayReceiptExpiryStore } from "./features/ebay-account-deletion/read-model/expiry";
@@ -268,6 +273,7 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelCredentialKeyring?: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration?: EbayAccountDeletionConfiguration | null;
     ebayOAuthConfiguration?: EbayOAuthConfiguration | null;
+    ebaySellerSetupReconciliationAdmission?: EbaySellerSetupReconciliationAdmission;
     webhookTelemetry?: ProviderWebhookTelemetry;
     channelCredentialCapabilities?: readonly ChannelCredentialCapabilityBinding[];
     marketplaceChannelInboundClamp?: MarketplaceChannelInboundClampCapability;
@@ -290,6 +296,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayConnectionSchemaMigrations,
     ...ebayCredentialRefreshSchemaMigrations,
     ...ebaySellerSetupSchemaMigrations,
+    ...ebaySellerSetupReconciliationMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -484,6 +491,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         storageLocationAuthority,
         connectionEpochs,
       }),
+      ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
+        db: pool,
+        eventStore,
+        ebayConnection,
+        health: connectionHealth,
+        admission: ports.ebaySellerSetupReconciliationAdmission,
+      }),
       ebayAccountDeletion: {
         config: ports.ebayAccountDeletionConfiguration ?? null,
         telemetry: ports.webhookTelemetry,
@@ -545,6 +559,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       db: pool,
       projectors: [
         ...connections.projectors,
+        createEbaySellerSetupReconciliationProjector(pool),
         ...listingComposition.projectors,
         ...policies.projectors,
         ...tcgplayerCsv.projectors,
@@ -620,6 +635,7 @@ export const module = {
     createChannelsEbayAccountDeletionConsumerRunners,
     createChannelsConnectorLivenessSweepRunners,
     createChannelsEbayCredentialRefreshRunners,
+    createChannelsEbaySellerSetupReconciliationRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

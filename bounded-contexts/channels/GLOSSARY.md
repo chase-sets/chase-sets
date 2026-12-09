@@ -12,6 +12,16 @@ A **Sales Channel** is an external or native commerce surface connected to an Ac
 
 A **Channel Connection** is the linked relationship between a Chase Sets Account and a Sales Channel.
 
+## eBay Seller Setup Eligibility
+
+`ChannelSellerSetupEligibility/v1` records whether a bounded Sandbox observation
+proved that the current selection's policies and locations still match their
+selection-time material. `current` is eligible; `attention-required` and
+`unknown` are not. This fact is an input to Channel Publication Eligibility,
+not a transport gate or a seller lifecycle change. The scheduled worker needs
+separate host admission for the exact Sandbox account and Connection; OAuth
+configuration alone does not admit it.
+
 ## Storage Location Authority
 
 **Storage Location Authority** is the account-scoped Inventory read that proves a
