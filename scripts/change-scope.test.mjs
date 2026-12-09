@@ -777,37 +777,29 @@ describe("changed-path parsing and derivation", () => {
 
 it("uses the synthetic merge commit first parent for a PR's own changed files", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "change-scope-pr-merge-"));
-  const git = (...args) =>
-    execFileSync(
-      "git",
-      ["-c", "core.autocrlf=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
-      { cwd: directory, encoding: "utf8", windowsHide: true },
-    ).trim();
-  const write = (filename, content) => writeFileSync(path.join(directory, filename), `${content}\n`, "utf8");
-
   try {
-    git("init", "--quiet", "--initial-branch=main");
-    write("base.txt", "base");
-    git("add", ".");
-    git("commit", "--quiet", "-m", "base");
-    const eventBase = git("rev-parse", "HEAD");
+    const prChanges = [
+      ["pr-change-one.txt", "PR one"],
+      ["pr-change-two.txt", "PR two"],
+    ];
+    const [eventBase, , , , syntheticMergeHead] = importPathFixtureHistory(
+      directory,
+      [
+        [["base.txt", "base"]],
+        [["main-advance-one.txt", "main one"]],
+        [["main-advance-two.txt", "main two"]],
+        prChanges,
+        prChanges,
+      ],
+      { 4: [1], 5: [3, 4] },
+    );
 
-    write("main-advance-one.txt", "main one");
-    git("add", ".");
-    git("commit", "--quiet", "-m", "main advances one");
-    write("main-advance-two.txt", "main two");
-    git("add", ".");
-    git("commit", "--quiet", "-m", "main advances two");
-
-    git("switch", "--create", "pr");
-    write("pr-change-one.txt", "PR one");
-    write("pr-change-two.txt", "PR two");
-    git("add", ".");
-    git("commit", "--quiet", "-m", "PR changes");
-    git("switch", "main");
-    git("merge", "--no-ff", "--quiet", "--no-edit", "pr");
-    const syntheticMergeHead = git("rev-parse", "HEAD");
-
+    expect(listChangedFiles(eventBase, syntheticMergeHead, { cwd: directory })).toEqual([
+      "main-advance-one.txt",
+      "main-advance-two.txt",
+      "pr-change-one.txt",
+      "pr-change-two.txt",
+    ]);
     expect(listChangedFiles(eventBase, syntheticMergeHead, { cwd: directory, firstParent: true })).toEqual([
       "pr-change-one.txt",
       "pr-change-two.txt",
@@ -1608,20 +1600,24 @@ describe("shared E2E setup selection", () => {
   });
 });
 
-function importPathFixtureHistory(directory, commits) {
+function importPathFixtureHistory(directory, commits, parentMarks = {}) {
   const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8", timeout: 30_000 });
   const data = (text) => `data ${Buffer.byteLength(text)}\n${text}`;
   const refs = commits.map((_, index) => `refs/heads/path-fixture-${index + 1}`);
-  const stream = commits.flatMap((changes, index) => [
-    `commit ${refs[index]}`,
-    `mark :${index + 1}`,
-    "committer Scope fixture <scope@example.invalid> 1700000000 +0000",
-    data("Synthetic path operation"),
-    ...(index > 0 ? [`from :${index}`] : []),
-    ...changes.map(([file, content]) =>
-      content === null ? `D ${JSON.stringify(file)}` : `M 100644 inline ${JSON.stringify(file)}\n${data(content)}`,
-    ),
-  ]);
+  const stream = commits.flatMap((changes, index) => {
+    const [firstParent, ...mergeParents] = parentMarks[index + 1] ?? (index > 0 ? [index] : []);
+    return [
+      `commit ${refs[index]}`,
+      `mark :${index + 1}`,
+      "committer Scope fixture <scope@example.invalid> 1700000000 +0000",
+      data("Synthetic path operation"),
+      ...(firstParent === undefined ? [] : [`from :${firstParent}`]),
+      ...mergeParents.map((parent) => `merge :${parent}`),
+      ...changes.map(([file, content]) =>
+        content === null ? `D ${JSON.stringify(file)}` : `M 100644 inline ${JSON.stringify(file)}\n${data(content)}`,
+      ),
+    ];
+  });
   git(["init", "--quiet"]);
   git(["fast-import", "--quiet"], `${stream.join("\n")}\n`);
   return refs;
@@ -4941,6 +4937,7 @@ describe("change-scope", () => {
 
   it("kills one recorded source safety mutant per deploy guard", async () => {
     const source = readFileSync(path.join(repoRoot, "scripts/change-scope.mjs"), "utf8");
+    const workspaces = listWorkspacePackages({ repoRoot });
     const predicateMutations = [
       ["helmChanged", "false ||"],
       ["previewDeployTerraformChanged", "false ||"],
@@ -4969,8 +4966,9 @@ describe("change-scope", () => {
             clusterPreviewWorkflowChanged: "platform PR preview workflow",
           }[guard],
       )?.[1];
-      const baseline = classifyChanges({ changedFiles: [file] }).clusterPreviewRequired;
-      const mutant = mutantClassifier.classifyChanges({ changedFiles: [file] }).clusterPreviewRequired;
+      const scopeInput = { changedFiles: [file], baseDir: repoRoot, workspaces };
+      const baseline = classifyChanges(scopeInput).clusterPreviewRequired;
+      const mutant = mutantClassifier.classifyChanges(scopeInput).clusterPreviewRequired;
       mutantTable.push({ guard, file, baseline, mutant, killed: baseline && !mutant });
     }
 
