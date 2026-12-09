@@ -540,6 +540,12 @@
       "requiresAuth": true,
       "readFreshnessRoutes": [
         {
+          "routePath": "/items/suggest",
+          "methods": ["GET", "HEAD"],
+          "useServingContext": true,
+          "dependencies": [{ "readModelTable": "discovery_search_items" }]
+        },
+        {
           "routePath": "/items/:id",
           "methods": ["GET", "HEAD"],
           "dependencies": [
@@ -630,6 +636,27 @@
     ]
   },
   "readAfterWriteRouteInventory": [
+    {
+      "id": "discovery.catalog-publish-to-suggestions-receipt",
+      "kind": "api-receipt",
+      "owner": "discovery",
+      "risk": "important",
+      "freshnessSlo": { "flowClass": "important-self-refresh", "p95Ms": 2500, "p99Ms": 5000 },
+      "source": {
+        "apiContextName": "catalog",
+        "mutationSurface": "api-route:bounded-contexts/catalog/features/catalog-items/api/route.ts:POST /:id/publish"
+      },
+      "destination": {
+        "apiContextName": "discovery",
+        "apiMountPath": "/api/marketplace",
+        "apiRoutePath": "/items/suggest",
+        "readModelTables": ["discovery_search_items"],
+        "transientRecovery": {
+          "kinds": ["refreshable-catching-up"],
+          "behavior": "If suggestions return a freshness timeout before reaching either reader, retry the same read with the original Catalog publish receipt while it is valid."
+        }
+      }
+    },
     {
       "id": "discovery.item-detail-listing-publication-self-refresh",
       "owner": "discovery",
