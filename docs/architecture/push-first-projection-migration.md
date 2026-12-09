@@ -233,7 +233,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 
 Totals: 147 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
 
-## Read-After-Write Route Inventory (93)
+## Read-After-Write Route Inventory (94)
 
 Every route inventory entry keeps its exact durable wait or carries an owner-approved exception recorded in the owning context's `context.json` (validated by #1233). "Wave posture" describes whether commits behind the route's freshness dependencies currently emit push wakes in staging; exact waits and recovery contracts hold in every posture.
 
@@ -270,6 +270,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `commercial-terms.agreement-update-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.schedule-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.schedule-update-to-home` | commercial-terms | important | exact wait | push-accelerated |
+| `discovery.catalog-publish-to-suggestions-receipt` | discovery | important | exact wait on the search projection for the Catalog publish receipt | push-accelerated by Catalog; Discovery's source wake rollout is unchanged |
 | `discovery.item-detail-listing-publication-self-refresh` | discovery | critical | exact wait | poll-bounded until wave 3 |
 | `discovery.saved-list-addition-picker-self-refresh` | discovery | critical | exact wait | deferred until wave 4 |
 | `discovery.item-detail-ship-from-setup-self-refresh` | discovery | important | not-post-write-read exception (discovery, review 2026-07-31) | poll-bounded until wave 3 |

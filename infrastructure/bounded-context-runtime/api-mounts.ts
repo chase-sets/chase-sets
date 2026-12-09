@@ -60,11 +60,7 @@ export type ReadConsistencyDependencyDeclaration = Readonly<
     }
 >;
 
-export type ReadConsistencyRouteDependency = Readonly<{
-  routePath: string;
-  methods?: readonly ("GET" | "HEAD")[];
-  dependencies: readonly ReadConsistencyDependencyDeclaration[];
-}>;
+export type ReadConsistencyRouteDependency = NonNullable<BcApiMount["readFreshnessRoutes"]>[number];
 
 type ReadConsistencySubscriptionRunner = Readonly<{
   sourceContextName: string;
@@ -912,7 +908,6 @@ export function attachReadConsistencyMiddleware(
         requestedTargetContextHeader && contextNames.includes(requestedTargetContextHeader)
           ? requestedTargetContextHeader
           : null;
-      const targetContextNames = requestedTargetContextName ? [requestedTargetContextName] : contextNames;
       const routeFreshness = resolveRouteFreshnessForRequest({
         method,
         mountPath,
@@ -921,12 +916,14 @@ export function attachReadConsistencyMiddleware(
         requestedTargetContextName,
         matchers: routeDependencyMatchers,
       });
+      const effectiveTargetContextName = routeFreshness.servingContextName ?? requestedTargetContextName;
+      const targetContextNames = effectiveTargetContextName ? [effectiveTargetContextName] : contextNames;
       const routeTuning = resolveRouteTuningForRequest({
         method,
         mountPath,
         path: req?.path,
         url: req?.url,
-        requestedTargetContextName,
+        requestedTargetContextName: effectiveTargetContextName,
         matchers: routeTuningMatchers,
       });
       const effectiveExactDependencyMode = routeTuning?.exactDependencyMode ?? options.exactDependencyMode ?? "enabled";
@@ -1102,6 +1099,10 @@ function createRouteDependencyMatcher(
   projectionGroups: readonly ReadConsistencyProjectionGroup[],
 ) {
   const methods = new Set((route.methods ?? ["GET", "HEAD"]).map((method) => method.toUpperCase()));
+  const routePath = normalizeRoutePath(route.routePath);
+  if (route.useServingContext && /[:*]/u.test(routePath)) {
+    throw new Error(`Serving-context freshness requires a literal route: ${mountPath}${routePath}`);
+  }
   const routePattern = compileMountRelativeRoutePattern(route.routePath);
   const dependencies = route.dependencies.flatMap((dependency) =>
     resolveReadConsistencyDependency(contextName, dependency, projectionGroups),
@@ -1110,7 +1111,8 @@ function createRouteDependencyMatcher(
   return {
     contextName,
     mountPath,
-    routePath: normalizeRoutePath(route.routePath),
+    routePath,
+    useServingContext: route.useServingContext,
     methods,
     routePattern,
     dependencies,
@@ -1231,19 +1233,29 @@ function resolveRouteFreshnessForRequest(
 ): Readonly<{
   routePaths: readonly string[];
   dependencies: readonly ResolvedReadConsistencyDependency[] | null;
+  servingContextName?: string;
 }> {
   const relativePath = normalizeRequestRelativePath(input.mountPath, input.path, input.url);
   const matches = input.matchers.filter(
     (matcher) => matcher.methods.has(input.method) && matcher.routePattern.test(relativePath),
   );
-  const targetMatches = input.requestedTargetContextName
-    ? matches.filter((matcher) => matcher.contextName === input.requestedTargetContextName)
+  const servingContexts = new Set(
+    matches.filter((matcher) => matcher.useServingContext).map((matcher) => matcher.contextName),
+  );
+  if (servingContexts.size > 1) {
+    throw new Error(`Conflicting serving contexts for freshness at ${input.mountPath}${relativePath}`);
+  }
+  const [servingContextName] = servingContexts;
+  const targetContextName = servingContextName ?? input.requestedTargetContextName;
+  const targetMatches = targetContextName
+    ? matches.filter((matcher) => matcher.contextName === targetContextName)
     : matches;
   const dependencies = normalizeResolvedDependencies(targetMatches.flatMap((matcher) => matcher.dependencies));
 
   return {
     routePaths: [...new Set(targetMatches.map((matcher) => matcher.routePath))],
     dependencies: dependencies.length > 0 ? dependencies : null,
+    ...(servingContextName ? { servingContextName } : {}),
   };
 }
 
