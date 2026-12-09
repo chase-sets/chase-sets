@@ -102,7 +102,7 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-pr.yml": "35d1728c25f11e0e77c8a383b50c424a1b6491218fae6d0f4bc0023e3d0c86de",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
-  ".github/workflows/platform-preview-cleanup.yml": "fdd72c50a75a07f528b19afeed670f1acd276575c76b6a7a2cb787e9b2c427cf",
+  ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
   ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
