@@ -2158,20 +2158,32 @@ describe("canonical advisory collection", () => {
     }
   });
 
-  it.each([false, true])(
-    "overlaps disjoint deploy history reads without accepting a partial sibling (changed total: %s)",
-    async (changedTotal) => {
+  it.each([
+    { oldPrefix: true, changedTotal: false },
+    { oldPrefix: true, changedTotal: true },
+    { oldPrefix: false, changedTotal: false },
+  ])(
+    "reconciles overlapping deploy reads (old prefix: $oldPrefix; changed total: $changedTotal)",
+    async ({ oldPrefix, changedTotal }) => {
       const fixture = qualificationTransport({ disabled: true });
       const end = Date.parse(qualificationCheckedAt);
-      const rows = ["1990-01-01T00:00:00Z", "2026-07-20T00:00:00Z"].flatMap((created, group) =>
-        Array.from({ length: 60 }, (_, offset) =>
-          deployRun(52000 + group * 60 + offset, "success", {
-            created_at: created,
-            run_started_at: created,
-            updated_at: created,
-          }),
-        ),
+      const pivot = end - 366 * 86_400_000;
+      const rows = [oldPrefix ? "1990-01-01T00:00:00Z" : "2025-12-01T00:00:00Z", "2026-07-20T00:00:00Z"].flatMap(
+        (created, group) =>
+          Array.from({ length: 60 }, (_, offset) =>
+            deployRun(52000 + group * 60 + offset, "success", {
+              created_at: created,
+              run_started_at: created,
+              updated_at: created,
+            }),
+          ),
       );
+      if (oldPrefix)
+        Object.assign(rows[0], {
+          run_attempt: 2,
+          run_started_at: "2026-07-20T00:05:00Z",
+          updated_at: "2026-07-20T00:10:00Z",
+        });
       let active = 0;
       let peak = 0;
       const attempted = [];
@@ -2210,10 +2222,13 @@ describe("canonical advisory collection", () => {
       );
       expect(peak).toBe(2);
       expect(active).toBe(0);
-      expect(new Set(attempted).size).toBe(3);
-      expect(attempted).toHaveLength(3);
+      expect(new Set(attempted).size).toBe(attempted.length);
+      expect(attempted).toHaveLength(oldPrefix ? 3 : 5);
+      const ranges = attempted.map((range) => range.split("..").map(Date.parse));
+      expect(ranges).toContainEqual([0, pivot - 1]);
+      expect(ranges).toContainEqual([pivot, end + 999]);
       expect(result.record.query.sourceRunIds.platformDeploy).toEqual(
-        changedTotal ? [] : rows.slice(60).map((row) => row.id),
+        changedTotal ? [] : [...(oldPrefix ? [rows[0].id] : []), ...rows.slice(60).map((row) => row.id)],
       );
       expect(result.record.completeness.reasons.includes("source:platform-deploy-runs")).toBe(changedTotal);
     },

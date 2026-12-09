@@ -2455,7 +2455,16 @@ export function createGitHubClient(options, collection = {}) {
 
 // A created-date window alone loses old runs retried today. Reconcile disjoint
 // historical partitions before selecting latest-activity and independent last-N series.
-async function collectPartitionedHistory({ end, maxPages, read, identity, createdAt, concurrency = 1 }) {
+async function collectPartitionedHistory({
+  end,
+  maxPages,
+  read,
+  identity,
+  createdAt,
+  concurrency = 1,
+  firstSplitStart,
+}) {
+  const endSecond = Math.floor(Date.parse(end) / 1000);
   let queries = 0;
   let active = 0;
   let failure;
@@ -2496,7 +2505,10 @@ async function collectPartitionedHistory({ end, maxPages, read, identity, create
       throw new Error("history_collection_incomplete");
     if (collection.total >= 1000 || collection.total > maxPages * 100) {
       if (start >= finish) throw new Error("history_provider_cap");
-      const midpoint = Math.floor((start + finish) / 2);
+      const midpoint =
+        start === 0 && finish === endSecond && firstSplitStart > start && firstSplitStart <= finish
+          ? firstSplitStart - 1
+          : Math.floor((start + finish) / 2);
       let left;
       let right;
       if (concurrency === 1) {
@@ -2534,7 +2546,7 @@ async function collectPartitionedHistory({ end, maxPages, read, identity, create
     }
     return { total: collection.total, values };
   }
-  return (await visit(0, Math.floor(Date.parse(end) / 1000))).values;
+  return (await visit(0, endSecond)).values;
 }
 
 function selectCollectedWindow(
@@ -2710,9 +2722,12 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
 }
 
 async function fetchPlatformDeployRuns(client, workflow, window, maxPages) {
-  const runs = (await fetchWorkflowRunHistory(client, workflow, window.end, maxPages, 2)).filter(
-    (run) => run.event === "workflow_dispatch",
-  );
+  // Recent deploys are dense. Give them a smaller first partition while still visiting
+  // and reconciling the entire older prefix, which can contain rerun candidates.
+  const firstSplitStart = Math.floor(Date.parse(window.end) / 1000) - 366 * 86_400;
+  const runs = (
+    await fetchWorkflowRunHistory(client, workflow, window.end, maxPages, { concurrency: 2, firstSplitStart })
+  ).filter((run) => run.event === "workflow_dispatch");
   if (runs.some((run) => !deployAttemptTimestamp(run))) throw new Error("deploy_attempt_start_unavailable");
   // Before opening jobs or artifacts, retain independent full, recovery and unknown-scope
   // candidates. The enrichment step can still reject scope; a title alone is not deployment proof.
@@ -2724,11 +2739,12 @@ function deployScopeSeries(runs) {
   return [...byScope.values()].map((group) => [group, deployAttemptTimestamp]);
 }
 
-async function fetchWorkflowRunHistory(client, workflow, end, maxPages, concurrency = 1) {
+async function fetchWorkflowRunHistory(client, workflow, end, maxPages, { concurrency = 1, firstSplitStart } = {}) {
   return collectPartitionedHistory({
     end,
     maxPages,
     concurrency,
+    firstSplitStart,
     identity: (run) => run.id,
     createdAt: (run) => run.created_at,
     read: async (range) => {
