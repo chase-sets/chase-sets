@@ -1861,7 +1861,7 @@ describe("canonical advisory collection", () => {
     }
   });
 
-  it.each([null, "wrong-attempt", "no-quota", "transient"])(
+  it.each([null, "wrong-attempt", "no-quota", "unknown-quota", "transient"])(
     "uses only exact attempt timing, separately from the unchanged latest-activity outcomes (%s)",
     async (defect) => {
       const fixture = qualificationTransport({ disabled: true });
@@ -1902,7 +1902,6 @@ describe("canonical advisory collection", () => {
           sleep: async () => {},
           fetchImpl: async (input, request) => {
             const path = new URL(input).pathname;
-            const rateHeaders = defect === "no-quota" ? { "x-ratelimit-remaining": "50" } : {};
             let response;
             if (path.endsWith("/workflows/platform-pr.yml/runs"))
               response = Response.json({ total_count: 3, workflow_runs: [pull, rerun, merge] });
@@ -1923,7 +1922,8 @@ describe("canonical advisory collection", () => {
                 response = Response.json({ ...merge, updated_at: "2026-07-17T10:03:00Z" });
               else throw new Error("unexpected historical timing lookup");
             } else response = await fixture.fetchImpl(input, request);
-            for (const [name, value] of Object.entries(rateHeaders)) response.headers.set(name, value);
+            if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
+              response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "50" : "1000");
             return response;
           },
         },
@@ -1939,7 +1939,7 @@ describe("canonical advisory collection", () => {
       expect(record.windows.rolling7d.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 180);
       expect(record.windows.lastN.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 143);
       expect(attempted.sort()).toEqual(
-        defect === "no-quota"
+        defect === "no-quota" || defect === "unknown-quota"
           ? []
           : [
               `/repos/${qualificationRepository}/actions/runs/${rerun.id}/attempts/2`,
@@ -1948,6 +1948,26 @@ describe("canonical advisory collection", () => {
       );
     },
   );
+
+  it("does not turn missing rate-limit headers into an exhausted quota or a retriable permission refusal", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(
+        Response.json({}, { headers: { "x-ratelimit-remaining": "400", "x-ratelimit-reset": "1784635016" } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({}, { headers: { "x-ratelimit-remaining": "0" } }));
+    const client = createGitHubClient({ repository: qualificationRepository, fetchImpl, sleep: async () => {} });
+    await client.json("/example");
+    expect(client.status()).toMatchObject({ rateLimitRemaining: null, rateLimitResetAt: null });
+    await client.json("/example");
+    await expect(client.json("/example")).rejects.toThrow();
+    expect(client.status()).toMatchObject({ rateLimitRemaining: 400, rateLimited: false, retryCount: 0 });
+    await client.json("/example");
+    expect(client.status()).toMatchObject({ rateLimitRemaining: 0, rateLimited: false, retryCount: 0 });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
 
   it("partitioned history reconciles exact parents split by the page policy", async () => {
     const end = Date.parse(qualificationCheckedAt);

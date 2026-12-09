@@ -2257,7 +2257,7 @@ export function createGitHubClient(options, collection = {}) {
         if (response.status === 404) throw new Error("github-not-found");
         const rateLimitResponse =
           response.status === 429 ||
-          (response.status === 403 && Number(response.headers?.get?.("x-ratelimit-remaining")) === 0);
+          (response.status === 403 && readRateLimitNumber(response.headers, "x-ratelimit-remaining") === 0);
         if (![502, 503, 504].includes(response.status) && !rateLimitResponse) {
           throw new Error(`GitHub API request failed for ${safeRequestLabel(url)}: ${response.status}`);
         }
@@ -2688,7 +2688,7 @@ async function collectPlatformPrTiming({
   // Keep separate bounds for ordinary runs and bursts. Do not consume the remaining quota
   // needed by issue publication, or substitute list timestamps for unavailable attempts.
   const { rateLimitRemaining } = client.status();
-  const available = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - 50) : 300;
+  const available = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - 50) : 0;
   const admitted = new Set(ordered.slice(0, Math.min(300, available)));
   const signal = AbortSignal.timeout(20_000);
   const runs = await mapConcurrent(ordered, concurrency, async (run) => {
@@ -3204,13 +3204,20 @@ function compare(value, operator, target) {
 }
 
 function updateRateLimit(status, headers) {
-  const remaining = Number(headers?.get?.("x-ratelimit-remaining"));
-  if (Number.isFinite(remaining)) {
+  const remaining = readRateLimitNumber(headers, "x-ratelimit-remaining");
+  if (remaining !== null) {
     status.rateLimitRemaining =
       status.rateLimitRemaining === null ? remaining : Math.min(status.rateLimitRemaining, remaining);
   }
-  const reset = Number(headers?.get?.("x-ratelimit-reset"));
-  if (Number.isFinite(reset)) status.rateLimitResetAt = new Date(reset * 1000).toISOString();
+  const reset = readRateLimitNumber(headers, "x-ratelimit-reset");
+  if (reset !== null && reset <= 8_640_000_000_000) status.rateLimitResetAt = new Date(reset * 1000).toISOString();
+}
+
+function readRateLimitNumber(headers, name) {
+  const raw = headers?.get?.(name);
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 function isRetryableError(error) {
