@@ -37,7 +37,6 @@ export function createEbaySellerSetupReconciliation(
 ) {
   const now = deps.now ?? (() => new Date());
   const schedule = createSellerSetupSchedule(deps.db, now);
-  const read = deps.read ?? readEbaySetupJson;
   const admission = deps.admission;
   function admitted(target: SetupTarget) {
     return (
@@ -70,12 +69,26 @@ export function createEbaySellerSetupReconciliation(
           let stale = false;
           const observed = await observeSelectedSetup(baseline, material.accessToken, async (url, token, signal) => {
             signal.throwIfAborted();
-            const at = now();
-            if (stale || at >= work.leaseUntil || policyAt(at).revision !== work.policyRevision) {
+            const refuse = () => {
               stale = true;
               throw new Error("seller-setup-read-grant-expired");
+            };
+            const sampledAt = now();
+            if (stale || sampledAt >= work.leaseUntil) refuse();
+            const window = policyAt(sampledAt);
+            if (window.revision !== work.policyRevision) refuse();
+            const beforeSend = () => {
+              signal.throwIfAborted();
+              // Policy evaluation can cross an edge even with no await and with the writer lock held.
+              const at = now();
+              if (at >= work.leaseUntil || (window.from && at < window.from) || (window.until && at >= window.until))
+                refuse();
+            };
+            if (deps.read) {
+              beforeSend();
+              return deps.read(url, token, signal);
             }
-            return read(url, token, signal);
+            return readEbaySetupJson(url, token, signal, beforeSend);
           });
           return stale ? null : observed;
         });

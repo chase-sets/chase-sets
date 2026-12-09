@@ -697,6 +697,38 @@ it.each([60_000, 60_001])("does not send when the policy lock arrives at lease o
   await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
 });
 
+it.each(["policy end", "policy start", "lease end"])(
+  "does not send when %s is reached during synchronous policy evaluation",
+  async (edge) => {
+    const f = await fixture();
+    const cutoff = due + (edge === "lease end" ? 60_000 : 1);
+    const effectiveFrom = new Date(edge === "policy start" ? cutoff : due - 1_000).toISOString();
+    await f.publish(1, edge === "policy end" ? new Date(cutoff).toISOString() : null, effectiveFrom);
+    if (edge === "lease end") {
+      f.barriers.beforeCredential = async () => {
+        vi.setSystemTime(cutoff - 1);
+      };
+    }
+    const parse = Date.parse;
+    let crossed = false;
+    f.barriers.policyLock = async (lock) => {
+      if (lock !== 2) return;
+      vi.spyOn(Date, "parse").mockImplementation((value) => {
+        // Move the clock while the mounted resolver examines the already loaded candidate.
+        if (!crossed && value === effectiveFrom) {
+          crossed = true;
+          vi.setSystemTime(cutoff);
+        }
+        return parse(value);
+      });
+    };
+    await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(crossed).toBe(true);
+    expect(f.transport).not.toHaveBeenCalled();
+    expectUnsettled(f);
+  },
+);
+
 it("sends and settles within a stable effective window just before lease expiry", async () => {
   const f = await fixture();
   await f.publish(1, new Date(due + 60_000).toISOString());

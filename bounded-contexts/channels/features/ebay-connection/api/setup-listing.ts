@@ -21,8 +21,13 @@ export function selectedLocationUrl(key: string): string {
 export class EbaySelectedLocationAbsent extends Error {}
 export class EbaySetupAuthenticationDenied extends Error {}
 
-export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => {
-  const response = await fetch(url, {
+export async function readEbaySetupJson(
+  url: string,
+  accessToken: string,
+  signal: AbortSignal,
+  beforeSend?: () => void,
+): Promise<unknown> {
+  const init: RequestInit = {
     signal,
     redirect: "error",
     cache: "no-store",
@@ -31,7 +36,9 @@ export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => 
       "Accept-Language": "en-US",
       "Content-Language": "en-US",
     },
-  });
+  };
+  beforeSend?.();
+  const response = await fetch(url, init);
   if (response.status === 401) throw new EbaySetupAuthenticationDenied();
   if (response.status === 404 && url.startsWith(`${origin}${locationPath}/`)) {
     const document = record(await readEbayProviderJson(response, 65536, 404), ["errors"]);
@@ -43,7 +50,7 @@ export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => 
     throw new Error("incomplete");
   }
   return readEbayProviderJson(response, 1048576);
-};
+}
 function record(value: unknown, allowed: readonly string[]): Record<string, unknown> {
   if (
     !value ||
