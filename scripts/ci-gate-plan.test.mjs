@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.mjs";
+import { classifyChanges, listChangedFiles, resolveChangeScope, toOutputMap } from "./change-scope.mjs";
 import {
   CI_GATE_CATEGORIES,
   CI_GATE_DEFINITIONS,
@@ -1582,6 +1582,79 @@ describe("shared CI gate plan", () => {
       name: "Corten Pilot Check",
       result: "${{ needs['corten-pilot-check'].result }}",
       required: "${{ needs['change-scope'].outputs.corten_pilot_check_required }}",
+    });
+  });
+
+  describe("cleanup-only application preview", () => {
+    const sweepSource = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+    const sweepTest = "scripts/digitalocean-preview-cleanup-sweep.test.mjs";
+    const diagnosticPaths = [sweepSource, sweepTest];
+    const pr = { mode: "pull-request", provenance: "same-repository" };
+    const previewGate = (plan) => plan.gates.find(({ id }) => id === "preview-deploy-smoke");
+
+    it.each([
+      { name: "the diagnostic two-path diff", changedFiles: diagnosticPaths },
+      { name: "the sweep source alone", changedFiles: [sweepSource] },
+    ])("declines only application preview for $name", ({ changedFiles }) => {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope).toMatchObject({
+        clusterPreviewRequired: true,
+        deployRequired: true,
+        terraformRequired: true,
+        localChecksRequired: true,
+        unitTestsRequired: true,
+      });
+      const plan = createCiGatePlan({ ...pr, scope });
+      const withoutPathEvidence = createCiGatePlan({ ...pr, scope: { ...scope, changedFiles: [] } });
+      expect(previewGate(withoutPathEvidence)).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+      expect(plan).toEqual({
+        ...withoutPathEvidence,
+        gates: withoutPathEvidence.gates.map((gate) =>
+          gate.id === "preview-deploy-smoke" ? { ...gate, selection: "NOT_REQUIRED", reason: "cleanup-only" } : gate,
+        ),
+      });
+      expect(ciGatePlanOutputMap(plan).preview_deploy_smoke_required).toBe("false");
+    });
+
+    it.each([
+      "scripts/platform-kubernetes-deployment.mjs",
+      "Dockerfile",
+      "README.md",
+      "scripts/digitalocean-preview-cleanup-sweep-extra.mjs",
+    ])("retains scope-selected preview when the sweep also changes with %s", (path) => {
+      const scope = classifyChanges({ changedFiles: [...diagnosticPaths, path], workspaces });
+      expect(previewGate(createCiGatePlan({ ...pr, scope }))).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+    });
+
+    it.each([
+      ["preview", "preview-label"],
+      ["full-ci", "scope"],
+      ["ci-circuit-repair", "scope"],
+      ["area:infrastructure", "scope"],
+    ])("retains preview with the %s label", (label, reason) => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(previewGate(createCiGatePlan({ ...pr, scope, labels: [label] }))).toMatchObject({
+        selection: "REQUIRED",
+        reason,
+      });
+    });
+
+    it.each([
+      { inputs: { ...pr, provenance: "fork" }, selection: "NOT_REQUIRED", reason: "fork" },
+      { inputs: { mode: "pull-request" }, selection: "UNDECIDABLE", reason: "missing-provenance" },
+      { inputs: { ...pr, mode: "merge-group" }, selection: "NOT_REQUIRED", reason: "merge-group" },
+    ])("retains the $reason preview decision", ({ inputs, selection, reason }) => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(previewGate(createCiGatePlan({ ...inputs, scope }))).toMatchObject({ selection, reason });
+    });
+
+    it("keeps preview required when the base is missing", () => {
+      const { scope, fallbackReason } = resolveChangeScope("refs/heads/ci-gate-plan-test-missing-base", "HEAD", {
+        workspaces,
+      });
+      expect(fallbackReason).toBe("merge-base-failed");
+      expect(scope.changedFiles).toEqual([]);
+      expect(previewGate(createCiGatePlan({ ...pr, scope }))).toMatchObject({ selection: "REQUIRED", reason: "scope" });
     });
   });
 
