@@ -416,6 +416,7 @@ function assertDispatchBoundary(raw) {
     INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
     EXPECTED_INGRESS_RELEASE: "${{ inputs.expected_ingress_release }}",
     INGRESS_RESTORE_MODE: "${{ inputs.ingress_restore }}",
+    CAPTURE_MAINTENANCE_CANDIDATE: "${{ inputs.capture_maintenance_candidate }}",
     RESTORE_SOURCE_RUN: "${{ inputs.restore_source_run }}",
     RESTORE_SOURCE_ATTEMPT: "${{ inputs.restore_source_attempt }}",
     RESTORE_SOURCE_COMMIT: "${{ inputs.restore_source_commit }}",
