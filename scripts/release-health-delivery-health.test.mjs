@@ -42,6 +42,10 @@ let realStagingFixture;
 
 const qualificationRepository = "chase-sets/chase-sets";
 const qualificationCheckedAt = "2026-07-21T12:00:00.000Z";
+async function fixtureJsonPage(path) {
+  return { payload: await this.json(path), link: "" };
+}
+
 function qualificationTransport({
   attempts = [1],
   omitted = false,
@@ -1817,6 +1821,46 @@ describe("canonical advisory collection", () => {
     }
   });
 
+  it("uses the partition probe as page one and validates its link and later totals", async () => {
+    const fixture = qualificationTransport({ disabled: true });
+    const created = "2026-07-21T10:00:00.000Z";
+    const runs = Array.from({ length: 101 }, (_, index) =>
+      run(index + 40000, "push", "success", { created_at: created, updated_at: created }),
+    );
+    for (const defect of [null, "next-link", "page-two-total"]) {
+      const requestedPages = [];
+      const result = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          publicationMode: "hourly",
+          updateIssues: false,
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const url = new URL(input);
+            if (!url.pathname.endsWith("/workflows/platform-pr.yml/runs")) return fixture.fetchImpl(input, request);
+            const page = Number(url.searchParams.get("page") ?? 1);
+            requestedPages.push(page);
+            const next = new URL(url);
+            next.searchParams.set("page", "2");
+            if (defect === "next-link") next.hostname = "fixture.invalid";
+            return Response.json(
+              {
+                total_count: page === 2 && defect === "page-two-total" ? 102 : runs.length,
+                workflow_runs: runs.slice((page - 1) * 100, page * 100),
+              },
+              { headers: page === 1 ? { link: `<${next.href}>; rel="next"` } : {} },
+            );
+          },
+        },
+        { policy },
+      );
+      expect(requestedPages, defect).toEqual(defect === "next-link" ? [1] : [1, 2]);
+      expect(result.record.query.sourceRunIds.platformPr, defect).toHaveLength(defect ? 0 : runs.length);
+      expect(result.record.completeness.reasons.includes("source:platform-pr-runs"), defect).toBe(Boolean(defect));
+    }
+  });
+
   it("partitioned history reconciles exact parents split by the page policy", async () => {
     const end = Date.parse(qualificationCheckedAt);
     const runs = Array.from({ length: 201 }, (_, index) => {
@@ -1993,6 +2037,7 @@ describe("first-attempt workflow success", () => {
     const calls = [];
     return {
       calls,
+      jsonPage: fixtureJsonPage,
       json: async (request) => {
         calls.push(request);
         if (request === "https://api.github.com/graphql")
@@ -2363,6 +2408,7 @@ describe("GitHub collection conventions", () => {
       active -= 1;
     };
     const client = {
+      jsonPage: fixtureJsonPage,
       json: async (path, request = {}) => {
         if (path === "https://api.github.com/graphql") queries.push(request.body.query);
         if (path === "https://api.github.com/graphql")
@@ -3563,6 +3609,7 @@ function collectorClient({ archive, withArtifact }) {
     updated_at: iso(40),
   });
   return {
+    jsonPage: fixtureJsonPage,
     json: async (request) => {
       if (request === "https://api.github.com/graphql") {
         return {

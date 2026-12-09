@@ -2230,12 +2230,12 @@ export function createGitHubClient(options, collection = {}) {
     throw new Error(message);
   }
 
-  async function json(path, requestOptions = {}) {
+  async function jsonPage(path, requestOptions = {}) {
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       const response = await request(path, requestOptions);
-      if (response.status === 204) return null;
+      if (response.status === 204) return { payload: null, link: "" };
       try {
-        return await response.json();
+        return { payload: await response.json(), link: response.headers?.get?.("link") ?? "" };
       } catch (error) {
         if (attempt === retries) {
           const message = "github-response-invalid";
@@ -2247,6 +2247,10 @@ export function createGitHubClient(options, collection = {}) {
       }
     }
     throw new Error("github-response-invalid");
+  }
+
+  async function json(path, requestOptions = {}) {
+    return (await jsonPage(path, requestOptions)).payload;
   }
 
   async function paginate(path, select = (payload) => payload, pagination = {}) {
@@ -2268,8 +2272,12 @@ export function createGitHubClient(options, collection = {}) {
     };
     for (let page = 1; page <= pageLimit; page += 1) {
       base.searchParams.set("page", String(page));
-      const response = await request(base.href);
-      const payload = await response.json();
+      let firstOrFetchedPage = page === 1 ? pagination.firstPage : undefined;
+      if (!firstOrFetchedPage) {
+        const response = await request(base.href);
+        firstOrFetchedPage = { payload: await response.json(), link: response.headers?.get?.("link") ?? "" };
+      }
+      const { payload, link } = firstOrFetchedPage;
       const entries = select(payload);
       if (!Array.isArray(entries) || entries.length > perPage || payload?.incomplete_results === true) return refused();
       const observedTotal = payload?.total_count;
@@ -2296,7 +2304,6 @@ export function createGitHubClient(options, collection = {}) {
         identities.add(String(identity));
       }
       values.push(...entries);
-      const link = response.headers?.get?.("link") ?? "";
       if (link.length > 8192) return refused();
       const next = [];
       for (const part of link ? link.split(/,\s*(?=<)/) : []) {
@@ -2345,6 +2352,7 @@ export function createGitHubClient(options, collection = {}) {
   return {
     request,
     json,
+    jsonPage,
     paginate,
     markTruncated: (source) => status.truncated.push(source),
     status: () => structuredClone(status),
@@ -2566,7 +2574,8 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
     createdAt: (run) => run.created_at,
     read: async (range) => {
       const path = `/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=100&created=${encodeURIComponent(range)}`;
-      const first = await client.json(path);
+      const firstPage = await client.jsonPage(path);
+      const first = firstPage.payload;
       if (first?.incomplete_results === true) throw new Error("history_collection_incomplete");
       return {
         total: first?.total_count,
@@ -2578,6 +2587,7 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
             maxPages,
             requireTotal: true,
             providerCap: 1000,
+            firstPage,
           }),
       };
     },
