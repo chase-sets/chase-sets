@@ -41,6 +41,8 @@ export const PLATFORM_KUBERNETES_DEPLOY_ATTEMPTS_VERSION = "platform-kubernetes-
 export const managedRegistryPullSecretName = "chase-sets";
 export const SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX = "Platform API bootstrap failed";
 const SCENARIO_SEED_BOOTSTRAP_LOG_TAIL_LINES = 50;
+const scenarioSeedReplicaObservation =
+  /^ Last Deployment observation: desired=(?:[0-9]{1,16}|unknown), reported=(?:[0-9]{1,16}|unknown), available=(?:[0-9]{1,16}|unknown), generation=(?:[0-9]{1,16}|unknown), observedGeneration=(?:[0-9]{1,16}|unknown)\.$/;
 export const scenarioSeedMaxActiveDeadlineSeconds = 3_300;
 const scenarioSeedQuiesceTimeoutSeconds = 45;
 // Leave more than four minutes inside the 55-minute Job deadline for worker
@@ -3439,6 +3441,7 @@ export function buildScenarioSeedAccessManifest(options = {}) {
 
 export async function runScenarioSeedOnKubernetes(options = {}) {
   const kubectlPath = options.kubectlPath ?? "kubectl";
+  const release = options.release ?? defaultRelease;
   const manifest = buildScenarioSeedJobManifest(options);
   const quiesceWorkers = options.quiesceWorkers !== false;
   const accessManifest = quiesceWorkers
@@ -3493,7 +3496,7 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
           schemaVersion: PLATFORM_KUBERNETES_SCENARIO_SEED_VERSION,
           action: "scenario-seed",
           result: "success",
-          release: options.release ?? defaultRelease,
+          release,
           namespace,
           jobName,
         };
@@ -3502,7 +3505,7 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
       if (job.status?.failed > 0 || failed) {
         jobTerminated = true;
         throw scenarioSeedFailure({
-          release: options.release ?? defaultRelease,
+          release,
           namespace,
           jobName,
           reason: failed?.reason ?? "container-exited",
@@ -3511,6 +3514,7 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
             kubectlPath,
             namespace,
             jobName,
+            workerDeployment: quiesceWorkers ? kubernetesComponentName(release, "platform-worker") : undefined,
             spawn: options.spawn,
           }),
         });
@@ -3546,7 +3550,7 @@ export async function runScenarioSeedOnKubernetes(options = {}) {
  * `backoffLimit: 0` leaves a Failed pod whose bootstrap error only shows up in a pod listing, so
  * the advisory lane reads the tail once the Job is known failed and carries the cause forward.
  */
-async function readScenarioSeedBootstrapError({ kubectlPath, namespace, jobName, spawn }) {
+async function readScenarioSeedBootstrapError({ kubectlPath, namespace, jobName, workerDeployment, spawn }) {
   const logs = await runProcess({
     command: kubectlPath,
     args: ["logs", `job/${jobName}`, "--namespace", namespace, `--tail=${SCENARIO_SEED_BOOTSTRAP_LOG_TAIL_LINES}`],
@@ -3555,16 +3559,25 @@ async function readScenarioSeedBootstrapError({ kubectlPath, namespace, jobName,
     allowFailure: true,
   });
 
-  return extractScenarioSeedBootstrapError(`${logs.stdout ?? ""}\n${logs.stderr ?? ""}`);
+  return extractScenarioSeedBootstrapError(`${logs.stdout ?? ""}\n${logs.stderr ?? ""}`, workerDeployment);
 }
 
-export function extractScenarioSeedBootstrapError(logText) {
+export function extractScenarioSeedBootstrapError(logText, workerDeployment) {
   const lines = String(logText ?? "")
     .split(/\r?\n/)
     .map((line) => line.trim());
+  const workerTimeout = workerDeployment
+    ? `[bootstrap-quiesce] Error: Timed out waiting for ${workerDeployment} to reach 0 replicas.`
+    : null;
   return (
     lines.find((line) => /^\[bootstrap-quiesce\] scenario-seed result=(refused|preempted)$/.test(line)) ??
     lines.find((line) => line.startsWith(SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX)) ??
+    lines.find(
+      (line) =>
+        workerTimeout &&
+        (line === workerTimeout ||
+          (line.startsWith(workerTimeout) && scenarioSeedReplicaObservation.test(line.slice(workerTimeout.length)))),
+    ) ??
     null
   );
 }

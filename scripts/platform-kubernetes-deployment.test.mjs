@@ -897,6 +897,46 @@ describe("platform Kubernetes deployment", () => {
     expect(failure.evidence.result).toBe(status);
   });
 
+  const workerTimeout =
+    "[bootstrap-quiesce] Error: Timed out waiting for chase-sets-platform-chase-sets-platform-platform-worker to reach 0 replicas.";
+  const safeObservation =
+    " Last Deployment observation: desired=0, reported=1, available=0, generation=12, observedGeneration=unknown.";
+  it.each([
+    ["the deployed timeout", workerTimeout, true, workerTimeout],
+    ["the bounded observation", workerTimeout + safeObservation, true, workerTimeout + safeObservation],
+    ["a different Deployment", workerTimeout.replace("platform-worker to", "other-worker to"), true, null],
+    [
+      "an unexpected observation field",
+      workerTimeout + safeObservation.replace("reported=1", "reported=opaque"),
+      true,
+      null,
+    ],
+    ["an unexpected suffix", workerTimeout + " unrelated output", true, null],
+    ["a non-quiescing job", workerTimeout, false, null],
+  ])(
+    "scenario seed failure captures only trusted worker timeout shapes: %s",
+    async (_label, line, quiesceWorkers, expected) => {
+      const calls = [];
+      const failure = await runScenarioSeedOnKubernetes({
+        image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
+        jobName: "synthetic-seed",
+        quiesceWorkers,
+        envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
+        spawn: completedSpawn(calls, [
+          ...(quiesceWorkers ? [{ code: 0 }] : []),
+          { code: 0 },
+          { code: 0 },
+          { code: 0, stdout: JSON.stringify({ status: { failed: 1 } }) },
+          { code: 0, stderr: `${line}\n    at Object.waitForReplicas (synthetic path)\n` },
+          ...(quiesceWorkers ? [{ code: 0 }] : []),
+        ]),
+      }).catch((error) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure.evidence).toMatchObject({ result: "failure", bootstrapError: expected });
+      expect(failure.message).not.toContain("synthetic path");
+    },
+  );
+
   it.each(["helm-hook:pod", "scenario-seed:foreign", null])(
     "cleanup refuses foreign/unowned authority %s",
     async (owner) => {
