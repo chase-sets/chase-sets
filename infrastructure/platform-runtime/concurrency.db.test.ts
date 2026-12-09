@@ -3566,7 +3566,9 @@ describe("projection-group-recovery-marker Postgres", () => {
     return result.rows[0];
   };
   const truncateCount = async () => {
-    const result = await pools.marker.query("SELECT count(*)::int AS count FROM worker_marker_truncates");
+    const result = await pools.marker.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM worker_marker_truncates",
+    );
     return result.rows[0].count;
   };
   const seedStaleRevision = async () => {
