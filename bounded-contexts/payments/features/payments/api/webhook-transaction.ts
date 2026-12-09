@@ -102,8 +102,17 @@ export function createPaymentWebhookRunner(pool: PgTransactionalPool, store: Pos
               const prefix = payment ? "payments.payment-" : "payments.refund-";
               const idField = payment ? "paymentId" : "refundId";
               for (const event of events) {
+                const publication =
+                  payment &&
+                  event.streamVersion === 3 &&
+                  event.eventType === "payments.payment-created" &&
+                  events.some(
+                    (previous) =>
+                      previous.streamVersion === 2 &&
+                      previous.eventType === "payments.payment.provider-session-attached.v1",
+                  );
                 const root = payment
-                  ? event.eventType === "payments.payment-created" ||
+                  ? (!publication && event.eventType === "payments.payment-created") ||
                     event.eventType === "payments.payment.creation-recorded.v1"
                   : event.eventType === "payments.refund-requested";
                 if (

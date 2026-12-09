@@ -521,7 +521,11 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
               409,
             );
           }
-          return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+          const code = errorCode(error);
+          return c.json(
+            { error: { code, message: errorMessage(error) } },
+            code === "payment_creation_in_progress" || code === "payment_creation_rejected" ? 409 : 400,
+          );
         }
       }),
     )
@@ -871,7 +875,11 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
           if (stale) {
             return stale;
           }
-          return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+          const code = errorCode(error);
+          return c.json(
+            { error: { code, message: errorMessage(error) } },
+            code === "payment_creation_in_progress" || code === "payment_creation_rejected" ? 409 : 400,
+          );
         }
       }),
     )

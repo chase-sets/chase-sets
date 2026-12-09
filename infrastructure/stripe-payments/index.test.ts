@@ -1,16 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStripePaymentProcessorGateway } from ".";
 import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
 import { testPaymentProcessorGatewayContract } from "@chase-sets/payment-processing/gateway-contract";
+import { DeferredPaymentNotSent } from "@chase-sets/payment-processing";
 
 function signature(rawBody: string, secret: string, timestamp: number) {
   const digest = createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex");
   return `t=${timestamp},v1=${digest}`;
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((finish, fail) => {
+    resolve = finish;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 function formSnapshot(body: BodyInit | null | undefined) {
@@ -28,12 +40,18 @@ const syntheticSetupCancellationKeyA =
 const syntheticSetupCancellationKeyB =
   "payments:setup-intent-cancel:v1:222f8bf9de2e3a05eb232016d8e67c19a5ec98c92367af6adb0e666e53cbdaba";
 
-function stripeGateway(apiBaseUrl = "https://stripe.test") {
+function stripeGateway(
+  apiBaseUrl = "https://stripe.test",
+  currentOpenWindow: NonNullable<
+    Parameters<typeof createStripePaymentProcessorGateway>[0]["evidenceWindowCorrelation"]
+  >["currentOpenWindow"] = async () => null,
+) {
   return createStripePaymentProcessorGateway({
     secretKey: "sk_test",
     publishableKey: "pk_test",
     webhookSecret: "whsec_test",
     apiBaseUrl,
+    evidenceWindowCorrelation: { currentOpenWindow },
   });
 }
 
@@ -1720,12 +1738,20 @@ describe("Stripe payment processor gateway", () => {
           id: "pi_deferred_fixture",
           client_secret: "pi_deferred_fixture_secret_not_for_browser",
           status,
+          metadata: { payment_id: "pay_deferred_fixture" },
           next_action: authenticationUrl
             ? { type: "redirect_to_url", redirect_to_url: { url: authenticationUrl } }
             : null,
         }),
       );
     vi.stubGlobal("fetch", fetchMock);
+    const claim = vi.fn(async () => {
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        "https://stripe.test/v1/confirmation_tokens/ctoken_fixture",
+        expect.objectContaining({ method: "GET" }),
+      );
+      return Infinity;
+    });
     const payment = await stripeGateway().createPaymentSession({
       paymentId: "pay_deferred_fixture" as never,
       buyerAccountId: "acc_buyer" as never,
@@ -1735,6 +1761,7 @@ describe("Stripe payment processor gateway", () => {
       paymentMethodCategory: "card",
       description: "Deferred payment",
       confirmationTokenId: "ctoken_fixture",
+      creationDispatch: { claim },
       returnUrl: "http://localhost/account/payments/pay_deferred_fixture",
       cardAuthentication: { requestThreeDSecure: "any", reasonCodes: ["fixture"] },
       savePaymentMethod: {
@@ -1748,7 +1775,9 @@ describe("Stripe payment processor gateway", () => {
       ["https://stripe.test/v1/confirmation_tokens/ctoken_fixture", "GET"],
       ["https://stripe.test/v1/payment_intents", "POST"],
     ]);
+    expect(claim).toHaveBeenCalledOnce();
     const init = fetchMock.mock.calls[1]![1];
+    expect(init?.redirect).toBe("error");
     expect(formSnapshot(init?.body)).toMatchObject({
       amount: "2605",
       currency: "usd",
@@ -1771,6 +1800,8 @@ describe("Stripe payment processor gateway", () => {
       processorStatus: status,
       processorRedirectUrl: authenticationUrl,
       processorClientSecret: null,
+      internalPaymentId: "pay_deferred_fixture",
+      outcome: status === "succeeded" ? "captured" : "pending",
     });
   });
 
@@ -1787,10 +1818,117 @@ describe("Stripe payment processor gateway", () => {
         paymentMethodCategory: "card",
         description: "Deferred payment",
         confirmationTokenId: "ctoken_fixture",
+        creationDispatch: { claim: async () => Infinity },
         returnUrl: "http://localhost/account/payments/pay_deferred_fixture",
       }),
     ).rejects.toThrow("Check your payment details");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  const inlineCreation = {
+    paymentId: "pay_synthetic_inline" as never,
+    buyerAccountId: "acc_synthetic_inline" as never,
+    orderIds: ["ord_synthetic_inline" as never],
+    amount: "10.00",
+    currencyCode: "usd",
+    paymentMethodCategory: "card",
+    description: "Synthetic inline payment",
+    confirmationTokenId: "ctoken_synthetic_inline",
+    returnUrl: "http://localhost/account/payments/pay_synthetic_inline",
+    evidenceWindow: null,
+  } as const;
+
+  it.each(["deadline equality", "window opened", "window unavailable"])(
+    "refuses inline transport after an acknowledged grant on %s",
+    async (failure) => {
+      const reached = deferred();
+      const acknowledge = deferred<number>();
+      let now = 100;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      let acknowledged = false;
+      const current = vi.fn(async () => {
+        if (!acknowledged || failure === "deadline equality") return null;
+        if (failure === "window unavailable") throw new Error("Synthetic registration unavailable");
+        return { windowId: "synthetic-open", expiresAt: new Date(1000).toISOString() };
+      });
+      const fetchMock = vi.fn(async () => stripeResponse({ payment_method_preview: { type: "card" } }));
+      vi.stubGlobal("fetch", fetchMock);
+      const create = stripeGateway(undefined, current).createPaymentSession({
+        ...inlineCreation,
+        creationDispatch: {
+          claim: async () => {
+            reached.resolve();
+            return acknowledge.promise;
+          },
+        },
+      });
+      const outcome = expect(create).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
+      await reached.promise;
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("/v1/confirmation_tokens/"),
+        expect.objectContaining({ method: "GET" }),
+      );
+      if (failure === "deadline equality") now = 200;
+      acknowledged = true;
+      acknowledge.resolve(200);
+      await outcome;
+      expect(current).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.restoreAllMocks();
+    },
+  );
+
+  it.each([404, 503, 200])(
+    "does not turn a token lookup miss or error (%s) into positive no-send proof",
+    async (status) => {
+      const fetchMock = vi.fn(async () => stripeResponse({}, status));
+      vi.stubGlobal("fetch", fetchMock);
+      const claim = vi.fn(async () => Infinity);
+      await expect(
+        stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
+      ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
+      expect(claim).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not follow an inline 307 or report definite non-execution", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      req.resume();
+      if (req.url === "/v1/payment_intents") res.writeHead(307, { Location: "/redirect-target" }).end();
+      else
+        res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(
+            JSON.stringify(
+              req.url === "/redirect-target"
+                ? { id: "pi_synthetic_redirect" }
+                : { payment_method_preview: { type: "card" } },
+            ),
+          );
+    });
+    const ready = deferred();
+    server.once("error", ready.reject);
+    server.listen(0, "127.0.0.1", () => ready.resolve());
+    try {
+      await ready.promise;
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected a loopback socket");
+      const claim = vi.fn(async () => Infinity);
+      await expect(
+        stripeGateway(`http://127.0.0.1:${address.port}`).createPaymentSession({
+          ...inlineCreation,
+          creationDispatch: { claim },
+        }),
+      ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
+      expect(claim).toHaveBeenCalledTimes(1);
+      expect(requests).toEqual(["GET /v1/confirmation_tokens/ctoken_synthetic_inline", "POST /v1/payment_intents"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("charges selected Stripe saved payment methods with customer and payment method references", async () => {

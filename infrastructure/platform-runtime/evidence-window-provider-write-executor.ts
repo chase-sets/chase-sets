@@ -11,6 +11,7 @@ import {
   type ProviderWriteWindow,
   type ProviderCancelGovernance,
   type ProviderWriteRow,
+  type ProviderWriteResult,
 } from "@chase-sets/evidence-window-provider-write";
 import { providerWriteDigest, validateProviderMaterial } from "@chase-sets/evidence-window-provider-write/material";
 import { ProviderAdapterError, type ProviderFailureCategory } from "@chase-sets/http/provider-errors";
@@ -52,6 +53,7 @@ export async function executeGovernedProviderWrite<T>(
     binding: ProviderWriteBinding;
     envelope: ProviderWriteEnvelope;
     governance?: ProviderCancelGovernance | undefined;
+    paymentCreation?: Readonly<{ wireKey: string; prepared?: ProviderWriteResult }>;
     send: (envelope: ProviderWriteEnvelope, idempotencyKey: string) => Promise<T>;
     retrieve: (reference: string) => Promise<T>;
     response: (response: T) => Readonly<{ reference: string | null; expiresAt?: string | null; captured?: boolean }>;
@@ -63,16 +65,30 @@ export async function executeGovernedProviderWrite<T>(
   const window = input.window ?? current;
   if (!window || !journal) throw new ProviderWriteRefused("window-ineligible");
   validateProviderMaterial(input.binding, input.envelope);
-  const reservation = await journal.reserveOrResolve({
-    windowId: window.windowId,
-    binding: input.binding,
-    envelope: input.envelope,
-    retentionSeconds: 3600,
-    ...(input.governance?.kind === "governed" ? { originalKey: input.governance.rowKey } : {}),
-  });
+  if (
+    input.paymentCreation &&
+    (!isPaymentCreateWriter(input.binding.writerKind) ||
+      !current ||
+      current.windowId !== window.windowId ||
+      current.expiresAt !== window.expiresAt)
+  ) {
+    throw new ProviderWriteRefused("window-ineligible");
+  }
+  const reservation =
+    input.paymentCreation?.prepared ??
+    (await journal.reserveOrResolve({
+      windowId: window.windowId,
+      binding: input.binding,
+      envelope: input.envelope,
+      retentionSeconds: 3600,
+      ...(input.governance?.kind === "governed" ? { originalKey: input.governance.rowKey } : {}),
+    }));
   let row = requireProviderWrite(reservation);
   const key = providerWriteIdempotencyKey(row.key);
   const paymentCreate = isPaymentCreateWriter(input.binding.writerKind);
+  if (input.paymentCreation && input.paymentCreation.wireKey !== key) {
+    throw new ProviderWriteRefused("binding-drift");
+  }
   if (
     input.governance?.kind === "governed" &&
     (providerWriteIdempotencyKey(input.governance.rowKey) !== key ||

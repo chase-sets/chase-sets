@@ -3,41 +3,41 @@ import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/e
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 export function buildPaymentProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
-  return {
-    "payments.payment-created": async (event) => {
-      const data = event.data as {
-        paymentId: string;
-        buyerAccountId: string;
-        orderIds: string[];
-        orderRefundCaps?: unknown;
-        amount: string;
-        balanceCreditAmount: string;
-        processorAmount: string;
-        marketplaceSalesFeeAmount: string;
-        marketplaceCheckoutFeeAmount: string;
-        marketplaceCheckoutFeePolicyVersion?: string | null;
-        marketplaceCheckoutFeeQuoteFingerprint?: string | null;
-        paymentMethodCategory?: string | null;
-        savedCheckoutInstrumentId?: string | null;
-        sellerNetAmount: string;
-        sellerPayoutAmount?: string;
-        sellerPayouts?: unknown;
-        currencyCode: string;
-        processorName: string;
-        processorPaymentKind?: string | null;
-        processorPaymentReference: string;
-        processorClientSecret: string | null;
-        processorRedirectUrl?: string | null;
-        processorStatus: string;
-        threeDSecureRequest?: string | null;
-        threeDSecureReasonCodes?: unknown;
-        sourceContext: string | null;
-        sourceReferenceId: string | null;
-        createdAt: string;
-      };
+  const projectCreation: ProjectorHandlerMap[string] = async (event) => {
+    const pending = event.type === "payments.payment.creation-recorded.v1";
+    const data = event.data as {
+      paymentId: string;
+      buyerAccountId: string;
+      orderIds: string[];
+      orderRefundCaps?: unknown;
+      amount: string;
+      balanceCreditAmount: string;
+      processorAmount: string;
+      marketplaceSalesFeeAmount: string;
+      marketplaceCheckoutFeeAmount: string;
+      marketplaceCheckoutFeePolicyVersion?: string | null;
+      marketplaceCheckoutFeeQuoteFingerprint?: string | null;
+      paymentMethodCategory?: string | null;
+      savedCheckoutInstrumentId?: string | null;
+      sellerNetAmount: string;
+      sellerPayoutAmount?: string;
+      sellerPayouts?: unknown;
+      currencyCode: string;
+      processorName: string;
+      processorPaymentKind?: string | null;
+      processorPaymentReference: string;
+      processorClientSecret: string | null;
+      processorRedirectUrl?: string | null;
+      processorStatus: string;
+      threeDSecureRequest?: string | null;
+      threeDSecureReasonCodes?: unknown;
+      sourceContext: string | null;
+      sourceReferenceId: string | null;
+      createdAt: string;
+    };
 
-      await db.query(
-        `WITH source_conflict AS (
+    await db.query(
+      `WITH source_conflict AS (
          SELECT payment_id
          FROM payments_payment_pages
          WHERE $26::text IS NOT NULL
@@ -92,7 +92,7 @@ export function buildPaymentProjectionHandlers(db: PgQueryable): ProjectorHandle
            last_stream_version
          )
          SELECT
-           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, 'pending-confirmation', NULL, NULL, $28, $28, NULL, NULL, NULL, NULL, 0, '[]'::jsonb, NULL, $29
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $30, NULL, NULL, $28, $28, NULL, NULL, NULL, NULL, 0, '[]'::jsonb, NULL, $29
          WHERE NOT EXISTS (SELECT 1 FROM source_conflict)
          ON CONFLICT (payment_id) DO UPDATE
          SET buyer_account_id = EXCLUDED.buyer_account_id,
@@ -138,37 +138,53 @@ export function buildPaymentProjectionHandlers(db: PgQueryable): ProjectorHandle
        CROSS JOIN (SELECT COUNT(*) FROM deleted_payment_orders) AS deleted_order_count
        CROSS JOIN LATERAL jsonb_array_elements_text($3::jsonb) AS payment_order_ids(order_id)
        ON CONFLICT (payment_id, order_id) DO NOTHING`,
-        [
-          data.paymentId,
-          data.buyerAccountId,
-          JSON.stringify(data.orderIds),
-          JSON.stringify(Array.isArray(data.orderRefundCaps) ? data.orderRefundCaps : []),
-          data.amount,
-          data.balanceCreditAmount,
-          data.processorAmount,
-          data.marketplaceSalesFeeAmount,
-          data.marketplaceCheckoutFeeAmount,
-          data.marketplaceCheckoutFeePolicyVersion ?? null,
-          data.marketplaceCheckoutFeeQuoteFingerprint ?? null,
-          data.paymentMethodCategory ?? null,
-          data.savedCheckoutInstrumentId ?? null,
-          data.sellerNetAmount,
-          data.sellerPayoutAmount ?? data.sellerNetAmount,
-          JSON.stringify(Array.isArray(data.sellerPayouts) ? data.sellerPayouts : []),
-          data.currencyCode,
-          data.processorName,
-          data.processorPaymentKind ?? "payment-intent",
-          data.processorPaymentReference,
-          data.processorClientSecret,
-          data.processorRedirectUrl ?? null,
-          data.processorStatus,
-          data.threeDSecureRequest ?? null,
-          JSON.stringify(Array.isArray(data.threeDSecureReasonCodes) ? data.threeDSecureReasonCodes : []),
-          data.sourceContext,
-          data.sourceReferenceId,
-          data.createdAt,
-          event.streamVersion,
-        ],
+      [
+        data.paymentId,
+        data.buyerAccountId,
+        JSON.stringify(data.orderIds),
+        JSON.stringify(Array.isArray(data.orderRefundCaps) ? data.orderRefundCaps : []),
+        data.amount,
+        data.balanceCreditAmount,
+        data.processorAmount,
+        data.marketplaceSalesFeeAmount,
+        data.marketplaceCheckoutFeeAmount,
+        data.marketplaceCheckoutFeePolicyVersion ?? null,
+        data.marketplaceCheckoutFeeQuoteFingerprint ?? null,
+        data.paymentMethodCategory ?? null,
+        data.savedCheckoutInstrumentId ?? null,
+        data.sellerNetAmount,
+        data.sellerPayoutAmount ?? data.sellerNetAmount,
+        JSON.stringify(Array.isArray(data.sellerPayouts) ? data.sellerPayouts : []),
+        data.currencyCode,
+        data.processorName,
+        pending ? null : (data.processorPaymentKind ?? "payment-intent"),
+        pending ? null : data.processorPaymentReference,
+        pending ? null : data.processorClientSecret,
+        pending ? null : (data.processorRedirectUrl ?? null),
+        pending ? "provider-pending" : data.processorStatus,
+        data.threeDSecureRequest ?? null,
+        JSON.stringify(Array.isArray(data.threeDSecureReasonCodes) ? data.threeDSecureReasonCodes : []),
+        data.sourceContext,
+        data.sourceReferenceId,
+        data.createdAt,
+        event.streamVersion,
+        pending ? "provider-pending" : "pending-confirmation",
+      ],
+    );
+  };
+  return {
+    "payments.payment-created": projectCreation,
+    "payments.payment.creation-recorded.v1": projectCreation,
+    "payments.payment.provider-rejected.v1": async (event) => {
+      const { paymentId, rejectedAt, processorPaymentReference } = event.data;
+      await db.query(
+        `UPDATE payments_payment_pages
+         SET status = 'failed', processor_status = 'creation-rejected', failure_code = 'payment_creation_rejected',
+             failed_at = $2, updated_at = $2, last_stream_version = $3,
+             processor_payment_reference = $4,
+             processor_payment_kind = CASE WHEN $4::text IS NULL THEN NULL ELSE 'payment-intent' END
+         WHERE payment_id = $1 AND last_stream_version < $3`,
+        [paymentId, rejectedAt, event.streamVersion, processorPaymentReference ?? null],
       );
     },
     "payments.payment-authorized": async (event) => {

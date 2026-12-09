@@ -1952,15 +1952,20 @@ describe("checkout session routes", () => {
     expect(emitted).not.toContain("ctoken_");
   });
 
-  it("passes a deferred decline through as a retryable 400 without recording a payment", async () => {
-    const error = { code: "payment_declined", message: "Your card was declined." };
+  it.each([
+    ["payment_declined", 400, "ctoken_fixture"],
+    ["payment_creation_in_progress", 409, null],
+    ["payment_creation_rejected", 409, null],
+    ["payment_start_ambiguous", 409, "ctoken_fixture"],
+  ])("returns %s without confirming Checkout", async (code, status, confirmationTokenId) => {
+    const error = { code, message: "Payment hasn't started." };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
       readyLineKeys: ["cli_1"],
       writeResult: orderingApiWriteResult,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
-      Object.assign(new Error(error.message), { status: 400, body: { error } }),
+      Object.assign(new Error(error.message), { status, body: { error } }),
     );
     const services = createServices();
     const response = await buildApp(services).fetch(
@@ -1970,12 +1975,12 @@ describe("checkout session routes", () => {
         body: JSON.stringify({
           shippingAddress,
           marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
-          confirmationTokenId: "ctoken_fixture",
+          confirmationTokenId,
         }),
       }),
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(status);
     await expect(response.json()).resolves.toEqual({ error });
     expect(services.recordPaymentStarted).not.toHaveBeenCalled();
   });

@@ -38,6 +38,7 @@ export type PaymentProcessorPublicConfig = Readonly<{
 export type CreateProcessorPaymentInput = Readonly<{
   paymentId: ProcessorPaymentId;
   confirmationTokenId?: string | null;
+  creationDispatch?: PaymentCreationDispatch;
   purpose?: "wallet-funding";
   evidenceWindow?: ProviderWriteWindow | null;
   buyerAccountId: AccountId;
@@ -52,6 +53,8 @@ export type CreateProcessorPaymentInput = Readonly<{
   clientRiskContext?: Readonly<{
     ipAddress?: string | null;
     userAgent?: string | null;
+    ipCollected?: boolean;
+    userAgentCollected?: boolean;
   }> | null;
   cardAuthentication?: Readonly<{
     requestThreeDSecure: ProcessorThreeDSecureRequest;
@@ -78,6 +81,18 @@ export function isPaymentConfirmationTokenId(value: unknown): value is string {
 }
 
 export class DeferredPaymentNotSent extends Error {}
+
+/** Request-scoped authority; callers must not serialize this with provider inputs. */
+export type PaymentCreationDispatch = Readonly<{
+  claim: (wireKey: string, digest: string | null) => Promise<number>;
+  pin?: PaymentCreationWirePin;
+}>;
+
+export type PaymentCreationWirePin = Readonly<{
+  wireKey: string;
+  digest: string;
+  journalDeadline: string | null;
+}>;
 
 export type CreatedProcessorCustomer = Readonly<{
   processorName: PaymentProcessorName;
@@ -222,6 +237,9 @@ export type CreatedProcessorPayment = Readonly<{
   processorClientSecret: string | null;
   processorRedirectUrl: string | null;
   processorStatus: string;
+  /** Normalized evidence from the response, not from the request. */
+  outcome?: ProcessorPaymentReconciliationOutcome;
+  internalPaymentId?: ProcessorPaymentId | null | undefined;
 }>;
 
 export type ProcessorPaymentReconciliationOutcome =
@@ -384,6 +402,12 @@ export interface PaymentProcessorGateway {
    * processor and the returned reference is the stable webhook lookup key.
    */
   createPaymentSession(input: CreateProcessorPaymentInput): Promise<CreatedProcessorPayment>;
+  pinPaymentCreation?(input: CreateProcessorPaymentInput): Promise<
+    Readonly<{
+      pin: PaymentCreationWirePin;
+      create: (dispatch: PaymentCreationDispatch) => Promise<CreatedProcessorPayment>;
+    }>
+  >;
   retrieveWalletFundingConfirmation?(
     fundingId: TypedUlid<"wfp">,
     processorPaymentReference: string,

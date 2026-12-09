@@ -61,7 +61,7 @@ export function createPaymentsWalletFundingReconciliationRunners({
             type: "payments.reconciliation",
             result,
           });
-          return result.checked;
+          return result.checked + result.provider_operations_checked;
         },
       ),
     );

@@ -1,0 +1,468 @@
+import { createHash } from "node:crypto";
+import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
+import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import type { EventStore } from "@chase-sets/event-core/event-store";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { ProviderWriteRefused, type EvidenceWindowProviderWrite } from "@chase-sets/evidence-window-provider-write";
+import {
+  PaymentCreateRejected,
+  readPaymentCreateRejection,
+} from "@chase-sets/platform-runtime/evidence-window-provider-write-executor";
+import {
+  DeferredPaymentNotSent,
+  type CreatedProcessorPayment,
+  type CreateProcessorPaymentInput,
+  type PaymentCreationDispatch,
+  type PaymentProcessorGateway,
+  type ProcessorPaymentReconciliationResult,
+} from "@chase-sets/payment-processing";
+import { compareMoney } from "../../../support/runtime-support/common";
+import {
+  decidePayment,
+  evolvePayment,
+  initialPaymentState,
+  type PaymentCommand,
+  type PaymentEvent,
+  type PaymentState,
+} from "../domain/domain";
+import {
+  finishPaymentCreationRun,
+  getRevokedAgentGrant,
+  getSavedCheckoutInstrument,
+  lockPaymentCreationClaim,
+  markInlinePaymentDispatched,
+  markPaymentCreationReservationInactive,
+  recordPaymentProviderIdempotencyKey,
+} from "../read-model/queries";
+import type { BalanceCreditResolver } from "./balance-credit-resolver";
+import { withPaymentLock, type PaymentTransaction, type PaymentTransactionRunner } from "./webhook-transaction";
+
+const CREATE_REPLAY_MS = 900_000;
+const SAVE_PAYMENT_CONSENT_TEXT =
+  "Save this payment method for future Chase Sets checkout and allow Chase Sets to use it for future purchases I approve.";
+
+export { SAVE_PAYMENT_CONSENT_TEXT };
+
+export function paymentAggregate(eventStore: EventStore) {
+  return createAggregateCommandHandler({
+    eventStore,
+    codec: createPassthroughDomainEventCodec<PaymentEvent>(),
+    initialState: () => initialPaymentState,
+    evolve: evolvePayment,
+    decide: decidePayment,
+  });
+}
+
+const stream = (paymentId: string) => `payments.payment-${paymentId}`;
+
+export function creationPaymentKind(branch: NonNullable<PaymentState["creation"]>["branch"]) {
+  switch (branch) {
+    case "balance":
+      return "balance-credit";
+    case "checkout-session":
+      return "checkout-session";
+    default:
+      return "payment-intent";
+  }
+}
+
+type CreationEvidence = CreatedProcessorPayment | ProcessorPaymentReconciliationResult;
+
+function correlatedOutcome(state: PaymentState, evidence: CreationEvidence) {
+  return state.creation &&
+    evidence.processorName === state.processorName &&
+    evidence.processorPaymentKind === creationPaymentKind(state.creation.branch) &&
+    evidence.internalPaymentId === state.paymentId &&
+    evidence.processorPaymentReference?.trim() &&
+    (!state.processorPaymentReference || evidence.processorPaymentReference === state.processorPaymentReference) &&
+    (evidence.outcome === "pending" || evidence.outcome === "authorized" || evidence.outcome === "captured")
+    ? evidence.outcome
+    : null;
+}
+
+/** The one correlation rule for a create response, read, replay, or signed webhook. */
+export async function attachPaymentCreation(
+  { db, eventStore }: PaymentTransaction,
+  state: PaymentState,
+  evidence: CreationEvidence,
+  attachedAt: string,
+  context: EventStoreContext,
+): Promise<PaymentState | null> {
+  const creation = state.creation;
+  const outcome = correlatedOutcome(state, evidence);
+  if (!creation || state.status !== "provider-pending" || !outcome) return null;
+
+  const { commandHandler, repository } = paymentAggregate(eventStore);
+  await commandHandler({
+    streamId: stream(creation.paymentId),
+    command: {
+      type: "AttachPaymentProviderSession",
+      processorPaymentKind: evidence.processorPaymentKind,
+      processorPaymentReference: evidence.processorPaymentReference,
+      processorClientSecret: "processorClientSecret" in evidence ? evidence.processorClientSecret : null,
+      processorRedirectUrl: evidence.processorRedirectUrl ?? null,
+      processorStatus: evidence.processorStatus,
+      attachedAt,
+      outcome,
+    },
+    context,
+  });
+  await recordPaymentProviderIdempotencyKey(db, {
+    operationKey: creation.operationKey,
+    providerName: evidence.processorName,
+    operationKind: creation.branch === "balance" ? "balance-credit-capture" : "payment-session-create",
+    accountId: creation.buyerAccountId,
+    providerObjectReference: evidence.processorPaymentReference,
+    idempotencyKey: creation.wireKey,
+    createdAt: creation.createdAt,
+  });
+  return (await repository.load(stream(creation.paymentId))).state;
+}
+
+export function creationReturnUrl(origin: string | null, target: "account" | "guest", paymentId: string) {
+  return origin
+    ? `${origin}/${target === "guest" ? "checkout" : "account"}/payments/${encodeURIComponent(paymentId)}`
+    : null;
+}
+
+export function paymentCreationInput(creation: NonNullable<PaymentState["creation"]>): CreateProcessorPaymentInput {
+  const recipe = creation.recipe;
+  if (!recipe) throw new ProviderWriteRefused("unsafe-material");
+  return {
+    paymentId: creation.paymentId,
+    buyerAccountId: creation.buyerAccountId,
+    orderIds: creation.orderIds,
+    amount: creation.processorAmount,
+    currencyCode: creation.currencyCode,
+    paymentMethodCategory: creation.paymentMethodCategory === "bank-account" ? "bank-account" : "card",
+    description: paymentCreationDescription(creation.orderIds),
+    returnUrl: creationReturnUrl(recipe.publicOrigin, recipe.returnTarget, creation.paymentId),
+    idempotencyKey: creation.idempotencyKey,
+    evidenceWindow: creation.window,
+    providerCustomerReference: recipe.providerCustomerReference,
+    clientRiskContext: { ipCollected: recipe.ipCollected, userAgentCollected: recipe.userAgentCollected },
+    cardAuthentication: creation.threeDSecureRequest
+      ? { requestThreeDSecure: creation.threeDSecureRequest, reasonCodes: creation.threeDSecureReasonCodes }
+      : null,
+    marketplaceRiskMetadata: Object.fromEntries(
+      Object.entries(recipe.marketplaceRiskMetadata).sort(([left], [right]) => left.localeCompare(right)),
+    ),
+    savedCheckoutInstrument: recipe.savedInstrument
+      ? {
+          instrumentId: recipe.savedInstrument.instrumentId,
+          providerReference: recipe.savedInstrument.providerReference,
+          providerCustomerReference: recipe.savedInstrument.providerCustomerReference,
+          confirmationExperience: recipe.savedInstrument.confirmationExperience,
+        }
+      : null,
+    savePaymentMethod:
+      recipe.saveConsentId && recipe.providerCustomerReference
+        ? {
+            providerCustomerReference: recipe.providerCustomerReference,
+            consentId: recipe.saveConsentId,
+            consentText: SAVE_PAYMENT_CONSENT_TEXT,
+          }
+        : null,
+  };
+}
+
+export const paymentCreationDescription = (orderIds: readonly string[]) =>
+  orderIds.length === 1 ? `Chase Sets order ${orderIds[0]}` : `Chase Sets checkout for ${orderIds.length} orders`;
+
+// The Stripe port pins the exact wire envelope. The local synthetic gateway has no wire.
+export const syntheticCreationDigest = (input: CreateProcessorPaymentInput) =>
+  createHash("sha256").update(JSON.stringify(input), "utf8").digest("hex");
+
+type CreationWork = Readonly<{ paymentId: string; operationKey: string; ownerId: string; request: boolean }>;
+
+export function createPaymentCreationRecovery(
+  deps: Readonly<{
+    runPaymentTransaction: PaymentTransactionRunner;
+    processorGateway: PaymentProcessorGateway;
+    evidenceWindowProviderWrite?: EvidenceWindowProviderWrite;
+    balanceCreditResolver?: BalanceCreditResolver;
+  }>,
+) {
+  function withClaim<T>(
+    work: CreationWork,
+    run: (
+      tx: PaymentTransaction,
+      state: PaymentState,
+      claim: NonNullable<Awaited<ReturnType<typeof lockPaymentCreationClaim>>>,
+    ) => Promise<T>,
+  ) {
+    return withPaymentLock(deps.runPaymentTransaction, work.paymentId, async (tx) => {
+      const claim = await lockPaymentCreationClaim(tx.db, work.operationKey, work.ownerId);
+      if (!claim) return null;
+      const { state } = await paymentAggregate(tx.eventStore).repository.load(stream(work.paymentId));
+      const creation = state.creation;
+      if (
+        !creation ||
+        creation.paymentId !== work.paymentId ||
+        claim.payment_id !== work.paymentId ||
+        creation.operationKey !== work.operationKey ||
+        creation.wireKey !== claim.idempotency_key ||
+        creation.processorName !== claim.provider_name ||
+        claim.operation_kind !== (creation.branch === "balance" ? "balance-credit-capture" : "payment-session-create")
+      )
+        return null;
+      return run(tx, state, claim);
+    });
+  }
+
+  function dispatch(work: CreationWork): PaymentCreationDispatch["claim"] {
+    return async (wireKey, digest) => {
+      const deadline = await withClaim(work, async ({ db }, state, claim) => {
+        const creation = state.creation!;
+        const { branch, recipe } = creation;
+        if (
+          state.status !== "provider-pending" ||
+          branch === "balance" ||
+          (!work.request && (branch === "buyer-inline" || branch === "agentic")) ||
+          (branch === "buyer-inline" &&
+            (claim.inline_dispatched_at ||
+              creation.window ||
+              creation.sourceContext !== "checkout" ||
+              !creation.sourceReferenceId)) ||
+          wireKey !== creation.wireKey ||
+          digest !== creation.providerRequestDigest
+        )
+          return null;
+        if (recipe?.savedInstrument) {
+          const pinned = recipe.savedInstrument;
+          const instrument = await getSavedCheckoutInstrument(db, {
+            accountId: creation.buyerAccountId,
+            instrumentId: pinned.instrumentId,
+          });
+          if (
+            !instrument ||
+            instrument.removed_at ||
+            instrument.readiness !== "ready" ||
+            (instrument.consent_id ?? null) !== pinned.consentId ||
+            (instrument.agent_grant_id ?? null) !== pinned.agentGrantId ||
+            (pinned.agentGrantId &&
+              (await getRevokedAgentGrant(db, {
+                accountId: creation.buyerAccountId,
+                agentGrantId: pinned.agentGrantId,
+              })))
+          )
+            return null;
+        }
+        const expires = Math.min(
+          new Date(claim.claim_expires_at).getTime(),
+          Date.parse(creation.providerRequestedAt) + CREATE_REPLAY_MS,
+          creation.window ? Date.parse(creation.window.expiresAt) : Infinity,
+          creation.journalDeadline ? Date.parse(creation.journalDeadline) : Infinity,
+        );
+        if (!(Date.now() < expires)) return null;
+        if (branch === "buyer-inline" && !(await markInlinePaymentDispatched(db, work.operationKey))) return null;
+        return expires;
+      });
+      if (deadline === null) throw new ProviderWriteRefused("write-unresolved");
+      return deadline;
+    };
+  }
+
+  async function settleWallet(work: CreationWork, context: EventStoreContext) {
+    return withClaim(work, async ({ db }, state) => {
+      if (state.status === "provider-pending") return { resolved: false, failures: 0 };
+      const creation = state.creation!;
+      const hold = { paymentId: creation.paymentId, buyerAccountId: creation.buyerAccountId };
+      const rejected = state.failureCode === "payment_creation_rejected" && !state.providerAttachedAt;
+      let acknowledged = compareMoney(state.balanceCreditAmount, "0.00") === 0;
+      if (!acknowledged) {
+        try {
+          const wallet = deps.balanceCreditResolver;
+          if (rejected && wallet?.releaseSpendHold) {
+            await wallet.releaseSpendHold({ ...hold, reason: "payment-failed" }, context);
+            acknowledged = true;
+          } else if (state.capturedAt) {
+            acknowledged = (await wallet?.hasCapturedSpendHold?.(hold)) === true;
+          } else if (state.status === "pending-confirmation" && wallet?.setSpendHoldExpiry) {
+            await wallet.setSpendHoldExpiry(hold, context);
+            acknowledged = true;
+          } else if (state.providerAttachedAt && (state.status === "failed" || state.status === "cancelled")) {
+            acknowledged =
+              (await wallet?.hasReleasedSpendHold?.(
+                hold,
+                state.status === "failed" ? "payment-failed" : "payment-cancelled",
+              )) === true;
+          }
+        } catch {
+          // Keep work selectable until Settlement acknowledges the effect.
+        }
+      }
+      const failures = await finishPaymentCreationRun(
+        db,
+        work.operationKey,
+        acknowledged ? (rejected ? "failed" : "succeeded") : "retry",
+        state.processorPaymentReference,
+      );
+      return { resolved: acknowledged, failures };
+    });
+  }
+
+  async function reject(
+    work: CreationWork,
+    proof: "provider-rejection" | "local-preflight",
+    context: EventStoreContext,
+    providerReference?: string,
+  ) {
+    return withClaim(work, async ({ db, eventStore }, state, claim) => {
+      if (state.status !== "provider-pending") return false;
+      const { branch } = state.creation!;
+      if (
+        proof === "local-preflight"
+          ? branch !== "buyer-inline" || !work.request || claim.inline_dispatched_at !== null
+          : (branch !== "saved" && branch !== "checkout-session") ||
+            (state.processorPaymentReference && state.processorPaymentReference !== providerReference)
+      )
+        return false;
+      const rejectedAt = new Date().toISOString();
+      await paymentAggregate(eventStore).commandHandler({
+        streamId: stream(work.paymentId),
+        command: {
+          type: "RejectPaymentProviderCreation",
+          proof,
+          rejectedAt,
+          processorPaymentReference: providerReference ?? null,
+        },
+        context,
+      });
+      await markPaymentCreationReservationInactive(db, {
+        paymentId: work.paymentId,
+        status: "failed",
+        updatedAt: rejectedAt,
+      });
+      return true;
+    });
+  }
+
+  async function attach(work: CreationWork, evidence: CreationEvidence, context: EventStoreContext) {
+    return withClaim(work, (tx, state, claim) => {
+      if (work.request && state.creation?.branch === "buyer-inline" && !claim.inline_dispatched_at)
+        return Promise.resolve(null);
+      if (state.status !== "provider-pending")
+        return Promise.resolve(state.providerAttachedAt && correlatedOutcome(state, evidence) ? state : null);
+      return attachPaymentCreation(tx, state, evidence, new Date().toISOString(), context);
+    });
+  }
+
+  function localCapture(state: NonNullable<PaymentState["creation"]>): CreatedProcessorPayment {
+    return {
+      processorName: state.processorName,
+      processorPaymentKind: "balance-credit",
+      processorPaymentReference: `balance-credit:${state.paymentId}`,
+      processorClientSecret: null,
+      processorRedirectUrl: null,
+      processorStatus: "balance-credit-captured",
+      outcome: "captured",
+      internalPaymentId: state.paymentId,
+    };
+  }
+
+  async function sendReplay(creation: NonNullable<PaymentState["creation"]>, claim: PaymentCreationDispatch["claim"]) {
+    const input = paymentCreationInput(creation);
+    if (!deps.processorGateway.pinPaymentCreation) {
+      if (creation.window) throw new ProviderWriteRefused("window-ineligible");
+      const expires = await claim(creation.wireKey, syntheticCreationDigest(input));
+      if (!(Date.now() < expires)) throw new ProviderWriteRefused("replay-expired");
+      return deps.processorGateway.createPaymentSession(input);
+    }
+    return deps.processorGateway.createPaymentSession({
+      ...input,
+      creationDispatch: {
+        claim,
+        pin: {
+          wireKey: creation.wireKey,
+          digest: creation.providerRequestDigest!,
+          journalDeadline: creation.journalDeadline,
+        },
+      },
+    });
+  }
+
+  async function runRequest(
+    work: CreationWork,
+    creation: NonNullable<PaymentState["creation"]>,
+    send: ((dispatch: PaymentCreationDispatch) => Promise<CreatedProcessorPayment>) | null,
+    context: EventStoreContext,
+  ): Promise<{ kind: "attached"; state: PaymentState } | { kind: "rejected" | "unknown" }> {
+    let result: CreationEvidence;
+    try {
+      result =
+        creation.branch === "balance"
+          ? localCapture(creation)
+          : send
+            ? await send({ claim: dispatch(work) })
+            : await sendReplay(creation, dispatch(work));
+    } catch (error) {
+      const rejected =
+        error instanceof PaymentCreateRejected
+          ? await reject(work, "provider-rejection", context, error.rejection.paymentIntentId)
+          : error instanceof DeferredPaymentNotSent && (await reject(work, "local-preflight", context));
+      if (!rejected) return { kind: "unknown" };
+      await settleWallet(work, context);
+      return { kind: "rejected" };
+    }
+    const state = await attach(work, result, context);
+    if (!state) return { kind: "unknown" };
+    await settleWallet(work, context);
+    return { kind: "attached", state };
+  }
+
+  async function reconcile(work: CreationWork, context: EventStoreContext) {
+    const state = await withClaim(work, async (_tx, state) => state);
+    if (!state?.creation) return null;
+    const creation = state.creation;
+    if (state.status !== "provider-pending") return settleWallet(work, context);
+    if (creation.branch === "balance") {
+      await attach(work, localCapture(creation), context);
+      return settleWallet(work, context);
+    }
+    let evidence: CreationEvidence | null = null;
+    try {
+      const journal = deps.evidenceWindowProviderWrite;
+      const rejection =
+        creation.window && journal && (creation.branch === "saved" || creation.branch === "checkout-session")
+          ? await readPaymentCreateRejection(journal, creation.wireKey)
+          : null;
+      if (rejection && (await reject(work, "provider-rejection", context, rejection.paymentIntentId)))
+        return settleWallet(work, context);
+      if (
+        (creation.branch === "saved" || creation.branch === "checkout-session") &&
+        Date.now() < Date.parse(creation.providerRequestedAt) + CREATE_REPLAY_MS &&
+        (!creation.journalDeadline || Date.now() < Date.parse(creation.journalDeadline)) &&
+        (!creation.window || Date.now() < Date.parse(creation.window.expiresAt))
+      )
+        evidence = await sendReplay(creation, dispatch(work));
+    } catch (error) {
+      if (
+        error instanceof PaymentCreateRejected &&
+        (await reject(work, "provider-rejection", context, error.rejection.paymentIntentId))
+      ) {
+        return settleWallet(work, context);
+      }
+    }
+    if (evidence && (await attach(work, evidence, context))) return settleWallet(work, context);
+    if (creationPaymentKind(creation.branch) === "payment-intent") {
+      try {
+        const found = state.processorPaymentReference
+          ? await deps.processorGateway.retrievePaymentResult(state.processorPaymentReference)
+          : await deps.processorGateway.retrievePaymentResultByPaymentId?.(creation.paymentId);
+        if (found && (await attach(work, found, context))) return settleWallet(work, context);
+      } catch {
+        // A read failure or miss proves nothing about the original create.
+      }
+    }
+    return withClaim(work, async ({ db }, latest) => ({
+      resolved: false,
+      failures:
+        latest.status === "provider-pending"
+          ? await finishPaymentCreationRun(db, work.operationKey, "retry", latest.processorPaymentReference)
+          : 0,
+    }));
+  }
+
+  return { runRequest, reconcile };
+}
