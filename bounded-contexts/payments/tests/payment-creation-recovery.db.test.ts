@@ -16,7 +16,6 @@ import {
   createEvidenceWindowCorrelation,
   createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
-  EVIDENCE_WINDOW_MIN_RETENTION_SECONDS,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -63,6 +62,7 @@ const published = "payments.payment-created";
 const rejected = "payments.payment.provider-rejected.v1";
 const captured = "payments.payment-captured";
 const webhookSecret = "whsec_synthetic_creation";
+const windowRetentionSeconds = 3600;
 const newCard = { confirmationTokenId: "ctoken_synthetic_original" };
 const saved = { savedCheckoutInstrumentId: "sci_synthetic_creation" };
 const afterBackstop = () => new Date(Date.now() + 73 * 60 * 60 * 1000).toISOString();
@@ -412,7 +412,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     if (mode === "governed") {
       const registry = createPostgresEvidenceWindowRegistration(pools.control);
       const windowId = "a".repeat(32);
-      await registry.open({ windowId, retentionSeconds: EVIDENCE_WINDOW_MIN_RETENTION_SECONDS });
+      await registry.open({ windowId, retentionSeconds: windowRetentionSeconds });
       const correlation = createEvidenceWindowCorrelation(registry);
       options = { correlation, journal: createPostgresEvidenceWindowProviderWrite(pools.control) };
     }
@@ -445,7 +445,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     await saveInstrument();
     const registry = createPostgresEvidenceWindowRegistration(pools.control);
     const windowId = "a".repeat(32);
-    await registry.open({ windowId, retentionSeconds: 3600 });
+    await registry.open({ windowId, retentionSeconds: windowRetentionSeconds });
     const correlation = createEvidenceWindowCorrelation(registry);
     const journal = createPostgresEvidenceWindowProviderWrite(pools.control);
     const { input, posts, services, scan } = fixture({
@@ -818,7 +818,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       await (scenario === "worker-before-grant" ? lookup.promise : grantCommit.reached);
       let clock: ReturnType<typeof vi.spyOn> | undefined;
       try {
-        if (scenario === "ack-window") await registry.open({ windowId: "a".repeat(32), retentionSeconds: 3600 });
+        if (scenario === "ack-window")
+          await registry.open({ windowId: "a".repeat(32), retentionSeconds: windowRetentionSeconds });
         else if (scenario === "ack-deadline") {
           const { rows } = await pools.payments.query<{ claim_expires_at: Date }>(
             "SELECT claim_expires_at FROM payments_work_claims WHERE work_kind = 'payment-creation'",
@@ -854,7 +855,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
 
   it("payment-create-inline-dispatch-fence: a known window refuses before reservation or preflight", async () => {
     const registry = createPostgresEvidenceWindowRegistration(pools.control);
-    await registry.open({ windowId: "a".repeat(32), retentionSeconds: 3600 });
+    await registry.open({ windowId: "a".repeat(32), retentionSeconds: windowRetentionSeconds });
     const { input, services, posts, fetch } = fixture({ correlation: createEvidenceWindowCorrelation(registry) });
     await expect(services.createAccountPayment({ ...(await input()), ...newCard }, context)).rejects.toMatchObject({
       reason: "unsafe-material",
