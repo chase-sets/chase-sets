@@ -263,6 +263,66 @@ describe("owner-fenced seed yield", () => {
   });
 });
 
+describe("Kubernetes replica wait diagnostics", () => {
+  it.each([
+    [
+      "scenario-seed",
+      {
+        metadata: { generation: 12 },
+        spec: { replicas: 3 },
+        status: { replicas: 2, availableReplicas: 1, observedGeneration: 12 },
+      },
+      " Last Deployment observation: desired=3, reported=2, available=1, generation=12, observedGeneration=12.",
+    ],
+    [
+      "scenario-seed",
+      {
+        metadata: { generation: 12 },
+        spec: { replicas: 0 },
+        status: { replicas: 2, availableReplicas: 0, observedGeneration: 11 },
+      },
+      " Last Deployment observation: desired=0, reported=2, available=0, generation=12, observedGeneration=11.",
+    ],
+    [
+      "scenario-seed",
+      {
+        metadata: { generation: -1, privateAnnotation: "never-log-deployment-data" },
+        spec: { replicas: "never-log-deployment-data" },
+        status: { replicas: 2, observedGeneration: Number.MAX_SAFE_INTEGER + 1 },
+      },
+      " Last Deployment observation: desired=unknown, reported=2, available=unknown, generation=unknown, observedGeneration=unknown.",
+    ],
+    ["helm-hook", { spec: { replicas: 0 }, status: { replicas: 2 } }, ""],
+  ])("keeps %s replica timeout diagnostics bounded", async (mode, lastDeployment, suffix) => {
+    vi.useFakeTimers();
+    try {
+      const request = vi
+        .fn()
+        .mockResolvedValue({ spec: { replicas: 9 }, status: { replicas: 9, availableReplicas: 9 } })
+        .mockResolvedValueOnce({ spec: { replicas: 7 }, status: { replicas: 7, availableReplicas: 7 } })
+        .mockResolvedValueOnce(lastDeployment);
+      const client = createKubernetesClient({
+        mode,
+        request,
+        namespace: "test",
+        host: "synthetic.invalid",
+        token: "synthetic",
+        ca: "synthetic",
+      });
+      const result = client
+        .waitForReplicas("worker", 0, { timeoutMs: 15, pollIntervalMs: 10 })
+        .catch((error) => error.message);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await result).toBe(`Timed out waiting for worker to reach 0 replicas.${suffix}`);
+      expect(request.mock.calls).toEqual(
+        Array.from({ length: 2 }, () => ["GET", "/apis/apps/v1/namespaces/test/deployments/worker"]),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("synthetic mode-specific Kubernetes request deadlines", () => {
   async function requestHarness(mode, responseDelayMs) {
     const https = await import("node:https");
