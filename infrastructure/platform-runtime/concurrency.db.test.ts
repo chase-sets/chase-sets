@@ -3782,6 +3782,67 @@ describe("projection-group-recovery-marker Postgres", () => {
     expect(rows.rows).toEqual([{ item_id: "marker.rebuild" }]);
   });
 
+  it("restores the zero recovery marker on an empty source without resetting the group", async () => {
+    const group = makeGroup();
+    const { checkpointKey } = group.subscriptionRunners[0];
+    const worker = createProjectionGroupWorkerRunner(group);
+    const readCheckpoint = async () =>
+      (
+        await pools.marker.query(
+          "SELECT last_global_position::text, updated_at::text FROM event_subscription_checkpoints WHERE checkpoint_key = $1",
+          [checkpointKey],
+        )
+      ).rows;
+    const readMarker = async () =>
+      (
+        await pools.marker.query(
+          `SELECT last_global_position::text FROM event_projection_recovery_markers
+           WHERE projection_kind = 'subscription' AND projection_key = $1`,
+          [checkpointKey],
+        )
+      ).rows;
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    const checkpoint = await readCheckpoint();
+    expect(checkpoint).toMatchObject([{ last_global_position: "0" }]);
+    await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
+    const truncates = await truncateCount();
+    await pools.marker.query("DELETE FROM event_projection_recovery_markers");
+    await expect(readMarker()).resolves.toEqual([]);
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
+    await expect(readCheckpoint()).resolves.toEqual(checkpoint);
+    await expect(truncateCount()).resolves.toBe(truncates);
+  });
+
+  it("resets and replays a positive checkpoint when its existing marker is behind", async () => {
+    const group = makeGroup();
+    const store = createPostgresEventStore({ pool: pools.marker });
+    await store.appendToStream({
+      streamId: "marker.behind",
+      expectedVersion: "no_stream",
+      events: [{ eventType: "marker.recorded", payload: {} }],
+      context: {
+        tenantId: "tenant_test" as never,
+        audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
+      },
+    });
+    await syncProjectionGroup(group);
+    const runner = group.subscriptionRunners[0];
+    const changed = await pools.marker.query(
+      `UPDATE event_projection_recovery_markers SET last_global_position = 0
+       WHERE projection_kind = 'subscription' AND projection_key = $1 AND last_global_position > 0`,
+      [runner.checkpointKey],
+    );
+    expect(changed.rowCount).toBe(1);
+    const truncates = await truncateCount();
+
+    await expect(createProjectionGroupWorkerRunner(group).runOnce()).resolves.toMatchObject({ processed: 1 });
+    await expect(readRebuild()).resolves.toMatchObject({ state: "rebuilding" });
+    await expect(truncateCount()).resolves.toBe(truncates + 1);
+  });
+
   it("recovery reset, busy/blocked retention, stale capture and restart settle use the database token", async () => {
     const makeGroup = () =>
       createMountedContextTestRuntime([{ contextName: "marker", module, pool: pools.marker, ports: {} }])

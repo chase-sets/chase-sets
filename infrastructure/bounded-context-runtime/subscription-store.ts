@@ -125,6 +125,7 @@ export function subscriptionCheckpointsRequireRecoverySql(parameterIndex: number
 export type SubscriptionCheckpointRecoveryState = Readonly<{
   checkpoint: GlobalPosition | null;
   recoveryRequired: boolean;
+  missingZeroMarker: boolean;
 }>;
 
 type ProjectionGroupRevisionRow = Readonly<{
@@ -203,7 +204,9 @@ export async function loadSubscriptionCheckpointRecoveryState(
     [checkpointKey],
   );
   const row = result.rows[0];
-  return row ? parseSubscriptionCheckpointRecoveryState(row) : { checkpoint: null, recoveryRequired: false };
+  return row
+    ? parseSubscriptionCheckpointRecoveryState(row)
+    : { checkpoint: null, recoveryRequired: false, missingZeroMarker: false };
 }
 
 /** The recovery state of each stored checkpoint among the given keys, in one read. */
@@ -232,7 +235,29 @@ function parseSubscriptionCheckpointRecoveryState(
     recoveryRequired:
       checkpoint !== ZERO_GLOBAL_POSITION &&
       (recoveryPosition === null || BigInt(recoveryPosition) < BigInt(checkpoint)),
+    missingZeroMarker: checkpoint === ZERO_GLOBAL_POSITION && recoveryPosition === null,
   };
+}
+
+export async function restoreZeroSubscriptionRecoveryMarker(
+  db: PgTransactionalPool,
+  checkpointKey: string,
+  context?: ProjectionRunContext,
+): Promise<void> {
+  await withProjectionTransaction(db, context, async (client) => {
+    // Recheck under the checkpoint row lock; the runner's earlier read may be stale.
+    await client.query(
+      `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
+       projection_kind, projection_key, last_global_position, updated_at
+     )
+     SELECT 'subscription', checkpoint_key, last_global_position, now()
+     FROM ${SUBSCRIPTION_CHECKPOINTS_TABLE}
+     WHERE checkpoint_key = $1 AND last_global_position = 0
+     FOR UPDATE
+     ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
+      [checkpointKey],
+    );
+  });
 }
 
 export async function saveSubscriptionCheckpoint(
