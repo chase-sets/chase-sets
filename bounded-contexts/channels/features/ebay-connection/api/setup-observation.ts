@@ -3,6 +3,7 @@ import type { SetupSelection } from "../domain/setup-selection";
 import type { SellerSetupResult } from "../domain/setup-reconciliation";
 import {
   EbaySelectedLocationAbsent,
+  EbaySetupAuthenticationDenied,
   readEbaySetupJson,
   readSetupLists,
   selectedLocationUrl,
@@ -20,16 +21,23 @@ export async function observeSelectedSetup(
   signal: AbortSignal = AbortSignal.timeout(10_000),
 ): Promise<SellerSetupResult> {
   let remaining = maxReads;
+  let authenticationDenied = false;
   const boundedRead: SetupRead = async (url, token, deadline) => {
     deadline.throwIfAborted();
+    if (authenticationDenied) throw new EbaySetupAuthenticationDenied();
     if (remaining <= 0) throw new Error("incomplete");
     remaining--;
-    const result = await read(url, token, deadline);
-    deadline.throwIfAborted();
-    return result;
+    try {
+      const result = await read(url, token, deadline);
+      deadline.throwIfAborted();
+      return result;
+    } catch (error) {
+      if (error instanceof EbaySetupAuthenticationDenied) authenticationDenied = true;
+      throw error;
+    }
   };
   const lists = await readSetupLists(accessToken, boundedRead, signal, maxReads - policyTypes.length);
-  if (signal.aborted || lists.locations.status !== "complete") return "unknown";
+  if (authenticationDenied || signal.aborted || lists.locations.status !== "complete") return "unknown";
   const incomplete = policyTypes.some((type) => lists[type].status !== "complete");
   let drift = false;
   for (const policy of baseline.policies) {

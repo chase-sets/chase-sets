@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
@@ -78,9 +78,29 @@ async function harness() {
   const submit = vi.spyOn(health, "submitObservation");
   const read = vi.fn<SetupRead>(setupRead);
   const admission = { environment: "sandbox" as const, ...target };
+  const pool = f.db();
+  const db: PgTransactionalPool = {
+    ...pool,
+    query: pool.query.bind(pool),
+    async connect() {
+      const client = await pool.connect();
+      return {
+        release: client.release.bind(client),
+        query<Row>(sql: string, args: readonly unknown[] = []) {
+          // Keep the write-time SQL predicates on the same virtual clock as the schedule.
+          if (sql.startsWith("WITH decision AS MATERIALIZED") && sql.includes("UPDATE channels_ebay_setup_cycles"))
+            return client.query<Row>(sql.replace("clock_timestamp()", `$${args.length + 1}::timestamptz`), [
+              ...args,
+              now(),
+            ]);
+          return client.query<Row>(sql, args);
+        },
+      };
+    },
+  };
   const runner = (overrides: Partial<Parameters<typeof createEbaySellerSetupReconciliation>[0]> = {}) =>
     createEbaySellerSetupReconciliation({
-      db: f.db(),
+      db,
       eventStore,
       ebayConnection: r.service,
       health,

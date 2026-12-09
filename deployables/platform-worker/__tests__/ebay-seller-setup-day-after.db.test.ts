@@ -106,7 +106,26 @@ describe("ebay-seller-setup-day-after", () => {
         throw new Error("unexpected synthetic transport");
       });
       vi.stubGlobal("fetch", transport);
-      const db = pools.channels;
+      const pool = pools.channels;
+      const db: PgTransactionalPool = {
+        ...pool,
+        query: pool.query.bind(pool),
+        async connect() {
+          const client = await pool.connect();
+          return {
+            release: client.release.bind(client),
+            query<Row>(sql: string, args: readonly unknown[] = []) {
+              // Keep the worker's day-after virtual time at the write fence as well.
+              if (sql.startsWith("WITH decision AS MATERIALIZED") && sql.includes("UPDATE channels_ebay_setup_cycles"))
+                return client.query<Row>(sql.replace("clock_timestamp()", `$${args.length + 1}::timestamptz`), [
+                  ...args,
+                  new Date(),
+                ]);
+              return client.query<Row>(sql, args);
+            },
+          };
+        },
+      };
       const ports: NonNullable<Parameters<typeof channelsModule.createServices>[1]> = {
         channelSaleRecorder: async () => {
           throw new Error("sale recording must not be called");

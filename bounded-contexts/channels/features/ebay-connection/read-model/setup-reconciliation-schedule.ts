@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
+import { listActivePolicyDocuments } from "@chase-sets/platform-policy/queries";
+import { pickEffectiveCandidate } from "@chase-sets/platform-policy/resolver";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   decodeChannelSellerSetupEligibility,
   ebaySellerSetupFallbackRevision,
@@ -26,31 +28,44 @@ export type SetupClaim = Readonly<{
   policyRevision: string;
   attempt: number;
   leaseId: string;
+  leaseUntil: Date;
   recovered: boolean;
 }>;
 
 export async function lockSellerSetupPolicy(db: PgQueryable) {
   // Like Connection Health, protect the effective document, including a fallback with no row.
-  // Each transaction resolves from the real projection, never from a process-wide stale cache.
   await db.query("LOCK TABLE platform_policy_documents IN SHARE MODE");
-  const policies = createPolicyResolver({ db });
-  const revisions = new Map<string, string>();
-  return async (at: Date) => {
-    const { documentId } = await policies.resolvePolicy(ebaySellerSetupReconciliationPolicy, { at: at.toISOString() });
-    if (documentId === null) return ebaySellerSetupFallbackRevision;
-    const cached = revisions.get(documentId);
-    if (cached !== undefined) return cached;
-    const {
-      rows: [document],
-    } = await db.query<{ stream_version: string }>(
-      "SELECT stream_version::text FROM platform_policy_documents WHERE document_id=$1",
-      [documentId],
-    );
-    if (!document || !/^[1-9]\d*$/.test(document.stream_version))
-      throw new Error("seller-setup-policy-revision-unavailable");
-    const revision = JSON.stringify([documentId, document.stream_version]);
-    revisions.set(documentId, revision);
-    return revision;
+  const candidates = (await listActivePolicyDocuments(db, ebaySellerSetupReconciliationPolicy.policyKey)).map(
+    (row) => ({
+      documentId: row.document_id,
+      streamVersion: row.stream_version,
+      value: row.value,
+      effectiveFrom: row.effective_from,
+      effectiveUntil: row.effective_until,
+    }),
+  );
+  return (at: Date) => {
+    const active = pickEffectiveCandidate(candidates, at.toISOString());
+    let revision = ebaySellerSetupFallbackRevision;
+    if (active) {
+      ebaySellerSetupReconciliationPolicy.decodeValue(active.value as JsonValue);
+      if (!/^[1-9]\d*$/.test(active.streamVersion)) throw new Error("seller-setup-policy-revision-unavailable");
+      revision = JSON.stringify([active.documentId, active.streamVersion]);
+    }
+    // Only higher-priority windows can shorten the interval in which this decision remains valid.
+    let from = active ? Date.parse(active.effectiveFrom) : -Infinity;
+    let until = active?.effectiveUntil ? Date.parse(active.effectiveUntil) : Infinity;
+    for (const candidate of candidates) {
+      if (candidate === active) break;
+      const start = Date.parse(candidate.effectiveFrom);
+      if (start > at.getTime()) until = Math.min(until, start);
+      else if (candidate.effectiveUntil) from = Math.max(from, Date.parse(candidate.effectiveUntil));
+    }
+    return {
+      revision,
+      from: Number.isFinite(from) ? new Date(from) : null,
+      until: Number.isFinite(until) ? new Date(until) : null,
+    };
   };
 }
 
@@ -77,10 +92,11 @@ function claimIdentity(claim: SetupClaim) {
     claim.policyRevision,
     claim.attempt,
     claim.leaseId,
+    claim.leaseUntil,
   ];
 }
 const claimPredicate = `connection_id=$1 AND account_id=$2 AND setup_generation=$3 AND schedule_generation=$4
-    AND policy_revision=$5 AND attempt=$6 AND lease_id=$7 AND NOT retired`;
+    AND policy_revision=$5 AND attempt=$6 AND lease_id=$7 AND lease_until=$8 AND NOT retired`;
 
 export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => Date) {
   return {
@@ -97,9 +113,9 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
           [target.connectionId, target.accountId, current.selected],
         );
         if (!cycle?.due_at) return null;
-        const readRevision = await lockSellerSetupPolicy(db);
+        const policyAt = await lockSellerSetupPolicy(db);
         const at = now();
-        const policyRevision = await readRevision(at);
+        const { revision: policyRevision } = policyAt(at);
         let scheduleGeneration = Number(cycle.schedule_generation);
         if (cycle.policy_revision !== policyRevision) {
           // The controller-owned tuple is fixed. Carry the current due time and consumed attempts across revisions.
@@ -116,10 +132,10 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
         if (attempt > ebaySellerSetupReconciliationPolicy.defaultValue.maxAttempts)
           throw new Error("seller-setup-attempt-budget-exhausted");
         const leaseId = randomUUID();
-        const result = await db.query(
+        const { rows } = await db.query<{ lease_until: Date }>(
           `UPDATE channels_ebay_setup_cycles SET attempt=$6,lease_id=$7,lease_until=$8
             WHERE connection_id=$1 AND setup_generation=$2 AND policy_revision=$3 AND schedule_generation=$4 AND attempt=$5
-              AND NOT retired AND COALESCE(lease_until,due_at)<=$9 RETURNING connection_id`,
+              AND NOT retired AND COALESCE(lease_until,due_at)<=$9 RETURNING lease_until`,
           [
             target.connectionId,
             current.selected,
@@ -132,7 +148,7 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
             at,
           ],
         );
-        return result.rows.length === 1
+        return rows.length === 1
           ? {
               target,
               setupGeneration: current.selected,
@@ -140,6 +156,7 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
               policyRevision,
               attempt,
               leaseId,
+              leaseUntil: rows[0]!.lease_until,
               recovered,
             }
           : null;
@@ -147,24 +164,34 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
     },
     async isCurrent(db: PgQueryable, claim: SetupClaim) {
       const result = await db.query(
-        `SELECT 1 FROM channels_ebay_setup_cycles WHERE ${claimPredicate} AND lease_until>$8`,
+        `SELECT 1 FROM channels_ebay_setup_cycles WHERE ${claimPredicate} AND lease_until>$9`,
         [...claimIdentity(claim), now()],
       );
       return result.rows.length === 1;
     },
-    async settle(db: PgQueryable, claim: SetupClaim, fact: ChannelSellerSetupEligibility, completedAt: Date) {
+    async settle(
+      db: PgQueryable,
+      claim: SetupClaim,
+      fact: ChannelSellerSetupEligibility,
+      completedAt: Date,
+      window: Readonly<{ from: Date | null; until: Date | null }>,
+    ) {
       const next = sellerSetupNextSchedule(fact.result, claim.attempt, completedAt);
       const result = await db.query(
-        `UPDATE channels_ebay_setup_cycles SET attempt=$9,schedule_generation=$10,due_at=$11,
+        `WITH decision AS MATERIALIZED (SELECT clock_timestamp() AS at)
+          UPDATE channels_ebay_setup_cycles SET attempt=$9,schedule_generation=$10,due_at=$11,
           lease_id=NULL,lease_until=NULL,eligibility=$12::jsonb
-          WHERE ${claimPredicate} AND lease_until>$8 RETURNING connection_id`,
+          FROM decision WHERE ${claimPredicate} AND lease_until>decision.at
+            AND ($13::timestamptz IS NULL OR $13<=decision.at)
+            AND ($14::timestamptz IS NULL OR decision.at<$14) RETURNING connection_id`,
         [
           ...claimIdentity(claim),
-          completedAt,
           next.newCycle ? 0 : claim.attempt,
           claim.scheduleGeneration + Number(next.newCycle),
           next.dueAt,
           JSON.stringify(fact),
+          window.from,
+          window.until,
         ],
       );
       return result.rows.length === 1;

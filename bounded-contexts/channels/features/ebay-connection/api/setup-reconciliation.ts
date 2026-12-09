@@ -66,16 +66,15 @@ export function createEbaySellerSetupReconciliation(
             baseline.setupGeneration !== work.setupGeneration
           )
             return "unknown";
-          const readRevision = await lockSellerSetupPolicy(db);
-          if ((await readRevision(now())) !== work.policyRevision) return null;
+          const policyAt = await lockSellerSetupPolicy(db);
           let stale = false;
           const observed = await observeSelectedSetup(baseline, material.accessToken, async (url, token, signal) => {
-            // An already-projected policy window can change without a new write while we page.
-            if (stale || (await readRevision(now())) !== work.policyRevision) {
-              stale = true;
-              throw new Error("seller-setup-policy-changed");
-            }
             signal.throwIfAborted();
+            const at = now();
+            if (stale || at >= work.leaseUntil || policyAt(at).revision !== work.policyRevision) {
+              stale = true;
+              throw new Error("seller-setup-read-grant-expired");
+            }
             return read(url, token, signal);
           });
           return stale ? null : observed;
@@ -97,9 +96,11 @@ export function createEbaySellerSetupReconciliation(
     return withPgTransaction(deps.db, async (db) => {
       const connection = await lockCurrentSetup(db, work.target, work.setupGeneration);
       if (!connection) return false;
-      const readRevision = await lockSellerSetupPolicy(db);
+      const policyAt = await lockSellerSetupPolicy(db);
       const completedAt = now();
-      if ((await readRevision(completedAt)) !== work.policyRevision) return false;
+      if (completedAt >= work.leaseUntil) return false;
+      const window = policyAt(completedAt);
+      if (window.revision !== work.policyRevision) return false;
       const fact: ChannelSellerSetupEligibility = {
         schemaVersion: "ChannelSellerSetupEligibility/v1",
         connectionId: work.target.connectionId,
@@ -109,7 +110,7 @@ export function createEbaySellerSetupReconciliation(
         eligible: observed === "current",
         observedAt: parseIsoUtcTimestamp(completedAt.toISOString()),
       };
-      if (!(await schedule.settle(db, work, fact, completedAt))) return false;
+      if (!(await schedule.settle(db, work, fact, completedAt, window))) return false;
       await deps.eventStore.appendToStreamInTransaction(db, {
         streamId: `channels.ebay-seller-setup-eligibility-${work.target.connectionId}`,
         expectedVersion: "any",

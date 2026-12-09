@@ -44,6 +44,14 @@ const location = {
   location: { locationId: "synthetic-location" },
 };
 
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -52,7 +60,7 @@ afterEach(() => {
   append.mockReset();
 });
 
-async function fixture({ attempt = 0, disconnected = false, changed = false, delay = 0 } = {}) {
+async function fixture({ attempt = 0, disconnected = false, changed = false, delay = 0, firstStatus = 200 } = {}) {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime(due);
   vi.stubGlobal("fetch", async () => {
@@ -95,6 +103,16 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
   let document: Document | undefined;
   const history = new Map<unknown, { event_id: unknown }>();
   const writes: string[] = [];
+  const barriers = {
+    beforeCredential: async () => {},
+    afterCredential: async () => {},
+    policyLock: async (_lock: number) => {},
+    policyCandidates: async (_lock: number, _lookup: number) => {},
+    settleWrite: async () => {},
+    beforeResponse: async (_send: number) => {},
+  };
+  let policyLocks = 0;
+  let candidateLookups = 0;
   const bindings = policyTypes.map((policyType) => ({
     policyType,
     policyId: `${policyType}-1`,
@@ -163,6 +181,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       return rows();
     }
     if (sql.includes("FROM platform_policy_documents")) {
+      if (sql.includes("ORDER BY effective_from")) await barriers.policyCandidates(policyLocks, ++candidateLookups);
       return document && [document.policy_key, document.document_id].includes(args[0]) ? rows(document) : rows();
     }
     if (sql.includes("FROM platform_policy_document_history")) return rows(...history.values());
@@ -187,7 +206,9 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     }
     if (sql.includes("SELECT schedule_generation,")) return rows({ ...cycle });
     if (sql.includes("SELECT selection FROM channels_ebay_seller_setup")) return rows({ selection: baseline });
-    if (sql.includes("SELECT 1 FROM channels_ebay_setup_cycles")) return currentClaim(args) ? rows({}) : rows();
+    if (sql.includes("SELECT 1 FROM channels_ebay_setup_cycles")) {
+      return currentClaim(args) && cycle.lease_until! > (args[8] as Date) ? rows({}) : rows();
+    }
     if (sql.includes("UPDATE channels_ebay_setup_cycles SET attempt=$6")) {
       expect(sql).toContain("COALESCE(lease_until,due_at)<=$9");
       if ((cycle.lease_until ?? cycle.due_at) > (args[8] as Date)) return rows();
@@ -200,7 +221,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       ]);
       writes.push("claim");
       Object.assign(cycle, { attempt: args[5], lease_id: args[6], lease_until: args[7] });
-      return rows({});
+      return rows({ lease_until: cycle.lease_until });
     }
     if (sql.includes("UPDATE channels_ebay_setup_cycles SET policy_revision=")) {
       writes.push("revision");
@@ -212,7 +233,19 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       return rows();
     }
     if (sql.includes("UPDATE channels_ebay_setup_cycles SET attempt=$9")) {
-      if (!currentClaim(args)) return rows();
+      await barriers.settleWrite();
+      expect(sql).toContain("SELECT clock_timestamp() AS at");
+      expect(sql).toContain("lease_until>decision.at");
+      expect(sql).toContain("$13<=decision.at");
+      expect(sql).toContain("decision.at<$14");
+      const at = new Date();
+      if (
+        !currentClaim(args) ||
+        cycle.lease_until! <= at ||
+        (args[12] !== null && (args[12] as Date) > at) ||
+        (args[13] !== null && at >= (args[13] as Date))
+      )
+        return rows();
       writes.push("settle");
       Object.assign(cycle, {
         attempt: args[8],
@@ -224,7 +257,12 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       });
       return rows({});
     }
-    if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql) || sql.startsWith("LOCK TABLE")) return rows();
+    if (sql.startsWith("LOCK TABLE")) {
+      candidateLookups = 0;
+      await barriers.policyLock(++policyLocks);
+      return rows();
+    }
+    if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql)) return rows();
     throw new Error(`Unexpected synthetic SQL: ${sql}`);
   }) as PgQueryable["query"];
   function currentClaim(args: readonly unknown[]) {
@@ -234,7 +272,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       args[4] === cycle.policy_revision &&
       args[5] === cycle.attempt &&
       args[6] === cycle.lease_id &&
-      cycle.lease_until! > (args[7] as Date)
+      cycle.lease_until?.getTime() === (args[7] as Date).getTime()
     );
   }
   const db: PgTransactionalPool = {
@@ -271,8 +309,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     },
     ebaySellerSetupReconciliationAdmission: { ...target, environment: "sandbox" },
   });
-  const barriers = { beforeCredential: async () => {}, afterCredential: async () => {} };
-  vi.spyOn(services.ebayConnection, "withSellerSetupCredential").mockImplementation(async (_target, work) => {
+  vi.spyOn(services.ebayConnection!, "withSellerSetupCredential").mockImplementation(async (_target, work) => {
     await barriers.beforeCredential();
     const result = await withPgTransaction(db, (tx) =>
       work(tx, {} as Parameters<typeof work>[1], {
@@ -307,7 +344,8 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     outcome: "accepted",
     health: await healthRead(target),
   }));
-  const firstReadStarted = Promise.withResolvers<void>();
+  const firstReadStarted = barrier();
+  const sendTimes: number[] = [];
   const transport = vi.fn<typeof fetch>(async (resource, options) => {
     const url = new URL(String(resource));
     if (url.origin !== "https://api.sandbox.ebay.com" || options?.method || !options?.signal) {
@@ -315,6 +353,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     }
     const signal = options.signal;
     signal.throwIfAborted();
+    sendTimes.push(Date.now() - due);
     if (delay && transport.mock.calls.length === 1)
       await new Promise<void>((resolve, reject) => {
         const onAbort = () => {
@@ -328,6 +367,8 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
         signal.addEventListener("abort", onAbort, { once: true });
         firstReadStarted.resolve();
       });
+    await barriers.beforeResponse(transport.mock.calls.length);
+    if (transport.mock.calls.length === 1 && firstStatus !== 200) return new Response(null, { status: firstStatus });
     const type = policyTypes.find((type) => url.pathname === `/sell/account/v1/${type}_policy`);
     if (type)
       return Response.json({ total: 1, [`${type}Policies`]: [policyItem(type, changed && type === "payment")] });
@@ -367,7 +408,11 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
   const projector = services.projectors.find(
     ({ projectionName }) => projectionName === "platform-policy-document-projection",
   )!;
-  const publish = async (version: number, effectiveUntil: string | null = null) => {
+  const publish = async (
+    version: number,
+    effectiveUntil: string | null = null,
+    effectiveFrom = new Date(due - 86_400_000 + version * 1000).toISOString(),
+  ) => {
     const type = version === 1 ? "platform-policy.document.created" : "platform-policy.document.revised";
     const handler = projector.handlers[type]!;
     type Envelope = Parameters<typeof handler>[0];
@@ -386,7 +431,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
         schemaSummary: definition.schemaSummary,
         status: "active",
         value: definition.defaultValue,
-        effectiveFrom: new Date(due - 86_400_000 + version * 1000).toISOString(),
+        effectiveFrom,
         effectiveUntil,
         actorUserId: "usr_synthetic_controller",
       },
@@ -404,6 +449,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     cycle,
     writes,
     transport,
+    sendTimes,
     health,
     idle,
     barriers,
@@ -435,43 +481,47 @@ it.each(["current", "attention-required", "disconnected"] as const)(
   },
 );
 
-it.each(["fast", "slow"] as const)("settles a %s read inside the actual worker idle limit", async (mode) => {
-  const slow = mode === "slow";
-  const f = await fixture({ delay: slow ? 16_000 : 1_000 });
-  const pending = f.runner.runOnce();
-  await Promise.race([
-    f.firstReadStarted,
-    pending.then(() => {
-      throw new Error("Claim did not reach transport");
-    }),
-  ]);
-  await vi.advanceTimersByTimeAsync(slow ? 16_000 : 1_000);
-  await expect(pending).resolves.toMatchObject({ processed: 1 });
-  expect(f.transport).toHaveBeenCalledTimes(slow ? 1 : 4);
-  const signals = new Set(f.transport.mock.calls.map(([, options]) => options!.signal));
-  expect(signals.size).toBe(1);
-  const [signal] = signals;
-  expect(signal!.aborted).toBe(slow);
-  const complete = new Date(Date.parse((f.cycle.eligibility as { observedAt: string }).observedAt));
-  expect(complete.getTime() - due).toBe(slow ? 10_000 : 1_000);
-  expect(f.idle - (complete.getTime() - due)).toBeGreaterThanOrEqual(5_000);
-  expect(f.cycle.due_at.getTime()).toBe(complete.getTime() + (slow ? 60_000 : 86_400_000));
-  expect(append).toHaveBeenCalledExactlyOnceWith(
-    expect.anything(),
-    expect.objectContaining({
-      events: [
-        expect.objectContaining({
-          payload: expect.objectContaining({ result: slow ? "unknown" : "current", eligible: !slow }),
-        }),
-      ],
-    }),
-  );
-  expect(f.health).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ outcome: slow ? "failure" : "success" }),
-    expect.anything(),
-    append.mock.calls[0]![0],
-  );
-});
+it.each(["fast", "slow", "401", "503"] as const)(
+  "settles a %s read inside the actual worker idle limit",
+  async (mode) => {
+    const slow = mode === "slow";
+    const unknown = mode !== "fast";
+    const f = await fixture({ delay: slow ? 16_000 : 1_000, firstStatus: Number(mode) || 200 });
+    const pending = f.runner.runOnce();
+    await Promise.race([
+      f.firstReadStarted,
+      pending.then(() => {
+        throw new Error("Claim did not reach transport");
+      }),
+    ]);
+    await vi.advanceTimersByTimeAsync(slow ? 16_000 : 1_000);
+    await expect(pending).resolves.toMatchObject({ processed: 1 });
+    expect(f.transport).toHaveBeenCalledTimes(slow || mode === "401" ? 1 : 4);
+    const signals = new Set(f.transport.mock.calls.map(([, options]) => options!.signal));
+    expect(signals.size).toBe(1);
+    const [signal] = signals;
+    expect(signal!.aborted).toBe(slow);
+    const complete = new Date(Date.parse((f.cycle.eligibility as { observedAt: string }).observedAt));
+    expect(complete.getTime() - due).toBe(slow ? 10_000 : 1_000);
+    expect(f.idle - (complete.getTime() - due)).toBeGreaterThanOrEqual(5_000);
+    expect(f.cycle.due_at.getTime()).toBe(complete.getTime() + (unknown ? 60_000 : 86_400_000));
+    expect(append).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        events: [
+          expect.objectContaining({
+            payload: expect.objectContaining({ result: unknown ? "unknown" : "current", eligible: !unknown }),
+          }),
+        ],
+      }),
+    );
+    expect(f.health).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ outcome: unknown ? "failure" : "success" }),
+      expect.anything(),
+      append.mock.calls[0]![0],
+    );
+  },
+);
 
 it.each([0, 2])("refreshes the mounted policy once per revision with spent attempt %i", async (attempt) => {
   const f = await fixture({ attempt });
@@ -505,8 +555,8 @@ it.each(["beforeCredential", "afterCredential"] as const)(
   async (boundary) => {
     const f = await fixture();
     await f.publish(1);
-    const arrived = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
+    const arrived = barrier();
+    const resume = barrier();
     f.barriers[boundary] = async () => {
       arrived.resolve();
       await resume.promise;
@@ -561,4 +611,102 @@ it("does not start another read when the projected policy window ends in flight"
     attempt: 1,
     due_at: new Date(due),
   });
+});
+
+function expectUnsettled(f: Awaited<ReturnType<typeof fixture>>) {
+  expect(f.writes).not.toContain("settle");
+  expect(f.cycle).toMatchObject({ attempt: 1, due_at: new Date(due), lease_until: new Date(due + 60_000) });
+  expect(f.cycle.eligibility).toBeNull();
+  expect(append).not.toHaveBeenCalled();
+  expect(f.health).not.toHaveBeenCalled();
+}
+
+it.each(["expires", "becomes effective"])(
+  "never sends after a policy %s during an expired-cache lookup",
+  async (edge) => {
+    const f = await fixture();
+    const boundary = new Date(due + 1_500).toISOString();
+    if (edge === "expires") await f.publish(1, boundary);
+    else await f.publish(1, null, boundary);
+    f.barriers.policyCandidates = async (lock, lookup) => {
+      // The parent's one-second cache has expired before its second lookup in the credential leg.
+      if (lock === 2 && lookup === 2) vi.setSystemTime(due + 1_500);
+    };
+    f.barriers.beforeResponse = async (send) => {
+      if (send === 1) vi.setSystemTime(due + 1_000);
+      // A transaction-local snapshot can send read two while still inside the window, without a lookup.
+      if (send === 2) vi.setSystemTime(due + 1_500);
+    };
+    await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(Date.now()).toBe(due + 1_500);
+    expect(f.sendTimes[0]).toBe(0);
+    expect(f.sendTimes.filter((offset) => offset >= 1_500)).toEqual([]);
+    expectUnsettled(f);
+  },
+);
+
+it.each(["candidate lookup", "conditional write"])(
+  "does not settle across an effective window during the %s",
+  async (edge) => {
+    const f = await fixture();
+    await f.publish(1, new Date(due + 1_500).toISOString());
+    if (edge === "candidate lookup") {
+      f.barriers.policyCandidates = async (lock, lookup) => {
+        if (lock === 3 && lookup === 1) vi.setSystemTime(due + 1_500);
+      };
+    } else {
+      f.barriers.settleWrite = async () => {
+        vi.setSystemTime(due + 1_500);
+      };
+    }
+    await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(f.sendTimes).toEqual([0, 0, 0, 0]);
+    expectUnsettled(f);
+  },
+);
+
+it.each([60_000, 60_001])("does not send when the policy lock arrives at lease offset %i", async (releaseAt) => {
+  const f = await fixture();
+  f.barriers.beforeCredential = async () => {
+    vi.setSystemTime(due + 59_999);
+  };
+  f.barriers.policyLock = async (lock) => {
+    if (lock === 2) vi.setSystemTime(due + releaseAt);
+  };
+  await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+  expect(f.transport).not.toHaveBeenCalled();
+  expectUnsettled(f);
+
+  await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+  expect(f.transport).not.toHaveBeenCalled();
+  expect(f.writes).toEqual(["claim", "claim", "settle"]);
+  expect(f.cycle).toMatchObject({
+    attempt: 1,
+    schedule_generation: "1",
+    lease_id: null,
+    lease_until: null,
+    due_at: new Date(due + releaseAt + 60_000),
+    eligibility: { result: "unknown", eligible: false },
+  });
+  expect(append).toHaveBeenCalledTimes(1);
+  expect(f.health).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ sourceAttempt: 1, outcome: "failure" }),
+    expect.anything(),
+    append.mock.calls[0]![0],
+  );
+  await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+});
+
+it("sends and settles within a stable effective window just before lease expiry", async () => {
+  const f = await fixture();
+  await f.publish(1, new Date(due + 60_000).toISOString());
+  f.barriers.beforeCredential = async () => {
+    vi.setSystemTime(due + 59_999);
+  };
+  await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+  expect(f.sendTimes).toEqual([59_999, 59_999, 59_999, 59_999]);
+  expect(f.writes).toEqual(["revision", "claim", "settle"]);
+  expect(f.cycle.eligibility).toMatchObject({ result: "current", eligible: true });
+  expect(append).toHaveBeenCalledTimes(1);
+  expect(f.health).toHaveBeenCalledTimes(1);
 });

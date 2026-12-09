@@ -19,6 +19,7 @@ export function selectedLocationUrl(key: string): string {
   return `${origin}${locationPath}/${encodeURIComponent(key)}`;
 }
 export class EbaySelectedLocationAbsent extends Error {}
+export class EbaySetupAuthenticationDenied extends Error {}
 
 export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => {
   const response = await fetch(url, {
@@ -31,6 +32,7 @@ export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => 
       "Content-Language": "en-US",
     },
   });
+  if (response.status === 401) throw new EbaySetupAuthenticationDenied();
   if (response.status === 404 && url.startsWith(`${origin}${locationPath}/`)) {
     const document = record(await readEbayProviderJson(response, 65536, 404), ["errors"]);
     if (Array.isArray(document.errors) && document.errors.length === 1) {
