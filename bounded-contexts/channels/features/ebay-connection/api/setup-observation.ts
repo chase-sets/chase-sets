@@ -15,7 +15,9 @@ export async function observeSelectedSetup(
   baseline: SetupSelection,
   accessToken: string,
   read: SetupRead = readEbaySetupJson,
-  signal: AbortSignal = AbortSignal.timeout(20_000),
+  // The scheduled reader holds credential and Connection locks. Leave 5 s for cancellation and COMMIT
+  // before the platform worker's 15 s idle-in-transaction timeout.
+  signal: AbortSignal = AbortSignal.timeout(10_000),
 ): Promise<SellerSetupResult> {
   let remaining = maxReads;
   const boundedRead: SetupRead = async (url, token, deadline) => {

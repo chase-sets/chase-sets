@@ -48,7 +48,6 @@ describe("ebay-seller-setup-day-after", () => {
     "runs the main registry at the exact next due boundary: %s",
     async (mode) => {
       const input = censusInput("proof");
-      vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(at);
       let changed = false;
@@ -219,7 +218,7 @@ describe("ebay-seller-setup-day-after", () => {
         expect(reads).toHaveBeenCalledTimes(4);
       }
       expect(await events()).toEqual(beforeLifecycle);
-      expect(input.controlPlane.claimScheduledRunner).toHaveBeenCalledWith({ runnerName: name, intervalMs: 60_000 });
+      expect(input.controlPlane.claimScheduledRunner).not.toHaveBeenCalled();
     },
   );
 });

@@ -15,7 +15,7 @@ export const ebaySellerSetupReconciliationMigrations: readonly BcSchemaMigration
       setup_generation bigint NOT NULL CHECK (setup_generation BETWEEN 1 AND 9007199254740991),
       account_id text NOT NULL,
       selected_at timestamptz NOT NULL,
-      policy_version integer NOT NULL CHECK (policy_version > 0),
+      policy_revision text NOT NULL CHECK (policy_revision <> ''),
       schedule_generation bigint NOT NULL DEFAULT 1 CHECK (schedule_generation BETWEEN 1 AND 9007199254740991),
       attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
       due_at timestamptz NULL,

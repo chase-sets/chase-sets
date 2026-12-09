@@ -20,7 +20,7 @@
     },
     {
       "id": "channels.ebay-seller-setup-reconciliation",
-      "schedule": { "kind": "interval", "intervalMs": 60000 },
+      "schedule": { "kind": "dispatch" },
       "runnerExport": "createChannelsEbaySellerSetupReconciliationRunners",
       "group": "scheduled",
       "order": 103,

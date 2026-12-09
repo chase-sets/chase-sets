@@ -3,6 +3,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
+import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { context, fixture, owner, signal } from "./db-support";
 import { choice, location, policy, setupRead } from "./setup-fixtures";
 import { payload } from "../../credentials/tests/fixtures";
@@ -14,6 +15,7 @@ import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { healthDigest } from "../../connection-health/domain/identity";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbaySellerSetupReconciliation } from "../api/setup-reconciliation";
+import { ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
 import { createEbaySellerSetupReconciliationProjector } from "../read-model/setup-reconciliation-projection";
 import { readEbaySetupJson, type SetupRead } from "../api/setup-listing";
 import type { ChannelHealthObservation } from "../../connection-health/domain/contracts";
@@ -24,6 +26,16 @@ const cadence = 86400;
 const at = "2026-11-20T00:00:00.000Z";
 beforeEach(async () => {
   await f.db().query("TRUNCATE channels_ebay_seller_setup,channels_ebay_setup_cycles,channels_ebay_setup_lifecycle");
+  await f
+    .db()
+    .query("DELETE FROM platform_policy_document_history WHERE policy_key=$1", [
+      ebaySellerSetupReconciliationPolicy.policyKey,
+    ]);
+  await f
+    .db()
+    .query("DELETE FROM platform_policy_documents WHERE policy_key=$1", [
+      ebaySellerSetupReconciliationPolicy.policyKey,
+    ]);
 });
 
 async function harness() {
@@ -82,6 +94,26 @@ async function harness() {
     await handlers[event.eventType]!(toTransportEvent(event));
   };
   const events = async (streamId: string) => readCompleteStream(eventStore, { streamId });
+  const policies = createPolicyRuntime({ eventStore, db: f.db() });
+  async function publishPolicy(documentId?: string) {
+    const definition = ebaySellerSetupReconciliationPolicy;
+    const params = {
+      value: definition.defaultValue,
+      status: "active" as const,
+      effectiveFrom: now().toISOString(),
+      effectiveUntil: null,
+      actorUserId: "usr_synthetic_controller",
+    };
+    const published = documentId
+      ? await policies.revisePolicyDocument(definition, documentId, params, context())
+      : await policies.createPolicyDocument(definition, params, context());
+    const event = (await events(`platform-policy.document-${published.documentId}`)).at(-1)!;
+    await policies.projectors[0].handlers[event.eventType]!(toTransportEvent(event));
+    return {
+      documentId: published.documentId,
+      revision: JSON.stringify([published.documentId, String(published.version)]),
+    };
+  }
   const selectGeneration = async (previous = 0) => {
     await select(target, choice(previous), context());
     const lifecycle = await events(connectionStream);
@@ -103,11 +135,11 @@ async function harness() {
         setup_generation: string;
         schedule_generation: string;
         attempt: number;
-        policy_version: number;
+        policy_revision: string;
         due_at: Date | null;
         retired: boolean;
       }>(
-        `SELECT setup_generation,schedule_generation,attempt,policy_version,due_at,retired
+        `SELECT setup_generation,schedule_generation,attempt,policy_revision,due_at,retired
       FROM channels_ebay_setup_cycles WHERE connection_id=$1 ORDER BY setup_generation`,
         [connectionId],
       )
@@ -136,6 +168,7 @@ async function harness() {
     selectGeneration,
     start,
     disconnect,
+    publishPolicy,
     observations,
     facts,
     connections,
@@ -209,19 +242,21 @@ describe("ebay-seller-setup-schedule", () => {
 
   it("pins CAS attempts, retry identity, exhaustion, and both policy revision boundaries", async () => {
     const h = await harness();
+    const runner = h.runner();
     await h.start();
     h.advance(-1);
-    expect(await h.runner({ policyVersion: 2 }).sweep()).toBe(0);
-    expect(await h.rows()).toMatchObject([{ policy_version: 2, schedule_generation: "2", attempt: 0 }]);
+    const first = await h.publishPolicy();
+    expect(await runner.sweep()).toBe(0);
+    expect(await h.rows()).toMatchObject([{ policy_revision: first.revision, schedule_generation: "2", attempt: 0 }]);
     h.advance(1);
     h.read.mockRejectedValue(new Error("synthetic incomplete"));
+    let revision = first.revision;
     for (const [index, backoff] of [60, 300, 1800, 7200, cadence].entries()) {
-      const version = index < 2 ? 2 : 3;
-      const runner = h.runner({ policyVersion: version });
+      if (index === 2) revision = (await h.publishPolicy(first.documentId)).revision;
       expect(await runner.sweep()).toBe(1);
       expect(await h.rows()).toMatchObject([
         {
-          policy_version: version,
+          policy_revision: revision,
           schedule_generation: index < 2 ? "2" : index < 4 ? "3" : "4",
           attempt: index < 4 ? index + 1 : 0,
           due_at: new Date(h.now().getTime() + backoff * 1000),
@@ -232,27 +267,20 @@ describe("ebay-seller-setup-schedule", () => {
       h.advance(1);
     }
     const observations = await h.observations();
-    const expectedId = (version: number, generation: number) =>
-      healthDigest([
-        "ebay-seller-setup",
-        h.target.connectionId,
-        1,
-        `channels.ebay-seller-setup-reconciliation/v${version}`,
-        generation,
-      ]);
+    const expectedId = (policyRevision: string, generation: number) =>
+      healthDigest(["ebay-seller-setup", h.target.connectionId, 1, policyRevision, generation]);
     expect(observations.map((entry) => [entry.sourceAttempt, entry.sourceWorkId])).toEqual([
-      [1, expectedId(2, 2)],
-      [2, expectedId(2, 2)],
-      [3, expectedId(3, 3)],
-      [4, expectedId(3, 3)],
-      [5, expectedId(3, 3)],
+      [1, expectedId(first.revision, 2)],
+      [2, expectedId(first.revision, 2)],
+      [3, expectedId(revision, 3)],
+      [4, expectedId(revision, 3)],
+      [5, expectedId(revision, 3)],
     ]);
-    expect(await h.runner({ policyVersion: 2 }).sweep()).toBe(0);
     h.read.mockImplementation(setupRead);
-    expect(await h.runner({ policyVersion: 3 }).sweep()).toBe(1);
+    expect(await runner.sweep()).toBe(1);
     expect((await h.observations()).at(-1)).toMatchObject({
       sourceAttempt: 1,
-      sourceWorkId: expectedId(3, 4),
+      sourceWorkId: expectedId(revision, 4),
       outcome: "success",
     });
   });
@@ -262,10 +290,11 @@ describe("ebay-seller-setup-schedule", () => {
     await h.start();
     const old = h.runner();
     const claim = (await old.claim(h.target))!;
-    const revised = h.runner({ policyVersion: 2 });
-    expect(await revised.sweep()).toBe(0);
+    await h.publishPolicy();
     expect(await old.process(claim)).toBe(false);
     expect(await h.facts()).toHaveLength(0);
+    const revised = h.runner();
+    expect(await revised.sweep()).toBe(0);
     h.advance(60);
     expect(await revised.sweep()).toBe(1);
     expect(await revised.sweep()).toBe(0);

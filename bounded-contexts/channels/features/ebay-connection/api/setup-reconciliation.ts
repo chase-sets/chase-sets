@@ -7,7 +7,6 @@ import { EbayConnectionError } from "../domain/oauth";
 import { EbaySetupError } from "../domain/setup-material";
 import {
   channelSellerSetupEligibilityCodec,
-  ebaySellerSetupPolicyVersion,
   sellerSetupWorkId,
   type ChannelSellerSetupEligibility,
   type EbaySellerSetupReconciliationAdmission,
@@ -17,11 +16,12 @@ import { readSetupSelection } from "../read-model/setup-selection";
 import {
   createSellerSetupSchedule,
   lockCurrentSetup,
+  lockSellerSetupPolicy,
   type SetupClaim,
 } from "../read-model/setup-reconciliation-schedule";
 import type { SetupTarget } from "../read-model/setup-reconciliation-connection";
 import type { EbayConnectionServices } from "./runtime";
-import type { SetupRead } from "./setup-listing";
+import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 import { observeSelectedSetup } from "./setup-observation";
 
 export function createEbaySellerSetupReconciliation(
@@ -33,12 +33,11 @@ export function createEbaySellerSetupReconciliation(
     admission?: EbaySellerSetupReconciliationAdmission;
     read?: SetupRead;
     now?: () => Date;
-    policyVersion?: number;
   }>,
 ) {
   const now = deps.now ?? (() => new Date());
-  const policyVersion = deps.policyVersion ?? ebaySellerSetupPolicyVersion;
-  const schedule = createSellerSetupSchedule(deps.db, now, policyVersion);
+  const schedule = createSellerSetupSchedule(deps.db, now);
+  const read = deps.read ?? readEbaySetupJson;
   const admission = deps.admission;
   function admitted(target: SetupTarget) {
     return (
@@ -52,7 +51,7 @@ export function createEbaySellerSetupReconciliation(
     return admitted(target) ? schedule.claim(target) : null;
   }
   async function process(work: SetupClaim): Promise<boolean> {
-    if (!admitted(work.target) || work.policyVersion !== policyVersion) return false;
+    if (!admitted(work.target)) return false;
     let result: SellerSetupResult | null = "unknown";
     if (!work.recovered) {
       try {
@@ -67,7 +66,19 @@ export function createEbaySellerSetupReconciliation(
             baseline.setupGeneration !== work.setupGeneration
           )
             return "unknown";
-          return observeSelectedSetup(baseline, material.accessToken, deps.read);
+          const readRevision = await lockSellerSetupPolicy(db);
+          if ((await readRevision(now())) !== work.policyRevision) return null;
+          let stale = false;
+          const observed = await observeSelectedSetup(baseline, material.accessToken, async (url, token, signal) => {
+            // An already-projected policy window can change without a new write while we page.
+            if (stale || (await readRevision(now())) !== work.policyRevision) {
+              stale = true;
+              throw new Error("seller-setup-policy-changed");
+            }
+            signal.throwIfAborted();
+            return read(url, token, signal);
+          });
+          return stale ? null : observed;
         });
       } catch (error) {
         if (
@@ -86,7 +97,9 @@ export function createEbaySellerSetupReconciliation(
     return withPgTransaction(deps.db, async (db) => {
       const connection = await lockCurrentSetup(db, work.target, work.setupGeneration);
       if (!connection) return false;
+      const readRevision = await lockSellerSetupPolicy(db);
       const completedAt = now();
+      if ((await readRevision(completedAt)) !== work.policyRevision) return false;
       const fact: ChannelSellerSetupEligibility = {
         schemaVersion: "ChannelSellerSetupEligibility/v1",
         connectionId: work.target.connectionId,
@@ -121,7 +134,7 @@ export function createEbaySellerSetupReconciliation(
             sourceWorkId: sellerSetupWorkId(
               work.target.connectionId,
               work.setupGeneration,
-              work.policyVersion,
+              work.policyRevision,
               work.scheduleGeneration,
             ),
             sourceAttempt: work.attempt,

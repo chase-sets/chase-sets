@@ -2,7 +2,7 @@ import { createProjectionHandlerSet, type ProjectorHandlerMap } from "@chase-set
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
 import { ebaySellerSetupSelectedCodec } from "../domain/setup-selection";
-import { ebaySellerSetupPolicyVersion, ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
+import { ebaySellerSetupFallbackRevision, ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
 import { lockSetupConnection, readFirstSetupActivation } from "./setup-reconciliation-connection";
 
 export function createEbaySellerSetupReconciliationProjector(pool: PgTransactionalPool) {
@@ -27,7 +27,7 @@ export function createEbaySellerSetupReconciliationProjector(pool: PgTransaction
         const superseded = latest > data.setupGeneration;
         if (!superseded) await retire(db, data.connectionId);
         await db.query(
-          `INSERT INTO channels_ebay_setup_cycles (connection_id, setup_generation, account_id, selected_at, policy_version, due_at, retired)
+          `INSERT INTO channels_ebay_setup_cycles (connection_id, setup_generation, account_id, selected_at, policy_revision, due_at, retired)
             SELECT connection_id,$2,$3,$4,$5,
               CASE WHEN NOT (disconnected OR $7) AND first_activated_at IS NOT NULL
                 THEN GREATEST(first_activated_at,$4::timestamptz) + $6 * interval '1 second' END,
@@ -39,7 +39,7 @@ export function createEbaySellerSetupReconciliationProjector(pool: PgTransaction
             data.setupGeneration,
             connection.accountId,
             envelope.timing.occurredAt,
-            ebaySellerSetupPolicyVersion,
+            ebaySellerSetupFallbackRevision,
             cadence,
             superseded,
           ],

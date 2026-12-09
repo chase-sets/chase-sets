@@ -118,11 +118,11 @@ it("pins the controller tuple, work identity and the closed eligibility discrimi
   expect(() =>
     ebaySellerSetupReconciliationPolicy.decodeValue({ ...defaultValue, retryBackoffSeconds: [1, 2, 3, 4] }),
   ).toThrow();
-  const firstWork = sellerSetupWorkId(baseline.connectionId, 1, 1, 1);
+  const firstWork = sellerSetupWorkId(baseline.connectionId, 1, "fallback", 1);
   expect([
-    sellerSetupWorkId(baseline.connectionId, 1, 2, 1),
-    sellerSetupWorkId(baseline.connectionId, 1, 1, 2),
-    sellerSetupWorkId(baseline.connectionId, 2, 1, 1),
+    sellerSetupWorkId(baseline.connectionId, 1, '["pol_synthetic","2"]', 1),
+    sellerSetupWorkId(baseline.connectionId, 1, "fallback", 2),
+    sellerSetupWorkId(baseline.connectionId, 2, "fallback", 1),
   ]).not.toContain(firstWork);
   expect(
     [1, 2, 3, 4, 5].map((n) => (sellerSetupNextSchedule("unknown", n, at).dueAt.getTime() - at.getTime()) / 1000),

@@ -24,7 +24,7 @@ const recoveryRunner = {
 const sellerSetupRunner = {
   name: "channels.ebay-seller-setup-reconciliation",
   lease: "job:channels.ebay-seller-setup-reconciliation",
-  intervalMs: 60_000,
+  intervalMs: null,
 };
 type RunnerCensus = Record<
   keyof (typeof baseline.profiles)["proof:enabled"],
@@ -146,7 +146,7 @@ describe("static worker job registry", () => {
     expect(channels.manifest.scheduledJobs).toContainEqual(
       expect.objectContaining({
         id: sellerSetupRunner.name,
-        schedule: { kind: "interval", intervalMs: 60_000 },
+        schedule: { kind: "dispatch" },
       }),
     );
     const { module: channelsModule } = await import("@chase-sets/channels");
@@ -166,7 +166,6 @@ describe("static worker job registry", () => {
         },
       },
     );
-    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
     const runners = createPlatformWorkerJobComposition(
       { ...input, services: { ...input.services, channels: services } },
       censusRetention,
@@ -175,6 +174,7 @@ describe("static worker job registry", () => {
     expect(runner).toBeDefined();
     await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 0 });
     expect(denied).not.toHaveBeenCalled();
+    expect(input.controlPlane.claimScheduledRunner).not.toHaveBeenCalled();
     const omitted = registry.map((entry) =>
       entry.contextName !== "channels"
         ? entry

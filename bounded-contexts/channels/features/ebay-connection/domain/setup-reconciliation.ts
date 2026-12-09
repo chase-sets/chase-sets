@@ -27,8 +27,7 @@ export const ebaySellerSetupReconciliationPolicy = definePolicy({
   },
 });
 
-export const ebaySellerSetupPolicyVersion = 1;
-export const ebaySellerSetupSweepIntervalMs = 60_000;
+export const ebaySellerSetupFallbackRevision = "fallback";
 export type SellerSetupResult = "current" | "attention-required" | "unknown";
 export type ChannelSellerSetupEligibility = Readonly<{
   schemaVersion: "ChannelSellerSetupEligibility/v1";
@@ -95,16 +94,10 @@ export const channelSellerSetupEligibilityCodec: DomainEventCodec<EligibilityObs
 export function sellerSetupWorkId(
   connectionId: string,
   setupGeneration: number,
-  policyVersion: number,
+  policyRevision: string,
   scheduleGeneration: number,
 ) {
-  return healthDigest([
-    "ebay-seller-setup",
-    connectionId,
-    setupGeneration,
-    `${ebaySellerSetupReconciliationPolicy.policyKey}/v${policyVersion}`,
-    scheduleGeneration,
-  ]);
+  return healthDigest(["ebay-seller-setup", connectionId, setupGeneration, policyRevision, scheduleGeneration]);
 }
 
 export function sellerSetupNextSchedule(result: SellerSetupResult, attempt: number, completedAt: Date) {
