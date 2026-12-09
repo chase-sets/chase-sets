@@ -191,7 +191,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
     ),
     safely("platform-deploy-runs", () =>
-      fetchWorkflowRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
+      fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
     ),
     safely("ephemeral-verification-runs", () =>
       fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
@@ -1444,16 +1444,16 @@ function summarizeWindow(source, window, policy) {
   const pulls = selectByWindow(source.pulls, window, (pull) => pull.updatedAt ?? pull.createdAt);
   const platformRuns = selectByWindow(source.platformPrRuns, window, runTimestamp);
   const dispatchRuns = selectByWindow(source.dispatchRuns, window, runTimestamp);
-  const deployRuns = selectByWindow(source.deployRuns, window, runTimestamp);
+  const deployRuns = selectByWindow(source.deployRuns, window, deployAttemptTimestamp);
   const ephemeralRuns = selectByWindow(source.ephemeralRuns, window, runTimestamp);
   const circuits = selectByWindow(source.circuits, window, circuitTimestamp);
   const lastNSeries = [
-    platformRuns.filter((run) => run.event === "pull_request"),
-    platformRuns.filter((run) => run.event === "merge_group"),
-    dispatchRuns,
-    deployRuns.filter((run) => run.event === "workflow_dispatch"),
-    ephemeralRuns,
-  ].map((values) => selectMetricSeries(values, window, runTimestamp));
+    [platformRuns.filter((run) => run.event === "pull_request"), runTimestamp],
+    [platformRuns.filter((run) => run.event === "merge_group"), runTimestamp],
+    [dispatchRuns, runTimestamp],
+    ...deployScopeSeries(deployRuns),
+    [ephemeralRuns, runTimestamp],
+  ].map(([values, timestamp]) => selectMetricSeries(values, window, timestamp).map(timestamp));
   const bounds = window.kind === "last-n" ? deriveLastNBounds(window.end, window.limit, lastNSeries) : window;
   const failureSignatures = summarizeFailureSignatures(selectMetricSeries(circuits, window, circuitTimestamp));
   const prs = summarizePullRequests(pulls, platformRuns, policy.collection.generatedPaths, window);
@@ -1680,7 +1680,7 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
   const recoveryRuns = deployRuns.filter(
     (run) => platformDeployRunScope(run) === "staging-only" && !hasProductionReleaseArtifact(run),
   );
-  const actualRuns = selectMetricSeries(fullRuns, window, runTimestamp);
+  const actualRuns = selectMetricSeries(fullRuns, window, deployAttemptTimestamp);
   const actualOutcomes = actualRuns.map((run) => actualReleaseOutcome(run));
   const actualCounts = countBy(actualOutcomes, (entry) => entry.outcome);
   const actualNumerator = sumOutcomes(actualCounts, SUCCESS_OUTCOMES);
@@ -1690,7 +1690,7 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
     selectMetricSeries(
       [...fullRuns, ...recoveryRuns.filter((run) => stagingRecoveryEvidence(run))],
       window,
-      runTimestamp,
+      deployAttemptTimestamp,
     ),
     "staging",
   );
@@ -2018,6 +2018,7 @@ export function renderDeliveryHealthMarkdown(record) {
   lines.push(
     "",
     "PR CI timing uses exact completed attempt durations grouped by latest attempt start. An incomplete timing cohort has no percentile.",
+    "Deploy evidence windows use the latest attempt start, not edits to the workflow run row.",
     "",
     "### Advisory qualification evidence",
     "",
@@ -2452,13 +2453,18 @@ async function collectPartitionedHistory({ end, maxPages, read, identity, create
   return (await visit(0, Math.floor(Date.parse(end) / 1000))).values;
 }
 
-function selectCollectedWindow(values, window, series) {
+function selectCollectedWindow(
+  values,
+  window,
+  series,
+  rollingTimestamp = (value) => value.updatedAt ?? runTimestamp(value),
+) {
   const selected = new Set();
   for (const [cohort, timestamp] of series) {
     for (const value of selectMetricSeries(cohort, { kind: "last-n", limit: window.limit, end: window.end }, timestamp))
       selected.add(value);
   }
-  return values.filter((value) => selected.has(value) || inBounds(value.updatedAt ?? runTimestamp(value), window));
+  return values.filter((value) => selected.has(value) || inBounds(rollingTimestamp(value), window));
 }
 
 function sameRepositoryPath(actualPath, expectedPath, repositoryIds) {
@@ -2617,6 +2623,21 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency) {
 
 async function fetchWorkflowRuns(client, workflow, window, maxPages) {
   return selectWorkflowActivity(await fetchWorkflowRunHistory(client, workflow, window.end, maxPages), window);
+}
+
+async function fetchPlatformDeployRuns(client, workflow, window, maxPages) {
+  const runs = (await fetchWorkflowRunHistory(client, workflow, window.end, maxPages)).filter(
+    (run) => run.event === "workflow_dispatch",
+  );
+  if (runs.some((run) => !deployAttemptTimestamp(run))) throw new Error("deploy_attempt_start_unavailable");
+  // Before opening jobs or artifacts, retain independent full, recovery and unknown-scope
+  // candidates. The enrichment step can still reject scope; a title alone is not deployment proof.
+  return selectCollectedWindow(runs, window, deployScopeSeries(runs), deployAttemptTimestamp);
+}
+
+function deployScopeSeries(runs) {
+  const byScope = Map.groupBy(runs, (run) => platformDeployRunScope(run, []));
+  return [...byScope.values()].map((group) => [group, deployAttemptTimestamp]);
 }
 
 async function fetchWorkflowRunHistory(client, workflow, end, maxPages) {
@@ -3106,7 +3127,7 @@ function selectMetricSeries(values, window, timestamp) {
 }
 
 function deriveLastNBounds(end, limit, groups) {
-  const timestamps = groups.flat().map(runTimestamp).filter(Boolean).sort();
+  const timestamps = groups.flat().filter(Boolean).sort();
   return {
     kind: "last-n",
     limit,
@@ -3121,6 +3142,14 @@ function circuitTimestamp(circuit) {
 
 function runTimestamp(run) {
   return run.updated_at ?? run.completedAt ?? run.created_at ?? run.createdAt ?? null;
+}
+
+function deployAttemptTimestamp(run) {
+  const started = normalizeIso(run.run_started_at ?? run.runStartedAt);
+  const attempt = run.run_attempt ?? run.runAttempt ?? 1;
+  // A first attempt can be skipped or cancelled without a start. The original run creation
+  // says nothing about a rerun, so never use it to place a later attempt in the window.
+  return started ?? (attempt === 1 ? normalizeIso(run.created_at ?? run.createdAt) : null);
 }
 
 function inBounds(value, bounds) {

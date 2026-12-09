@@ -1969,6 +1969,68 @@ describe("canonical advisory collection", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
+  it.each([false, true])(
+    "enriches deploy attempt starts without treating late metadata edits as deployments (missing rerun start: %s)",
+    async (missingRerunStart) => {
+      const fixture = qualificationTransport({ disabled: true });
+      const old = deployRun(26129505326, "success", {
+        created_at: "2026-05-19T22:36:37Z",
+        run_started_at: "2026-05-19T22:36:37Z",
+        updated_at: "2026-07-21T11:59:00Z",
+      });
+      const rerun = deployRun(29129505326, "success", {
+        created_at: "2026-05-18T13:00:00Z",
+        run_started_at: missingRerunStart ? null : "2026-07-18T13:00:00Z",
+        updated_at: "2026-07-18T13:03:00Z",
+        run_attempt: 2,
+      });
+      const recovery = deployRun(30129505326, "success", {
+        created_at: "2026-07-21T10:00:00Z",
+        run_started_at: "2026-07-21T10:01:00Z",
+        updated_at: "2026-07-21T10:03:00Z",
+        display_title: "Platform Deploy (staging recovery only)",
+      });
+      const deployReads = [];
+      const { record } = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          publicationMode: "hourly",
+          updateIssues: false,
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const path = new URL(input).pathname;
+            if (path.endsWith("/workflows/platform-production.yml/runs"))
+              return Response.json({ total_count: 3, workflow_runs: [old, rerun, recovery] });
+            const match = /\/actions\/runs\/(\d+)\/(jobs|artifacts)$/.exec(path);
+            if (match) {
+              const [, id, endpoint] = match;
+              deployReads.push(`${id}/${endpoint}`);
+              if (endpoint === "jobs")
+                return Response.json({
+                  total_count: 1,
+                  jobs: [{ id: Number(id), name: "Deploy Staging", conclusion: "success" }],
+                });
+              return Response.json({ total_count: 0, artifacts: [] });
+            }
+            return fixture.fetchImpl(input, request);
+          },
+        },
+        { policy: { ...policy, windows: { ...policy.windows, lastN: 1 } } },
+      );
+      expect(record.query.sourceRunIds.platformDeploy).toEqual(missingRerunStart ? [] : [rerun.id, recovery.id]);
+      expect(record.windows.rolling24h.releases.actual.runCount).toBe(0);
+      expect(record.windows.rolling7d.releases.actual.runCount).toBe(missingRerunStart ? 0 : 1);
+      expect(record.windows.lastN.releases.actual.runCount).toBe(missingRerunStart ? 0 : 1);
+      expect(record.completeness.reasons.includes("source:platform-deploy-runs")).toBe(missingRerunStart);
+      expect(deployReads.sort()).toEqual(
+        missingRerunStart
+          ? []
+          : [`${rerun.id}/artifacts`, `${rerun.id}/jobs`, `${recovery.id}/artifacts`, `${recovery.id}/jobs`],
+      );
+    },
+  );
+
   it("partitioned history reconciles exact parents split by the page policy", async () => {
     const end = Date.parse(qualificationCheckedAt);
     const runs = Array.from({ length: 201 }, (_, index) => {
