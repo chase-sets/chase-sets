@@ -835,6 +835,52 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     expect(await readdir(options.runnerTemp)).toEqual([]);
   });
 
+  it.each([
+    ["null", "backend-identity"],
+    ["{}", "backend-identity"],
+    ["{", "backend-read"],
+  ])("classifies backend document %s as %s without writes", async (json, stage) => {
+    const options = databaseFixture(41);
+    const commandOutput = vi.fn();
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+      readBackend: async () => JSON.parse(json),
+      listDatabaseClusters: async () => [],
+      commandOutput,
+    });
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: [`Preview Terraform database binding could not be verified (${stage}).`],
+    });
+    expect(commandOutput).not.toHaveBeenCalled();
+    expect(await readdir(options.runnerTemp)).toEqual([]);
+  });
+
+  it("classifies a non-default Terraform workspace before reading the backend", async () => {
+    const options = databaseFixture(41);
+    const readBackend = vi.fn();
+    const commandOutput = vi.fn();
+    vi.stubEnv("TF_WORKSPACE", "synthetic-private-workspace");
+    try {
+      const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+        readBackend,
+        listDatabaseClusters: async () => [],
+        commandOutput,
+      });
+      expect(record).toMatchObject({
+        result: "failure",
+        action: "not-evaluated",
+        errors: ["Preview Terraform database binding could not be verified (terraform-environment)."],
+      });
+      expect(JSON.stringify(record)).not.toContain("synthetic-private-workspace");
+      expect(readBackend).not.toHaveBeenCalled();
+      expect(commandOutput).not.toHaveBeenCalled();
+      expect(await readdir(options.runnerTemp)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not issue Terraform commands without a proof path for import or proof file for apply", async () => {
     const options = databaseFixture(41);
     const commandOutput = vi.fn();

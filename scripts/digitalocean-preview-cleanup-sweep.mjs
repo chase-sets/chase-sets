@@ -1564,8 +1564,9 @@ function previewDatabaseTerraform(options, dependencies) {
   const terraform = (args, timeout) => output("terraform", [`-chdir=${directory}`, ...args], { env, timeout });
   const pull = async (onStage) => {
     onStage?.("backend-read");
-    const { backend } = await readBackend(join(directory, ".terraform", "terraform.tfstate"));
+    const document = await readBackend(join(directory, ".terraform", "terraform.tfstate"));
     onStage?.("backend-identity");
+    const backend = document?.backend;
     const config = backend?.config;
     if (
       backend?.type !== "s3" ||
