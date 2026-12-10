@@ -106,7 +106,7 @@ it.skipIf(binary === undefined)(
       method = "GET",
     }: {
       query: string;
-    items: readonly Record<string, unknown>[];
+      items: readonly Record<string, unknown>[];
       total: number;
       actor: Actor;
       method?: "GET" | "HEAD";
