@@ -110,17 +110,25 @@ async fn main() {
                 status,
                 "{method} {name}"
             );
-            for (header, key) in [
-                (header::CONTENT_TYPE, "contentType"),
-                (header::CACHE_CONTROL, "cacheControl"),
+            let expected_cache = if status == 200 {
+                case["cacheControl"].as_str()
+            } else {
+                // Corten's default adds a private, non-reusable cache policy
+                // where the incumbent error handler sends no cache header.
+                assert!(case["cacheControl"].is_null(), "{method} {name}");
+                Some("private, no-cache")
+            };
+            for (header, expected) in [
+                (header::CONTENT_TYPE, case["contentType"].as_str()),
+                (header::CACHE_CONTROL, expected_cache),
             ] {
                 assert_eq!(
                     response
                         .headers()
-                        .get(header)
+                        .get(&header)
                         .map(|value| value.to_str().unwrap()),
-                    case[key].as_str(),
-                    "{method} {name} {key}"
+                    expected,
+                    "{method} {name} {header}"
                 );
             }
             let body = response.into_body().collect().await.unwrap().to_bytes();
