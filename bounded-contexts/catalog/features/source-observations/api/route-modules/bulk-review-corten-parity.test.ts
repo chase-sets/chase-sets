@@ -222,6 +222,15 @@ type ReaderResult = Awaited<ReturnType<SourceObservationBulkJobReader>>;
 const catalogMount = (...arguments_: Parameters<typeof mountBulkStatus>) =>
   new Hono().route("/api/catalog", mountBulkStatus(...arguments_)).onError(errorHandler);
 
+async function withQuietErrorLog(request: () => Response | Promise<Response>) {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    return await request();
+  } finally {
+    logged.mockRestore();
+  }
+}
+
 it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted Hono response: $name", async (entry) => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
   const reads: { sql: string; parameters: readonly unknown[] }[] = [];
@@ -236,10 +245,7 @@ it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted H
   const actor = entry.anonymous ? null : { ...viewOnlyActor, permissions: entry.permissions ?? ["catalog.view"] };
   const method = entry.method ?? "GET";
   const path = fullPrefix + entry.suffix;
-  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const original = await catalogMount(db, actor)
-    .request(path, { method, headers: spoofed })
-    .finally(() => logged.mockRestore());
+  const original = await withQuietErrorLog(() => catalogMount(db, actor).request(path, { method, headers: spoofed }));
   expect(original.status).toBe(entry.status);
   expect(reads).toHaveLength(entry.replies.length);
   const wireBody = await original.text();
@@ -289,10 +295,7 @@ it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted H
   }
 
   reads.length = 0;
-  const rollbackLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const restored = await catalogMount(db, actor)
-    .request(path, { method, headers: spoofed })
-    .finally(() => rollbackLog.mockRestore());
+  const restored = await withQuietErrorLog(() => catalogMount(db, actor).request(path, { method, headers: spoofed }));
   expect(restored.status).toBe(original.status);
   expect(await restored.text()).toBe(wireBody);
   expect(reads).toStrictEqual((actual as { reads: typeof reads }).reads);
@@ -305,10 +308,9 @@ it("does not fall back to the old reader if the selected transport fails", async
   const incumbent = vi.fn(async () => {
     throw new Error("Incumbent must not run.");
   });
-  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const response = await catalogMount({ query: incumbent }, viewOnlyActor, reader)
-    .request(fullPrefix + outcomePath)
-    .finally(() => logged.mockRestore());
+  const response = await withQuietErrorLog(() =>
+    catalogMount({ query: incumbent }, viewOnlyActor, reader).request(fullPrefix + outcomePath),
+  );
   expect(reader).toHaveBeenCalledOnce();
   expect(incumbent).not.toHaveBeenCalled();
   expect(response.status).toBe(500);
