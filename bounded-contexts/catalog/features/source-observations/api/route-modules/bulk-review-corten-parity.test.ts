@@ -246,6 +246,20 @@ const cases: Scenario[] = [
     status: 200,
   },
   {
+    name: "failed list prefers the literal scope key over an earlier encoded spelling",
+    failedCandidates: true,
+    suffix: "?scopeRecord%49d=foreign&scopeRecordId=scope_fixture",
+    replies: [[]],
+    status: 200,
+  },
+  {
+    name: "failed list does not substitute an encoded scope for a bare literal key",
+    failedCandidates: true,
+    suffix: "?scopeRecord%49d=scope_fixture&scopeRecordId",
+    replies: [],
+    status: 400,
+  },
+  {
     name: "failed list HEAD reads the same scoped query without a body",
     failedCandidates: true,
     suffix: "?scopeRecordId=scope_fixture",

@@ -38,10 +38,20 @@ impl<'a> ListQuery<'a> {
 }
 
 pub(crate) fn failed_scope(raw: &str) -> Option<Cow<'_, str>> {
-    raw.split('&').find_map(|pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (query_component(key) == "scopeRecordId").then(|| query_component(value))
-    })
+    // Hono's single-key lookup prefers a literal key before its decoded scan.
+    // The bulk active route instead reads the whole parameter map.
+    let pairs = raw
+        .split('&')
+        .map(|pair| pair.split_once('=').unwrap_or((pair, "")));
+    pairs
+        .clone()
+        .find(|(key, _)| *key == "scopeRecordId")
+        .or_else(|| {
+            pairs
+                .clone()
+                .find(|(key, _)| query_component(key) == "scopeRecordId")
+        })
+        .map(|(_, value)| query_component(value))
 }
 
 fn query_component(value: &str) -> Cow<'_, str> {
