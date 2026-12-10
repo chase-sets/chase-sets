@@ -481,7 +481,13 @@ it.skipIf(mergeCandidateWireBinary === undefined)(
     const query = vi.fn(async (sql: string) => ({
       rows: sql.startsWith("SELECT COUNT(") ? [{ count: "3" }] : [{ candidate_id: "synthetic", stale_at: null }],
     }));
-    await compareMergeCandidates({ query }, mergeCandidateWireBinary, "?limit=1", { ids: ["synthetic"], total: 3 }, true);
+    await compareMergeCandidates(
+      { query },
+      mergeCandidateWireBinary,
+      "?limit=1",
+      { ids: ["synthetic"], total: 3 },
+      true,
+    );
     expect(query).toHaveBeenCalledTimes(6);
   },
 );
@@ -525,7 +531,11 @@ it.skipIf(config === undefined)(
           await compareDetail(db, config.detail, " obs'/missing ", 404);
           await seedMergeCandidates(db);
           const [firstCandidate] = await compareMergeCandidates(
-            db, config.mergeCandidateWire, "?search=A%25_B&limit=1", { ids: ["cand-a"], total: 2 }, true,
+            db,
+            config.mergeCandidateWire,
+            "?search=A%25_B&limit=1",
+            { ids: ["cand-a"], total: 2 },
+            true,
           );
           expect(firstCandidate).toMatchObject({
             identity_json: {
