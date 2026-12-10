@@ -1,3 +1,4 @@
+import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import { Hono } from "hono";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
@@ -107,11 +108,22 @@ function mount(
 ) {
   const getParent = vi.fn<CatalogSyncRunJobStore["get"]>().mockResolvedValue(storedParent);
   const getChild = vi.fn<SourceObservationIntegrationJobStore["get"]>().mockResolvedValue(storedChild);
+  const db = {
+    query() {
+      throw new Error("The mounted read may use only its two recording store methods.");
+    },
+  };
+  const tables = {
+    jobsTable: "catalog_source_observation_integration_durable_jobs",
+    eventsTable: "catalog_source_observation_integration_job_events",
+  };
+  const parentStore: CatalogSyncRunJobStore = createPostgresDurableJobStore(db, tables);
+  const childStore: SourceObservationIntegrationJobStore = createPostgresDurableJobStore(db, tables);
   const { services } = createCatalogScopeSyncStateRuntime({
     // Only the two recording reads are installed; the fixture has no DB or provider capability.
     deps: {} as Parameters<typeof createCatalogScopeSyncStateRuntime>[0]["deps"],
-    catalogSyncRunStore: { get: getParent } as CatalogSyncRunJobStore,
-    integrationJobStore: { get: getChild } as SourceObservationIntegrationJobStore,
+    catalogSyncRunStore: { ...parentStore, get: getParent },
+    integrationJobStore: { ...childStore, get: getChild },
     profileVersions: staticCatalogProviderIntegrationProfileVersions,
     rolloutControlPolicy: createCatalogIntegrationRolloutControlPolicy(),
     providerAdapterRegistry: new ProviderAdapterRegistry([]),
