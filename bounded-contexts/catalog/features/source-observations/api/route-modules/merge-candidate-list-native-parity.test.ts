@@ -49,98 +49,117 @@ function observe(
   return JSON.parse(outcome.stdout);
 }
 
-it.skipIf(binary === undefined)("matches mounted, read-only Catalog merge candidate plans and replies in Rust", async () => {
-  const cases = [
-    { query: "", parameters: [], page: [50, 0], items: [sample], total: 5 },
-    {
-      query:
-        "?status=ready&status=promoted&syncRunId=%20run%20&identityFingerprint=f&scopeRecordId=scope&matchedCatalogItemId=cat&search=%20a%25_%5Cb%20&provider=tcgdex&language=en&productLineId=line-id&productLineName=Line+Name&expansionId=SET&setId=ignored&limit=%2B17.9&offset=2tail",
-      parameters: ["ready", "run", "f", "scope", "cat", "%a\\%\\_\\\\b%", "tcgdex", "en", "line-id", "Line Name", "SET"],
-      page: [17, 2],
-      items: [sample],
-      total: 2,
-    },
-    {
-      query: "?status=%20ready%20&provider=%EF%BB%BF&syncRunId=%20&expansionId=%20&setId=alias&limit=501&offset=10001",
-      parameters: ["alias"],
-      page: [500, 10_000],
-      items: [],
-      total: 4,
-    },
-    {
-      query: "?status=has-conflicts&limit=9007199254740992&offset=-1",
-      parameters: ["has-conflicts"],
-      page: [50, 0],
-      items: [],
-      total: 0,
-    },
-    {
-      query: "?limit=%EF%BB%BF00000000000000000000027stuff&offset=0x10",
-      parameters: [],
-      page: [27, 0],
-      items: [],
-      total: 0,
-    },
-  ] as const;
-  type Actor = Parameters<typeof buildApp>[2];
-  async function mounted({
-    query,
-    items,
-    total,
-    actor,
-    method = "GET",
-  }: {
-    query: string;
-    items: readonly unknown[];
-    total: number;
-    actor: Actor;
-    method?: "GET" | "HEAD";
-  }) {
-    const statements: { sql: string; parameters: readonly unknown[] }[] = [];
-    const db: PgQueryable = {
-      query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
-        statements.push({ sql, parameters });
-        const rows = sql.startsWith("SELECT COUNT(") ? [{ count: String(total) }] : [...items];
-        return { rows, rowCount: rows.length };
-      }),
-    };
-    const services = {
-      listCatalogMergeCandidates: (params) => listCatalogMergeCandidates(db, params),
-    } satisfies Pick<SourceObservationRouteServices, "listCatalogMergeCandidates">;
-    const response = await buildApp(services as SourceObservationRouteServices, undefined, actor).request(path + query, {
-      method,
-      headers: { "x-catalog-permission": "catalog.view" },
-    });
-    return { response, statements };
-  }
+it.skipIf(binary === undefined)(
+  "matches mounted, read-only Catalog merge candidate plans and replies in Rust",
+  async () => {
+    const cases = [
+      { query: "", parameters: [], page: [50, 0], items: [sample], total: 5 },
+      {
+        query:
+          "?status=ready&status=promoted&syncRunId=%20run%20&identityFingerprint=f&scopeRecordId=scope&matchedCatalogItemId=cat&search=%20a%25_%5Cb%20&provider=tcgdex&language=en&productLineId=line-id&productLineName=Line+Name&expansionId=SET&setId=ignored&limit=%2B17.9&offset=2tail",
+        parameters: [
+          "ready",
+          "run",
+          "f",
+          "scope",
+          "cat",
+          "%a\\%\\_\\\\b%",
+          "tcgdex",
+          "en",
+          "line-id",
+          "Line Name",
+          "SET",
+        ],
+        page: [17, 2],
+        items: [sample],
+        total: 2,
+      },
+      {
+        query:
+          "?status=%20ready%20&provider=%EF%BB%BF&syncRunId=%20&expansionId=%20&setId=alias&limit=501&offset=10001",
+        parameters: ["alias"],
+        page: [500, 10_000],
+        items: [],
+        total: 4,
+      },
+      {
+        query: "?status=has-conflicts&limit=9007199254740992&offset=-1",
+        parameters: ["has-conflicts"],
+        page: [50, 0],
+        items: [],
+        total: 0,
+      },
+      {
+        query: "?limit=%EF%BB%BF00000000000000000000027stuff&offset=0x10",
+        parameters: [],
+        page: [27, 0],
+        items: [],
+        total: 0,
+      },
+    ] as const;
+    type Actor = Parameters<typeof buildApp>[2];
+    async function mounted({
+      query,
+      items,
+      total,
+      actor,
+      method = "GET",
+    }: {
+      query: string;
+    items: readonly Record<string, unknown>[];
+      total: number;
+      actor: Actor;
+      method?: "GET" | "HEAD";
+    }) {
+      const statements: { sql: string; parameters: readonly unknown[] }[] = [];
+      const db: PgQueryable = {
+        query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
+          statements.push({ sql, parameters });
+          const rows = sql.startsWith("SELECT COUNT(") ? [{ count: String(total) }] : [...items];
+          return { rows, rowCount: rows.length };
+        }),
+      };
+      const services = {
+        listCatalogMergeCandidates: (params) => listCatalogMergeCandidates(db, params),
+      } satisfies Pick<SourceObservationRouteServices, "listCatalogMergeCandidates">;
+      const response = await buildApp(services as SourceObservationRouteServices, undefined, actor).request(
+        path + query,
+        {
+          method,
+          headers: { "x-catalog-permission": "catalog.view" },
+        },
+      );
+      return { response, statements };
+    }
 
-  for (const input of cases) {
-    const actor = { permissions: ["catalog.view"] } as const;
-    const { response, statements } = await mounted({ ...input, actor });
-    expect(response.status).toBe(200);
-    expect(statements.map(({ parameters }) => parameters)).toEqual([
-      input.parameters,
-      [...input.parameters, ...input.page],
-    ]);
-    const body: unknown = await response.json();
-    expect(body).toStrictEqual({ items: input.items, total: input.total });
-    expect(observe(input.query, actor.permissions, input.items, input.total)).toStrictEqual({
-      status: 200,
-      statements,
-      body,
-    });
-  }
-  const head = await mounted({ ...cases[0], actor: { permissions: ["catalog.view"] }, method: "HEAD" });
-  expect(head.response.status).toBe(200);
-  expect(await head.response.text()).toBe("");
-  expect(head.statements).toHaveLength(2);
-  for (const [actor, status] of [
-    [null, 401],
-    [{ permissions: ["catalog.manage"] }, 403],
-  ] as const) {
-    const { response, statements } = await mounted({ ...cases[0], actor });
-    expect(response.status).toBe(status);
-    expect(statements).toEqual([]);
-    expect(observe("", actor?.permissions ?? null, [], 0)).toStrictEqual({ status, statements: [] });
-  }
-});
+    for (const input of cases) {
+      const actor = { permissions: ["catalog.view"] } as const;
+      const { response, statements } = await mounted({ ...input, actor });
+      expect(response.status).toBe(200);
+      expect(statements.map(({ parameters }) => parameters)).toEqual([
+        input.parameters,
+        [...input.parameters, ...input.page],
+      ]);
+      const body: unknown = await response.json();
+      expect(body).toStrictEqual({ items: input.items, total: input.total });
+      expect(observe(input.query, actor.permissions, input.items, input.total)).toStrictEqual({
+        status: 200,
+        statements,
+        body,
+      });
+    }
+    const head = await mounted({ ...cases[0], actor: { permissions: ["catalog.view"] }, method: "HEAD" });
+    expect(head.response.status).toBe(200);
+    expect(await head.response.text()).toBe("");
+    expect(head.statements).toHaveLength(2);
+    for (const [actor, status] of [
+      [null, 401],
+      [{ permissions: ["catalog.manage"] }, 403],
+    ] as const) {
+      const { response, statements } = await mounted({ ...cases[0], actor });
+      expect(response.status).toBe(status);
+      expect(statements).toEqual([]);
+      expect(observe("", actor?.permissions ?? null, [], 0)).toStrictEqual({ status, statements: [] });
+    }
+  },
+);
