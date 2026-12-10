@@ -1,4 +1,5 @@
 pub mod detail;
+pub mod evidence;
 pub mod product_contents;
 
 const LIST_COLUMNS: &str = r#"observation_id,

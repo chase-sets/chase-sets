@@ -1,5 +1,4 @@
-//! Catalog Product Contents evidence, not the promotion command. Copy is
-//! represented by owner message keys and parameters until the host localizes it.
+//! Catalog Product Contents evidence, not the promotion command.
 
 use crate::query_text;
 use serde_json::{Value, json};
@@ -13,13 +12,6 @@ pub struct Labels {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidContents;
-
-fn text(key: &str, params: Value) -> Value {
-    json!({
-        "key": format!("catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.{key}"),
-        "params": params,
-    })
-}
 
 fn optional_array(value: &Value) -> Result<&[Value], InvalidContents> {
     match value {
@@ -60,7 +52,7 @@ fn label<'a>(labels: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
     labels.get(id).map_or(id, String::as_str)
 }
 
-fn provenance_keys(value: &Value) -> Vec<Value> {
+fn provenance_keys(value: &Value) -> Vec<&str> {
     const EXCLUDED: &[&str] = &[
         "secret",
         "token",
@@ -86,15 +78,17 @@ fn provenance_keys(value: &Value) -> Vec<Value> {
         .collect();
     // JavaScript sorts string keys by UTF-16 code unit, not Unicode scalar.
     keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-    keys.into_iter()
-        .map(|key| text("provenance.key", json!({ "key": key })))
-        .collect()
+    keys.into_iter().map(String::as_str).collect()
 }
 
 /// Compose a workbench Product Contents block from the stored normalized
 /// observation and already resolved label indexes owned by Catalog.
 /// This does not admit a user, resolve an identity, or execute a promotion.
-pub fn compose(observation: &Value, labels: &Labels) -> Result<Value, InvalidContents> {
+pub(crate) fn compose(
+    observation: &Value,
+    labels: &Labels,
+    text: impl Fn(&str, Value) -> String,
+) -> Result<Value, InvalidContents> {
     let status = observation["status"].as_str().ok_or(InvalidContents)?;
     let normalized = observation["normalized"]
         .as_object()
@@ -166,7 +160,7 @@ pub fn compose(observation: &Value, labels: &Labels) -> Result<Value, InvalidCon
             "state": line_state,
             "contentTypeId": content_type,
             "contentTypeLabel": content_type
-                .map(|id| json!(label(&labels.content_types, id)))
+                .map(|id| label(&labels.content_types, id).to_owned())
                 .unwrap_or_else(|| text("unresolvedContentType", json!({}))),
             "inclusionPolicyId": policy,
             "inclusionPolicyLabel": policy.filter(|id| !id.is_empty()).map(|id| label(&labels.inclusion_policies, id)),
@@ -174,7 +168,10 @@ pub fn compose(observation: &Value, labels: &Labels) -> Result<Value, InvalidCon
             "containedCatalogItemId": target,
             "containedSelectedOptionLabels": options,
             "targetSummary": target_summary,
-            "provenanceSummary": provenance_keys(&line["provenance"]),
+            "provenanceSummary": provenance_keys(&line["provenance"])
+                .into_iter()
+                .map(|key| text("provenance.key", json!({ "key": key })))
+                .collect::<Vec<_>>(),
         }));
     }
     let state = terminal.unwrap_or(if unresolved > 0 {
@@ -205,25 +202,19 @@ mod tests {
             "normalized": { "productContentsPromotion": { "lines": {} } }
         });
         assert_eq!(
-            compose(&observation, &Labels::default()),
+            compose(&observation, &Labels::default(), |_, _| String::new()),
             Err(InvalidContents)
         );
     }
 
     #[test]
     fn evidence_uses_utf16_key_order_and_never_emits_values() {
-        let keys = provenance_keys(&json!({
+        let evidence = json!({
             "\u{e000}": "not output",
             "\u{10000}": "not output",
             "ProviderRAWKey": "not output",
             " \u{feff}": "not output"
-        }));
-        assert_eq!(
-            keys,
-            [
-                text("provenance.key", json!({ "key": "\u{10000}" })),
-                text("provenance.key", json!({ "key": "\u{e000}" }))
-            ]
-        );
+        });
+        assert_eq!(provenance_keys(&evidence), ["\u{10000}", "\u{e000}"]);
     }
 }
