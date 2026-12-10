@@ -36,6 +36,7 @@ const fixtureSettings = {
 
 type Settings = Readonly<{ url?: string; marker?: string; binary?: string }>;
 type Statement = Readonly<{ sql: string; values: readonly unknown[] }>;
+type ProjectionDb = NonNullable<NonNullable<Parameters<ProjectorHandler>[1]>["db"]>;
 
 function configure({ url, marker, binary }: Settings) {
   if (url === undefined && marker === undefined && binary === undefined) return undefined;
@@ -114,9 +115,10 @@ function admit(output: unknown, expected: Statement): Statement {
 async function incumbentStatement(event: Parameters<ProjectorHandler>[0]): Promise<Statement> {
   const emitted: Statement[] = [];
   const recording: PgQueryable = {
-    async query(sql, values = []) {
+    async query<Row>(sql: string, values: readonly unknown[] = []) {
       emitted.push({ sql, values });
-      return { rows: [], rowCount: 1 };
+      const rows: Row[] = [];
+      return { rows, rowCount: 1 };
     },
   };
   const handler = buildDiscoverySavedListPickerProjectionHandlers(recording)[event.type];
@@ -126,7 +128,7 @@ async function incumbentStatement(event: Parameters<ProjectorHandler>[0]): Promi
   return emitted[0]!;
 }
 
-function replacementHandler(binary: string, afterWrite: (db: PgQueryable, type: string) => Promise<void>) {
+function replacementHandler(binary: string, afterWrite: (db: ProjectionDb, type: string) => Promise<void>) {
   const apply: ProjectorHandler = async (event, context) => {
     const db = context?.db;
     if (!db || event.streamId !== streamId) throw new Error("Expected the owned fixture projection transaction.");
@@ -154,7 +156,7 @@ function replacementHandler(binary: string, afterWrite: (db: PgQueryable, type: 
   return apply;
 }
 
-async function snapshot(db: PgQueryable) {
+async function snapshot(db: ProjectionDb) {
   return (await db.query("SELECT * FROM discovery_saved_list_picker ORDER BY list_id")).rows;
 }
 
