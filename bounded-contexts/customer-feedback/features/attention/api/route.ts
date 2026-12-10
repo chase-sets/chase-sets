@@ -139,7 +139,7 @@ export function buildCustomerFeedbackAttentionApi(services: FeedbackAttentionApi
           templateVersion: body.templateVersion ?? 1,
           actor: {
             actorId: actor.userId,
-            authority: actor.permissions.includes("support.manage") ? "manage-feedback-cases" : "notify-feedback-cases",
+            authority: canAccessFeedbackAttention(actor, "manage") ? "manage-feedback-cases" : "notify-feedback-cases",
           },
           actedAt: new Date().toISOString(),
         },

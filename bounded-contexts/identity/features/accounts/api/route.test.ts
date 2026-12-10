@@ -82,6 +82,20 @@ function buildAppWithoutActor(services: AccountServices, missingActor: null | un
   return app;
 }
 
+it.each([
+  { resolvedActor: actor, status: 403 },
+  { resolvedActor: platformAdminActor, status: 201 },
+])("requires platform-admin to create an account ($status)", async ({ resolvedActor, status }) => {
+  const services = buildServices();
+  const response = await buildApp(services, resolvedActor).request("/accounts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accountId: "acc_synthetic_new", name: "Synthetic Account", accountType: "personal" }),
+  });
+  expect(response.status).toBe(status);
+  expect(services.commandHandler).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
+});
+
 describe.each([null, undefined])("account API without an actor (%s)", (missingActor) => {
   it("create account fails closed without an actor", async () => {
     const services = buildServices();
@@ -139,7 +153,8 @@ describe("account API route", () => {
       append(decideAccount(method === "POST" ? initialAccountState : current, command));
       throw new Error("Unexpected success");
     };
-    const response = await buildApp(buildServices({ commandHandler })).request(path, {
+    const requestActor = method === "POST" ? platformAdminActor : actor;
+    const response = await buildApp(buildServices({ commandHandler }), requestActor).request(path, {
       method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

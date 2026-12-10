@@ -6,7 +6,8 @@ import type { SupportReferenceLookupResult } from "./contracts";
 import type { SupportReferenceLookupServices } from "./runtime";
 
 function supportActor(
-  permissions: readonly string[] = ["support.manage"],
+  permissions: readonly string[] = ["support.platform.manage"],
+  roleKey = "platform-admin",
 ): NonNullable<PlatformOperationsApiEnv["Variables"]["actor"]> {
   return {
     sessionId: "ses_support",
@@ -14,7 +15,7 @@ function supportActor(
     userId: "usr_support",
     accountId: "acc_support",
     membershipId: "mem_support",
-    roleKey: "platform-admin",
+    roleKey,
     permissions: [...permissions],
   };
 }
@@ -62,11 +63,12 @@ describe("support reference lookup routes", () => {
     expect(services.resolveSupportReference).toHaveBeenCalledWith("ORD-E6K7M8N9");
   });
 
-  it("requires the support.manage permission", async () => {
+  it("denies a seller with account support grants before resolving the reference", async () => {
     const services = createServices(null);
-    const response = await buildApp({ actor: supportActor(["support.view"]), services }).request(
-      "/support-reference-lookup/ORD-E6K7M8N9",
-    );
+    const response = await buildApp({
+      actor: supportActor(["support.manage", "support.view"], "owner"),
+      services,
+    }).request("/support-reference-lookup/ORD-E6K7M8N9");
 
     expect(response.status).toBe(403);
     expect(services.resolveSupportReference).not.toHaveBeenCalled();

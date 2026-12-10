@@ -25,7 +25,8 @@ const PLATFORM_ONLY_PERMISSIONS = [
   "public-presence.view",
 ] as const satisfies readonly PermissionKey[];
 const platformOnly = new Set<string>(PLATFORM_ONLY_PERMISSIONS);
-const workspaceSupportGrants = [
+const newPlatformGrants = [
+  "security.platform.manage",
   "support.platform.manage",
   "support.platform.view",
 ] as const satisfies readonly PermissionKey[];
@@ -56,7 +57,7 @@ function assertAuthorizedPermissionChanges(roles: Readonly<Record<string, readon
     "platform-admin": roles["platform-admin"]!.filter(
       (key) =>
         key !== "customer-feedback.privacy.export-sensitive-feedback" &&
-        !workspaceSupportGrants.some((permission) => permission === key),
+        !newPlatformGrants.some((permission) => permission === key),
     ),
   }).toEqual({
     ...Object.fromEntries(
@@ -133,7 +134,7 @@ describe("canonical role-to-permission table", () => {
 });
 
 describe("role permission grants", () => {
-  it.each([...PLATFORM_ONLY_PERMISSIONS, ...workspaceSupportGrants])(
+  it.each([...PLATFORM_ONLY_PERMISSIONS, ...newPlatformGrants])(
     "grants %s once to platform-admin and never to another role or preset",
     (key) => {
       for (const [role, grants] of Object.entries(ROLE_PERMISSIONS)) {

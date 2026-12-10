@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { feedbackOverdueSql } from "../read-model/queries";
 import type { CustomerFeedbackApiEnv } from "./route";
@@ -11,7 +12,7 @@ const context = {
   audit: { performedByUserId: "usr_operator" as never, forAccountId: "acc_platform" as never },
 };
 
-function buildApp(permissions: readonly string[] | null) {
+function buildApp(permissions: readonly string[] | null, roleKey = "support") {
   const executeByCaseId = vi.fn(async (_caseId, command: { type: string }) => ({
     caseId: "fbcase_01",
     status: command.type === "ReopenFeedbackCase" ? "triaged" : "actioned",
@@ -32,7 +33,7 @@ function buildApp(permissions: readonly string[] | null) {
             userId: "usr_operator",
             accountId: "acc_platform",
             membershipId: "mem_1",
-            roleKey: "support",
+            roleKey,
             permissions,
           }
         : null,
@@ -63,6 +64,16 @@ describe("Customer Feedback attention API authorization", () => {
     });
   });
 
+  it.each([
+    ["GET", "/attention"],
+    ["POST", "/cases/fbcase_01/follow-up"],
+    ["POST", "/cases/fbcase_01/reopen"],
+  ])("rejects seller account support grants on %s %s", async (method, path) => {
+    const { app, executeByCaseId } = buildApp(ROLE_PERMISSIONS.owner, "owner");
+    expect((await app.request(path, { method })).status).toBe(403);
+    expect(executeByCaseId).not.toHaveBeenCalled();
+  });
+
   it("allows notify-only operators to request follow-up but not reopen cases", async () => {
     const { app, executeByCaseId } = buildApp(["support.notify"]);
     const followUp = await app.request("/cases/fbcase_01/follow-up", {
@@ -82,11 +93,29 @@ describe("Customer Feedback attention API authorization", () => {
     expect((await app.request("/cases/fbcase_01/reopen", { method: "POST" })).status).toBe(403);
   });
 
-  it("allows managers to reopen and returns the committed snapshot", async () => {
-    const { app } = buildApp(["support.manage"]);
+  it("allows platform admins to reopen and returns the committed snapshot", async () => {
+    const { app } = buildApp(ROLE_PERMISSIONS["platform-admin"], "platform-admin");
     const response = await app.request("/cases/fbcase_01/reopen", { method: "POST" });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ caseId: "fbcase_01", status: "triaged" });
+  });
+
+  it("uses case management authority for a platform admin's follow-up", async () => {
+    const { app, executeByCaseId } = buildApp(ROLE_PERMISSIONS["platform-admin"], "platform-admin");
+    const response = await app.request("/cases/fbcase_01/follow-up", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ consentVersion: "feedback-follow-up-v1", channel: "web", templateVersion: 2 }),
+    });
+    expect(response.status).toBe(200);
+    expect(executeByCaseId).toHaveBeenCalledWith(
+      "fbcase_01",
+      expect.objectContaining({
+        type: "RequestFeedbackCaseFollowUp",
+        actor: { actorId: "usr_operator", authority: "manage-feedback-cases" },
+      }),
+      context,
+    );
   });
 });
 
@@ -404,7 +433,7 @@ async function readAttention(path: string, rows: readonly unknown[]) {
       accountId: "acc_platform",
       membershipId: "mem_1",
       roleKey: "support",
-      permissions: ["support.view"],
+      permissions: ROLE_PERMISSIONS["platform-admin"],
     } as never);
     await next();
   });

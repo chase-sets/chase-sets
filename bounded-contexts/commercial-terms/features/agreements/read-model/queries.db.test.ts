@@ -10,7 +10,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { platformPolicySchemaSql } from "@chase-sets/platform-policy/schema";
 import { resolutionAccountSchemaSql } from "../../resolutions/integrations/account-source/account-schema";
 import { commercialTermsAgreementPolicyKey } from "../../../support/runtime-support/terms-policy";
-import { getAgreement, listAgreements, listCommercialTermsAccountOptions } from "./queries";
+import { getAgreement, listCommercialTermsAccountOptions, listPlatformAgreements } from "./queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
@@ -89,10 +89,10 @@ describeDb("commercial agreement account identity against PostgreSQL", () => {
         account_type: null,
       },
     ];
-    const result = await listAgreements(pool);
+    const result = await listPlatformAgreements(pool);
     expect(result.total).toBe(3);
     expect(result.items).toMatchObject(expected);
-    expect((await listAgreements(pool, { limit: 1, offset: 1 })).items).toMatchObject([expected[1]]);
+    expect((await listPlatformAgreements(pool, { limit: 1, offset: 1 })).items).toMatchObject([expected[1]]);
     for (const identity of expected) {
       expect(await getAgreement(pool, identity.agreement_id)).toMatchObject({ ...identity, history: [] });
     }

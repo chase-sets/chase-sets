@@ -235,7 +235,13 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             actor(&["platform-feedback.view", "customer-feedback.privacy.export-sensitive-feedback"])
         } else if cookie.contains("chase_sets_session=feedback-viewer") {
             actor(&["platform-feedback.view"])
-        } else if cookie.contains("chase_sets_session=support-viewer") || cookie.contains("chase_sets_session=attention-down") {
+        } else if cookie.contains("chase_sets_session=platform-support-viewer")
+            || cookie.contains("chase_sets_session=attention-down")
+        {
+            actor(&["support.platform.view"])
+        } else if cookie.contains("chase_sets_session=platform-support-operator") {
+            actor(&["support.platform.manage"])
+        } else if cookie.contains("chase_sets_session=support-viewer") {
             actor(&["support.view"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
@@ -6474,13 +6480,18 @@ const LOOKUP: &str = "/api/platform/support-reference-lookup";
 #[tokio::test]
 async fn reference_lookup_finds_the_record_a_reference_names_and_links_its_admin_page() {
     let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get("/support/reference-lookup", Some("support-agent"))).await;
+    let search = "/support/reference-lookup?reference=+ORD-A1B2C3D4+";
+    assert_eq!(pilot.send(get(search, Some("support-agent"))).await.0, StatusCode::FORBIDDEN);
+    assert!(pilot.calls_to(LOOKUP).is_empty(), "scoped support cannot query the platform lookup");
+
+    let operator = Some("platform-support-operator");
+    let (status, _, html) = pilot.send(get("/support/reference-lookup", operator)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(pilot.calls_to(LOOKUP).is_empty(), "nothing is looked up before a search");
     assert!(!html.contains("No record found") && !html.contains("Result"), "{html}");
     assert!(marks_current(&html, "/support/reference-lookup"), "the nav serves it: {html}");
 
-    let (status, _, html) = pilot.send(get("/support/reference-lookup?reference=+ORD-A1B2C3D4+", Some("support-agent"))).await;
+    let (status, _, html) = pilot.send(get(search, operator)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(pilot.calls_to(LOOKUP).last().unwrap().path, format!("{LOOKUP}/ORD-A1B2C3D4"));
     for text in
@@ -6488,13 +6499,13 @@ async fn reference_lookup_finds_the_record_a_reference_names_and_links_its_admin
     {
         assert!(html.contains(text), "{text}: {html}");
     }
-    let (_, _, html) = pilot.send(get("/support/reference-lookup?reference=ORD-OFFSITE", Some("support-agent"))).await;
+    let (_, _, html) = pilot.send(get("/support/reference-lookup?reference=ORD-OFFSITE", operator)).await;
     assert!(html.contains("Order for 2 items") && !html.contains("Open record"), "a link off this site is not drawn: {html}");
 
-    let (status, _, html) = pilot.send(get("/support/reference-lookup?reference=ORD-NONE", Some("support-agent"))).await;
+    let (status, _, html) = pilot.send(get("/support/reference-lookup?reference=ORD-NONE", operator)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("No record found") && html.contains("ORD-NONE"), "{html}");
-    let (status, _, html) = pilot.send(get("/support/reference-lookup?reference=ORD-DOWN", Some("support-agent"))).await;
+    let (status, _, html) = pilot.send(get("/support/reference-lookup?reference=ORD-DOWN", operator)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     assert!(html.contains(r#"role="alert""#) && html.contains("Reference lookup request failed."), "{html}");
     assert_eq!(pilot.send(get("/support/reference-lookup", Some("moderator"))).await.0, StatusCode::FORBIDDEN);
@@ -7087,7 +7098,12 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
 async fn the_feedback_attention_queue_shows_its_figures_and_each_cases_sla() {
     let pilot = Pilot::new().await;
     let at = "/support/customer-feedback/attention";
-    let (status, _, html) = pilot.send(get(at, Some("support-viewer"))).await;
+    for scoped in ["support-viewer", "support-agent"] {
+        assert_eq!(pilot.send(get(at, Some(scoped))).await.0, StatusCode::FORBIDDEN);
+    }
+    assert!(pilot.calls_to("/api/customer-feedback/attention").is_empty(), "scoped support cannot read platform attention");
+
+    let (status, _, html) = pilot.send(get(at, Some("platform-support-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         r#"<dd class="stats__value">4</dd>"#,
@@ -7122,29 +7138,25 @@ async fn the_feedback_attention_queue_shows_its_figures_and_each_cases_sla() {
     assert_eq!(pilot.calls_to("/api/customer-feedback/attention").len(), 1);
 
     assert_eq!(pilot.send(get(at, Some("attention-down"))).await.0, StatusCode::BAD_GATEWAY);
-    assert_eq!(pilot.send(get(at, Some("support-agent"))).await.0, StatusCode::FORBIDDEN, "admin-web's route needs support.view");
 }
 
 #[tokio::test]
 async fn a_cases_link_opens_the_attention_queue_for_that_case_alone() {
     let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_2", Some("support-viewer"))).await;
+    let viewer = Some("platform-support-viewer");
+    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_2", viewer)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Showing attention for case fbcase_2."), "{html}");
     assert!(html.contains(r#"href="/support/customer-feedback/attention">Show all cases</a>"#), "{html}");
     assert!(html.contains("usr_ops") && !html.contains("fbcase_1"), "only that case's items: {html}");
     assert_eq!(pilot.calls_to("/api/customer-feedback/attention?caseId=fbcase_2").len(), 1, "the API reads the case");
 
-    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_9", Some("support-viewer"))).await;
+    let (status, _, html) = pilot.send(get("/support/customer-feedback/attention?caseId=fbcase_9", viewer)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Case fbcase_9 has no active attention."), "{html}");
 
     let at = "/support/customer-feedback/attention?caseId=case_1";
-    assert_eq!(
-        pilot.send(get(at, Some("support-viewer"))).await.0,
-        StatusCode::BAD_REQUEST,
-        "a malformed case ID is the API's 400"
-    );
+    assert_eq!(pilot.send(get(at, viewer)).await.0, StatusCode::BAD_REQUEST, "a malformed case ID is the API's 400");
 }
 
 const RETURN_INTAKE: &str = "/api/marketplace/operations/return-intake";

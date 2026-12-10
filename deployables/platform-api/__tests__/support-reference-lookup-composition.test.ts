@@ -52,7 +52,7 @@ function setup(runtimeProfile: "public" | "landing") {
       accountId: "acc_synthetic",
       membershipId: "member_synthetic",
       roleKey: "platform-user",
-      permissions: ["support.manage"],
+      permissions: ["support.platform.manage"],
     }),
   });
   expect(factory).toHaveBeenCalledTimes(1);

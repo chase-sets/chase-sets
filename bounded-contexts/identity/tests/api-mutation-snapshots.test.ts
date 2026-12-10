@@ -555,7 +555,11 @@ describe("Identity API mutation snapshots", () => {
 
   it("returns id, version, and status receipts for account, user, membership, invitation, and shipping-address routes", async () => {
     const services = createServices();
-    const app = buildApp(services, { ...actor, roleKey: "platform-admin" });
+    const app = buildApp(services, {
+      ...actor,
+      roleKey: "platform-admin",
+      permissions: [...actor.permissions, "security.platform.manage"],
+    });
 
     const accountCases = [
       {
