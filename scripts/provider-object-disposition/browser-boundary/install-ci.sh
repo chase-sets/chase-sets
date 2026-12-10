@@ -3,7 +3,11 @@
 set -Eeuo pipefail
 stage=initialize
 mark() { stage="$1"; printf 'provider-boundary-installer-stage:%s\n' "$stage"; }
-timing() { printf 'provider-boundary-installer-timing:%s:%s\n' "$1" "${EPOCHREALTIME-}"; }
+timing() {
+  if test "${PROVIDER_BOUNDARY_SETUP_TIMING-}" = reinstall; then
+    printf 'provider-boundary-installer-timing:%s:%s\n' "$1" "${EPOCHREALTIME-}"
+  fi
+}
 refuse() { stage="$1"; exit 1; }
 require() { local code="$1"; shift; "$@" || refuse "$code"; }
 finish() {
