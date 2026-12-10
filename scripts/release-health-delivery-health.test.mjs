@@ -2531,20 +2531,13 @@ describe("first-attempt workflow success", () => {
                 : path.includes("/actions/workflows/")
                   ? { total_count: 0, workflow_runs: [] }
                   : path === "/search/issues"
-                    ? {
-                        total_count: 1,
-                        items: [
-                          {
-                            id: 2001,
-                            number: 2001,
-                            state: "open",
-                            body: renderSliMarker({
-                              sli: "pull-request-ci-success",
-                              schemaVersion: "delivery-health-sli/v1",
-                            }),
-                          },
-                        ],
-                      }
+                    ? /delivery-health-sli\/v1|\[Delivery health\]/.test(new URL(url).searchParams.get("q"))
+                      ? {
+                          total_count: 1,
+                          incomplete_results: false,
+                          items: [canonicalSliIssue("pull-request-ci-success", 2001)],
+                        }
+                      : { total_count: 0, incomplete_results: false, items: [] }
                     : path.includes("/jobs")
                       ? { total_count: 0, jobs: [] }
                       : path.includes("/contents/")
@@ -3748,6 +3741,135 @@ describe("ephemeral verification release assurance", () => {
 
 describe("canonical SLI issues", () => {
   it.each([
+    ["missing total", "canonical-search-incomplete"],
+    ["missing completeness", "canonical-search-incomplete"],
+    ["explicitly incomplete", "canonical-search-incomplete"],
+    ["duplicate marker", "canonical-marker-duplicate"],
+    ["malformed marker", "canonical-marker-malformed"],
+    ["wrong repository", "canonical-issue-untrusted"],
+    ["untrusted author", "canonical-issue-untrusted"],
+    ["title without marker", "canonical-issue-snapshot-mismatch"],
+    ["issue edited between searches", "canonical-issue-snapshot-mismatch"],
+  ])("refuses %s before any canonical issue mutation", async (defect, reason) => {
+    const repository = "chase-sets/chase-sets";
+    const first = canonicalSliIssue("merge-group-success", 41);
+    const target = canonicalSliIssue("open-mutation-circuit", 42);
+    const items = [first, target];
+    if (defect === "duplicate marker") items.push({ ...target, id: 43, number: 43 });
+    if (defect === "malformed marker") target.body += "\n<!-- delivery-health-sli/v1 {invalid}";
+    if (defect === "wrong repository") target.repository_url = "https://api.github.com/repos/elsewhere/elsewhere";
+    if (defect === "untrusted author") target.user = { login: "other-user", type: "User" };
+    const payload = {
+      total_count: defect === "missing total" ? undefined : items.length,
+      incomplete_results: defect === "missing completeness" ? undefined : defect === "explicitly incomplete",
+      items,
+    };
+    const writes = [];
+    const client = createGitHubClient(
+      {
+        repository,
+        fetchImpl: async (url, request) => {
+          if (request.method !== "GET") writes.push(request.method);
+          if (request.method === "GET" && new URL(url).searchParams.get("q").endsWith("in:title")) {
+            if (defect === "title without marker") {
+              return Response.json({
+                ...payload,
+                total_count: 3,
+                items: [
+                  ...items,
+                  {
+                    ...canonicalSliIssue("actual-release-success", 46),
+                    body: "Canonical marker was removed.",
+                  },
+                ],
+              });
+            }
+            if (defect === "issue edited between searches") {
+              return Response.json({ ...payload, items: [first, { ...target, updated_at: "2026-07-18T12:30:00Z" }] });
+            }
+          }
+          return Response.json(payload);
+        },
+      },
+      { retries: 0 },
+    );
+    const record = {
+      generatedAt: "2026-07-18T12:00:00.000Z",
+      completeness: { status: "complete" },
+      slis: [sli("merge-group-success", "passing"), sli("open-mutation-circuit", "breaching")],
+    };
+    await expect(publishSliIssues({ client, repository, record })).rejects.toThrow(reason);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([502, 201])("does not repeat a canonical create after an uncertain %s response", async (status) => {
+    const repository = "chase-sets/chase-sets";
+    const attempts = [];
+    const client = createGitHubClient(
+      {
+        repository,
+        sleep: async () => {},
+        fetchImpl: async (_url, request) => {
+          if (request.method === "GET") {
+            return Response.json({ total_count: 0, incomplete_results: false, items: [] });
+          }
+          attempts.push(request.method);
+          return new Response("unreadable reply", { status });
+        },
+      },
+      { retries: 2 },
+    );
+    const record = {
+      generatedAt: "2026-07-18T12:00:00.000Z",
+      completeness: { status: "complete" },
+      slis: [sli("open-mutation-circuit", "breaching")],
+    };
+    await expect(publishSliIssues({ client, repository, record })).rejects.toThrow();
+    expect(attempts).toEqual(["POST"]);
+  });
+
+  it("retains the report and fails the command when the issue lookup is ambiguous", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "delivery-health-canonical-"));
+    const out = join(directory, "health.json");
+    const summary = join(directory, "summary");
+    const entry = canonicalSliIssue("open-mutation-circuit", 44);
+    const client = {
+      paginate: async () => [entry, canonicalSliIssue("open-mutation-circuit", 45)],
+      json: vi.fn(),
+      status: () => ({}),
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(
+        await runDeliveryHealthCommand(
+          [
+            "--repository",
+            "chase-sets/chase-sets",
+            "--checked-at",
+            "2026-07-18T12:00:00.000Z",
+            "--out",
+            out,
+            "--github-summary",
+            summary,
+            "--update-issues",
+            "true",
+          ],
+          {},
+          { client, policy, source: { mutationCircuitReasons: [] } },
+        ),
+      ).toBe(2);
+      expect(client.json).not.toHaveBeenCalled();
+      const retained = JSON.parse(await readFile(out, "utf8"));
+      expect(retained.publication.issueUpdates).toEqual({ status: "blocked", reason: "canonical-marker-duplicate" });
+      expect(retained.slis).toContainEqual(expect.objectContaining({ id: "open-mutation-circuit", status: "passing" }));
+      expect(await readFile(summary, "utf8")).toContain("No issue changes made.");
+    } finally {
+      error.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
     ["holding", "production", [], "breaching", "updated"],
     ["repairing", "staging", [], "breaching", "updated"],
     ["recovered", "production", [], "passing", "closed"],
@@ -3759,7 +3881,6 @@ describe("canonical SLI issues", () => {
     async (state, lane, truncated, status, action) => {
       const id = "open-mutation-circuit";
       const repository = "chase-sets/chase-sets";
-      const marker = renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: id });
       const { record } = buildDeliveryHealth({
         checkedAt: "2026-07-18T12:00:00.000Z",
         repository,
@@ -3774,7 +3895,7 @@ describe("canonical SLI issues", () => {
       expect(target).toMatchObject({ status, sample: 1, severity: "p0" });
       expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
       const client = {
-        paginate: async () => [{ number: 55, state: "open", body: marker }],
+        paginate: async () => [canonicalSliIssue(id, 55)],
         json: vi.fn(async () => ({ number: 55 })),
       };
       const updates = await publishSliIssues({ client, repository, record: { ...record, slis: [target] } });
@@ -3792,7 +3913,7 @@ describe("canonical SLI issues", () => {
     const calls = [];
     const client = {
       paginate: async () => [
-        { number: 55, state: "open", body: marker },
+        canonicalSliIssue("merge-group-success", 55),
         { number: 56, state: "open", body: "not a machine issue" },
       ],
       json: async (path, request) => {
@@ -3821,6 +3942,20 @@ describe("canonical SLI issues", () => {
     });
   });
 });
+
+function canonicalSliIssue(id, number) {
+  return {
+    id: number,
+    number,
+    state: "open",
+    updated_at: "2026-07-18T11:00:00Z",
+    title: `[Delivery health] ${id === "open-mutation-circuit" ? "P0" : "P1"} ${id}`,
+    body: renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: id }),
+    repository_url: "https://api.github.com/repos/chase-sets/chase-sets",
+    author_association: "NONE",
+    user: { login: "github-actions[bot]", type: "Bot" },
+  };
+}
 
 describe("release-health artifact archives", () => {
   it("reads only JSON entries from stored and deflated ZIP members", () => {

@@ -195,8 +195,10 @@ export async function collectDeliveryHealth(options, dependencies = {}) {
       result.issueUpdates = await publishSliIssues({ client, repository: options.repository, record: result.record });
       if (deadlineSignal?.aborted) return build("publication");
     } catch (error) {
-      if (!deadlineSignal?.aborted) throw error;
-      return build("publication");
+      if (deadlineSignal?.aborted) return build("publication");
+      if (!(error instanceof CanonicalSliLookupError)) throw error;
+      result.record.publication.issueUpdates = { status: "blocked", reason: error.message };
+      result.markdown += `\n\nCanonical issue publication blocked: ${error.message}. No issue changes made.`;
     }
   }
   return result;
@@ -2260,17 +2262,73 @@ export function parseSliMarker(body) {
   }
 }
 
-export async function publishSliIssues({ client, repository, record }) {
-  const query = encodeURIComponent(`repo:${repository} is:issue "${DELIVERY_HEALTH_SLI_MARKER_VERSION}" in:body`);
-  const existing = await client.paginate(
-    `${API_BASE_URL}/search/issues?q=${query}&per_page=100`,
-    (payload) => payload?.items,
-    {
-      source: "delivery-health-sli-issues",
-      maxPages: 5,
-    },
+class CanonicalSliLookupError extends Error {}
+
+async function loadCanonicalSliIssues(client, repository, configuredSlis) {
+  const search = (terms) =>
+    client.paginate(
+      `${API_BASE_URL}/search/issues?q=${encodeURIComponent(`repo:${repository} is:issue ${terms}`)}&per_page=100`,
+      (payload) => (payload?.incomplete_results === false ? payload.items : undefined),
+      { source: "delivery-health-sli-issues", maxPages: 5, requireTotal: true, identity: (issue) => issue?.number },
+    );
+  let issues;
+  let titled;
+  try {
+    issues = await search(`"${DELIVERY_HEALTH_SLI_MARKER_VERSION}" in:body`);
+    titled = await search('"[Delivery health]" in:title');
+  } catch {
+    throw new CanonicalSliLookupError("canonical-search-incomplete");
+  }
+  const bySli = new Map();
+  for (const issue of issues) {
+    const title = String(issue?.title ?? "");
+    const body = String(issue?.body ?? "");
+    const prefixes = [...body.matchAll(/<!--\s*delivery-health-sli\/v1\b/gu)];
+    if (!title.startsWith("[Delivery health] ") && prefixes.length === 0) continue;
+    const marker = prefixes.length === 1 ? parseSliMarker(body) : null;
+    if (!marker || !configuredSlis.has(marker.sli)) throw new CanonicalSliLookupError("canonical-marker-malformed");
+    if (
+      !Number.isSafeInteger(issue.number) ||
+      issue.number < 1 ||
+      issue.repository_url !== `${API_BASE_URL}/repos/${repository}` ||
+      issue.pull_request ||
+      !["open", "closed"].includes(issue.state) ||
+      !["P0", "P1"].some((severity) => title === `[Delivery health] ${severity} ${marker.sli}`) ||
+      !(
+        (issue.user?.login === "github-actions[bot]" && issue.user.type === "Bot") ||
+        ["OWNER", "MEMBER"].includes(issue.author_association)
+      )
+    ) {
+      throw new CanonicalSliLookupError("canonical-issue-untrusted");
+    }
+    if (bySli.has(marker.sli)) throw new CanonicalSliLookupError("canonical-marker-duplicate");
+    bySli.set(marker.sli, issue);
+  }
+  const byNumber = new Map(
+    titled
+      .filter((issue) => String(issue?.title ?? "").startsWith("[Delivery health] "))
+      .map((issue) => [issue.number, issue]),
   );
-  const bySli = new Map(existing.map((issue) => [parseSliMarker(issue.body)?.sli, issue]).filter(([id]) => id));
+  if (
+    byNumber.size !== bySli.size ||
+    [...bySli.values()].some((issue) => {
+      const match = byNumber.get(issue.number);
+      return (
+        !match ||
+        !Number.isFinite(Date.parse(issue.updated_at)) ||
+        ["id", "title", "state", "body", "updated_at", "repository_url"].some((field) => issue[field] !== match[field])
+      );
+    })
+  ) {
+    throw new CanonicalSliLookupError("canonical-issue-snapshot-mismatch");
+  }
+  return bySli;
+}
+
+export async function publishSliIssues({ client, repository, record }) {
+  const configuredSlis = new Set(Object.keys(record.policy?.targets ?? {}));
+  for (const sli of record.slis) configuredSlis.add(sli.id);
+  const bySli = await loadCanonicalSliIssues(client, repository, configuredSlis);
   const updates = [];
   for (const sli of record.slis) {
     const issue = bySli.get(sli.id);
@@ -2281,6 +2339,7 @@ export async function publishSliIssues({ client, repository, record }) {
         ? await client.json(`/issues/${issue.number}`, { method: "PATCH", body: { title, body, state: "open" } })
         : await client.json("/issues", {
             method: "POST",
+            retry: false,
             body: { title, body, type: "Bug", labels: ["kind:ops", "area:infrastructure", `priority:${sli.severity}`] },
           });
       if (!issue && (saved?.type?.name !== "Bug" || saved.type.is_enabled !== true)) {
@@ -3605,6 +3664,10 @@ export async function runDeliveryHealthCommand(argv, env = process.env, dependen
     if (!options.githubSummaryPath) console.log(result.markdown);
     if (result.deadlinePhase) {
       console.error(`Delivery Health exceeded its ${result.deadlinePhase} deadline; incomplete record retained.`);
+      return 2;
+    }
+    if (result.record.publication.issueUpdates?.status === "blocked") {
+      console.error(`Delivery Health did not publish issues: ${result.record.publication.issueUpdates.reason}.`);
       return 2;
     }
     return 0;
