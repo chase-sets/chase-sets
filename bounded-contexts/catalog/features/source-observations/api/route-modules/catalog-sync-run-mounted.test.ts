@@ -415,13 +415,16 @@ it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD re
   if (!cortenReadProbe || !isAbsolute(cortenReadProbe)) {
     throw new Error("Expected an absolute Corten HTTP parity binary.");
   }
+  const allowedActor = viewOnlyActor;
+  if (!allowedActor) throw new Error("Expected the resolved Catalog view fixture actor.");
+  const { run_id: _id, ...owner } = input;
   const cases = [
     ...syncRunCases().map(([label, storedParent, storedChild, status]) => ({
       label,
       storedParent,
       storedChild,
       status,
-      actor: viewOnlyActor,
+      actor: allowedActor,
       requestPath: path,
       id: runId,
     })),
@@ -430,7 +433,7 @@ it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD re
       storedParent: parent(),
       storedChild: child,
       status: 403,
-      actor: { permissions: ["catalog.manage"] } satisfies typeof viewOnlyActor,
+      actor: { permissions: ["catalog.manage"] } satisfies NonNullable<typeof viewOnlyActor>,
       requestPath: path,
       id: runId,
     },
@@ -439,7 +442,7 @@ it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD re
       storedParent: null,
       storedChild: null,
       status: 404,
-      actor: viewOnlyActor,
+      actor: allowedActor,
       requestPath: path.replace(encodeURIComponent(runId), encodeURIComponent(encodeURIComponent(runId))),
       id: encodeURIComponent(runId),
     },
@@ -450,7 +453,6 @@ it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD re
       const incumbent = await app.request(requestPath, { method });
       expect(incumbent.status, label).toBe(status);
       const body = await incumbent.text();
-      const { run_id: _id, ...owner } = input;
       const native = JSON.parse(
         execFileSync(cortenReadProbe, {
           input: JSON.stringify({
