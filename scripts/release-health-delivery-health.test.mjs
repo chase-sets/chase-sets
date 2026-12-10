@@ -33,6 +33,7 @@ import {
   resolveMergeQualificationTerminalReplay,
 } from "./merge-qualification.mjs";
 import { SUBCOMMANDS } from "./ops.mjs";
+import { renderCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
 import { buildReleaseHealthReport } from "./release-health-report.mjs";
 import { parse } from "yaml";
@@ -3152,6 +3153,7 @@ describe("delivery-health/v1", () => {
 
   it("separates workflow events and release stages with explicit denominators", () => {
     const source = representativeSource();
+    source.mutationCircuitReasons = [];
     const result = buildDeliveryHealth({
       checkedAt: "2026-07-18T12:00:00.000Z",
       publicationMode: "hourly",
@@ -3327,6 +3329,7 @@ describe("delivery-health/v1", () => {
   it("treats a complete empty mutation-circuit set as passing", () => {
     const source = representativeSource();
     source.circuits = [];
+    source.mutationCircuitReasons = [];
     const record = buildDeliveryHealth({
       checkedAt: "2026-07-18T12:00:00.000Z",
       publicationMode: "hourly",
@@ -3337,6 +3340,16 @@ describe("delivery-health/v1", () => {
     }).record;
     expect(record.slis).toContainEqual(
       expect.objectContaining({ id: "open-mutation-circuit", value: 0, sample: 0, status: "passing" }),
+    );
+    delete source.mutationCircuitReasons;
+    const withoutReceipt = buildDeliveryHealth({
+      checkedAt: "2026-07-18T12:00:00.000Z",
+      repository: "chase-sets/chase-sets",
+      policy,
+      source,
+    }).record;
+    expect(withoutReceipt.slis).toContainEqual(
+      expect.objectContaining({ id: "open-mutation-circuit", value: null, status: "insufficient-data" }),
     );
   });
 
@@ -3630,7 +3643,82 @@ describe("ephemeral verification release assurance", () => {
 
     const omitted = await collect(false);
     expect(omitted.record.completeness.reasons).toContain("missing-ephemeral-evidence:900");
-    expect(omitted.record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+    expect(omitted.record.slis.find((sli) => sli.id === "ephemeral-verification-success")?.status).toBe(
+      "insufficient-data",
+    );
+    expect(omitted.record.slis.find((sli) => sli.id === "open-mutation-circuit")?.status).toBe("passing");
+  });
+
+  it.each([
+    ["old valid hold", "valid", "breaching"],
+    ["malformed mutation marker", "malformed", "insufficient-data"],
+    ["marker missing from the body search", "missing", "insufficient-data"],
+    ["known open circuit absent from title results", "missing-title-hit", "insufficient-data"],
+    ["circuit search refused", "refused", "insufficient-data"],
+    ["open-circuit title search refused", "title-refused", "insufficient-data"],
+    ["source interval changed between searches", "changed", "insufficient-data"],
+    ["unknown state in a valid marker", "unknown", "insufficient-data"],
+    ["two markers on a candidate", "duplicate-marker", "insufficient-data"],
+    ["closed non-mutation history and documentation", "history", "passing"],
+  ])("evaluates mutation circuit evidence separately: %s", async (_label, scenario, expected) => {
+    const valid = {
+      number: 9010,
+      title: "[Delivery circuit] production: Deploy / Apply [0123456789ab]",
+      state: "open",
+      updated_at: "2026-07-16T09:00:00.000Z",
+      body: renderCircuitMarker({
+        schemaVersion: "delivery-failure-signature/v1",
+        lane: "production",
+        state: scenario === "unknown" ? "unrecognized" : "holding",
+        firstObservedAt: "2026-07-16T09:00:00.000Z",
+      }),
+    };
+    if (scenario === "duplicate-marker") valid.body += valid.body;
+    const malformed = { ...valid, body: "<!-- delivery-failure-signature/v1 {invalid} -->" };
+    const history = [
+      {
+        ...malformed,
+        state: "closed",
+        title: "[Delivery circuit] merge-group: E2E / Run [0123456789ab]",
+      },
+      { ...valid, number: 9011, title: "Circuit documentation", body: "Mentions delivery-failure-signature/v1." },
+    ];
+    const client = collectorClient({ archive: undefined, withArtifact: false });
+    const paginate = client.paginate;
+    client.paginate = async (path, select, paging) => {
+      if (paging?.source === "delivery-failure-signatures") {
+        if (scenario === "refused") throw new Error("collection_incomplete");
+        if (scenario === "missing") return [];
+        return scenario === "history" ? history : [scenario === "malformed" ? malformed : valid];
+      }
+      if (paging?.source === "open-delivery-circuit-titles") {
+        if (scenario === "title-refused") throw new Error("collection_incomplete");
+        if (scenario === "history" || scenario === "missing-title-hit") return [];
+        if (scenario === "missing") return [{ ...valid, body: "marker removed" }];
+        if (scenario === "changed") return [{ ...valid, updated_at: "2026-07-18T10:00:00.000Z" }];
+        return [scenario === "malformed" ? malformed : valid];
+      }
+      return paginate(path, select, paging);
+    };
+    const { record, markdown } = await collectDeliveryHealth(
+      {
+        repository: "chase-sets/chase-sets",
+        checkedAt: "2026-07-18T12:00:00.000Z",
+        publicationMode: "hourly",
+        updateIssues: false,
+        fetchImpl: async () => new Response(),
+      },
+      { policy, client },
+    );
+    expect(record.completeness.reasons).toContain("missing-ephemeral-evidence:900");
+    const target = record.slis.find(({ id }) => id === "open-mutation-circuit");
+    expect(target).toMatchObject({
+      status: expected,
+      value: expected === "insufficient-data" ? null : scenario === "valid" ? 1 : 0,
+    });
+    expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
+    expect(record.completeness.mutationCircuits.status).toBe(expected === "insufficient-data" ? "partial" : "complete");
+    expect(markdown.includes("Incomplete mutation-circuit evidence")).toBe(expected === "insufficient-data");
   });
 
   it("reads the canonical record without rejecting a large sibling payload", () => {
@@ -3664,7 +3752,7 @@ describe("canonical SLI issues", () => {
     ["repairing", "staging", [], "breaching", "updated"],
     ["recovered", "production", [], "passing", "closed"],
     ["holding", "merge-group", [], "passing", "closed"],
-    ["holding", "production", ["pull-files:9904"], "insufficient-data", "held-open-insufficient-data"],
+    ["holding", "production", ["pull-files:9904"], "breaching", "updated"],
     ["recovered", "production", ["delivery-failure-signatures"], "insufficient-data", "held-open-insufficient-data"],
   ])(
     "publishes the current %s %s mutation circuit with truncation %j",
@@ -3678,6 +3766,7 @@ describe("canonical SLI issues", () => {
         policy,
         source: {
           circuits: [{ state, lane, firstObservedAt: "2026-07-16T09:00:00.000Z" }],
+          mutationCircuitReasons: [],
         },
         apiStatus: { truncated },
       });

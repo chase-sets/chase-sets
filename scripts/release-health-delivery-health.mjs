@@ -18,7 +18,12 @@ import {
   validateStagingAdvisorySummary,
   validateStagingDeployment,
 } from "./release-health-github-metadata.mjs";
-import { parseCircuitMarker, thresholdForObservations } from "./release-health-merge-group-failure-signatures.mjs";
+import {
+  ACTIVE_CIRCUIT_STATES,
+  DELIVERY_LANES,
+  parseCircuitMarker,
+  thresholdForObservations,
+} from "./release-health-merge-group-failure-signatures.mjs";
 import {
   evaluateMergeQualificationPolicy,
   inventoryMergeQualificationAttempts,
@@ -202,35 +207,49 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const window = { start: queryStart, end: options.checkedAt, limit: policy.windows.lastN };
   const sourceFailures = [];
   const running = () => !options.deadlineSignal?.aborted;
-  const safely = async (source, collect) => {
-    if (!running()) return [];
+  const safely = async (source, collect, fallback = []) => {
+    if (!running()) return fallback;
     try {
       return await collect();
     } catch (error) {
       sourceFailures.push({ source, error: boundedError(error) });
-      return [];
+      return fallback;
     }
   };
-  const [pulls, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues] = await Promise.all([
-    safely("pull-requests", () =>
-      fetchPullRequests(client, options.repository, window, policy.collection.maxPages, policy.collection.concurrency),
-    ),
-    safely("platform-pr-runs", () =>
-      fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
-    ),
-    safely("release-dispatch-runs", () =>
-      fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
-    ),
-    safely("platform-deploy-runs", () =>
-      fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
-    ),
-    safely("ephemeral-verification-runs", () =>
-      fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
-    ),
-    safely("delivery-failure-signatures", () =>
-      fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
-    ),
-  ]);
+  const [pulls, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
+    await Promise.all([
+      safely("pull-requests", () =>
+        fetchPullRequests(
+          client,
+          options.repository,
+          window,
+          policy.collection.maxPages,
+          policy.collection.concurrency,
+        ),
+      ),
+      safely("platform-pr-runs", () =>
+        fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
+      ),
+      safely("release-dispatch-runs", () =>
+        fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
+      ),
+      safely("platform-deploy-runs", () =>
+        fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
+      ),
+      safely("ephemeral-verification-runs", () =>
+        fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
+      ),
+      safely(
+        "delivery-failure-signatures",
+        () => fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
+        null,
+      ),
+      safely(
+        "open-delivery-circuit-titles",
+        () => fetchOpenCircuitTitles(client, options.repository, policy.collection.maxPages),
+        null,
+      ),
+    ]);
 
   const platformPrRuns = selectWorkflowActivity(platformPrHistory, window);
   const attemptCache = new Map();
@@ -366,7 +385,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       artifactCollectionStatus: ephemeralArtifactStatusByRun.get(String(run.id)) ?? "omitted",
     })),
     collection: { ephemeralArtifacts: true, firstAttemptCollectionComplete },
-    circuits: circuitIssues.map((issue) => normalizeCircuitIssue(issue)).filter(Boolean),
+    circuits: (circuitIssues ?? []).map((issue) => normalizeCircuitIssue(issue)).filter(Boolean),
+    mutationCircuitReasons: assessMutationCircuitEvidence(circuitIssues, openCircuitIssues),
     artifactFailures,
     sourceFailures,
     qualification,
@@ -1048,6 +1068,7 @@ function normalizeSource(source = {}, repository) {
     deployRuns: combinedDeployRuns.filter((run) => run.event !== "push"),
     ephemeralRuns: Array.isArray(source.ephemeralRuns) ? source.ephemeralRuns : [],
     circuits: Array.isArray(source.circuits) ? source.circuits : [],
+    mutationCircuitReasons: source.mutationCircuitReasons,
     artifactFailures: Array.isArray(source.artifactFailures) ? source.artifactFailures : [],
     sourceFailures: Array.isArray(source.sourceFailures) ? source.sourceFailures : [],
     qualification: normalizeQualificationEvidence(source.qualification, repository),
@@ -1960,7 +1981,10 @@ export function evaluateSlis(record, policy) {
     const window = record.windows[target.window];
     const value = getPath(window, target.metric);
     const sample = getPath(window, target.sampleMetric);
-    const complete = record.completeness.status === "complete";
+    const mutationCircuitTarget = id === "open-mutation-circuit";
+    const complete = mutationCircuitTarget
+      ? record.completeness.mutationCircuits?.status === "complete"
+      : record.completeness.status === "complete";
     const sufficient = complete && Number.isFinite(sample) && sample >= target.minimumSample && Number.isFinite(value);
     const passes = sufficient ? compare(value, target.operator, target.value) : null;
     let severity = target.severity;
@@ -1970,7 +1994,7 @@ export function evaluateSlis(record, policy) {
       id,
       window: target.window,
       metric: target.metric,
-      value: Number.isFinite(value) ? value : null,
+      value: Number.isFinite(value) && (!mutationCircuitTarget || complete) ? value : null,
       sample: Number.isFinite(sample) ? sample : 0,
       target: { operator: target.operator, value: target.value, minimumSample: target.minimumSample },
       status: !sufficient ? "insufficient-data" : passes ? "passing" : "breaching",
@@ -2021,9 +2045,23 @@ function buildCompleteness(source, apiStatus = {}) {
     ...(source.pulls.some((pull) => pull.nestedDataTruncated) ? ["truncated:pull-request-nested-data"] : []),
     ...source.qualification.reasons,
   ];
+  const mutationCircuitReasons = [
+    ...(Array.isArray(source.mutationCircuitReasons) ? source.mutationCircuitReasons : ["circuit-snapshot-missing"]),
+    ...truncated.filter(isMutationCircuitSource).map((entry) => `truncated:${entry}`),
+    ...source.sourceFailures
+      .map(({ source }) => source)
+      .filter(
+        (entry) => isMutationCircuitSource(entry) || ["collection-deadline", "publication-deadline"].includes(entry),
+      )
+      .map((entry) => `source:${entry}`),
+  ];
   return {
     status: reasons.length === 0 ? "complete" : "partial",
     reasons,
+    mutationCircuits: {
+      status: mutationCircuitReasons.length === 0 ? "complete" : "partial",
+      reasons: mutationCircuitReasons,
+    },
     api: {
       truncated,
       rateLimited: Boolean(apiStatus.rateLimited),
@@ -2176,8 +2214,11 @@ export function renderDeliveryHealthMarkdown(record) {
   if (record.completeness.reasons.length > 0) {
     lines.push(
       "",
-      `Incomplete evidence: ${record.completeness.reasons.join(", ")}. Alerts are suppressed until complete.`,
+      `Incomplete report evidence: ${record.completeness.reasons.join(", ")}. Suppression is shown per SLI above.`,
     );
+  }
+  if (record.completeness.mutationCircuits?.reasons.length > 0) {
+    lines.push("", `Incomplete mutation-circuit evidence: ${record.completeness.mutationCircuits.reasons.join(", ")}.`);
   }
   return lines.join("\n");
 }
@@ -2192,7 +2233,7 @@ export function renderSliIssue(record, sli) {
     `- Observed: ${formatMetric(sli.value)} from ${sli.sample} samples`,
     `- Target: ${sli.target.operator} ${formatMetric(sli.target.value)} after ${sli.target.minimumSample} samples`,
     `- Generated: ${record.generatedAt}`,
-    `- Completeness: ${record.completeness.status}`,
+    `- Completeness: ${(sli.id === "open-mutation-circuit" ? record.completeness.mutationCircuits : record.completeness)?.status ?? "unknown"}`,
     "",
     sli.status === "breaching"
       ? "Recover the affected delivery lane using the release-process runbook, then let a later complete collection close this canonical signal."
@@ -2880,6 +2921,94 @@ async function fetchCircuitIssues(client, repository, maxPages) {
     requireTotal: true,
     providerCap: 1000,
   });
+}
+
+function isMutationCircuitSource(source) {
+  return [
+    "delivery-failure-signatures",
+    "open-delivery-circuit-titles",
+    "open-platform-deploy-incident-titles",
+  ].includes(source);
+}
+
+async function fetchOpenCircuitTitles(client, repository, maxPages) {
+  const sources = [
+    ["[Delivery circuit]", "[Delivery circuit]", "open-delivery-circuit-titles"],
+    ["Incident: Platform Deploy", "Incident: Platform Deploy ", "open-platform-deploy-incident-titles"],
+  ];
+  const results = await Promise.all(
+    sources.map(async ([title, prefix, source]) => {
+      const query = encodeURIComponent(`repo:${repository} is:issue is:open "${title}" in:title`);
+      const issues = await client.paginate(
+        `${API_BASE_URL}/search/issues?q=${query}&per_page=100`,
+        (payload) => payload?.items,
+        {
+          source,
+          maxPages,
+          requireTotal: true,
+          providerCap: 1000,
+        },
+      );
+      return issues.filter((issue) => typeof issue?.title !== "string" || issue.title.startsWith(prefix));
+    }),
+  );
+  return results.flat();
+}
+
+function assessMutationCircuitEvidence(issues, openCandidates) {
+  if (!Array.isArray(issues) || !Array.isArray(openCandidates)) return ["circuit-snapshot-missing"];
+  const byNumber = new Map(issues.map((issue) => [issue?.number, issue]));
+  const openNumbers = new Set(openCandidates.map((issue) => issue?.number));
+  const reasons = [];
+  if (byNumber.size !== issues.length) reasons.push("circuit-snapshot-duplicate");
+  for (const issue of openCandidates) {
+    const match = byNumber.get(issue?.number);
+    if (
+      !Number.isSafeInteger(issue?.number) ||
+      issue.number <= 0 ||
+      typeof issue.title !== "string" ||
+      issue.state !== "open" ||
+      match?.state !== "open" ||
+      !Number.isFinite(Date.parse(issue.updated_at)) ||
+      match.updated_at !== issue.updated_at ||
+      match.title !== issue.title ||
+      match.body !== issue.body
+    ) {
+      reasons.push(`open-circuit-snapshot-mismatch:${Number.isSafeInteger(issue?.number) ? issue.number : "unknown"}`);
+    }
+  }
+
+  for (const issue of issues) {
+    const marker = parseCircuitMarker(issue?.body);
+    const title = typeof issue?.title === "string" ? issue.title : "";
+    const titled = title.startsWith("[Delivery circuit]") || title.startsWith("Incident: Platform Deploy ");
+    const circuitTitle = /^\[Delivery circuit\] ([a-z-]+): .+ \[[a-f0-9]{12}\]$/u.exec(title);
+    const markers = [...String(issue?.body ?? "").matchAll(/<!--\s*delivery-failure-signature\/v1\b/gu)];
+    if (!marker && !titled && markers.length === 0) continue;
+    const number = Number.isSafeInteger(issue?.number) && issue.number > 0 ? issue.number : "unknown";
+    if (titled && issue.state === "open" && !openNumbers.has(number)) {
+      reasons.push(`open-circuit-snapshot-mismatch:${number}`);
+    }
+    // Closed, known non-mutation history cannot affect the present mutation count.
+    if (
+      !marker &&
+      issue.state === "closed" &&
+      ["merge-group", "release-dispatch", "ephemeral-verification"].includes(circuitTitle?.[1])
+    )
+      continue;
+    if (
+      number === "unknown" ||
+      !["open", "closed"].includes(issue.state) ||
+      !marker ||
+      markers.length !== 1 ||
+      !DELIVERY_LANES.includes(marker.lane) ||
+      ![...ACTIVE_CIRCUIT_STATES, "recovered"].includes(marker.state) ||
+      (circuitTitle && circuitTitle[1] !== marker.lane)
+    ) {
+      reasons.push(`circuit-evidence-invalid:${number}`);
+    }
+  }
+  return reasons;
 }
 
 async function fetchReleaseHealthArtifacts(client, runId) {
