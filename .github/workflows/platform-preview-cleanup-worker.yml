@@ -474,7 +474,8 @@ jobs:
           failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
           : > "$failed_targets"
           while IFS= read -r pr_number; do
-            terraform -chdir=infrastructure/digitalocean/platform init \
+            init_phase=$(terraform -chdir=infrastructure/digitalocean/platform init \
+              -no-color \
               -reconfigure \
               -backend-config=bucket=chase-sets-terraform-state \
               "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
@@ -485,8 +486,9 @@ jobs:
               -backend-config=skip_region_validation=true \
               -backend-config=skip_requesting_account_id=true \
               -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true >/dev/null 2>&1 || {
-                echo "Preview Terraform backend initialization failed for PR $pr_number." >&2
+              -backend-config=use_lockfile=true 2>&1 | bash scripts/lib/preview-terraform-init-phase.sh) || {
+                printf 'Preview Terraform initialization failed for PR %s (operation=preflight, exit=%s, last-phase=%s).\n' \
+                  "$pr_number" "$?" "${init_phase:-not-reported}" >&2
                 failed=1
                 echo "$pr_number" >> "$failed_targets"
               }
@@ -530,7 +532,8 @@ jobs:
             if grep -Fxq "$pr_number" "$failed_targets"; then
               continue
             fi
-            terraform -chdir=infrastructure/digitalocean/platform init \
+            init_phase=$(terraform -chdir=infrastructure/digitalocean/platform init \
+              -no-color \
               -reconfigure \
               -backend-config=bucket=chase-sets-terraform-state \
               "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
@@ -541,8 +544,9 @@ jobs:
               -backend-config=skip_region_validation=true \
               -backend-config=skip_requesting_account_id=true \
               -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true >/dev/null 2>&1 || {
-                echo "Preview Terraform backend initialization failed for PR $pr_number." >&2
+              -backend-config=use_lockfile=true 2>&1 | bash scripts/lib/preview-terraform-init-phase.sh) || {
+                printf 'Preview Terraform initialization failed for PR %s (operation=before-import, exit=%s, last-phase=%s).\n' \
+                  "$pr_number" "$?" "${init_phase:-not-reported}" >&2
                 failed=1
                 echo "$pr_number" >> "$failed_targets"
                 continue
@@ -579,7 +583,8 @@ jobs:
             if grep -Fxq "$pr_number" "$failed_targets"; then
               continue
             fi
-            terraform -chdir=infrastructure/digitalocean/platform init \
+            init_phase=$(terraform -chdir=infrastructure/digitalocean/platform init \
+              -no-color \
               -reconfigure \
               -backend-config=bucket=chase-sets-terraform-state \
               "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
@@ -590,8 +595,9 @@ jobs:
               -backend-config=skip_region_validation=true \
               -backend-config=skip_requesting_account_id=true \
               -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true >/dev/null 2>&1 || {
-                echo "Preview Terraform backend initialization failed for PR $pr_number." >&2
+              -backend-config=use_lockfile=true 2>&1 | bash scripts/lib/preview-terraform-init-phase.sh) || {
+                printf 'Preview Terraform initialization failed for PR %s (operation=before-destroy, exit=%s, last-phase=%s).\n' \
+                  "$pr_number" "$?" "${init_phase:-not-reported}" >&2
                 failed=1
                 echo "$pr_number" >> "$failed_targets"
                 continue
