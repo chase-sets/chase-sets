@@ -108,74 +108,79 @@ it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in
 
 const wireBinary = process.env.DISCOVERY_PRODUCT_ALERT_LIST_WIRE_BINARY;
 
-it.skipIf(wireBinary === undefined)("matches the incumbent Product Alert GET/HEAD through the detached Corten router", async () => {
-  if (!wireBinary || !isAbsolute(wireBinary) || /^[/\\]{2}/u.test(wireBinary)) {
-    throw new Error("Expected an absolute local Product Alert Corten probe.");
-  }
-  const rows = listRows();
-  const request = (actor: Actor | null, method: string, selected: typeof rows, failRead = false) =>
-    JSON.parse(
-      execFileSync(wireBinary, [], {
-        env: {},
-        input: JSON.stringify({
-          actor,
-          method,
-          rows: productAlertListWireRows(selected),
-          failRead,
-          signIn: t("discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts"),
-          forbidden: t("discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts"),
-        }),
-        encoding: "utf8",
-        maxBuffer: 256 * 1024,
-        timeout: 10_000,
-        stdio: ["pipe", "pipe", "pipe"],
-      }),
-    ) as { status: number; contentType: string | null; body: string; calls: unknown[] };
-
-  for (const [actor, method, status, selected] of [
-    [null, "GET", 401, rows],
-    [{ ...listOwner, permissions: ["catalog.view"] }, "GET", 403, rows],
-    [listOwner, "GET", 200, rows],
-    [{ ...listOwner, accountId: "acc_empty" }, "GET", 200, []],
-    [listOwner, "HEAD", 200, rows],
-    [null, "HEAD", 401, rows],
-    [{ ...listOwner, permissions: [] }, "HEAD", 403, rows],
-  ] as const satisfies readonly [Actor | null, "GET" | "HEAD", number, typeof rows][]) {
-    const calls: { sql: string; params: unknown[] }[] = [];
-    const db = {
-      query: async (sql: string, params: unknown[]) => {
-        calls.push({ sql, params });
-        return { rows: selected };
-      },
-    } as never;
-    const incumbent = await requestIncumbentProductAlertList(actor, (input) => listProductAlerts(db, input), method);
-    const expected = await incumbent.text();
-    expect(incumbent.status).toBe(status);
-    expect(calls.map(({ params }) => params)).toEqual(status === 200 ? [[actor?.accountId, false]] : []);
-    const actual = request(actor, method, selected);
-    expect(actual).toMatchObject({ status, contentType: incumbent.headers.get("content-type"), calls });
-    if (method === "HEAD") {
-      expect(expected).toBe("");
-      expect(actual.body).toBe("");
-    } else {
-      expect(JSON.parse(actual.body)).toEqual(JSON.parse(expected));
+it.skipIf(wireBinary === undefined)(
+  "matches the incumbent Product Alert GET/HEAD through the detached Corten router",
+  async () => {
+    if (!wireBinary || !isAbsolute(wireBinary) || /^[/\\]{2}/u.test(wireBinary)) {
+      throw new Error("Expected an absolute local Product Alert Corten probe.");
     }
-  }
+    const rows = listRows();
+    const request = (actor: Actor | null, method: string, selected: typeof rows, failRead = false) =>
+      JSON.parse(
+        execFileSync(wireBinary, [], {
+          env: {},
+          input: JSON.stringify({
+            actor,
+            method,
+            rows: productAlertListWireRows(selected),
+            failRead,
+            signIn: t("discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts"),
+            forbidden: t("discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts"),
+          }),
+          encoding: "utf8",
+          maxBuffer: 256 * 1024,
+          timeout: 10_000,
+          stdio: ["pipe", "pipe", "pipe"],
+        }),
+      ) as { status: number; contentType: string | null; body: string; calls: unknown[] };
 
-  const one = rows[0]!;
-  for (const response of [
-    request(listOwner, "GET", [{ ...one, account_id: "acc_wrong" }]),
-    request(listOwner, "GET", [{ ...one, status: "deleted" }]),
-    request(listOwner, "GET", rows, true),
-  ]) {
-    expect(response.status).toBe(500);
-    expect(response.calls).toHaveLength(1);
-    expect(JSON.parse(response.body)).toEqual({ error: { code: "internal_error", message: "Internal server error." } });
-  }
-  const write = request(listOwner, "POST", rows);
-  expect(write.status).toBeGreaterThanOrEqual(400);
-  expect(write.calls).toEqual([]);
-});
+    for (const [actor, method, status, selected] of [
+      [null, "GET", 401, rows],
+      [{ ...listOwner, permissions: ["catalog.view"] }, "GET", 403, rows],
+      [listOwner, "GET", 200, rows],
+      [{ ...listOwner, accountId: "acc_empty" }, "GET", 200, []],
+      [listOwner, "HEAD", 200, rows],
+      [null, "HEAD", 401, rows],
+      [{ ...listOwner, permissions: [] }, "HEAD", 403, rows],
+    ] as const satisfies readonly [Actor | null, "GET" | "HEAD", number, typeof rows][]) {
+      const calls: { sql: string; params: unknown[] }[] = [];
+      const db = {
+        query: async (sql: string, params: unknown[]) => {
+          calls.push({ sql, params });
+          return { rows: selected };
+        },
+      } as never;
+      const incumbent = await requestIncumbentProductAlertList(actor, (input) => listProductAlerts(db, input), method);
+      const expected = await incumbent.text();
+      expect(incumbent.status).toBe(status);
+      expect(calls.map(({ params }) => params)).toEqual(status === 200 ? [[actor?.accountId, false]] : []);
+      const actual = request(actor, method, selected);
+      expect(actual).toMatchObject({ status, contentType: incumbent.headers.get("content-type"), calls });
+      if (method === "HEAD") {
+        expect(expected).toBe("");
+        expect(actual.body).toBe("");
+      } else {
+        expect(JSON.parse(actual.body)).toEqual(JSON.parse(expected));
+      }
+    }
+
+    const one = rows[0]!;
+    for (const response of [
+      request(listOwner, "GET", [{ ...one, account_id: "acc_wrong" }]),
+      request(listOwner, "GET", [{ ...one, status: "deleted" }]),
+      request(listOwner, "GET", rows, true),
+    ]) {
+      expect(response.status).toBe(500);
+      expect(response.calls).toHaveLength(1);
+      expect(JSON.parse(response.body)).toEqual({
+        error: { code: "internal_error", message: "Internal server error." },
+      });
+    }
+    const write = request(listOwner, "POST", rows);
+    expect(write.status).toBeGreaterThanOrEqual(400);
+    expect(write.calls).toEqual([]);
+  },
+);
 
 it.skipIf(!binary)("admits only the fixed Product Alert select and resolved-account bindings", () => {
   if (!binary) throw new Error("Expected a Product Alert list fixture path.");
