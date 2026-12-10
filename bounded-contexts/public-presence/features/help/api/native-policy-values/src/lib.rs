@@ -4,6 +4,12 @@
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 
+mod owner_read;
+pub use owner_read::{
+    CommercialTermsPolicy, FreshPolicyWindow, OwnedPolicyWindows, PlatformOperationsPolicy,
+    PublicPolicyReadError, SettlementPolicy, WindowUnavailable, read,
+};
+
 pub const CACHE_CONTROL: &str = "no-store";
 const PROPAGATION_SECONDS: u16 = 360;
 const CHANGE_CALLOUT_DAYS: u8 = 30;
@@ -56,10 +62,7 @@ fn permissions() -> Result<&'static [Permission], ProjectionError> {
 
 /// Project one already-resolved snapshot per required policy. The caller must
 /// bind every owner's read to the supplied server-selected time.
-pub fn project(
-    snapshots: &Map<String, Value>,
-    resolved_at: &str,
-) -> Result<Value, ProjectionError> {
+fn project(snapshots: &Map<String, Value>, resolved_at: &str) -> Result<Value, ProjectionError> {
     let mut values = Map::new();
     for permission in permissions()? {
         let policy = snapshots
