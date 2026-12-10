@@ -32,17 +32,21 @@ type RustResult =
   | { kind: "denied"; status: number; code: string; messageKey: string }
   | { kind: "refused" };
 
+export function productAlertListWireRows(rows: readonly StoreRow[]) {
+  return rows.map(({ created_at, updated_at, ...row }) => ({
+    ...row,
+    created_at_ms: created_at.getTime(),
+    updated_at_ms: updated_at.getTime(),
+  }));
+}
+
 export function runProductAlertListFixture(binary: string, actor: Actor | null, rows: readonly StoreRow[]): RustResult {
   if (!isAbsolute(binary)) throw new Error("Expected an absolute Product Alert list fixture path.");
   const result = spawnSync(binary, [], {
     env: {},
     input: JSON.stringify({
       actor,
-      rows: rows.map(({ created_at, updated_at, ...row }) => ({
-        ...row,
-        created_at_ms: created_at.getTime(),
-        updated_at_ms: updated_at.getTime(),
-      })),
+      rows: productAlertListWireRows(rows),
     }),
     encoding: "utf8",
     maxBuffer: 1024 * 1024,
@@ -89,6 +93,7 @@ export async function runRustProductAlertList(binary: string, read: PgQueryable,
 export function requestIncumbentProductAlertList(
   actor: Actor | null,
   listProductAlerts: ProductAlertServices["listProductAlerts"],
+  method: "GET" | "HEAD" = "GET",
 ) {
   const services = { listProductAlerts } satisfies Pick<ProductAlertServices, "listProductAlerts">;
   const app = new Hono<DiscoveryApiEnv>();
@@ -98,6 +103,7 @@ export function requestIncumbentProductAlertList(
   });
   app.route("/api/marketplace/account", createProductAlertRoutes(services as ProductAlertServices));
   return app.request("/api/marketplace/account/product-alerts?accountId=acc_wrong&includeDeleted=true", {
+    method,
     headers: { "x-account-id": "acc_wrong" },
   });
 }
