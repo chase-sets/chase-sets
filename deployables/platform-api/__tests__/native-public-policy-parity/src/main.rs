@@ -14,6 +14,7 @@ use corten::http::{Body, Request, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -25,15 +26,17 @@ struct Rows {
     statement: Arc<str>,
     home: Arc<Value>,
     state: Mutex<(Value, BTreeMap<&'static str, usize>)>,
+    pipe: bool,
 }
 
 impl Rows {
-    fn new(owner: &'static str, statement: &Arc<str>, home: &Arc<Value>) -> Self {
+    fn new(owner: &'static str, statement: &Arc<str>, home: &Arc<Value>, pipe: bool) -> Self {
         Self {
             owner,
             statement: statement.clone(),
             home: home.clone(),
             state: Mutex::default(),
+            pipe,
         }
     }
 
@@ -47,6 +50,11 @@ impl Rows {
 
     fn select(&self, sql: &str, key: &'static str) -> Result<Vec<ActivePolicyRow<Value>>, ()> {
         assert_eq!(self.home[key], self.owner, "owner for {key}");
+        if self.pipe {
+            // The test parent independently binds owner, statement bytes and key.
+            send(&json!({"kind":"query", "owner":self.owner, "sql":sql, "params":[key]}));
+            return decode_rows(receive().get("rows").expect("missing pipe rows"));
+        }
         assert!(
             sql.split_whitespace().eq(self.statement.split_whitespace()),
             "statement for {key}"
@@ -58,20 +66,40 @@ impl Rows {
         let reply = state.0[key]
             .get(next)
             .unwrap_or_else(|| panic!("unexpected read {next} for {key}"));
-        if reply.is_null() {
-            return Err(());
-        }
-        Ok(reply
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| ActivePolicyRow {
-                value: row.get("value").unwrap().clone(),
-                effective_from: row["effective_from"].as_str().unwrap().into(),
-                effective_until: row["effective_until"].as_str().map(str::to_owned),
-            })
-            .collect())
+        decode_rows(reply)
     }
+}
+
+fn decode_rows(reply: &Value) -> Result<Vec<ActivePolicyRow<Value>>, ()> {
+    if reply.is_null() {
+        return Err(());
+    }
+    Ok(reply
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| ActivePolicyRow {
+            value: row.get("value").unwrap().clone(),
+            effective_from: row["effective_from"].as_str().unwrap().into(),
+            effective_until: row["effective_until"].as_str().map(str::to_owned),
+        })
+        .collect())
+}
+
+fn receive() -> Value {
+    let mut line = String::new();
+    assert_ne!(
+        std::io::stdin().lock().read_line(&mut line).unwrap(),
+        0,
+        "pipe closed early"
+    );
+    serde_json::from_str(&line).expect("invalid pipe input")
+}
+
+fn send(message: &Value) {
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{message}").unwrap();
+    stdout.flush().unwrap();
 }
 
 struct Commercial(Rows);
@@ -235,14 +263,24 @@ impl OwnedPolicyWindows<PlatformOperationsPolicy> for Operations {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let fixture: Value =
-        serde_json::from_reader(std::io::stdin().lock()).expect("incumbent HTTP fixture");
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let pipe = args == ["--pipe"];
+    assert!(pipe || args.is_empty(), "unexpected arguments");
+    let fixture: Value = if pipe {
+        receive()
+    } else {
+        serde_json::from_reader(std::io::stdin().lock()).expect("incumbent HTTP fixture")
+    };
     let at = fixture["at"].as_str().unwrap().to_owned();
     let home = Arc::new(fixture["home"].clone());
-    let statement: Arc<str> = fixture["statement"].as_str().unwrap().into();
-    let commercial = Arc::new(Commercial(Rows::new("commercial", &statement, &home)));
-    let settlement = Arc::new(Settlement(Rows::new("settlement", &statement, &home)));
-    let operations = Arc::new(Operations(Rows::new("operations", &statement, &home)));
+    let statement: Arc<str> = if pipe {
+        "".into()
+    } else {
+        fixture["statement"].as_str().unwrap().into()
+    };
+    let commercial = Arc::new(Commercial(Rows::new("commercial", &statement, &home, pipe)));
+    let settlement = Arc::new(Settlement(Rows::new("settlement", &statement, &home, pipe)));
+    let operations = Arc::new(Operations(Rows::new("operations", &statement, &home, pipe)));
     let owners = [&commercial.0, &settlement.0, &operations.0];
     let calls = Arc::new(AtomicUsize::new(0));
     let clock = {
@@ -259,6 +297,38 @@ async fn main() {
         clock,
     )
     .router();
+
+    if pipe {
+        let method = fixture["method"].as_str().unwrap();
+        assert!(matches!(method, "GET" | "HEAD"));
+        let request = Request::builder()
+            .method(method)
+            .uri(fixture["path"].as_str().unwrap())
+            .body(Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let cache_control = response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = if method == "HEAD" {
+            assert!(body.is_empty());
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        };
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "server clock");
+        send(
+            &json!({"kind":"result", "status":status, "contentType":content_type, "cacheControl":cache_control, "body":body}),
+        );
+        return;
+    }
 
     let mut statuses = BTreeMap::new();
     for case in fixture["cases"].as_array().unwrap() {
