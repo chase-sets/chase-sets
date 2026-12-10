@@ -10,7 +10,7 @@ pub const STATUS_SQL: &str = concat!(
     "  job_id,\n  job_kind,\n  status,\n  payload,\n  progress,\n  result,\n",
     "  error_message,\n  event_context,\n  claim_owner_id,\n  claimed_until,\n",
     "  attempt_count,\n  next_eligible_at,\n  created_at,\n  started_at,\n",
-    "  completed_at,\n  updated_at\n",
+    "  completed_at,\n  updated_at\n\n",
     "         FROM catalog_source_observation_bulk_review_jobs\n",
     "         WHERE job_id = $1",
 );
