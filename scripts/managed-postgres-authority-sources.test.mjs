@@ -840,6 +840,43 @@ function movePreviewCleanupWorker(record) {
   };
 }
 
+const isPreviewCleanupWorkerGrant = ({ file, jobId }) =>
+  file === ".github/workflows/platform-preview-cleanup-worker.yml" && jobId === "destroy-preview";
+const isRetiredPreviewCleanupInitGrant = (record) =>
+  isPreviewCleanupWorkerGrant(record) && record.stepAnchor === "name:Terraform init#11";
+const reviewedPreviewCleanupInitRemovals = [
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "DIGITALOCEAN_ACCESS_TOKEN",
+  "SPACES_ACCESS_ID",
+  "SPACES_ACCESS_ID",
+  "SPACES_SECRET_KEY",
+  "SPACES_SECRET_KEY",
+].map((secretName) => ({
+  file: ".github/workflows/platform-preview-cleanup-worker.yml",
+  jobId: "destroy-preview",
+  stepAnchor: "name:Terraform init#11",
+  secretName,
+  purpose: "terraform-infra",
+}));
+const reviewedPreviewCleanupAnchorMoves = new Map([
+  [
+    "name:Disable stateful destroy guard for approved preview cleanup#12",
+    "name:Disable stateful destroy guard for approved preview cleanup#11",
+  ],
+  [
+    "name:Import live preview database cluster into cleanup state#13",
+    "name:Import live preview database cluster into cleanup state#12",
+  ],
+  ["name:Terraform destroy#14", "name:Terraform destroy#13"],
+  ["name:Retire empty preview Terraform state#15", "name:Retire empty preview Terraform state#14"],
+]);
+
+function moveReviewedPreviewCleanupAnchors(record) {
+  if (!isPreviewCleanupWorkerGrant(record)) return record;
+  const stepAnchor = reviewedPreviewCleanupAnchorMoves.get(record.stepAnchor);
+  return stepAnchor ? { ...record, stepAnchor } : record;
+}
+
 const previewCleanupWorkerCallDelta = [
   ["CHASE_SETS_DISCORD_INVITE_URL", "application-runtime"],
   ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
@@ -1325,6 +1362,12 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta),
     };
+    expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
+      multiset(reviewedPreviewCleanupInitRemovals),
+    );
+    expected.grants = expected.grants
+      .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
+      .map(moveReviewedPreviewCleanupAnchors);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);
@@ -1352,6 +1395,7 @@ describe("managed Postgres authority source generator", () => {
     const mutations = [
       { ...generated, grants: generated.grants.slice(1) },
       { ...generated, grants: [...generated.grants, original.grants[143]] },
+      { ...generated, grants: [...generated.grants, reviewedPreviewCleanupInitRemovals[0]] },
       { ...generated, grants: [...generated.grants, grant({ secretName: "SYNTHETIC_EXTRA_SECRET" })] },
       { ...generated, grants: generated.grants.filter((_, index) => index !== repeatedIndex) },
       { ...generated, grants: [...generated.grants, generated.grants[repeatedIndex]] },
