@@ -30,9 +30,49 @@ import {
 } from "../governance/catalog-integration-rollout-controls";
 import { requireCatalogIntegrationControlPlanePermission } from "../admin/admin-control-plane-rbac";
 
+/** Internal, per-composition selection. No browser headers, cookies, or URL origin cross this port. */
+export type SourceObservationBulkJobReader = (
+  read: Readonly<{
+    method: "GET" | "HEAD";
+    target: string;
+    owner: Readonly<{
+      tenantId: string;
+      audit: Readonly<{ forAccountId: string; performedByUserId: string }>;
+    }>;
+  }>,
+) => Promise<Readonly<{ status: 200 | 202 | 400 | 404 | 500; body: Readonly<Record<string, unknown>> | null }>>;
+
+async function selectedBulkJobRead(c: Context<CatalogAuthoringEnv>, reader: SourceObservationBulkJobReader) {
+  const method = c.req.method;
+  const owner = c.get("context");
+  if (
+    (method !== "GET" && method !== "HEAD") ||
+    !owner?.tenantId ||
+    !owner.audit?.forAccountId ||
+    !owner.audit.performedByUserId
+  ) {
+    throw new Error("Catalog bulk job read requires a resolved owner.");
+  }
+  const url = new URL(c.req.url);
+  const { status, body } = await reader({
+    method,
+    target: url.pathname + url.search,
+    owner: {
+      tenantId: owner.tenantId,
+      audit: {
+        forAccountId: owner.audit.forAccountId,
+        performedByUserId: owner.audit.performedByUserId,
+      },
+    },
+  });
+  return method === "HEAD" ? c.body(null, status, { "content-type": "application/json" }) : c.json(body, status);
+}
+
 export type BulkReviewJobRouteServices = BulkReviewJobServices &
   CatalogMergeCandidateBulkJobServices &
-  Pick<IntegrationJobServices, "enqueueIntegrationJob">;
+  Pick<IntegrationJobServices, "enqueueIntegrationJob"> & {
+    bulkJobReader?: SourceObservationBulkJobReader;
+  };
 
 export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -320,6 +360,7 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     if (permissionError) {
       return permissionError;
     }
+    if (services.bulkJobReader) return selectedBulkJobRead(c, services.bulkJobReader);
 
     const filter = mergeCandidateBulkJobListFilter(c.req.query());
     if (filter === "invalid") {
@@ -382,6 +423,7 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     if (permissionError) {
       return permissionError;
     }
+    if (services.bulkJobReader) return selectedBulkJobRead(c, services.bulkJobReader);
 
     const jobId = c.req.param("jobId");
     const job =
@@ -407,6 +449,7 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     if (permissionError) {
       return permissionError;
     }
+    if (services.bulkJobReader) return selectedBulkJobRead(c, services.bulkJobReader);
 
     const jobId = c.req.param("jobId");
     const job = await services.getBulkReviewJob(jobId, c.get("context"));

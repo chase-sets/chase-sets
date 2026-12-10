@@ -1,11 +1,20 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
+import type { SourceObservationBulkJobReader } from "./bulk-review-job-routes";
 import { bulkStatusProbePath, executeBulkProbe, mountBulkStatus } from "./bulk-review-status-parity.test-support";
 import { context, viewOnlyActor } from "./route-test-harness";
 
 const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
 const prefix = "/source-observations/bulk-jobs/";
+const fullPrefix = "/api/catalog" + prefix;
+const spoofed = {
+  "x-catalog-permission": "catalog.view",
+  "x-tenant-id": "foreign",
+  "x-account-id": "foreign",
+  "x-user-id": "foreign",
+};
 const created = new Date("2026-12-01T04:04:02.987Z");
 const observation = {
   job_id: "job/%+",
@@ -209,7 +218,11 @@ const cases: Scenario[] = [
   },
 ];
 
-it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name", async (entry) => {
+type ReaderResult = Awaited<ReturnType<SourceObservationBulkJobReader>>;
+const catalogMount = (...arguments_: Parameters<typeof mountBulkStatus>) =>
+  new Hono().route("/api/catalog", mountBulkStatus(...arguments_)).onError(errorHandler);
+
+it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted Hono response: $name", async (entry) => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
   const reads: { sql: string; parameters: readonly unknown[] }[] = [];
   const db: PgQueryable = {
@@ -221,12 +234,11 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
     },
   };
   const actor = entry.anonymous ? null : { ...viewOnlyActor, permissions: entry.permissions ?? ["catalog.view"] };
-  const incumbent = mountBulkStatus(db, actor).onError(errorHandler);
   const method = entry.method ?? "GET";
-  const path = prefix + entry.suffix;
+  const path = fullPrefix + entry.suffix;
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const original = await incumbent
-    .request(path, { method, headers: { "x-catalog-permission": "catalog.view", "x-tenant-id": "foreign" } })
+  const original = await catalogMount(db, actor)
+    .request(path, { method, headers: spoofed })
     .finally(() => logged.mockRestore());
   expect(original.status).toBe(entry.status);
   expect(reads).toHaveLength(entry.replies.length);
@@ -234,7 +246,7 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
   if (entry.outcome === null) expect(JSON.parse(wireBody)).toStrictEqual({ outcome: null });
   else if (entry.outcome !== undefined) expect(JSON.parse(wireBody)).toMatchObject({ outcome: entry.outcome });
   const actual = executeBulkProbe(binary, {
-    path: "/api/catalog" + path,
+    path,
     method,
     owner: entry.anonymous ? null : context,
     permissions: entry.permissions ?? ["catalog.view"],
@@ -249,6 +261,72 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
     empty: method === "HEAD",
     reads,
   });
+
+  const legacyRead = vi.fn(async () => {
+    throw new Error("Selected request must not read incumbent storage.");
+  });
+  const reader = vi.fn<SourceObservationBulkJobReader>(async (read) => {
+    const selected = executeBulkProbe(binary, {
+      path: read.target,
+      method: read.method,
+      owner: read.owner,
+      permissions: ["catalog.view"],
+      replies: entry.replies,
+    });
+    expect(selected).toStrictEqual(actual);
+    return selected as ReaderResult;
+  });
+  const selected = await catalogMount({ query: legacyRead }, actor, reader).request(path, { method, headers: spoofed });
+  expect(selected.status).toBe(original.status);
+  expect(selected.headers.get("content-type")).toBe(original.headers.get("content-type"));
+  if (method === "HEAD") expect(await selected.text()).toBe("");
+  else expect(await selected.json()).toStrictEqual(JSON.parse(wireBody));
+  expect(legacyRead).not.toHaveBeenCalled();
+  if (entry.status === 401 || entry.status === 403) {
+    expect(reader).not.toHaveBeenCalled();
+  } else {
+    expect(reader).toHaveBeenCalledExactlyOnceWith({ target: path, method, owner: context });
+  }
+
+  reads.length = 0;
+  const rollbackLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const restored = await catalogMount(db, actor)
+    .request(path, { method, headers: spoofed })
+    .finally(() => rollbackLog.mockRestore());
+  expect(restored.status).toBe(original.status);
+  expect(await restored.text()).toBe(wireBody);
+  expect(reads).toStrictEqual((actual as { reads: typeof reads }).reads);
+});
+
+it("does not fall back to the old reader if the selected transport fails", async () => {
+  const reader = vi.fn<SourceObservationBulkJobReader>(async () => {
+    throw new Error("Selected transport failed.");
+  });
+  const incumbent = vi.fn(async () => {
+    throw new Error("Incumbent must not run.");
+  });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const response = await catalogMount({ query: incumbent }, viewOnlyActor, reader)
+    .request(fullPrefix + outcomePath)
+    .finally(() => logged.mockRestore());
+  expect(reader).toHaveBeenCalledOnce();
+  expect(incumbent).not.toHaveBeenCalled();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toStrictEqual({ error: { code: "internal_error", message: "Internal server error." } });
+});
+
+it("leaves the neighboring event route and non-read methods outside selection", async () => {
+  const reader = vi.fn<SourceObservationBulkJobReader>();
+  const incumbent = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+  const app = catalogMount({ query: incumbent }, viewOnlyActor, reader);
+  const events = await app.request(fullPrefix + "job_missing/events");
+  expect(events.status).toBe(404);
+  expect(await events.json()).toStrictEqual({ error: { code: "not_found", message: "Bulk job was not found." } });
+  expect(incumbent).toHaveBeenCalledOnce();
+  const unsupported = await app.request(fullPrefix + "active", { method: "POST" });
+  expect(unsupported.status).toBe(404);
+  expect(incumbent).toHaveBeenCalledOnce();
+  expect(reader).not.toHaveBeenCalled();
 });
 
 it.skipIf(!binary)("does not install writes or the incumbent event stream", () => {

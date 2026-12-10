@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import type { SourceObservationRouteServices } from "../route";
+import type { SourceObservationBulkJobReader } from "./bulk-review-job-routes";
 import {
   createSourceObservationBulkReviewJobRuntime,
   type SourceObservationBulkReviewJobRuntimeDeps,
@@ -19,7 +20,11 @@ export const bulkStatusTables = {
   notifyChannel: "catalog_source_observation_durable_job_events",
 };
 
-export function mountBulkStatus(db: PgQueryable, actor = viewOnlyActor) {
+export function mountBulkStatus(
+  db: PgQueryable,
+  actor = viewOnlyActor,
+  bulkJobReader?: SourceObservationBulkJobReader,
+) {
   const store = createPostgresDurableJobStore(db, bulkStatusTables);
   // Only the actual owner read services are installed.
   const observation = createSourceObservationBulkReviewJobRuntime({
@@ -32,6 +37,7 @@ export function mountBulkStatus(db: PgQueryable, actor = viewOnlyActor) {
     jobStore: store,
   } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
   const services = {
+    ...(bulkJobReader ? { bulkJobReader } : {}),
     getBulkReviewJob: observation.getBulkReviewJob,
     getBulkReviewPromotionOutcome: observation.getBulkReviewPromotionOutcome,
     getCatalogMergeCandidateBulkJob: candidate.getCatalogMergeCandidateBulkJob,
@@ -40,6 +46,7 @@ export function mountBulkStatus(db: PgQueryable, actor = viewOnlyActor) {
     listCompletedCatalogMergeCandidateBulkJobs: candidate.listCompletedCatalogMergeCandidateBulkJobs,
   } satisfies Pick<
     SourceObservationRouteServices,
+    | "bulkJobReader"
     | "getBulkReviewJob"
     | "getBulkReviewPromotionOutcome"
     | "getCatalogMergeCandidateBulkJob"
