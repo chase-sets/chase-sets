@@ -1,4 +1,5 @@
 pub mod detail;
+pub mod merge_candidates;
 
 const LIST_COLUMNS: &str = r#"observation_id,
        sync_run_id,
