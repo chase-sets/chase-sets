@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -6,26 +7,34 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { expect, it, vi } from "vitest";
 import {
   bulkStatusProbePath,
   bulkStatusTables,
+  executeBulkProbe,
   mountBulkStatus,
-  observeBulkStatus,
 } from "./bulk-review-status-parity.test-support";
 import { context } from "./route-test-harness";
 
 const database = "catalog_observation_bulk_status_parity";
 const markerPrefix = "catalog-observation-bulk-status-parity:";
-const statusSql = [
-  "SELECT \n",
-  "  job_id,\n  job_kind,\n  status,\n  payload,\n  progress,\n  result,\n",
-  "  error_message,\n  event_context,\n  claim_owner_id,\n  claimed_until,\n",
-  "  attempt_count,\n  next_eligible_at,\n  created_at,\n  started_at,\n",
-  "  completed_at,\n  updated_at\n\n",
-  "         FROM catalog_source_observation_bulk_review_jobs\n",
-  "         WHERE job_id = $1",
-].join("");
+const path = "/source-observations/bulk-jobs/";
+const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
+
+// Exact incumbent statements: durable-job-store.get/listActive and Catalog
+// listMatchingCatalogMergeCandidateBulkJobs (active) / listCompletedCatalogMergeCandidateBulkJobs.
+// Keep SQL from the probe inert until both the statement bytes and the typed
+// values match this fixture's reviewed read and owner.
+const statementDigests = {
+  status: "9d974f16cb652f231dee90c33838b7743f0ba65523ef3a2670cdaa37c6491b7c",
+  observations: "761c58c1c817712feb76562180d669e15b9eec39ece9bda2878ccc5c340a70b2",
+  active: "d9b0ceb4a1899d13a1817b6d149dd22fe3ad04fbc9a7d949e44fa008fb9bb952",
+  completed: "a76794ab04022d29b80dd1a9ab90322462dde40fe97fda77aac836b21bec49f5",
+} as const;
+type Read = { sql: string; parameters: readonly unknown[] };
+type Expected = { statement: keyof typeof statementDigests; parameters: readonly unknown[]; count: number };
+type Wire = { status: number; body: unknown; reads: Read[] };
 
 function configuration(url?: string, marker?: string, binary?: string) {
   if (url === undefined && marker === undefined) return undefined;
@@ -62,22 +71,54 @@ async function assertDatabase(db: PgQueryable, marker: string) {
   }
 }
 
-function fixedRead(id: string) {
-  return { sql: statusSql, parameters: [id] };
+function admitRead(value: unknown, expected: Expected): Read {
+  if (typeof value !== "object" || value === null) throw new Error("Bulk job parity refused a non-read.");
+  const { sql, parameters } = value as Partial<Read>;
+  if (
+    typeof sql !== "string" ||
+    createHash("sha256").update(sql).digest("hex") !== statementDigests[expected.statement] ||
+    !Array.isArray(parameters) ||
+    !isDeepStrictEqual(parameters, expected.parameters) ||
+    !isDeepStrictEqual(Object.keys(value).sort(), ["parameters", "sql"])
+  ) {
+    throw new Error("Bulk job parity refused a different statement or binding.");
+  }
+  return { sql, parameters };
 }
 
-function admitPlan(value: unknown, id: string) {
-  const read = fixedRead(id);
-  if (!isDeepStrictEqual(value, { reads: [read, read], status: 404, body: null })) {
-    throw new Error("Bulk status parity refused a different read plan or ID binding.");
+function readPlan(frame: Wire, expected: Expected, planCount: number): Read[] {
+  const status = expected.statement === "status" ? 404 : 200;
+  if (frame.status !== status || !Array.isArray(frame.reads) || frame.reads.length !== planCount) {
+    throw new Error("Bulk job parity refused a different plan status or size.");
   }
-  return (value as { reads: [typeof read, typeof read] }).reads;
+  return frame.reads.map((read) => admitRead(read, expected));
+}
+
+function native(executable: string, suffix: string, replies: readonly unknown[]): Wire {
+  return executeBulkProbe(executable, {
+    method: "GET",
+    path: "/api/catalog" + path + suffix,
+    owner: context,
+    permissions: ["catalog.view"],
+    replies,
+  }) as Wire;
+}
+
+function incumbent(db: PgQueryable, expected: Expected, reads: Read[]) {
+  return mountBulkStatus({
+    async query<Row>(sql: string, parameters?: readonly unknown[]) {
+      if (reads.length >= expected.count) throw new Error("Unexpected mounted bulk job read.");
+      const read = admitRead({ sql, parameters }, expected);
+      reads.push(read);
+      return db.query<Row>(read.sql, read.parameters);
+    },
+  }).onError(errorHandler);
 }
 
 const config = configuration(
   process.env.CATALOG_OBSERVATION_BULK_STATUS_PARITY_PG_URL,
   process.env.CATALOG_OBSERVATION_BULK_STATUS_PARITY_MARKER,
-  process.env.CATALOG_OBSERVATION_BULK_STATUS_PARITY_BINARY,
+  binary,
 );
 
 it("admits only explicit local configuration and refuses partial or foreign targets", () => {
@@ -118,19 +159,77 @@ it("requires the external marker, owner, PG18 and no pre-existing fixture table"
   }
 });
 
-it("refuses changed SQL, a changed or differently typed ID, and an extra read", () => {
+it("refuses changed SQL, a changed or differently typed ID, and an extra read", async () => {
   const id = " fixture'/opaque ";
-  const read = fixedRead(id);
+  const reads: Read[] = [];
+  const expected: Expected = { statement: "status", parameters: [id], count: 2 };
+  const mounted = incumbent({ query: vi.fn().mockResolvedValue({ rows: [] }) }, expected, reads);
+  expect((await mounted.request(path + encodeURIComponent(id))).status).toBe(404);
+  expect(reads).toHaveLength(2);
+  const read = reads[0]!;
   const plan = { reads: [read, read], status: 404, body: null };
-  expect(admitPlan(plan, id)).toBe(plan.reads);
-  for (const reads of [
-    [read],
-    [read, read, read],
+  expect(readPlan(plan, expected, 2)).toStrictEqual(plan.reads);
+  for (const wrong of [[read], [read, read, read]]) {
+    expect(() => readPlan({ ...plan, reads: wrong }, expected, 2)).toThrow("plan status or size");
+  }
+  for (const wrong of [
     [read, { ...read, sql: read.sql + " LIMIT 1" }],
     [read, { ...read, parameters: [id.trim()] }],
     [read, { ...read, parameters: [42] }],
   ]) {
-    expect(() => admitPlan({ ...plan, reads }, id)).toThrow("different read plan or ID binding");
+    expect(() => readPlan({ ...plan, reads: wrong }, expected, 2)).toThrow("different statement or binding");
+  }
+});
+
+const owner = [context.tenantId, context.audit.forAccountId, context.audit.performedByUserId];
+const foreignOwner = { ...context, audit: { ...context.audit, performedByUserId: "usr_other" } };
+const applicationKind = "merge-candidate-promote-application-v1";
+const legacyKind = "merge-candidate-promote";
+const candidateKinds = [applicationKind, legacyKind, "merge-candidate-defer"];
+const fixtureScope = "scope_fixture_history";
+const boundaryTimestamp = "2026-12-01T04:04:02.987654Z";
+const cursor = Buffer.from(JSON.stringify([boundaryTimestamp, "history_050"])).toString("base64url");
+const activeSuffix = "active?kind=merge-candidate-promote&scopeRecordId=scope_fixture_active";
+const historySuffix = "active?status=completed&scopeRecordId=" + fixtureScope;
+const listReads: { suffix: string; expected: Expected }[] = [
+  {
+    suffix: "active",
+    expected: { statement: "observations", parameters: [["promote", "reject", "defer", "reapply"]], count: 1 },
+  },
+  {
+    suffix: activeSuffix,
+    expected: {
+      statement: "active",
+      parameters: [[legacyKind, applicationKind], ["queued", "running"], "scope_fixture_active", ...owner, 50],
+      count: 1,
+    },
+  },
+  {
+    suffix: historySuffix,
+    expected: {
+      statement: "completed",
+      parameters: [candidateKinds, fixtureScope, ...owner, null, null, 51],
+      count: 1,
+    },
+  },
+  {
+    suffix: historySuffix + "&cursor=" + cursor,
+    expected: {
+      statement: "completed",
+      parameters: [candidateKinds, fixtureScope, ...owner, boundaryTimestamp, "history_050", 51],
+      count: 1,
+    },
+  },
+];
+
+it.skipIf(!binary)("admits each mounted Corten plan through the independently pinned incumbent read", async () => {
+  if (!binary) throw new Error("Expected an exact local Corten probe.");
+  for (const { suffix, expected } of listReads) {
+    const observed: Read[] = [];
+    const mounted = incumbent({ query: vi.fn().mockResolvedValue({ rows: [] }) }, expected, observed);
+    expect((await mounted.request(path + suffix)).status).toBe(200);
+    expect(observed).toHaveLength(1);
+    expect(readPlan(native(binary, suffix, [[]]), expected, 1)).toStrictEqual(observed);
   }
 });
 
@@ -168,13 +267,7 @@ async function seed(db: PgQueryable) {
   const cases = [
     [" observation'/opaque ", "defer", observation, null, context],
     ["application", "merge-candidate-promote-application-v1", application, applicationResult, context],
-    [
-      "foreign",
-      "merge-candidate-promote-application-v1",
-      {},
-      null,
-      { ...context, audit: { ...context.audit, performedByUserId: "usr_other" } },
-    ],
+    ["foreign", "merge-candidate-promote-application-v1", {}, null, foreignOwner],
     [
       "malformed",
       "merge-candidate-promote-application-v1",
@@ -201,76 +294,172 @@ async function seed(db: PgQueryable) {
       ],
     );
   }
+  await db.query(
+    `INSERT INTO catalog_source_observation_bulk_review_jobs
+       (job_id, job_kind, status, payload, event_context, created_at, completed_at, updated_at)
+     SELECT 'history_' || lpad(i::text, 3, '0'), $1, 'completed', $2::jsonb,
+            $3::jsonb, $4::timestamptz, $5::timestamptz +
+              CASE WHEN i <= 48 THEN interval '1 microsecond'
+                   WHEN i <= 51 THEN interval '0 microseconds'
+                   ELSE interval '-1 microsecond' END,
+            $5::timestamptz
+       FROM generate_series(1, 53) AS series(i)`,
+    [
+      legacyKind,
+      JSON.stringify({ scopeRecordId: fixtureScope, reason: null }),
+      JSON.stringify(context),
+      createdAt,
+      boundaryTimestamp,
+    ],
+  );
+  for (const [id, kind, payload, identity, status] of [
+    ["active_owned_observation", "defer", observation, context, "running"],
+    ["active_foreign_observation", "defer", observation, foreignOwner, "running"],
+    ["active_legacy", legacyKind, { scopeRecordId: "scope_fixture_active", reason: null }, context, "queued"],
+    ["active_v1", applicationKind, { ...application, scopeRecordId: "scope_fixture_active" }, context, "running"],
+    [
+      "active_foreign",
+      applicationKind,
+      { ...application, scopeRecordId: "scope_fixture_active" },
+      foreignOwner,
+      "running",
+    ],
+    ["history_foreign", legacyKind, { scopeRecordId: fixtureScope, reason: null }, foreignOwner, "completed"],
+    ["history_wrong_scope", legacyKind, { scopeRecordId: "another_scope", reason: null }, context, "completed"],
+  ] as const) {
+    await db.query(
+      `INSERT INTO catalog_source_observation_bulk_review_jobs
+         (job_id, job_kind, status, payload, event_context, created_at, completed_at, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::timestamptz,
+               CASE WHEN $3 = 'completed' THEN $7::timestamptz ELSE NULL END, $7::timestamptz)`,
+      [id, kind, status, JSON.stringify(payload), JSON.stringify(identity), createdAt, boundaryTimestamp],
+    );
+  }
 }
 
-it.skipIf(!config)("reads the same stored bulk-job statuses through mounted Hono and Rust", async () => {
-  if (!config) throw new Error("Expected the explicit bulk status PostgreSQL fixture.");
-  const pools = createMultiContextTestPools({ fixture: config.url });
-  try {
-    const db = await pools.fixture.connect();
-    try {
-      await assertDatabase(db, config.marker);
-      await db.query("BEGIN");
-      try {
-        await db.query("SET LOCAL statement_timeout TO '3s'");
-        await db.query("SET LOCAL search_path TO public");
-        await db.query(durableJobSchemaSql({ ...bulkStatusTables, includeBootReshapes: false }));
-        await seed(db);
-        const misses: unknown[] = [];
-        for (const [id, status, reads] of [
-          [" observation'/opaque ", 200, 1],
-          ["application", 200, 2],
-          ["foreign", 404, 2],
-          ["absent", 404, 2],
-          ["malformed", 500, 2],
-        ] as const) {
-          const plan = admitPlan(observeBulkStatus(config.binary, id, [null, null]), id).slice(0, reads);
-          const incumbentReads: ReturnType<typeof fixedRead>[] = [];
-          const route = mountBulkStatus({
-            async query<Row>(sql: string, parameters?: readonly unknown[]) {
-              const read = fixedRead(id);
-              if (sql !== read.sql || !isDeepStrictEqual(parameters, read.parameters)) {
-                throw new Error("Unexpected mounted status statement.");
-              }
-              incumbentReads.push(read);
-              return db.query<Row>(sql, parameters);
-            },
-          });
-          const response = await route.request("/source-observations/bulk-jobs/" + encodeURIComponent(id));
-          expect(response.status).toBe(status);
-          expect(incumbentReads).toStrictEqual(plan);
-          const rows = [];
-          for (const read of plan) {
-            const result = await db.query(read.sql, read.parameters);
-            expect(result.rows.length).toBeLessThanOrEqual(1);
-            rows.push(result.rows[0] ?? null);
-          }
-          expect(rows.map((row) => row === null)).toEqual(plan.map(() => id === "absent"));
-          const body: unknown = status === 200 ? await response.json() : null;
-          if (status === 404) misses.push(await response.json());
-          if (status === 200) {
-            expect(body).toMatchObject({
-              jobId: id,
-              createdAt: "2026-12-01T04:03:02.123Z",
-              startedAt: null,
-              updatedAt: "2026-12-01T04:04:02.987Z",
-            });
-            expect(body).not.toHaveProperty("claimOwnerId");
-            expect(body).not.toHaveProperty("eventContext");
-          }
-          expect(observeBulkStatus(config.binary, id, rows)).toStrictEqual({ status, body, reads: plan });
-        }
-        expect(misses).toStrictEqual(
-          Array.from({ length: 2 }, () => ({ error: { code: "not_found", message: "Bulk job was not found." } })),
-        );
-      } finally {
-        await db.query("ROLLBACK");
-      }
-      await assertDatabase(db, config.marker);
-    } finally {
-      db.release();
-    }
-  } finally {
-    await closeMultiContextTestPools(pools);
+async function compareStored(
+  db: PgQueryable,
+  executable: string,
+  suffix: string,
+  expected: Expected,
+  status: number,
+  rowCounts: readonly number[],
+) {
+  // An empty synthetic execution records the native plan without opening the
+  // database. Execute only its admitted exact statements in the transaction,
+  // then run the same mounted handler with the returned real rows.
+  const emptyReplies = expected.statement === "status" ? [[], []] : [[]];
+  const plan = readPlan(native(executable, suffix, emptyReplies), expected, emptyReplies.length).slice(
+    0,
+    expected.count,
+  );
+  const observed: Read[] = [];
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const response = await incumbent(db, expected, observed)
+    .request(path + suffix)
+    .finally(() => logged.mockRestore());
+  expect(response.status).toBe(status);
+  expect(observed).toStrictEqual(plan);
+  const replies = [];
+  for (const read of plan) {
+    const result = await db.query(read.sql, read.parameters);
+    replies.push(result.rows);
   }
-});
+  expect(replies.map((rows) => rows.length)).toEqual(rowCounts);
+  const body: unknown = await response.json();
+  const actual = native(executable, suffix, replies);
+  expect({ status: actual.status, body: actual.body, reads: actual.reads }).toStrictEqual({
+    status,
+    body,
+    reads: plan,
+  });
+  return body;
+}
+
+type Page = { items: { jobId: string; promotionApplicationVersion?: number | null }[]; count: number; cursor?: string };
+
+async function compareLists(db: PgQueryable, executable: string) {
+  const compare = async (index: number, count: number, suffix?: string) => {
+    const fixture = listReads[index]!;
+    return (await compareStored(db, executable, suffix ?? fixture.suffix, fixture.expected, 200, [count])) as Page;
+  };
+  const observations = await compare(0, 2);
+  expect(observations).toMatchObject({ items: [{ jobId: "active_owned_observation" }], count: 1, total: 1 });
+  const active = await compare(1, 2);
+  expect(active.items.map((job) => [job.jobId, job.promotionApplicationVersion])).toEqual([
+    ["active_legacy", null],
+    ["active_v1", 1],
+  ]);
+  expect(active.count).toBe(2);
+  expect(active).not.toHaveProperty("total");
+  const first = await compare(2, 51);
+  expect(first.count).toBe(50);
+  expect(first.items.at(-1)?.jobId).toBe("history_050");
+  expect(first.cursor).toBe(cursor);
+  const second = await compare(3, 3, historySuffix + "&cursor=" + first.cursor);
+  expect(second.count).toBe(3);
+  expect(second.items.map((job) => job.jobId)).toEqual(["history_049", "history_053", "history_052"]);
+  expect(second).not.toHaveProperty("cursor");
+  const ids = [...first.items, ...second.items].map((job) => job.jobId);
+  expect(ids.slice().sort()).toEqual(Array.from({ length: 53 }, (_, i) => `history_${String(i + 1).padStart(3, "0")}`));
+}
+
+it.skipIf(!config)(
+  "reads the same stored bulk-job statuses and list pages through mounted Hono and Corten",
+  async () => {
+    if (!config) throw new Error("Expected the explicit bulk status PostgreSQL fixture.");
+    const pools = createMultiContextTestPools({ fixture: config.url });
+    try {
+      const db = await pools.fixture.connect();
+      try {
+        await assertDatabase(db, config.marker);
+        await db.query("BEGIN");
+        try {
+          await db.query("SET LOCAL statement_timeout TO '3s'");
+          await db.query("SET LOCAL search_path TO public");
+          await db.query(durableJobSchemaSql({ ...bulkStatusTables, includeBootReshapes: false }));
+          await seed(db);
+          const misses: unknown[] = [];
+          for (const [id, status, reads] of [
+            [" observation'/opaque ", 200, 1],
+            ["application", 200, 2],
+            ["foreign", 404, 2],
+            ["absent", 404, 2],
+            ["malformed", 500, 2],
+          ] as const) {
+            const body = await compareStored(
+              db,
+              config.binary,
+              encodeURIComponent(id),
+              { statement: "status", parameters: [id], count: reads },
+              status,
+              Array.from({ length: reads }, () => (id === "absent" ? 0 : 1)),
+            );
+            if (status === 404) misses.push(body);
+            if (status === 200) {
+              expect(body).toMatchObject({
+                jobId: id,
+                createdAt: "2026-12-01T04:03:02.123Z",
+                startedAt: null,
+                updatedAt: "2026-12-01T04:04:02.987Z",
+              });
+              expect(body).not.toHaveProperty("claimOwnerId");
+              expect(body).not.toHaveProperty("eventContext");
+            }
+          }
+          expect(misses).toStrictEqual(
+            Array.from({ length: 2 }, () => ({ error: { code: "not_found", message: "Bulk job was not found." } })),
+          );
+          await compareLists(db, config.binary);
+        } finally {
+          await db.query("ROLLBACK");
+        }
+        await assertDatabase(db, config.marker);
+      } finally {
+        db.release();
+      }
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+);

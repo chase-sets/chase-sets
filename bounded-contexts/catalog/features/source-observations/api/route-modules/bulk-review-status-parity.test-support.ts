@@ -60,6 +60,10 @@ export function observeBulkStatus(executable: string, id: string, rows: readonly
 }
 
 export function observeBulkStatusFrame(executable: string, frame: object): unknown {
+  return executeBulkProbe(executable, { ...frame, owner: context });
+}
+
+export function executeBulkProbe(executable: string, frame: unknown): unknown {
   try {
     return JSON.parse(
       execFileSync(executable, [], {
@@ -67,7 +71,7 @@ export function observeBulkStatusFrame(executable: string, frame: object): unkno
         encoding: "utf8",
         timeout: 5_000,
         maxBuffer: 128 * 1024,
-        input: JSON.stringify({ ...frame, owner: context }),
+        input: JSON.stringify(frame),
       }),
     );
   } catch {

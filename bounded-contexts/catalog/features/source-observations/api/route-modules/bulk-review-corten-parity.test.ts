@@ -1,9 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { expect, it, vi } from "vitest";
-import { bulkStatusProbePath, mountBulkStatus } from "./bulk-review-status-parity.test-support";
+import { bulkStatusProbePath, executeBulkProbe, mountBulkStatus } from "./bulk-review-status-parity.test-support";
 import { context, viewOnlyActor } from "./route-test-harness";
-import { execFileSync } from "node:child_process";
 
 const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
 const prefix = "/source-observations/bulk-jobs/";
@@ -95,18 +94,6 @@ const cases: Scenario[] = [
   },
 ];
 
-function nativeWire(executable: string, frame: unknown): unknown {
-  return JSON.parse(
-    execFileSync(executable, [], {
-      env: {},
-      encoding: "utf8",
-      timeout: 5_000,
-      maxBuffer: 128 * 1024,
-      input: JSON.stringify(frame),
-    }),
-  );
-}
-
 it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name", async (entry) => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
   const reads: { sql: string; parameters: readonly unknown[] }[] = [];
@@ -129,7 +116,7 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
   expect(original.status).toBe(entry.status);
   expect(reads).toHaveLength(entry.replies.length);
   const wireBody = await original.text();
-  const actual = nativeWire(binary, {
+  const actual = executeBulkProbe(binary, {
     path: "/api/catalog" + path,
     method,
     owner: entry.anonymous ? null : context,
@@ -156,7 +143,7 @@ it.skipIf(!binary)("does not install writes or the incumbent outcome read", () =
     ["GET", "job_candidate/outcome", 404],
   ] as const) {
     expect(
-      nativeWire(binary, {
+      executeBulkProbe(binary, {
         path: "/api/catalog" + prefix + suffix,
         method,
         owner: context,
