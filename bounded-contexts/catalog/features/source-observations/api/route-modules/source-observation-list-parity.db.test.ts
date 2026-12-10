@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
@@ -9,7 +10,6 @@ import { catalogScopeRegistrySchemaSql } from "../../../scope-registry/read-mode
 import { catalogSourceObservationSchemaSql } from "../../read-model/schema";
 import {
   admitListReadPair,
-  assertListParityDatabase,
   listParityConfig,
   listParityDatabase,
   listReadPortQuery,
@@ -23,6 +23,25 @@ const config = listParityConfig(
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_MARKER,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY,
 );
+
+async function assertListParityDatabase(db: PgQueryable, marker: string) {
+  const result = await db.query(
+    `SELECT current_user::text AS role,
+            pg_catalog.current_setting('server_version_num')::integer / 10000 AS major,
+            pg_catalog.shobj_description(oid, 'pg_database') = $2 AS marked,
+            pg_catalog.pg_get_userbyid(datdba) = current_user AS owned,
+            pg_catalog.to_regnamespace('catalog_source_observation_list_parity') IS NULL
+              AND pg_catalog.to_regclass('public.catalog_source_observations') IS NULL AS empty
+       FROM pg_catalog.pg_database
+      WHERE datname = $1 AND datname = pg_catalog.current_database()`,
+    [listParityDatabase, `catalog-source-observation-list-parity:${marker}`],
+  );
+  if (
+    !isDeepStrictEqual(result.rows, [{ role: listParityDatabase, major: 18, marked: true, owned: true, empty: true }])
+  ) {
+    throw new Error("Catalog list parity refused an unbound or nonempty database.");
+  }
+}
 
 describe("Catalog list parity admission", () => {
   const executable = resolve("synthetic-probe");

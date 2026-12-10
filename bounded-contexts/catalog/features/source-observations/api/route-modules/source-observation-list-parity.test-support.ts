@@ -37,25 +37,6 @@ export function listParityConfig(raw?: string, marker?: string, executable?: str
   return { url: url.href, marker, binary };
 }
 
-export async function assertListParityDatabase(db: PgQueryable, marker: string) {
-  const result = await db.query(
-    `SELECT current_user::text AS role,
-            pg_catalog.current_setting('server_version_num')::integer / 10000 AS major,
-            pg_catalog.shobj_description(oid, 'pg_database') = $2 AS marked,
-            pg_catalog.pg_get_userbyid(datdba) = current_user AS owned,
-            pg_catalog.to_regnamespace('catalog_source_observation_list_parity') IS NULL
-              AND pg_catalog.to_regclass('public.catalog_source_observations') IS NULL AS empty
-       FROM pg_catalog.pg_database
-      WHERE datname = $1 AND datname = pg_catalog.current_database()`,
-    [listParityDatabase, `catalog-source-observation-list-parity:${marker}`],
-  );
-  if (
-    !isDeepStrictEqual(result.rows, [{ role: listParityDatabase, major: 18, marked: true, owned: true, empty: true }])
-  ) {
-    throw new Error("Catalog list parity refused an unbound or nonempty database.");
-  }
-}
-
 export type ListRead = Readonly<{ sql: string; parameters: readonly unknown[] }>;
 type ListReadPair = readonly [ListRead, ListRead];
 
