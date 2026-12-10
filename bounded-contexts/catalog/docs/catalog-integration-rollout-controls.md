@@ -97,6 +97,18 @@ This keeps controls server-side and worker-side; Admin UI button state is not th
 
 `GET /api/catalog/source-observations/integration-control-plane/readiness` includes `rolloutControls` with every control id, owner, default state, status, severity, scoped providers/profiles/units, capabilities, audit event name, metric key, and operator message.
 
+For a no-provider rollout evidence capture, use the separate Catalog-view endpoint
+`GET /api/catalog/source-observations/integration-control-plane/rollout-evidence`.
+It reports the running policy's control IDs, states, scopes and effective decisions for registered ingestion units,
+without adapter calls, provider usage reads or signoff reference text. The decisions cover provider transport,
+provider option queries, import, promotion and reapply at the resolved unit boundary. They do not certify credentials,
+provider health or other admission checks. Do not use general readiness or Overview for a no-spend capture: those
+paths can refresh provider usage.
+
+For deployed evidence, bind the capture to the applied release, running image digest and Helm revision. Do not count
+a response from a mixed rollout or an unverified target. The policy timestamp records policy construction, not
+deployment identity.
+
 The Admin Health view shows a Rollout controls summary and active blocked/degraded controls. Unit readiness also receives Catalog diagnostics when provider transport, option queries, or imports are blocked for that unit.
 
 ## Audit And Observability

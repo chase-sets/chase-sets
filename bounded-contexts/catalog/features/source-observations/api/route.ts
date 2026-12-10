@@ -30,6 +30,7 @@ import {
 import { parseCatalogIntegrationControlPlaneOverviewAudience } from "./admin/admin-control-plane-overview";
 import { loadCatalogIntegrationControlPlaneOverview } from "./route-modules/control-plane-overview-load";
 import { requireCatalogIntegrationControlPlanePermission } from "./admin/admin-control-plane-rbac";
+import { catalogIntegrationRolloutEvidence } from "./governance/catalog-integration-rollout-controls";
 
 export type SourceObservationRouteServices = Partial<ProviderSendWindowServices> &
   SourceObservationReadServices &
@@ -73,6 +74,16 @@ export function sourceObservationRoutes(
     }),
   );
   app.route("/", sourceObservationReadReviewRoutes(services));
+  app.get("/integration-control-plane/rollout-evidence", (c) => {
+    c.header("Cache-Control", "private, no-store");
+    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-control-plane-read");
+    if (permissionError) {
+      return permissionError;
+    }
+
+    return c.json(catalogIntegrationRolloutEvidence(services.getCatalogIntegrationRolloutControls()));
+  });
+
   app.get("/integration-control-plane/overview", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-control-plane-read");
     if (permissionError) {
