@@ -45,6 +45,12 @@ const failedCandidate = {
   completed_at: created,
   error_message: "Fixture candidate failed.",
 };
+const failedLegacyCandidate = {
+  ...failedCandidate,
+  job_id: "job_old",
+  job_kind: "merge-candidate-promote",
+  payload: { scopeRecordId: "scope_fixture", reason: null },
+};
 const foreign = {
   ...observation,
   event_context: { ...context, audit: { ...context.audit, forAccountId: "acc_other" } },
@@ -229,7 +235,7 @@ const cases: Scenario[] = [
     name: "failed list preserves order, owner and first scope value and ignores other list filters",
     failedCandidates: true,
     suffix: "?scopeRecordId=+scope_fixture+&scopeRecordId=foreign&kind=invalid&status=completed&tenantId=foreign",
-    replies: [[failedCandidate, { ...failedCandidate, job_id: "job_old", job_kind: "merge-candidate-promote" }]],
+    replies: [[failedCandidate, failedLegacyCandidate]],
     status: 200,
   },
   {
@@ -276,6 +282,13 @@ const cases: Scenario[] = [
     failedCandidates: true,
     suffix: "?scopeRecordId=scope_fixture",
     replies: [null],
+    status: 500,
+  },
+  {
+    name: "failed list rejects a legacy job with a version-1 discriminator",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    replies: [[{ ...failedLegacyCandidate, payload: failedCandidate.payload }]],
     status: 500,
   },
 ];
