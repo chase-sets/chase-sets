@@ -52,6 +52,349 @@ views or grants exist or that a rebuild has run in staging. Before installing
 either view, the host must recheck the then-active writer revision and any
 separately dispatched rebuild job or operator runner.
 
+### Measure the staging reader ACL baseline
+
+Before any role change, the Platform host dispatches
+`Read staging Discovery suggestion reader ACLs` from protected `main`, using
+`read staging Discovery reader ACLs` and the independently approved staging
+Postgres primary UUID. The run binds that UUID, the direct endpoint and the
+Discovery owner/database to one `landing/staging.tfstate` snapshot. Only the
+existing Discovery owner connects, using verify-full TLS and the managed CA;
+no admin credential, Kubernetes context, or SQL mutation is involved.
+
+Record the exact run and attempt and its sanitized job summary. On refusal the
+failed step log also shows the outcome and fixed reason codes, without query
+or connection details. No summary or `unknown` means no usable baseline.
+The compact `Discovery staging reader ACL receipt` log is diagnostic only:
+it does not replace the exact protected run and its full sanitized summary.
+`blocked` lists the observed conditions;
+for `public_database_temporary`, `database_acl_implicit: true` means the grant
+comes from PostgreSQL's built-in database ACL, not a stored explicit grant. A
+revoke from the reader does not override PUBLIC. Stop on that or any other
+forbidden grant; do not edit shared ACLs to clear the preflight.
+
+Only this blocker adds `public_temp_impact`, measured in the same verified
+read-only transaction. The failed step log also includes the measured inventory
+as JSON after `; public_temp_impact=`. If the inventory is unavailable or invalid,
+the suffix is omitted; the blocker still stands. The job summary remains the
+baseline receipt. Read the inventory as the impact of removing only this
+database's PUBLIC TEMP grant, with all other ACLs unchanged:
+
+- `application_owner_temp` and `wake_listener.temp` report `retained` for
+  independent effective TEMP (direct or inherited grant, or superuser bypass),
+  `public_only` for effective TEMP that would be lost, and `unknown` where that
+  conclusion is not safe, including unaccounted role switching or privileged
+  paths. Database ownership by itself is not proof of an ordinary TEMP grant.
+- `wake_listener.present` checks the one declared Discovery listener role, not
+  a session. Read its `login` flag separately from
+  `connect_after_public_temp_removal`: the latter is the database CONNECT
+  privilege, not a fresh login or a working listener. An absent role has no
+  privilege result.
+- `public_temp_grantor` distinguishes only grants from the actual database owner
+  (`database_owner`), only grants from others (`other`), or both (`mixed`).
+  For an implicit ACL this is PostgreSQL's default attribution, not a recorded
+  grant action. The attribution is not grant or revoke authority.
+- Each `other_session_roles` and `other_temp_relation_owners` count is distinct
+  within its own set and excludes the two individually reported roles. These
+  sets can overlap. Of `observed`, `public_only` would lose effective TEMP and
+  `unknown` could not be classified. Session roles come from visible
+  same-database activity, not roles that could connect. The owner connection
+  cannot reliably distinguish other backend types. `session_visibility_limited`
+  means at least one other activity row had no visible role. Temp relation
+  ownership is current catalog evidence, not proof
+  of a live session or how the owner obtained the relation.
+
+Zero observed dependence does not establish that no workload needs TEMP:
+the snapshot misses disconnected clients, may see pool identities rather than
+their callers, and does not observe effective roles after switching or future
+use. If the inventory is `unavailable`, its fixed reason distinguishes a
+refused query from an unrecognized catalog result; the measured blocker still
+stands. Unconfirmed session cleanup makes the entire result `unknown`, as in
+the standard preflight. Use this evidence to scope separately reviewed
+investigation, not to authorize a change.
+
+When the reader is absent with a clean target ACL, or PUBLIC TEMP is a
+target blocker, the same read-only preflight also reports
+`sibling_database_acl` in the job summary. It counts connectable sibling
+databases with PUBLIC CONNECT, and how many of those also grant PUBLIC
+TEMP or CREATE. The receipt omits database names. PUBLIC grants can apply to
+a role despite its narrow grants on Discovery. A positive count is catalog
+evidence, not proof that a managed connection would be admitted; `unknown`
+is not zero. Reconcile sibling access before creating the login. This
+diagnostic neither changes the target verdict nor authorizes changing any
+sibling grants.
+
+A clean, absent reader with measured sibling exposure also reports
+`sibling_connect_impact` from the same read-only snapshot. It counts exposed
+databases directly owned by the bound session, exposed databases with a login
+dependent on PUBLIC, distinct database/login pairs dependent on PUBLIC, and
+how many of those pairs have an observed connection. A non-PUBLIC CONNECT
+grant usable by a login, including an inherited grant, is not counted as a
+dependency on PUBLIC. The count excludes superusers and refuses ambiguous
+implicit `pg_database_owner` grants. Observed connections are a subset, not a
+complete list of clients. Among exposed databases it also counts names
+outside the staging-context prefix, how many of those have a superuser owner,
+connectable templates, and databases with a PUBLIC CONNECT grant from a
+grantor other than the current database owner. The naming prefix does not
+establish management ownership, and the counts do not establish authority
+to act as any owner or grantor. No database or role names are retained. This is scope
+evidence only: prove authority and preserved access separately before changing
+any shared ACL, and never use this receipt to advance the provisioning gate.
+
+`clean_absent_reader` means the measured ACLs do not block handing off to a
+separately authorized staging role administrator. `compliant_existing_reader`
+means the catalog predicate passed, not that the login's provenance or
+credential custody was verified; do not reset or replace it. The separate
+administrator must revalidate the baseline before acting and prove the exact
+reader can make a fresh verify-full login with the required effective privileges
+before handing off to the installer. The preflight is a snapshot, not
+provisioning approval, a deployed-writer receipt, or a view grant.
+
+### Remove explicit PUBLIC TEMP in staging only
+
+This is a separate database policy operation, not reader provisioning or
+installation. The
+[protected staging preflight observation](https://github.com/chase-sets/chase-sets/actions/runs/47636402068/job/146040483911)
+found explicit database-owner PUBLIC TEMP as the only measured blocker. The
+application retained TEMP independently; the dedicated listener retained
+CONNECT but had TEMP only via PUBLIC. No other session or temp owner was
+observed. None of that identifies disconnected clients, establishes PUBLIC
+CONNECT, proves the application login owns the database, or authorizes apply.
+
+After independent source review, publication and separate host authorization,
+the **Plan staging Discovery PUBLIC TEMP policy** dispatch can collect a
+preservation candidate. Use protected `main`, the confirmation
+`plan staging Discovery TEMP preservation` and an independently approved staging
+primary UUID. The old revoke-only confirmation is refused. There is no apply
+input or alternate branch. The fixed step
+checks the native dispatch and exact checkout, reads only
+`landing/staging.tfstate`, and requires one current
+`digitalocean_database_cluster.postgres[0]` and
+`digitalocean_database_db.contexts["discovery"]` on that UUID. It uses the
+cluster's direct login fields in memory, with verify-full and the official CA
+for that UUID. The Terraform provisioners use the same fields for their own
+grants; that does not prove the login is the actual database owner. The SQL
+snapshot checks that the original and effective sessions are the same on the
+exact database, over TLS on a primary, and compares them to `datdba`. A confirmed
+different login produces a refusal, not a retry as a different identity. The
+older app-credential diagnostic is not a substitute; none of its authority
+files are used by the planner.
+
+The planner always rolls back its read-only transaction. Retain only the
+sanitized job receipt. Its `snapshot` binds the exact checkout, state revision,
+cluster and CA to the SQL observation, including the preflight ACL facts. Counts
+are for eligible identities that would lose TEMP, not sessions, and include
+disconnected CONNECT-capable logins, reachable NOLOGIN roles, and temp or object
+owners. `publicConnect` reports the PUBLIC ACL independently of the listener's
+effective CONNECT. A PUBLIC-only `pg_database_owner` is reported separately as
+`implicit-only` when it has no evidence of independent use; a TEMP owner, active
+login, explicit membership, or unproved alias is not put in that bucket.
+Activity identifies the login, not an effective role selected with SET ROLE.
+Any actual owner loss and other login losses are counted separately. The alias
+still blocks the exact mutation gate. Null impact or counts mean the effect is
+unavailable, not zero. `planned` describes catalog evidence only. Neither it
+nor a refusal is an apply receipt, proof of deployed listener scope, or
+permission to change grants or provision the reader.
+
+The [first owner-backed staging plan](https://github.com/chase-sets/chase-sets/actions/runs/47647504764/job/146075718430)
+refused. The application had independent TEMP; 32 other logins and 11
+reachable NOLOGIN roles did not. The listener had a membership edge, but the
+receipt did not say which direction it went or whether it allowed inheritance
+or SET ROLE. Do not treat a listener fix alone as sufficient, or retry the
+revoke-only plan on that receipt.
+
+The disposable [PostgreSQL 18 fixture](../../scripts/fixtures/discovery-temp-preservation.pg18.sql)
+demonstrates a different approach: replace PUBLIC TEMP with explicit,
+non-grantable TEMP for existing principals that would otherwise lose it, then
+introduce the restricted reader. It checks the whole existing role matrix for
+unchanged effective TEMP, CONNECT, and CREATE, detects an omitted grant, and
+checks exact rollback. The fixture grants no authority to run that plan on
+staging. A staging candidate must account for the actual role graph, preserve
+existing effective access without changing memberships or granting TEMP to
+the reader, and specify how later roles get TEMP if they need it. If those
+properties cannot be proved for the actual staging catalog and clients, leave
+PUBLIC unchanged.
+
+The new receipt reports anonymous listener membership counts separately for
+roles granted to the listener and memberships granting the listener role to
+others. Each direction has counts for INHERIT, SET and ADMIN. It also reports
+candidate explicit TEMP grant counts for existing login and NOLOGIN roles,
+including those not currently connected or reachable. The candidate digest
+binds that replacement set to the private snapshot; it is not a grant list
+and cannot authorize either transaction. No role names, OIDs, SQL commands,
+catalog rows or credentials are emitted.
+
+The **Preserve staging Discovery TEMP grants** workflow is the only dispatch
+for the replacement. Use protected `main` and attempt 1, with the current
+applied writer SHA/run/attempt and the independently approved staging DOKS and
+primary Postgres UUIDs. It shares staging's deployment exclusion, but the host
+must also reserve the projection and database administration window and verify
+that no other staging client configuration is changing.
+
+Dispatch `dry-run` with `dry-run staging Discovery TEMP preservation` and no
+reviewed fingerprint. Inspect its successful receipt and compare it to the
+catalog impact evidence. Only with that receipt and the reserved staging
+window, dispatch `apply` with
+`apply staging Discovery TEMP preservation in reserved window` and the exact
+`plan` as `reviewed_plan`. Both modes verify the current writer and ready
+API/worker workloads before opening the direct owner connection. Apply also
+rechecks both private staging state bindings (DOKS and Postgres), the ready
+workloads, and the UID and revision of their mounted CA Secret inside the
+rollback boundary, before the last catalog read and COMMIT. Secret values are
+not emitted.
+
+The grant set is recomputed from the actual owner session before any write. A
+different role graph, ACL or workload scope refuses without changing the database.
+The transaction grants only non-grantable TEMP to existing roles that would lose
+it, revokes only PUBLIC TEMP, then compares the full catalog and effective
+privileges before committing. It neither provisions a reader nor grants TEMP to
+roles created later. A failed grant, revoke or readback rolls back. An uncertain
+commit or missing success receipt must be reconciled read-only before any
+subsequent action. Do not rerun an apply or use either planner as post-apply
+proof: both require the original PUBLIC grant and will refuse if it is gone.
+If a separately authorized exact catalog comparison is unavailable, stop
+before reader provisioning. The valid receipt retains only the
+outcome, source SHA, plan and expected-state fingerprints, and anonymous grant
+and listener-edge counts.
+
+The workload-bound runner does not expose the revoke-only path below. That
+path still has no staging dispatcher. An apply adapter's
+`openStagingOwner({ mode, approvedClusterId })` must return the dedicated,
+already connected `client` and its verified `target` together:
+
+- Match the independently approved UUID to the unique primary in one private
+  `landing/staging.tfstate` snapshot. Bind that primary's direct endpoint and the
+  exact `chase_sets_staging_discovery` database resource to that same UUID. Use
+  the CA for that primary and full certificate and hostname verification. No
+  other cluster, database, pooled connection, role switch or fallback.
+- Supply only the actual owner login from separately approved custody. The
+  core will check the original and effective SQL identities against
+  `pg_database.datdba`, the adapter's expected owner name, the fixed database,
+  a primary and a TLS session. SQL cannot authenticate a DigitalOcean cluster
+  UUID or client-side hostname verification; the adapter has to bind those
+  facts before returning the client.
+- Return `environment: "staging"`, `stateKey: "landing/staging.tfstate"`,
+  `clusterId`, `database`, `connectionMode: "direct"`,
+  `transport: "verified-managed"`, `ownerRole` and a SHA-256 `scopeRevision` of the
+  verified deployed workload and configuration evidence. Revalidate that
+  evidence for both modes. In particular, account for every holder and use of
+  the listener identity: the repository's relay uses LISTEN/UNLISTEN only, but
+  a different consumer or startup behavior is not covered by that source.
+  Stop if the host cannot prove the current deployment and client scope.
+- Exclude concurrent database, role, deployment and client configuration
+  changes, including other workflows, provisioning, pool/client configuration,
+  out-of-band admin operations and role impersonation, through readback and
+  commit. The transaction's advisory lock serializes cooperating policy runs
+  only. Catalog queries do not exclude arbitrary admin writes, prove HBA rules,
+  or inventory superuser impersonation outside the approved workflows.
+
+In that separately authorized scope, run the core's workload-bound `dry-run`
+first. It opens a read-only transaction and fingerprints the
+exact database ACL, role inventory and membership graph, relevant role settings,
+and bound workload evidence. It includes all CONNECT-capable logins regardless
+of sessions, observed sessions and temp owners, roles reachable by SET
+membership, the implicit `pg_database_owner` role and database/object owners.
+Any other eligible role losing TEMP blocks the operation, including
+`pg_database_owner` if it has TEMP only through PUBLIC. An unrelated login with
+CONNECT through PUBLIC is not presumed unused because it is disconnected.
+Unreachable NOLOGIN roles that own no objects are not consumers. Unknown
+visibility, other PUBLIC grants outside the expected owner CONNECT/TEMP shape,
+a pre-existing restricted reader, unexpected listener privileges or membership,
+and missing independent application TEMP all stop the operation. Do not add grants to make
+the check pass. The dry-run must be reviewed alongside the fresh protected
+preflight and workload evidence. Unexpected impact is a separate host decision,
+not an override.
+
+Only a separately approved apply in the same verified scope may pass the
+reviewed `plan` fingerprint as `reviewedPlan`. Apply reads the whole state again
+before executing the fixed
+`REVOKE TEMPORARY ON DATABASE "chase_sets_staging_discovery" FROM PUBLIC RESTRICT`.
+It commits only when readback matches the whole predicted state, including the
+application's existing TEMP, the listener's CONNECT and loss of TEMP, and the
+effective privileges and complete stored database ACL outside that one edge.
+There is no CASCADE or compensating grant. Keep the sanitized `plan` and
+`expectedState` receipts with the reviewed evidence. Re-run the released
+read-only ACL preflight before handing off to reader provisioning.
+
+If completion is uncertain (including COMMIT, cleanup or missing receipt), do
+not replay apply or assume rollback. Obtain a separately authorized,
+fresh read-only catalog and privilege readback on the same bound target:
+compare the full snapshot against the exact reviewed pre-state and predicted
+post-state (the receipt fingerprints the cluster UUID, scope revision and
+catalog projection). An unknown or different state stops. A separately
+approved rollback is limited to the same actual owner restoring
+`GRANT TEMPORARY ON DATABASE "chase_sets_staging_discovery" TO PUBLIC` without a
+grant option, only if the exact committed post-state is still present and the
+host has proved no restricted reader has been provisioned since apply. Keep
+reader provisioning and other changes excluded through rollback. In a
+transaction read back the exact original state before committing; stop on any
+drift or uncertainty. The policy module supplies no rollback command.
+
+### Provision the staging reader login
+
+Use `Provision the staging Discovery suggestion reader` only after the protected
+read-only preflight reports `clean_absent_reader` and zero sibling databases
+with PUBLIC CONNECT. Reserve the single staging attempt. The workflow fixes the
+immutable Secret name to `discovery-suggestion-reader-0000000000000001`; a
+dispatcher cannot select another reservation. From
+protected `main`, supply the exact applied writer head, run and attempt, the
+approved staging DOKS and Postgres UUIDs, and
+`provision staging Discovery suggestion reader once`. Keep the quiet staging
+window through completion.
+
+The job rechecks the applied writer, ready API and Worker, the direct staging
+owner's verify-full connection and the target and sibling ACLs. It writes one
+create-only staging Secret, checks the returned bytes without logging them,
+then creates the dedicated PostgreSQL role with only target database CONNECT
+and public schema USAGE. The SQL transaction checks effective reader and
+unchanged shared privileges before commit, including the view installer's
+reader boundary. A fresh read-only verify-full reader connection checks the
+named role's identity, selected target privileges and absence of sibling
+CONNECT; it does not repeat the full catalog scan. The job neither installs views
+nor attaches the Secret to any workload.
+
+Require the exact provisioning job to complete successfully and report
+`provisioned` with `secretDisposition: confirmed` before handing off to the
+separately governed view installer. Kubeconfig cleanup must finish before
+success is reported. Retain the workflow run and the receipt's
+Secret name, UID and resource version, never the credential. If Secret creation
+was attempted but the result is not `provisioned`, do not run again or use a new
+Secret name to retry. Reconcile the reserved Secret's metadata and the exact
+role/ACL state read-only; a SQL rollback does not remove a Secret. A sibling
+PUBLIC CONNECT refusal (`sibling-public-connect`) has no provisioning side
+effects and is not permission to change sibling ACLs. Treat `sibling-acl-unknown`
+as missing evidence, not a measured grant. A target PUBLIC CREATE or TEMP grant
+reports `target-public-create` or `target-public-temp`, respectively.
+
+### Install both staging views
+
+The manual `Install Discovery suggestion reader views in staging` workflow is
+only for the initial install. Use protected `main`, the exact successful staging
+writer head, run ID and attempt, and the approved staging DOKS and Postgres
+primary UUIDs. It refuses a newer unverified deploy, non-ready API or Worker,
+different cluster, existing view, or unexpected effective reader rights.
+
+Reserve a quiet staging window through job scheduling and completion: no active
+or pending staging deploy, staging projection operation or out-of-band writer.
+The install shares the deploy exclusion; the projection workflow has its own
+group. Provision only the dedicated `cs_staging_discovery_suggestion_reader`
+login through a separately authorized role owner before the install. This workflow
+does not create roles or Secrets, broaden shared privileges, rebuild, or change
+routing. Stop if the actual reader cannot meet the privilege checks. Do not change
+shared grants to make the check pass.
+
+Confirm `install staging Discovery suggestion views` only after authorization
+for this staging write. The runner rechecks its writer and binds the approved
+Postgres UUID, Discovery owner and database to one private state snapshot before
+requesting the CA. It passes the direct owner URL to the installer in a private
+file, not the job environment; it removes the snapshot after export and the
+owner file and CA after install. The installer uses pinned TLS and installs both
+views and their reader SELECT grants in one transaction under the lifecycle lock. Retain the successful
+`discovery-staging-owner-install-<run>-<attempt>` artifact. If commit, cleanup,
+or artifact outcome is unclear, stop and obtain a separately authorized catalog
+and ACL readback; never replay the install to learn its outcome. An install is
+not proof of the restricted credential or of a replacement rebuild.
+
 ## Staging service comparison
 
 Only after the host has verified the writer and view lifecycle, use the

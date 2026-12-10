@@ -1,0 +1,80 @@
+name: Read staging Discovery suggestion reader ACLs
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "read staging Discovery reader ACLs".
+        required: true
+        type: string
+      staging_postgres_id:
+        description: Approved staging Postgres primary UUID.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  read-acls:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'chase-sets/chase-sets' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      inputs.confirm == 'read staging Discovery reader ACLs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    permissions:
+      contents: read
+    env:
+      DEPLOYMENT_ENVIRONMENT: staging
+      DISCOVERY_READER_PREFLIGHT_CONFIRM: ${{ inputs.confirm }}
+      DISCOVERY_READER_PREFLIGHT_CLUSTER_ID: ${{ inputs.staging_postgres_id }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_WORKSPACE: default
+    steps:
+      - name: Require an exact approved cluster UUID
+        run: |
+          set -euo pipefail
+          uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          [[ "$DISCOVERY_READER_PREFLIGHT_CLUSTER_ID" =~ $uuid ]]
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Export the exact direct Discovery staging owner
+        uses: ./.github/actions/export-managed-postgres-authority
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        with:
+          mode: staging-discovery-reader-preflight-file
+          environment: staging
+          contexts: discovery
+          connection-mode: direct
+          approved-cluster-id: ${{ inputs.staging_postgres_id }}
+
+      - name: Read and retain only the sanitized ACL baseline
+        run: |
+          set -euo pipefail
+          umask 077
+          receipt="$RUNNER_TEMP/discovery-staging-reader-preflight-receipt.json"
+          trap 'rm -f -- "$receipt" "$RUNNER_TEMP/discovery-staging-reader-preflight-authority.json" "$RUNNER_TEMP/digitalocean-managed-postgres-ca.pem"' EXIT
+          status=0
+          node --import tsx scripts/discovery-staging-reader-preflight.mjs >"$receipt" || status=$?
+          cat "$receipt" >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Remove managed Postgres CA and private authority even if collection failed
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/discovery-staging-reader-preflight-authority.json" "$RUNNER_TEMP/digitalocean-managed-postgres-ca.pem"

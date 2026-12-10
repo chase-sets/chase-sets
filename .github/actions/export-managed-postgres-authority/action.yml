@@ -3,7 +3,7 @@ description: Export managed Postgres URL authority or reconcile its CA into the 
 
 inputs:
   mode:
-    description: "Closed authority mode: url-export or trust-only-kubernetes-secret."
+    description: "Closed authority mode: url-export, trust-only-kubernetes-secret, staging-discovery-owner-file, or staging-discovery-reader-preflight-file."
     required: false
     default: url-export
   environment:
@@ -11,6 +11,10 @@ inputs:
     required: true
   contexts:
     description: Comma-separated bounded contexts to export, or all.
+    required: false
+    default: ""
+  approved-cluster-id:
+    description: Operator-approved staging Postgres UUID for the private Discovery file modes only.
     required: false
     default: ""
   connection-mode:
@@ -57,6 +61,7 @@ runs:
         AUTHORITY_ENVIRONMENT: ${{ inputs.environment }}
         AUTHORITY_MODE: ${{ inputs.mode }}
         AUTHORITY_CONTEXTS: ${{ inputs.contexts }}
+        AUTHORITY_APPROVED_CLUSTER_ID: ${{ inputs.approved-cluster-id }}
         AUTHORITY_CONNECTION_MODE: ${{ inputs.connection-mode }}
         AUTHORITY_SELECTION_MODE: ${{ inputs.selection-mode }}
         AUTHORITY_NAMESPACE: ${{ inputs.namespace }}
@@ -74,12 +79,20 @@ runs:
             ;;
         esac
         case "$AUTHORITY_MODE" in
-          url-export) ;;
+          url-export)
+            [[ -z "$AUTHORITY_APPROVED_CLUSTER_ID" ]]
+            ;;
           trust-only-kubernetes-secret)
-            if [ -n "$AUTHORITY_CONTEXTS" ] || [ -n "$AUTHORITY_CONNECTION_MODE" ] || [ -n "$AUTHORITY_SELECTION_MODE" ] || [ -z "$AUTHORITY_NAMESPACE" ]; then
+            if [ -n "$AUTHORITY_CONTEXTS" ] || [ -n "$AUTHORITY_CONNECTION_MODE" ] || [ -n "$AUTHORITY_SELECTION_MODE" ] || [ -z "$AUTHORITY_NAMESPACE" ] || [ -n "$AUTHORITY_APPROVED_CLUSTER_ID" ]; then
               echo "Trust-only managed Postgres authority inputs were invalid." >&2
               exit 1
             fi
+            ;;
+          staging-discovery-owner-file|staging-discovery-reader-preflight-file)
+            uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+            [[ "$AUTHORITY_ENVIRONMENT" == staging && "$AUTHORITY_CONTEXTS" == discovery &&
+               "$AUTHORITY_CONNECTION_MODE" == direct && -z "$AUTHORITY_SELECTION_MODE" &&
+               -z "$AUTHORITY_NAMESPACE" && "$AUTHORITY_APPROVED_CLUSTER_ID" =~ $uuid ]]
             ;;
           *)
             echo "Unsupported managed Postgres authority mode." >&2
@@ -87,17 +100,37 @@ runs:
             ;;
         esac
 
-        terraform init \
-          -backend-config=bucket=chase-sets-terraform-state \
-          -backend-config="key=landing/${AUTHORITY_ENVIRONMENT}.tfstate" \
-          -backend-config=region=us-east-1 \
-          -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-          -backend-config=skip_credentials_validation=true \
-          -backend-config=skip_metadata_api_check=true \
-          -backend-config=skip_region_validation=true \
-          -backend-config=skip_requesting_account_id=true \
-          -backend-config=use_path_style=true \
+        init_args=()
+        if [[ "$AUTHORITY_MODE" == staging-discovery-reader-preflight-file ]]; then
+          [[ "$GITHUB_ACTIONS" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+             "$GITHUB_REPOSITORY" == chase-sets/chase-sets && "$GITHUB_REF" == refs/heads/main &&
+             "$GITHUB_REF_PROTECTED" == true && "$DEPLOYMENT_ENVIRONMENT" == staging &&
+             "$GITHUB_WORKFLOW_REF" == 'chase-sets/chase-sets/.github/workflows/platform-discovery-reader-preflight.yml@refs/heads/main' &&
+             "$DISCOVERY_READER_PREFLIGHT_CONFIRM" == 'read staging Discovery reader ACLs' &&
+             "$AUTHORITY_APPROVED_CLUSTER_ID" == "$DISCOVERY_READER_PREFLIGHT_CLUSTER_ID" &&
+             -z "${KUBERNETES_SERVICE_HOST:-}" ]]
+          init_args=(-input=false -lock=false -lockfile=readonly)
+        fi
+        init_backend=(
+          -backend-config=bucket=chase-sets-terraform-state
+          -backend-config="key=landing/${AUTHORITY_ENVIRONMENT}.tfstate"
+          -backend-config=region=us-east-1
+          -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'
+          -backend-config=skip_credentials_validation=true
+          -backend-config=skip_metadata_api_check=true
+          -backend-config=skip_region_validation=true
+          -backend-config=skip_requesting_account_id=true
+          -backend-config=use_path_style=true
           -backend-config=use_lockfile=true
+        )
+        if [[ "$AUTHORITY_MODE" == staging-discovery-reader-preflight-file ]]; then
+          if ! terraform init "${init_args[@]}" "${init_backend[@]}" >/dev/null 2>&1; then
+            echo 'Staging Discovery preflight state initialization failed.' >&2
+            exit 1
+          fi
+        else
+          terraform init "${init_backend[@]}"
+        fi
 
     - name: Export bounded database URLs and CA trust
       if: inputs.mode == 'url-export'
@@ -135,6 +168,28 @@ runs:
           --retry-attempts "$AUTHORITY_RETRY_ATTEMPTS" \
           --retry-backoff-ms "$AUTHORITY_RETRY_BACKOFF_MS" \
           "${extra_args[@]}"
+
+    - name: Prepare private staging Discovery owner authority
+      if: inputs.mode == 'staging-discovery-owner-file' || inputs.mode == 'staging-discovery-reader-preflight-file'
+      shell: bash
+      working-directory: infrastructure/digitalocean/platform
+      env:
+        AUTHORITY_APPROVED_CLUSTER_ID: ${{ inputs.approved-cluster-id }}
+        AUTHORITY_MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        umask 077
+        state_path="$(mktemp "$RUNNER_TEMP/discovery-owner-state.XXXXXX")"
+        trap 'rm -f -- "$state_path"' EXIT
+        if ! terraform state pull >"$state_path" 2>/dev/null; then
+          echo 'Staging Discovery authority snapshot unavailable.' >&2
+          exit 1
+        fi
+        node ../../../scripts/terraform-state-database-urls.mjs \
+          --mode "$AUTHORITY_MODE" \
+          --state "$state_path" \
+          --environment staging \
+          --approved-cluster-id "$AUTHORITY_APPROVED_CLUSTER_ID"
 
     - name: Reconcile managed Postgres CA Secret
       id: reconcile-trust

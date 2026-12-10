@@ -24,7 +24,10 @@
       "runnerExport": "createPricingEvaluatedDecisionRecoveryRunners",
       "group": "scheduled",
       "order": 114,
-      "runtimeProfiles": ["proof", "public"],
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
       "lockScope": "job:pricing.evaluated-decision-recovery"
     },
     {
@@ -90,7 +93,10 @@
   ],
   "contextName": "pricing",
   "packageName": "@chase-sets/pricing",
-  "localeCatalogs": ["contracts/localization/locales/en/pricing.ts"],
+  "localeCatalogs": [
+    "contracts/localization/locales/en/pricing.ts",
+    "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts"
+  ],
   "ownedNouns": [
     "market-price",
     "market-price-snapshot",
@@ -155,8 +161,18 @@
     "forecast-ledger",
     "pricing-health"
   ],
-  "allowedSupportDirectories": ["realtime-support", "request-support", "route-support", "runtime-support"],
-  "publicExports": [".", "./context", "./server", "./test-support", "./integration/link-intents"],
+  "allowedSupportDirectories": [
+    "request-support",
+    "route-support",
+    "runtime-support"
+  ],
+  "publicExports": [
+    ".",
+    "./context",
+    "./server",
+    "./test-support",
+    "./integration/link-intents"
+  ],
   "allowedContextDependencies": [
     "@chase-sets/channels",
     "@chase-sets/commercial-terms",
@@ -205,7 +221,9 @@
         "catalog.reference-record.archived"
       ],
       "order": 10,
-      "projectionHandlerSetNames": ["pricing-catalog-input-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-catalog-input-projection"
+      ]
     },
     {
       "sourceContextName": "inventory",
@@ -223,7 +241,9 @@
         "inventory.hold.expired"
       ],
       "order": 20,
-      "projectionHandlerSetNames": ["pricing-inventory-input-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-inventory-input-projection"
+      ]
     },
     {
       "sourceContextName": "marketplace",
@@ -244,7 +264,9 @@
         "marketplace.offer.accepted"
       ],
       "order": 30,
-      "projectionHandlerSetNames": ["pricing-market-input-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-input-projection"
+      ]
     },
     {
       "sourceContextName": "ordering",
@@ -256,15 +278,23 @@
         "ordering.order.ready-for-fulfillment-recorded"
       ],
       "order": 40,
-      "projectionHandlerSetNames": ["pricing-order-input-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-order-input-projection"
+      ]
     },
     {
       "sourceContextName": "fulfillment",
       "projectionName": "pricing-fulfillment-input-projection",
       "subscriptionVersion": 1,
-      "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.delivered", "fulfillment.shipment.returned"],
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.returned"
+      ],
       "order": 50,
-      "projectionHandlerSetNames": ["pricing-fulfillment-input-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-fulfillment-input-projection"
+      ]
     },
     {
       "sourceContextName": "ordering",
@@ -277,34 +307,51 @@
         "ordering.order.ready-for-fulfillment-recorded"
       ],
       "order": 60,
-      "projectionHandlerSetNames": ["pricing-market-trades-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-trades-projection"
+      ]
     },
     {
       "sourceContextName": "fulfillment",
       "projectionName": "pricing-market-trades-projection",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.delivered", "fulfillment.shipment.returned"],
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.returned"
+      ],
       "order": 70,
-      "projectionHandlerSetNames": ["pricing-market-trades-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-trades-projection"
+      ]
     },
     {
       "sourceContextName": "identity",
       "projectionName": "pricing-market-trades-projection",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["identity.account.badge-assigned"],
+      "eventTypes": [
+        "identity.account.badge-assigned"
+      ],
       "order": 80,
-      "projectionHandlerSetNames": ["pricing-market-trades-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-trades-projection"
+      ]
     },
     {
       "sourceContextName": "payments",
       "projectionName": "pricing-market-trades-projection",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["payments.payment-captured", "payments.payment-fraud-warning-received"],
+      "eventTypes": [
+        "payments.payment-captured",
+        "payments.payment-fraud-warning-received"
+      ],
       "order": 90,
-      "projectionHandlerSetNames": ["pricing-market-trades-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-trades-projection"
+      ]
     },
     {
       "sourceContextName": "authenticity",
@@ -312,9 +359,14 @@
       "projectionName": "pricing-market-trades-projection",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["authenticity.case.opened", "authenticity.case.verdict-recorded"],
+      "eventTypes": [
+        "authenticity.case.opened",
+        "authenticity.case.verdict-recorded"
+      ],
       "order": 100,
-      "projectionHandlerSetNames": ["pricing-market-trades-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-trades-projection"
+      ]
     },
     {
       "sourceContextName": "settlement",
@@ -327,7 +379,9 @@
         "settlement.payout-review-hold.placed"
       ],
       "order": 110,
-      "projectionHandlerSetNames": ["pricing-market-trades-projection"]
+      "projectionHandlerSetNames": [
+        "pricing-market-trades-projection"
+      ]
     }
   ],
   "eventReactions": [
@@ -345,23 +399,31 @@
         "marketplace.listing.withdrawn"
       ],
       "order": 31,
-      "reactionHandlerSetNames": ["pricing-repricing-evaluation-reaction"]
+      "reactionHandlerSetNames": [
+        "pricing-repricing-evaluation-reaction"
+      ]
     },
     {
       "sourceContextName": "pricing",
       "reactionName": "pricing-repricing-evaluation-reaction",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["pricing.market-price.estimated"],
+      "eventTypes": [
+        "pricing.market-price.estimated"
+      ],
       "order": 32,
-      "reactionHandlerSetNames": ["pricing-repricing-evaluation-reaction"]
+      "reactionHandlerSetNames": [
+        "pricing-repricing-evaluation-reaction"
+      ]
     }
   ],
   "projectionGroups": [
     {
       "projectionName": "pricing-repricing-evaluation-projection",
       "projectionRevision": 2,
-      "sourceContextNames": ["pricing"],
+      "sourceContextNames": [
+        "pricing"
+      ],
       "ownedTables": [
         "pricing_repricing_policy_evaluations",
         "pricing_repricing_listing_outcome_facts",
@@ -372,21 +434,31 @@
     },
     {
       "projectionName": "pricing-repricing-policy-projection",
-      "sourceContextNames": ["pricing"],
-      "ownedTables": ["pricing_repricing_policies"],
+      "sourceContextNames": [
+        "pricing"
+      ],
+      "ownedTables": [
+        "pricing_repricing_policies"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-repricing-halt-projection",
-      "sourceContextNames": ["pricing"],
-      "ownedTables": ["pricing_repricing_halts"],
+      "sourceContextNames": [
+        "pricing"
+      ],
+      "ownedTables": [
+        "pricing_repricing_halts"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-catalog-input-projection",
-      "sourceContextNames": ["catalog"],
+      "sourceContextNames": [
+        "catalog"
+      ],
       "ownedTables": [
         "pricing_catalog_item_inputs",
         "pricing_catalog_category_inputs",
@@ -400,7 +472,9 @@
     },
     {
       "projectionName": "pricing-inventory-input-projection",
-      "sourceContextNames": ["inventory"],
+      "sourceContextNames": [
+        "inventory"
+      ],
       "ownedTables": [
         "pricing_inventory_item_inputs",
         "pricing_inventory_hold_inputs",
@@ -412,30 +486,52 @@
     },
     {
       "projectionName": "pricing-market-input-projection",
-      "sourceContextNames": ["marketplace"],
-      "ownedTables": ["pricing_market_listing_inputs", "pricing_buyer_offer_inputs"],
+      "sourceContextNames": [
+        "marketplace"
+      ],
+      "ownedTables": [
+        "pricing_market_listing_inputs",
+        "pricing_buyer_offer_inputs"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-order-input-projection",
-      "sourceContextNames": ["ordering"],
-      "ownedTables": ["pricing_order_signal_lines"],
+      "sourceContextNames": [
+        "ordering"
+      ],
+      "ownedTables": [
+        "pricing_order_signal_lines"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-fulfillment-input-projection",
-      "sourceContextNames": ["fulfillment"],
-      "ownedTables": ["pricing_fulfillment_signal_lines"],
+      "sourceContextNames": [
+        "fulfillment"
+      ],
+      "ownedTables": [
+        "pricing_fulfillment_signal_lines"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-market-trades-projection",
       "projectionRevision": 2,
-      "sourceContextNames": ["ordering", "fulfillment", "identity", "payments", "authenticity", "settlement"],
-      "optionalSourceContextNames": ["authenticity"],
+      "sourceContextNames": [
+        "ordering",
+        "fulfillment",
+        "identity",
+        "payments",
+        "authenticity",
+        "settlement"
+      ],
+      "optionalSourceContextNames": [
+        "authenticity"
+      ],
       "ownedTables": [
         "pricing_market_trades",
         "pricing_market_trade_denominations",
@@ -449,22 +545,33 @@
     },
     {
       "projectionName": "pricing-forecast-ledger-projection",
-      "sourceContextNames": ["pricing"],
-      "ownedTables": ["pricing_forecast_ledger_entries"],
+      "sourceContextNames": [
+        "pricing"
+      ],
+      "ownedTables": [
+        "pricing_forecast_ledger_entries"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-economics-overrides-projection",
-      "sourceContextNames": ["pricing"],
-      "ownedTables": ["pricing_economics_overrides"],
+      "sourceContextNames": [
+        "pricing"
+      ],
+      "ownedTables": [
+        "pricing_economics_overrides"
+      ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },
     {
       "projectionName": "pricing-repricing-evaluation-reaction",
       "handlerKind": "reaction",
-      "sourceContextNames": ["marketplace", "pricing"],
+      "sourceContextNames": [
+        "marketplace",
+        "pricing"
+      ],
       "ownedTables": [],
       "sideEffectOnly": true,
       "requiredDuringBootstrap": false,
@@ -498,7 +605,9 @@
       "purpose": "Identify the Marketplace consumer store and incarnation for Pricing standing grants and closure."
     }
   ],
-  "apiDeployables": ["platform-api"],
+  "apiDeployables": [
+    "platform-api"
+  ],
   "apiMounts": [
     {
       "mountPath": "/api/marketplace",
@@ -507,7 +616,10 @@
       "readFreshnessRoutes": [
         {
           "routePath": "/account/repricing-policies",
-          "methods": ["GET", "HEAD"],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
           "dependencies": [
             {
               "readModelTable": "pricing_repricing_policies"
@@ -516,7 +628,10 @@
         },
         {
           "routePath": "/account/repricing-policies/:policyId",
-          "methods": ["GET", "HEAD"],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
           "dependencies": [
             {
               "readModelTable": "pricing_repricing_policies"
@@ -528,8 +643,14 @@
   ],
   "mcpCapabilities": {
     "tools": [
-      { "name": "pricing.recommend-price", "ownerSlice": "recommendations" },
-      { "name": "pricing.explain-signals", "ownerSlice": "recommendations" }
+      {
+        "name": "pricing.recommend-price",
+        "ownerSlice": "recommendations"
+      },
+      {
+        "name": "pricing.explain-signals",
+        "ownerSlice": "recommendations"
+      }
     ],
     "resources": [
       {
@@ -549,17 +670,30 @@
         "p99Ms": 5000
       },
       "source": {
-        "routeIds": ["account-desk-repricing", "account-desk-repricing-policy"],
-        "actions": ["Pause policy", "Resume policy", "Delete policy"],
+        "routeIds": [
+          "account-desk-repricing",
+          "account-desk-repricing-policy"
+        ],
+        "actions": [
+          "Pause policy",
+          "Resume policy",
+          "Delete policy"
+        ],
         "command": "Pricing repricing policy pause, resume and delete commands",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": [
+          "navigateAfterWriteWithPlatformPostWriteToken"
+        ]
       },
       "destination": {
         "routeId": "account-desk-repricing",
         "apiContextName": "pricing",
         "apiRoutePath": "/account/repricing-policies",
-        "readModelTables": ["pricing_repricing_policies"],
-        "helperUses": ["loadAfterWrite"],
+        "readModelTables": [
+          "pricing_repricing_policies"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "The Seller Desk repricing list loader forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reloads itself with the same receipt at most ten times, 250 ms apart, and the refresh link stays available once that budget is spent. Halt, budget and dry-run reads never carry the receipt."
@@ -583,16 +717,25 @@
       },
       "source": {
         "routeId": "account-desk-repricing-policy",
-        "actions": ["Pause policy", "Resume policy"],
+        "actions": [
+          "Pause policy",
+          "Resume policy"
+        ],
         "command": "Pricing repricing policy pause, resume and delete commands",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": [
+          "navigateAfterWriteWithPlatformPostWriteToken"
+        ]
       },
       "destination": {
         "routeId": "account-desk-repricing-policy",
         "apiContextName": "pricing",
         "apiRoutePath": "/account/repricing-policies/:policyId",
-        "readModelTables": ["pricing_repricing_policies"],
-        "helperUses": ["loadAfterWrite"],
+        "readModelTables": [
+          "pricing_repricing_policies"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "The Seller Desk policy detail loader treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reloads itself with the same receipt at most ten times, 250 ms apart, before leaving the refresh link to the seller; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged."
@@ -658,7 +801,9 @@
       "owner": "pricing",
       "risk": "important",
       "strategy": "snapshot-return",
-      "surfaces": ["api-route:bounded-contexts/pricing/features/repricing-engine/api/dry-run-route.ts:POST /"],
+      "surfaces": [
+        "api-route:bounded-contexts/pricing/features/repricing-engine/api/dry-run-route.ts:POST /"
+      ],
       "visibleDestination": {
         "description": "Dry-run creation returns the persisted account-owned snapshot and body hash."
       },
@@ -757,7 +902,9 @@
       "owner": "pricing",
       "risk": "important",
       "strategy": "read-model-neutral",
-      "surfaces": ["api-route:bounded-contexts/pricing/features/economics/api/route.ts:POST /resolve"],
+      "surfaces": [
+        "api-route:bounded-contexts/pricing/features/economics/api/route.ts:POST /resolve"
+      ],
       "exception": {
         "owner": "pricing",
         "reason": "Economics resolution is a read-only calculation over authoritative provider facts, policy, acquisition and sale evidence, and account-scoped overrides. The POST body carries the calculation coordinates; the route appends no event and creates no post-write read.",
@@ -797,15 +944,32 @@
           "routeType": "route",
           "sourceContext": "pricing",
           "delivery": "server-only",
-          "authorization": { "kind": "authenticated", "requiredPermissions": ["pricing.view"] },
-          "canonicalLink": { "kind": "route-derived" },
-          "availability": { "web": true, "mobile": false },
+          "authorization": {
+            "kind": "authenticated",
+            "requiredPermissions": [
+              "pricing.view"
+            ]
+          },
+          "canonicalLink": {
+            "kind": "route-derived"
+          },
+          "availability": {
+            "web": true,
+            "mobile": false
+          },
           "unsupportedMobile": {
             "owner": "pricing",
             "followUp": "#5238",
             "reason": "Portable data operations have not been extracted for this route."
           },
-          "linkParameters": { "query": { "policyId": { "kind": "value", "maxLength": 256 } } }
+          "linkParameters": {
+            "query": {
+              "policyId": {
+                "kind": "value",
+                "maxLength": 256
+              }
+            }
+          }
         },
         {
           "routeId": "account-repricing",
@@ -929,15 +1093,22 @@
       "href": "/account/repricing",
       "order": 120,
       "visibility": "signed-in",
-      "requiredPermissions": ["pricing.view"],
-      "excludedRoleKeys": ["guest-buyer"]
+      "requiredPermissions": [
+        "pricing.view"
+      ],
+      "excludedRoleKeys": [
+        "guest-buyer"
+      ]
     }
   ],
   "directoryIntent": {
     "pricing-health": {
       "classification": "slice",
       "purpose": "Read current-policy stored Pricing Health summaries and disclosed platform Forecast Grades for the Seller Desk.",
-      "expectedConsumers": ["Internal pricing module composition", "routes"]
+      "expectedConsumers": [
+        "Internal pricing module composition",
+        "routes"
+      ]
     },
     "economics": {
       "classification": "slice",
@@ -950,72 +1121,99 @@
     "recommendations": {
       "classification": "slice",
       "purpose": "Own recommendations feature behavior, read models, and UI contracts for the pricing context.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "price-signals": {
       "classification": "slice",
       "purpose": "Own provider market evidence ingestion and normalized Price Signal records for the pricing context.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "market-trades": {
       "classification": "slice",
       "purpose": "Own the pricing trades-tape: the normalized, replay-backfilled trade history projected from Ordering and Fulfillment events, plus its tape-integrity reactions (fraud exclusions from Identity/Payments risk flags, pair-scoped self-dealing exclusions from Settlement linkage facts, verified markers from Authenticity verdicts) and stat-hygiene policy.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "market-rollups": {
       "classification": "slice",
       "purpose": "Own the daily-product-rollup and market-state-snapshot read models, and the denormalized product market aggregate, computed from the trades-tape and current listing/offer state, plus the query API that serves them.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "market-estimates": {
       "classification": "slice",
       "purpose": "Own the blended Market-Value Estimate: the event-sourced Market Price aggregate publishing pricing.market-price.estimated per resolved product (platform verified trades weighted highest, unverified next, external comps by the market-estimate policy, all time-decayed), its minimum-input gate, the current-estimate read model, and the estimate recompute pass riding the market-rollups closer job.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "offer-targets": {
       "classification": "slice",
       "purpose": "Evaluate buyer Offer unit item targets from fresh published market-price evidence in market-estimates and authorized Marketplace policy terms without seller inputs.",
-      "expectedConsumers": ["Marketplace buyer Offer preview and application through the Pricing server contract"]
+      "expectedConsumers": [
+        "Marketplace buyer Offer preview and application through the Pricing server contract"
+      ]
     },
     "repricing-policies": {
       "classification": "slice",
       "purpose": "Own the RepricingPolicy aggregate (seller-owned rule pipeline: anchor chain, offset, floor, ceiling, tolerance, budgets, scope) and the resolved listing-to-policy assignment read model that is the repricing evaluation engine's work queue input.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "repricing-engine": {
       "classification": "slice",
       "purpose": "React to changed market signals, evaluate assigned Repricing Policies in simultaneous product rounds, suppress writes inside tolerance, and publish RepricingPolicyEvaluated facts.",
-      "expectedConsumers": ["Internal pricing module composition", "platform-worker"]
+      "expectedConsumers": [
+        "Internal pricing module composition",
+        "platform-worker"
+      ]
     },
     "public-market-pages": {
       "classification": "slice",
       "purpose": "Own the public, unauthenticated, SEO-indexable market price-history page per catalog item: the public-safe read composition over the catalog item identity and the market-rollups query API, its API routes, and its UI.",
-      "expectedConsumers": ["Internal pricing module composition", "public-web"]
+      "expectedConsumers": [
+        "Internal pricing module composition",
+        "public-web"
+      ]
     },
     "bulk-reprice-ingestion": {
       "classification": "slice",
       "purpose": "Own the removable bulk reprice ingestion on-ramp (m113 #4328): diff-first CSV/API upload, seller-SKU/listingId resolution, chunked apply through Marketplace's bulk price-update port, per-row outcome tracking, and the results-CSV export. Deletable as one directory plus the mount lines documented in docs/bulk-reprice-ingestion.md -- nothing outside this directory (besides the documented mount points) imports from it.",
-      "expectedConsumers": ["Internal pricing module composition"]
+      "expectedConsumers": [
+        "Internal pricing module composition"
+      ]
     },
     "own-sale-observations": {
       "classification": "slice",
       "purpose": "Own seller-scoped observations of external-channel and offline sales projected from Inventory as pricing evidence that remains isolated from the published Market-Value Estimate.",
-      "expectedConsumers": ["Internal pricing module composition", "Future Pricing-owned seller analytics"]
+      "expectedConsumers": [
+        "Internal pricing module composition",
+        "Future Pricing-owned seller analytics"
+      ]
     },
     "forecast-ledger": {
       "classification": "slice",
       "purpose": "Record every incumbent and shadow price's registered sell-time forecasts from RepricingPolicyEvaluated facts, grade each Forecast Kind against realized sales from the trades tape and Own-Sale Observations, publish ForecastGraded facts, and apply the Adoption Gate to goal versions.",
-      "expectedConsumers": ["Internal pricing module composition", "platform-worker", "Pricing Health surface (#7709)"]
+      "expectedConsumers": [
+        "Internal pricing module composition",
+        "platform-worker",
+        "Pricing Health surface (#7709)"
+      ]
     },
     "runtime-support": {
       "classification": "support",
       "purpose": "Provide reusable runtime-support assets shared by pricing-owned features and composition seams.",
-      "expectedConsumers": ["economics", "pricing-health", "recommendations", "repricing-engine"]
-    },
-    "realtime-support": {
-      "classification": "support",
-      "purpose": "Provide Pricing-owned realtime topic/patch helpers so the market-rollups closer job can advance Discovery's item-detail market panel over the shared item: topic namespace.",
-      "expectedConsumers": ["market-rollups"]
+      "expectedConsumers": [
+        "economics",
+        "repricing-engine"
+      ]
     },
     "request-support": {
       "classification": "support",
@@ -1032,15 +1230,27 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide the bulk-reprice-ingestion slice's route loader/action modules (m113 #4328) so the route module itself stays a thin re-export.",
-      "expectedConsumers": ["routes"]
+      "expectedConsumers": [
+        "routes"
+      ]
     },
     "routes": {
       "classification": "routes",
       "purpose": "Expose pricing-owned route modules consumed by generated deployable adapters.",
-      "expectedConsumers": ["Generated deployable route adapters"]
+      "expectedConsumers": [
+        "Generated deployable route adapters"
+      ]
     }
   },
-  "runtimeDeployables": ["platform-worker"],
-  "apiRuntimeProfiles": ["proof", "public"],
-  "workerRuntimeProfiles": ["proof", "public"]
+  "runtimeDeployables": [
+    "platform-worker"
+  ],
+  "apiRuntimeProfiles": [
+    "proof",
+    "public"
+  ],
+  "workerRuntimeProfiles": [
+    "proof",
+    "public"
+  ]
 }

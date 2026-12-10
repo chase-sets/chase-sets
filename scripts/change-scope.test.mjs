@@ -558,26 +558,76 @@ describe("canonical proof sets:", () => {
     expect(installIndex).toBeGreaterThanOrEqual(0);
     expect(source.steps[installIndex + 1]).toEqual({
       name: "Check Corten pilot export",
+      if: "matrix.phase == 'checks'",
       run: "node --import tsx deployables/corten-pilot/scripts/export.mjs --check",
     });
 
-    const aggregate = workflow.jobs.static;
-    expect(aggregate.needs).toContain("static-source");
-    // !cancelled(), not always(): it still reports a failed source, but a superseded run stops here.
-    expect(aggregate.if).toMatch(/^\$\{\{ !cancelled\(\) && /);
-    expect(aggregate.if).not.toContain("always()");
-    expect(aggregate.steps).toContainEqual({
-      name: "Require full source checks",
-      if: "always()",
-      env: { SOURCE_RESULT: "${{ needs.static-source.result }}" },
-      run: 'test "$SOURCE_RESULT" = success',
-    });
+    const boundary = workflow.jobs.static;
+    expect(boundary.needs).toBe("change-scope");
+    expect(boundary.if).toMatch(/^\$\{\{ !cancelled\(\) && /);
+    expect(boundary.if).not.toContain("always()");
     const required = workflow.jobs["pr-required"];
+    expect(required.needs).toContain("static-source");
     expect(required.needs).toContain("static");
     expect(required.if).toBe("always()");
-    expect(required.steps.find((step) => step.name === "Verify required jobs")?.run).toContain(
+    const requiredJobs = required.steps.find((step) => step.name === "Verify required jobs")?.run;
+    expect(requiredJobs).toContain(
+      'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
+    );
+    expect(requiredJobs).toContain(
       'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
     );
+  });
+
+  it("requires both static source phases with no optional matrix cells", () => {
+    const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
+    const source = workflow.jobs["static-source"];
+    expect(source.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        include: [
+          { phase: "checks", name: "Static Source Checks" },
+          { phase: "tests", name: "Static Script Tests" },
+        ],
+      },
+    });
+    expect(source["continue-on-error"]).toBeUndefined();
+    expect(source.steps.slice(-2)).toEqual(
+      [
+        ["Run static checks", "checks", "check:static -- --checks-only"],
+        ["Run static script tests", "tests", "test:scripts"],
+      ].map(([name, phase, script]) => ({
+        name,
+        if: `matrix.phase == '${phase}'`,
+        env: {
+          CHANGED_FILES_JSON: "${{ needs.change-scope.outputs.changed_files_json }}",
+          FORMAT_CHECK_SCOPE: "full",
+        },
+        run: `pnpm run ${script}`,
+      })),
+    );
+  });
+
+  it("opts only Static Source Checks out of the optional pnpm store cache", () => {
+    const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
+    const setupPath = "./.github/actions/setup-pnpm-workspace";
+    const setup = parseYaml(readFileSync(path.join(repoRoot, setupPath, "action.yml"), "utf8"));
+    const caller = (job) => job.steps.find((step) => step.uses === setupPath);
+    expect(caller(workflow.jobs["static-source"]).with).toEqual({
+      install: true,
+      "cache-pnpm": "${{ matrix.phase != 'checks' }}",
+    });
+    expect(caller(workflow.jobs.static).with).toEqual({ install: true });
+    expect(setup.inputs["cache-pnpm"].default).toBe("true");
+    const node = setup.runs.steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+    expect(node.with).toEqual({
+      "node-version-file": "package.json",
+      cache: "${{ inputs.cache-pnpm == 'true' && 'pnpm' || '' }}",
+      "package-manager-cache": "${{ inputs.cache-pnpm == 'true' }}",
+    });
+    const install = setup.runs.steps.find((step) => step.name === "Install dependencies");
+    expect(install.if).toBe("inputs.install == 'true'");
+    expect(install.run.split("\n")).toContain("pnpm install --frozen-lockfile");
   });
 
   it("canonical proof sets: pins exact-head invocation and fail-closed workflow aggregation", () => {
@@ -977,6 +1027,7 @@ async function importChangeScopeVariant(source, e2eSpecifier) {
     "./lib/risk-policy-v1.mjs",
     "./lib/context-proof-sets.mjs",
     "./lib/discovery-suggestion-parity-scope.mjs",
+    "./lib/platform-pr-db-scope.mjs",
   ]) {
     const quoted = JSON.stringify(specifier);
     if (!source.includes(quoted)) throw new Error(`Mutant source no longer imports ${specifier}`);
@@ -1371,9 +1422,10 @@ describe("shared E2E setup selection", () => {
     expect(candidate.families.slice(0, expectedFamiliesAfterRouteDeletion.length)).toEqual(
       expectedFamiliesAfterRouteDeletion,
     );
+    const catalogFamiliesEnd = expectedFamiliesAfterRouteDeletion.length + catalogLocalityCases.length;
     expect(
       candidate.families
-        .slice(expectedFamiliesAfterRouteDeletion.length)
+        .slice(expectedFamiliesAfterRouteDeletion.length, catalogFamiliesEnd)
         .map(({ family, path, suites, synthetic }) => ({ family, path, suites, synthetic })),
     ).toEqual(
       catalogLocalityCases.map(({ changedFiles: [path], suiteIds: suites }, index) => ({
@@ -1382,6 +1434,9 @@ describe("shared E2E setup selection", () => {
         suites,
         synthetic: false,
       })),
+    );
+    expect(candidate.families.slice(catalogFamiliesEnd)).toEqual(
+      routeMoves.flatMap(({ appendedFamilies = [] }) => appendedFamilies),
     );
     for (const { movedRoutes, selectorCases = [] } of routeMoves) {
       for (const { file, suites, batches, cortenMarketplaceBrowser } of selectorCases) {
@@ -1553,17 +1608,30 @@ describe("shared E2E setup selection", () => {
   });
 });
 
+function importPathFixtureHistory(directory, commits) {
+  const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8", timeout: 30_000 });
+  const data = (text) => `data ${Buffer.byteLength(text)}\n${text}`;
+  const refs = commits.map((_, index) => `refs/heads/path-fixture-${index + 1}`);
+  const stream = commits.flatMap((changes, index) => [
+    `commit ${refs[index]}`,
+    `mark :${index + 1}`,
+    "committer Scope fixture <scope@example.invalid> 1700000000 +0000",
+    data("Synthetic path operation"),
+    ...(index > 0 ? [`from :${index}`] : []),
+    ...changes.map(([file, content]) =>
+      content === null ? `D ${JSON.stringify(file)}` : `M 100644 inline ${JSON.stringify(file)}\n${data(content)}`,
+    ),
+  ]);
+  git(["init", "--quiet"]);
+  git(["fast-import", "--quiet"], `${stream.join("\n")}\n`);
+  return refs;
+}
+
 describe("rendered-copy real-provider selection corpus", () => {
   it("preserves current-main owning selection for modified, added, deleted and --no-renames paths", async () => {
     const fixture = JSON.parse(readFileSync("scripts/fixtures/ci-e2e-selection.json", "utf8")).renderedCopy;
+    const workspaces = listWorkspacePackages({ repoRoot });
     const directory = mkdtempSync(path.join(tmpdir(), "rendered-copy-selection-"));
-    const git = (args) =>
-      execFileSync("git", args, {
-        cwd: directory,
-        encoding: "utf8",
-        timeout: 30_000,
-        stdio: ["ignore", "pipe", "pipe"],
-      }).trim();
     const priorSource = execFileSync("git", ["show", `${fixture.baseSha}:scripts/e2e-suites.mjs`], {
       encoding: "utf8",
       timeout: 30_000,
@@ -1575,27 +1643,6 @@ describe("rendered-copy real-provider selection corpus", () => {
     writeFileSync(priorFile, priorSource);
     const prior = await import(pathToFileURL(priorFile).href);
     const owners = new Set(renderedCopyTuples.map((tuple) => tuple.suite));
-    const write = (filename, content) => {
-      const target = path.join(directory, filename);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, content);
-    };
-    const commit = () => {
-      git(["add", "."]);
-      git([
-        "-c",
-        "user.name=Synthetic selection",
-        "-c",
-        "user.email=synthetic@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--quiet",
-        "-m",
-        "Synthetic path operation",
-      ]);
-      return git(["rev-parse", "HEAD"]);
-    };
     const check = (base, head, paths) => {
       const changed = listChangedFiles(base, head, { cwd: directory });
       expect(changed).toEqual([...paths].sort());
@@ -1603,7 +1650,7 @@ describe("rendered-copy real-provider selection corpus", () => {
         const relevant = changed.filter((filename) => filename === entry.path);
         if (!relevant.length) continue;
         const old = prior.e2eSuiteIdsForChangedFile(entry.path).some((id) => owners.has(id));
-        const scope = classifyChanges({ changedFiles: relevant });
+        const scope = classifyChanges({ changedFiles: relevant, workspaces });
         const selected = JSON.parse(toOutputMap(scope).e2e_suite_batches_json).includes("rendered_copy");
         expect(selected, `${entry.path}: ${entry.reason}`).toBe(entry.selected);
         expect(!old || selected, `never narrower: ${entry.path}`).toBe(true);
@@ -1612,44 +1659,29 @@ describe("rendered-copy real-provider selection corpus", () => {
       }
     };
     try {
-      git(["init", "--quiet"]);
       for (const entry of fixture.cases) {
         if (!entry.reason.startsWith("intentional delta: the new"))
           expect(existsSync(entry.path), entry.path).toBe(true);
-        write(entry.path, "Synthetic baseline\n");
       }
-      let base = commit();
-      for (const entry of fixture.cases) write(entry.path, "Synthetic modified\n");
-      let head = commit();
-      check(
-        base,
-        head,
-        fixture.cases.map((entry) => entry.path),
-      );
-      base = head;
-      for (const entry of fixture.cases) rmSync(path.join(directory, entry.path));
-      head = commit();
-      check(
-        base,
-        head,
-        fixture.cases.map((entry) => entry.path),
-      );
-      base = head;
-      for (const entry of fixture.cases) write(entry.path, "Synthetic added\n");
-      head = commit();
-      check(
-        base,
-        head,
-        fixture.cases.map((entry) => entry.path),
-      );
-      base = head;
+      const paths = fixture.cases.map((entry) => entry.path);
+      const files = (content) => paths.map((file) => [file, content]);
       const from = "bounded-contexts/payments/features/payments/api/provider-webhook-paths.ts";
       const to = "infrastructure/stripe-payments/index.ts";
-      rmSync(path.join(directory, to));
-      base = commit();
-      git(["mv", from, to]);
-      head = commit();
-      check(base, head, [from, to]);
+      const [base, modified, deleted, added, beforeRename, renamed] = importPathFixtureHistory(directory, [
+        files("Synthetic baseline\n"),
+        files("Synthetic modified\n"),
+        files(null),
+        files("Synthetic added\n"),
+        [[to, null]],
+        [
+          [from, null],
+          [to, "Synthetic added\n"],
+        ],
+      ]);
+      check(base, modified, paths);
+      check(modified, deleted, paths);
+      check(deleted, added, paths);
+      check(beforeRename, renamed, [from, to]);
       console.log(
         `RENDERED_COPY_PROVIDER_CORPUS base=${fixture.baseSha} cases=${fixture.cases.length} operations=modified,added,deleted,renamed--no-renames`,
       );
@@ -2598,8 +2630,7 @@ function expectedPublicPresenceEnrollment(base, workspaces) {
   };
 }
 
-function expectOnlyPublicPresenceEnrollmentDelta(changedFiles) {
-  const workspaces = listWorkspacePackages({ repoRoot });
+function expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces = listWorkspacePackages({ repoRoot })) {
   const base = baseChangeScope.classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
   const head = classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
   const expected = expectedPublicPresenceEnrollment(base, workspaces);
@@ -2708,8 +2739,9 @@ describe("change-scope", () => {
   );
 
   it("exercises enrolled, already-selected, empty and DB-sweep inputs in the enrollment corpus", () => {
+    const workspaces = listWorkspacePackages({ repoRoot });
     const outcomes = publicPresenceEnrollmentCorpus.map(({ changedFiles }) => {
-      const { base, head } = expectOnlyPublicPresenceEnrollmentDelta(changedFiles);
+      const { base, head } = expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces);
       if (head.changedFiles.length === 0) return "empty";
       if (publicPresenceOccurrences(head.affectedWorkspaces) === 0) return "db-sweep";
       return publicPresenceOccurrences(base.affectedWorkspaces) === 0 ? "newly-enrolled" : "already-selected";
@@ -2718,70 +2750,47 @@ describe("change-scope", () => {
   });
 
   it("enrolls public-presence for modified, added, deleted and both renamed paths from listChangedFiles", () => {
+    const workspaces = listWorkspacePackages({ repoRoot });
     const temporary = mkdtempSync(path.join(tmpdir(), "change-scope-public-presence-"));
-    const git = (args) =>
-      execFileSync("git", args, { cwd: temporary, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     const paths = [
       "bounded-contexts/identity/api.ts",
       "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts",
       "bounded-contexts/identity/GLOSSARY.md",
       "scripts/clean-logs.mjs",
     ];
-    const writePaths = (content) => {
-      for (const file of paths) {
-        mkdirSync(path.dirname(path.join(temporary, file)), { recursive: true });
-        writeFileSync(path.join(temporary, file), content);
-      }
-    };
-    const commit = () => {
-      git(["add", "--all"]);
-      git([
-        "-c",
-        "user.name=Change scope fixture",
-        "-c",
-        "user.email=change-scope@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--quiet",
-        "-m",
-        "Synthetic path operation",
-      ]);
-      return git(["rev-parse", "HEAD"]);
-    };
     const check = (base, head, expectedPaths) => {
       const changedFiles = listChangedFiles(base, head, { cwd: temporary });
       expect(changedFiles).toEqual([...expectedPaths].sort());
       for (const files of [changedFiles, ...changedFiles.map((file) => [file])]) {
-        const scope = expectOnlyPublicPresenceEnrollmentDelta(files).head;
+        const scope = expectOnlyPublicPresenceEnrollmentDelta(files, workspaces).head;
         expect(publicPresenceOccurrences(scope.affectedWorkspaces), JSON.stringify(files)).toBe(1);
       }
     };
     try {
-      git(["init", "--quiet"]);
-      writePaths("Synthetic fixture baseline\n");
-      let base = commit();
-      writePaths("Synthetic fixture modified\n");
-      let head = commit();
-      check(base, head, paths);
-      base = head;
-      for (const file of paths) rmSync(path.join(temporary, file));
-      head = commit();
-      check(base, head, paths);
-      base = head;
-      writePaths("Synthetic fixture added\n");
-      head = commit();
-      check(base, head, paths);
-      base = head;
-      mkdirSync(path.join(temporary, "archive"), { recursive: true });
-      git(["mv", "bounded-contexts/identity/api.ts", "archive/identity-api.ts"]);
-      head = commit();
-      check(base, head, ["archive/identity-api.ts", "bounded-contexts/identity/api.ts"]);
-      base = head;
-      const renamedIn = "bounded-contexts/pricing/features/repricing-engine/api/runtime-relocated.ts";
-      git(["mv", "archive/identity-api.ts", renamedIn]);
-      head = commit();
-      check(base, head, ["archive/identity-api.ts", renamedIn]);
+      const files = (content) => paths.map((file) => [file, content]);
+      const source = "bounded-contexts/identity/api.ts";
+      const archive = "archive/identity-api.ts";
+      const relocated = "bounded-contexts/pricing/features/repricing-engine/api/runtime-relocated.ts";
+      const content = "Synthetic fixture added\n";
+      const [base, modified, deleted, added, renamedOut, renamedIn] = importPathFixtureHistory(temporary, [
+        files("Synthetic fixture baseline\n"),
+        files("Synthetic fixture modified\n"),
+        files(null),
+        files(content),
+        [
+          [source, null],
+          [archive, content],
+        ],
+        [
+          [archive, null],
+          [relocated, content],
+        ],
+      ]);
+      check(base, modified, paths);
+      check(modified, deleted, paths);
+      check(deleted, added, paths);
+      check(added, renamedOut, [archive, source]);
+      check(renamedOut, renamedIn, [archive, relocated]);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
@@ -3704,13 +3713,19 @@ describe("change-scope", () => {
     for (const file of [
       "deployables/agent-apps/tests/product-cards.chromium.spec.ts",
       "bounded-contexts/discovery/features/search/ui/agent-product-cards-view.tsx",
+      "bounded-contexts/checkout/features/cart/ui/agent-cart-review-view.tsx",
       "bounded-contexts/checkout/features/sessions/ui/agent-checkout-handoff-view.tsx",
       "bounded-contexts/checkout/features/sessions/ui/agent-checkout-fixtures.json",
+      "bounded-contexts/checkout/support/ui-support/agent-checkout-result.ts",
+      "bounded-contexts/checkout/support/ui-support/agent-checkout-views.ts",
       "bounded-contexts/checkout/web.ts",
       "infrastructure/platform-runtime/mcp-widget-resources.ts",
     ]) {
       expect(e2eSuiteIdsForChangedFile(file)).toContain("agent_apps");
     }
+    expect(e2eSuiteIdsForChangedFile("bounded-contexts/checkout/features/cart/ui/other-view.tsx")).not.toContain(
+      "agent_apps",
+    );
     // A copy-only change to the Checkout widgets touches only the locale source and its generated aggregate.
     expect(
       classifyChanges({

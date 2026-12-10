@@ -12,6 +12,7 @@ import {
   isSocialLoginProviderKey,
   isSyntheticAuthSessionId,
   resolveRolePermissions,
+  type AuthBootstrapServices,
   type OperatorAuthority,
   type ResolvedActor,
   type ResolvedActorWithheldPermission,
@@ -156,6 +157,44 @@ export type AuthServices = Readonly<{
   securityLifetimes?: AuthSecurityLifetimesMs;
 }>;
 
+export function readAuthSessionAuthority(services: unknown): AuthServices["sessionAuthority"] {
+  if (!services || typeof services !== "object" || !("sessionAuthority" in services)) return undefined;
+  const authority = services.sessionAuthority;
+  return isSessionAuthority(authority) ? authority : undefined;
+}
+
+function readAuthIdentityServices(services: unknown): unknown {
+  return services && typeof services === "object" && "identity" in services ? services.identity : undefined;
+}
+
+export function readAuthBootstrapServices(services: unknown): AuthBootstrapServices | undefined {
+  const identity = readAuthIdentityServices(services);
+  if (!identity || typeof identity !== "object" || !("bootstrapTenantId" in identity)) return undefined;
+  const { bootstrapTenantId } = identity;
+  return typeof bootstrapTenantId === "string" ? { identity: { bootstrapTenantId } } : undefined;
+}
+
+export function readAuthOperatorAuthority(services: unknown): OperatorAuthority | undefined {
+  const identity = readAuthIdentityServices(services);
+  if (!identity || typeof identity !== "object" || !("operatorAuthority" in identity)) return undefined;
+  return isOperatorAuthority(identity.operatorAuthority) ? identity.operatorAuthority : undefined;
+}
+
+function isOperatorAuthority(value: unknown): value is OperatorAuthority {
+  return typeof value === "function";
+}
+
+function isSessionAuthority(value: unknown): value is NonNullable<AuthServices["sessionAuthority"]> {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "registerConsumer" in value &&
+    typeof value.registerConsumer === "function" &&
+    "capture" in value &&
+    typeof value.capture === "function"
+  );
+}
+
 export type AdminGoogleWorkspaceSsoConfig = Readonly<{
   allowedHostedDomains: readonly string[];
 }>;
@@ -203,6 +242,18 @@ const noopAgentWebhookOrderResolvers: AgentWebhookOrderResolvers = {
   resolveShipmentOrderId: async () => null,
   resolveWebhookTargets: async () => [],
 };
+
+export function createRegistrationAdmissionHostPort({
+  configured,
+  admittedWaitlistLookup,
+}: Readonly<{
+  configured: Partial<RegistrationAdmissionHostConfig> | undefined;
+  admittedWaitlistLookup:
+    | Required<Pick<RegistrationAdmissionHostConfig, "findAdmittedWaitlistSignupByEmail">>
+    | undefined;
+}>): Partial<RegistrationAdmissionHostConfig> {
+  return { ...configured, ...admittedWaitlistLookup };
+}
 
 function resolveRegistrationAdmissionConfig(
   config: RegistrationAdmissionHostConfig | undefined,
@@ -440,8 +491,16 @@ function isAuthMethod(value: unknown): value is AuthMethod {
   );
 }
 
+export type AuthSessionActorServices = Readonly<{
+  sessions: Pick<AuthServices["sessions"], "readAuthenticatedSession" | "getSession">;
+  identity: Pick<
+    AuthServices["identity"],
+    "getActiveMembershipForUserAccount" | "getUser" | "listGrantedAccountCapabilities"
+  >;
+}>;
+
 async function getSessionForAuth(
-  services: AuthServices,
+  services: Pick<AuthSessionActorServices, "sessions">,
   sessionId: string,
   requireAdminWorkspaceProof = false,
 ): Promise<SessionRow | null> {
@@ -576,7 +635,7 @@ async function startSessionForUser(
       accountId: selectedAccountId as AccountId,
       availableAccountIds,
       authenticationMethod: params.authenticationMethod,
-      ...(adminDestination ? { adminWorkspaceSso: true } : {}),
+      ...(adminDestination && adminDestination.surface !== "legacy" ? { adminWorkspaceSso: true } : {}),
       expiresAt,
     },
     context: params.context,
@@ -814,7 +873,7 @@ export async function revokeSession(
 }
 
 export async function resolveActorFromSessionId(
-  services: AuthServices,
+  services: AuthSessionActorServices,
   sessionId: string,
 ): Promise<ResolvedActor | null> {
   const session = await getSessionForAuth(services, sessionId);
@@ -826,7 +885,10 @@ export async function resolveAdminActorFromSessionId(services: AuthServices, ses
   return session ? resolveActorForSession(services, session) : null;
 }
 
-async function resolveActorForSession(services: AuthServices, session: SessionRow): Promise<ResolvedActor | null> {
+async function resolveActorForSession(
+  services: Pick<AuthSessionActorServices, "identity">,
+  session: SessionRow,
+): Promise<ResolvedActor | null> {
   const membership = await services.identity.getActiveMembershipForUserAccount(session.user_id, session.account_id);
 
   if (!membership) {

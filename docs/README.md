@@ -125,6 +125,8 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 
 ## Runbooks
 
+- [DOKS Add-on Maintenance Before App Cutover](./runbooks/doks-app-release-addon-cutover.md): protected readback, evidence boundaries, and prerequisites for the later app gate.
+
 - [Customer Feedback Privacy Operations](./runbooks/customer-feedback-privacy.md): retention preview/execution, privacy holds, redaction propagation, and sensitive export incident response.
 - [Facility Return Intake](./runbooks/facility-return-intake.md) — custody, discrepancy, unidentified-package, outage, wrong-facility, and correction procedures.
 

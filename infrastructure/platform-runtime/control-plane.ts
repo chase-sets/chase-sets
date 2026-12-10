@@ -13,6 +13,9 @@ import {
   type PostgresWorkSignalNotification,
 } from "./work-signal-composite";
 import type { RuntimeLifecycleRegistry } from "./runtime-lifecycle";
+import { createPostgresWorkerLeasePort, type PlatformLease, type WorkerLeasePort } from "./worker-lease";
+
+export type { PlatformLease } from "./worker-lease";
 
 export {
   createEvidenceWindowCorrelation,
@@ -325,13 +328,6 @@ ${platformWorkSignalStoreSchemaSql}
 ${platformUcpRuntimeSchemaSql}
 `;
 
-export type PlatformLease = Readonly<{
-  leaseName: string;
-  ownerId: string;
-  fencingToken: string;
-  expiresAt: string;
-}>;
-
 export type ProjectionOperationKind =
   | "rebuild-projection-group"
   | "rebuild-context"
@@ -399,140 +395,131 @@ export type ProjectionWakeRelayCursorRecord = Readonly<{
   updatedAt: string;
 }>;
 
-export type PlatformControlPlane = Readonly<{
-  bootstrap: () => Promise<void>;
-  stop?: () => Promise<void>;
-  acquireLease: (
-    input: Readonly<{
-      leaseName: string;
-      ownerId: string;
-      ttlMs: number;
-      metadata?: Record<string, unknown>;
-    }>,
-  ) => Promise<PlatformLease | null>;
-  renewLease: (lease: PlatformLease, ttlMs: number) => Promise<boolean>;
-  releaseLease: (lease: PlatformLease) => Promise<void>;
-  heartbeatWorker: (
-    input: Readonly<{
-      workerId: string;
-      workerKind: string;
-      metadata?: Record<string, unknown>;
-    }>,
-  ) => Promise<void>;
-  recordRunnerStatus: (
-    input: Readonly<{
-      runnerName: string;
-      runnerKind: string;
-      state: "idle" | "running" | "caught-up" | "degraded" | "error" | "skipped";
-      ownerId?: string;
-      fencingToken?: string;
-      lastProcessed?: number;
-      lastError?: string | null;
-    }>,
-  ) => Promise<void>;
-  recordProjectionStatusSnapshot: (
-    input: Readonly<{
-      projectionKey: string;
-      targetContextName: string;
-      projectionName: string;
-      runnerName: string;
-      ownerId: string;
-      fencingToken?: string;
-      status: Record<string, unknown>;
-    }>,
-  ) => Promise<void>;
-  listProjectionStatusSnapshots: () => Promise<readonly Record<string, unknown>[]>;
-  listWorkerHeartbeats: () => Promise<readonly Record<string, unknown>[]>;
-  readWorkerHeartbeatHistory: () => Promise<WorkerHeartbeatHistorySnapshot>;
-  listRunnerStatuses: () => Promise<readonly Record<string, unknown>[]>;
-  listLeases: () => Promise<readonly Record<string, unknown>[]>;
-  enqueueProjectionOperation: (
-    input: Readonly<{
-      operationKind: ProjectionOperationKind;
-      contextName: string;
-      projectionName?: string | null;
-      projectionKey?: string | null;
-      streamId?: string | null;
-      requestedByUserId?: string | null;
-      requestedByAccountId?: string | null;
-      progress?: Record<string, unknown>;
-    }>,
-  ) => Promise<ProjectionOperationRecord>;
-  claimProjectionOperation: (
-    input: Readonly<{
-      ownerId: string;
-      claimTtlMs: number;
-      operationKinds?: readonly ProjectionOperationKind[];
-      maxAttempts?: number;
-      retryBackoffBaseMs?: number;
-      retryBackoffMaxMs?: number;
-    }>,
-  ) => Promise<ProjectionOperationRecord | null>;
-  recordProjectionOperationProgress: (
-    input: Readonly<{
-      operationId: string;
-      ownerId: string;
-      fencingToken: string;
-      claimTtlMs: number;
-      progress: Record<string, unknown>;
-    }>,
-  ) => Promise<boolean>;
-  completeProjectionOperation: (
-    input: Readonly<{
-      operationId: string;
-      ownerId: string;
-      fencingToken: string;
-      result?: Record<string, unknown>;
-    }>,
-  ) => Promise<boolean>;
-  failProjectionOperation: (
-    input: Readonly<{
-      operationId: string;
-      ownerId: string;
-      fencingToken: string;
-      error: Record<string, unknown>;
-      retryable?: boolean;
-      retryBackoffBaseMs?: number;
-      retryBackoffMaxMs?: number;
-    }>,
-  ) => Promise<boolean>;
-  cancelProjectionOperation: (
-    input: Readonly<{
-      operationId: string;
-      requestedByUserId?: string | null;
-    }>,
-  ) => Promise<boolean>;
-  getProjectionOperation: (operationId: string) => Promise<ProjectionOperationRecord | null>;
-  listProjectionOperationEvents: (
-    operationId: string,
-    afterSequence?: number,
-  ) => Promise<readonly ProjectionOperationEvent[]>;
-  waitForProjectionOperationEvents: (
-    input: Readonly<{ operationId: string; signal?: AbortSignal; timeoutMs?: number }>,
-  ) => Promise<void>;
-  listProjectionOperations: (input?: ProjectionOperationListFilter) => Promise<readonly ProjectionOperationRecord[]>;
-  summarizeProjectionOperations: (
-    input?: Omit<ProjectionOperationListFilter, "limit">,
-  ) => Promise<ProjectionOperationSummary>;
-  claimScheduledRunner: (
-    input: Readonly<{
-      runnerName: string;
-      intervalMs: number;
-    }>,
-  ) => Promise<boolean>;
-  recordScheduledRunnerCompleted: (input: Readonly<{ runnerName: string }>) => Promise<void>;
-  getProjectionWakeRelayCursor: (sourceContextName: string) => Promise<ProjectionWakeRelayCursorRecord | null>;
-  listProjectionWakeRelayCursors: () => Promise<readonly ProjectionWakeRelayCursorRecord[]>;
-  advanceProjectionWakeRelayCursor: (
-    input: Readonly<{
-      sourceContextName: string;
-      lastFanOutPosition: bigint | number | string;
-      lastRequiredCursor?: string | null;
-      lease: PlatformLease;
-      metadata?: Record<string, unknown>;
-    }>,
-  ) => Promise<ProjectionWakeRelayCursorRecord | null>;
-}>;
+export type PlatformControlPlane = WorkerLeasePort &
+  Readonly<{
+    bootstrap: () => Promise<void>;
+    stop?: () => Promise<void>;
+    heartbeatWorker: (
+      input: Readonly<{
+        workerId: string;
+        workerKind: string;
+        metadata?: Record<string, unknown>;
+      }>,
+    ) => Promise<void>;
+    recordRunnerStatus: (
+      input: Readonly<{
+        runnerName: string;
+        runnerKind: string;
+        state: "idle" | "running" | "caught-up" | "degraded" | "error" | "skipped";
+        ownerId?: string;
+        fencingToken?: string;
+        lastProcessed?: number;
+        lastError?: string | null;
+      }>,
+    ) => Promise<void>;
+    recordProjectionStatusSnapshot: (
+      input: Readonly<{
+        projectionKey: string;
+        targetContextName: string;
+        projectionName: string;
+        runnerName: string;
+        ownerId: string;
+        fencingToken?: string;
+        status: Record<string, unknown>;
+      }>,
+    ) => Promise<void>;
+    listProjectionStatusSnapshots: () => Promise<readonly Record<string, unknown>[]>;
+    listWorkerHeartbeats: () => Promise<readonly Record<string, unknown>[]>;
+    readWorkerHeartbeatHistory: () => Promise<WorkerHeartbeatHistorySnapshot>;
+    listRunnerStatuses: () => Promise<readonly Record<string, unknown>[]>;
+    listLeases: () => Promise<readonly Record<string, unknown>[]>;
+    enqueueProjectionOperation: (
+      input: Readonly<{
+        operationKind: ProjectionOperationKind;
+        contextName: string;
+        projectionName?: string | null;
+        projectionKey?: string | null;
+        streamId?: string | null;
+        requestedByUserId?: string | null;
+        requestedByAccountId?: string | null;
+        progress?: Record<string, unknown>;
+      }>,
+    ) => Promise<ProjectionOperationRecord>;
+    claimProjectionOperation: (
+      input: Readonly<{
+        ownerId: string;
+        claimTtlMs: number;
+        operationKinds?: readonly ProjectionOperationKind[];
+        maxAttempts?: number;
+        retryBackoffBaseMs?: number;
+        retryBackoffMaxMs?: number;
+      }>,
+    ) => Promise<ProjectionOperationRecord | null>;
+    recordProjectionOperationProgress: (
+      input: Readonly<{
+        operationId: string;
+        ownerId: string;
+        fencingToken: string;
+        claimTtlMs: number;
+        progress: Record<string, unknown>;
+      }>,
+    ) => Promise<boolean>;
+    completeProjectionOperation: (
+      input: Readonly<{
+        operationId: string;
+        ownerId: string;
+        fencingToken: string;
+        result?: Record<string, unknown>;
+      }>,
+    ) => Promise<boolean>;
+    failProjectionOperation: (
+      input: Readonly<{
+        operationId: string;
+        ownerId: string;
+        fencingToken: string;
+        error: Record<string, unknown>;
+        retryable?: boolean;
+        retryBackoffBaseMs?: number;
+        retryBackoffMaxMs?: number;
+      }>,
+    ) => Promise<boolean>;
+    cancelProjectionOperation: (
+      input: Readonly<{
+        operationId: string;
+        requestedByUserId?: string | null;
+      }>,
+    ) => Promise<boolean>;
+    getProjectionOperation: (operationId: string) => Promise<ProjectionOperationRecord | null>;
+    listProjectionOperationEvents: (
+      operationId: string,
+      afterSequence?: number,
+    ) => Promise<readonly ProjectionOperationEvent[]>;
+    waitForProjectionOperationEvents: (
+      input: Readonly<{ operationId: string; signal?: AbortSignal; timeoutMs?: number }>,
+    ) => Promise<void>;
+    listProjectionOperations: (input?: ProjectionOperationListFilter) => Promise<readonly ProjectionOperationRecord[]>;
+    summarizeProjectionOperations: (
+      input?: Omit<ProjectionOperationListFilter, "limit">,
+    ) => Promise<ProjectionOperationSummary>;
+    claimScheduledRunner: (
+      input: Readonly<{
+        runnerName: string;
+        intervalMs: number;
+      }>,
+    ) => Promise<boolean>;
+    recordScheduledRunnerCompleted: (input: Readonly<{ runnerName: string }>) => Promise<void>;
+    getProjectionWakeRelayCursor: (sourceContextName: string) => Promise<ProjectionWakeRelayCursorRecord | null>;
+    listProjectionWakeRelayCursors: () => Promise<readonly ProjectionWakeRelayCursorRecord[]>;
+    advanceProjectionWakeRelayCursor: (
+      input: Readonly<{
+        sourceContextName: string;
+        lastFanOutPosition: bigint | number | string;
+        lastRequiredCursor?: string | null;
+        lease: PlatformLease;
+        metadata?: Record<string, unknown>;
+      }>,
+    ) => Promise<ProjectionWakeRelayCursorRecord | null>;
+  }>;
 
 export type WorkerHeartbeatHistorySummary = Readonly<{
   activeOrStaleCount: number;
@@ -557,13 +544,6 @@ type WorkerHeartbeatHistoryQueryRow = Readonly<{
   expired_total_count: string | number;
   expired_within_diagnostic_window_count: string | number;
   expired_returned_count: string | number;
-}>;
-
-type LeaseRow = Readonly<{
-  lease_name: string;
-  owner_id: string;
-  fencing_token: string | number | bigint;
-  expires_at: Date | string;
 }>;
 
 type ProjectionOperationRow = Readonly<{
@@ -961,94 +941,7 @@ export function createPostgresPlatformControlPlane(
       unregisterProjectionOperationWaiter?.();
       await projectionOperationWaiter.stop();
     },
-    acquireLease: async (input) => {
-      const result = await db.query<LeaseRow>(
-        `WITH claimable AS (
-           SELECT $1::text AS lease_name
-           WHERE NOT EXISTS (
-             SELECT 1
-             FROM platform_control_leases
-             WHERE lease_name = $1
-           )
-           UNION ALL
-           SELECT lease_name
-           FROM platform_control_leases
-           WHERE lease_name = $1
-             AND (
-               expires_at <= now()
-               OR owner_id = $2
-             )
-         ),
-         next_token AS (
-           INSERT INTO platform_control_lease_fencing_tokens (
-             lease_name,
-             fencing_token,
-             updated_at
-           )
-           SELECT lease_name, 1, now()
-           FROM claimable
-           ON CONFLICT (lease_name)
-           DO UPDATE SET
-             fencing_token = platform_control_lease_fencing_tokens.fencing_token + 1,
-             updated_at = now()
-           RETURNING lease_name, fencing_token
-         )
-         INSERT INTO platform_control_leases (
-           lease_name,
-           owner_id,
-           fencing_token,
-           expires_at,
-           metadata,
-           acquired_at,
-           renewed_at
-         )
-         SELECT
-           $1,
-           $2,
-           next_token.fencing_token,
-           now() + ($3::text || ' milliseconds')::interval,
-           $4::jsonb,
-           now(),
-           now()
-         FROM next_token
-         ON CONFLICT (lease_name)
-         DO UPDATE SET
-           owner_id = EXCLUDED.owner_id,
-           fencing_token = EXCLUDED.fencing_token,
-           expires_at = EXCLUDED.expires_at,
-           metadata = EXCLUDED.metadata,
-           acquired_at = now(),
-           renewed_at = now()
-         WHERE platform_control_leases.expires_at <= now()
-            OR platform_control_leases.owner_id = EXCLUDED.owner_id
-         RETURNING lease_name, owner_id, fencing_token, expires_at`,
-        [input.leaseName, input.ownerId, input.ttlMs, JSON.stringify(input.metadata ?? {})],
-      );
-
-      return result.rows[0] ? mapLeaseRow(result.rows[0]) : null;
-    },
-    renewLease: async (lease, ttlMs) => {
-      const result = await db.query(
-        `UPDATE platform_control_leases
-         SET expires_at = now() + ($4::text || ' milliseconds')::interval,
-             renewed_at = now()
-         WHERE lease_name = $1
-           AND owner_id = $2
-           AND fencing_token = $3::bigint
-           AND expires_at > now()`,
-        [lease.leaseName, lease.ownerId, lease.fencingToken, ttlMs],
-      );
-      return (result.rowCount ?? 0) > 0;
-    },
-    releaseLease: async (lease) => {
-      await db.query(
-        `DELETE FROM platform_control_leases
-         WHERE lease_name = $1
-           AND owner_id = $2
-           AND fencing_token = $3::bigint`,
-        [lease.leaseName, lease.ownerId, lease.fencingToken],
-      );
-    },
+    ...createPostgresWorkerLeasePort(db),
     heartbeatWorker: async (input) => {
       await db.query(
         `INSERT INTO platform_worker_heartbeats (
@@ -1765,15 +1658,6 @@ function projectionOperationColumns(alias?: string): string {
 
 function createProjectionOperationId(): string {
   return createInternalId("projection-operation");
-}
-
-function mapLeaseRow(row: LeaseRow): PlatformLease {
-  return {
-    leaseName: row.lease_name,
-    ownerId: row.owner_id,
-    fencingToken: String(row.fencing_token),
-    expiresAt: row.expires_at instanceof Date ? row.expires_at.toISOString() : String(row.expires_at),
-  };
 }
 
 function mapProjectionWakeRelayCursorRow(row: ProjectionWakeRelayCursorRow): ProjectionWakeRelayCursorRecord {

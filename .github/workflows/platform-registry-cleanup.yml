@@ -118,7 +118,13 @@ jobs:
 
           const repository = process.env.GITHUB_REPOSITORY;
           const currentRunId = String(process.env.GITHUB_RUN_ID);
-          const workflows = ["platform-production.yml", "platform-staging-reset.yml"];
+          // Scan in release order to reduce gaps between stages.
+          const workflows = [
+            { workflow: "platform-pr.yml", event: "merge_group" },
+            { workflow: "platform-release-candidate.yml", event: "push" },
+            { workflow: "platform-production.yml" },
+            { workflow: "platform-staging-reset.yml" },
+          ];
           const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];
           const blockers = [];
 
@@ -130,11 +136,11 @@ jobs:
             return JSON.parse(result.stdout || "{}");
           }
 
-          for (const workflow of workflows) {
+          for (const { workflow, event } of workflows) {
             for (const status of statuses) {
-              const response = ghApi(
-                `repos/${repository}/actions/workflows/${workflow}/runs?status=${status}&per_page=100`,
-              );
+              const query = new URLSearchParams({ status, per_page: "100" });
+              if (event) query.set("event", event);
+              const response = ghApi(`repos/${repository}/actions/workflows/${workflow}/runs?${query}`);
               for (const run of response.workflow_runs ?? []) {
                 if (String(run.id) === currentRunId) {
                   continue;
@@ -154,7 +160,7 @@ jobs:
           const outputPath = process.env.GITHUB_OUTPUT;
           if (blockers.length === 0) {
             fs.appendFileSync(outputPath, "deferred=false\n");
-            console.log("No queued or in-progress platform deploy runs found.");
+            console.log("No queued or active platform release work found.");
             process.exit(0);
           }
 
@@ -187,7 +193,7 @@ jobs:
             `${JSON.stringify(record, null, 2)}\n`,
           );
           fs.appendFileSync(outputPath, "deferred=true\n");
-          console.log(`Deferring registry cleanup because ${blockers.length} platform deploy run(s) are queued or active.`);
+          console.log(`Deferring registry cleanup because ${blockers.length} platform release run(s) are queued or active.`);
           NODE
 
       - name: Cleanup registry tags

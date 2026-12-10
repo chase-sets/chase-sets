@@ -9,7 +9,7 @@ export { seedSyntheticOfferMarketPrice } from "./support/runtime-support/seed";
 export {
   seedSyntheticPricingHealthInputs,
   projectSyntheticPricingHealthPolicy,
-} from "./support/runtime-support/pricing-health-browser-seed";
+} from "./features/pricing-health/read-model/pricing-health-browser-seed";
 export type {
   BuyerMarketPrice,
   BuyerOfferTargetEvidence,
@@ -31,6 +31,7 @@ export type {
 } from "./features/own-sale-observations/read-model/queries";
 export { createPricingRequestApiClient } from "./support/request-support/api-client";
 export { createPricingHostPorts } from "./support/runtime-support/host-ports";
+export { readListingPricingAuthority } from "./support/runtime-support/services";
 export type { PricingHostPorts, PricingServices } from "./support/runtime-support/services";
 export type {
   PricingEvaluationAuthority,
@@ -66,7 +67,7 @@ export type {
   ProductRollupSeriesPoint,
   RollupGranularity,
 } from "./support/request-support/api-client";
-export { pricingRealtimeManifest } from "./support/realtime-support/topics";
+export { pricingRealtimeManifest } from "./features/market-rollups/read-model/realtime-topics";
 export { createChannelConnectionIdentityReader } from "./features/economics/api/channel-connection-identity-reader";
 export { economicsPolicy, type EconomicsPolicyValue } from "./features/economics/domain/policy";
 export { toEconomicsForPricingGoal } from "./features/economics/domain/resolution";

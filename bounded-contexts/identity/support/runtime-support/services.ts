@@ -11,6 +11,7 @@ import type { AccountCapabilityCatalog } from "../../features/account-capabiliti
 import type { CapabilityAdministrationAuthority } from "../../features/account-capabilities/api/authority";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createAccountRuntime } from "../../features/accounts/api/runtime";
+import { createIdentityListingActivationAuthority } from "../../features/accounts/api/listing-activation-authority";
 import {
   createIdentityOwnerEpochs,
   type IdentityOwnerEpochs,
@@ -69,6 +70,67 @@ export type IdentityServices = Readonly<{
   db: PgQueryable;
   auth: ReturnType<typeof createIdentitySecretAdapters>;
 }>;
+
+type IdentityAccountReader = Pick<IdentityServices["accounts"], "getAccountState">;
+
+export function readIdentityAccounts(services: unknown): IdentityAccountReader | undefined {
+  if (!services || typeof services !== "object" || !("accounts" in services)) return undefined;
+  const accounts = services.accounts;
+  return isIdentityAccountReader(accounts) ? accounts : undefined;
+}
+
+function isIdentityAccountReader(value: unknown): value is IdentityAccountReader {
+  return (
+    !!value && typeof value === "object" && "getAccountState" in value && typeof value.getAccountState === "function"
+  );
+}
+
+type OperatorMembershipReader = Pick<IdentityServices["memberships"], "getMembershipState">;
+
+export function readIdentityOperatorMemberships(services: unknown): OperatorMembershipReader {
+  if (services && typeof services === "object" && "memberships" in services) {
+    const { memberships } = services;
+    if (isOperatorMembershipReader(memberships)) return memberships;
+  }
+  throw new Error("Identity services are not composed on this host.");
+}
+
+function isOperatorMembershipReader(value: unknown): value is OperatorMembershipReader {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "getMembershipState" in value &&
+    typeof value.getMembershipState === "function"
+  );
+}
+
+type ListingActivationServices = Readonly<{
+  mutationPersistence: Parameters<typeof createIdentityListingActivationAuthority>[0];
+  ownerEpochs: Parameters<typeof createIdentityListingActivationAuthority>[1];
+}>;
+
+export function readIdentityListingActivationAuthority(
+  services: unknown,
+): ReturnType<typeof createIdentityListingActivationAuthority> | undefined {
+  if (!hasListingActivationServices(services)) return undefined;
+  return createIdentityListingActivationAuthority(services.mutationPersistence, services.ownerEpochs);
+}
+
+function hasListingActivationServices(services: unknown): services is ListingActivationServices {
+  if (!services || typeof services !== "object" || !("mutationPersistence" in services) || !("ownerEpochs" in services))
+    return false;
+  const { mutationPersistence, ownerEpochs } = services;
+  return (
+    !!mutationPersistence &&
+    typeof mutationPersistence === "object" &&
+    "transaction" in mutationPersistence &&
+    typeof mutationPersistence.transaction === "function" &&
+    !!ownerEpochs &&
+    typeof ownerEpochs === "object" &&
+    "source" in ownerEpochs &&
+    typeof ownerEpochs.source === "function"
+  );
+}
 
 export type IdentityHostPorts = Readonly<{
   capabilityAdministrationAuthority: CapabilityAdministrationAuthority;

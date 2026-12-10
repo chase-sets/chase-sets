@@ -39,8 +39,13 @@ const reviewedSites = {
   ".github/workflows/platform-merge-gate-verification.yml": 2,
   ".github/workflows/platform-merge-qualification-observer.yml": 4,
   ".github/workflows/platform-merge-qualification.yml": 3,
-  ".github/workflows/platform-pr.yml": 5,
-  ".github/workflows/platform-preview-cleanup.yml": 3,
+  // Includes the added read-only current-head lookup before preview deploy.
+  ".github/workflows/platform-pr.yml": 6,
+  // The worker uses one read-only PR lookup for closed rechecks and one for idle drafts.
+  ".github/workflows/platform-preview-cleanup-worker.yml": 2,
+  ".github/workflows/platform-preview-cleanup.yml": 4,
+  // Both calls read the literal main ref; the production workflow cannot create issues.
+  ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
   ".github/workflows/platform-production.yml": 10,
   ".github/workflows/platform-registry-cleanup.yml": 1,
@@ -96,12 +101,16 @@ const reviewedSiteContexts = {
     "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "3c0d9f0fe5b15cf8ff0b26d4d4b4828f74c9fe4ef8a64f45c75940da66472b33",
-  ".github/workflows/platform-preview-cleanup.yml": "8799915ac4e6c8f687db7fb98a26d5fe0f4732b4daffeed799232a7510a5875f",
+  ".github/workflows/platform-pr.yml": "35d1728c25f11e0e77c8a383b50c424a1b6491218fae6d0f4bc0023e3d0c86de",
+  ".github/workflows/platform-preview-cleanup-worker.yml":
+    "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
+  ".github/workflows/platform-preview-cleanup.yml": "fdd72c50a75a07f528b19afeed670f1acd276575c76b6a7a2cb787e9b2c427cf",
+  ".github/workflows/platform-production-cluster-addons.yml":
+    "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
   ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
-  ".github/workflows/platform-registry-cleanup.yml": "490369cb5c0eaef5431059f8f7571b4dca0f65e9cf5a962e54894a4496c94d8e",
+  ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-advisory-evidence.yml":
     "ca7b3b2b0c547dc6c86e8228f5d50199c3e74427b923fbbbe82773cc991e71ab",

@@ -123,7 +123,13 @@
   ],
   "contextName": "marketplace",
   "packageName": "@chase-sets/marketplace",
-  "localeCatalogs": ["contracts/localization/locales/en/marketplace.ts"],
+  "localeCatalogs": [
+    "bounded-contexts/marketplace/features/reviews/api/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/integrations/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/read-model/localization/locales/en.ts",
+    "bounded-contexts/marketplace/features/reviews/ui/localization/locales/en.ts",
+    "contracts/localization/locales/en/marketplace.ts"
+  ],
   "ownedNouns": [
     "offer-policy",
     "channel-inbound-clamp",
@@ -1698,7 +1704,7 @@
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#3",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#4",
         "post-form:bounded-contexts/marketplace/features/listing-evidence-policy/ui/listing-evidence-policy-page.tsx:H1abed2c1c746#5",
-        "route-action:bounded-contexts/marketplace/routes/admin/listing-evidence-policy.tsx"
+        "route-action:bounded-contexts/marketplace/features/listing-evidence-policy/ui/routes/listing-evidence-policy.tsx"
       ],
       "visibleDestination": {
         "description": "Policy draft, validation, rejection, activation, and rollback commands return the committed platform-policy document version or validation snapshot. The admin route redirects to the policy overview after mutating actions, and that read waits on the receipt for marketplace's platform-policy document projection, which the writes name as their commit source; validation stays on the command response so the exact diff and impact preview hash are available for activation confirmation."

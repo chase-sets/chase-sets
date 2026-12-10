@@ -81,6 +81,7 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     // The handoff command performs two connector builds and therefore uses build admission.
     "scripts/build-connector-extension-handoff.mjs",
     "scripts/bundle-node-service.mjs",
+    "scripts/check-static.mjs",
     "scripts/check-structure/brand-foil-proof.mjs",
     "scripts/check-structure/browser-e2e-disclosure-guard.mjs",
     "scripts/check-structure/managed-postgres-client-policy.mjs",
@@ -98,7 +99,7 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "vitest.scripts.config.mjs",
   ];
   // public-web's vitest config left with that deployable.
-  assert.equal(result.entrypoints.length, 87);
+  assert.equal(result.entrypoints.length, 88);
   assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
   assert.deepEqual(
     expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),

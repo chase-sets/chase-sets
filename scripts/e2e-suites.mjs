@@ -530,6 +530,10 @@ const boundedContextRouteSuiteOwnership = [
       /^bounded-contexts\/catalog\/features\/(?:source-observations\/ui\/routes\/(?:catalog-provider-detail|source-observations-detail|scope-landing|scope-detail)|scope-sync-batches\/ui\/routes\/scope-sync-batches)\.tsx$/,
     suites: ["catalog_admin_modeling"],
   },
+  {
+    pattern: /^bounded-contexts\/settlement\/features\/payouts\/ui\/routes\/money-health\.tsx$/,
+    suites: ["admin_commerce"],
+  },
 ];
 
 function normalizeFilePath(filePath) {
@@ -756,7 +760,7 @@ function selectionsForChangedFile(filePath) {
     /^bounded-contexts\/discovery\/(?:features\/search\/ui\/agent-product-cards|support\/ui-support\/agent-product-cards|web\.ts$)/.test(
       normalized,
     ) ||
-    /^bounded-contexts\/checkout\/(?:features\/sessions\/ui\/agent-(?:cart-review|checkout)|support\/ui-support\/agent-checkout-views|web\.ts$)/.test(
+    /^bounded-contexts\/checkout\/(?:features\/cart\/ui\/agent-cart-review-view(?:\.test)?\.tsx$|features\/sessions\/ui\/agent-checkout|support\/ui-support\/agent-checkout-(?:result|views)\.ts$|web\.ts$)/.test(
       normalized,
     ) ||
     // The Checkout widgets' copy source; en.ts is generated from it.

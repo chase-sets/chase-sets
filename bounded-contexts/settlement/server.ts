@@ -26,7 +26,7 @@ export {
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementWalletSpendHoldPort,
 } from "./features/wallets/api/balance-credit-hold-port";
-export { createSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";
+export { createMountedSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";
 export {
   activateMarketplaceLabelPostage,
   MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION,

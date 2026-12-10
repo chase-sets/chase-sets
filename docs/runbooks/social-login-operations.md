@@ -47,7 +47,6 @@ Staging callback examples:
 - Marketplace Google: `https://marketplace.staging.chasesets.com/api/auth/social/google/callback`
 - Marketplace Facebook: `https://marketplace.staging.chasesets.com/api/auth/social/facebook/callback`
 - Admin Google Workspace SSO: `https://admin.staging.chasesets.com/api/auth/social/google/callback`
-- Pilot admin Google Workspace SSO: `https://admin-corten.staging.chasesets.com/api/auth/social/google/callback`
 
 Local sandbox callback examples:
 
@@ -70,13 +69,11 @@ Local sandbox callback examples:
 1. Configure `GOOGLE_SOCIAL_LOGIN_CLIENT_ID`, `GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET`, and `ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS`.
 2. Open an admin sign-in route, such as `/access/sign-in`.
 3. Select Continue with Google Workspace.
-4. Confirm the provider redirect includes a Google hosted-domain hint. React admin uses `GET /api/auth/admin/social/google/start?returnTo=...`; the Corten admin relay calls `GET /api/auth/admin/pilot/social/google/start?returnTo=...`. The callback stays at `/api/auth/social/google/callback` on the origin that started it.
+4. Confirm the provider redirect starts from `/api/auth/social/google/start?journey=admin` and includes a Google hosted-domain hint.
 5. Complete Google authentication with an approved Workspace account that matches an existing active Chase Sets user.
 6. Confirm Chase Sets redirects to the intended admin return path, or to the admin account-selection path when the user has more than one eligible admin account.
 7. Repeat with a personal Google account or non-allowed Workspace domain and confirm the flow returns to the admin sign-in route with a domain error.
 8. Repeat with an approved Workspace account that has no required admin permission and confirm the flow returns to the admin sign-in route with an access error.
-
-Admin reads the current session at `GET /api/auth/admin/session`. A Google session must carry Workspace verification from the admin flow; an older admin social session must sign in again. Ordinary Google and Facebook sessions still work on Marketplace at `GET /api/auth/session`. Password, phone code, passkey, and magic-link admin sign-in are unchanged.
 
 ## Failure Handling
 

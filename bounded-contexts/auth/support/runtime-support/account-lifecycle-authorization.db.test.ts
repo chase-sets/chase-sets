@@ -641,7 +641,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       });
       return app.request("/guest-checkout/claim-with-continuation", post({ paymentId: "pay_synthetic", continuation }));
     }
-    const response = await app.request("/admin/social/google/start?returnTo=/support/platform-feedback");
+    const response = await app.request("/social/google/start?journey=admin&returnTo=/support/platform-feedback");
     const state = new URL(response.headers.get("Location")!).searchParams.get("state");
     return app.request(`/social/google/callback?state=${encodeURIComponent(state!)}&code=synthetic-code`);
   }

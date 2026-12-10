@@ -216,9 +216,14 @@ describe("Deploy Production wiring for the marketplace", () => {
   const job = workflow.jobs["deploy-production"];
   const deploy = job.steps.find(({ id }) => id === "production_kubernetes_deploy");
 
-  it("keeps Deploy Production's needs and if exactly as they were", () => {
+  it("requires staging deployment and all three immutable image references before production", () => {
     expect(job.needs).toEqual(["resolve-release", "deploy-staging"]);
-    expect(job.if).toBe("needs.deploy-staging.outputs.deployed == 'true'");
+    expect(job.if.split(" && ")).toEqual([
+      "needs.deploy-staging.outputs.deployed == 'true'",
+      "needs.deploy-staging.outputs.corten_admin_image != ''",
+      "needs.deploy-staging.outputs.corten_marketplace_image != ''",
+      "needs.deploy-staging.outputs.corten_public_image != ''",
+    ]);
   });
 
   it("reads no marketplace app variable and takes the image from Deploy Staging", () => {

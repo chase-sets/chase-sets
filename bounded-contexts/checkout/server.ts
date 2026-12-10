@@ -16,8 +16,13 @@ export {
 } from "./features/command-attempts/api/contracts";
 export { ACCOUNT_SELL_LIST_ADD_LINE_HANDOFF } from "./support/request-support/account-sell-list-handoffs";
 export { createSellerCheckoutOwners } from "./features/sell-list/api/seller-checkout-owners";
-export { createCheckoutUcpHandlers, createCheckoutUcpOrderFactsReader } from "./support/ucp-support/checkout";
+export {
+  createCheckoutUcpHandlers,
+  createCheckoutUcpOrderFactsReader,
+  createMountedCheckoutUcpHandlers,
+} from "./support/ucp-support/checkout";
 export { applyCheckoutClosedMcpPolicy } from "./features/cart/api/mcp";
+export { createCheckoutClosedMiddleware } from "./support/request-support/checkout-closed";
 export type { CheckoutServices } from "./support/runtime-support/services";
 export {
   appendAnonymousCartCookie,

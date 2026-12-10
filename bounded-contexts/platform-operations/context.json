@@ -1344,7 +1344,7 @@
       "section": "support",
       "order": 6,
       "visibility": "signed-in",
-      "requiredPermissions": ["support.manage"]
+      "requiredPermissions": ["support.platform.manage"]
     },
     {
       "deployable": "admin-web",

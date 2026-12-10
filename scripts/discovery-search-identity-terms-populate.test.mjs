@@ -77,7 +77,7 @@ test.each([
 
 test("population dependencies load in native Node without opening database connections", () => {
   const resolver = new URL("../infrastructure/platform-runtime/typescript-resolver.mjs", import.meta.url).href;
-  const control = new URL("../infrastructure/platform-runtime/control-plane.ts", import.meta.url).href;
+  const lease = new URL("../infrastructure/platform-runtime/worker-lease.ts", import.meta.url).href;
   const adapter = new URL(
     "../bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts",
     import.meta.url,
@@ -91,11 +91,11 @@ test("population dependencies load in native Node without opening database conne
       `import { register } from "node:module";
        import assert from "node:assert/strict";
        register(${JSON.stringify(resolver)});
-       const [{ createPgPool }, control, adapter] = await Promise.all([
-         import(${JSON.stringify(pool)}), import(${JSON.stringify(control)}), import(${JSON.stringify(adapter)})
+       const [{ createPgPool }, lease, adapter] = await Promise.all([
+         import(${JSON.stringify(pool)}), import(${JSON.stringify(lease)}), import(${JSON.stringify(adapter)})
        ]);
        assert.equal(typeof createPgPool, "function");
-       assert.equal(typeof control.createPostgresPlatformControlPlane, "function");
+       assert.equal(typeof lease.createPostgresWorkerLeasePort, "function");
        assert.equal(typeof adapter.populateDiscoverySearchIdentityTerms, "function");`,
     ],
     { encoding: "utf8" },

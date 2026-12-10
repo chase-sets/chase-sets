@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
 import { rebuildDiscoverySearchIndex } from "../../features/search/read-model/projection";
 import {
   populateDiscoverySearchIdentityTerms,
@@ -30,7 +30,7 @@ function fixture() {
   const db: PgQueryable = { query: async <Row>(text: string) => ({ rows: (await query(text)).rows as Row[] }) };
   const release = vi.fn();
   const pool = { ...db, connect: vi.fn(async () => ({ ...db, release })) };
-  const controlPlane = createPostgresPlatformControlPlane(pool);
+  const controlPlane = createPostgresWorkerLeasePort(pool);
   const acquire = vi
     .spyOn(controlPlane, "acquireLease")
     .mockImplementation(async (input) => ({ ...input, fencingToken: "17", expiresAt: "2099-01-01T00:00:00Z" }));
@@ -81,6 +81,7 @@ describe("identity-term population transaction", () => {
     expect(f.sql.at(-1)).toBe("ROLLBACK");
     f.renew.mockResolvedValue(false);
     await expect(populateDiscoverySearchIdentityTerms(f.input)).rejects.toThrow("before population commit");
+    expect(f.sql.at(-1)).toBe("ROLLBACK");
     expect(f.sql).not.toContain("COMMIT");
     expect(f.relinquish).toHaveBeenCalledTimes(2);
   });

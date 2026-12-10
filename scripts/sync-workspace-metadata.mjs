@@ -94,6 +94,63 @@ function buildTsconfigPaths(workspaces, rootDir) {
 
 const localizationRoot = "contracts/localization/locales";
 const englishLocaleRoot = `${localizationRoot}/en`;
+const legacyReputationLocale = `${englishLocaleRoot}/reputation.ts`;
+const reviewsLocalePaths = ["api", "integrations", "read-model", "ui"].map(
+  (layer) => `bounded-contexts/marketplace/features/reviews/${layer}/localization/locales/en.ts`,
+);
+const legacyPricingLocale = `${englishLocaleRoot}/pricing.ts`;
+const pricingHealthLocale = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
+const pricingHealthKeyPrefix = "pricing.features.pricingHealth.";
+const pricingHealthStart = "  // BEGIN GENERATED PRICING HEALTH COMPATIBILITY";
+const pricingHealthEnd = "  // END GENERATED PRICING HEALTH COMPATIBILITY";
+
+function readPricingHealthCompatibility(sourceFile) {
+  const source = sourceFile.text;
+  const beginText = pricingHealthStart.trimStart();
+  const endText = pricingHealthEnd.trimStart();
+  const markers = new Map();
+  function record(ranges) {
+    for (const { pos, end } of ranges ?? []) {
+      const comment = source.slice(pos, end);
+      if (comment === beginText || comment === endText) markers.set(pos, comment);
+    }
+  }
+  function visit(node) {
+    // JSDoc has a nested type AST, but the whole block is trivia in the source.
+    if (ts.isJSDoc(node)) return;
+    if (ts.isToken(node)) {
+      record(ts.getLeadingCommentRanges(source, node.getFullStart()));
+      record(ts.getTrailingCommentRanges(source, node.getEnd()));
+      return;
+    }
+    node.getChildren(sourceFile).forEach(visit);
+  }
+  visit(sourceFile);
+  if (markers.size === 0) return null;
+
+  const starts = [...markers.keys()].filter((pos) => markers.get(pos) === beginText);
+  const ends = [...markers.keys()].filter((pos) => markers.get(pos) === endText);
+  const invalidMarkers = () => new Error(`Invalid pricing-health compatibility markers in "${legacyPricingLocale}".`);
+  if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) throw invalidMarkers();
+  const [startComment] = starts;
+  const [endComment] = ends;
+  const start = startComment - (pricingHealthStart.length - beginText.length);
+  const end = endComment - (pricingHealthEnd.length - endText.length);
+  const before = source.slice(0, start);
+  const body = source.slice(startComment + beginText.length, end);
+  const after = source.slice(endComment + endText.length);
+  if (
+    source.slice(start, startComment + beginText.length) !== pricingHealthStart ||
+    source.slice(end, endComment + endText.length) !== pricingHealthEnd ||
+    !before.endsWith("\n") ||
+    !/^\r?\n/.test(body) ||
+    !body.endsWith("\n") ||
+    !/^\r?\n/.test(after)
+  ) {
+    throw invalidMarkers();
+  }
+  return { before, after, startComment, endComment };
+}
 
 function gitErrorMessage(error) {
   if (error instanceof Error && error.message) {
@@ -201,6 +258,16 @@ function hasExportModifier(node) {
 
 export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
   const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  if (
+    (filePath === legacyPricingLocale || filePath === pricingHealthLocale) &&
+    sourceFile.parseDiagnostics.length > 0
+  ) {
+    const { messageText } = sourceFile.parseDiagnostics[0];
+    throw new Error(
+      `Invalid localization syntax in "${filePath}": ${ts.flattenDiagnosticMessageText(messageText, "\n")}`,
+    );
+  }
+  const compatibility = filePath === legacyPricingLocale ? readPricingHealthCompatibility(sourceFile) : null;
   const catalogDeclarations = new Map();
   const exportedNames = new Map();
 
@@ -213,7 +280,10 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
 
         const entries = staticCatalogEntries(declaration.initializer);
         if (entries !== null) {
-          catalogDeclarations.set(declaration.name.text, entries);
+          catalogDeclarations.set(declaration.name.text, {
+            entries,
+            expression: unwrapExpression(declaration.initializer),
+          });
           if (hasExportModifier(statement)) {
             exportedNames.set(declaration.name.text, declaration.name.text);
           }
@@ -235,9 +305,9 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
 
   const candidates = [...catalogDeclarations.entries()]
     .filter(([localName]) => exportedNames.has(localName))
-    .map(([localName, entries]) => ({
+    .map(([localName, catalog]) => ({
       exportName: exportedNames.get(localName),
-      entries,
+      ...catalog,
     }));
 
   if (candidates.length !== 1) {
@@ -246,12 +316,59 @@ export function analyzeLocaleCatalogModule({ filePath, ownerLabel, source }) {
     );
   }
 
+  const { exportName, expression, entries: catalogEntries } = candidates[0];
+  let entries = catalogEntries;
+  let compatibilityEntries = filePath === pricingHealthLocale ? catalogEntries : [];
+  if (compatibility) {
+    // Markers must be actual comments between complete properties of the exported catalog.
+    const { properties } = expression;
+    const boundaries = properties.map(({ pos }) => pos);
+    boundaries.push(properties.end);
+    const markerIndex = (offset) =>
+      boundaries.findIndex((boundary) =>
+        ts.getLeadingCommentRanges(source, boundary)?.some(({ pos }) => pos === offset),
+      );
+    const first = markerIndex(compatibility.startComment);
+    const next = markerIndex(compatibility.endComment);
+    // Ending an existing block needs no trailing comma; inserting after an authored property does.
+    const emptyAfterUndelimitedProperty =
+      properties.length > 0 && !properties.hasTrailingComma && first === properties.length;
+    if (first < 0 || next < first || emptyAfterUndelimitedProperty) {
+      throw new Error(`Invalid pricing-health compatibility marker placement in "${filePath}".`);
+    }
+    compatibilityEntries = entries.slice(first, next);
+    // Stale generated literals are not authorship; leave all other properties in collision detection.
+    entries = [...entries.slice(0, first), ...entries.slice(next)];
+  }
+  for (const [key] of compatibilityEntries) {
+    if (!key.startsWith(pricingHealthKeyPrefix)) {
+      throw new Error(`Invalid pricing-health compatibility entry "${key}" in "${filePath}".`);
+    }
+  }
   return {
     filePath,
     ownerLabel,
-    exportName: candidates[0].exportName,
-    keys: candidates[0].entries.map(([key]) => key),
-    entries: candidates[0].entries,
+    exportName,
+    keys: entries.map(([key]) => key),
+    entries,
+    ...(reviewsLocalePaths.includes(filePath) && {
+      reviewProperties: expression.properties.map((property, index) => {
+        const [key, value] = entries[index];
+        const { name, initializer } = property;
+        const wrappedKey = ts.isComputedPropertyName(name) && unwrapExpression(name.expression) !== name.expression;
+        // A wrapper can reference types that only exist in the authored module.
+        const text =
+          wrappedKey || unwrapExpression(initializer) !== initializer
+            ? `${JSON.stringify(key)}: ${JSON.stringify(value)}`
+            : property.getText(sourceFile);
+        return { key, literal: `  ${text},\n` };
+      }),
+    }),
+    ...(compatibility && { compatibility }),
+    ...(filePath === pricingHealthLocale && {
+      // Preserve each parsed literal property's wrapping, but own the delimiters between properties.
+      body: expression.properties.map((property) => `  ${property.getText(sourceFile)},\n`).join(""),
+    }),
   };
 }
 
@@ -299,6 +416,11 @@ function buildLocaleCatalogOwnership(contexts, knownModulePaths) {
 
     for (const entry of context.manifest.localeCatalogs) {
       const modulePath = normalizePath(entry).replace(/^\.\//, "");
+      if (modulePath === legacyReputationLocale) {
+        throw new Error(
+          `Invalid localeCatalogs entry "${entry}" in ${normalizePath(context.manifestPath)}: the generated reputation replica is not a catalog owner.`,
+        );
+      }
       if (!knownModulePaths.has(modulePath)) {
         throw new Error(
           `Invalid localeCatalogs entry "${entry}" in ${normalizePath(context.manifestPath)}: no tracked or generated locale module exists at that path.`,
@@ -368,7 +490,35 @@ ${spreads.join("\n")}
 ${keyType}`;
 }
 
+function buildReputationCompatibility(leafModules) {
+  const [api, integrations, readModel, ui] = reviewsLocalePaths.map((filePath) => {
+    const module = leafModules.find((leaf) => leaf.filePath === filePath);
+    if (!module) {
+      throw new Error(`Reputation compatibility requires the Reviews catalog "${filePath}".`);
+    }
+    return module.reviewProperties.filter(({ key }) => key.startsWith("reputation."));
+  });
+  // The old catalog placed notifications just before the context-only rating copy.
+  const isNotification = ({ key }) => key.startsWith("reputation.features.reviews.integrations.notifications.");
+  const contextOnly = ui.findIndex(
+    ({ key }) => key === "reputation.features.reviews.ui.context.only.rating.explanation",
+  );
+  const boundary = contextOnly === -1 ? ui.length : contextOnly;
+  const properties = [
+    ...api,
+    ...integrations.filter((property) => !isNotification(property)),
+    ...readModel,
+    ...ui.slice(0, boundary),
+    ...integrations.filter(isNotification),
+    ...ui.slice(boundary),
+  ];
+  return `${generatedRegistryComment}export const reputationEnglishTranslations = {\n${properties.map(({ literal }) => literal).join("")}} as const;\n`;
+}
+
 function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
+  const needsReputationCompatibility =
+    trackedModulePaths.includes(legacyReputationLocale) ||
+    reviewsLocalePaths.some((filePath) => trackedModulePaths.includes(filePath));
   const sources = new Map();
   const generatedPaths = [];
   for (const filePath of [...new Set(trackedModulePaths)].sort()) {
@@ -402,10 +552,11 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
         return directories;
       }),
   ]);
-  const outputPaths = [...namespaceDirectories]
-    .map((directory) => `${directory}.ts`)
-    .sort((left, right) => left.localeCompare(right));
-  const outputPathSet = new Set(outputPaths);
+  const outputPathSet = new Set([...namespaceDirectories].map((directory) => `${directory}.ts`));
+  if (needsReputationCompatibility) {
+    outputPathSet.add(legacyReputationLocale);
+  }
+  const outputPaths = [...outputPathSet].sort((left, right) => left.localeCompare(right));
   for (const outputPath of outputPaths.filter((candidate) => trackedModulePaths.includes(candidate))) {
     const currentContent = readFileSync(path.join(rootDir, outputPath), "utf8");
     if (!currentContent.startsWith(generatedRegistryComment)) {
@@ -429,6 +580,9 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
   const outputs = outputPaths.map((outputPath) => {
     if (outputPath === `${englishLocaleRoot}.ts`) {
       return { outputPath, content: buildLocaleMergeContent(outputPath, leafModules, rootDir) };
+    }
+    if (outputPath === legacyReputationLocale) {
+      return { outputPath, content: buildReputationCompatibility(leafModules) };
     }
     const namespaceDirectory = outputPath.slice(0, -".ts".length);
     const members = [
@@ -455,6 +609,21 @@ function buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir) {
       content: buildLocaleMergeContent(outputPath, members, rootDir),
     };
   });
+
+  const pricingHealth = leafModules.find(({ filePath }) => filePath === pricingHealthLocale);
+  const compatibility = leafModules.find(({ filePath }) => filePath === legacyPricingLocale)?.compatibility;
+  if (pricingHealth || compatibility) {
+    if (!pricingHealth || !compatibility) {
+      throw new Error(
+        `Pricing Health requires both "${pricingHealthLocale}" and the compatibility block in "${legacyPricingLocale}".`,
+      );
+    }
+    // Corten serializes in catalog order. Keep the generated literals at their original position.
+    outputs.push({
+      outputPath: legacyPricingLocale,
+      content: `${compatibility.before}${pricingHealthStart}\n${pricingHealth.body}${pricingHealthEnd}${compatibility.after}`,
+    });
+  }
 
   return {
     leafModules,
@@ -531,10 +700,6 @@ function syncTsconfigBase(workspaces, options) {
   writeFileSync(tsconfigBasePath, content, "utf8");
 }
 
-function resolveContexts(workspaces, options) {
-  return options.contexts ?? listBoundedContextManifests({ repoRoot: options.rootDir, workspaces });
-}
-
 function syncCanonicalContextManifests(contexts, options) {
   const { check, drift, rootDir } = options;
 
@@ -549,13 +714,8 @@ function syncCanonicalContextManifests(contexts, options) {
   }
 }
 
-function syncLocaleCatalogs(workspaces, options) {
+function syncLocaleCatalogs(plan, options) {
   const { check, drift, rootDir } = options;
-  const trackedModulePaths =
-    options.trackedLocaleFiles ?? listTrackedLocaleModulePaths(rootDir, { execGit: options.execGit });
-  const contexts = resolveContexts(workspaces, options);
-  const plan = buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir);
-
   for (const obsolete of plan.obsoleteOutputs) {
     if (check) {
       drift.push(`${obsolete} has deleted membership and must be removed`);
@@ -617,20 +777,14 @@ export function syncWorkspaceMetadata(options = {}) {
   const rootDir = options.rootDir ?? repoRoot;
   const workspaces = options.workspaces ?? listWorkspacePackages({ repoRoot: rootDir });
   const drift = [];
-  // Compose every source before any downstream generator runs. A source error
-  // therefore cannot fall back to stale context.json or partially generate data.
+  // Validate source manifests and the locale plan before writing generated data.
   const contexts = options.contexts ?? listBoundedContextManifests({ repoRoot: rootDir, workspaces });
+  const trackedModulePaths =
+    options.trackedLocaleFiles ?? listTrackedLocaleModulePaths(rootDir, { execGit: options.execGit });
+  const localeCatalogPlan = buildLocaleCatalogPlan(contexts, trackedModulePaths, rootDir);
 
   syncCanonicalContextManifests(contexts, { check, drift, rootDir });
-
-  const localeCatalogs = syncLocaleCatalogs(workspaces, {
-    check,
-    drift,
-    rootDir,
-    trackedLocaleFiles: options.trackedLocaleFiles,
-    execGit: options.execGit,
-    contexts,
-  });
+  const localeCatalogs = syncLocaleCatalogs(localeCatalogPlan, { check, drift, rootDir });
   syncTsconfigBase(workspaces, { check, drift, rootDir });
   syncEventCorePostgresSchema({ check, drift, rootDir });
 

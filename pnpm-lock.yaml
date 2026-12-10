@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@react-router/node':
-        specifier: ^7.18.4
-        version: 7.18.4(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+        specifier: ^7.18.5
+        version: 7.18.5(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       isbot:
         specifier: ^5.1.37
         version: 5.1.40
@@ -18,8 +18,8 @@ importers:
         specifier: ^8.20.0
         version: 8.20.0
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       ulid:
         specifier: ^3.0.2
         version: 3.0.2
@@ -31,8 +31,8 @@ importers:
         specifier: ^1.60.0
         version: 1.60.0
       '@react-router/dev':
-        specifier: ^7.18.4
-        version: 7.18.4(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)
+        specifier: ^7.18.5
+        version: 7.18.5(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)
       '@tailwindcss/vite':
         specifier: ^4.2.2
         version: 4.3.0(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))
@@ -314,8 +314,8 @@ importers:
         specifier: ^19.2.4
         version: 19.2.6(react@19.2.6)
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     devDependencies:
       fake-indexeddb:
         specifier: ^6.2.4
@@ -549,8 +549,8 @@ importers:
         specifier: ^19.2.5
         version: 19.2.6
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
 
   bounded-contexts/discovery:
     dependencies:
@@ -1199,8 +1199,8 @@ importers:
         specifier: ^19.2.5
         version: 19.2.6
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@25.6.2)
@@ -1345,8 +1345,8 @@ importers:
         specifier: ^19.2.5
         version: 19.2.6
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     devDependencies:
       '@chase-sets/typescript-compiler-api':
         specifier: workspace:*
@@ -1731,11 +1731,11 @@ importers:
         specifier: workspace:*
         version: link:../../bounded-contexts/settlement
       '@react-router/express':
-        specifier: 7.18.4
-        version: 7.18.4(express@4.22.3)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+        specifier: 7.18.5
+        version: 7.18.5(express@4.22.3)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       '@react-router/node':
-        specifier: 7.18.4
-        version: 7.18.4(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+        specifier: 7.18.5
+        version: 7.18.5(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       express:
         specifier: ^4.22.3
         version: 4.22.3
@@ -1749,8 +1749,8 @@ importers:
         specifier: ^19.2.5
         version: 19.2.6(react@19.2.6)
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       tsx:
         specifier: ^4.21.0
         version: 4.23.15
@@ -2440,8 +2440,8 @@ importers:
         specifier: workspace:*
         version: link:../stripe-config
       '@react-router/express':
-        specifier: ^7.18.4
-        version: 7.18.4(express@4.22.3)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+        specifier: ^7.18.5
+        version: 7.18.5(express@4.22.3)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       compression:
         specifier: ^1.8.2
         version: 1.8.2
@@ -2464,8 +2464,8 @@ importers:
         specifier: ^19.2.5
         version: 19.2.6(react@19.2.6)
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     devDependencies:
       '@chase-sets/ordering':
         specifier: workspace:*
@@ -2477,8 +2477,8 @@ importers:
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.7)
       '@react-router/dev':
-        specifier: ^7.18.4
-        version: 7.18.4(@types/node@25.6.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)
+        specifier: ^7.18.5
+        version: 7.18.5(@types/node@25.6.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)
       '@types/compression':
         specifier: ^1.8.1
         version: 1.8.1
@@ -2644,8 +2644,8 @@ importers:
         specifier: ^18.3.0 || ^19.0.0
         version: 19.2.6(react@19.2.6)
       react-router:
-        specifier: ^7.18.4
-        version: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        specifier: ^7.18.5
+        version: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
 
   packages/typescript-compiler-api:
     dependencies:
@@ -4167,14 +4167,14 @@ packages:
   '@protobufjs/utf8@1.1.1':
     resolution: {integrity: sha512-oOAWABowe8EAbMyWKM0tYDKi8Yaox52D+HWZhAIJqQXbqe0xI/GV7FhLWqlEKreMkfDjshR5FKgi3mnle0h6Eg==}
 
-  '@react-router/dev@7.18.4':
-    resolution: {integrity: sha512-4sxQa18Znjz1zw1MGK7f97zXjK4NVcNgESvWPPEYScRFAHJWq6Q3/oejDPfYjKWLygsX1yF9jboxbGLw+V9f+g==}
+  '@react-router/dev@7.18.5':
+    resolution: {integrity: sha512-v0xuA2AgX5AJV71v98AF3T4prVON9g1c3wLg4Q1Nnz+cC+bZ0//jL2RT6N1SaicI6vFKVDhzGABQe3kBh5Xz4A==}
     engines: {node: '>=20.0.0'}
     hasBin: true
     peerDependencies:
-      '@react-router/serve': ^7.18.4
+      '@react-router/serve': ^7.18.5
       '@vitejs/plugin-rsc': ~0.5.21
-      react-router: ^7.18.4
+      react-router: ^7.18.5
       react-server-dom-webpack: ^19.2.3
       typescript: ^5.1.0 || ^6.0.0
       vite: ^5.1.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
@@ -4191,22 +4191,22 @@ packages:
       wrangler:
         optional: true
 
-  '@react-router/express@7.18.4':
-    resolution: {integrity: sha512-2q0MUBCxbNimYZIZoqp4LubquGK0TYYkRPR8wgWejCBzMHI9mbfWkI/8Fs2u2Qra5gDrOm28ig5ndgP3f15W2g==}
+  '@react-router/express@7.18.5':
+    resolution: {integrity: sha512-cRSq6v7A+jhkGmWtwcfXzg0XjXx8O+gpm9b1793vUV7GSh8jkFCnQ+W+Y8+gu1yv1HNCPCICXt5H1Osr+qqjhg==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       express: ^4.17.1 || ^5
-      react-router: 7.18.4
+      react-router: 7.18.5
       typescript: ^5.1.0 || ^6.0.0
     peerDependenciesMeta:
       typescript:
         optional: true
 
-  '@react-router/node@7.18.4':
-    resolution: {integrity: sha512-PXNpc4fi0xa5Vp+uaYDFbzIEr4ZmLgch/w25AvxGV2eW32BzDh/OLlpGG074M/FKKi2CzDMsTsU8D3cDH4jywg==}
+  '@react-router/node@7.18.5':
+    resolution: {integrity: sha512-hAf9mQ5CSNoU1V+cZNILlkq0ogFTFa5HhKImQdaH4kNGRqSsEN6s+Hqtq+sSG5oGJg+ewSP6i+nfdX5SZGBvEQ==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
-      react-router: 7.18.4
+      react-router: 7.18.5
       typescript: ^5.1.0 || ^6.0.0
     peerDependenciesMeta:
       typescript:
@@ -5212,8 +5212,8 @@ packages:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
     engines: {node: '>= 0.10'}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   css-tree@3.2.1:
@@ -6123,8 +6123,8 @@ packages:
     resolution: {integrity: sha512-jCvmsr+1IUSMUyzOkRcvnVbX3ZYC6g9TDrDbFuFmRDq7PD4yaGbLKNQL6k2jnArV8hjYxh7hVhAZB6s9HDGpZA==}
     engines: {node: '>=0.10.0'}
 
-  react-router@7.18.4:
-    resolution: {integrity: sha512-PUPQcMhMGRAslLcvtlPz/kmzBEWPhLdgLFrL7pLNepBL6dX0lWj4WD2cUYVgYCuT3jxvghYFg81cDTj44DhetQ==}
+  react-router@7.18.5:
+    resolution: {integrity: sha512-dTgvcXDOrLPrlLHrcZAqWveiK1hMSqN+rGAJzegP8HtmNkfRxOoshGWBNX3ZJ0cZjOHkRdlUJtaIhZMLLyGyPw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: '>=18'
@@ -7587,7 +7587,7 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.1
       eventsource: 3.0.7
       eventsource-parser: 3.1.0
       express: 5.3.0
@@ -8481,7 +8481,7 @@ snapshots:
 
   '@protobufjs/utf8@1.1.1': {}
 
-  '@react-router/dev@7.18.4(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)':
+  '@react-router/dev@7.18.5(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/generator': 7.29.8
@@ -8490,7 +8490,7 @@ snapshots:
       '@babel/preset-typescript': 7.28.5(@babel/core@7.29.7)
       '@babel/traverse': 7.29.10
       '@babel/types': 7.29.8
-      '@react-router/node': 7.18.4(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+      '@react-router/node': 7.18.5(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       '@remix-run/node-fetch-server': 0.13.1
       arg: 5.0.2
       babel-dead-code-elimination: 1.0.12
@@ -8507,7 +8507,7 @@ snapshots:
       pkg-types: 2.3.1
       prettier: 3.8.3
       react-refresh: 0.14.2
-      react-router: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      react-router: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       semver: 7.8.0
       tinyglobby: 0.2.17
       valibot: 1.5.0(typescript@7.0.2)
@@ -8530,7 +8530,7 @@ snapshots:
       - tsx
       - yaml
 
-  '@react-router/dev@7.18.4(@types/node@25.6.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)':
+  '@react-router/dev@7.18.5(@types/node@25.6.2)(jiti@2.7.0)(lightningcss@1.33.0)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(tsx@4.23.15)(typescript@7.0.2)(vite@8.3.4(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))(yaml@2.8.4)':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/generator': 7.29.8
@@ -8539,7 +8539,7 @@ snapshots:
       '@babel/preset-typescript': 7.28.5(@babel/core@7.29.7)
       '@babel/traverse': 7.29.10
       '@babel/types': 7.29.8
-      '@react-router/node': 7.18.4(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+      '@react-router/node': 7.18.5(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       '@remix-run/node-fetch-server': 0.13.1
       arg: 5.0.2
       babel-dead-code-elimination: 1.0.12
@@ -8556,7 +8556,7 @@ snapshots:
       pkg-types: 2.3.1
       prettier: 3.8.3
       react-refresh: 0.14.2
-      react-router: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      react-router: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       semver: 7.8.0
       tinyglobby: 0.2.17
       valibot: 1.5.0(typescript@7.0.2)
@@ -8579,18 +8579,18 @@ snapshots:
       - tsx
       - yaml
 
-  '@react-router/express@7.18.4(express@4.22.3)(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)':
+  '@react-router/express@7.18.5(express@4.22.3)(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)':
     dependencies:
-      '@react-router/node': 7.18.4(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
+      '@react-router/node': 7.18.5(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)
       express: 4.22.3
-      react-router: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      react-router: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     optionalDependencies:
       typescript: 7.0.2
 
-  '@react-router/node@7.18.4(react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)':
+  '@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(typescript@7.0.2)':
     dependencies:
       '@mjackson/node-fetch-server': 0.2.0
-      react-router: 7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      react-router: 7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     optionalDependencies:
       typescript: 7.0.2
 
@@ -9474,7 +9474,7 @@ snapshots:
       object-assign: 4.1.1
       vary: 1.1.2
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -10340,7 +10340,7 @@ snapshots:
 
   react-refresh@0.14.2: {}
 
-  react-router@7.18.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+  react-router@7.18.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
       cookie: 1.1.1
       react: 19.2.6

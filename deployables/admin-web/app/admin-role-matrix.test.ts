@@ -64,7 +64,7 @@ describe("admin RBAC matrix (role fixtures)", () => {
   it("exposes platform support surfaces only to platform-admin", () => {
     for (const roleKey of ROLE_KEYS) {
       const items = resolveAdminWebNavItems(actorForRole(roleKey), { section: "support" });
-      for (const href of ["/support/reported-content", "/support/risk-alerts"]) {
+      for (const href of ["/support/reported-content", "/support/risk-alerts", "/support/reference-lookup"]) {
         expect(items.filter((item) => item.href === href)).toHaveLength(roleKey === "platform-admin" ? 1 : 0);
       }
     }

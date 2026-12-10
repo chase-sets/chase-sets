@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.mjs";
+import { classifyChanges, listChangedFiles, resolveChangeScope, toOutputMap } from "./change-scope.mjs";
 import {
   CI_GATE_CATEGORIES,
   CI_GATE_DEFINITIONS,
@@ -155,6 +155,9 @@ function assertPreservedSelection(planner = createCiGatePlan) {
       const prior = priorCreateCiGatePlan(inputs);
       const candidate = planner(inputs);
       const expected = withPostBaseGates(structuredClone(prior), entry.scope);
+      const staticGate = expected.gates.find(({ id }) => id === "static");
+      expect(staticGate.name).toBe("Static Checks");
+      staticGate.name = "Static Source Checks";
       const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
       expect(e2e.e2eBatches).toEqual(entry.batches);
       e2e.e2eBatches = expectedRenderedCopyBatches(entry.batches);
@@ -916,7 +919,7 @@ describe("shared CI gate plan", () => {
     },
   );
 
-  it("locks baseline-versus-candidate selection with only enumerated E2E deltas", () => {
+  it("locks baseline-versus-candidate selection with enumerated E2E and static label deltas", () => {
     expect(selectionFixture.baseSha).toBe(E2E_SELECTION_BASE_SHA);
     assertPreservedSelection();
   });
@@ -1582,6 +1585,85 @@ describe("shared CI gate plan", () => {
     });
   });
 
+  describe("cleanup-only application preview", () => {
+    const sweepSource = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+    const sweepTest = "scripts/digitalocean-preview-cleanup-sweep.test.mjs";
+    const diagnosticPaths = [sweepSource, sweepTest];
+    const pr = { mode: "pull-request", provenance: "same-repository" };
+    const previewGate = (plan) => plan.gates.find(({ id }) => id === "preview-deploy-smoke");
+
+    it.each([
+      { name: "the diagnostic two-path diff", changedFiles: diagnosticPaths },
+      { name: "the sweep source alone", changedFiles: [sweepSource] },
+    ])("declines only application preview for $name", ({ changedFiles }) => {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope).toMatchObject({
+        clusterPreviewRequired: true,
+        deployRequired: true,
+        terraformRequired: true,
+        localChecksRequired: true,
+        unitTestsRequired: true,
+      });
+      const plan = createCiGatePlan({ ...pr, scope });
+      const withoutPathEvidence = createCiGatePlan({ ...pr, scope: { ...scope, changedFiles: [] } });
+      expect(previewGate(withoutPathEvidence)).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+      expect(plan).toEqual({
+        ...withoutPathEvidence,
+        gates: withoutPathEvidence.gates.map((gate) =>
+          gate.id === "preview-deploy-smoke" ? { ...gate, selection: "NOT_REQUIRED", reason: "cleanup-only" } : gate,
+        ),
+      });
+      expect(ciGatePlanOutputMap(plan).preview_deploy_smoke_required).toBe("false");
+    });
+
+    it.each([
+      "scripts/platform-kubernetes-deployment.mjs",
+      "Dockerfile",
+      "README.md",
+      "scripts/digitalocean-preview-cleanup-sweep-extra.mjs",
+    ])("retains scope-selected preview when the sweep also changes with %s", (path) => {
+      const scope = classifyChanges({ changedFiles: [...diagnosticPaths, path], workspaces });
+      expect(previewGate(createCiGatePlan({ ...pr, scope }))).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+    });
+
+    it.each([
+      ["preview", "preview-label"],
+      ["full-ci", "scope"],
+      ["ci-circuit-repair", "scope"],
+    ])("retains preview with the %s label", (label, reason) => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(previewGate(createCiGatePlan({ ...pr, scope, labels: [label] }))).toMatchObject({
+        selection: "REQUIRED",
+        reason,
+      });
+    });
+
+    it("plans an ordinary tracking label exactly like no labels", () => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(createCiGatePlan({ ...pr, scope, labels: ["area:infrastructure"] })).toEqual(
+        createCiGatePlan({ ...pr, scope }),
+      );
+    });
+
+    it.each([
+      { inputs: { ...pr, provenance: "fork" }, selection: "NOT_REQUIRED", reason: "fork" },
+      { inputs: { mode: "pull-request" }, selection: "UNDECIDABLE", reason: "missing-provenance" },
+      { inputs: { ...pr, mode: "merge-group" }, selection: "NOT_REQUIRED", reason: "merge-group" },
+    ])("retains the $reason preview decision", ({ inputs, selection, reason }) => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(previewGate(createCiGatePlan({ ...inputs, scope }))).toMatchObject({ selection, reason });
+    });
+
+    it("keeps preview required when the base is missing", () => {
+      const { scope, fallbackReason } = resolveChangeScope("refs/heads/ci-gate-plan-test-missing-base", "HEAD", {
+        workspaces,
+      });
+      expect(fallbackReason).toBe("merge-base-failed");
+      expect(scope.changedFiles).toEqual([]);
+      expect(previewGate(createCiGatePlan({ ...pr, scope }))).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+    });
+  });
+
   it("keeps provenance explicit and affects only the preview complement", () => {
     const scope = { ...classifyChanges({ changedFiles: ["README.md"] }), clusterPreviewRequired: false };
     const same = createCiGatePlan({ mode: "pull-request", labels: ["preview"], provenance: "same-repository", scope });
@@ -1653,15 +1735,34 @@ describe("shared CI gate plan", () => {
     }
   });
 
+  it("labels local static evidence after the source job, not the installed browser boundary", () => {
+    const scope = classifyChanges({ changedFiles: ["scripts/ci-gate-plan.mjs"] });
+    const plan = createCiGatePlan({ mode: "merge-group", scope });
+    expect(plan.gates.find(({ id }) => id === "static")).toMatchObject({
+      name: "Static Source Checks",
+      selection: "REQUIRED",
+      executability: "REPOSITORY_LOCAL",
+    });
+    expect(ciGatePlanOutputMap(plan).static_required).toBe("true");
+    expect(workflowJob(headWorkflow, "static-source").text).toContain(
+      "- phase: checks\n            name: Static Source Checks",
+    );
+    expect(workflowJob(headWorkflow, "static").text).toContain("name: Static Checks");
+  });
+
   it("runs the TCGplayer boundary guard in static checks before preview deployment", () => {
     const staticSource = workflowJob(headWorkflow, "static-source").text;
     const preview = workflowJob(headWorkflow, "preview-deploy-smoke").text;
+    const compose = workflowJob(headWorkflow, "compose-preview-smoke").text;
     const rootPackage = JSON.parse(readFileSync("package.json", "utf8"));
     const structureEntrypoint = readFileSync("scripts/check-structure.mjs", "utf8");
     const structureRun = readFileSync("scripts/check-structure/run.mjs", "utf8");
-    expect(staticSource).toContain("run: pnpm run verify:static");
+    expect(staticSource).toContain("run: pnpm run check:static -- --checks-only\n");
     expect(staticSource).toContain("Run static checks");
-    expect(preview).toContain("needs.static.result == 'success'");
+    for (const consumer of [preview, compose]) {
+      expect(consumer).toContain("      - static-source\n      - static\n");
+      expect(consumer).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
+    }
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");
     expect(rootPackage.scripts["check:structure"]).toMatch(/^node \.\/scripts\/check-structure\.mjs/);

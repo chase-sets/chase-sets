@@ -154,13 +154,21 @@ jobs:
           node ./scripts/ci-gate-plan.mjs github-output
 
   static-source:
-    name: Static Source Checks
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 20
     needs: change-scope
     if: needs['change-scope'].outputs.static_required == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: checks
+            name: Static Source Checks
+          - phase: tests
+            name: Static Script Tests
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -170,18 +178,29 @@ jobs:
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
           install: true
+          cache-pnpm: ${{ matrix.phase != 'checks' }}
 
       - name: Check Corten pilot export
+        if: matrix.phase == 'checks'
         run: node --import tsx deployables/corten-pilot/scripts/export.mjs --check
 
       - name: Check generated metadata
+        if: matrix.phase == 'checks'
         run: pnpm run verify:metadata
 
       - name: Run static checks
+        if: matrix.phase == 'checks'
         env:
           CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
           FORMAT_CHECK_SCOPE: full
-        run: pnpm run verify:static
+        run: pnpm run check:static -- --checks-only
+
+      - name: Run static script tests
+        if: matrix.phase == 'tests'
+        env:
+          CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
+          FORMAT_CHECK_SCOPE: full
+        run: pnpm run test:scripts
 
   static:
     name: Static Checks
@@ -192,9 +211,9 @@ jobs:
     env:
       BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     timeout-minutes: 30
-    needs: [change-scope, static-source]
-    # !cancelled(), not always(): still runs to report a failed Static Source, but a run superseded by a
-    # newer push stops here instead of holding the PR's concurrency group for this job's full length.
+    needs: change-scope
+    # Run alongside Static Source Checks. PR Required verifies both results.
+    # Do not start the installed-boundary controls on a superseded run.
     if: ${{ !cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.static_required == 'true' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -235,12 +254,6 @@ jobs:
       - name: Remove owned provider browser boundary
         if: always()
         run: bash scripts/provider-object-disposition/browser-boundary/ci-cleanup.sh
-
-      - name: Require full source checks
-        if: always()
-        env:
-          SOURCE_RESULT: ${{ needs.static-source.result }}
-        run: test "$SOURCE_RESULT" = success
 
   typecheck:
     name: Typecheck
@@ -1381,6 +1394,8 @@ jobs:
     timeout-minutes: 10
     needs: change-scope
     if: needs['change-scope'].outputs.workflow_lint_required == 'true'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -1395,10 +1410,25 @@ jobs:
 
       - uses: ./.github/actions/block-docker-hub
 
-      - name: Run Actionlint
-        uses: docker://ghcr.io/chase-sets/ci-mirror-actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          args: -color
+          go-version: "1.26.8"
+          cache: false
+
+      - name: Build queue-aware Actionlint
+        id: build-actionlint
+        run: bash scripts/build-ci-actionlint-queue.sh
+
+      - name: Run Actionlint
+        env:
+          ACTIONLINT_BINARY: ${{ steps.build-actionlint.outputs.binary }}
+        run: |
+          set -euo pipefail
+          test -x "${ACTIONLINT_BINARY}"
+          docker run --rm --network none \
+            -v "${GITHUB_WORKSPACE}:/repo:ro" -w /repo \
+            -v "${ACTIONLINT_BINARY}:/usr/local/bin/actionlint:ro" \
+            ghcr.io/chase-sets/ci-mirror-actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
       - name: Lint platform Helm chart
         run: docker run --rm -v "${PWD}:/repo" -w /repo ghcr.io/chase-sets/ci-mirror-helm:3.15.4@sha256:105741fa6621ed9a3ea944066de78bb27d4b9bb93a56ce8e7cb4d621e1e4bbf2 lint infrastructure/helm/platform
@@ -1861,11 +1891,18 @@ jobs:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # Share only the mutation lock with single-preview cleanup. The workflow
+    # concurrency above still supersedes obsolete PR runs.
+    concurrency:
+      group: ${{ github.event.pull_request.number && format('platform-preview-pr-{0}', github.event.pull_request.number) || format('platform-preview-run-{0}', github.run_id) }}
+      cancel-in-progress: false
+      queue: max
     if: >
       always() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' || needs.static.result == 'success') &&
+      (needs['change-scope'].outputs.static_required != 'true' ||
+       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
       (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
       (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') &&
       (needs['change-scope'].outputs.db_tests_required != 'true' ||
@@ -1884,6 +1921,7 @@ jobs:
     environment: preview
     needs:
       - change-scope
+      - static-source
       - static
       - typecheck
       - unit-tests
@@ -1918,8 +1956,24 @@ jobs:
       CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-pr-${{ github.event.pull_request.number }}
       CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT: 15m
     steps:
-      - name: Configure Git defaults
-        run: git config --global init.defaultBranch main
+      - name: Verify current preview PR and configure Git defaults
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] ||
+             ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$EXPECTED_PR_HEAD" =~ ^[a-f0-9]{40}$ ]] ||
+             [[ "$EXPECTED_PR_HEAD" =~ ^0{40}$ ]] ||
+             ! timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+               jq -e --argjson number "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" --arg head "$EXPECTED_PR_HEAD" \
+                 '.number == $number and .base.repo.full_name == $repo and .state == "open" and .head.sha == $head' >/dev/null; then
+            echo "Preview deploy refused: the pull request is not confirmed open at the event head." >&2
+            exit 1
+          fi
+          git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -2368,11 +2422,13 @@ jobs:
       always() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.compose_preview_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' || needs.static.result == 'success') &&
+      (needs['change-scope'].outputs.static_required != 'true' ||
+       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
       (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
       (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success')
     needs:
       - change-scope
+      - static-source
       - static
       - typecheck
       - unit-tests
@@ -2391,6 +2447,7 @@ jobs:
     needs:
       - known-failure-guard
       - change-scope
+      - static-source
       - static
       - typecheck
       - unit-tests
@@ -2451,6 +2508,7 @@ jobs:
 
           require_job "Known Failure Guard" "${{ needs['known-failure-guard'].result }}" "${{ needs['change-scope'].outputs.known_failure_guard_required }}"
           require_job "Change Scope" "${{ needs['change-scope'].result }}" "${{ needs['change-scope'].outputs.change_scope_required }}"
+          require_job "Static Source Checks" "${{ needs['static-source'].result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Static Checks" "${{ needs.static.result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Typecheck" "${{ needs.typecheck.result }}" "${{ needs['change-scope'].outputs.typecheck_required }}"
           require_job "Unit Tests" "${{ needs['unit-tests'].result }}" "${{ needs['change-scope'].outputs.unit_tests_required }}"

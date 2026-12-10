@@ -74,6 +74,14 @@ jobs:
           cargo build --manifest-path "$discovery/features/search/read-model/suggestion-backend/Cargo.toml" \
             --locked --target-dir "$target" --features native-postgres \
             --example suggestion_parity --example native_suggestion_parity
+          cargo build --manifest-path deployables/corten-pilot/Cargo.toml \
+            --locked --target-dir "$target" -p corten-discovery-api --example corten_suggestion_parity
+          [[ -x "$target/debug/examples/suggestion_parity" &&
+             -x "$target/debug/examples/native_suggestion_parity" &&
+             -x "$target/debug/examples/corten_suggestion_parity" ]] || {
+            echo "Missing a required Discovery suggestion proof executable." >&2
+            exit 1
+          }
           docker buildx build --load --platform linux/amd64 --file Dockerfile.corten-discovery-api --tag "$tag" .
           image_id="$(docker image inspect --format '{{.Id}}' "$tag")"
           [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]

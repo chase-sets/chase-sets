@@ -3,6 +3,10 @@ import { isDeepStrictEqual } from "node:util";
 import { readCompletePages } from "./production-release-marker.mjs";
 import { unzipJsonEntries } from "./release-health-delivery-health.mjs";
 import { isStagingLineageInstant } from "./release-health-github-metadata.mjs";
+import {
+  stagingIngressEvidenceFiles as artifactFiles,
+  stagingIngressEvidenceMaxBytes,
+} from "./staging-ingress-rollback-evidence.mjs";
 
 const repository = "chase-sets/chase-sets";
 const workflow = ".github/workflows/platform-staging-cluster-addons.yml";
@@ -16,18 +20,6 @@ const requiredSteps = [
   "Upload staging cluster add-on evidence",
 ];
 export const stagingIngressRollbackArchiveMaxBytes = 4 * 1024 * 1024;
-const artifactFiles = {
-  evidence: "staging-cluster-addons-evidence.json",
-  baseline: "ingress-nginx-template-before.json",
-  beforeHistory: "ingress-nginx-history-before.json",
-  afterHistory: "ingress-nginx-history-after.json",
-  transition: "ingress-nginx-release-transition.json",
-  success: "ingress-nginx-success-readback.json",
-  beforePod: "ingress-nginx-controller-images-before.json",
-  afterPod: "ingress-nginx-controller-images.json",
-  beforeService: "ingress-nginx-load-balancer-before.json",
-  afterService: "ingress-nginx-load-balancer-after.json",
-};
 const names = new Set(Object.values(artifactFiles));
 const diagnosticsFile = "ingress-nginx-controller-diagnostics.json";
 const failedReadbackNames = new Set([...names, diagnosticsFile]);
@@ -139,7 +131,10 @@ function artifactIdentity(artifact, binding, repoId, upload, now) {
 
 function openVerifiedArchive(bytes, failure) {
   const expected = failure ? failedReadbackNames : names;
-  const entries = unzipJsonEntries(bytes, { include: (name) => expected.has(name), maxEntryBytes: 128 * 1024 });
+  const entries = unzipJsonEntries(bytes, {
+    include: (name) => expected.has(name),
+    maxEntryBytes: stagingIngressEvidenceMaxBytes,
+  });
   requireProof(entries.size === expected.size, "staging-ingress-evidence-entry-missing");
   const decoder = new TextDecoder("utf-8", { fatal: true });
   if (failure) {

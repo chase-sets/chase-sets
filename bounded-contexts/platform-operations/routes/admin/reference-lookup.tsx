@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { requireActorFromAuthApi } from "@chase-sets/platform-runtime/auth";
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { SupportReferenceLookupPage } from "../../features/support-reference-lookup/ui/support-reference-lookup-page";
@@ -9,6 +10,12 @@ function errorMessage(error: unknown) {
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
+  await requireActorFromAuthApi({
+    request,
+    sessionPath: "admin/session",
+    signInPath: "/access/sign-in",
+    permission: "support.platform.manage",
+  });
   const url = new URL(request.url);
   const query = (url.searchParams.get("reference") ?? "").trim();
 

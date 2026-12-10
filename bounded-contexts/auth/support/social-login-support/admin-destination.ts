@@ -1,5 +1,10 @@
 import { resolveRolePermissions, type PermissionKey } from "@chase-sets/auth-context";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
+import {
+  canReachLegacyAdminSocialDestination,
+  resolveLegacyAdminSocialDestination,
+  type LegacyAdminSocialDestination,
+} from "./legacy-admin-destination";
 
 const policies = {
   root: [],
@@ -30,12 +35,17 @@ const policies = {
   insights: ["insights-dashboards.view"],
 } as const satisfies Record<string, readonly PermissionKey[]>;
 
-export type AdminSocialDestination = Readonly<{ returnTo: string; policy: keyof typeof policies }>;
 export type AdminSocialSurface = "web" | "pilot";
+type FixedAdminSocialDestination = Readonly<{
+  returnTo: string;
+  policy: keyof typeof policies;
+  surface: AdminSocialSurface;
+}>;
+export type AdminSocialDestination = FixedAdminSocialDestination | LegacyAdminSocialDestination;
 
-// Match known destination shapes. The pilot also checks its actual mount
-// before sending the hint; a surface never changes the permission of a route.
-const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"], AdminSocialSurface?])[] = [
+// Match known destination shapes. The caller does not establish the landing's
+// eligibility: requests to Auth can bypass the pilot's local relay.
+const routes: readonly (readonly [RegExp, FixedAdminSocialDestination["policy"], AdminSocialSurface?])[] = [
   [/^\/access$/, "access"],
   [/^\/access\/accounts(?:\/[^/]+)?$/, "root"],
   [/^\/access\/(?:users|api-keys|sessions)(?:\/[^/]+)?$/, "security"],
@@ -49,6 +59,11 @@ const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"], Admi
   [/^\/catalog\/integrations(?:\/(?:governance|settings|health))?$/, "catalog"],
   [/^\/catalog\/integrations\/observation-evidence\/[^/]+$/, "catalog", "web"],
   [/^\/catalog\/integrations\/(?:evidence\/[^/]+|import-preview)$/, "catalog", "pilot"],
+  [/^\/catalog\/scopes\/attention\/review$/, "catalog", "pilot"],
+  [/^\/catalog\/blueprints\/[^/]+\/(?:field-rules|dimension-rules|product-resolution-rules)$/, "catalog", "pilot"],
+  [/^\/catalog\/catalog-items\/[^/]+\/(?:publish|fields|contents)$/, "catalog", "pilot"],
+  [/^\/catalog\/dimensions\/[^/]+\/options\/[^/]+$/, "catalog", "pilot"],
+  [/^\/catalog\/reference-records\/[^/]+\/edit$/, "catalog", "pilot"],
   [/^\/growth$/, "growth"],
   [/^\/growth\/google-shopping$/, "shopping"],
   [/^\/growth\/(?:waitlist|promo-bar|campaign-analytics)$/, "presence"],
@@ -72,31 +87,64 @@ const routes: readonly (readonly [RegExp, AdminSocialDestination["policy"], Admi
   [/^\/platform\/insights\/(?:ops-dashboard|offer-economics)$/, "insights"],
 ];
 
+// Non-page handlers can shadow an ID shape. They are not sign-in landings.
+const pilotNonPages = [
+  /^\/catalog\/(?:dimensions|fields|categories|components|blueprints|display-templates|reference-types|reference-records|catalog-items)\/live$/,
+  /^\/catalog\/jobs\/[^/]+\/live$/,
+  /^\/catalog\/dimensions\/[^/]+\/options\/order$/,
+  /^\/platform\/(?:projections|operations-attention)\/live$/,
+  /^\/commerce\/payout-operations\/live$/,
+  /^\/growth\/(?:google-shopping\/live|waitlist\/export)$/,
+  /^\/support\/(?:platform-feedback\/export|requests\/[^/]+\/attachments\/[^/]+)$/,
+];
+
+function isPilotLandingHint(returnTo: string, url: URL, pathname: string): boolean {
+  if (/[^\x21-\x7e]|#|%(?![0-9a-f]{2})|%(?:[01][0-9a-f]|5c|7f)/i.test(returnTo)) return false;
+  if (url.pathname !== returnTo.split("?", 1)[0]) return false;
+  try {
+    const decodedPath = decodeURIComponent(pathname);
+    return !pilotNonPages.some((pattern) => pattern.test(decodedPath));
+  } catch {
+    return false;
+  }
+}
+
 export function resolveAdminSocialDestination(
   hint: string | null,
   surface: AdminSocialSurface,
-): AdminSocialDestination {
+): FixedAdminSocialDestination {
   const returnTo = getSafeSameSitePath(hint);
   if (returnTo) {
     const url = new URL(returnTo, "https://auth.chasesets.invalid");
-    if (!/%2f|%5c/i.test(url.pathname)) {
-      const pathname = url.pathname.replace(/\/$/, "");
+    const pathname = url.pathname.replace(/\/$/, "");
+    if (!/%2f|%5c/i.test(url.pathname) && (surface !== "pilot" || isPilotLandingHint(returnTo, url, pathname))) {
       const route = routes.find(([pattern, , owner]) => (!owner || owner === surface) && pattern.test(pathname));
-      if (route) return { returnTo: `${url.pathname}${url.search}${url.hash}`, policy: route[1] };
+      if (route)
+        return {
+          returnTo: surface === "pilot" ? returnTo : `${url.pathname}${url.search}${url.hash}`,
+          policy: route[1],
+          surface,
+        };
     }
   }
-  return { returnTo: "/", policy: "root" };
+  return { returnTo: "/", policy: "root", surface };
 }
 
 export function readAdminSocialDestination(value: unknown): AdminSocialDestination | null {
   if (!value || typeof value !== "object" || !("policy" in value) || !("returnTo" in value)) return null;
   const { policy, returnTo } = value;
-  if (typeof policy !== "string" || !Object.hasOwn(policies, policy) || typeof returnTo !== "string") return null;
-  if (getSafeSameSitePath(returnTo) !== returnTo) return null;
-  return { policy: policy as AdminSocialDestination["policy"], returnTo };
+  const surface = "surface" in value ? value.surface : undefined;
+  if (typeof returnTo !== "string" || getSafeSameSitePath(returnTo) !== returnTo) return null;
+  if (surface === "legacy") return policy === "legacy" ? resolveLegacyAdminSocialDestination(returnTo) : null;
+  if (typeof policy !== "string" || !Object.hasOwn(policies, policy)) return null;
+  if (surface !== "pilot" && surface !== "web") return null;
+  const resolved = resolveAdminSocialDestination(returnTo, surface);
+  if (resolved.returnTo !== returnTo || resolved.policy !== policy) return null;
+  return resolved;
 }
 
 export function canReachAdminSocialDestination(roleKey: string, destination: AdminSocialDestination): boolean {
+  if (destination.surface === "legacy") return canReachLegacyAdminSocialDestination(roleKey, destination);
   if (destination.policy === "root") return roleKey === "platform-admin";
   const permissions = resolveRolePermissions(roleKey);
   return policies[destination.policy].some((permission) => permissions.includes(permission));

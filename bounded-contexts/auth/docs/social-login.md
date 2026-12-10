@@ -21,14 +21,6 @@ Providers are composed into Auth through provider-neutral ports. Deployables sup
 8. If email verification cannot be proven, Auth requires the user to authenticate the existing account before a dedicated continuation links the provider subject directly to that authenticated user.
 9. If the user has more than one active membership, Auth uses the existing account-selection continuation.
 
-## Admin Google Workspace SSO
-
-React admin uses the fixed `/api/auth/admin/social/google/start` route. The Corten admin relay uses `/api/auth/admin/pilot/social/google/start` so Auth can recognize destinations specific to that frontend. The generic provider start never selects this journey. All Google starts still use `/api/auth/social/google/callback`. The public origin supplies the provider callback URL, not admin authority.
-
-Auth binds the recognized landing and its permission policy to the one-time state. An unsafe or unrecognized destination becomes the platform-admin-only root. The callback requires an approved Google Workspace domain and a verified email that resolves to an existing active user with an eligible membership. An already-linked provider subject must belong to that same user. If there are multiple eligible accounts, selection carries that same decision. Auth checks current membership and destination permission again when starting the session and returns the bound landing.
-
-`/api/auth/admin/session` reads a fresh Auth Session. Only a Google Session started by this Workspace journey carries admin Workspace proof; an earlier or ordinary social Session does not acquire it. The ordinary `/api/auth/session` route and non-social admin authentication are unchanged.
-
 ## Stored Facts
 
 Auth stores:

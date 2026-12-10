@@ -4,6 +4,16 @@ import {
   type ResolvedActor,
 } from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
+export {
+  readIdentityMountedAgentAuthorizations,
+  type UcpOAuthAgentGrantRevocations,
+  type UcpOAuthLinkedPlatformAuthorizations,
+} from "./support/runtime-support/mounted-agent-authorizations";
+export {
+  readIdentityAccounts,
+  readIdentityListingActivationAuthority,
+  readIdentityOperatorMemberships,
+} from "./support/runtime-support/services";
 export { isDisplayNameRejectionCode } from "./features/accounts/domain/display-name-safeguard";
 export { createIdentityListingActivationAuthority } from "./features/accounts/api/listing-activation-authority";
 export type { ListingActivationAuthorityInput } from "./features/accounts/api/listing-activation-authority";

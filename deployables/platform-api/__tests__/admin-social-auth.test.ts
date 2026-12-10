@@ -351,16 +351,28 @@ describe("mounted admin social authentication", () => {
   it.each([
     "/catalog/integrations/evidence/obs_synthetic?unitKey=pokemon",
     "/catalog/integrations/import-preview?unitKey=pokemon",
+    "/catalog/scopes/attention/review?item=scope_synthetic&direction=next",
+    "/catalog/blueprints/bp_synthetic/field-rules",
+    "/catalog/blueprints/bp_synthetic/dimension-rules",
+    "/catalog/blueprints/bp_synthetic/product-resolution-rules",
+    "/catalog/catalog-items/itm_synthetic/publish",
+    "/catalog/catalog-items/itm_synthetic/fields",
+    "/catalog/catalog-items/itm_synthetic/contents",
+    "/catalog/dimensions/dim_synthetic/options/opt_synthetic",
+    "/catalog/reference-records/rec_synthetic/edit",
     "/support/customer-feedback/attention?caseId=fbcase_synthetic",
   ])("binds the pilot destination %s before either kind of session issuance", async (path) => {
     const direct = fixture([admin("acc_first")]);
     const directResponse = await social(direct, PILOT_ADMIN_START, path);
     expect(directResponse.headers.get("Location")).toBe(path);
+    expect(directResponse.headers.get("X-Auth-Admin-Pilot-Workspace")).toBe("1");
+    expect(directResponse.headers.get("Cache-Control")).toBe("no-store");
     expect(cookieValue(directResponse, "chase_sets_session")).toBeDefined();
 
     const selected = fixture([admin("acc_first"), admin("acc_second")]);
     const selectResponse = await social(selected, PILOT_ADMIN_START, path);
     expect(selectResponse.headers.get("Location")).toBe(`/access/account-select?returnTo=${encodeURIComponent(path)}`);
+    expect(selectResponse.headers.get("X-Auth-Admin-Pilot-Workspace")).toBe("1");
     expectNoStart(selected);
     const token = cookieValue(selectResponse, "chase_sets_account_selection");
     const completed = await selection(selected, "complete", token, "acc_second");
@@ -369,11 +381,72 @@ describe("mounted admin social authentication", () => {
   });
 
   it.each([
+    [ADMIN_START, "/access/sign-in", null],
+    [PILOT_ADMIN_START, "/access/sign-in", "1"],
+    ["/api/auth/social/google/start?journey=admin", "/sign-in", null],
+    ["/api/auth/social/google/start", "/sign-in", null],
+  ])("returns cancellation from %s to its own sign-in page", async (start, signIn, marker) => {
+    const f = fixture([admin("acc_admin")]);
+    const authorize = await f.app.request(start);
+    expect(authorize.status).toBe(302);
+    const state = new URL(authorize.headers.get("Location")!).searchParams.get("state");
+    expect(state).toBeTruthy();
+    const callback = `${CALLBACK}?error=access_denied&state=${encodeURIComponent(state!)}`;
+    const response = await f.app.request(callback);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(`${signIn}?socialLoginError=invalid_state`);
+    expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBe(marker);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const replay = await f.app.request(callback);
+    expect(replay.headers.get("Location")).toBe("/sign-in?socialLoginError=invalid_state");
+    expect(replay.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    expect(replay.headers.getSetCookie()).toEqual([]);
+    expect(f.providers[0]!.exchangeCallback).not.toHaveBeenCalled();
+    expectNoStart(f);
+  });
+
+  it("marks a consumed pilot refusal without issuing any cookies or redirecting to the requested path", async () => {
+    const f = fixture([admin("acc_admin")], "unapproved.synthetic.test");
+    const response = await social(f, PILOT_ADMIN_START, "/catalog/integrations/import-preview");
+    expect(response.headers.get("Location")).toBe("/access/sign-in?socialLoginError=workspace_domain_required");
+    expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBe("1");
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expectNoStart(f);
+  });
+
+  it("does not mark the web admin journey or an invalid state, even on a pilot host", async () => {
+    const f = fixture([admin("acc_admin")]);
+    const forged = { "X-Auth-Admin-Pilot-Workspace": "1" };
+    const web = await social(f, ADMIN_START, DESTINATION, "https://admin-corten.synthetic.test", forged);
+    expect(web.headers.get("Location")).toBe(DESTINATION);
+    expect(web.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    const invalid = await f.app.request(`${CALLBACK}?state=not-issued&code=synthetic-code`, { headers: forged });
+    expect(invalid.headers.get("Location")).toBe("/sign-in?socialLoginError=invalid_state");
+    expect(invalid.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    expect(invalid.headers.getSetCookie()).toEqual([]);
+  });
+
+  it.each([
     [PILOT_ADMIN_START, "/catalog/integrations/observation-evidence/obs_synthetic"],
     [`${ADMIN_START}?surface=pilot`, "/catalog/integrations/evidence/obs_synthetic"],
+    [ADMIN_START, "/catalog/scopes/attention/review?item=scope_synthetic"],
     [PILOT_ADMIN_START, "/unknown"],
     [PILOT_ADMIN_START, "//untrusted.synthetic.test/catalog"],
+    [PILOT_ADMIN_START, "/catalog/fields/live"],
+    [PILOT_ADMIN_START, "/catalog/dimensions/dim_synthetic/options/order"],
+    [PILOT_ADMIN_START, "/catalog/dimensions/dim_synthetic/options/%6Frder"],
+    [PILOT_ADMIN_START, "/support/platform-feedback/export?format=csv"],
+    [PILOT_ADMIN_START, "/catalog#fragment"],
+    [PILOT_ADMIN_START, "/support/customer-feedback/attention?caseId=%ZZ"],
+    [PILOT_ADMIN_START, "/support/customer-feedback/attention?caseId=%0a"],
+    [PILOT_ADMIN_START, "/catalog/fields/field%2Fsynthetic"],
+    [PILOT_ADMIN_START, "/catalog/fields/%2e%2e"],
   ])("uses the guarded root before issuing for a foreign or unsafe destination (%s, %s)", async (start, path) => {
+    const direct = fixture([admin("acc_first")]);
+    const directResponse = await social(direct, start, path);
+    expect(directResponse.headers.get("Location")).toBe("/");
+    expect(cookieValue(directResponse, "chase_sets_session")).toBeDefined();
+
     const allowed = fixture([admin("acc_first"), admin("acc_second")]);
     const response = await social(allowed, start, path);
     expect(response.headers.get("Location")).toBe("/access/account-select?returnTo=%2F");
@@ -383,9 +456,10 @@ describe("mounted admin social authentication", () => {
     expect(await completed.json()).toMatchObject({ returnTo: "/" });
 
     const denied = fixture([seller("acc_seller")]);
-    expect((await social(denied, start, path)).headers.get("Location")).toBe(
-      "/access/sign-in?socialLoginError=admin_permission_required",
-    );
+    const refused = await social(denied, start, path);
+    expect(refused.headers.get("Location")).toBe("/access/sign-in?socialLoginError=admin_permission_required");
+    expect(cookieValue(refused, "chase_sets_session")).toBeUndefined();
+    expect(cookieValue(refused, "chase_sets_account_selection")).toBeUndefined();
     expectNoStart(denied);
     expect(denied.selections.size).toBe(0);
   });
@@ -485,8 +559,17 @@ describe("mounted admin social authentication", () => {
     "keeps generic %s and its callback ordinary, even on an admin host",
     async (provider) => {
       const f = fixture([admin("acc_admin")]);
-      const response = await social(f, `/api/auth/social/${provider}/start?journey=admin`, "/account/orders");
+      const response = await social(
+        f,
+        `/api/auth/social/${provider}/start?surface=pilot`,
+        "/account/orders",
+        undefined,
+        {
+          "X-Auth-Admin-Pilot-Workspace": "1",
+        },
+      );
       expect(response.headers.get("Location")).toBe("/account/orders");
+      expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
       expect(f.providers.find((p) => p.providerName === provider)!.createAuthorizationUrl).toHaveBeenCalledWith(
         expect.objectContaining({ hostedDomain: undefined }),
       );
@@ -515,19 +598,118 @@ describe("mounted admin social authentication", () => {
     expect((await requestSession(f, ADMIN_SESSION, body.sessionToken)).status).toBe(401);
   });
 
-  it("refuses a pre-repair admin callback state (no bound decision)", async () => {
+  it("supports the deployed admin clients' direct Google flow without granting fixed-route proof", async () => {
+    const f = fixture([admin("acc_admin")]);
+    const path = "/support/platform-feedback?filter=synthetic";
+    const start = "/api/auth/social/google/start?journey=admin&surface=pilot";
+    const response = await social(f, start, path);
+    expect(response.headers.get("Location")).toBe(path);
+    expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    expect(f.providers[0]!.createAuthorizationUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ hostedDomain: WORKSPACE, redirectUri: `https://admin.synthetic.test${CALLBACK}` }),
+    );
+    const token = cookieValue(response, "chase_sets_session");
+    expect((await requestSession(f, SESSION, token)).status).toBe(200);
+    expect((await requestSession(f, ADMIN_SESSION, token)).status).toBe(401);
+    expect(f.allEvents[0]?.payload).not.toHaveProperty("adminWorkspaceSso");
+  });
+
+  it("keeps the deployed admin clients' account-selection URL and rechecks the legacy route permission", async () => {
+    const start = "/api/auth/social/google/start?journey=admin";
+    const path = "/support/platform-feedback?filter=synthetic";
+    const f = fixture([admin("acc_first"), seller("acc_seller"), admin("acc_second")]);
+    const response = await social(f, start, path);
+    expect(response.headers.get("Location")).toBe(`/access/account-select?returnTo=${encodeURIComponent(path)}`);
+    expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    const token = cookieValue(response, "chase_sets_account_selection");
+    const choices = await selection(f, "resolve", token);
+    expect((await choices.json()).memberships.map((m: { accountId: string }) => m.accountId)).toEqual([
+      "acc_first",
+      "acc_second",
+    ]);
+    expectNoStart(f);
+    const responseBody = await (await selection(f, "complete", token, "acc_second")).json();
+    expect(responseBody).toMatchObject({ returnTo: path, session: { account_id: "acc_second" } });
+    expect((await requestSession(f, SESSION, responseBody.sessionToken)).status).toBe(200);
+    expect((await requestSession(f, ADMIN_SESSION, responseBody.sessionToken)).status).toBe(401);
+
+    const revoked = fixture([admin("acc_first"), admin("acc_second")]);
+    const revokedResponse = await social(revoked, start, path);
+    const revokedToken = cookieValue(revokedResponse, "chase_sets_account_selection");
+    revoked.memberships[1]!.roleKey = "owner";
+    expect((await selection(revoked, "complete", revokedToken, "acc_second")).status).toBe(403);
+    expectNoStart(revoked);
+  });
+
+  it("settles an already-issued incumbent admin callback without relabeling it as fixed-route proof", async () => {
     const f = fixture([admin("acc_admin")]);
     f.states.set("hashed:old", {
       journey: "admin",
-      return_to: DESTINATION,
+      return_to: "/support/platform-feedback",
       provider_name: "google",
       consumed_at: null,
       expires_at: new Date(Date.now() + 60_000).toISOString(),
       admin_destination: null,
     });
     const response = await f.app.request(`${CALLBACK}?state=old&code=synthetic-code`);
+    expect(response.headers.get("Location")).toBe("/support/platform-feedback");
+    expect(response.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    expect(f.providers[0]!.exchangeCallback).toHaveBeenCalledOnce();
+    const token = cookieValue(response, "chase_sets_session");
+    expect((await requestSession(f, SESSION, token)).status).toBe(200);
+    expect((await requestSession(f, ADMIN_SESSION, token)).status).toBe(401);
+  });
+
+  it("can finish a selection issued by the previous API without granting fixed-route proof", async () => {
+    const f = fixture([admin("acc_first"), admin("acc_second")]);
+    f.selections.set("hashed:old-selection", {
+      user_id: USER,
+      authentication_method: "google",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      consumed_at: null,
+      admin_destination: null,
+    });
+    const before = await selection(f, "resolve", "old-selection");
+    expect(before.status).toBe(200);
+    expect((await before.json()).memberships).toHaveLength(2);
+    const response = await selection(f, "complete", "old-selection", "acc_second");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).not.toHaveProperty("returnTo");
+    expect((await requestSession(f, SESSION, body.sessionToken)).status).toBe(200);
+    expect((await requestSession(f, ADMIN_SESSION, body.sessionToken)).status).toBe(401);
+    expect((await selection(f, "complete", "old-selection", "acc_second")).status).toBe(401);
+  });
+
+  it.each([
+    { surface: "legacy", policy: "root", returnTo: "/" },
+    { policy: "catalog", returnTo: "/catalog/unsupported/catalog/deep/path" },
+  ])("does not reinterpret a malformed bound receipt as a legacy callback (%j)", async (destination) => {
+    const f = fixture([admin("acc_admin")]);
+    f.states.set("hashed:invalid", {
+      journey: "admin",
+      return_to: "/support/platform-feedback",
+      provider_name: "google",
+      consumed_at: null,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      admin_destination: destination,
+    });
+    const response = await f.app.request(`${CALLBACK}?state=invalid&code=synthetic-code`);
     expect(response.headers.get("Location")).toBe("/access/sign-in?socialLoginError=invalid_state");
+    expect(response.headers.getSetCookie()).toEqual([]);
     expect(f.providers[0]!.exchangeCallback).not.toHaveBeenCalled();
+    expectNoStart(f);
+  });
+
+  it("retains the incumbent hosted-domain and Google-only restrictions", async () => {
+    const f = fixture([admin("acc_admin")], "unapproved.synthetic.test");
+    const refused = await social(f, "/api/auth/social/google/start?journey=admin", "/support/platform-feedback");
+    expect(refused.headers.get("Location")).toBe("/access/sign-in?socialLoginError=workspace_domain_required");
+    expect(refused.headers.getSetCookie()).toEqual([]);
+    expect(refused.headers.get("X-Auth-Admin-Pilot-Workspace")).toBeNull();
+    const wrongProvider = await f.app.request("/api/auth/social/facebook/start?journey=admin");
+    expect(wrongProvider.status).toBe(404);
+    expect(f.providers[1]!.createAuthorizationUrl).not.toHaveBeenCalled();
     expectNoStart(f);
   });
 

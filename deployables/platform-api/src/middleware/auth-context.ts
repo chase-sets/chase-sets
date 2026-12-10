@@ -3,6 +3,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createAuthBootstrapContext,
   AUTH_SESSION_COOKIE_NAME,
+  type AuthBootstrapServices,
   type ReceiptLookupServiceActor,
 } from "@chase-sets/auth-context";
 import { resolveReceiptLookupServiceActor, type ReceiptLookupActorOptions } from "@chase-sets/auth/server";
@@ -10,7 +11,6 @@ import { linkIntentOrigins } from "@chase-sets/platform-runtime/link-intents";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { PLATFORM_INTERNAL_AUTH_HEADER, resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { verifyPlatformInternalAuthSecret } from "@chase-sets/platform-runtime/internal-auth";
-import type { PlatformIdentityServices } from "../app";
 import { authenticationRequiredResponse } from "@chase-sets/http/responses";
 import { attachActiveTraceContext } from "@chase-sets/observability";
 
@@ -58,7 +58,7 @@ function hasInternalCapability(request: Request, secret: string) {
 }
 
 export function createIdentityAuthMiddleware(
-  services: PlatformIdentityServices,
+  resolveBootstrapServices: () => AuthBootstrapServices | undefined,
   options: Readonly<{
     internalAuthSecret?: string;
     anonymousRoutes?: readonly AnonymousRouteDeclaration[];
@@ -67,6 +67,12 @@ export function createIdentityAuthMiddleware(
 ) {
   const internalAuthSecret = options.internalAuthSecret ?? resolvePlatformInternalAuthSecret();
   const anonymousRoutes = options.anonymousRoutes ?? [];
+  function bootstrapContext() {
+    const bootstrapServices = resolveBootstrapServices();
+    if (!bootstrapServices) throw new Error("Auth bootstrap services are unavailable.");
+    return attachActiveTraceContext(createAuthBootstrapContext(bootstrapServices));
+  }
+
   return async function identityAuthMiddleware(c: Context<TenantContextEnv>, next: Next): Promise<Response | void> {
     const pathname = new URL(c.req.url).pathname;
 
@@ -77,7 +83,7 @@ export function createIdentityAuthMiddleware(
 
       if (isInternalIdentityAuthRoute(pathname)) {
         c.set("actor", null);
-        c.set("context", attachActiveTraceContext(createAuthBootstrapContext(services.auth)));
+        c.set("context", bootstrapContext());
         await next();
         return;
       }
@@ -93,7 +99,7 @@ export function createIdentityAuthMiddleware(
 
     if (isAnonymousAllowed(anonymousRoutes, c.req.method, pathname)) {
       c.set("actor", null);
-      c.set("context", attachActiveTraceContext(createAuthBootstrapContext(services.auth)));
+      c.set("context", bootstrapContext());
       await next();
       return;
     }

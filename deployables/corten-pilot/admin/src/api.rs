@@ -3,7 +3,7 @@
 //! for data clients.
 use serde::{Deserialize, Serialize};
 
-pub use platform::api::{ApiError, Caller, Method, Platform, segment};
+pub use platform::api::{ApiError, Caller, Identity, Method, Platform, segment};
 use platform::receipt::Receipt;
 
 const ORDERING: &str = "ordering";

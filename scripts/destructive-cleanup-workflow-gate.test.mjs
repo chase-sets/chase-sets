@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { cleanupDigitalOceanRegistry } from "./digitalocean-registry-cleanup.mjs";
 
 const registryWorkflowPath = resolve(".github/workflows/platform-registry-cleanup.yml");
@@ -41,16 +41,23 @@ function assertStrictGate(lines, gateIndex, writerIndex) {
   expect(lines.slice(gateIndex, writerIndex).join("\n")).not.toMatch(/assert-writable[\s\S]*\|\|\s*(?:true|:)/);
 }
 
-// A writer that continues on error is admitted only behind an earlier gate step of its own job, and runs only
-// when that gate succeeded; a refusal there skips the write.
-function assertSeparatelyGatedWriter(block) {
-  const condition = /^steps\.([A-Za-z0-9_-]+)\.outcome == 'success'$/.exec(String(block.step.if ?? "").trim());
-  expect(condition, `${block.name} must run only after its gate step succeeded`).not.toBeNull();
-  const gateIndex = block.steps.findIndex((step) => step.id === condition[1]);
+function assertRequiredStep(step) {
+  if (Object.hasOwn(step, "continue-on-error")) {
+    expect(step["continue-on-error"], `${step.name} must not continue on error`).toBe(false);
+  }
+}
+
+function assertSeparatelyGatedWriter(block, gateStepId) {
+  expect(block.step.if, `${block.name} must run only after its gate step succeeded`).toBe(
+    `steps.${gateStepId}.outcome == 'success'`,
+  );
+  const gateIndex = block.steps.findIndex((step) => step.id === gateStepId);
   expect(gateIndex).toBeGreaterThanOrEqual(0);
   expect(gateIndex).toBeLessThan(block.index);
   const gateStep = block.steps[gateIndex];
   expect(gateStep.if).toBeUndefined();
+  assertRequiredStep(gateStep);
+  assertRequiredStep(block.step);
   expect(gateStep.run).toMatch(/\bset\s+-euo\s+pipefail\b/);
   expect(gateStep.run).not.toMatch(/\bset\s+\+e\b/);
   const lines = gateStep.run.split(/\r?\n/);
@@ -58,22 +65,24 @@ function assertSeparatelyGatedWriter(block) {
   expect(gateLines, `missing gate step before ${block.name}`).toHaveLength(1);
   assertStrictGate(lines, gateLines[0].index, lines.length);
   expect(writerBlock({ text: gateStep.run })).toBe(false);
+  assertCortenAdmissionRefuses(gateStep.run);
 }
 
 function assertWriterGates(source, writers) {
   const blocks = workflowRunBlocks(source);
-  for (const { name, writer } of writers) {
+  for (const { name, writer, gateStep } of writers) {
     const block = blocks.find((entry) => entry.name === name);
     expect(block, `missing writer step ${name}`).toBeDefined();
     const lines = block.text.split(/\r?\n/);
     const writerIndex = writer(lines);
     expect(writerIndex, `missing writer in ${name}`).toBeGreaterThanOrEqual(0);
-    if (block.step["continue-on-error"] === true) {
-      expect(block.text).not.toMatch(/\bset\s+\+e\b/);
+    expect(block.text).not.toMatch(/\bset\s+\+e\b/);
+    if (gateStep) {
       expect(lines.slice(0, writerIndex).some((line) => line.includes(gateCommand))).toBe(false);
-      assertSeparatelyGatedWriter(block);
+      assertSeparatelyGatedWriter(block, gateStep);
       continue;
     }
+    expect(block.step["continue-on-error"]).not.toBe(true);
     const gateIndices = lines
       .map((line, index) => ({ line, index }))
       .filter(
@@ -81,8 +90,6 @@ function assertWriterGates(source, writers) {
       );
     expect(gateIndices, `missing gate before ${name}`).not.toHaveLength(0);
     const gate = gateIndices.at(-1);
-    expect(block.step["continue-on-error"]).not.toBe(true);
-    expect(block.text).not.toMatch(/\bset\s+\+e\b/);
     expect(gate.line).toMatch(/^\s*node\s/);
     expect(lines.slice(gate.index, writerIndex).join("\n")).toContain("--registry=");
     expect(lines.slice(gate.index, writerIndex).join("\n")).not.toMatch(/assert-writable[\s\S]*\|\|\s*(?:true|:)/);
@@ -150,6 +157,12 @@ const buildPushWriter = (lines) => {
   const start = lines.findIndex((line) => /docker buildx build/.test(line));
   return start >= 0 && lines.slice(start).some((line) => /--push/.test(line)) ? start : -1;
 };
+const cortenPilotWriter = {
+  name: "Build and push Corten pilot image",
+  writer: buildPushWriter,
+  gateStep: "corten_pilot_gate",
+};
+const cortenPilotGateName = "Admit the Corten pilot image write";
 
 it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
@@ -176,7 +189,7 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
   const productionWriters = [
     { name: "Build release image", writer: lineContaining(/docker buildx imagetools create/) },
     { name: "Push release image", writer: lineContaining(/docker push "\$RELEASE_IMAGE"/) },
-    { name: "Build and push Corten pilot image", writer: buildPushWriter },
+    cortenPilotWriter,
   ];
   const pullRequestWriters = [
     { name: "Push boot-smoked merge-group image", writer: lineContaining(/docker push "\$image"/) },
@@ -207,10 +220,16 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
   }
 });
 
-it("admits a continue-on-error writer only behind a succeeded gate step of its own job", () => {
+it("requires the Corten push and its separately gated admission to fail closed", () => {
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
-  const pilotWriter = [{ name: "Build and push Corten pilot image", writer: buildPushWriter }];
+  const pilotWriter = [cortenPilotWriter];
   assertWriterGates(production, pilotWriter);
+  const explicitlyRequired = parseYaml(production);
+  const pilot = requireJob(explicitlyRequired, "build-corten-pilot-images");
+  for (const name of [cortenPilotGateName, cortenPilotWriter.name]) {
+    requireNamedStep(pilot, name)["continue-on-error"] = false;
+  }
+  assertWriterGates(stringifyYaml(explicitlyRequired), pilotWriter);
   for (const mutant of [
     production.replace("        if: steps.corten_pilot_gate.outcome == 'success'\n", ""),
     production.replace("if: steps.corten_pilot_gate.outcome == 'success'", "if: always()"),
@@ -223,14 +242,51 @@ it("admits a continue-on-error writer only behind a succeeded gate step of its o
       "      - name: Admit the Corten pilot image write\n        id: corten_pilot_gate\n",
       "      - name: Admit the Corten pilot image write\n        id: corten_pilot_gate\n        if: always()\n",
     ),
-    production.replace(
-      '            --out="artifacts/release-health/registry-gc-corten-${PILOT}.json"\n',
-      '            --out="artifacts/release-health/registry-gc-corten-${PILOT}.json" || true\n',
+    production.replace('            --out="$diagnostics"\n', '            --out="$diagnostics" || true\n'),
+    ...["corten_pilot_gate", "corten_pilot_push"].map((id) =>
+      production.replace(`        id: ${id}\n`, `        id: ${id}\n        continue-on-error: true\n`),
     ),
   ]) {
     expect(mutant).not.toBe(production);
     expect(() => assertWriterGates(mutant, pilotWriter)).toThrow();
   }
+});
+
+const softenCortenStep = (step) => {
+  step["continue-on-error"] = "${{ true }}";
+};
+
+it.each([
+  ["an expression on admission", cortenPilotGateName, softenCortenStep, /must not continue on error/],
+  ["an expression on push", cortenPilotWriter.name, softenCortenStep, /must not continue on error/],
+  [
+    "a different registry",
+    cortenPilotGateName,
+    (step) => {
+      step.run = step.run.replace('--registry="$registry_name"', '--registry="synthetic-other-registry"');
+    },
+    /must query the intended synthetic registry exactly once/,
+  ],
+  [
+    "a swallowed refusal",
+    cortenPilotGateName,
+    (step) => {
+      const command = [
+        `node ./scripts/${gateCommand} \\`,
+        '  --registry="$registry_name" \\',
+        '  --out="$diagnostics"',
+      ].join("\n");
+      step.run = step.run.replace(command, `if\n${command}\nthen :; else echo "ignored refusal"; fi`);
+    },
+    /must propagate the synthetic registry refusal/,
+  ],
+])("rejects a Corten writer bypass with %s", (_variant, stepName, mutate, reason) => {
+  const production = parseYaml(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+  const step = requireNamedStep(requireJob(production, "build-corten-pilot-images"), stepName);
+  const original = structuredClone(step);
+  mutate(step);
+  expect(step).not.toEqual(original);
+  expect(() => assertWriterGates(stringifyYaml(production), [cortenPilotWriter])).toThrow(reason);
 });
 
 it("rejects the F1 split-out mutant and binds a separate deploy-production probe as extra diagnostics", () => {
@@ -308,10 +364,13 @@ function scrubbedAmbientEnvironment(extra = {}, omitted = []) {
   return environment;
 }
 
-function executeBash(block, { env = {}, omitted = [], args = [], cwd = process.cwd(), launcher = bashLauncher } = {}) {
+function executeBash(
+  block,
+  { env = {}, omitted = [], args = [], cwd = process.cwd(), launcher = bashLauncher, isolated = false } = {},
+) {
   const result = spawnSync(launcher, ["-c", block, "workflow-test", ...args], {
     cwd,
-    env: scrubbedAmbientEnvironment(env, omitted),
+    env: isolated ? env : scrubbedAmbientEnvironment(env, omitted),
     encoding: "utf8",
     windowsHide: true,
   });
@@ -321,6 +380,57 @@ function executeBash(block, { env = {}, omitted = [], args = [], cwd = process.c
     stdout: result.stdout.trim(),
     stderr: result.stderr.trim(),
   };
+}
+
+function assertCortenAdmissionRefuses(block) {
+  const scratch = temporaryDirectory("corten-writer-admission");
+  const callsPath = join(scratch, "calls");
+  const registry = "synthetic-registry";
+  writeFileSync(callsPath, "");
+  // Use a missing image and no ambient commands or credentials. Only the intended registry refuses the write.
+  const stubs = String.raw`PATH=
+doctl() {
+  case "$1 $2" in
+    'registry get') printf '%s\n' "$SYNTHETIC_REGISTRY";;
+    'registry login') :;;
+    *) exit 90;;
+  esac
+}
+tr() { local name; IFS= read -r name; printf '%s' "$name"; }
+mktemp() { printf '%s\n' "$RUNNER_TEMP/synthetic-gc"; }
+docker() {
+  [[ "$1 $2 $3" == 'buildx imagetools inspect' ]] || exit 91
+  return 1
+}
+node() {
+  [[ "$1 $2" == './scripts/${gateCommand}' ]] || exit 92
+  printf '%s\n' "$@" >> "$ADMISSION_CALLS"
+  for arg; do
+    if [[ "$arg" == "--registry=$SYNTHETIC_REGISTRY" ]]; then return 1; fi
+  done
+  return 0
+}`;
+  const result = executeBash(`${stubs}\n${block}`, {
+    isolated: true,
+    cwd: scratch,
+    env: {
+      ADMISSION_CALLS: callsPath,
+      GITHUB_OUTPUT: join(scratch, "output"),
+      PILOT: "admin",
+      RELEASE_COMMIT: "a".repeat(40),
+      RUNNER_TEMP: scratch,
+      STAGING_RECOVERY_ONLY: "false",
+      SYNTHETIC_REGISTRY: registry,
+    },
+  });
+  const gateArguments = readFileSync(callsPath, "utf8")
+    .split(/\r?\n/)
+    .filter((arg) => arg === "assert-writable" || arg.startsWith("--registry="));
+  expect(gateArguments, "Corten admission must query the intended synthetic registry exactly once").toEqual([
+    "assert-writable",
+    `--registry=${registry}`,
+  ]);
+  expect(result.status, "Corten admission must propagate the synthetic registry refusal").toBeGreaterThan(0);
 }
 
 function requireJob(workflow, jobId) {
@@ -527,21 +637,37 @@ function strictDeferredEnvironment(directory, requested, resolved) {
   return { environment, emptyPath };
 }
 
-function writeSpawnPreload(directory) {
+const releaseWorkflowEvents = {
+  "platform-pr.yml": "merge_group",
+  "platform-release-candidate.yml": "push",
+  "platform-production.yml": "",
+  "platform-staging-reset.yml": "",
+};
+
+function releaseWorkflowQuery(workflow, status) {
+  const event = releaseWorkflowEvents[workflow];
+  return `repos/chase-sets/chase-sets/actions/workflows/${workflow}/runs?status=${status}&per_page=100${event ? `&event=${event}` : ""}`;
+}
+
+const defaultReleaseBlocker = { workflow: "platform-production.yml", status: "queued", event: "push" };
+
+function writeSpawnPreload(directory, blocker) {
   const preloadPath = join(directory, "spawn-preload.cjs");
+  const blockingPath = blocker ? releaseWorkflowQuery(blocker.workflow, blocker.status) : null;
   writeFileSync(
     preloadPath,
     `const childProcess = require("node:child_process");
 const fs = require("node:fs");
 fs.writeFileSync(process.env.TEST_PRELOAD_IDENTITY, JSON.stringify({ filename: __filename, resolved: require.resolve(__filename) }));
-let callIndex = 0;
+const allowedPaths = new Set(${JSON.stringify(expectedDeferredChildCalls().map(({ args }) => args[1]))});
+const blocker = ${JSON.stringify(blocker)};
 childProcess.spawnSync = (command, args) => {
-  if (command !== "gh" || args?.length !== 2 || args[0] !== "api" || !/^repos\\/chase-sets\\/chase-sets\\/actions\\/workflows\\/(platform-production\\.yml|platform-staging-reset\\.yml)\\/runs\\?status=(queued|in_progress|waiting|requested|pending)&per_page=100$/.test(args[1])) {
+  if (command !== "gh" || args?.length !== 2 || args[0] !== "api" || !allowedPaths.has(args[1])) {
     throw new Error(\`Unexpected child invocation: \${JSON.stringify({ command, args })}\`);
   }
   fs.appendFileSync(process.env.TEST_CHILD_SENTINEL, JSON.stringify({ command, args }) + "\\n");
-  const workflowRuns = callIndex++ === 0
-    ? [{ id: 612701, status: "queued", event: "push", head_sha: "synthetic-head", html_url: "https://example.invalid/synthetic-blocker" }]
+  const workflowRuns = args[1] === ${JSON.stringify(blockingPath)}
+    ? [{ id: 612701, status: blocker.status, event: blocker.event, head_sha: "synthetic-head", html_url: "https://example.invalid/synthetic-blocker" }]
     : [];
   return { status: 0, stdout: JSON.stringify({ workflow_runs: workflowRuns }), stderr: "" };
 };
@@ -551,12 +677,11 @@ childProcess.spawnSync = (command, args) => {
 }
 
 function expectedDeferredChildCalls() {
-  const workflows = ["platform-production.yml", "platform-staging-reset.yml"];
   const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];
-  return workflows.flatMap((workflow) =>
+  return Object.keys(releaseWorkflowEvents).flatMap((workflow) =>
     statuses.map((status) => ({
       command: "gh",
-      args: ["api", `repos/chase-sets/chase-sets/actions/workflows/${workflow}/runs?status=${status}&per_page=100`],
+      args: ["api", releaseWorkflowQuery(workflow, status)],
     })),
   );
 }
@@ -583,7 +708,10 @@ fs.writeFileSync(process.env.TEST_BARRIER_RESULT, JSON.stringify({ status: resul
   expect(existsSync(environment.TEST_NATIVE_CHILD_SENTINEL)).toBe(false);
 }
 
-function executeDeferredRecord(program, { requested, resolved, preload = true, restoreAmbientPath = false } = {}) {
+function executeDeferredRecord(
+  program,
+  { requested, resolved, preload = true, restoreAmbientPath = false, blocker = defaultReleaseBlocker } = {},
+) {
   const directory = temporaryDirectory("registry-deferred-record");
   const artifactDirectory = join(directory, "artifacts", "release-health");
   mkdirSync(artifactDirectory, { recursive: true });
@@ -592,7 +720,7 @@ function executeDeferredRecord(program, { requested, resolved, preload = true, r
   if (environment.PATH !== emptyPath) throw new Error("Deferred-record execution refused a non-isolated PATH.");
 
   proveNativeChildBarrier(directory, environment);
-  const preloadPath = writeSpawnPreload(directory);
+  const preloadPath = writeSpawnPreload(directory, blocker);
   const args = preload ? ["-r", preloadPath, "-e", program] : ["-e", program];
   const result = spawnSync(process.execPath, args, {
     cwd: directory,
@@ -611,11 +739,11 @@ function executeDeferredRecord(program, { requested, resolved, preload = true, r
     .trim()
     .split(/\r?\n/)
     .map((line) => JSON.parse(line));
-  expect(childCalls).toEqual(expectedDeferredChildCalls());
   expect(existsSync(environment.TEST_NATIVE_CHILD_SENTINEL)).toBe(false);
   return {
     result,
-    record: JSON.parse(readFileSync(recordPath, "utf8")),
+    record: existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : null,
+    publications: parseEnvironmentFile(environment.GITHUB_OUTPUT),
     childCalls,
     preloadPath,
     environment,
@@ -799,6 +927,7 @@ describe("registry cleanup requested and resolved authorities", () => {
     ];
     for (const row of rows) {
       const execution = executeDeferredRecord(program, row);
+      expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
       expect(execution.record).toMatchObject({
         result: "deferred",
         mode: row.mode,
@@ -825,6 +954,28 @@ describe("registry cleanup requested and resolved authorities", () => {
     expect(() => executeDeferredRecord(program, { ...divergence, restoreAmbientPath: true })).toThrow(
       "Deferred-record execution refused a non-isolated PATH.",
     );
+  });
+
+  it("defers before a deploy exists for merge groups and release-candidate dispatch, not ordinary PR runs", () => {
+    const program = extractNodeHeredoc(
+      requireNamedStep(requireJob(registryWorkflow, "cleanup"), "Check deploy lane").run,
+    );
+    for (const blocker of [
+      { workflow: "platform-pr.yml", status: "in_progress", event: "merge_group" },
+      { workflow: "platform-release-candidate.yml", status: "requested", event: "push" },
+    ]) {
+      const execution = executeDeferredRecord(program, { requested: "false", resolved: "false", blocker });
+      expect(execution.publications).toEqual([["deferred", "true"]]);
+      expect(execution.record?.deployLaneBlockers).toEqual([
+        { ...blocker, id: 612701, headSha: "synthetic-head", url: "https://example.invalid/synthetic-blocker" },
+      ]);
+      expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
+    }
+
+    const idle = executeDeferredRecord(program, { requested: "false", resolved: "false", blocker: null });
+    expect(idle.publications).toEqual([["deferred", "false"]]);
+    expect(idle.record).toBeNull();
+    expect(idle.childCalls).toEqual(expectedDeferredChildCalls());
   });
 
   it("feeds split workflow publications through the exported cleanup gate before any provider call", async () => {

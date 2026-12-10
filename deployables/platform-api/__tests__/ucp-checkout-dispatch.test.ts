@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { createCheckoutUcpHandlers } from "@chase-sets/checkout/server";
 import type { DiscoveryServices } from "@chase-sets/discovery/server";
+import type { OrderingOrderServices } from "@chase-sets/ordering/server";
 import { buildAccountCapabilityRegistry } from "@chase-sets/platform-runtime/api";
 import {
   createUcpEnvelope,
@@ -93,6 +94,7 @@ function fixture(
     searchItems?: (...args: never[]) => unknown;
     getItemDetail?: (...args: never[]) => unknown;
     getPurchase?: (...args: never[]) => unknown;
+    ordering?: unknown;
     retainedQuote?: unknown;
     paymentStatus?: string | null;
     previewUnavailable?: boolean;
@@ -101,6 +103,7 @@ function fixture(
     unavailableUcpCapabilities?: boolean;
     paymentPublicConfig?: unknown;
     ucpOverrides?: Pick<NonNullable<BuildPlatformApiOptions["ucp"]>, "restHandlers" | "mcpToolHandlers" | "preflight">;
+    checkoutService?: (sessions: Readonly<Record<string, unknown>>) => unknown;
   }> = {},
 ) {
   if (options.previewUnavailable) {
@@ -147,6 +150,37 @@ function fixture(
   const recordFulfillmentPreview = vi.fn(async () => ({}));
   const recordOrdersCreated = vi.fn();
   const recordPaymentStarted = vi.fn();
+  const sessions = {
+    getSession,
+    cancelSession,
+    readSessionForCancellation,
+    createBuyNow,
+    resolveEntryAttempt: vi.fn(async () => null),
+    firstPreviewShippingAddress: vi.fn(async () => null),
+    recordFulfillmentPreview,
+    recordOrdersCreated,
+    recordPaymentStarted,
+    getPaymentSummary: vi.fn(async () => (options.paymentStatus ? { status: options.paymentStatus } : null)),
+    getLastRecordedQuote: vi.fn(async () =>
+      options.retainedQuote === undefined
+        ? {
+            revision: "retained",
+            readyLineKeys: ["lst_1"],
+            unavailableLineKeys: [],
+            unavailableLines: [],
+            materialChangeReasons: [],
+            sellerGroups: [{ lines: [{ listingId: "lst_1", estimatedUnitPriceAmount: "20.00" }] }],
+            totals: {
+              itemSubtotalAmount: "20.00",
+              shippingAmount: "0.00",
+              salesTaxAmount: "0.00",
+              totalAmount: "20.00",
+              packageCount: 1,
+            },
+          }
+        : options.retainedQuote,
+    ),
+  };
   const records = new Map<string, PlatformIdempotencyRecord<UcpEnvelope>>();
   const reserve = vi.fn<UcpIdempotencyStore["reserve"]>((input) => {
     const old = records.get(input.key);
@@ -182,39 +216,7 @@ function fixture(
     services: {
       auth: {},
       identity: { agentGrantRevocations: { isActiveGrant: async () => true } },
-      checkout: {
-        sessions: {
-          getSession,
-          cancelSession,
-          readSessionForCancellation,
-          createBuyNow,
-          resolveEntryAttempt: vi.fn(async () => null),
-          firstPreviewShippingAddress: vi.fn(async () => null),
-          recordFulfillmentPreview,
-          recordOrdersCreated,
-          recordPaymentStarted,
-          getPaymentSummary: vi.fn(async () => (options.paymentStatus ? { status: options.paymentStatus } : null)),
-          getLastRecordedQuote: vi.fn(async () =>
-            options.retainedQuote === undefined
-              ? {
-                  revision: "retained",
-                  readyLineKeys: ["lst_1"],
-                  unavailableLineKeys: [],
-                  unavailableLines: [],
-                  materialChangeReasons: [],
-                  sellerGroups: [{ lines: [{ listingId: "lst_1", estimatedUnitPriceAmount: "20.00" }] }],
-                  totals: {
-                    itemSubtotalAmount: "20.00",
-                    shippingAmount: "0.00",
-                    salesTaxAmount: "0.00",
-                    totalAmount: "20.00",
-                    packageCount: 1,
-                  },
-                }
-              : options.retainedQuote,
-          ),
-        },
-      },
+      checkout: options.checkoutService ? options.checkoutService(sessions) : { sessions },
       discovery: {
         items: {
           market:
@@ -262,9 +264,11 @@ function fixture(
           projectors: [],
         },
       },
-      ordering: options.getPurchase
-        ? { orders: { getPurchase: options.getPurchase, getSale: vi.fn(async () => null) } }
-        : undefined,
+      ordering:
+        options.ordering ??
+        (options.getPurchase
+          ? { orders: { getPurchase: options.getPurchase, getSale: vi.fn(async () => null) } }
+          : undefined),
       ...(options.paymentPublicConfig === undefined ? {} : { payments: { publicConfig: options.paymentPublicConfig } }),
       ...(options.unavailableUcpCapabilities ? { checkout: {}, discovery: {}, ordering: {} } : {}),
     },
@@ -423,6 +427,7 @@ function fixture(
     recordOrdersCreated,
     recordPaymentStarted,
     getSession,
+    sessions,
     setActor: (value: ResolvedActor | null) => {
       actor = value;
     },
@@ -472,6 +477,57 @@ afterEach(() => {
 });
 
 describe("mounted UCP product capabilities", () => {
+  it.each([
+    ["absent Ordering", undefined],
+    ["purchase only", { orders: { getPurchase: vi.fn(async () => null) } }],
+    ["sale only", { orders: { getSale: vi.fn(async () => null) } }],
+    ["malformed sale", { orders: { getPurchase: vi.fn(async () => null), getSale: true } }],
+  ])("leaves UCP Orders unwired with %s", async (_name, ordering) => {
+    expect(await expectTransportParity("get_order", { id: "ord_missing" }, { ordering })).toMatchObject({
+      ucp: { status: "error" },
+      messages: [{ code: "operation_not_wired" }],
+    });
+  });
+
+  it("uses a purchase-only Ordering port for Checkout order facts", async () => {
+    const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async () => routeOrder);
+    const orders = { getPurchase };
+    const f = fixture({ ordering: { orders }, session: { order_ids: [routeOrder.order_id] } });
+
+    const result = await f.call("rest", "get_checkout");
+    expectUcpCapture(result, { operation: "get_checkout", kind: "resource" });
+    expect(getPurchase).toHaveBeenCalledExactlyOnceWith(routeOrder.order_id, buyer.accountId);
+    expect(getPurchase.mock.contexts[0]).toBe(orders);
+  });
+
+  it("reads purchase then sale with the linked account and original receiver on all transports", async () => {
+    const seller = { ...buyer, accountId: routeOrder.seller_account_id };
+    const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async (_id, accountId) =>
+      accountId === buyer.accountId ? routeOrder : null,
+    );
+    const getSale = vi.fn<OrderingOrderServices["getSale"]>(async () => routeOrder);
+    const orders = { getPurchase, getSale };
+    const callOptions = { id: routeOrder.order_id };
+    const purchase = await expectTransportParity("get_order", callOptions, { ordering: { orders } });
+    expectUcpCapture(purchase, { operation: "get_order", kind: "resource" });
+    expect(purchase).toMatchObject({
+      permalink_url: `https://marketplace.example/account/purchases/${routeOrder.order_id}`,
+    });
+    expect(getSale).not.toHaveBeenCalled();
+
+    getPurchase.mockClear();
+    const sale = await expectTransportParity("get_order", callOptions, { ordering: { orders }, actor: seller });
+    expectUcpCapture(sale, { operation: "get_order", kind: "resource" });
+    expect(sale).toMatchObject({ permalink_url: `https://marketplace.example/account/sales/${routeOrder.order_id}` });
+    for (const lookup of [getPurchase, getSale]) {
+      expect(lookup.mock.calls).toEqual(Array.from({ length: 3 }, () => [routeOrder.order_id, seller.accountId]));
+      for (const receiver of lookup.mock.contexts) expect(receiver).toBe(orders);
+    }
+    for (const [index, purchaseCall] of getPurchase.mock.invocationCallOrder.entries()) {
+      expect(purchaseCall).toBeLessThan(getSale.mock.invocationCallOrder[index]!);
+    }
+  });
+
   it.each(["rest", "legacy", "modern"] as const)(
     "keeps unavailable owner operations unwired on %s",
     async (transport) => {
@@ -549,6 +605,125 @@ describe("mounted UCP product capabilities", () => {
       expect(readAgenticHandlers).toHaveBeenCalledTimes(confirmationExperience === "processor-managed-form" ? 1 : 0);
     },
   );
+});
+
+describe("mounted Checkout session capabilities", () => {
+  const unwired = { ucp: { status: "error" }, messages: [{ code: "operation_not_wired" }] };
+
+  it("does not mount a Checkout resource handler for a lookup alone or malformed sessions", async () => {
+    expect(
+      await expectTransportParity("get_checkout", {}, { checkoutService: () => ({ sessions: true }) }),
+    ).toMatchObject(unwired);
+    const f = fixture({ checkoutService: ({ getSession }) => ({ sessions: { getSession } }) });
+    expect(await f.call("rest", "get_checkout")).toMatchObject(unwired);
+    expect(f.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["get_checkout", "getSession", "malformed"],
+    ["get_checkout", "getPaymentSummary", "missing"],
+    ["get_checkout", "getLastRecordedQuote", "malformed"],
+    ["create_checkout", "resolveEntryAttempt", "missing"],
+    ["create_checkout", "firstPreviewShippingAddress", "malformed"],
+    ["create_checkout", "createBuyNow", "missing"],
+    ["cancel_checkout", "readSessionForCancellation", "missing"],
+    ["cancel_checkout", "cancelSession", "malformed"],
+  ] as const)("keeps %s unwired when %s is %s", async (operation, method, problem) => {
+    const f = fixture({
+      checkoutService: ({ [method]: _omitted, ...sessions }) => ({
+        sessions: problem === "missing" ? sessions : { ...sessions, [method]: true },
+      }),
+    });
+    expect(await f.call("rest", operation, { signature: "valid" })).toMatchObject(unwired);
+    expect(f.getSession).not.toHaveBeenCalled();
+    expect(f.sessions.resolveEntryAttempt).not.toHaveBeenCalled();
+    expect(f.readSessionForCancellation).not.toHaveBeenCalled();
+  });
+
+  it("keeps resource operations on a session service without entry or cancellation", async () => {
+    const checkoutService: NonNullable<FixtureOptions>["checkoutService"] = ({
+      getSession,
+      getPaymentSummary,
+      getLastRecordedQuote,
+    }) => ({ sessions: { getSession, getPaymentSummary, getLastRecordedQuote } });
+    for (const operation of ["get_checkout", "update_checkout", "complete_checkout"]) {
+      expectUcpCapture(await expectTransportParity(operation, { signature: "valid" }, { checkoutService }), {
+        operation,
+        kind: "resource",
+      });
+    }
+  });
+
+  it("mounts entry and cancellation independently when the resource methods are present", async () => {
+    const entry = fixture({
+      checkoutService: ({ readSessionForCancellation: _read, cancelSession: _cancel, ...sessions }) => ({ sessions }),
+    });
+    expectUcpCapture(await entry.call("rest", "create_checkout", { signature: "valid" }), {
+      operation: "create_checkout",
+      kind: "resource",
+    });
+    expect(await entry.call("rest", "cancel_checkout", { signature: "valid", key: "cancel-key" })).toMatchObject(
+      unwired,
+    );
+
+    const cancellation = fixture({
+      checkoutService: ({
+        resolveEntryAttempt: _resolve,
+        firstPreviewShippingAddress: _address,
+        createBuyNow: _create,
+        ...sessions
+      }) => ({ sessions }),
+    });
+    expect(await cancellation.call("rest", "create_checkout", { signature: "valid" })).toMatchObject(unwired);
+    expectUcpCapture(await cancellation.call("rest", "cancel_checkout", { signature: "valid", key: "cancel-key" }), {
+      operation: "cancel_checkout",
+      kind: "resource",
+    });
+  });
+
+  it("keeps the lookup-only expiry preflight for a caller-supplied handler", async () => {
+    const complete = vi.fn(async () => createUcpEnvelope("success", {}));
+    const f = fixture({
+      checkoutService: ({ getSession }) => ({ sessions: { getSession } }),
+      session: { handoff_expires_at: "2026-10-15T23:59:00.000Z" },
+      ucpOverrides: { restHandlers: { complete_checkout: complete } },
+    });
+    expect(await f.call("rest", "complete_checkout", { signature: "valid" })).toMatchObject({
+      messages: [{ code: "checkout_expired" }],
+    });
+    expect(complete).not.toHaveBeenCalled();
+    expect(f.reserve).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original session receiver through entry preparation, resource reads and signed cancellation", async () => {
+    const f = fixture();
+    expectUcpCapture(await f.call("rest", "create_checkout", { signature: "valid" }), {
+      operation: "create_checkout",
+      kind: "resource",
+    });
+    expectUcpCapture(await f.call("rest", "cancel_checkout", { signature: "valid", key: "cancel-key" }), {
+      operation: "cancel_checkout",
+      kind: "resource",
+    });
+    for (const method of [
+      "resolveEntryAttempt",
+      "firstPreviewShippingAddress",
+      "createBuyNow",
+      "getSession",
+      "getLastRecordedQuote",
+      "readSessionForCancellation",
+      "cancelSession",
+    ] as const) {
+      const { contexts } = f.sessions[method].mock;
+      expect(contexts.length).toBeGreaterThan(0);
+      for (const receiver of contexts) expect(receiver).toBe(f.sessions);
+    }
+
+    const paid = fixture({ session: { payment_id: "pay_1" }, paymentStatus: "succeeded" });
+    expectUcpCapture(await paid.call("rest", "get_checkout"), { operation: "get_checkout", kind: "resource" });
+    expect(paid.sessions.getPaymentSummary).toHaveBeenCalledExactlyOnceWith("pay_1", buyer.accountId);
+    expect(paid.sessions.getPaymentSummary.mock.contexts[0]).toBe(paid.sessions);
+  });
 });
 
 describe.each<Transport>(["rest", "legacy", "modern"])("composed checkout dispatch %s AC3/AC4/AC6", (transport) => {
@@ -1089,7 +1264,7 @@ const routeOrder = {
   ],
   inventory_holds: [],
   money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },
-};
+} satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getSale"]>>>;
 
 function stateFixtureOptions(title: (typeof STATE_TITLES)[number]): FixtureOptions {
   switch (title) {

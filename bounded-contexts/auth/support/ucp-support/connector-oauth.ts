@@ -3,7 +3,11 @@ import { CHANNEL_CONNECTOR_SCOPE_FAMILY, type ResolvedActor } from "@chase-sets/
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AuthServices } from "../runtime-support/services";
 import { resolveActorFromRequest } from "../runtime-support/runtime";
-import { authSecurityLifetimesOf } from "../../features/sessions/domain/auth-flow";
+import {
+  AUTH_SECURITY_LIFETIME_BOUNDS_MS,
+  authSecurityLifetimesOf,
+  type AuthSecurityLifetimesMs,
+} from "../../features/sessions/domain/auth-flow";
 
 export class ConnectorOAuthError extends Error {
   constructor(readonly code: "invalid-request" | "invalid-credential" | "authorization-refused" | "unavailable") {
@@ -89,9 +93,74 @@ function redirect(value: unknown): string {
   return result;
 }
 
+type ConnectorOAuthOptions = Readonly<{ connectorRedirectUris: readonly [string, ...string[]] }>;
+
+const connectorLifetimeKeys = ["ucpAccessTokenTtlMs", "ucpRefreshTokenTtlMs", "ucpAuthorizationCodeTtlMs"] as const;
+type ConnectorAuthServices = Parameters<typeof resolveActorFromRequest>[0] &
+  Readonly<{
+    auth: Pick<AuthServices["auth"], "issueOpaqueToken">;
+    pool: Pick<AuthServices["pool"], "connect" | "idleInTransactionSessionTimeoutMillis">;
+    securityLifetimes?: Pick<AuthSecurityLifetimesMs, (typeof connectorLifetimeKeys)[number]>;
+  }>;
+
+export function createMountedConnectorOAuthService(
+  getAuth: () => unknown,
+  options: ConnectorOAuthOptions,
+): ConnectorOAuthService {
+  return createConnectorOAuthServiceForPort(() => {
+    const auth = getAuth();
+    if (!isConnectorAuthServices(auth)) throw new Error("Connector authentication is unavailable.");
+    return auth;
+  }, options);
+}
+
+function isServiceObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isConnectorAuthServices(value: unknown): value is ConnectorAuthServices {
+  if (!isServiceObject(value)) return false;
+  const { db, pool, auth, identity, sessions, securityLifetimes } = value;
+  return (
+    isServiceObject(db) &&
+    typeof db.query === "function" &&
+    isServiceObject(pool) &&
+    typeof pool.connect === "function" &&
+    (pool.idleInTransactionSessionTimeoutMillis === undefined ||
+      typeof pool.idleInTransactionSessionTimeoutMillis === "number") &&
+    isServiceObject(auth) &&
+    typeof auth.issueOpaqueToken === "function" &&
+    typeof auth.hashSecret === "function" &&
+    isServiceObject(identity) &&
+    typeof identity.bootstrapTenantId === "string" &&
+    typeof identity.getActiveMembershipForUserAccount === "function" &&
+    typeof identity.getUser === "function" &&
+    (identity.listGrantedAccountCapabilities === undefined ||
+      typeof identity.listGrantedAccountCapabilities === "function") &&
+    isServiceObject(sessions) &&
+    typeof sessions.readAuthenticatedSession === "function" &&
+    typeof sessions.getSession === "function" &&
+    (securityLifetimes === undefined ||
+      (isServiceObject(securityLifetimes) &&
+        connectorLifetimeKeys.every((key) => {
+          const ttl = securityLifetimes[key];
+          const { minMs, maxMs } = AUTH_SECURITY_LIFETIME_BOUNDS_MS[key];
+          return typeof ttl === "number" && ttl >= minMs && ttl <= maxMs;
+        })))
+  );
+}
+
 export function createConnectorOAuthService(
   getAuth: () => AuthServices,
-  options: Readonly<{ connectorRedirectUris: readonly [string, ...string[]] }>,
+  options: ConnectorOAuthOptions,
+  now?: () => Date,
+): ConnectorOAuthService {
+  return createConnectorOAuthServiceForPort(getAuth, options, now);
+}
+
+function createConnectorOAuthServiceForPort(
+  getAuth: () => ConnectorAuthServices,
+  options: ConnectorOAuthOptions,
   now = () => new Date(),
 ) {
   const configuration = connectorRecord(options, ["connectorRedirectUris"]);
@@ -318,4 +387,4 @@ export function createConnectorOAuthService(
     },
   };
 }
-export type ConnectorOAuthService = ReturnType<typeof createConnectorOAuthService>;
+export type ConnectorOAuthService = ReturnType<typeof createConnectorOAuthServiceForPort>;

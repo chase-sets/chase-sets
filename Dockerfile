@@ -123,7 +123,7 @@ for (const specifier of roots) {
 }
 for (const [specifier, name] of [
   ["../infrastructure/event-core-postgres/pool.ts", "createPgPool"],
-  ["../infrastructure/platform-runtime/control-plane.ts", "createPostgresPlatformControlPlane"],
+  ["../infrastructure/platform-runtime/worker-lease.ts", "createPostgresWorkerLeasePort"],
   ["../bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts", "populateDiscoverySearchIdentityTerms"],
 ]) {
   assert.equal(typeof modules.get(specifier)?.[name], "function", `${specifier}: missing ${name}`);

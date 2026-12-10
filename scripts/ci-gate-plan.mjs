@@ -18,6 +18,9 @@ export const CI_GATE_CATEGORIES = Object.freeze([
 ]);
 export const FULL_BATTERY_LABELS = Object.freeze(["ci-circuit-repair", "full-ci", "preview"]);
 
+const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+const previewCleanupSweepTest = "scripts/digitalocean-preview-cleanup-sweep.test.mjs";
+
 const hostedOnlyReasons = Object.freeze({
   "known-failure-guard": "Requires the hosted merge-group payload and live GitHub issue authority",
   "docker-image": "Requires hosted DigitalOcean registry authentication and credentials",
@@ -34,7 +37,8 @@ const hostedOnlyReasons = Object.freeze({
 export const CI_GATE_DEFINITIONS = Object.freeze([
   gate("known-failure-guard", "Known Failure Guard", "always-required", "HOSTED_ONLY"),
   gate("change-scope", "Change Scope", "always-required", "REPOSITORY_LOCAL"),
-  gate("static", "Static Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
+  // Both hosted static jobs share static_required, but the local runner only proves source checks.
+  gate("static", "Static Source Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
   gate("typecheck", "Typecheck", "always-required", "REPOSITORY_LOCAL"),
   gate("unit-tests", "Unit Tests", "scope-gated", "REPOSITORY_LOCAL", "unitTestsRequired"),
   gate("db-tests", "DB Profile Tests", "scope-gated", "REPOSITORY_LOCAL", "dbTestsRequired"),
@@ -222,6 +226,14 @@ function complementSelection(definition, { mode, labels, provenance, scope }) {
     if (provenance === null) return { selection: "UNDECIDABLE", reason: "missing-provenance" };
     if (provenance === "fork") return { selection: "NOT_REQUIRED", reason: "fork" };
     if (previewLabel) return { selection: "REQUIRED", reason: "preview-label" };
+    if (
+      labels.length === 0 &&
+      scope.clusterPreviewRequired &&
+      scope.changedFiles.includes(previewCleanupSweep) &&
+      scope.changedFiles.every((file) => file === previewCleanupSweep || file === previewCleanupSweepTest)
+    ) {
+      return { selection: "NOT_REQUIRED", reason: "cleanup-only" };
+    }
     return scope.clusterPreviewRequired
       ? { selection: "REQUIRED", reason: "scope" }
       : { selection: "NOT_REQUIRED", reason: "not-affected" };

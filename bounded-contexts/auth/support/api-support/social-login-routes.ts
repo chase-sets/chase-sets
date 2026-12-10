@@ -42,6 +42,7 @@ import {
   resolveAdminSocialDestination,
   type AdminSocialSurface,
 } from "../social-login-support/admin-destination";
+import { resolveLegacyAdminSocialDestination } from "../social-login-support/legacy-admin-destination";
 
 const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = "/sign-in";
 const SOCIAL_LOGIN_REGISTRATION_FALLBACK_PATH = "/register";
@@ -49,6 +50,7 @@ const SOCIAL_LOGIN_SUCCESS_PATH = "/account";
 const SOCIAL_LOGIN_ACCOUNT_SELECTION_PATH = "/account/select";
 const ADMIN_SIGN_IN_FALLBACK_PATH = "/access/sign-in";
 const ADMIN_ACCOUNT_SELECTION_PATH = "/access/account-select";
+const ADMIN_PILOT_WORKSPACE_HEADER = "X-Auth-Admin-Pilot-Workspace";
 
 type SocialLoginJourney = "sign-in" | "registration" | "admin" | "link";
 
@@ -170,7 +172,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
   async function start(
     c: Context<AuthApiEnv>,
     providerName: SocialLoginProviderName,
-    journey: Exclude<SocialLoginJourney, "admin"> | Readonly<{ adminSurface: AdminSocialSurface }>,
+    journey: Exclude<SocialLoginJourney, "admin"> | Readonly<{ adminSurface: AdminSocialSurface | "legacy" }>,
   ) {
     const adminSurface = typeof journey === "object" ? journey.adminSurface : undefined;
     const selectedJourney = typeof journey === "object" ? "admin" : journey;
@@ -186,7 +188,12 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return c.json({ error: t("auth.support.apiSupport.socialLoginRoutes.admin.workspace.not.configured") }, 404);
     }
     const hint = new URL(c.req.url).searchParams.get("returnTo");
-    const adminDestination = adminSurface ? resolveAdminSocialDestination(hint, adminSurface) : undefined;
+    const adminDestination =
+      adminSurface === "legacy"
+        ? resolveLegacyAdminSocialDestination(hint)
+        : adminSurface
+          ? resolveAdminSocialDestination(hint, adminSurface)
+          : undefined;
     const state = services.auth.issueOpaqueToken("social");
     await insertSocialLoginState(services.db, {
       stateHash: services.auth.hashSecret(state),
@@ -213,7 +220,14 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
     if (!isSocialLoginProviderName(providerName)) {
       return c.json({ error: t("auth.support.apiSupport.socialLoginRoutes.unsupported.provider") }, 404);
     }
-    return start(c, providerName, ordinaryJourney(new URL(c.req.url).searchParams.get("journey")));
+    const requestedJourney = new URL(c.req.url).searchParams.get("journey");
+    if (requestedJourney === "admin") {
+      if (providerName !== "google") {
+        return c.json({ error: t("auth.support.apiSupport.socialLoginRoutes.unsupported.admin.provider") }, 404);
+      }
+      return start(c, providerName, { adminSurface: "legacy" });
+    }
+    return start(c, providerName, ordinaryJourney(requestedJourney));
   });
 
   app.get("/social/:provider/callback", async (c) => {
@@ -234,14 +248,33 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       stateHash: services.auth.hashSecret(state),
       providerName,
     });
-    if (!stateRecord || !code) {
+    if (!stateRecord) {
       return redirectToFallback("invalid_state");
     }
 
     const journey = stateRecord.journey === "admin" ? "admin" : ordinaryJourney(stateRecord.journey);
-    const adminDestination = journey === "admin" ? readAdminSocialDestination(stateRecord.admin_destination) : null;
+    const adminDestination =
+      journey !== "admin"
+        ? null
+        : stateRecord.admin_destination === null
+          ? resolveLegacyAdminSocialDestination(stateRecord.return_to)
+          : readAdminSocialDestination(stateRecord.admin_destination);
     if (journey === "admin" && (providerName !== "google" || !adminDestination)) {
       return redirectToFallback("invalid_state", journey);
+    }
+    // This is a relay instruction, not a permission or cookie. Only a state
+    // written by Auth's fixed pilot start can select it on the shared callback.
+    const callbackResponse = (response: Response) => {
+      if (adminDestination?.surface === "pilot") {
+        response.headers.set(ADMIN_PILOT_WORKSPACE_HEADER, "1");
+        response.headers.set("Cache-Control", "no-store");
+      }
+      return response;
+    };
+    const fallback = (reason: SocialLoginErrorCode) => callbackResponse(redirectToFallback(reason, journey));
+    if (!code) {
+      const surface = adminDestination?.surface;
+      return surface === "pilot" || surface === "web" ? fallback("invalid_state") : redirectToFallback("invalid_state");
     }
     let profile: Awaited<ReturnType<typeof provider.exchangeCallback>>;
     try {
@@ -250,14 +283,14 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
         redirectUri: buildSocialRedirectUri(c.req.raw, providerName),
       });
     } catch {
-      return redirectToFallback("provider_failed", journey);
+      return fallback("provider_failed");
     }
 
     if (
       adminDestination &&
       !getAdminWorkspaceDomains(services).has(normalizeHostedDomain(profile.hostedDomain ?? ""))
     ) {
-      return redirectToFallback("workspace_domain_required", journey);
+      return fallback("workspace_domain_required");
     }
 
     const linkActor = journey === "link" ? c.var.actor : null;
@@ -278,10 +311,10 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
         providerSubject: profile.providerSubject,
       });
     } catch {
-      return redirectToFallback("provider_failed", journey);
+      return fallback("provider_failed");
     }
     if (ownership.status === "repair-required") {
-      return redirectToFallback("provider_link_repair_required", journey);
+      return fallback("provider_link_repair_required");
     }
     const ownerUserId = ownership.status === "owned" ? ownership.userId : null;
     if (linkActor && ownerUserId && ownerUserId !== linkActor.userId) {
@@ -292,12 +325,12 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
     let accountId: string | undefined;
     let emailForNewLink: string | undefined;
 
-    if (adminDestination) {
-      if (!profile.email || !profile.emailVerified) return redirectToFallback("verified_email_required", journey);
+    if (adminDestination && adminDestination.surface !== "legacy") {
+      if (!profile.email || !profile.emailVerified) return fallback("verified_email_required");
       const email = services.identity.normalizeEmail(profile.email);
       user = await services.identity.getUserByEmail(email);
-      if (!user) return redirectToFallback("admin_user_required", journey);
-      if (ownerUserId && ownerUserId !== user.user_id) return redirectToFallback("provider_already_linked", journey);
+      if (!user) return fallback("admin_user_required");
+      if (ownerUserId && ownerUserId !== user.user_id) return fallback("provider_already_linked");
       if (!ownerUserId) emailForNewLink = email;
     } else if (ownerUserId) {
       user = await services.identity.getUser(ownerUserId);
@@ -324,6 +357,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
         user = await services.identity.getUserByEmail(email);
         emailForNewLink = email;
 
+        if (adminDestination && !user) return fallback("admin_user_required");
         if (!user) {
           const admission = await requireRegistrationAdmission(services, email);
           if (!admission.ok) {
@@ -362,7 +396,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
     }
 
     if (!user || user.status !== "active") {
-      return redirectToFallback("user_unavailable", journey);
+      return fallback("user_unavailable");
     }
 
     if (
@@ -370,7 +404,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       emailForNewLink &&
       (await listEligibleAdminWorkspaceMemberships(services, user.user_id, adminDestination)).length === 0
     ) {
-      return redirectToFallback("admin_permission_required", journey);
+      return fallback("admin_permission_required");
     }
 
     if (emailForNewLink) {
@@ -388,7 +422,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
           });
         }
       } catch (error) {
-        return redirectToFallback(socialLoginLinkFailureCode(error), journey);
+        return fallback(socialLoginLinkFailureCode(error));
       }
     }
 
@@ -406,15 +440,16 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             context: getBootstrapContext(c),
           });
 
-      return completeSocialLoginAuthentication(
-        c.req.raw,
-        authResult,
-        adminDestination?.returnTo ?? stateRecord.return_to,
-        journey,
+      return callbackResponse(
+        completeSocialLoginAuthentication(
+          c.req.raw,
+          authResult,
+          adminDestination?.returnTo ?? stateRecord.return_to,
+          journey,
+        ),
       );
     } catch (error) {
-      if (error instanceof AdminWorkspaceEligibilityError)
-        return redirectToFallback("admin_permission_required", journey);
+      if (error instanceof AdminWorkspaceEligibilityError) return fallback("admin_permission_required");
       throw error;
     }
   });

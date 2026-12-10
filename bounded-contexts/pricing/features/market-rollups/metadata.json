@@ -1,0 +1,8 @@
+{
+  "slice": "market-rollups",
+  "directoryIntent": {
+    "classification": "slice",
+    "purpose": "Own the daily-product-rollup and market-state-snapshot read models, and the denormalized product market aggregate, computed from the trades-tape and current listing/offer state, plus the query API that serves them.",
+    "expectedConsumers": ["Internal pricing module composition"]
+  }
+}

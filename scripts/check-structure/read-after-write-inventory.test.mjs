@@ -254,6 +254,139 @@ afterEach(() => {
 });
 
 describe("read-after-write route inventory guard", () => {
+  it("counts only the actual Catalog publish to Discovery suggestions receipt pair", async () => {
+    const root = createTempRepo();
+    const sourceFile = "bounded-contexts/catalog/features/catalog-items/api/route.ts";
+    const surface = `api-route:${sourceFile}:POST /:id/publish`;
+    const previewSurface = `api-route:${sourceFile}:POST /bulk-publish/preview`;
+    const receiptTest = "deployables/platform-api/__tests__/discovery-suggestion-routing.test.ts";
+    for (const file of [sourceFile, receiptTest, "bounded-contexts/discovery/api.ts"]) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    }
+    writeFileSync(
+      path.join(root, sourceFile),
+      'import { Hono } from "hono"; const app = new Hono(); app.post("/:id/publish", (c) => publish(c)); app.post("/bulk-publish/preview", (c) => c.json({}));',
+    );
+    writeFileSync(path.join(root, receiptTest), "// Mounted receipt fixture.");
+    writeFileSync(
+      path.join(root, "bounded-contexts/discovery/api.ts"),
+      'import { Hono } from "hono"; const app = new Hono(); app.get("/items/suggest", (c) => c.json({}));',
+    );
+    const entry = {
+      id: "discovery.catalog-publish-to-suggestions-receipt",
+      kind: "api-receipt",
+      owner: "discovery",
+      risk: "important",
+      freshnessSlo: { flowClass: "important-self-refresh", p95Ms: 1000, p99Ms: 2500 },
+      source: { apiContextName: "catalog", mutationSurface: surface },
+      destination: {
+        apiContextName: "discovery",
+        apiMountPath: "/api/marketplace",
+        apiRoutePath: "/items/suggest",
+        readModelTables: ["discovery_search_items"],
+        transientRecovery: recovery("refreshable-catching-up"),
+      },
+    };
+    const snapshot = {
+      id: "catalog.item-api-snapshot",
+      owner: "catalog",
+      risk: "important",
+      strategy: "snapshot-return",
+      surfaces: [surface, previewSurface],
+      visibleDestination: { description: "Published snapshot or computed preview." },
+      proof: {
+        authoritativeResponse: "Returns the committed item or computed preview",
+        tests: [receiptTest],
+      },
+    };
+    const projectionGroups = [
+      {
+        projectionName: "discovery-search-item-projection",
+        sourceContextNames: ["catalog"],
+        ownedTables: ["discovery_search_items"],
+      },
+    ];
+    const freshness = {
+      routePath: "/items/suggest",
+      methods: ["GET", "HEAD"],
+      useServingContext: true,
+      dependencies: [{ readModelTable: "discovery_search_items" }],
+    };
+    const mount = { mountPath: "/api/marketplace", kind: "primary", readFreshnessRoutes: [freshness] };
+    const check = async (candidate, overrides = {}, mutation = snapshot) => {
+      const contexts = new Map(
+        Object.entries({
+          catalog: { mutationConsistencyInventory: [mutation] },
+          discovery: {
+            apiMounts: [mount],
+            projectionGroups,
+            readAfterWriteRouteInventory: [candidate],
+            ...overrides,
+          },
+        }).map(([contextName, fields]) => {
+          const contextRoot = `bounded-contexts/${contextName}`;
+          return [
+            contextRoot,
+            { root: contextRoot, rootAbs: path.join(root, contextRoot), manifest: { contextName, ...fields } },
+          ];
+        }),
+      );
+      return (await validate(root, contexts)).violations;
+    };
+
+    const missingCoverage = expect.stringContaining("must be referenced by readAfterWriteRouteInventory");
+    expect(await check(entry)).toEqual([]);
+    expect(
+      await check(
+        { ...entry, source: { ...entry.source, mutationSurface: previewSurface } },
+        {},
+        { ...snapshot, proof: { ...snapshot.proof, commitReceiptTests: { [previewSurface]: [receiptTest] } } },
+      ),
+    ).toEqual(
+      expect.arrayContaining([expect.stringContaining("must be the discovered Catalog item publish"), missingCoverage]),
+    );
+
+    const ghost = { ...mount, mountPath: "/api/not-registered" };
+    expect(
+      await check(
+        { ...entry, destination: { ...entry.destination, apiMountPath: ghost.mountPath } },
+        { apiMounts: [ghost] },
+      ),
+    ).toEqual(
+      expect.arrayContaining([expect.stringContaining("must identify the exact primary Discovery"), missingCoverage]),
+    );
+
+    for (const source of [{}, { ...entry.source, apiContextName: "unknown" }, { ...entry.source, routeIds: 7 }]) {
+      expect(await check({ ...entry, source })).toEqual(expect.arrayContaining([missingCoverage]));
+    }
+    expect(await check(entry, { projectionGroups: [{ ...projectionGroups[0], sourceContextNames: [] }] })).toEqual(
+      expect.arrayContaining([expect.stringContaining("does not feed destination table"), missingCoverage]),
+    );
+    expect(await check(entry, { apiMounts: [mount, mount] })).toEqual(expect.arrayContaining([missingCoverage]));
+    expect(
+      await check(entry, {
+        apiMounts: [{ ...mount, readFreshnessRoutes: [{ ...freshness, dependencies: [] }] }],
+      }),
+    ).toEqual(expect.arrayContaining([missingCoverage]));
+    expect(await check({ ...entry, destination: { ...entry.destination, readModelTables: [] } })).toEqual(
+      expect.arrayContaining([missingCoverage]),
+    );
+    expect(
+      await check({
+        ...entry,
+        destination: { ...entry.destination, transientRecovery: recovery("pending-projection") },
+      }),
+    ).toEqual(expect.arrayContaining([missingCoverage]));
+
+    const { kind: _api, ...browser } = entry;
+    expect(await check(browser)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("source.routeId must reference a deployable route"),
+        expect.stringContaining("destination.routeId must reference a deployable route"),
+      ]),
+    );
+  });
+
   it("attributes helpers and actions behind a same-context feature route re-export", async () => {
     const root = createTempRepo();
     const adapter = "bounded-contexts/checkout/routes/checkout-start.tsx";

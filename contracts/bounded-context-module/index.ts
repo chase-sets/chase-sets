@@ -407,6 +407,8 @@ export type BcReadFreshnessDependency = Readonly<
 export type BcReadFreshnessRoute = Readonly<{
   readonly routePath: string;
   readonly methods?: readonly ("GET" | "HEAD")[];
+  /** A hint cannot select a different context's checkpoints on this literal route. */
+  readonly useServingContext?: true;
   readonly dependencies: readonly BcReadFreshnessDependency[];
 }>;
 

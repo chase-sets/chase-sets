@@ -1,23 +1,36 @@
-import type { createCheckoutUcpHandlers } from "@chase-sets/checkout/server";
+import {
+  createCheckoutUcpOrderFactsReader,
+  createMountedCheckoutUcpHandlers,
+  type createCheckoutUcpHandlers,
+} from "@chase-sets/checkout/server";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
-import { describe, expect, it, vi } from "vitest";
-import { Hono } from "hono";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { Hono, type Context } from "hono";
 import { module as authModule } from "@chase-sets/auth";
+import { readAuthBootstrapServices, type RevokeAgentGrantPaymentInstruments } from "@chase-sets/auth/server";
+import type { OperatorAuthority, ResolvedActor } from "@chase-sets/auth-context";
 import { contextManifest as catalogContextManifest, module as catalogContextModule } from "@chase-sets/catalog";
 import { module as checkoutModule } from "@chase-sets/checkout";
 import type { module as collectionsModule } from "@chase-sets/collections";
 import type { SavedListId } from "@chase-sets/collections/server";
+import { createDiscoveryPublicListingLookup, type DiscoveryServices } from "@chase-sets/discovery/server";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as identityModule } from "@chase-sets/identity";
+import type { AgentGrantRevocations, LinkedPlatformAuthorizationStore } from "@chase-sets/identity/server";
 import { module as inventoryModule } from "@chase-sets/inventory";
+import { module as orderingModule } from "@chase-sets/ordering";
+import { createMountedOrderingApiBindings, type OrderingOrderServices } from "@chase-sets/ordering/server";
+import { createPaymentsUcpPublicHandoff, type PaymentsServices } from "@chase-sets/payments/server";
 import {
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
   CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
   encodeFreshWriteReceipt,
 } from "@chase-sets/http/responses";
+import { buildAccountCapabilityRegistry } from "@chase-sets/platform-runtime/api";
 import {
   MCP_META_CLIENT_CAPABILITIES_KEY,
   MCP_META_CLIENT_INFO_KEY,
@@ -32,8 +45,16 @@ import {
   type EvidenceWindowRegistration,
   type PlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
-import { deriveProjectionTriage, deriveWakeAttentionItems } from "@chase-sets/platform-operations/server";
-import { CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV } from "@chase-sets/platform-runtime/http";
+import {
+  deriveProjectionTriage,
+  deriveWakeAttentionItems,
+  type PlatformOperationsServices,
+} from "@chase-sets/platform-operations/server";
+import type { SettlementServices } from "@chase-sets/settlement/server";
+import {
+  CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV,
+  PLATFORM_INTERNAL_AUTH_HEADER,
+} from "@chase-sets/platform-runtime/http";
 import {
   createUcpEnvelope,
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
@@ -41,9 +62,10 @@ import {
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
   UCP_VERSION,
 } from "@chase-sets/platform-runtime/ucp";
-import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
+import { buildPlatformApiApp, createPlatformApiHost, type BuildPlatformApiOptions } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
 import { apiContextRegistry } from "../src/context-registry";
+import type { createIdentityAuthMiddleware, TenantContextEnv } from "../src/middleware/auth-context";
 
 const NO_API_ENTRIES: ReturnType<typeof authModule.buildApis> = [];
 
@@ -187,6 +209,47 @@ function createEmptyRuntime(
     projectionGroups,
     subscriptionRunners: [],
   } as never;
+}
+
+function evidenceWindowSourceFixture() {
+  const windowId = "0123456789abcdef0123456789abcdef";
+  const openedAt = new Date(Date.now() - 60_000).toISOString();
+  const source = {
+    windowId,
+    subInvocation: "2a",
+    windowOpenedAt: openedAt,
+    sourceIdentity: { sourceType: "cart-checkout", sourceReferenceId: "chk_fixture", buyerAccountId: "acc_1" },
+    creatorState: "closed",
+    dischargedAt: null,
+    terminalReport: null,
+    version: 2,
+  } as const;
+  type Sources = OrderingOrderServices["evidenceWindowSources"];
+  const sources = {
+    read: vi.fn<Sources["read"]>().mockResolvedValue([source]),
+    close: vi.fn<Sources["close"]>().mockResolvedValue({ outcome: "existing", source }),
+    release: vi.fn<Sources["release"]>().mockResolvedValue(null),
+    observe: vi.fn<Sources["observe"]>(),
+  };
+  const registrationById = vi.fn(async () => ({
+    windowId,
+    openedAt,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    state: "open" as const,
+    observedMode: "test" as const,
+  }));
+  const recovery = {
+    admissionSecret: "synthetic-evidence-window-source-secret",
+    authority: { effectiveMode: "test", gatewayKinds: { paymentProcessor: "fake", moneyMovement: "fake" } },
+    registrationById,
+  } satisfies NonNullable<BuildPlatformApiOptions["evidenceWindowSourceRecovery"]>;
+  return {
+    recovery,
+    sources,
+    source,
+    path: `/internal/evidence-windows/${windowId}/sources`,
+    headers: { [EVIDENCE_WINDOW_ADMISSION_HEADER]: recovery.admissionSecret, "content-type": "application/json" },
+  };
 }
 
 async function withUninstrumentedPlatformApiRuntime(
@@ -425,25 +488,138 @@ describe("platform api app wiring", () => {
     });
   });
 
-  it("starts and enforces the actor fence on mounted Collections routes", async () => {
+  it("api composition preserves mounted and unavailable capabilities", async () => {
+    const mcpTools = () => ({
+      method: "POST",
+      headers: statelessMcpHeaders("tools/list"),
+      body: JSON.stringify(statelessMcpRequest("tools/list")),
+    });
+    const adminTopic = "/api/realtime/public/events?topic=platform-operations:admin:operations-attention";
     await withUninstrumentedPlatformApiRuntime(async (runtime) => {
-      const response = await buildPlatformApiApp(runtime).request("/api/collections/account/lists/recent");
+      expect(runtime.services.collections).toBeDefined();
+      const app = buildPlatformApiApp(runtime);
+      const response = await app.request("/api/collections/account/lists/recent");
       expect(response.status).toBe(401);
       await expect(response.json()).resolves.toMatchObject({
         error: { code: "authentication_required" },
       });
+      const mcp = await app.request("/mcp", mcpTools());
+      expect(mcp.status).toBe(200);
+      await expect(mcp.json()).resolves.toMatchObject({
+        result: { tools: expect.arrayContaining([expect.objectContaining({ name: "discovery.search-market" })]) },
+      });
+      expect((await app.request("/ucp/v1")).status).toBe(200);
+      const realtime = await app.request(adminTopic);
+      expect(realtime.status).toBe(403);
+      await expect(realtime.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
     });
-  });
 
-  it("leaves Collections services and routes unmounted in the landing profile", async () => {
     await withUninstrumentedPlatformApiRuntime(
       async (runtime) => {
         expect(runtime.services.collections).toBeUndefined();
         const app = buildPlatformApiApp(runtime, { runtimeProfile: "landing" });
+        expect((await app.request("/api/collections/account/lists/recent")).status).toBe(404);
         expect((await app.request("/api/collections/saved-lists/svl_one/valuation")).status).toBe(404);
+        expect((await app.request("/mcp", mcpTools())).status).toBe(404);
+        expect((await app.request("/ucp/v1")).status).toBe(404);
+        expect((await app.request(adminTopic)).status).toBe(404);
       },
       { runtimeProfile: "landing" },
     );
+  });
+
+  it("real API product service consumers compile", async () => {
+    await withUninstrumentedPlatformApiRuntime((runtime) => {
+      const {
+        discovery,
+        payments,
+      }: {
+        discovery?: Pick<DiscoveryServices, "items">;
+        payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
+      } = runtime.services;
+      const ordering = createMountedOrderingApiBindings(runtime.services.ordering);
+      expect(ordering.getPurchase).toEqual(expect.any(Function));
+      expect(ordering.ucpHandlers).toBeDefined();
+      expect(discovery?.items?.market).toBeDefined();
+
+      const getOrderFacts = createCheckoutUcpOrderFactsReader(ordering.getPurchase);
+      const getPublicListingById = createDiscoveryPublicListingLookup(() => discovery?.items?.market);
+      const paymentHandoff = createPaymentsUcpPublicHandoff(payments?.publicConfig);
+      type CheckoutPorts = ReturnType<Parameters<typeof createMountedCheckoutUcpHandlers>[1]>;
+      expectTypeOf(getOrderFacts).toEqualTypeOf<CheckoutPorts["getOrderFacts"]>();
+      expectTypeOf(getPublicListingById).toExtend<CheckoutPorts["getPublicListingById"]>();
+      expectTypeOf(paymentHandoff).toExtend<CheckoutPorts["paymentHandoff"]>();
+      expect(
+        createMountedCheckoutUcpHandlers(runtime.services.checkout, () => ({
+          paymentHandoff,
+          getPublicListingById,
+          getOrderFacts,
+        })),
+      ).toBeDefined();
+
+      const auth = readAuthBootstrapServices(runtime.services.auth);
+      expectTypeOf<() => typeof auth>().toEqualTypeOf<Parameters<typeof createIdentityAuthMiddleware>[0]>();
+      expect(auth?.identity.bootstrapTenantId).toEqual(expect.any(String));
+
+      const revokeInstruments = payments?.payments?.revokeSavedCheckoutInstrumentsForAgentGrant;
+      expectTypeOf(revokeInstruments).toExtend<RevokeAgentGrantPaymentInstruments | undefined>();
+      expect(revokeInstruments).toEqual(expect.any(Function));
+    });
+  });
+
+  it("passes the mounted risk-alert action to Settlement before recording an action receipt", async () => {
+    await withUninstrumentedPlatformApiRuntime(async (runtime) => {
+      const operations = runtime.services["platform-operations"] as PlatformOperationsServices | undefined;
+      const settlement = runtime.services.settlement as SettlementServices | undefined;
+      if (!operations || !settlement) throw new Error("Expected mounted Platform Operations and Settlement.");
+      const context: EventStoreContext = {
+        tenantId: "tnt_synthetic_review",
+        audit: { performedByUserId: "usr_synthetic_operator", forAccountId: "acc_synthetic_operator" },
+      };
+      const query = vi.spyOn(operations.db, "query").mockResolvedValue({
+        rows: [
+          {
+            alert_id: "risk_synthetic_review",
+            account_id: "acc_synthetic_seller",
+            manual_payout_review_candidate: true,
+          },
+        ],
+      });
+      const connect = vi
+        .spyOn(operations.db, "connect")
+        .mockRejectedValue(new Error("Unexpected action receipt write."));
+      const refusal = new Error("Synthetic Settlement refusal.");
+      const place = vi.spyOn(settlement.payoutReviewHold, "place").mockRejectedValue(refusal);
+      try {
+        await expect(
+          operations.riskAlerts.recordRiskAlertAction(
+            {
+              alertId: "risk_synthetic_review",
+              action: "request-manual-payout-review",
+              note: null,
+              operatorUserId: "usr_synthetic_operator",
+              actorPermissions: ["payout-review-holds.manage"],
+            },
+            context,
+          ),
+        ).rejects.toBe(refusal);
+        expect(place).toHaveBeenCalledExactlyOnceWith(
+          {
+            accountId: "acc_synthetic_seller",
+            reason: "Risk alert risk_synthetic_review",
+            source: "risk-alert",
+            sourceReference: "risk_synthetic_review",
+            actorPermissions: ["payout-review-holds.manage"],
+          },
+          context,
+        );
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        place.mockRestore();
+        connect.mockRestore();
+        query.mockRestore();
+      }
+    });
   });
 
   it("keeps every evidence-window route unmounted until dedicated admission is configured", async () => {
@@ -459,6 +635,157 @@ describe("platform api app wiring", () => {
     ]);
 
     expect(responses.map((response) => response.status)).toEqual([404, 404, 404, 404, 404, 404]);
+  });
+
+  it("mounts Ordering evidence recovery without order lookups and preserves its authority and source identity", async () => {
+    const { recovery, sources, source, path, headers } = evidenceWindowSourceFixture();
+    const runtime = createEmptyRuntime({ ordering: { orders: { evidenceWindowSources: sources } } });
+    expect((await buildPlatformApiApp(runtime).request(path, { headers })).status).toBe(404);
+    const live = buildPlatformApiApp(runtime, {
+      evidenceWindowSourceRecovery: { ...recovery, authority: { ...recovery.authority, effectiveMode: "live" } },
+    });
+    const modeRefused = await live.request(path, { headers });
+    expect(modeRefused.status).toBe(409);
+    await expect(modeRefused.json()).resolves.toEqual({ error: { code: "evidence-window-mode-not-test" } });
+
+    const app = buildPlatformApiApp(runtime, { evidenceWindowSourceRecovery: recovery });
+    const refused = await app.request(path);
+    expect(refused.status).toBe(403);
+    await expect(refused.json()).resolves.toEqual({ error: { code: "evidence-window-admission-rejected" } });
+    expect(recovery.registrationById).not.toHaveBeenCalled();
+    expect(sources.read).not.toHaveBeenCalled();
+
+    const listed = await app.request(path, { headers });
+    expect(listed.status).toBe(200);
+    await expect(listed.json()).resolves.toEqual({ sources: [source] });
+    const closed = await app.request(`${path}/2a/close`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ expectedVersion: 2 }),
+    });
+    expect(closed.status).toBe(200);
+    await expect(closed.json()).resolves.toEqual({ outcome: "existing", source });
+    const released = await app.request(`${path}/2a/release`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ windowOpenedAt: source.windowOpenedAt }),
+    });
+    expect(released.status).toBe(404);
+    await expect(released.json()).resolves.toEqual({ error: { code: "evidence-window-source-unknown" } });
+    const windowId = source.windowId;
+    expect(sources.read.mock.calls).toEqual([[windowId], [windowId], [windowId]]);
+    expect(sources.close).toHaveBeenCalledExactlyOnceWith({ windowId, subInvocation: "2a", expectedVersion: 2 });
+    expect(sources.release).toHaveBeenCalledExactlyOnceWith({
+      sourceIdentity: source.sourceIdentity,
+      windowOpenedAt: source.windowOpenedAt,
+    });
+    for (const operation of [sources.read, sources.close, sources.release]) {
+      for (const receiver of operation.mock.contexts) expect(receiver).toBe(sources);
+    }
+  });
+
+  it.each(["absent", "purchase-only", "malformed sources"] as const)(
+    "keeps private Ordering recovery routes unmounted with %s services",
+    async (surface) => {
+      const { recovery, sources, path, headers } = evidenceWindowSourceFixture();
+      const orders = {
+        getPurchase: vi.fn<OrderingOrderServices["getPurchase"]>(),
+        ...(surface === "malformed sources" ? { evidenceWindowSources: { ...sources, release: true } } : {}),
+      };
+      const runtime = createEmptyRuntime(surface === "absent" ? {} : { ordering: { orders } });
+      const app = buildPlatformApiApp(runtime, { evidenceWindowSourceRecovery: recovery });
+
+      expect((await app.request(path, { headers })).status).toBe(404);
+      expect(recovery.registrationById).not.toHaveBeenCalled();
+      expect(sources.read).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps checkout evidence admission and actor context when private recovery cannot mount", async () => {
+    const { recovery, path, headers, source } = evidenceWindowSourceFixture();
+    const actor = platformActor(["orders.manage"]);
+    const createOrdersFromCheckout = vi
+      .fn<OrderingOrderServices["createOrdersFromCheckout"]>()
+      .mockResolvedValue({ orderIds: [], rejectedSellerAccountIds: [] });
+    const orders = {
+      createOrdersFromCheckout,
+      cleanupAuthority: { kind: "not-mounted" },
+    } satisfies Pick<OrderingOrderServices, "createOrdersFromCheckout" | "cleanupAuthority">;
+    const ordering = { orders, postagePolicies: {} };
+    const unexpectedIo = () => {
+      throw new Error("Unexpected I/O in the Ordering host fixture.");
+    };
+    const mount = { module: orderingModule, services: ordering };
+    const runtime: Parameters<typeof buildPlatformApiApp>[0] = {
+      accountCapabilityRegistry: buildAccountCapabilityRegistry([]),
+      mountedContexts: [
+        {
+          ...mount,
+          contextName: "ordering",
+          pool: { query: unexpectedIo, connect: unexpectedIo },
+          projectionHandlerSets: [],
+        },
+      ],
+      mountedModules: [mount],
+      services: { auth: {}, identity: {}, ordering },
+      projectionGroups: orderingModule.buildProjectionGroups().map((group) => ({
+        ...group,
+        targetContextName: orderingModule.contextName,
+        projectionRevision: group.projectionRevision ?? 1,
+        optionalSourceContextNames: group.optionalSourceContextNames ?? [],
+        requiredDuringBootstrap: group.requiredDuringBootstrap ?? true,
+        subscriptionRunners: [],
+        reset: unexpectedIo,
+        getStatus: unexpectedIo,
+        refreshStatus: unexpectedIo,
+        markRevisionSynced: unexpectedIo,
+      })),
+      subscriptionRunners: [],
+    };
+    const app = buildPlatformApiApp(runtime, {
+      evidenceWindowSourceRecovery: recovery,
+      resolveActor: async (request) => (request.headers.has("x-fixture-actor") ? actor : null),
+    });
+    const checkout = (withActor: boolean, withEvidence = true) =>
+      app.request("/api/marketplace/account/purchases/checkout", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(withEvidence
+            ? { "x-evidence-window-id": source.windowId, "x-evidence-window-sub-invocation": "2a" }
+            : {}),
+          ...(withActor ? { "x-fixture-actor": "present" } : {}),
+        },
+        body: JSON.stringify({ checkoutSessionId: "chk_fixture", sourceType: "cart-checkout" }),
+      });
+
+    const unauthorized = await checkout(false);
+    expect(unauthorized.status).toBe(401);
+    await expect(unauthorized.json()).resolves.toMatchObject({ error: { code: "authentication_required" } });
+    expect(recovery.registrationById).not.toHaveBeenCalled();
+    expect(createOrdersFromCheckout).not.toHaveBeenCalled();
+    expect((await app.request(path, { headers })).status).toBe(404);
+    expect((await checkout(true)).status).toBe(201);
+    expect(recovery.registrationById).toHaveBeenCalledExactlyOnceWith(source.windowId);
+    expect(createOrdersFromCheckout).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        buyerAccountId: actor.accountId,
+        evidenceWindowSourceAdmissionConfigured: true,
+        evidenceWindowSource: { windowId: source.windowId, subInvocation: "2a", windowOpenedAt: source.windowOpenedAt },
+      }),
+      expect.objectContaining({
+        tenantId: actor.tenantId,
+        audit: expect.objectContaining({ performedByUserId: actor.userId, forAccountId: actor.accountId }),
+      }),
+    );
+    expect(createOrdersFromCheckout.mock.contexts[0]).toBe(orders);
+
+    expect((await checkout(true, false)).status).toBe(201);
+    expect(createOrdersFromCheckout.mock.calls[1]?.[0]).toMatchObject({
+      evidenceWindowSourceAdmissionConfigured: true,
+    });
+    expect(createOrdersFromCheckout.mock.calls[1]?.[0]).not.toHaveProperty("evidenceWindowSource");
+    expect(recovery.registrationById).toHaveBeenCalledTimes(1);
   });
 
   it("mounts the three registration-only routes under the dedicated admission contract", async () => {
@@ -573,6 +900,227 @@ describe("platform api app wiring", () => {
       token_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
     });
+  });
+
+  it("keeps OAuth route denials and metadata mounted without Auth or Identity services", async () => {
+    const resolveActor = vi.fn(async () => null);
+    const empty: Parameters<typeof buildPlatformApiApp>[0] = createEmptyRuntime();
+    const runtime = { ...empty, services: {} };
+    const app = buildPlatformApiApp(runtime, { resolveActor });
+
+    const authorizations = await app.request("/ucp/oauth/authorizations");
+    expect(authorizations.status).toBe(401);
+    await expect(authorizations.json()).resolves.toEqual({ error: "login_required" });
+    expect(resolveActor).toHaveBeenCalled();
+
+    const metadata = await app.request("/.well-known/oauth-authorization-server");
+    expect(metadata.status).toBe(200);
+    const landing = buildPlatformApiApp(runtime, { runtimeProfile: "landing", resolveActor });
+    expect((await landing.request("/ucp/oauth/authorizations")).status).toBe(404);
+  });
+
+  it.each(["auth", "db", "securityLifetimes"])(
+    "does not read Auth OAuth %s before an unauthenticated denial",
+    async (key) => {
+      const readCapability = vi.fn(() => {
+        throw new Error("capability was read before use");
+      });
+      const auth = Object.defineProperty({}, key, { get: readCapability });
+      const app = buildPlatformApiApp(createEmptyRuntime({ auth }));
+
+      const response = await app.request("/ucp/oauth/authorizations");
+      expect(response.status).toBe(401);
+      await expect(response.json()).resolves.toEqual({ error: "login_required" });
+      expect(readCapability).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not reuse a withdrawn OAuth token adapter", async () => {
+    const hashSecret = vi.fn(() => "synthetic-hash");
+    const authAdapters = { hashSecret };
+    let currentAdapters: typeof authAdapters | undefined = authAdapters;
+    const auth = {
+      get auth() {
+        return currentAdapters;
+      },
+    };
+    const resolveRevocationToken = vi.fn(async () => null);
+    const app = buildPlatformApiApp(
+      createEmptyRuntime({ auth, identity: { linkedPlatformAuthorizations: { resolveRevocationToken } } }),
+    );
+    const revoke = () =>
+      app.request("/ucp/oauth/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "synthetic-token" }),
+      });
+
+    expect((await revoke()).status).toBe(200);
+    expect(hashSecret).toHaveBeenCalledOnce();
+    expect(resolveRevocationToken).toHaveBeenCalledWith("synthetic-hash");
+    currentAdapters = undefined;
+    expect((await revoke()).status).toBe(500);
+    expect(hashSecret).toHaveBeenCalledOnce();
+    expect(resolveRevocationToken).toHaveBeenCalledOnce();
+  });
+
+  it("uses the current Auth database for an authorized OAuth account list", async () => {
+    const actor = platformActor([]);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const listForAccount = vi.fn<LinkedPlatformAuthorizationStore["listForAccount"]>(async () => [
+      {
+        authorization_id: "grant_synthetic",
+        platform_profile_url: "https://agent.example/.well-known/ucp",
+        client_id: "client_synthetic",
+        user_id: actor.userId,
+        account_id: actor.accountId,
+        scopes: [],
+        status: "active",
+        access_token_hash: "synthetic-hash",
+        refresh_token_hash: null,
+        access_token_expires_at: timestamp,
+        refresh_token_expires_at: null,
+        granted_at: timestamp,
+        last_refreshed_at: null,
+        refresh_token_rotated_at: null,
+        revoked_at: null,
+        revocation_reason: null,
+        updated_at: timestamp,
+      },
+    ]);
+    const original = { query: vi.fn(async () => ({ rows: [] })) };
+    const replacement = {
+      query: vi.fn(async function (this: unknown) {
+        expect(this).toBe(replacement);
+        return { rows: [] };
+      }),
+    };
+    const auth = { db: original };
+    const app = buildPlatformApiApp(
+      createEmptyRuntime({ auth, identity: { linkedPlatformAuthorizations: { listForAccount } } }),
+      {
+        resolveActor: async () => actor,
+      },
+    );
+    auth.db = replacement;
+
+    const response = await app.request("/ucp/oauth/authorizations");
+    expect(response.status).toBe(200);
+    expect(original.query).not.toHaveBeenCalled();
+    expect(replacement.query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("identity_ucp_oauth_clients"), [
+      ["client_synthetic"],
+    ]);
+  });
+
+  it("does not read the OAuth authorization store before an unauthenticated denial", async () => {
+    const readStore = vi.fn(() => {
+      throw new Error("OAuth store was read before use");
+    });
+    const identity = Object.defineProperty({}, "linkedPlatformAuthorizations", { get: readStore });
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity }));
+
+    const response = await app.request("/ucp/oauth/authorizations");
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "login_required" });
+    expect(readStore).not.toHaveBeenCalled();
+  });
+
+  it("does not read the OAuth authorization store on the landing profile", async () => {
+    const readStore = vi.fn(() => {
+      throw new Error("OAuth store is not a landing capability");
+    });
+    const identity = Object.defineProperty({}, "linkedPlatformAuthorizations", { get: readStore });
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity }), { runtimeProfile: "landing" });
+
+    expect((await app.request("/health")).status).toBe(200);
+    expect((await app.request("/ucp/oauth/authorizations")).status).toBe(404);
+    expect(readStore).not.toHaveBeenCalled();
+  });
+
+  it("uses the mounted Auth operator authority only without an explicit MCP override and fences the grant first", async () => {
+    const tool = "platform-operations.get-offer-economics-summary";
+    const operator: ResolvedActor = {
+      ...platformActor(["insights-dashboards.view"]),
+      roleKey: "platform-admin",
+      agentGrant: {
+        grantId: "grant_operator",
+        platformProfileUrl: "https://agent.example/.well-known/ucp",
+        scopes: ["operations:write"],
+        rolePermissions: ["insights-dashboards.view"],
+      },
+    };
+    const mountedAuthority = vi.fn<OperatorAuthority>(async () => ({
+      kind: "granted",
+      membershipId: operator.membershipId,
+      roleKey: "platform-admin",
+      rolePermissions: operator.permissions,
+    }));
+    const explicitAuthority = vi.fn<OperatorAuthority>(async () => ({ kind: "denied", reason: "inactive" }));
+    const isActiveGrant = vi.fn<AgentGrantRevocations["isActiveGrant"]>(async function (this: unknown) {
+      expect(this).toBe(agentGrantRevocations);
+      return true;
+    });
+    const agentGrantRevocations = { isActiveGrant };
+    const auth = { identity: { operatorAuthority: mountedAuthority } };
+    async function listedTools(
+      services: Record<string, unknown>,
+      operatorAuthority?: OperatorAuthority,
+    ): Promise<string[]> {
+      const app = buildPlatformApiApp(createEmptyRuntime(services), {
+        resolveActor: async () => operator,
+        mcp: { operatorAuthority, toolHandlers: { [tool]: () => ({}) } },
+      });
+      const response = await app.request("/mcp", {
+        method: "POST",
+        headers: statelessMcpHeaders("tools/list"),
+        body: JSON.stringify(statelessMcpRequest("tools/list")),
+      });
+      expect(response.status).toBe(200);
+      const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
+      return result.tools.map(({ name }) => name);
+    }
+
+    expect(await listedTools({ auth, identity: { agentGrantRevocations } })).toContain(tool);
+    expect(isActiveGrant).toHaveBeenCalledWith(operator.accountId, operator.agentGrant!.grantId);
+    expect(mountedAuthority).toHaveBeenCalledWith(operator);
+    mountedAuthority.mockClear();
+
+    expect(await listedTools({ auth, identity: { agentGrantRevocations } }, explicitAuthority)).not.toContain(tool);
+    expect(explicitAuthority).toHaveBeenCalledWith(operator);
+    expect(mountedAuthority).not.toHaveBeenCalled();
+    expect(await listedTools({ auth })).not.toContain(tool);
+    expect(mountedAuthority).not.toHaveBeenCalled();
+    expect(await listedTools({ identity: { agentGrantRevocations } })).not.toContain(tool);
+  });
+
+  it("passes a partial Identity linked store to OAuth without requiring revocations or the Auth DB", async () => {
+    const listForAccount = vi.fn<LinkedPlatformAuthorizationStore["listForAccount"]>(async function (this: unknown) {
+      expect(this).toBe(linkedPlatformAuthorizations);
+      return [];
+    });
+    const revokeAuthorization = vi.fn<LinkedPlatformAuthorizationStore["revokeAuthorization"]>(async () => false);
+    const linkedPlatformAuthorizations = { listForAccount, revokeAuthorization };
+    const initialList = vi.fn(async () => []);
+    const identity: {
+      linkedPlatformAuthorizations: Pick<LinkedPlatformAuthorizationStore, "listForAccount" | "revokeAuthorization">;
+    } = { linkedPlatformAuthorizations: { listForAccount: initialList, revokeAuthorization } };
+    const app = buildPlatformApiApp(createEmptyRuntime({ identity }), {
+      resolveActor: async () => platformActor([]),
+    });
+    identity.linkedPlatformAuthorizations = linkedPlatformAuthorizations;
+
+    const response = await app.request("/ucp/oauth/authorizations");
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ authorizations: [] });
+    expect(initialList).not.toHaveBeenCalled();
+    expect(listForAccount).toHaveBeenCalledWith("acc_1");
+
+    const revoke = await app.request("/ucp/oauth/authorizations/grant_synthetic/revoke", { method: "POST" });
+    expect(revoke.status).toBe(200);
+    await expect(revoke.json()).resolves.toEqual({ revoked: false });
+    expect(revokeAuthorization).toHaveBeenCalledWith(
+      expect.objectContaining({ authorizationId: "grant_synthetic", accountId: "acc_1" }),
+    );
   });
 
   it("names the same authorization-server issuer through the trusted public-origin resolver", async () => {
@@ -1217,6 +1765,50 @@ describe("platform api app wiring", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true });
     expect(resolveActor).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses only Auth's bootstrap tenant for an internal Identity route after the credential check", async () => {
+    const resolveActor = vi.fn(async () => platformActor([]));
+    const route = vi.fn((c: Context<TenantContextEnv>) =>
+      c.json({ actor: c.var.actor, tenantId: c.var.context?.tenantId }),
+    );
+    const router = new Hono<TenantContextEnv>();
+    router.post("/internal/auth/probe", route);
+    const module = {
+      contextName: "identity",
+      apiMounts: [{ mountPath: "/api/identity", kind: "primary", requiresAuth: true }],
+      buildApis: () => [{ mountPath: "/api/identity", contextMountOrdinal: 1, router }],
+      projectionHandlerSets: () => [],
+    };
+    const readBootstrapTenant = vi.fn(() => "tenant_auth");
+    const identity = Object.defineProperty({}, "bootstrapTenantId", { get: readBootstrapTenant });
+    const runtime: Parameters<typeof buildPlatformApiApp>[0] = createEmptyRuntime({ auth: { identity } });
+    const app = buildPlatformApiApp(
+      {
+        ...runtime,
+        mountedContexts: [{ contextName: "identity", mountRole: "active", module, services: {} }],
+      } as never,
+      { internalAuthSecret: "synthetic-internal-secret", resolveActor },
+    );
+
+    for (const credential of [undefined, "incorrect"]) {
+      const denied = await app.request("/api/identity/internal/auth/probe", {
+        method: "POST",
+        headers: credential ? { [PLATFORM_INTERNAL_AUTH_HEADER]: credential } : undefined,
+      });
+      expect(denied.status).toBe(401);
+    }
+    expect(route).not.toHaveBeenCalled();
+    expect(readBootstrapTenant).not.toHaveBeenCalled();
+
+    const admitted = await app.request("/api/identity/internal/auth/probe", {
+      method: "POST",
+      headers: { [PLATFORM_INTERNAL_AUTH_HEADER]: "synthetic-internal-secret" },
+    });
+    expect(admitted.status).toBe(200);
+    await expect(admitted.json()).resolves.toEqual({ actor: null, tenantId: "tenant_auth" });
+    expect(readBootstrapTenant).toHaveBeenCalledOnce();
+    expect(resolveActor).not.toHaveBeenCalled();
   });
 
   it.each(["session", "admin/session"])("waits for fresh Auth projections at %s", async (path) => {
@@ -2079,6 +2671,7 @@ describe("platform api app wiring", () => {
             recordPaymentStarted: vi.fn(),
             recordOfferSubmitted: vi.fn(),
             getSession,
+            getPaymentSummary: vi.fn(async () => null),
             getLastRecordedQuote: vi.fn(async () => null),
             projectionHandlerSets: [],
           },
@@ -2202,6 +2795,8 @@ describe("platform api app wiring", () => {
       recordPaymentStarted: vi.fn(),
       recordOfferSubmitted: vi.fn(),
       getSession: vi.fn(),
+      getPaymentSummary: vi.fn(async () => null),
+      getLastRecordedQuote: vi.fn(async () => null),
       projectionHandlerSets: [],
     };
     const app = buildPlatformApiApp(

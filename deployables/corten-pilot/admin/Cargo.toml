@@ -22,7 +22,6 @@ tracing.workspace = true
 ulid.workspace = true
 
 [dev-dependencies]
-tracing-subscriber.workspace = true
 axum.workspace = true
 http-body-util.workspace = true
 tokio = { workspace = true, features = ["net"] }

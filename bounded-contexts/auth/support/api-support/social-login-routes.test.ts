@@ -233,13 +233,13 @@ afterEach(() => {
 });
 
 describe("social login routes", () => {
-  it("does not select the admin journey from the generic start", async () => {
+  it("keeps the incumbent Google Workspace start through the API-first release", async () => {
     const services = createServices({});
     const response = await buildApp(services).request("/social/google/start?journey=admin&returnTo=/catalog");
 
     expect(response.status).toBe(302);
     expect(services.socialLoginProviders[0]!.createAuthorizationUrl).toHaveBeenCalledWith(
-      expect.objectContaining({ hostedDomain: undefined }),
+      expect.objectContaining({ hostedDomain: "chasesets.com" }),
     );
   });
   it.each([...UNSAFE_AUTH_PATHS, ...VALID_AUTH_PATHS])(

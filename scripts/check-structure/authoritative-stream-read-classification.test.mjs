@@ -122,7 +122,7 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
         "bounded-contexts/platform-operations/features/support-requests/api/participant-store-matrix.test-data.ts",
         "CANONICAL",
       ],
-      ["bounded-contexts/pricing/support/runtime-support/pricing-health-browser-seed.ts", "CANONICAL"],
+      ["bounded-contexts/pricing/features/pricing-health/read-model/pricing-health-browser-seed.ts", "CANONICAL"],
       ["contracts/event-core/complete-stream.ts", "HELPER"],
       ["infrastructure/bounded-context-runtime/subscriptions.ts", "CANONICAL"],
       ["infrastructure/bounded-context-runtime/subscriptions.ts", "CANONICAL"],

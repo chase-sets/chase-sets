@@ -17,7 +17,7 @@ import {
 } from "../../repricing-engine/api/health-summary";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
 import { dryRunBody, dryRunContext } from "../../repricing-engine/tests/dry-run-fixture";
-import { projectSyntheticPricingHealthPolicy } from "../../../support/runtime-support/pricing-health-browser-seed";
+import { projectSyntheticPricingHealthPolicy } from "../read-model/pricing-health-browser-seed";
 
 export const comparisonNow = "2026-10-20T00:00:00.000Z";
 export const comparisonPolicyId = "rpp_synthetic_comparison";

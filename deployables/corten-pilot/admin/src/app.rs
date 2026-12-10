@@ -49,9 +49,12 @@ impl Config {
     }
 }
 
-/// Preserve the requested address. Each sign-in method handles its own return destination.
+/// The pilot's sign-in, coming back to the screen the request was for: the path's section and
+/// screen (`/catalog/dimensions` for `/catalog/dimensions/dim_1/edit`), as admin-web returns.
 pub(crate) fn sign_in_at(path: &str) -> Option<corten::http::Uri> {
-    crate::sign_in::url::SignIn { ask: crate::sign_in::Ask::back_to(path) }.href().parse().ok()
+    let page: String = path.split('/').filter(|s| !s.is_empty()).take(2).map(|s| format!("/{s}")).collect();
+    let page = if page.is_empty() { "/".to_owned() } else { page };
+    crate::sign_in::url::SignIn { ask: crate::sign_in::Ask::back_to(&page) }.href().parse().ok()
 }
 
 /// admin-web's origin (`ADMIN_WEB_ORIGIN`), for sign-in and the admin pages the pilot links to.
