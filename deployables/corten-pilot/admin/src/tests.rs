@@ -1485,14 +1485,21 @@ async fn ordinary_google_callback_without_workspace_proof_keeps_the_web_fallback
 #[tokio::test]
 async fn google_workspace_goes_through_auth_and_comes_back_to_the_pages_origin() {
     let pilot = Pilot::new().await;
-    let start = "/api/auth/admin/pilot/social/google/start?journey=link&returnTo=%2Fcatalog&extra=discard";
-    let (status, headers, _) = pilot.send(get(start, None)).await;
+    const START: &str = "/api/auth/admin/pilot/social/google/start";
+    let (_, redirect, _) = pilot.send(get(BOUND_PAGE, None)).await;
+    let sign_in = redirect[header::LOCATION].to_str().unwrap();
+    let (status, _, html) = pilot.send(get(sign_in, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let start = html.split_once(&format!("href=\"{START}?")).unwrap().1.split('"').next().unwrap();
+    assert_eq!(start, format!("returnTo={}", crate::api::segment(BOUND_PAGE)));
+    let href = format!("{START}?{start}");
+    let (status, headers, _) = pilot.send(get(&format!("{href}&journey=link&extra=discard"), None)).await;
     assert_eq!(status, StatusCode::FOUND, "not followed here: {headers:?}");
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.ends_with("back=http://localhost:7790/api/auth/social/google/callback"), "back to the page's origin: {to}");
     let sent = pilot.calls_to("/api/auth/admin/pilot/social/").pop().unwrap();
     assert_eq!(sent.method, Method::GET);
-    assert_eq!(sent.path, "/api/auth/admin/pilot/social/google/start?returnTo=%2Fcatalog");
+    assert_eq!(sent.path, href);
     assert_eq!(sent.headers[header::HOST.as_str()], "localhost:7790");
     let (status, _, _) = pilot.send(get("/api/auth/admin/pilot/social/google/start?journey=admin", None)).await;
     assert_eq!(status, StatusCode::FOUND);
