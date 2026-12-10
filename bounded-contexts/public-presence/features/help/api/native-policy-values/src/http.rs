@@ -2,9 +2,9 @@ use crate::{
     CACHE_CONTROL, CommercialTermsPolicy, OwnedPolicyWindows, PlatformOperationsPolicy,
     PublicPolicyReadError, SettlementPolicy, read,
 };
-use corten::http::{Body, HeaderValue, Response, StatusCode, header};
+use corten::http::{HeaderValue, StatusCode, header};
 use corten::prelude::get;
-use corten::{App, Route, Routes};
+use corten::{App, Json, JsonResponse, Route, Routes};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ where
     })
 }
 
-fn respond(result: Result<Value, PublicPolicyReadError>) -> Response {
+fn respond(result: Result<Value, PublicPolicyReadError>) -> JsonResponse {
     let (status, value) = match result {
         Ok(value) => (StatusCode::OK, value),
         Err(PublicPolicyReadError::ValidationFailed { message, .. }) => (
@@ -53,12 +53,7 @@ fn respond(result: Result<Value, PublicPolicyReadError>) -> Response {
             json!({"error":{"code":"internal_error","message":"Internal server error."}}),
         ),
     };
-    let mut response = Response::new(Body::from(value.to_string()));
-    *response.status_mut() = status;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
+    let mut response = Json(value).with_status(status);
     if status == StatusCode::OK {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
