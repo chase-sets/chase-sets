@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { Hono } from "hono";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
@@ -5,6 +7,7 @@ import { createCatalogIntegrationRolloutControlPolicy } from "../governance/cata
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import type { SourceObservationRouteServices } from "../route";
 import { createCatalogScopeSyncStateRuntime } from "../source-observation-catalog-sync-run-runtime";
+import { isDurableJobClaimExpired } from "../source-observation-job-serialization";
 import {
   staticCatalogProviderIntegrationProfileVersions,
   type CatalogSyncRunChildJobLink,
@@ -264,3 +267,83 @@ describe("mounted Catalog sync-run read", () => {
     },
   );
 });
+
+const publicRunProbe = process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_BINARY;
+
+it.skipIf(!publicRunProbe)(
+  "matches the mounted authorized Catalog sync-run responses from the same durable records",
+  async () => {
+    if (!publicRunProbe || !isAbsolute(publicRunProbe)) throw new Error("Expected an absolute native parity binary.");
+    const settled = parent(link("reused-settled-child-job"));
+    const active = parent(link("reused-active-child-job"));
+    const partial = { ...child, result: { ...childResult, failed: 1 } };
+    const empty = { ...parent(), result: null };
+    const queued = {
+      ...child,
+      status: "queued" as const,
+      progress: { ...child.progress, phase: "queued" as const, completed: 0, total: 0 },
+    };
+    const expired = {
+      ...child,
+      status: "running" as const,
+      progress: { ...child.progress, phase: "processing" as const },
+    };
+    const sealed = {
+      ...child,
+      status: "running" as const,
+      payload: {
+        ...child.payload,
+        scope: {
+          ...child.payload.scope,
+          execution: "extension-sealed-products" as const,
+          setName: "  Exact name  ",
+          provider: "\uFEFFtcgdex ",
+        },
+      },
+      progress: { ...child.progress, phase: "waiting-for-extension" as const },
+    };
+    const foreign = { ...child, eventContext: otherOwner, errorMessage: "foreign fixture detail" };
+    const cases = [
+      [parent(), child, 200],
+      [parent(), partial, 200],
+      [active, queued, 200],
+      [parent(), expired, 200],
+      [parent(), sealed, 200],
+      [settled, null, 200],
+      [settled, foreign, 200],
+      [active, foreign, 200],
+      [empty, null, 200],
+      [{ ...empty, status: "failed" }, null, 200],
+      [{ ...parent(), eventContext: otherOwner }, child, 404],
+      [{ ...parent(), jobKind: "import" }, child, 404],
+      [null, child, 404],
+    ] as const;
+    for (const [storedParent, storedChild, status] of cases) {
+      const { app } = mount(storedParent, storedChild);
+      const response = await app.request(path);
+      expect(response.status).toBe(status);
+      const reply = await response.json();
+      const native = JSON.parse(
+        execFileSync(publicRunProbe, {
+          input: JSON.stringify({
+            run_id: runId,
+            tenant: context.tenantId,
+            account: context.audit.forAccountId,
+            user: context.audit.performedByUserId,
+            parent: storedParent,
+            child: storedChild && {
+              id: storedChild.jobId,
+              record: storedChild,
+              lease_expired: isDurableJobClaimExpired(storedChild),
+            },
+          }),
+          encoding: "utf8",
+          env: {},
+          timeout: 5_000,
+          maxBuffer: 64 * 1024,
+        }),
+      );
+      expect(native).toStrictEqual(status === 200 ? reply : null);
+    }
+  },
+);

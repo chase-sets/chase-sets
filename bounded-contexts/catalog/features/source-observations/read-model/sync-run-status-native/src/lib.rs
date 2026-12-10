@@ -3,6 +3,7 @@
 //! This reducer does not fetch jobs, authorize a read, or dispatch providers.
 
 pub mod linked_run;
+pub mod public_run;
 
 const OPERATOR_CANCELLED: &str = "Operator cancelled provider import job.";
 

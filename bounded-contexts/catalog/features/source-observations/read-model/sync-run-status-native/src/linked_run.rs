@@ -33,6 +33,13 @@ impl<'a> RunOwner<'a> {
             user,
         }
     }
+
+    pub(crate) fn matches(&self, tenant: &str, account: &str, user: &str) -> bool {
+        !self.tenant.is_empty()
+            && !self.account.is_empty()
+            && !self.user.is_empty()
+            && (self.tenant, self.account, self.user) == (tenant, account, user)
+    }
 }
 
 pub struct LinkedRunQuery<'a>([&'a str; 5]);
