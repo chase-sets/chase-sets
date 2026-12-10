@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { describe, expect, it, vi } from "vitest";
 import {
   listSourceObservationIntegrationScopes,
@@ -10,6 +11,7 @@ import type { SourceObservationRouteServices } from "../route";
 import { buildApp, viewOnlyActor } from "./route-test-harness";
 
 const binary = process.env.CATALOG_INTEGRATION_SCOPE_SUMMARY_PARITY_BINARY;
+const wireBinary = process.env.CATALOG_INTEGRATION_SCOPE_SUMMARY_WIRE_BINARY;
 const path = "/source-observations/integration-scopes";
 const row = {
   provider_key: "tcgdex",
@@ -137,6 +139,77 @@ describe("Catalog integration scope summary", () => {
       expect(actual[index]!.statement.sql.replace(/\s+/gu, " ").trim(), result.name).toBe(sql);
       expect(actual[index]!.statement.values, result.name).toStrictEqual(values);
       expect(actual[index]!.body, result.name).toStrictEqual(body);
+    }
+  });
+
+  it.skipIf(wireBinary === undefined)("matches the detached Corten HTTP route against mounted Hono", async () => {
+    if (!wireBinary || !isAbsolute(wireBinary))
+      throw new Error("Expected an absolute Catalog scope summary wire binary path.");
+    const view = ["catalog.view"] as const;
+    const inputs = [
+      ...cases.map(({ query, rows }) => ({ query, rows, method: "GET", permissions: view })),
+      {
+        query: "?%70rovider=tcg+dex&provider=ignored&setId=%FF-x-%41%25",
+        rows: [],
+        method: "GET",
+        permissions: view,
+      },
+      { query: "?setId=SET", rows: [row], method: "HEAD", permissions: view },
+      ...["GET", "HEAD"].flatMap((method) => [
+        { query: "", rows: [], method, permissions: null },
+        { query: "", rows: [], method, permissions: ["catalog.manage"] },
+      ]),
+      { query: "", rows: null, method: "GET", permissions: view },
+    ];
+    const native = JSON.parse(
+      execFileSync(wireBinary, [], {
+        input: JSON.stringify(inputs),
+        encoding: "utf8",
+        timeout: 10_000,
+        maxBuffer: 256 * 1024,
+      }),
+    ) as {
+      status: number;
+      contentType: string | null;
+      body: unknown;
+      statement: { sql: string; values: unknown } | null;
+    }[];
+    expect(native).toHaveLength(inputs.length);
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const [index, { query: input, rows, method, permissions }] of inputs.entries()) {
+        const { app, query } = mount(rows ?? [], permissions ? { permissions } : null);
+        app.onError(errorHandler);
+        if (rows === null) query.mockRejectedValueOnce(new Error("synthetic private storage detail"));
+        const response = await app.request(path + input, {
+          method,
+          headers: { "x-catalog-permission": "catalog.view" },
+        });
+        const raw = await response.text();
+        const seen = native[index]!;
+        const label = `${method} ${input} case ${index}`;
+        expect(seen.status, label).toBe(response.status);
+        expect(seen.contentType?.split(";")[0], label).toBe(response.headers.get("content-type")?.split(";")[0]);
+        expect(seen.body, label).toStrictEqual(raw === "" ? null : JSON.parse(raw));
+        if (method === "HEAD") expect(raw, label).toBe("");
+        if (rows === null) {
+          expect(response.status).toBe(500);
+          expect(raw).not.toContain("synthetic private storage detail");
+        }
+        if (!permissions?.includes("catalog.view")) {
+          expect(response.status).toBe(permissions ? 403 : 401);
+          expect(query).not.toHaveBeenCalled();
+          expect(seen.statement, label).toBeNull();
+        } else {
+          expect(query).toHaveBeenCalledOnce();
+          const [sql, values] = query.mock.calls[0]!;
+          expect(seen.statement?.sql.replace(/\s+/gu, " ").trim(), label).toBe(sql.replace(/\s+/gu, " ").trim());
+          expect(seen.statement?.values, label).toStrictEqual(values);
+        }
+      }
+    } finally {
+      logged.mockRestore();
     }
   });
 });
