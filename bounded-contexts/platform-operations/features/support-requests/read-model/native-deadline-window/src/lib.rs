@@ -6,7 +6,7 @@ use chase_sets_native_fresh_policy_window::{
     resolve_fresh_window,
 };
 use serde_json::{Map, Value, json};
-use std::future::Future;
+use std::{fmt, future::Future};
 
 pub const POLICY_KEY: &str = "platform-operations.support-deadlines";
 const MIN: u16 = 4;
@@ -29,6 +29,36 @@ pub enum DecodeError {
     StructuralSellerNull(&'static str),
     SupportHours(&'static str),
     CompiledOpenWindow(&'static str),
+    Coercion,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAnObject => out.write_str("Support deadline policy value must be an object."),
+            Self::MissingFlow(name) => write!(
+                out,
+                "Support deadline policy value is missing an entry for '{name}'."
+            ),
+            Self::SellerHours(name) => write!(
+                out,
+                "'{name}' seller response hours must be a whole number of hours between 4 and 336."
+            ),
+            Self::StructuralSellerNull(name) => write!(
+                out,
+                "'{name}' has no seller-response phase; its seller response hours must stay null (a structural property of the flow, not a tunable dial)."
+            ),
+            Self::SupportHours(name) => write!(
+                out,
+                "'{name}' support review hours must be a whole number of hours between 4 and 336."
+            ),
+            Self::CompiledOpenWindow(name) => write!(
+                out,
+                "'{name}' post-delivery open window is compiled flow behavior."
+            ),
+            Self::Coercion => out.write_str("Cannot convert object to primitive value"),
+        }
+    }
 }
 
 pub type PublicDeadlineValue = Map<String, Value>;
@@ -56,15 +86,17 @@ pub fn decode(raw: Value) -> Result<PublicDeadlineValue, DecodeError> {
                 .ok_or(DecodeError::MissingFlow(name))?;
             let raw_seller = row.get("sellerResponseHours");
             let seller = if flow.seller.is_some() {
-                Some(hours(raw_seller).ok_or(DecodeError::SellerHours(name))?)
+                Some(checked_hours(raw_seller, DecodeError::SellerHours(name))?)
             } else {
                 if raw_seller.is_some_and(|value| !value.is_null()) {
                     return Err(DecodeError::StructuralSellerNull(name));
                 }
                 None
             };
-            let support =
-                hours(row.get("supportReviewHours")).ok_or(DecodeError::SupportHours(name))?;
+            let support = checked_hours(
+                row.get("supportReviewHours"),
+                DecodeError::SupportHours(name),
+            )?;
             if let Some(stored) = row.get("postDeliveryOpenWindowDays") {
                 let matches_compiled = match flow.open {
                     Some(days) => stored.as_f64() == Some(f64::from(days)),
@@ -77,6 +109,20 @@ pub fn decode(raw: Value) -> Result<PublicDeadlineValue, DecodeError> {
             Ok((name.into(), value(flow, seller, support)))
         })
         .collect()
+}
+
+fn checked_hours(value: Option<&Value>, invalid: DecodeError) -> Result<u16, DecodeError> {
+    fn cannot_coerce(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => object.contains_key("toString"),
+            Value::Array(items) => items.iter().any(cannot_coerce),
+            _ => false,
+        }
+    }
+    if value.is_some_and(cannot_coerce) {
+        return Err(DecodeError::Coercion);
+    }
+    hours(value).ok_or(invalid)
 }
 
 /// The incumbent uses JavaScript Number(). Only an integer between MIN and

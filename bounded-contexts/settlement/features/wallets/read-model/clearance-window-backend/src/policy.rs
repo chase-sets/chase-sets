@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt};
 
 const MAX_CLEARANCE_DAYS: u8 = 30;
 const MONEY_AMOUNT_MAX_CENTS: u64 = 999_999_999_999;
@@ -28,17 +28,54 @@ pub enum DecodeError {
     ExtendedDays,
     ExtendedBeforeBase,
     Threshold,
+    Coercion,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Object => "Settlement clearance policy value must be an object.",
+            Self::BaseDays => {
+                "Base clearance days must be a whole number of days between 0 and 30."
+            }
+            Self::ExtendedDays => {
+                "Extended clearance days must be a whole number of days between 0 and 30."
+            }
+            Self::ExtendedBeforeBase => {
+                "Extended clearance days must be at least the base clearance days."
+            }
+            Self::Threshold => "High-value threshold amount must be a valid decimal.",
+            Self::Coercion => "Cannot convert object to primitive value",
+        })
+    }
+}
+
+// A JSON own property can shadow the inherited JS toString method.
+// Array.join coerces every item before the result can fail numeric validation.
+fn cannot_coerce(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => object.contains_key("toString"),
+        Value::Array(items) => items.iter().any(cannot_coerce),
+        _ => false,
+    }
 }
 
 pub fn decode(raw: Value) -> Result<ClearancePolicy, DecodeError> {
     let row = raw.as_object().ok_or(DecodeError::Object)?;
-    let base = days(row.get("baseClearanceDays")).ok_or(DecodeError::BaseDays)?;
-    let extended = days(row.get("extendedClearanceDays")).ok_or(DecodeError::ExtendedDays)?;
+    let field = |key| {
+        let value = row.get(key);
+        if value.is_some_and(cannot_coerce) {
+            Err(DecodeError::Coercion)
+        } else {
+            Ok(value)
+        }
+    };
+    let base = days(field("baseClearanceDays")?).ok_or(DecodeError::BaseDays)?;
+    let extended = days(field("extendedClearanceDays")?).ok_or(DecodeError::ExtendedDays)?;
     if extended < base {
         return Err(DecodeError::ExtendedBeforeBase);
     }
-    let threshold = row
-        .get("highValueThresholdAmount")
+    let threshold = field("highValueThresholdAmount")?
         .and_then(primitive_text)
         .and_then(|text| normalize_threshold(&text))
         .ok_or(DecodeError::Threshold)?;
