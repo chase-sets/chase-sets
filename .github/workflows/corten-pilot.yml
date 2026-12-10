@@ -1,24 +1,13 @@
 name: Corten Pilot
 
-# The Corten pilot (deployables/corten-pilot) is a Cargo workspace of Rust apps; its admin, marketplace
-# and public apps serve production. This workflow is advisory: it is not a required status check (main requires only
-# "PR Required"), the delivery loop waits only on required checks, and it does not run in the merge
-# queue, so it never blocks a merge. Platform PR's Corten Pilot Check runs the same steps (the
-# corten-pilot-check action) as a required gate when a change touches the pilot's admin, marketplace,
-# platform or public code, its Cargo files or its export, and in the merge queue.
-#
-# It runs on every pull request and every push to main, except changes to documentation alone, so
-# drift between main and the pilot shows up on the PR that causes it rather than days later. The
-# pilot's export reads the React apps' text, nav and tokens through their TypeScript imports, which
-# reach most of the workspace, so a path list would miss causes. A failure caused by a change
-# elsewhere is noted on that PR and fixed by the pilot's owner (deployables/corten-pilot/AGENTS.md).
-# A pull request that touches only the paths the required gate selects runs that gate alone.
+# The Pilot exporter reads transitive workspace inputs beyond the required
+# Platform PR Pilot gate. Keep advisory coverage on other changes and skip
+# the expensive action when Platform PR already selects it for the same PR.
 on:
   pull_request:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
-      # Selected by Platform PR's required Corten Pilot Check (scripts/change-scope.mjs).
       - "deployables/corten-pilot/admin/**"
       - "deployables/corten-pilot/marketplace/**"
       - "deployables/corten-pilot/platform/**"
@@ -53,5 +42,38 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          # Include the synthetic PR merge commit's first parent, not the entire history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Check whether Platform PR already covers the Pilot
+        id: platform-pilot
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          import { resolveChangeScope } from "./scripts/change-scope.mjs";
+
+          const { scope, fallbackReason } = resolveChangeScope(process.env.PR_BASE, process.env.PR_HEAD, {
+            firstParent: true,
+          });
+          if (!fallbackReason && scope.cortenPilotCheckRequired) {
+            appendFileSync(process.env.GITHUB_OUTPUT, "required=true\n");
+            console.log("Skipping the advisory action: Platform PR selects the required Pilot check.");
+          }
+          NODE
 
       - uses: ./.github/actions/corten-pilot-check
+        if: steps.platform-pilot.outputs.required != 'true'
