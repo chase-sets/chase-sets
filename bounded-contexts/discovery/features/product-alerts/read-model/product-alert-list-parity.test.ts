@@ -1,15 +1,17 @@
-import { execFileSync } from "node:child_process";
-import { isAbsolute } from "node:path";
 import { t } from "@chase-sets/localization";
 import { expect, it } from "vitest";
 import {
   type Actor,
   admitProductAlertListPlan,
   listOwner,
+  productAlertFixtureDatabase,
   productAlertListBinary,
-  productAlertListWireRows,
+  productAlertListDatabaseConfig,
+  productAlertListWireBinary,
+  requestCortenProductAlertList,
   requestIncumbentProductAlertList,
   runProductAlertListFixture,
+  runCortenProductAlertList,
   runRustProductAlertList,
 } from "./product-alert-list-parity.test-support";
 import { listProductAlerts } from "./queries";
@@ -106,33 +108,15 @@ it.skipIf(!binary)("matches the mounted Discovery Product Alert list contract in
   expect(recorded).toEqual([{ sql: plan.sql, params: ["acc_owner", false] }]);
 });
 
-const wireBinary = process.env.DISCOVERY_PRODUCT_ALERT_LIST_WIRE_BINARY;
+const wireBinary = productAlertListWireBinary;
 
 it.skipIf(wireBinary === undefined)(
   "matches the incumbent Product Alert GET/HEAD through the detached Corten router",
   async () => {
-    if (!wireBinary || !isAbsolute(wireBinary) || /^[/\\]{2}/u.test(wireBinary)) {
-      throw new Error("Expected an absolute local Product Alert Corten probe.");
-    }
+    if (!wireBinary) throw new Error("Expected an absolute local Product Alert Corten probe.");
     const rows = listRows();
-    const request = (actor: Actor | null, method: string, selected: typeof rows, failRead = false) =>
-      JSON.parse(
-        execFileSync(wireBinary, [], {
-          env: {},
-          input: JSON.stringify({
-            actor,
-            method,
-            rows: productAlertListWireRows(selected),
-            failRead,
-            signIn: t("discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts"),
-            forbidden: t("discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts"),
-          }),
-          encoding: "utf8",
-          maxBuffer: 256 * 1024,
-          timeout: 10_000,
-          stdio: ["pipe", "pipe", "pipe"],
-        }),
-      ) as { status: number; contentType: string | null; body: string; calls: unknown[] };
+    const request = (actor: Actor | null, method: "GET" | "HEAD" | "POST", selected: typeof rows, failRead = false) =>
+      requestCortenProductAlertList(wireBinary, actor, method, selected, failRead);
 
     for (const [actor, method, status, selected] of [
       [null, "GET", 401, rows],
@@ -165,6 +149,21 @@ it.skipIf(wireBinary === undefined)(
     }
 
     const one = rows[0]!;
+    const verifiedReads: unknown[] = [];
+    const read = {
+      query: async (sql: string, params: unknown[]) => {
+        verifiedReads.push({ sql, params });
+        return { rows };
+      },
+    } as never;
+    const throughPort = await runCortenProductAlertList(wireBinary, read, listOwner, "GET");
+    expect(throughPort).toStrictEqual(request(listOwner, "GET", rows));
+    expect(verifiedReads).toStrictEqual(throughPort.calls);
+    await expect(
+      runCortenProductAlertList(wireBinary, read, { ...listOwner, permissions: [] }, "GET"),
+    ).rejects.toThrow("Expected exactly one Product Alert Corten read");
+    expect(verifiedReads).toHaveLength(1);
+
     for (const response of [
       request(listOwner, "GET", [{ ...one, account_id: "acc_wrong" }]),
       request(listOwner, "GET", [{ ...one, status: "deleted" }]),
@@ -199,4 +198,32 @@ it.skipIf(!binary)("admits only the fixed Product Alert select and resolved-acco
   expect(() => admitProductAlertListPlan(plan, { ...listOwner, permissions: [] })).toThrow(
     "Refused non-incumbent Product Alert list",
   );
+});
+
+it("selects PostgreSQL parity only for an explicit marked disposable fixture", () => {
+  const marker = "b".repeat(64);
+  const target = `postgres://${productAlertFixtureDatabase}:${"a".repeat(64)}@127.0.0.1:15432/${productAlertFixtureDatabase}`;
+  const executable = process.platform === "win32" ? "C:/fixture/list_wire.exe" : "/fixture/list_wire";
+  expect(productAlertListDatabaseConfig(undefined, undefined, executable)).toBeUndefined();
+  expect(productAlertListDatabaseConfig(target, marker, executable)).toEqual({
+    url: target,
+    marker: `product-alert-list-parity:${marker}`,
+    binary: executable,
+  });
+  for (const [url, nonce, binaryPath] of [
+    [undefined, marker, executable],
+    [target, undefined, executable],
+    [target, "wrong", executable],
+    [target, marker, undefined],
+    [target, marker, "//remote/list_wire"],
+    [target.replace("127.0.0.1", "localhost"), marker, executable],
+    [target.replace("15432", "5432"), marker, executable],
+    [target.replace("15432", "65536"), marker, executable],
+    [target.replace(`/${productAlertFixtureDatabase}`, "/postgres"), marker, executable],
+    [target + "?application_name=parity", marker, executable],
+  ]) {
+    expect(() => productAlertListDatabaseConfig(url, nonce, binaryPath)).toThrow(
+      "Expected complete disposable Product Alert list parity opt-in",
+    );
+  }
 });
