@@ -1,31 +1,12 @@
-import { execFileSync } from "node:child_process";
-import { isAbsolute } from "node:path";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import { expect, it, vi } from "vitest";
-import type { SourceObservationRouteServices } from "../route";
-import {
-  createSourceObservationBulkReviewJobRuntime,
-  type SourceObservationBulkReviewJobRuntimeDeps,
-} from "../source-observation-bulk-review-job-runtime";
-import {
-  createSourceObservationMergeCandidateBulkJobRuntime,
-  type SourceObservationMergeCandidateBulkJobRuntimeDeps,
-} from "../source-observation-merge-candidate-bulk-job-runtime";
-import { buildApp, context, viewOnlyActor } from "./route-test-harness";
+import { bulkStatusProbePath, mountBulkStatus, observeBulkStatus } from "./bulk-review-status-parity.test-support";
+import { context, viewOnlyActor } from "./route-test-harness";
 
-const binary = process.env.CATALOG_OBSERVATION_BULK_STATUS_PARITY_BINARY;
-if (binary !== undefined && (!isAbsolute(binary) || /^[/\\]{2}/u.test(binary))) {
-  throw new Error("Bulk status parity requires a local absolute probe path.");
-}
+const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_STATUS_PARITY_BINARY);
 const id = " fixture'/opaque ";
 const url = "/source-observations/bulk-jobs/" + encodeURIComponent(id);
 const at = new Date("2026-12-01T04:03:02.123Z");
-const tables = {
-  jobsTable: "catalog_source_observation_bulk_review_jobs",
-  eventsTable: "catalog_source_observation_bulk_review_job_events",
-  notifyChannel: "catalog_source_observation_durable_job_events",
-};
 
 const row = {
   job_id: id,
@@ -115,39 +96,7 @@ function mount(replies: readonly unknown[], actor = viewOnlyActor) {
       return { rows: selected === null ? [] : [selected], rowCount: selected === null ? 0 : 1 };
     }),
   };
-  const store = createPostgresDurableJobStore(db, tables);
-  // Leave write ports uninstalled; the fixture calls the actual owner readers
-  // and the actual durable store with a recording read-only driver substitute.
-  const observation = createSourceObservationBulkReviewJobRuntime({
-    deps: { db },
-    bulkReviewJobStore: store,
-    promotionReapply: {},
-  } as unknown as SourceObservationBulkReviewJobRuntimeDeps).services;
-  const candidate = createSourceObservationMergeCandidateBulkJobRuntime({
-    deps: { db },
-    jobStore: store,
-  } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
-  const services = {
-    getBulkReviewJob: observation.getBulkReviewJob,
-    getCatalogMergeCandidateBulkJob: candidate.getCatalogMergeCandidateBulkJob,
-  } satisfies Pick<SourceObservationRouteServices, "getBulkReviewJob" | "getCatalogMergeCandidateBulkJob">;
-  return { app: buildApp(services as SourceObservationRouteServices, undefined, actor), reads };
-}
-
-function probe(executable: string, rows: readonly unknown[]): unknown {
-  try {
-    return JSON.parse(
-      execFileSync(executable, [], {
-        env: {},
-        encoding: "utf8",
-        timeout: 5_000,
-        maxBuffer: 128 * 1024,
-        input: JSON.stringify({ id, owner: context, rows }),
-      }),
-    );
-  } catch {
-    throw new Error("Bulk status probe did not return one valid bounded frame.");
-  }
+  return { app: mountBulkStatus(db, actor), reads };
 }
 
 it("denies a missing Catalog permission before either job-family lookup", async () => {
@@ -270,5 +219,5 @@ it.skipIf(!binary).each([
   if (status === 404)
     expect(await response.json()).toEqual({ error: { code: "not_found", message: "Bulk job was not found." } });
   expect(mounted.reads.map((query) => query.parameters)).toEqual(rows.map(() => [id]));
-  expect(probe(binary, rows)).toStrictEqual({ status, body, reads: mounted.reads });
+  expect(observeBulkStatus(binary, id, rows)).toStrictEqual({ status, body, reads: mounted.reads });
 });
