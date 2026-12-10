@@ -259,7 +259,9 @@ it.skipIf(!binary)("admits each mounted Corten plan through the independently pi
       ] as const) {
         const parameters = [...expected.parameters];
         parameters[index] = value;
-        expect(() => admitRead({ sql: observed[0]!.sql, parameters }, expected)).toThrow("different statement or binding");
+        expect(() => admitRead({ sql: observed[0]!.sql, parameters }, expected)).toThrow(
+          "different statement or binding",
+        );
       }
     }
   }
