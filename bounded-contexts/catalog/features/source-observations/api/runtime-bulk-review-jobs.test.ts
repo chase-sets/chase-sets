@@ -93,7 +93,7 @@ describe("source observation runtime: bulk review jobs", () => {
     expect(harness.job.status).toBe("completed");
     expect(harness.job.progress).toMatchObject({ phase: "completed", total: 0, completed: 0 });
     expect(harness.job.result).toMatchObject({ requested: 0, deferred: 0, outcomes: [] });
-    expect(harness.appendedEvents).toHaveLength(1);
+    expect(harness.appendedEvents).toEqual([]);
   });
 
   it("reconciles terminal bulk review jobs whose stale parent total is no longer reachable", async () => {
