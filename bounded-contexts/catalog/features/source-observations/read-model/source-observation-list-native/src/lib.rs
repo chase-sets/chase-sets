@@ -1,5 +1,7 @@
 pub mod detail;
+pub mod evidence;
 pub mod merge_candidates;
+pub mod product_contents;
 
 const LIST_COLUMNS: &str = r#"observation_id,
        sync_run_id,
