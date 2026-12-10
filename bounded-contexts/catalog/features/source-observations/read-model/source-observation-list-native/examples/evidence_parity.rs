@@ -1,4 +1,7 @@
-use catalog_source_observation_list::{Parameter, detail, evidence, product_contents::Labels};
+use catalog_source_observation_list::{
+    Parameter, detail, evidence,
+    product_contents::{Labels, label_reads},
+};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -34,9 +37,13 @@ fn render(mut template: &str, parameters: &Value) -> String {
 }
 
 fn run(frame: Value) -> Option<Value> {
-    let labels = Labels {
-        content_types: serde_json::from_value(frame.get("contentTypes")?.clone()).ok()?,
-        inclusion_policies: serde_json::from_value(frame.get("inclusionPolicies")?.clone()).ok()?,
+    let labels = match frame.get("labelRows")? {
+        Value::Null => Labels::default(),
+        rows => Labels::from_projection_rows(
+            rows.get("contentTypes")?.as_array()?,
+            rows.get("inclusionPolicies")?.as_array()?,
+        )
+        .ok()?,
     };
     let id = frame.get("id")?.as_str()?;
     let select = detail::plan(id);
@@ -62,6 +69,7 @@ fn run(frame: Value) -> Option<Value> {
     (!untranslated.get()).then(|| {
         json!({
             "statement": { "sql": select.sql, "parameters": [bound_id] },
+            "labelStatements": label_reads().map(|read| json!({ "sql": read.sql, "parameters": [] })),
             "body": body,
         })
     })

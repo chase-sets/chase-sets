@@ -1,6 +1,6 @@
 //! Catalog Product Contents evidence, not the promotion command.
 
-use crate::query_text;
+use crate::{Select, query_text};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
@@ -8,6 +8,67 @@ use std::collections::{BTreeMap, HashSet};
 pub struct Labels {
     pub content_types: BTreeMap<String, String>,
     pub inclusion_policies: BTreeMap<String, String>,
+}
+
+/// The two Catalog projection reads used by the evidence label dependency.
+/// The observation must exist and be authorized before the host executes them.
+pub fn label_reads() -> [Select<'static>; 2] {
+    const COLUMNS: &str = r#"SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at"#;
+    [
+        "catalog_product_content_types",
+        "catalog_product_content_inclusion_policies",
+    ]
+    .map(|table| Select {
+        sql: format!("{COLUMNS}\n     FROM {table}\n     ORDER BY sort_order ASC, key ASC"),
+        parameters: vec![],
+    })
+}
+
+impl Labels {
+    pub fn from_projection_rows(
+        types: &[Value],
+        policies: &[Value],
+    ) -> Result<Self, InvalidContents> {
+        Ok(Self {
+            content_types: evidence_labels(types, "content_type_id")?,
+            inclusion_policies: evidence_labels(policies, "inclusion_policy_id")?,
+        })
+    }
+}
+
+fn evidence_labels(
+    rows: &[Value],
+    id_key: &str,
+) -> Result<BTreeMap<String, String>, InvalidContents> {
+    rows.iter()
+        .map(|row| {
+            let id = row[id_key].as_str().ok_or(InvalidContents)?;
+            let key = row["key"].as_str().ok_or(InvalidContents)?;
+            let display = &row["display_name"];
+            // Product Contents coerces legacy scalar JSON to an empty map.
+            // Valid stored maps prefer English, then the stored default locale.
+            let name = match display {
+                Value::Object(_) => {
+                    let values = display["values"].as_object().ok_or(InvalidContents)?;
+                    let value = values
+                        .get("en")
+                        .filter(|value| !value.is_null())
+                        .or_else(|| {
+                            let locale = display["defaultLocale"].as_str()?;
+                            values.get(locale).filter(|value| !value.is_null())
+                        });
+                    match value {
+                        Some(value) => value.as_str().ok_or(InvalidContents)?,
+                        None => "",
+                    }
+                }
+                Value::Array(_) => return Err(InvalidContents),
+                _ => "",
+            };
+            let label = if name.is_empty() { key } else { name };
+            Ok((id.to_owned(), label.to_owned()))
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -194,6 +255,30 @@ pub(crate) fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evidence_labels_preserve_preferred_name_and_legacy_fallbacks() {
+        let types = [
+            json!({"content_type_id":"pct", "key":"key", "display_name":{"defaultLocale":"ja","values":{"en":" Title ","ja":"Other"}}}),
+            json!({"content_type_id":"pct_legacy", "key":"legacy-key", "display_name":"old scalar"}),
+        ];
+        let policies = [
+            json!({"inclusion_policy_id":"pip", "key":"fallback", "display_name":{"defaultLocale":"ja","values":{"en":"","ja":"Not selected"}}}),
+            json!({"inclusion_policy_id":"pip_other", "key":"key", "display_name":{"defaultLocale":"ja","values":{"ja":"Stored default"}}}),
+        ];
+        let labels = Labels::from_projection_rows(&types, &policies).unwrap();
+        assert_eq!(labels.content_types["pct"], " Title ");
+        assert_eq!(labels.content_types["pct_legacy"], "legacy-key");
+        assert_eq!(labels.inclusion_policies["pip"], "fallback");
+        assert_eq!(labels.inclusion_policies["pip_other"], "Stored default");
+        assert!(
+            Labels::from_projection_rows(
+                &[json!({"content_type_id":"bad", "key":"key", "display_name":{}})],
+                &[]
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn an_invalid_line_container_does_not_become_an_empty_review() {

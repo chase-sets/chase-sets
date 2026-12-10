@@ -6,11 +6,18 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it, vi } from "vitest";
+import { catalogCatalogItemSchemaSql } from "../../../catalog-items/read-model/schema";
+import {
+  listProductContentInclusionPolicies,
+  listProductContentTypes,
+} from "../../../product-contents/read-model/queries";
+import { catalogProductContentsSchemaSql } from "../../../product-contents/read-model/schema";
 import { catalogScopeRegistrySchemaSql } from "../../../scope-registry/read-model/schema";
 import { getSourceObservationDetail } from "../../read-model/queries";
 import { catalogSourceObservationSchemaSql } from "../../read-model/schema";
 import type { SourceObservationRouteServices } from "../route";
-import { buildApp, viewOnlyActor } from "./route-test-harness";
+import { buildApp, manageActor, viewOnlyActor } from "./route-test-harness";
+import { observeEvidenceProbe } from "./source-observation-evidence-parity.test-support";
 import {
   admitListReadPair,
   listParityBinary,
@@ -22,19 +29,27 @@ import {
   type ListRead,
 } from "./source-observation-list-parity.test-support";
 
-function pairedParityConfig(url?: string, marker?: string, listBinary?: string, detailBinary?: string) {
+function combinedParityConfig(
+  url?: string,
+  marker?: string,
+  listBinary?: string,
+  detailBinary?: string,
+  evidenceBinary?: string,
+) {
   const list = listParityConfig(url, marker, listBinary);
   if (!list) return undefined;
   const detail = listParityBinary(detailBinary);
-  if (!detail) throw new Error("Catalog list/detail PostgreSQL parity requires both Rust probes.");
-  return { ...list, detail };
+  const evidence = listParityBinary(evidenceBinary);
+  if (!detail || !evidence) throw new Error("Catalog observation PostgreSQL parity requires all three Rust probes.");
+  return { ...list, detail, evidence };
 }
 
-const config = pairedParityConfig(
+const config = combinedParityConfig(
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_PG_URL,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_MARKER,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY,
   process.env.CATALOG_SOURCE_OBSERVATION_DETAIL_PARITY_BINARY,
+  process.env.CATALOG_SOURCE_OBSERVATION_EVIDENCE_PARITY_BINARY,
 );
 
 async function assertListParityDatabase(db: PgQueryable, marker: string) {
@@ -44,7 +59,9 @@ async function assertListParityDatabase(db: PgQueryable, marker: string) {
             pg_catalog.shobj_description(oid, 'pg_database') = $2 AS marked,
             pg_catalog.pg_get_userbyid(datdba) = current_user AS owned,
             pg_catalog.to_regnamespace('catalog_source_observation_list_parity') IS NULL
-              AND pg_catalog.to_regclass('public.catalog_source_observations') IS NULL AS empty
+              AND pg_catalog.to_regclass('public.catalog_source_observations') IS NULL
+              AND pg_catalog.to_regclass('public.catalog_product_content_types') IS NULL
+              AND pg_catalog.to_regclass('public.catalog_product_content_inclusion_policies') IS NULL AS empty
        FROM pg_catalog.pg_database
       WHERE datname = $1 AND datname = pg_catalog.current_database()`,
     [listParityDatabase, `catalog-source-observation-list-parity:${marker}`],
@@ -70,7 +87,7 @@ function admitDetailRead(frame: unknown, statements: readonly ListRead[], id: st
   return statement;
 }
 
-describe("Catalog list/detail parity admission", () => {
+describe("Catalog observation parity admission", () => {
   const executable = resolve("synthetic-probe");
   const marker = "1".repeat(64);
   const fakeUrl = `postgresql://${listParityDatabase}:fixture-only@127.0.0.1:38507/${listParityDatabase}`;
@@ -113,17 +130,24 @@ describe("Catalog list/detail parity admission", () => {
     }
   });
 
-  it("does not silently fall back to executing list only in the combined database case", () => {
+  it("does not silently fall back to an older pair in the combined database case", () => {
     const detail = resolve("synthetic-detail-probe");
-    expect(pairedParityConfig(undefined, undefined, executable, detail)).toBeUndefined();
-    expect(pairedParityConfig(fakeUrl, marker, executable, detail)).toEqual({
+    const evidence = resolve("synthetic-evidence-probe");
+    expect(combinedParityConfig(undefined, undefined, executable, detail, evidence)).toBeUndefined();
+    expect(combinedParityConfig(fakeUrl, marker, executable, detail, evidence)).toEqual({
       url: fakeUrl,
       marker,
       binary: executable,
       detail,
+      evidence,
     });
-    expect(() => pairedParityConfig(fakeUrl, marker, executable)).toThrow("both Rust probes");
-    expect(() => pairedParityConfig(fakeUrl, marker, executable, "relative-detail")).toThrow("absolute path");
+    expect(() => combinedParityConfig(fakeUrl, marker, executable, detail)).toThrow("all three Rust probes");
+    expect(() => combinedParityConfig(fakeUrl, marker, executable, undefined, evidence)).toThrow(
+      "all three Rust probes",
+    );
+    expect(() => combinedParityConfig(fakeUrl, marker, executable, detail, "relative-evidence")).toThrow(
+      "absolute path",
+    );
   });
 
   it("admits only the sole mounted detail read with the exact ID and empty plan response", () => {
@@ -173,7 +197,7 @@ describe("Catalog list/detail parity admission", () => {
 async function seedList(db: PgQueryable) {
   const recent = "2026-01-02T03:04:05.000006+02:00";
   const older = "2026-01-01T03:04:05.000006+02:00";
-  const silver = { name: "Silver", seriesId: "s", expansionName: "set" };
+  const silver = { kind: "pokemon-card", name: "Silver", seriesId: "s", expansionName: "set" };
   const rows = [
     ["obs-b", "tcgdex", "en", "changed", recent, silver, { detail: { productLineId: "op" } }],
     [
@@ -182,7 +206,20 @@ async function seedList(db: PgQueryable) {
       "en",
       "observed",
       recent,
-      silver,
+      {
+        ...silver,
+        productContentsPromotion: {
+          lines: [
+            {
+              contentTypeId: "pct-named",
+              inclusionPolicyId: "pip-default",
+              containedCatalogItemId: "cat-a",
+              quantity: 1,
+            },
+            { contentTypeId: "pct-legacy", candidateCatalogItemIds: ["cat-b", "cat-c"] },
+          ],
+        },
+      },
       {
         productLineId: "op",
         offers: [{ SellerId: "synthetic-seller", marketPrice: { value: 9.5 }, note: "synthetic" }],
@@ -226,6 +263,19 @@ async function seedList(db: PgQueryable) {
       [id, provider, language, observedAt, normalized, { ...payload, raw: "not-public" }, status],
     );
   }
+}
+
+async function seedEvidenceLabels(db: PgQueryable) {
+  await db.query(
+    `INSERT INTO catalog_product_content_types (content_type_id, key, display_name, sort_order)
+     VALUES ('pct-named', 'named', $1::jsonb, 10), ('pct-legacy', 'legacy-key', $2::jsonb, 20)`,
+    [{ defaultLocale: "en", values: { en: "Stored pack", ja: "not selected" } }, JSON.stringify("legacy scalar")],
+  );
+  await db.query(
+    `INSERT INTO catalog_product_content_inclusion_policies (inclusion_policy_id, key, display_name)
+     VALUES ('pip-default', 'sealed-default', $1::jsonb)`,
+    [{ defaultLocale: "en", values: {} }],
+  );
 }
 
 async function compareList(
@@ -300,8 +350,75 @@ async function compareDetail(db: PgQueryable, binary: string, id: string, status
   expect(observeProbe(binary, { id, rows: result.rows })).toEqual({ statement, body: status === 200 ? body : null });
 }
 
+async function compareEvidence(db: PgQueryable, binary: string, id: string, status: 200 | 404, canManage: boolean) {
+  const statements: ListRead[] = [];
+  const replies: unknown[][] = [];
+  const recording: PgQueryable = {
+    async query<Row>(sql: string, parameters: readonly unknown[] = []) {
+      const index = statements.push({ sql, parameters }) - 1;
+      const result = await db.query<Row>(sql, parameters);
+      replies[index] = result.rows;
+      return result;
+    },
+  };
+  const services = {
+    getSourceObservationDetail: (observationId) => getSourceObservationDetail(recording, observationId),
+    listProductContentsEvidenceLabels: async () => {
+      const [contentTypes, inclusionPolicies] = await Promise.all([
+        listProductContentTypes(recording),
+        listProductContentInclusionPolicies(recording),
+      ]);
+      return { contentTypes, inclusionPolicies };
+    },
+  } satisfies Pick<SourceObservationRouteServices, "getSourceObservationDetail" | "listProductContentsEvidenceLabels">;
+  const app = buildApp(services as SourceObservationRouteServices, undefined, canManage ? manageActor : viewOnlyActor);
+  const response = await app.request("/source-observations/" + encodeURIComponent(id) + "/evidence");
+  expect(response.status).toBe(status);
+  const body: unknown = await response.json();
+  const [rows, contentTypes, inclusionPolicies] = replies;
+  if (!rows) throw new Error("Expected the mounted observation read before any label read.");
+  const [statement, ...labelStatements] = statements;
+  // All SQL executed above came from mounted incumbent services. Only compare
+  // probe statements; return raw replies, never the incumbent's mapped labels.
+  if (status === 404) {
+    expect(statements).toHaveLength(1);
+    expect(rows).toHaveLength(0);
+    expect(body).toEqual({ error: { code: "not_found", message: "Source observation not found." } });
+    expect(observeEvidenceProbe(binary, id, rows, canManage, null)).toMatchObject({ statement, body: null });
+    return;
+  }
+  expect(statements).toHaveLength(3);
+  expect(rows).toHaveLength(1);
+  if (!contentTypes || !inclusionPolicies) throw new Error("Expected both raw Catalog label replies.");
+  expect(contentTypes).toHaveLength(2);
+  expect(inclusionPolicies).toHaveLength(1);
+  expect(body).toMatchObject({
+    observationId: id,
+    detail: {
+      observedAt: "2026-01-02T01:04:05.000006Z",
+      sourceUpdatedAt: null,
+      productContentsEvidence: {
+        state: "unresolved",
+        rows: [
+          { contentTypeLabel: "Stored pack", inclusionPolicyLabel: "sealed-default", state: "reviewable" },
+          { contentTypeLabel: "legacy-key", inclusionPolicyLabel: null, state: "unresolved" },
+        ],
+      },
+      promotionReadiness: canManage
+        ? { state: "eligible", blockers: [] }
+        : { state: "blocked", blockers: ["permission-denied"] },
+    },
+  });
+  expect(JSON.stringify(body)).not.toMatch(/synthetic-seller|not-public|legacy scalar/u);
+  expect(observeEvidenceProbe(binary, id, rows, canManage, { contentTypes, inclusionPolicies })).toStrictEqual({
+    statement,
+    labelStatements,
+    body,
+  });
+}
+
 it.skipIf(config === undefined)(
-  "matches the mounted Catalog source observation list and detail against the same PostgreSQL rows",
+  "matches mounted Catalog observation list, detail and evidence on one PostgreSQL target",
   async () => {
     if (!config) throw new Error("Catalog list requires its marked disposable PostgreSQL target.");
     const pools = createMultiContextTestPools({ catalog: config.url });
@@ -317,7 +434,10 @@ it.skipIf(config === undefined)(
           await db.query("SET LOCAL TIME ZONE 'Pacific/Honolulu'");
           await db.query(catalogScopeRegistrySchemaSql);
           await db.query(catalogSourceObservationSchemaSql);
+          await db.query(catalogCatalogItemSchemaSql);
+          await db.query(catalogProductContentsSchemaSql);
           await seedList(db);
+          await seedEvidenceLabels(db);
           const first = await compareList(db, config.binary, "?limit=2", { ids: ["obs-a", "obs-b"], total: 8 });
           expect(first.items[0]).toMatchObject({
             observed_at: "2026-01-02T01:04:05.000006Z",
@@ -337,6 +457,9 @@ it.skipIf(config === undefined)(
           await compareList(db, config.binary, "?provider=synthetic-absent", { ids: [], total: 0 });
           await compareDetail(db, config.detail, "obs-a", 200);
           await compareDetail(db, config.detail, " obs'/missing ", 404);
+          await compareEvidence(db, config.evidence, "obs-a", 200, false);
+          await compareEvidence(db, config.evidence, "obs-a", 200, true);
+          await compareEvidence(db, config.evidence, " obs'/missing ", 404, true);
         } finally {
           await db.query("ROLLBACK");
         }

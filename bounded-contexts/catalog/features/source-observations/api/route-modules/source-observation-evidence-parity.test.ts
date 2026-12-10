@@ -1,26 +1,22 @@
 import { localizedTextMapFromEnglish } from "@chase-sets/localization";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { expect, it, vi } from "vitest";
+import {
+  listProductContentInclusionPolicies,
+  listProductContentTypes,
+} from "../../../product-contents/read-model/queries";
 import type { SourceObservationProductContentsPromotionLine } from "../../domain/domain";
 import { getSourceObservationDetail, type SourceObservationDetailRow } from "../../read-model/queries";
 import type { SourceObservationListItem } from "../../ui/contracts";
-import { catalogSourceObservationsWorkbenchOperationsEnglishTranslations } from "../../ui/localization/locales/en/workbench-operations";
 import { sourceObservationListItem } from "../../ui/primary-workbench-test-fixtures";
-import {
-  productContentsEvidenceConfigFor,
-  type ProductContentsEvidenceLabelRows,
-} from "../admin/source-observation-evidence-read";
+import type { ProductContentsEvidenceLabelRows } from "../admin/source-observation-evidence-read";
 import type { CatalogPrimaryWorkbenchSourceObservationEvidenceDetail } from "../admin/primary-workbench-promotion-review-contracts";
 import type { SourceObservationRouteServices } from "../route";
 import { buildApp, manageActor, viewOnlyActor } from "./route-test-harness";
-import { listParityBinary, observeListProbe } from "./source-observation-list-parity.test-support";
+import { observeEvidenceProbe } from "./source-observation-evidence-parity.test-support";
+import { listParityBinary } from "./source-observation-list-parity.test-support";
 
 const binary = listParityBinary(process.env.CATALOG_SOURCE_OBSERVATION_EVIDENCE_PARITY_BINARY);
-const catalog = Object.fromEntries(
-  Object.entries(catalogSourceObservationsWorkbenchOperationsEnglishTranslations).filter(([key]) =>
-    key.startsWith("catalog.features.sourceObservations.ui.primaryWorkbench.review."),
-  ),
-);
 const id = "obs'/synthetic";
 const path = `/source-observations/${encodeURIComponent(id)}/evidence`;
 const labels = {
@@ -141,12 +137,24 @@ function mounted(
   const db: PgQueryable = {
     query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
       statements.push({ sql, parameters });
-      return { rows: [...rows], rowCount: rows.length };
+      const selected = sql.includes("FROM catalog_source_observations")
+        ? rows
+        : sql.includes("FROM catalog_product_content_types")
+          ? labelRows?.contentTypes
+          : sql.includes("FROM catalog_product_content_inclusion_policies")
+            ? labelRows?.inclusionPolicies
+            : undefined;
+      if (!selected) throw new Error("Expected a synthetic row set for the mounted Catalog read.");
+      return { rows: [...selected], rowCount: selected.length };
     }),
   };
   const listProductContentsEvidenceLabels = vi.fn(async () => {
     if (!labelRows) throw new Error("Synthetic label read failure");
-    return labelRows;
+    const [contentTypes, inclusionPolicies] = await Promise.all([
+      listProductContentTypes(db),
+      listProductContentInclusionPolicies(db),
+    ]);
+    return { contentTypes, inclusionPolicies };
   });
   const services = {
     getSourceObservationDetail: (observationId) => getSourceObservationDetail(db, observationId),
@@ -248,18 +256,14 @@ it.skipIf(!binary).each([
   "matches the native query and complete mounted evidence body with %s",
   async (_name, row, labelRows, canManage) => {
     if (!binary) throw new Error("Expected the scoped Catalog evidence probe.");
-    const config = labelRows ? productContentsEvidenceConfigFor(labelRows) : {};
     const app = mounted([row], labelRows, canManage ? manageActor : viewOnlyActor);
     const body = await readEvidence(app);
-    expect(app.statements).toHaveLength(1);
-    const native = observeListProbe(binary, {
-      id,
-      rows: [row],
-      canManage,
-      catalog,
-      contentTypes: Object.fromEntries(config.contentTypeLabelsById ?? []),
-      inclusionPolicies: Object.fromEntries(config.inclusionPolicyLabelsById ?? []),
+    expect(app.statements).toHaveLength(labelRows ? 3 : 1);
+    const native = observeEvidenceProbe(binary, id, [row], canManage, labelRows);
+    expect(native).toStrictEqual({
+      statement: app.statements[0],
+      labelStatements: labelRows ? app.statements.slice(1) : [expect.anything(), expect.anything()],
+      body,
     });
-    expect(native).toStrictEqual({ statement: app.statements[0], body });
   },
 );
