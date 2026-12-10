@@ -7,6 +7,8 @@ import type { SourceObservationRouteServices } from "../route";
 import { buildApp } from "./route-test-harness";
 
 const binary = process.env.CATALOG_MERGE_CANDIDATE_LIST_PARITY_BINARY;
+const wire = process.env.CATALOG_MERGE_CANDIDATE_LIST_WIRE_BINARY;
+if (wire !== undefined && binary === undefined) throw new Error("Catalog wire parity requires both probes.");
 const path = "/source-observations/merge-candidates";
 const sample = {
   candidate_id: "cand_fixture",
@@ -28,18 +30,13 @@ function firstValues(query: string) {
   return Object.fromEntries(values);
 }
 
-function observe(
-  query: string,
-  permissions: readonly string[] | null,
-  items: readonly unknown[],
-  total: number,
-): unknown {
-  if (!binary || !isAbsolute(binary) || /^[/\\]{2}/u.test(binary)) {
+function runProbe(program: string | undefined, input: unknown): unknown {
+  if (!program || !isAbsolute(program) || /^[/\\]{2}/u.test(program)) {
     throw new Error("Expected an absolute local Catalog merge candidate probe.");
   }
-  const outcome = spawnSync(binary, [], {
+  const outcome = spawnSync(program, [], {
     env: {},
-    input: JSON.stringify({ query: firstValues(query), permissions, items, total }),
+    input: JSON.stringify(input),
     timeout: 5_000,
     maxBuffer: 128 * 1024,
     encoding: "utf8",
@@ -47,6 +44,33 @@ function observe(
   });
   if (outcome.error || outcome.status !== 0) throw new Error("Catalog merge candidate probe refused.");
   return JSON.parse(outcome.stdout);
+}
+
+function observe(
+  query: string,
+  permissions: readonly string[] | null,
+  items: readonly unknown[],
+  total: number,
+): unknown {
+  return runProbe(binary, { query: firstValues(query), permissions, items, total });
+}
+
+type WireResponse = {
+  status: number;
+  contentType: string | null;
+  body: string;
+  statements: unknown;
+};
+
+function observeWire(input: {
+  query: string;
+  permissions: readonly string[] | null;
+  items: readonly unknown[];
+  total: number | null;
+  method: string;
+  failed?: boolean;
+}): WireResponse {
+  return runProbe(wire, { failed: false, ...input }) as WireResponse;
 }
 
 it.skipIf(binary === undefined)(
@@ -132,6 +156,24 @@ it.skipIf(binary === undefined)(
       return { response, statements };
     }
 
+    async function compareWire(
+      input: { query: string; items: readonly Record<string, unknown>[]; total: number },
+      actor: Actor,
+      method: "GET" | "HEAD" = "GET",
+    ) {
+      const { response, statements } = await mounted({ ...input, actor, method });
+      const native = observeWire({ ...input, permissions: actor?.permissions ?? null, method });
+      expect(native.status).toBe(response.status);
+      expect(native.contentType?.split(";")[0]).toBe(response.headers.get("content-type")?.split(";")[0]);
+      expect(native.statements).toStrictEqual(statements);
+      if (method === "HEAD") {
+        expect(native.body).toBe("");
+        expect(await response.text()).toBe("");
+      } else {
+        expect(JSON.parse(native.body)).toStrictEqual(await response.json());
+      }
+    }
+
     for (const input of cases) {
       const actor = { permissions: ["catalog.view"] } as const;
       const { response, statements } = await mounted({ ...input, actor });
@@ -147,6 +189,7 @@ it.skipIf(binary === undefined)(
         statements,
         body,
       });
+      if (wire !== undefined) await compareWire(input, actor);
     }
     const head = await mounted({ ...cases[0], actor: { permissions: ["catalog.view"] }, method: "HEAD" });
     expect(head.response.status).toBe(200);
@@ -160,6 +203,32 @@ it.skipIf(binary === undefined)(
       expect(response.status).toBe(status);
       expect(statements).toEqual([]);
       expect(observe("", actor?.permissions ?? null, [], 0)).toStrictEqual({ status, statements: [] });
+      if (wire !== undefined) {
+        await compareWire(cases[0], actor);
+        await compareWire(cases[0], actor, "HEAD");
+      }
+    }
+    if (wire !== undefined) {
+      const actor = { permissions: ["catalog.view"] };
+      await compareWire(cases[0], actor, "HEAD");
+      await compareWire(
+        { query: "?pr%6Fvider=tcgdex&provider=ignored&search=alias%FF_%C3%A9&limit&limit=5", items: [], total: 0 },
+        actor,
+      );
     }
   },
 );
+
+it.skipIf(wire === undefined)("keeps read failures private and refuses mutations before the Catalog port", () => {
+  const input = { query: "", permissions: ["catalog.view"], total: 1, items: [sample], method: "GET" };
+  for (const changes of [{ failed: true }, { total: null }, { total: -1 }]) {
+    const observed = observeWire({ ...input, ...changes });
+    expect(observed.status).toBe(500);
+    expect(JSON.parse(observed.body)).toStrictEqual({
+      error: { code: "internal_error", message: "Internal server error." },
+    });
+  }
+  const post = observeWire({ ...input, method: "POST" });
+  expect(post.status).toBe(405);
+  expect(post.statements).toEqual([]);
+});
