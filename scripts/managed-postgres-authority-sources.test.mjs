@@ -599,9 +599,9 @@ const stagingClusterAddonsDelta = [
     purpose,
   })),
   ...[
-    "name:Probe DigitalOcean token presence#9",
-    "name:Apply staging cluster add-ons#10",
-    "name:Scan evidence for the DigitalOcean token#14",
+    "name:Probe DigitalOcean token presence#10",
+    "name:Apply staging cluster add-ons#11",
+    "name:Scan evidence for the DigitalOcean token#15",
   ].map((stepAnchor) => ({
     file: stagingClusterAddonsWorkflow,
     jobId: stagingClusterAddonsJob,
