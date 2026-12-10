@@ -372,11 +372,7 @@ async function seedMergeCandidates(db: PgQueryable) {
         matched_catalog_item_id, proposed_catalog_item_facts_json, promotion_intent, created_at, updated_at
       ) VALUES ($1,'scope-fixture',$1,'["run-shared"]'::jsonb,'ready','{"collectorNumber":"007"}'::jsonb,
         'cat-fixture',$2,'link-existing-catalog-item',$3,$3)`,
-      [
-        id,
-        { name, expansionName: "set", productLineName: "One Piece" },
-        "2026-01-08T09:10:11.000012+02:00",
-      ],
+      [id, { name, expansionName: "set", productLineName: "One Piece" }, "2026-01-08T09:10:11.000012+02:00"],
     );
     for (const member of members) {
       await db.query(
@@ -408,7 +404,9 @@ async function compareMergeCandidates(
   const services = {
     listCatalogMergeCandidates: (params) => listCatalogMergeCandidates(recording, params),
   } satisfies Pick<SourceObservationRouteServices, "listCatalogMergeCandidates">;
-  const app = buildApp(services as SourceObservationRouteServices, undefined, viewOnlyActor);
+  const actor = viewOnlyActor;
+  if (!actor) throw new Error("Catalog merge candidate parity requires its view-only fixture actor.");
+  const app = buildApp(services as SourceObservationRouteServices, undefined, actor);
   const response = await app.request("/source-observations/merge-candidates" + search);
   expect(response.status).toBe(200);
   const body = (await response.json()) as { items: { candidate_id: string }[]; total: number };
@@ -420,17 +418,19 @@ async function compareMergeCandidates(
   for (const [key, value] of new URLSearchParams(search)) {
     if (!first.has(key)) first.set(key, value);
   }
-  const input = { query: Object.fromEntries(first), permissions: viewOnlyActor.permissions };
+  const input = { query: Object.fromEntries(first), permissions: actor.permissions };
   const plan = observeProbe(binary, { ...input, items: [], total: 0 });
   const [count, page] = admitMergeCandidateReads(plan, statements);
   const countResult = await db.query<{ count: string }>(count.sql, count.parameters);
   const pageResult = await db.query(page.sql, page.parameters);
   expect(countResult.rows).toHaveLength(1);
-  expect(observeProbe(binary, {
-    ...input,
-    total: Number(countResult.rows[0]?.count),
-    items: pageResult.rows,
-  })).toStrictEqual({ status: 200, statements, body });
+  expect(
+    observeProbe(binary, {
+      ...input,
+      total: Number(countResult.rows[0]?.count),
+      items: pageResult.rows,
+    }),
+  ).toStrictEqual({ status: 200, statements, body });
   return body.items;
 }
 
@@ -487,8 +487,9 @@ it.skipIf(config === undefined)(
             stale_at: null,
             observation_count: 2,
           });
-          const scoped = "?provider=tcgdex&language=en&productLineId=op&setId=set&status=ready&status=rejected"
-            + "&syncRunId=run-shared&scopeRecordId=scope-fixture&matchedCatalogItemId=cat-fixture";
+          const scoped =
+            "?provider=tcgdex&language=en&productLineId=op&setId=set&status=ready&status=rejected" +
+            "&syncRunId=run-shared&scopeRecordId=scope-fixture&matchedCatalogItemId=cat-fixture";
           const [scopedCandidate] = await compareMergeCandidates(db, config.mergeCandidates, scoped, {
             ids: ["cand-a", "cand-b"],
             total: 2,
@@ -501,10 +502,15 @@ it.skipIf(config === undefined)(
             ids: ["cand-b"],
             total: 2,
           });
-          const [noMembers] = await compareMergeCandidates(db, config.mergeCandidates, "?identityFingerprint=cand-empty", {
-            ids: ["cand-empty"],
-            total: 1,
-          });
+          const [noMembers] = await compareMergeCandidates(
+            db,
+            config.mergeCandidates,
+            "?identityFingerprint=cand-empty",
+            {
+              ids: ["cand-empty"],
+              total: 1,
+            },
+          );
           expect(noMembers).toMatchObject({ observation_count: 0, membership_json: [] });
           await compareMergeCandidates(db, config.mergeCandidates, "?syncRunId=missing-run", { ids: [], total: 0 });
         } finally {
