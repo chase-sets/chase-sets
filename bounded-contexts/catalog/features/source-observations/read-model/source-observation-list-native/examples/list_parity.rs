@@ -32,10 +32,17 @@ fn compare_frame(frame: Value) -> Option<Value> {
         limit: number("limit"),
         offset: number("offset"),
     });
+    let statements = [statement(read.count), statement(read.page)];
+    if frame.get("action").and_then(Value::as_str) == Some("plan") {
+        if frame.get("items").is_some() || frame.get("total").is_some() {
+            return None;
+        }
+        return Some(json!({ "statements": statements }));
+    }
     let rows = frame.get("items")?.as_array()?.clone();
     let response = assemble(frame.get("total").and_then(Value::as_i64), rows).ok()?;
     Some(json!({
-        "statements": [statement(read.count), statement(read.page)],
+        "statements": statements,
         "body": {"items": response.items, "count": response.count, "total": response.total}
     }))
 }

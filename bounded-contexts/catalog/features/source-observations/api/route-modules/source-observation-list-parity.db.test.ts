@@ -1,0 +1,223 @@
+import { resolve } from "node:path";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { describe, expect, it, vi } from "vitest";
+import { catalogScopeRegistrySchemaSql } from "../../../scope-registry/read-model/schema";
+import { catalogSourceObservationSchemaSql } from "../../read-model/schema";
+import {
+  admitListReadPair,
+  assertListParityDatabase,
+  listParityConfig,
+  listParityDatabase,
+  listReadPortQuery,
+  mountedSourceObservationList,
+  observeListProbe,
+  type ListRead,
+} from "./source-observation-list-parity.test-support";
+
+const config = listParityConfig(
+  process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_PG_URL,
+  process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_MARKER,
+  process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY,
+);
+
+describe("Catalog list parity admission", () => {
+  const executable = resolve("synthetic-probe");
+  const marker = "1".repeat(64);
+  const fakeUrl = `postgresql://${listParityDatabase}:fixture-only@127.0.0.1:38507/${listParityDatabase}`;
+
+  it("allows only a complete local opt-in and leaves binary-only synthetic use independent", () => {
+    expect(listParityConfig(undefined, undefined, executable)).toBeUndefined();
+    expect(listParityConfig(fakeUrl, marker, executable)).toEqual({ url: fakeUrl, marker, binary: executable });
+    for (const wrong of [
+      fakeUrl.replace("127.0.0.1", "localhost"),
+      fakeUrl.replace("127.0.0.1", "192.0.2.1"),
+      fakeUrl.replace("38507", "5432"),
+      fakeUrl.replace("38507", "65536"),
+      fakeUrl.replace(`/${listParityDatabase}`, "/postgres"),
+      fakeUrl + "?sslmode=require",
+    ]) {
+      expect(() => listParityConfig(wrong, marker, executable)).toThrow("IPv4 loopback");
+    }
+    expect(() => listParityConfig(fakeUrl, marker)).toThrow("complete");
+    expect(() => listParityConfig(fakeUrl, "short", executable)).toThrow("complete");
+  });
+
+  it("requires the role, owner, PG18, external nonce and empty namespace before setup", async () => {
+    const identity = { role: listParityDatabase, owned: true, major: 18, marked: true, empty: true };
+    const valid = { query: vi.fn().mockResolvedValue({ rows: [identity] }) } satisfies PgQueryable;
+    await expect(assertListParityDatabase(valid, marker)).resolves.toBeUndefined();
+    expect(valid.query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("pg_catalog.pg_database"), [
+      listParityDatabase,
+      `catalog-source-observation-list-parity:${marker}`,
+    ]);
+    for (const bad of [
+      { role: "another-role" },
+      { owned: false },
+      { major: 17 },
+      { marked: false },
+      { empty: false },
+    ]) {
+      const query = vi.fn().mockResolvedValue({ rows: [{ ...identity, ...bad }] });
+      await expect(assertListParityDatabase({ query }, marker)).rejects.toThrow("unbound or nonempty");
+      expect(query).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("refuses changed SQL, a changed parameter type, a missing query or an extra reply field", () => {
+    const count = {
+      sql: "SELECT COUNT(*) as count FROM catalog_source_observations WHERE provider_key = $1",
+      parameters: ["tcgdex"],
+    };
+    const page = {
+      sql: "SELECT observation_id FROM catalog_source_observations WHERE provider_key = $1 ORDER BY observed_at DESC, observation_id ASC LIMIT $2 OFFSET $3",
+      parameters: ["tcgdex", 50, 0],
+    };
+    const trusted = [count, page];
+    const matched = admitListReadPair({ statements: structuredClone(trusted) }, trusted);
+    expect(matched[0]).toBe(count);
+    expect(matched[1]).toBe(page);
+    for (const candidate of [
+      { statements: [count, { ...page, sql: page.sql + " " }] },
+      { statements: [count, { ...page, parameters: ["tcgdex", "50", 0] }] },
+      { statements: [count] },
+      { statements: trusted, body: {} },
+    ]) {
+      expect(() => admitListReadPair(candidate, trusted)).toThrow("statement or parameter binding");
+    }
+  });
+});
+
+async function seedList(db: PgQueryable) {
+  const recent = "2026-01-02T03:04:05.000006+02:00";
+  const older = "2026-01-01T03:04:05.000006+02:00";
+  const silver = { name: "Silver", seriesId: "s", expansionName: "set" };
+  const rows = [
+    ["obs-b", "tcgdex", "en", "changed", recent, silver, { detail: { productLineId: "op" } }],
+    ["obs-a", "tcgdex", "en", "observed", recent, silver, { productLineId: "op" }],
+    [
+      "obs-wrong-product",
+      "tcgdex",
+      "en",
+      "observed",
+      older,
+      { ...silver, productLineId: "op" },
+      {
+        productLineId: "wrong",
+      },
+    ],
+    ["obs-promoted", "tcgdex", "en", "promoted", older, silver, { productLineId: "op" }],
+    ["obs-fr", "tcgdex", "fr", "observed", older, silver, { productLineId: "op" }],
+    [
+      "obs-wrong-search",
+      "tcgdex",
+      "en",
+      "observed",
+      older,
+      { ...silver, name: "Bronze" },
+      {
+        productLineId: "op",
+      },
+    ],
+    ["obs-scryfall", "scryfall", "en", "promoted", older, { name: "Defiler", expansionId: "dmu" }, {}],
+    ["obs-wrong-expansion", "scryfall", "en", "promoted", older, { name: "Defiler", expansionName: "dmu" }, {}],
+  ] as const;
+  for (const [id, provider, language, status, observedAt, normalized, payload] of rows) {
+    await db.query(
+      `INSERT INTO catalog_source_observations (
+         observation_id, provider_key, external_key, source_url, language_code, source_record_hash,
+         observed_at, source_profile_key, source_profile_version, source_mapping_fingerprint,
+         normalized, source_payload, status, updated_at
+       ) VALUES ($1,$2,$1,'https://example.invalid/catalog',$3,'synthetic-hash',
+                 $4,'synthetic-profile','1','synthetic-mapping',$5,$6,$7,$4)`,
+      [id, provider, language, observedAt, normalized, { ...payload, raw: "not-public" }, status],
+    );
+  }
+}
+
+async function compareList(
+  db: PgQueryable,
+  binary: string,
+  search: string,
+  expected: { readonly ids: readonly string[]; readonly total: number },
+) {
+  const statements: ListRead[] = [];
+  const app = mountedSourceObservationList({
+    query<Row>(sql: string, parameters: readonly unknown[] = []) {
+      statements.push({ sql, parameters });
+      return db.query<Row>(sql, parameters);
+    },
+  });
+  const response = await app.request("/source-observations" + search);
+  expect(response.status).toBe(200);
+  const query = listReadPortQuery(search);
+  const body = (await response.json()) as {
+    readonly items: readonly { readonly observation_id: string }[];
+    readonly total: number;
+    readonly count: number;
+  };
+  expect(body).toMatchObject({ total: expected.total, count: expected.ids.length });
+  expect(body.items.map((item) => item.observation_id)).toEqual(expected.ids);
+  for (const item of body.items) expect(item).not.toHaveProperty("source_payload");
+
+  const [count, page] = admitListReadPair(observeListProbe(binary, { action: "plan", query }), statements);
+  const countResult = await db.query<{ count: string }>(count.sql, count.parameters);
+  const pageResult = await db.query(page.sql, page.parameters);
+  expect(countResult.rows).toHaveLength(1);
+  expect(
+    observeListProbe(binary, { query, total: Number(countResult.rows[0]?.count), items: pageResult.rows }),
+  ).toEqual({ statements, body });
+  return body;
+}
+
+it.skipIf(config === undefined)(
+  "matches the mounted Catalog source observation list against same-target PostgreSQL rows",
+  async () => {
+    if (!config) throw new Error("Catalog list requires its marked disposable PostgreSQL target.");
+    const pools = createMultiContextTestPools({ catalog: config.url });
+    try {
+      const db = await pools.catalog.connect();
+      try {
+        await assertListParityDatabase(db, config.marker);
+        await db.query("BEGIN");
+        try {
+          await db.query("SET LOCAL statement_timeout TO '5s'");
+          await db.query("CREATE SCHEMA catalog_source_observation_list_parity");
+          await db.query("SET LOCAL search_path TO catalog_source_observation_list_parity, pg_catalog");
+          await db.query("SET LOCAL TIME ZONE 'Pacific/Honolulu'");
+          await db.query(catalogScopeRegistrySchemaSql);
+          await db.query(catalogSourceObservationSchemaSql);
+          await seedList(db);
+          const first = await compareList(db, config.binary, "?limit=2", { ids: ["obs-a", "obs-b"], total: 8 });
+          expect(first.items[0]).toMatchObject({
+            observed_at: "2026-01-02T01:04:05.000006Z",
+            source_updated_at: null,
+            sync_run_id: null,
+          });
+          await compareList(
+            db,
+            config.binary,
+            "?provider=tcgdex&language=en&productLineId=op&seriesId=s&expansionId=SET&status=eligible&search=Silver&limit=1&offset=1",
+            { ids: ["obs-b"], total: 2 },
+          );
+          await compareList(db, config.binary, "?source=scryfall&setId=dmu&status=promoted", {
+            ids: ["obs-scryfall"],
+            total: 1,
+          });
+          await compareList(db, config.binary, "?provider=synthetic-absent", { ids: [], total: 0 });
+        } finally {
+          await db.query("ROLLBACK");
+        }
+        await assertListParityDatabase(db, config.marker);
+      } finally {
+        db.release();
+      }
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  20_000,
+);

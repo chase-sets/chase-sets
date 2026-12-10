@@ -1,15 +1,16 @@
-import { execFileSync } from "node:child_process";
-import { isAbsolute } from "node:path";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it, vi } from "vitest";
-import { listSourceObservations } from "../../read-model/queries";
 import type { SourceObservationRouteServices } from "../route";
-import { buildApp, viewOnlyActor } from "./route-test-harness";
+import { buildApp } from "./route-test-harness";
+import {
+  listParityBinary,
+  listReadPortQuery,
+  mountedSourceObservationList,
+  observeListProbe,
+  type ListRead,
+} from "./source-observation-list-parity.test-support";
 
-const binary = process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY;
-if (binary !== undefined && !isAbsolute(binary)) {
-  throw new Error("Catalog list parity requires an absolute path to the synthetic Rust probe.");
-}
+const binary = listParityBinary(process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY);
 
 const row = {
   observation_id: "synthetic-2",
@@ -65,10 +66,9 @@ const cases = [
 ] as const;
 
 type Case = (typeof cases)[number];
-type Witness = Readonly<{ sql: string; parameters: readonly unknown[] }>;
 
 async function mounted(result: Case, method = "GET") {
-  const statements: Witness[] = [];
+  const statements: ListRead[] = [];
   const db: PgQueryable = {
     query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
       statements.push({ sql, parameters });
@@ -76,26 +76,11 @@ async function mounted(result: Case, method = "GET") {
       return { rows, rowCount: rows.length };
     }),
   };
-  const services = { listSourceObservations: (input) => listSourceObservations(db, input) } satisfies Pick<
-    SourceObservationRouteServices,
-    "listSourceObservations"
-  >;
-  const app = buildApp(services as SourceObservationRouteServices, undefined, viewOnlyActor);
+  const app = mountedSourceObservationList(db);
   const response = await app.request("/source-observations" + result.query, { method });
   expect(response.status).toBe(200);
   expect(statements.map((call) => call.parameters)).toEqual([result.filters, [...result.filters, ...result.paging]]);
   return { response, statements };
-}
-
-// The example starts at the read port, not at a Rust HTTP server. This is
-// synthetic transport of an already decoded first-value query and DB rows.
-function readPortFrame(result: Case) {
-  const query = new URLSearchParams(result.query);
-  const decoded: Record<string, string | number> = {};
-  for (const [key, value] of query) {
-    if (!Object.hasOwn(decoded, key)) decoded[key] = key === "limit" || key === "offset" ? Number(value) : value;
-  }
-  return { query: decoded, total: result.total, items: result.items };
 }
 
 describe("Catalog Source Observations list read parity", () => {
@@ -129,13 +114,13 @@ describe("Catalog Source Observations list read parity", () => {
   it.skipIf(binary === undefined).each(cases)("compares the compiled Rust read port: $name", async (result) => {
     if (binary === undefined) throw new Error("The synthetic Rust parity probe was not configured.");
     const { response, statements } = await mounted(result);
-    const output = execFileSync(binary, [], {
-      encoding: "utf8",
-      env: {},
-      input: JSON.stringify(readPortFrame(result)),
-      maxBuffer: 128 * 1024,
-      timeout: 5_000,
+    const query = listReadPortQuery(result.query);
+    expect(observeListProbe(binary, { action: "plan", query })).toEqual({ statements });
+    const output = observeListProbe(binary, {
+      query,
+      total: result.total,
+      items: result.items,
     });
-    expect(JSON.parse(output)).toEqual({ statements, body: await response.json() });
+    expect(output).toEqual({ statements, body: await response.json() });
   });
 });
