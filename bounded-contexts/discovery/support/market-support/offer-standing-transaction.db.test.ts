@@ -38,6 +38,7 @@ const streamId = `marketplace.seller-listing-availability_${account}`;
 const schemas = ["standing_events", "standing_incumbent", "standing_native"] as const;
 type Settings = Readonly<{ url?: string; marker?: string; binary?: string }>;
 type ProjectionEvent = Parameters<ProjectorHandler>[0];
+type ProjectionDb = NonNullable<NonNullable<Parameters<ProjectorHandler>[1]>["db"]>;
 type Effect = Readonly<{
   sourceGlobalPosition: string;
   projectionName: string;
@@ -194,9 +195,15 @@ async function execute(
   }
 }
 
-async function applyStep(db: PgQueryable, step: Step) {
+async function applyStep(db: ProjectionDb, step: Step) {
   if (step.kind === "record") {
-    await recordRealtimeProjectionPatch(db, { ...step.effect, topics: step.effect.patch.topics });
+    const sameTransaction: PgQueryable = {
+      async query<Row>(sql: string, values?: readonly unknown[]) {
+        const result = await db.query<Row>(sql, values);
+        return { ...result, rows: [...result.rows] };
+      },
+    };
+    await recordRealtimeProjectionPatch(sameTransaction, { ...step.effect, topics: step.effect.patch.topics });
     return null;
   }
   const { rows } = await db.query<Record<string, unknown>>(step.sql, step.values);
@@ -205,7 +212,7 @@ async function applyStep(db: PgQueryable, step: Step) {
   return rows[0] ?? null;
 }
 
-async function snapshot(db: PgQueryable) {
+async function snapshot(db: ProjectionDb) {
   const standing = await db.query(
     "SELECT account_id, offers_away, away_stream_version FROM discovery_buyer_offer_standing ORDER BY account_id",
   );
