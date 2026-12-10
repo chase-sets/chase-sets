@@ -6,7 +6,7 @@ use std::{convert::Infallible, sync::Arc};
 
 use catalog_observation_bulk_review_status::{
     Owner, ReadStage,
-    list::{InvalidList, plan},
+    list::{InvalidList, ListRead, plan, plan_failed},
     outcome::{admitted_events, terminal_promotion},
     read::Read,
     status_from_row,
@@ -32,6 +32,14 @@ struct ReadJob {
 struct ReadOutcome {
     selector: String,
 }
+
+#[derive(Route)]
+#[route("/api/catalog/source-observations/merge-candidate-bulk-jobs")]
+struct CandidateBulkJobs;
+
+#[derive(Route)]
+#[route("/api/catalog/source-observations/merge-candidate-bulk-jobs/failed")]
+struct FailedCandidateJobs;
 
 #[derive(Clone, Default)]
 pub struct BulkJobAccess(Option<Actor>);
@@ -114,36 +122,58 @@ pub trait BulkJobReads: Send + Sync + 'static {
 
 pub fn bulk_job_reads_app(port: impl BulkJobReads) -> App {
     let port = Arc::new(port);
-    App::new(Routes::new()).api::<BulkJobs>(|api| {
-        let outcome_port = Arc::clone(&port);
-        api.route::<ReadJob>(get(move |uri: Uri, access: BulkJobAccess| {
-            let port = Arc::clone(&port);
-            async move {
-                let actor = match access.admitted() {
-                    Ok(actor) => actor,
-                    Err(response) => return response,
-                };
-                let selector =
-                    request::matched_segment(uri.path().rsplit('/').next().unwrap_or_default());
-                if selector == "active" {
-                    return list(&*port, actor.owner(), uri.query().unwrap_or_default()).await;
+    let failed_port = Arc::clone(&port);
+    App::new(Routes::new())
+        .api::<BulkJobs>(|api| {
+            let outcome_port = Arc::clone(&port);
+            api.route::<ReadJob>(get(move |uri: Uri, access: BulkJobAccess| {
+                let port = Arc::clone(&port);
+                async move {
+                    let actor = match access.admitted() {
+                        Ok(actor) => actor,
+                        Err(response) => return response,
+                    };
+                    let selector =
+                        request::matched_segment(uri.path().rsplit('/').next().unwrap_or_default());
+                    if selector == "active" {
+                        return list(&*port, actor.owner(), uri.query().unwrap_or_default()).await;
+                    }
+                    detail(&*port, actor.owner(), &request::segment_id(&selector)).await
                 }
-                detail(&*port, actor.owner(), &request::segment_id(&selector)).await
-            }
-        }))
-        .route::<ReadOutcome>(get(move |uri: Uri, access: BulkJobAccess| {
-            let port = Arc::clone(&outcome_port);
-            async move {
-                let actor = match access.admitted() {
-                    Ok(actor) => actor,
-                    Err(response) => return response,
-                };
-                let segment =
-                    request::matched_segment(uri.path().rsplit('/').nth(1).unwrap_or_default());
-                outcome(&*port, actor.owner(), &request::segment_id(&segment)).await
-            }
-        }))
-    })
+            }))
+            .route::<ReadOutcome>(get(move |uri: Uri, access: BulkJobAccess| {
+                let port = Arc::clone(&outcome_port);
+                async move {
+                    let actor = match access.admitted() {
+                        Ok(actor) => actor,
+                        Err(response) => return response,
+                    };
+                    let segment =
+                        request::matched_segment(uri.path().rsplit('/').nth(1).unwrap_or_default());
+                    outcome(&*port, actor.owner(), &request::segment_id(&segment)).await
+                }
+            }))
+        })
+        .api::<CandidateBulkJobs>(|api| {
+            api.route::<FailedCandidateJobs>(get(move |uri: Uri, access: BulkJobAccess| {
+                let port = Arc::clone(&failed_port);
+                async move {
+                    let actor = match access.admitted() {
+                        Ok(actor) => actor,
+                        Err(response) => return response,
+                    };
+                    let scope = request::failed_scope(uri.query().unwrap_or_default());
+                    let Some(read) = plan_failed(scope.as_deref(), actor.owner()) else {
+                        return error(
+                            StatusCode::BAD_REQUEST,
+                            "scope_required",
+                            "A scope record ID is required to list failed candidate jobs.",
+                        );
+                    };
+                    finish_list(&*port, read).await
+                }
+            }))
+        })
 }
 
 async fn list(port: &impl BulkJobReads, owner: Owner<'_>, query: &str) -> JsonResponse {
@@ -165,6 +195,10 @@ async fn list(port: &impl BulkJobReads, owner: Owner<'_>, query: &str) -> JsonRe
             );
         }
     };
+    finish_list(port, read).await
+}
+
+async fn finish_list(port: &impl BulkJobReads, read: ListRead<'_>) -> JsonResponse {
     match port.read(read.query()).await {
         Ok(rows) => match read.finish(&rows) {
             Ok(body) => reply(StatusCode::OK, body),

@@ -37,6 +37,13 @@ impl<'a> ListQuery<'a> {
     }
 }
 
+pub(crate) fn failed_scope(raw: &str) -> Option<Cow<'_, str>> {
+    raw.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (query_component(key) == "scopeRecordId").then(|| query_component(value))
+    })
+}
+
 fn query_component(value: &str) -> Cow<'_, str> {
     if value.contains('+') {
         Cow::Owned(decode_runs(&value.replace('+', " "), false).into_owned())

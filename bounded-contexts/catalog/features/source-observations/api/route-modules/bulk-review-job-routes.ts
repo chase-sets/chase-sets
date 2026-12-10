@@ -332,6 +332,7 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     if (permissionError) {
       return permissionError;
     }
+    if (services.bulkJobReader) return selectedBulkJobRead(c, services.bulkJobReader);
     const scopeRecordId = c.req.query("scopeRecordId")?.trim();
     if (!scopeRecordId) {
       return c.json(

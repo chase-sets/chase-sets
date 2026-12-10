@@ -26,8 +26,10 @@ pub(super) const OBS_SQL: &str = concat!(
     "         ORDER BY created_at ASC\n",
     "         LIMIT 50",
 );
-pub(super) const ACTIVE_SQL: &str =
-    "SELECT job_id, job_kind, status, payload, progress, result, error_message,
+macro_rules! candidate_list_sql {
+    ($direction:literal) => {
+        concat!(
+            "SELECT job_id, job_kind, status, payload, progress, result, error_message,
               created_at, started_at, completed_at, updated_at
        FROM catalog_source_observation_bulk_review_jobs
        WHERE job_kind = ANY($1::text[])
@@ -36,8 +38,17 @@ pub(super) const ACTIVE_SQL: &str =
          AND event_context->>'tenantId' = $4::text
          AND event_context->'audit'->>'forAccountId' = $5::text
          AND event_context->'audit'->>'performedByUserId' = $6::text
-       ORDER BY created_at ASC, job_id ASC
-       LIMIT $7";
+       ORDER BY created_at ",
+            $direction,
+            ", job_id ",
+            $direction,
+            "
+       LIMIT $7"
+        )
+    };
+}
+pub(super) const ACTIVE_SQL: &str = candidate_list_sql!("ASC");
+pub(super) const FAILED_SQL: &str = candidate_list_sql!("DESC");
 pub(super) const COMPLETED_SQL: &str = "SELECT job_id,
               job_kind,
               status,
@@ -178,6 +189,27 @@ impl ListRead<'_> {
             Ok(json!({ "items": items, "count": count }))
         }
     }
+}
+
+pub fn plan_failed<'a>(scope_record_id: Option<&str>, owner: Owner<'a>) -> Option<ListRead<'a>> {
+    let scope = scope_record_id
+        .map(trim_js)
+        .filter(|scope| !scope.is_empty())?;
+    Some(ListRead {
+        query: Read::new(
+            ReadKind::FailedCandidateList,
+            vec![
+                ReadParam::TextArray(&[APP, PROMOTE, DEFER]),
+                ReadParam::TextArray(&["failed"]),
+                ReadParam::NullableText(Some(scope.to_owned())),
+                ReadParam::Text(owner.tenant.to_owned()),
+                ReadParam::Text(owner.account.to_owned()),
+                ReadParam::Text(owner.user.to_owned()),
+                ReadParam::Int8(PAGE_SIZE as i64),
+            ],
+        ),
+        owner,
+    })
 }
 
 fn candidate_item(row: &Value) -> Result<Value, InvalidJob> {

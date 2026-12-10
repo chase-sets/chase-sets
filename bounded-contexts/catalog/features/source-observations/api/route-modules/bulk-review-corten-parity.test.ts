@@ -9,6 +9,7 @@ import { context, viewOnlyActor } from "./route-test-harness";
 const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
 const prefix = "/source-observations/bulk-jobs/";
 const fullPrefix = "/api/catalog" + prefix;
+const failedCandidatesPath = "/api/catalog/source-observations/merge-candidate-bulk-jobs/failed";
 const spoofed = {
   "x-catalog-permission": "catalog.view",
   "x-tenant-id": "foreign",
@@ -36,6 +37,13 @@ const candidate = {
   job_id: "job_candidate",
   job_kind: "merge-candidate-promote-application-v1",
   payload: { scopeRecordId: "scope_fixture", reason: null, promotionApplicationVersion: 1 },
+};
+const failedCandidate = {
+  ...candidate,
+  status: "failed",
+  progress: { phase: "failed", completed: 1, total: 2, currentName: null, status: null },
+  completed_at: created,
+  error_message: "Fixture candidate failed.",
 };
 const foreign = {
   ...observation,
@@ -65,6 +73,7 @@ const partialSnapshot = {
 type Scenario = {
   name: string;
   suffix: string;
+  failedCandidates?: true;
   method?: string;
   permissions?: string[];
   anonymous?: boolean;
@@ -216,6 +225,59 @@ const cases: Scenario[] = [
     replies: [[observation], null],
     status: 500,
   },
+  {
+    name: "failed list preserves order, owner and first scope value and ignores other list filters",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=+scope_fixture+&scopeRecordId=foreign&kind=invalid&status=completed&tenantId=foreign",
+    replies: [[failedCandidate, { ...failedCandidate, job_id: "job_old", job_kind: "merge-candidate-promote" }]],
+    status: 200,
+  },
+  {
+    name: "failed list accepts an encoded scope key and returns an empty envelope",
+    failedCandidates: true,
+    suffix: "?scopeRecord%49d=scope_fixture",
+    replies: [[]],
+    status: 200,
+  },
+  {
+    name: "failed list HEAD reads the same scoped query without a body",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    method: "HEAD",
+    replies: [[failedCandidate]],
+    status: 200,
+  },
+  { name: "failed list refuses absent scope before SQL", failedCandidates: true, suffix: "", replies: [], status: 400 },
+  {
+    name: "failed list refuses blank first scope without falling through to the second",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=%EF%BB%BF+&scopeRecordId=scope_fixture",
+    replies: [],
+    status: 400,
+  },
+  {
+    name: "failed list refuses anonymous spoofing before scope or SQL",
+    failedCandidates: true,
+    suffix: "",
+    anonymous: true,
+    replies: [],
+    status: 401,
+  },
+  {
+    name: "failed list refuses the write permission alone before SQL",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    permissions: ["catalog.manage"],
+    replies: [],
+    status: 403,
+  },
+  {
+    name: "failed list sanitizes a read error without retry",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    replies: [null],
+    status: 500,
+  },
 ];
 
 type ReaderResult = Awaited<ReturnType<SourceObservationBulkJobReader>>;
@@ -244,10 +306,22 @@ it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted H
   };
   const actor = entry.anonymous ? null : { ...viewOnlyActor, permissions: entry.permissions ?? ["catalog.view"] };
   const method = entry.method ?? "GET";
-  const path = fullPrefix + entry.suffix;
+  const path = (entry.failedCandidates ? failedCandidatesPath : fullPrefix) + entry.suffix;
   const original = await withQuietErrorLog(() => catalogMount(db, actor).request(path, { method, headers: spoofed }));
   expect(original.status).toBe(entry.status);
   expect(reads).toHaveLength(entry.replies.length);
+  if (entry.failedCandidates && reads.length > 0) {
+    expect(reads[0]?.sql).toContain("ORDER BY created_at DESC, job_id DESC");
+    expect(reads[0]?.parameters).toStrictEqual([
+      ["merge-candidate-promote-application-v1", "merge-candidate-promote", "merge-candidate-defer"],
+      ["failed"],
+      "scope_fixture",
+      context.tenantId,
+      context.audit.forAccountId,
+      context.audit.performedByUserId,
+      50,
+    ]);
+  }
   const wireBody = await original.text();
   if (entry.outcome === null) expect(JSON.parse(wireBody)).toStrictEqual({ outcome: null });
   else if (entry.outcome !== undefined) expect(JSON.parse(wireBody)).toMatchObject({ outcome: entry.outcome });

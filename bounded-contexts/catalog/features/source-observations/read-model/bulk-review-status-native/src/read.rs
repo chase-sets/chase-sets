@@ -3,7 +3,7 @@
 
 use crate::{
     STATUS_SQL,
-    list::{ACTIVE_SQL, COMPLETED_SQL, OBS_SQL},
+    list::{ACTIVE_SQL, COMPLETED_SQL, FAILED_SQL, OBS_SQL},
     outcome::OUTCOME_EVENTS_SQL,
 };
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ pub enum ReadKind {
     Status,
     ActiveObservationList,
     ActiveCandidateList,
+    FailedCandidateList,
     CompletedCandidateList,
     OutcomeEvents,
 }
@@ -72,6 +73,7 @@ impl Read {
             ReadKind::Status => STATUS_SQL,
             ReadKind::ActiveObservationList => OBS_SQL,
             ReadKind::ActiveCandidateList => ACTIVE_SQL,
+            ReadKind::FailedCandidateList => FAILED_SQL,
             ReadKind::CompletedCandidateList => COMPLETED_SQL,
             ReadKind::OutcomeEvents => OUTCOME_EVENTS_SQL,
         }
@@ -87,7 +89,7 @@ mod tests {
     use super::*;
     use crate::{
         Owner,
-        list::{ListFilter, plan},
+        list::{ListFilter, plan, plan_failed},
         outcome::admitted_events,
     };
 
@@ -99,6 +101,33 @@ mod tests {
     const KEY: &str = "2026-12-01T04:04:02.987654Z";
     // The incumbent cursor is base64url of [UTC microsecond key, opaque job ID].
     const CURSOR: &str = "WyIyMDI2LTEyLTAxVDA0OjA0OjAyLjk4NzY1NFoiLCJqb2JfNDkiXQ";
+
+    #[test]
+    fn failed_jobs_require_scope_and_keep_the_owner_before_the_newest_first_limit() {
+        use ReadParam::{Int8, NullableText, Text, TextArray};
+        assert!(plan_failed(None, OWNER).is_none());
+        assert!(plan_failed(Some(" \u{feff}"), OWNER).is_none());
+        let read = plan_failed(Some("\u{feff} scope_fixture "), OWNER).unwrap();
+        assert_eq!(read.query().kind(), ReadKind::FailedCandidateList);
+        assert_eq!(read.query().sql(), ACTIVE_SQL.replace("ASC", "DESC"));
+        assert_eq!(
+            read.query().params(),
+            &[
+                TextArray(&[
+                    "merge-candidate-promote-application-v1",
+                    "merge-candidate-promote",
+                    "merge-candidate-defer",
+                ]),
+                TextArray(&["failed"]),
+                NullableText(Some("scope_fixture".into())),
+                Text(OWNER.tenant.into()),
+                Text(OWNER.account.into()),
+                Text(OWNER.user.into()),
+                Int8(50)
+            ]
+        );
+        assert_eq!(read.finish(&[]).unwrap(), json!({"items": [], "count": 0}));
+    }
 
     #[test]
     fn each_list_binds_only_its_declared_values_and_types() {

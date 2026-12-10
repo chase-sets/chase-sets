@@ -44,6 +44,7 @@ export function mountBulkStatus(
     listActiveBulkReviewJobs: observation.listActiveBulkReviewJobs,
     listActiveCatalogMergeCandidateBulkJobs: candidate.listActiveCatalogMergeCandidateBulkJobs,
     listCompletedCatalogMergeCandidateBulkJobs: candidate.listCompletedCatalogMergeCandidateBulkJobs,
+    listFailedCatalogMergeCandidateBulkJobs: candidate.listFailedCatalogMergeCandidateBulkJobs,
   } satisfies Pick<
     SourceObservationRouteServices,
     | "bulkJobReader"
@@ -53,6 +54,7 @@ export function mountBulkStatus(
     | "listActiveBulkReviewJobs"
     | "listActiveCatalogMergeCandidateBulkJobs"
     | "listCompletedCatalogMergeCandidateBulkJobs"
+    | "listFailedCatalogMergeCandidateBulkJobs"
   >;
   return buildApp(services as SourceObservationRouteServices, undefined, actor);
 }
