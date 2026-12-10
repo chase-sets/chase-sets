@@ -1923,86 +1923,88 @@ describeDb(
       expect(JSON.stringify(foreign)).toBe(JSON.stringify(missing));
     });
 
-    const fairnessDrillTitle =
-      "outbound-backlog-fairness-drill drains 10,000 listings while a provider neighbor advances";
     // Keep the full drill under the existing lane budget when it shares the CI database runner.
-    it(fairnessDrillTitle, { timeout: 300_000 }, async () => {
-      await pools.channels.query(
-        "UPDATE channel_connections SET provider_key = 'synthetic-drill' WHERE connection_id = 'connection-a'",
-      );
-      await insertConnection(pools.channels, "connection-neighbor", "synthetic-neighbor");
-      await seedBacklogFairnessDrill(pools.channels);
-      let drillCalls = 0;
-      let neighborCalls = 0;
-      const drillCountAtNeighbor: number[] = [];
-      const registry = createChannelProviderRegistry([
-        inlineDescriptor("synthetic-drill", async () => {
-          drillCalls += 1;
-          return { kind: "succeeded", externalListingId: `drill-${drillCalls}` };
-        }),
-        inlineDescriptor("synthetic-neighbor", async () => {
-          neighborCalls += 1;
-          drillCountAtNeighbor.push(drillCalls);
-          return { kind: "succeeded", externalListingId: `neighbor-${neighborCalls}` };
-        }),
-      ]);
-      const policy = {
-        incidentMultiplier: 1,
-        providers: {
-          "synthetic-drill:sandbox": {
-            maxRequestsPerWindow: 10_000,
-            windowMs: 900_000,
-            maxInFlightPerConnection: 42,
+    it(
+      "outbound-backlog-fairness-drill drains 10,000 listings while a provider neighbor advances",
+      { timeout: 300_000 },
+      async () => {
+        await pools.channels.query(
+          "UPDATE channel_connections SET provider_key = 'synthetic-drill' WHERE connection_id = 'connection-a'",
+        );
+        await insertConnection(pools.channels, "connection-neighbor", "synthetic-neighbor");
+        await seedBacklogFairnessDrill(pools.channels);
+        let drillCalls = 0;
+        let neighborCalls = 0;
+        const drillCountAtNeighbor: number[] = [];
+        const registry = createChannelProviderRegistry([
+          inlineDescriptor("synthetic-drill", async () => {
+            drillCalls += 1;
+            return { kind: "succeeded", externalListingId: `drill-${drillCalls}` };
+          }),
+          inlineDescriptor("synthetic-neighbor", async () => {
+            neighborCalls += 1;
+            drillCountAtNeighbor.push(drillCalls);
+            return { kind: "succeeded", externalListingId: `neighbor-${neighborCalls}` };
+          }),
+        ]);
+        const policy = {
+          incidentMultiplier: 1,
+          providers: {
+            "synthetic-drill:sandbox": {
+              maxRequestsPerWindow: 10_000,
+              windowMs: 900_000,
+              maxInFlightPerConnection: 42,
+            },
+            "synthetic-neighbor:sandbox": {
+              maxRequestsPerWindow: 5_000,
+              windowMs: 900_000,
+              maxInFlightPerConnection: 21,
+            },
           },
-          "synthetic-neighbor:sandbox": {
-            maxRequestsPerWindow: 5_000,
-            windowMs: 900_000,
-            maxInFlightPerConnection: 21,
+        };
+        const runtime = createOutboundSyncRuntime(
+          {
+            db: pools.channels,
+            clock: { now: () => new Date("2026-09-07T19:00:00.000Z") },
+            resolveBudgetPolicy: async () => policy,
+            recordOutcome: async () => "applied",
           },
-        },
-      };
-      const runtime = createOutboundSyncRuntime(
-        {
-          db: pools.channels,
-          clock: { now: () => new Date("2026-09-07T19:00:00.000Z") },
-          resolveBudgetPolicy: async () => policy,
-          recordOutcome: async () => "applied",
-        },
-        { assertDelistDirective: () => undefined },
-      );
-      const startedAt = Date.now();
-      let processed = 0;
-      let processedInPass: number;
-      while (
-        (processedInPass = await runtime.processNextInlineOperation({
-          registry,
-          claimOwnerId: "drill-default-lane",
-        })) > 0
-      ) {
-        processed += processedInPass;
-      }
-      const wallClockMs = Date.now() - startedAt;
+          { assertDelistDirective: () => undefined },
+        );
+        const startedAt = Date.now();
+        let processed = 0;
+        let processedInPass: number;
+        while (
+          (processedInPass = await runtime.processNextInlineOperation({
+            registry,
+            claimOwnerId: "drill-default-lane",
+          })) > 0
+        ) {
+          processed += processedInPass;
+        }
+        const wallClockMs = Date.now() - startedAt;
 
-      expect({ processed, drillCalls, neighborCalls }).toEqual({
-        processed: 15_000,
-        drillCalls: 10_000,
-        neighborCalls: 5_000,
-      });
-      expect(wallClockMs).toBeLessThan(900_000);
-      expect(drillCountAtNeighbor).toHaveLength(5_000);
-      expect(drillCountAtNeighbor[0]).toBeLessThan(500);
-      expect(drillCountAtNeighbor[2_499]).toBeGreaterThan(4_000);
-      expect(drillCountAtNeighbor[2_499]).toBeLessThan(6_000);
-      expect(drillCountAtNeighbor[4_999]).toBeGreaterThan(9_500);
-      expect(await terminalCounts(pools.channels)).toEqual([
-        { connection_id: "connection-a", terminal_count: 10_000 },
-        { connection_id: "connection-neighbor", terminal_count: 5_000 },
-      ]);
-      expect(await rateState(pools.channels, "synthetic-drill")).toMatchObject({
-        request_count: 10_000,
-        adaptive_divisor: 1,
-      });
-    });
+        expect({ processed, drillCalls, neighborCalls }).toEqual({
+          processed: 15_000,
+          drillCalls: 10_000,
+          neighborCalls: 5_000,
+        });
+        expect(wallClockMs).toBeLessThan(900_000);
+        expect(drillCountAtNeighbor).toHaveLength(5_000);
+        expect(drillCountAtNeighbor[0]).toBeLessThan(500);
+        expect(drillCountAtNeighbor[2_499]).toBeGreaterThan(4_000);
+        expect(drillCountAtNeighbor[2_499]).toBeLessThan(6_000);
+        expect(drillCountAtNeighbor[4_999]).toBeGreaterThan(9_500);
+        expect(await terminalCounts(pools.channels)).toEqual([
+          { connection_id: "connection-a", terminal_count: 10_000 },
+          { connection_id: "connection-neighbor", terminal_count: 5_000 },
+        ]);
+        expect(await rateState(pools.channels, "synthetic-drill")).toMatchObject({
+          request_count: 10_000,
+          adaptive_divisor: 1,
+        });
+      },
+    );
   },
 );
 
