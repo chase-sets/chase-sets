@@ -27,24 +27,25 @@ function pairedParityConfig(
   marker?: string,
   listBinary?: string,
   detailBinary?: string,
-  mergeCandidateBinary?: string,
+  mergeCandidateWireBinary?: string,
 ) {
   const list = listParityConfig(url, marker, listBinary);
   if (!list) return undefined;
   const detail = listParityBinary(detailBinary);
-  const mergeCandidates = listParityBinary(mergeCandidateBinary);
-  if (!detail || !mergeCandidates) {
-    throw new Error("Catalog observation PostgreSQL parity requires all three Rust probes.");
+  const mergeCandidateWire = listParityBinary(mergeCandidateWireBinary);
+  if (!detail || !mergeCandidateWire) {
+    throw new Error("Catalog observation PostgreSQL parity requires list, detail and merge candidate wire probes.");
   }
-  return { ...list, detail, mergeCandidates };
+  return { ...list, detail, mergeCandidateWire };
 }
 
+const mergeCandidateWireBinary = listParityBinary(process.env.CATALOG_MERGE_CANDIDATE_LIST_WIRE_BINARY);
 const config = pairedParityConfig(
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_PG_URL,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_MARKER,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY,
   process.env.CATALOG_SOURCE_OBSERVATION_DETAIL_PARITY_BINARY,
-  process.env.CATALOG_MERGE_CANDIDATE_LIST_PARITY_BINARY,
+  mergeCandidateWireBinary,
 );
 
 async function assertListParityDatabase(db: PgQueryable, marker: string) {
@@ -82,6 +83,30 @@ function admitDetailRead(frame: unknown, statements: readonly ListRead[], id: st
   return statement;
 }
 
+function mergeCandidateWireBody(frame: unknown, statements: readonly ListRead[]) {
+  if (!frame || typeof frame !== "object" || !("body" in frame) || !("contentType" in frame)) {
+    throw new Error("Catalog merge candidate parity refused a different wire response or statement binding.");
+  }
+  const { body, contentType } = frame;
+  if (
+    typeof body !== "string" ||
+    typeof contentType !== "string" ||
+    contentType.split(";")[0] !== "application/json" ||
+    !isDeepStrictEqual(frame, { status: 200, contentType, body, statements })
+  ) {
+    throw new Error("Catalog merge candidate parity refused a different wire response or statement binding.");
+  }
+  return body;
+}
+
+function mergeCandidateWireJson(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error("Catalog merge candidate parity refused invalid JSON.");
+  }
+}
+
 function admitMergeCandidateReads(frame: unknown, statements: readonly ListRead[]) {
   const [count, page] = statements;
   if (
@@ -90,7 +115,7 @@ function admitMergeCandidateReads(frame: unknown, statements: readonly ListRead[
     !page?.sql.startsWith("SELECT c.candidate_id,") ||
     !page.sql.includes("FROM catalog_merge_candidates c") ||
     !page.sql.includes("ORDER BY c.updated_at DESC, c.candidate_id ASC") ||
-    !isDeepStrictEqual(frame, { status: 200, statements, body: { items: [], total: 0 } })
+    !isDeepStrictEqual(mergeCandidateWireJson(mergeCandidateWireBody(frame, statements)), { items: [], total: 0 })
   ) {
     throw new Error("Catalog merge candidate parity refused a different statement or parameter binding.");
   }
@@ -142,17 +167,17 @@ describe("Catalog observation parity admission", () => {
 
   it("does not silently fall back to a smaller roster in the combined database case", () => {
     const detail = resolve("synthetic-detail-probe");
-    const mergeCandidates = resolve("synthetic-merge-candidate-probe");
-    expect(pairedParityConfig(undefined, undefined, executable, detail, mergeCandidates)).toBeUndefined();
-    expect(pairedParityConfig(fakeUrl, marker, executable, detail, mergeCandidates)).toEqual({
+    const mergeCandidateWire = resolve("synthetic-merge-candidate-wire");
+    expect(pairedParityConfig(undefined, undefined, executable, detail, mergeCandidateWire)).toBeUndefined();
+    expect(pairedParityConfig(fakeUrl, marker, executable, detail, mergeCandidateWire)).toEqual({
       url: fakeUrl,
       marker,
       binary: executable,
       detail,
-      mergeCandidates,
+      mergeCandidateWire,
     });
-    expect(() => pairedParityConfig(fakeUrl, marker, executable)).toThrow("all three Rust probes");
-    expect(() => pairedParityConfig(fakeUrl, marker, executable, detail)).toThrow("all three Rust probes");
+    expect(() => pairedParityConfig(fakeUrl, marker, executable)).toThrow("wire probes");
+    expect(() => pairedParityConfig(fakeUrl, marker, executable, detail)).toThrow("wire probes");
     expect(() => pairedParityConfig(fakeUrl, marker, executable, "relative-detail")).toThrow("absolute path");
     expect(() => pairedParityConfig(fakeUrl, marker, executable, detail, "relative-merge")).toThrow("absolute path");
   });
@@ -167,7 +192,12 @@ describe("Catalog observation parity admission", () => {
       parameters: ["ready", 50, 0],
     };
     const statements = [count, page];
-    const frame = { status: 200, statements: structuredClone(statements), body: { items: [], total: 0 } };
+    const frame = {
+      status: 200,
+      contentType: "application/json",
+      statements: structuredClone(statements),
+      body: JSON.stringify({ items: [], total: 0 }),
+    };
     const admitted = admitMergeCandidateReads(frame, statements);
     expect(admitted[0]).toBe(count);
     expect(admitted[1]).toBe(page);
@@ -176,10 +206,14 @@ describe("Catalog observation parity admission", () => {
       { ...frame, statements: [count, { ...page, parameters: ["ready", "50", 0] }] },
       { ...frame, statements: [count] },
       { ...frame, status: 403 },
-      { ...frame, body: { items: [], total: 1 } },
+      { ...frame, body: JSON.stringify({ items: [], total: 1 }) },
+      { ...frame, contentType: "text/plain" },
+      { ...frame, planOnly: true },
     ]) {
-      expect(() => admitMergeCandidateReads(rejected, statements)).toThrow("statement or parameter binding");
+      expect(() => admitMergeCandidateReads(rejected, statements)).toThrow("refused");
     }
+    expect(() => admitMergeCandidateReads({ ...frame, body: "not JSON" }, statements)).toThrow("invalid JSON");
+    expect(mergeCandidateWireBody({ ...frame, body: "" }, statements)).toBe("");
   });
 
   it("admits only the sole mounted detail read with the exact ID and empty plan response", () => {
@@ -393,6 +427,7 @@ async function compareMergeCandidates(
   binary: string,
   search: string,
   expected: { ids: readonly string[]; total: number },
+  verifyHead = false,
 ) {
   const statements: ListRead[] = [];
   const recording: PgQueryable = {
@@ -407,35 +442,52 @@ async function compareMergeCandidates(
   const actor = viewOnlyActor;
   if (!actor) throw new Error("Catalog merge candidate parity requires its view-only fixture actor.");
   const app = buildApp(services as SourceObservationRouteServices, undefined, actor);
-  const response = await app.request("/source-observations/merge-candidates" + search);
+  const path = "/source-observations/merge-candidates" + search;
+  const response = await app.request(path);
   expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")?.split(";")[0]).toBe("application/json");
   const body = (await response.json()) as { items: { candidate_id: string }[]; total: number };
   expect(Object.keys(body).sort()).toEqual(["items", "total"]);
   expect(body.total).toBe(expected.total);
   expect(body.items.map((row) => row.candidate_id)).toEqual(expected.ids);
 
-  const first = new Map<string, string>();
-  for (const [key, value] of new URLSearchParams(search)) {
-    if (!first.has(key)) first.set(key, value);
-  }
-  const input = { query: Object.fromEntries(first), permissions: actor.permissions };
+  const input = { method: "GET", query: search, permissions: actor.permissions, failed: false };
   const plan = observeProbe(binary, { ...input, items: [], total: 0 });
   const [count, page] = admitMergeCandidateReads(plan, statements);
+  // Only replay the original incumbent queries. The probe has no database
+  // credentials, and none of its output is used as an executable statement.
   const countResult = await db.query<{ count: string }>(count.sql, count.parameters);
   const pageResult = await db.query(page.sql, page.parameters);
   expect(countResult.rows).toHaveLength(1);
-  expect(
-    observeProbe(binary, {
-      ...input,
-      total: Number(countResult.rows[0]?.count),
-      items: pageResult.rows,
-    }),
-  ).toStrictEqual({ status: 200, statements, body });
+  const fromDatabase = { ...input, total: Number(countResult.rows[0]?.count), items: pageResult.rows };
+  expect(mergeCandidateWireJson(mergeCandidateWireBody(observeProbe(binary, fromDatabase), statements))).toEqual(body);
+  if (verifyHead) {
+    const head = await app.request(path, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-type")?.split(";")[0]).toBe("application/json");
+    expect(await head.text()).toBe("");
+    const headStatements = statements.slice(2);
+    expect(headStatements).toStrictEqual([count, page]);
+    const nativeHead = observeProbe(binary, { ...fromDatabase, method: "HEAD" });
+    expect(mergeCandidateWireBody(nativeHead, headStatements)).toBe("");
+  }
   return body.items;
 }
 
+it.skipIf(mergeCandidateWireBinary === undefined)(
+  "exercises the combined fixture's mounted GET and HEAD exchange before opening PostgreSQL",
+  async () => {
+    if (!mergeCandidateWireBinary) throw new Error("Expected the detached Catalog wire probe.");
+    const query = vi.fn(async (sql: string) => ({
+      rows: sql.startsWith("SELECT COUNT(") ? [{ count: "3" }] : [{ candidate_id: "synthetic", stale_at: null }],
+    }));
+    await compareMergeCandidates({ query }, mergeCandidateWireBinary, "?limit=1", { ids: ["synthetic"], total: 3 }, true);
+    expect(query).toHaveBeenCalledTimes(6);
+  },
+);
+
 it.skipIf(config === undefined)(
-  "matches mounted Catalog observation list, detail and merge candidates against the same PostgreSQL rows",
+  "matches mounted Catalog observation list, detail and Corten merge candidate HTTP against the same PostgreSQL rows",
   async () => {
     if (!config) throw new Error("Catalog list requires its marked disposable PostgreSQL target.");
     const pools = createMultiContextTestPools({ catalog: config.url });
@@ -472,10 +524,9 @@ it.skipIf(config === undefined)(
           await compareDetail(db, config.detail, "obs-a", 200);
           await compareDetail(db, config.detail, " obs'/missing ", 404);
           await seedMergeCandidates(db);
-          const [firstCandidate] = await compareMergeCandidates(db, config.mergeCandidates, "?search=A%25_B&limit=1", {
-            ids: ["cand-a"],
-            total: 2,
-          });
+          const [firstCandidate] = await compareMergeCandidates(
+            db, config.mergeCandidateWire, "?search=A%25_B&limit=1", { ids: ["cand-a"], total: 2 }, true,
+          );
           expect(firstCandidate).toMatchObject({
             identity_json: {
               collectorNumber: "007",
@@ -490,7 +541,7 @@ it.skipIf(config === undefined)(
           const scoped =
             "?provider=tcgdex&language=en&productLineId=op&setId=set&status=ready&status=rejected" +
             "&syncRunId=run-shared&scopeRecordId=scope-fixture&matchedCatalogItemId=cat-fixture";
-          const [scopedCandidate] = await compareMergeCandidates(db, config.mergeCandidates, scoped, {
+          const [scopedCandidate] = await compareMergeCandidates(db, config.mergeCandidateWire, scoped, {
             ids: ["cand-a", "cand-b"],
             total: 2,
           });
@@ -498,13 +549,13 @@ it.skipIf(config === undefined)(
           expect(scopedCandidate).toMatchObject({
             membership_json: [{ observationId: "obs-a" }, { observationId: "obs-fr" }],
           });
-          await compareMergeCandidates(db, config.mergeCandidates, scoped + "&limit=1&offset=1", {
+          await compareMergeCandidates(db, config.mergeCandidateWire, scoped + "&limit=1&offset=1", {
             ids: ["cand-b"],
             total: 2,
           });
           const [noMembers] = await compareMergeCandidates(
             db,
-            config.mergeCandidates,
+            config.mergeCandidateWire,
             "?identityFingerprint=cand-empty",
             {
               ids: ["cand-empty"],
@@ -512,7 +563,7 @@ it.skipIf(config === undefined)(
             },
           );
           expect(noMembers).toMatchObject({ observation_count: 0, membership_json: [] });
-          await compareMergeCandidates(db, config.mergeCandidates, "?syncRunId=missing-run", { ids: [], total: 0 });
+          await compareMergeCandidates(db, config.mergeCandidateWire, "?syncRunId=missing-run", { ids: [], total: 0 });
         } finally {
           await db.query("ROLLBACK");
         }
