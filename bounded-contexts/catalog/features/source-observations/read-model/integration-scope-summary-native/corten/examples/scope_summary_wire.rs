@@ -30,7 +30,7 @@ impl ScopeSummaryReads for Reads {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let cases: Vec<Value> = serde_json::from_str(&input)?;
