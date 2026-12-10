@@ -1,13 +1,15 @@
-//! The Public Presence projection; policy storage, loading authority and the
-//! serving endpoint remain with their current owners.
+//! The Public Presence projection and uninstalled read route. Policy storage
+//! and decoding remain with the policy owners.
 
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 
+mod http;
 mod owner_read;
+pub use http::{POLICY_VALUES_PATH, app};
 pub use owner_read::{
-    CommercialTermsPolicy, FreshPolicyWindow, OwnedPolicyWindows, PlatformOperationsPolicy,
-    PublicPolicyReadError, SettlementPolicy, WindowUnavailable, read,
+    CommercialTermsPolicy, FreshPolicyWindow, OwnedPolicyWindows, OwnerReadError,
+    PlatformOperationsPolicy, PublicPolicyReadError, SettlementPolicy, read,
 };
 
 pub const CACHE_CONTROL: &str = "no-store";

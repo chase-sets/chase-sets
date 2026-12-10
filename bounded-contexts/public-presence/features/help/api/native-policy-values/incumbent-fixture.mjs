@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
-import { createPublicPolicyValuesRoutes, createPublicPolicyValuesRuntime } from "../public-policy-values.ts";
+import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Use an installed checkout only after verifying its exact incumbent sources.
+const root = process.argv[2];
+if (root !== undefined && !isAbsolute(root)) throw new Error("Expected an absolute incumbent checkout.");
+const locator = (repoPath) =>
+  root ? pathToFileURL(join(root, repoPath)) : new URL(`../../../../../../${repoPath}`, import.meta.url);
+const { createPublicPolicyValuesRoutes, createPublicPolicyValuesRuntime } = await import(
+  locator("bounded-contexts/public-presence/features/help/api/public-policy-values.ts").href
+);
+const { errorHandler } = await import(locator("infrastructure/platform-runtime/error-handler.ts").href);
+const { settlementClearancePolicy } = await import(
+  locator("bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts").href
+);
 
 const at = "2026-12-01T00:00:00.000Z";
 const effectiveFrom = "2026-11-01T00:00:00.000Z";
@@ -96,39 +110,74 @@ const corpus = [
   ["missing policy owner", missing, 500],
   ["missing derived charge", malformed, 500],
   ["unusable future value", invalidFuture, 500],
+  ["real Settlement validation failure", sources, 400, "settlement.clearance-window"],
 ];
 
 const cases = [];
-for (const [name, snapshots, status] of corpus) {
+const path = "/api/public-presence/policy-values?asOf=1999-01-01&policyKey=internal";
+for (const [name, snapshots, status, invalidOwner] of corpus) {
   const reads = [];
   const runtime = createPublicPolicyValuesRuntime(
     Object.entries(snapshots).map(([policyKey, snapshot]) => ({
       policyKey,
       async read(asOf) {
         reads.push([policyKey, asOf]);
+        if (policyKey === invalidOwner) {
+          settlementClearancePolicy.decodeValue({
+            baseClearanceDays: 10,
+            extendedClearanceDays: 2,
+            highValueThresholdAmount: "250.00",
+          });
+          assert.fail("Expected the owner to reject the synthetic invalid policy");
+        }
         return snapshot;
       },
     })),
   );
   // Exercise the real route; replace only the server clock for a reproducible fixture.
-  const app = createPublicPolicyValuesRoutes({ read: () => runtime.read(at) });
-  app.onError((_error, c) => c.text("unavailable", 500));
-  const response = await app.request("http://localhost/policy-values");
+  const routes = createPublicPolicyValuesRoutes({ read: () => runtime.read(at) });
+  const app = new routes.constructor().route("/api/public-presence", routes);
+  app.onError(errorHandler);
+  const log = console.error;
+  let failures = 0;
+  console.error = () => failures++;
+  let response, head;
+  try {
+    response = await app.request(path);
+    head = await app.request(path, { method: "HEAD" });
+  } finally {
+    console.error = log;
+  }
   assert.equal(response.status, status, name);
+  assert.equal(head.status, status, name);
+  assert.equal(await head.text(), "", name);
+  assert.equal(failures, status === 500 ? 2 : 0, name);
+  const cacheControl = response.headers.get("Cache-Control");
+  const contentType = response.headers.get("Content-Type");
+  assert.equal(head.headers.get("Cache-Control"), cacheControl, name);
+  assert.equal(head.headers.get("Content-Type"), contentType, name);
+  const body = await response.json();
   if (status === 200) {
     assert.deepEqual(
       reads.sort(),
       Object.keys(snapshots)
+        .flatMap((key) => [key, key])
         .sort()
         .map((key) => [key, at]),
     );
-    const body = await response.json();
     assert.equal(Object.keys(body.values).length, 29);
     assert.ok(!JSON.stringify(body).includes("not-public-fixture-data"));
-    assert.equal(response.headers.get("Cache-Control"), "no-store");
-    cases.push({ name, snapshots, status, body, cacheControl: response.headers.get("Cache-Control") });
+    assert.equal(cacheControl, "no-store");
+  } else if (status === 400) {
+    assert.deepEqual(body, {
+      error: {
+        code: "validation_failed",
+        message: "Extended clearance days must be at least the base clearance days.",
+      },
+    });
   } else {
-    cases.push({ name, snapshots, status });
+    assert.deepEqual(body, { error: { code: "internal_error", message: "Internal server error." } });
   }
+  cases.push({ name, snapshots, invalidOwner, status, body, cacheControl, contentType });
 }
-process.stdout.write(JSON.stringify({ at, cases }) + "\n");
+process.stdout.write(JSON.stringify({ at, path, cases }) + "\n");

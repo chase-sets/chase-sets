@@ -57,8 +57,13 @@ pub struct FreshPolicyWindow {
     pub snapshot: Value,
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub struct WindowUnavailable;
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum OwnerReadError {
+    Unavailable,
+    /// Only the same client-safe domain failure an incumbent owner exposes.
+    /// Do not propagate driver, transport, or internal diagnostics here.
+    ValidationFailed(String),
+}
 
 /// Owners retain effective-window resolution, decoding and defaults. This
 /// capability must read fresh; a cache hit or a generic policy document lookup
@@ -68,13 +73,21 @@ pub trait OwnedPolicyWindows<K>: Sync {
         &self,
         policy: K,
         at: &str,
-    ) -> impl Future<Output = Result<FreshPolicyWindow, WindowUnavailable>> + Send;
+    ) -> impl Future<Output = Result<FreshPolicyWindow, OwnerReadError>> + Send;
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum PublicPolicyReadError {
-    Unavailable { policy_key: &'static str },
-    WrongResolvedInstant { policy_key: &'static str },
+    Unavailable {
+        policy_key: &'static str,
+    },
+    ValidationFailed {
+        policy_key: &'static str,
+        message: String,
+    },
+    WrongResolvedInstant {
+        policy_key: &'static str,
+    },
     Projection(ProjectionError),
 }
 
@@ -87,7 +100,13 @@ async fn fetch<K: Send, P: OwnedPolicyWindows<K>>(
     let window = owner
         .fresh_window(policy, at)
         .await
-        .map_err(|_| PublicPolicyReadError::Unavailable { policy_key })?;
+        .map_err(|error| match error {
+            OwnerReadError::Unavailable => PublicPolicyReadError::Unavailable { policy_key },
+            OwnerReadError::ValidationFailed(message) => PublicPolicyReadError::ValidationFailed {
+                policy_key,
+                message,
+            },
+        })?;
     if window.resolved_at != at {
         return Err(PublicPolicyReadError::WrongResolvedInstant { policy_key });
     }

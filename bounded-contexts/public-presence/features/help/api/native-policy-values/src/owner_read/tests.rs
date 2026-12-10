@@ -25,7 +25,7 @@ impl Probe {
         owner: &'static str,
         key: &'static str,
         at: &str,
-    ) -> Result<FreshPolicyWindow, WindowUnavailable> {
+    ) -> Result<FreshPolicyWindow, OwnerReadError> {
         assert_eq!(at, AT);
         self.calls.lock().unwrap().push((owner, key));
         poll_fn(|_| {
@@ -53,7 +53,7 @@ impl OwnedPolicyWindows<CommercialTermsPolicy> for Probe {
         &self,
         policy: CommercialTermsPolicy,
         at: &str,
-    ) -> Result<FreshPolicyWindow, WindowUnavailable> {
+    ) -> Result<FreshPolicyWindow, OwnerReadError> {
         self.window("commercial", policy.key(), at).await
     }
 }
@@ -63,7 +63,7 @@ impl OwnedPolicyWindows<SettlementPolicy> for Probe {
         &self,
         policy: SettlementPolicy,
         at: &str,
-    ) -> Result<FreshPolicyWindow, WindowUnavailable> {
+    ) -> Result<FreshPolicyWindow, OwnerReadError> {
         self.window("settlement", policy.key(), at).await
     }
 }
@@ -73,7 +73,7 @@ impl OwnedPolicyWindows<PlatformOperationsPolicy> for Probe {
         &self,
         policy: PlatformOperationsPolicy,
         at: &str,
-    ) -> Result<FreshPolicyWindow, WindowUnavailable> {
+    ) -> Result<FreshPolicyWindow, OwnerReadError> {
         self.window("operations", policy.key(), at).await
     }
 }
