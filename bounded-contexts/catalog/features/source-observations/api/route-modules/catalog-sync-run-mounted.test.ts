@@ -430,7 +430,9 @@ it("refuses incomplete public sync-run proof authority and changed probe SQL or 
   expect(admitPublicRunFrame({ sql, params }, input)).toEqual({ sql, params });
   expect(() => admitPublicRunFrame({ sql: sql + "; SELECT 1", params }, input)).toThrow("statement");
   for (const [index, replacement] of ["different-run", "other-tenant", "other-account", "other-user"].entries()) {
-    expect(() => admitPublicRunFrame({ sql, params: params.with(index, replacement) }, input)).toThrow("binding");
+    const changed = [...params];
+    changed[index] = replacement;
+    expect(() => admitPublicRunFrame({ sql, params: changed }, input)).toThrow("binding");
   }
 });
 
