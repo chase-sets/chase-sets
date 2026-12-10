@@ -88,7 +88,40 @@ export async function observeNativeLinkedRun(db: PgQueryable, executable: string
 
 export async function observeNativePublicRun(db: PgQueryable, executable: string, request: LinkedRunRequest) {
   const { result, row } = await observeNativeRun(db, executable, request, "public");
-  if (row === null) return { result, childIds: null };
+  return { result, childIds: publicRunChildIds(row) };
+}
+
+type MountedRead = Readonly<{ path: string; method: "GET" | "HEAD"; permissions: readonly string[] }>;
+
+export async function observeMountedPublicRun(
+  db: PgQueryable,
+  executable: string,
+  request: LinkedRunRequest,
+  read: MountedRead,
+) {
+  const { result, row } = await observeNativeRun(db, executable, request, "public", read);
+  const params = [request.run_id, request.tenant, request.account, request.user];
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("status" in result) ||
+    typeof result.status !== "number" ||
+    !("body" in result) ||
+    typeof result.body !== "string" ||
+    !("contentType" in result) ||
+    typeof result.contentType !== "string" ||
+    !("opens" in result) ||
+    result.opens !== 1 ||
+    !("bindings" in result) ||
+    !isDeepStrictEqual(result.bindings, [params])
+  ) {
+    throw new Error("Invalid mounted sync-run HTTP result.");
+  }
+  return { status: result.status, body: result.body, contentType: result.contentType, childIds: publicRunChildIds(row) };
+}
+
+function publicRunChildIds(row: unknown) {
+  if (row === null) return null;
   if (
     typeof row !== "object" ||
     !("children" in row) ||
@@ -98,7 +131,7 @@ export async function observeNativePublicRun(db: PgQueryable, executable: string
   ) {
     throw new Error("Public sync-run proof received an invalid SQL child map.");
   }
-  return { result, childIds: Object.keys(row.children).sort() };
+  return Object.keys(row.children).sort();
 }
 
 async function observeNativeRun(
@@ -106,6 +139,7 @@ async function observeNativeRun(
   executable: string,
   request: LinkedRunRequest,
   mode: "linked" | "public",
+  mounted?: MountedRead,
 ) {
   const args = mode === "public" ? ["--snapshot-query"] : [];
   const child = spawn(executable, args, { env: {}, stdio: ["pipe", "pipe", "ignore"], timeout: 10_000 });
@@ -119,7 +153,8 @@ async function observeNativeRun(
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const next = lines[Symbol.asyncIterator]();
   try {
-    child.stdin.write(JSON.stringify(request) + "\n");
+    const { run_id: _id, ...owner } = request;
+    child.stdin.write(JSON.stringify(mounted ? { ...owner, ...mounted } : request) + "\n");
     const statement = await next.next();
     if (statement.done) throw new Error("Missing linked-run SQL.");
     const admit = mode === "public" ? admitPublicRunFrame : admitLinkedRunFrame;

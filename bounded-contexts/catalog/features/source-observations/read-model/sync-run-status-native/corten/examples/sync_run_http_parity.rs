@@ -1,11 +1,12 @@
-//! In-memory HTTP probe for synthetic mounted-route parity. No listener or DB.
+//! In-memory HTTP probe. The runner can supply synthetic records or execute the
+//! fixed query in the existing disposable transaction. This probe has no DB client.
 use std::{
-    io::{self, Read as _},
+    io::{self, BufRead as _, Read as _, Write as _},
     sync::{Arc, Mutex},
 };
 
 use catalog_source_observation_run_status::public_run::{
-    PublicRunQuery, PublicRunRead, PublicRunRow,
+    PUBLIC_RUN_SQL, PublicRunQuery, PublicRunRead, PublicRunRow,
 };
 use catalog_source_observation_run_status_corten::{RunAccess, sync_run_app};
 use corten::http::{Body, Request, header};
@@ -26,8 +27,11 @@ struct Case {
     user: String,
     permissions: Vec<String>,
     parent: Option<Value>,
+    #[serde(default)]
     children: Value,
 }
+
+type FixtureError = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Default)]
 struct Trace {
@@ -38,12 +42,13 @@ struct Trace {
 #[derive(Clone)]
 struct Snapshot {
     trace: Arc<Mutex<Trace>>,
+    exchange: bool,
     parent: Option<Value>,
     children: Value,
 }
 
 impl PublicRunRead for Snapshot {
-    type Error = serde_json::Error;
+    type Error = FixtureError;
 
     async fn public_run(
         &mut self,
@@ -55,6 +60,10 @@ impl PublicRunRead for Snapshot {
             .unwrap()
             .bindings
             .push(query.bindings().map(str::to_owned));
+        if self.exchange {
+            write_frame(&json!({"sql": PUBLIC_RUN_SQL, "params": query.bindings()}))?;
+            return Ok(serde_json::from_slice(&read_frame()?)?);
+        }
         // Mirror only the fixed statement's parent boundary, not its SQL or the
         // domain projection. Let Rust see foreign children to test defense in depth.
         let Some(parent) = self.parent.take().filter(|row| {
@@ -66,24 +75,53 @@ impl PublicRunRead for Snapshot {
         }) else {
             return Ok(None);
         };
-        serde_json::from_value(json!({
+        Ok(Some(serde_json::from_value(json!({
             "parent": parent,
             "children": self.children.take(),
-        }))
-        .map(Some)
+        }))?))
     }
 }
 
-async fn probe() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn read_frame() -> Result<Vec<u8>, FixtureError> {
     let mut frame = Vec::new();
     io::stdin()
         .lock()
         .take(MAX_INPUT + 1)
-        .read_to_end(&mut frame)?;
-    if frame.len() as u64 > MAX_INPUT {
-        return Err("fixture input too large".into());
+        .read_until(b'\n', &mut frame)?;
+    if frame.len() as u64 > MAX_INPUT || !frame.ends_with(b"\n") {
+        return Err("invalid fixture frame".into());
     }
+    Ok(frame)
+}
+
+fn write_frame(value: &Value) -> Result<(), FixtureError> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    out.write_all(b"\n")?;
+    out.flush()?;
+    Ok(())
+}
+
+async fn probe(exchange: bool) -> Result<(), FixtureError> {
+    let frame = if exchange {
+        read_frame()?
+    } else {
+        let mut frame = Vec::new();
+        io::stdin()
+            .lock()
+            .take(MAX_INPUT + 1)
+            .read_to_end(&mut frame)?;
+        if frame.len() as u64 > MAX_INPUT {
+            return Err("fixture input too large".into());
+        }
+        frame
+    };
     let case: Case = serde_json::from_slice(&frame)?;
+    if (exchange && (case.parent.is_some() || !case.children.is_null()))
+        || (!exchange && !case.children.is_object())
+    {
+        return Err("invalid fixture storage mode".into());
+    }
     if !case
         .path
         .starts_with("/api/catalog/source-observations/catalog-sync-scope/runs/")
@@ -94,6 +132,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let trace = Arc::new(Mutex::new(Trace::default()));
     let snapshot = Snapshot {
         trace: Arc::clone(&trace),
+        exchange,
         parent: case.parent,
         children: case.children,
     };
@@ -121,22 +160,21 @@ async fn probe() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .map(str::to_owned);
     let body = response.into_body().collect().await?.to_bytes();
     let trace = trace.lock().unwrap();
-    serde_json::to_writer(
-        io::stdout().lock(),
-        &json!({
-            "status": status,
-            "contentType": content_type,
-            "body": std::str::from_utf8(&body)?,
-            "opens": trace.opens,
-            "bindings": trace.bindings,
-        }),
-    )?;
+    write_frame(&json!({
+        "status": status,
+        "contentType": content_type,
+        "body": std::str::from_utf8(&body)?,
+        "opens": trace.opens,
+        "bindings": trace.bindings,
+    }))?;
     Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    if probe().await.is_err() {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let exchange = args == ["--snapshot-query"];
+    if (!args.is_empty() && !exchange) || probe(exchange).await.is_err() {
         eprintln!("Catalog sync-run HTTP fixture refused");
         std::process::exit(1);
     }

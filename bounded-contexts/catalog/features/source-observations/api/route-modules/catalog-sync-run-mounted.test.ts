@@ -32,6 +32,7 @@ import {
   assertLinkedRunParityDatabase,
   databaseName,
   linkedRunParityConfig,
+  observeMountedPublicRun,
   observeNativePublicRun,
 } from "../sync-run-linked-read-parity.test-support";
 import { buildApp, context, viewOnlyActor } from "./route-test-harness";
@@ -501,7 +502,7 @@ it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD re
 const database = linkedRunParityConfig(
   process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_PG_URL,
   process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_MARKER,
-  process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_SQL_BINARY,
+  process.env.CATALOG_PUBLIC_SYNC_RUN_MOUNTED_PARITY_SQL_BINARY,
 );
 
 it("refuses incomplete public sync-run proof authority and changed probe SQL or bindings", () => {
@@ -568,11 +569,43 @@ it.skipIf(!publicRunProbe)("exchanges an admitted public read frame before conta
   await verifyProbeWithoutStorage(publicRunProbe);
 });
 
+function mountedRead(method: "GET" | "HEAD", permissions = viewOnlyActor?.permissions) {
+  if (!permissions) throw new Error("Expected the resolved Catalog view fixture actor.");
+  return { path, method, permissions };
+}
+
+async function verifyMountedProbeWithoutStorage(executable: string) {
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  const read = await observeMountedPublicRun({ query }, executable, input, mountedRead("GET"));
+  expect(read).toEqual({
+    status: 404,
+    childIds: null,
+    contentType: "application/json",
+    body: expect.any(String),
+  });
+  expect(JSON.parse(read.body)).toEqual({
+    error: { code: "not_found", message: "Catalog sync run was not found." },
+  });
+  expect(query).toHaveBeenCalledOnce();
+  query.mockClear();
+  await expect(observeMountedPublicRun({ query }, executable, input, mountedRead("GET", []))).rejects.toThrow(
+    "statement or owner binding",
+  );
+  expect(query).not.toHaveBeenCalled();
+}
+
+it.skipIf(!cortenReadProbe)("admits only the fixed SQL from an allowed mounted Corten request", async () => {
+  if (!cortenReadProbe || !isAbsolute(cortenReadProbe)) {
+    throw new Error("Expected an absolute Corten HTTP parity binary.");
+  }
+  await verifyMountedProbeWithoutStorage(cortenReadProbe);
+});
+
 it.skipIf(!database)(
-  "matches full mounted Catalog sync-run responses using the native query on the same disposable PostgreSQL rows",
+  "matches mounted Hono and Corten sync-run reads on the same disposable PostgreSQL rows",
   async () => {
     if (!database) throw new Error("Public sync-run parity opt-in is missing.");
-    await verifyProbeWithoutStorage(database.executable);
+    await verifyMountedProbeWithoutStorage(database.executable);
     const pools = createMultiContextTestPools({ catalog: database.url });
     try {
       const db = await pools.catalog.connect();
@@ -606,10 +639,23 @@ it.skipIf(!database)(
             if (storedChild) await seedStoredRecord(db, storedChild, legacy);
             const incumbent = await app.request(path);
             expect(incumbent.status, label).toBe(status);
-            const body = await incumbent.json();
-            const native = await observeNativePublicRun(db, database.executable, input);
+            const native = await observeMountedPublicRun(db, database.executable, input, mountedRead("GET"));
             expect(native.childIds, label).toStrictEqual(childIds);
-            expect(native.result, label).toStrictEqual(status === 200 ? body : null);
+            expect(native.status, label).toBe(status);
+            expect(native.contentType, label).toBe(incumbent.headers.get("content-type"));
+            expect(JSON.parse(native.body), label).toStrictEqual(await incumbent.json());
+            if (label === "owned") {
+              const incumbentHead = await app.request(path, { method: "HEAD" });
+              const nativeHead = await observeMountedPublicRun(db, database.executable, input, mountedRead("HEAD"));
+              expect(incumbentHead.status).toBe(200);
+              await expect(incumbentHead.text()).resolves.toBe("");
+              expect(nativeHead).toStrictEqual({
+                status: 200,
+                contentType: incumbentHead.headers.get("content-type"),
+                body: "",
+                childIds,
+              });
+            }
             await db.query("ROLLBACK TO SAVEPOINT sync_run_case");
             await db.query("RELEASE SAVEPOINT sync_run_case");
           }
