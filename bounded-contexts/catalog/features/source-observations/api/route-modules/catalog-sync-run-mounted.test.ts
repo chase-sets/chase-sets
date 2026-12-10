@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { UserId } from "@chase-sets/primitives/typed-ids";
+import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
 import { createCatalogIntegrationRolloutControlPolicy } from "../governance/catalog-integration-rollout-controls";
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
@@ -221,31 +221,46 @@ describe("mounted Catalog sync-run read", () => {
     expect(getChild).not.toHaveBeenCalled();
   });
 
-  it("derives completed settled-reuse status even when the historical child is gone", async () => {
-    const { app, getChild } = mount(parent(link("reused-settled-child-job")), null);
-    const response = await app.request(path);
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
+  it.each([
+    ["another user", otherOwner],
+    ["another account", { ...context, audit: { ...context.audit, forAccountId: "acc_other" as AccountId } }],
+    ["another tenant", { ...context, tenantId: "tnt_other" as TenantId }],
+    ["no stored actor", null],
+  ] as const)("keeps settled reuse complete without exposing a child owned by %s", async (_label, eventContext) => {
+    const run = parent(link("reused-settled-child-job"));
+    const missing = await mount(run, null).app.request(path);
+    expect(missing.status).toBe(200);
+    const body = await missing.text();
+    expect(JSON.parse(body)).toMatchObject({
       status: "completed",
       childJobs: [{ childJobId: child.jobId, status: "completed", job: null }],
       progress: { providerTargets: { completed: 1, total: 1 } },
     });
+
+    const { app, getChild } = mount(run, { ...child, eventContext, errorMessage: "foreign fixture detail" });
+    const foreign = await app.request(path);
+    expect(foreign.status).toBe(missing.status);
+    await expect(foreign.text()).resolves.toBe(body);
     expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
   });
 
-  it("characterizes the legacy disclosure from a stored foreign-owner reuse link, not a Rust contract", async () => {
-    const syntheticDiagnostic = "synthetic foreign child detail";
-    const { app, getChild } = mount(parent(link("reused-settled-child-job")), {
-      ...child,
-      eventContext: otherOwner,
-      errorMessage: syntheticDiagnostic,
-    });
-    const response = await app.request(path);
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      status: "completed",
-      childJobs: [{ status: "completed", job: { jobId: child.jobId, errorMessage: syntheticDiagnostic } }],
-    });
-    expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
-  });
+  it.each(["attached-to-child-payload", "reused-active-child-job"] as const)(
+    "does not infer completion or progress from a foreign %s link",
+    async (state) => {
+      const run = parent(link(state));
+      const missing = await mount(run, null).app.request(path);
+      expect(missing.status).toBe(200);
+      const body = await missing.text();
+      expect(JSON.parse(body)).toMatchObject({
+        status: "queued",
+        childJobs: [{ childJobId: child.jobId, status: "queued", job: null }],
+        progress: { providerTargets: { completed: 0, total: 1 } },
+      });
+      const { app, getChild } = mount(run, { ...child, eventContext: otherOwner });
+      const foreign = await app.request(path);
+      expect(foreign.status).toBe(missing.status);
+      await expect(foreign.text()).resolves.toBe(body);
+      expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
+    },
+  );
 });
