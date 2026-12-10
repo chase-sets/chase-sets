@@ -7,7 +7,7 @@ const rows = publicPolicyValueWhitelist.map(({ key, policyKey, type, currency, s
   keys.add(key);
   return JSON.stringify({ key, policyKey, type, currency, selector });
 });
-const target = new URL("./permissions.generated.jsonl", import.meta.url);
+const target = new URL("./permissions.generated.txt", import.meta.url);
 const expected = rows.join("\n") + "\n";
 if (process.argv.slice(2).join(" ") === "--check") {
   if (readFileSync(target, "utf8").replaceAll("\r\n", "\n") !== expected) {

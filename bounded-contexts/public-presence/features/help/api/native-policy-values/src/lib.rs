@@ -28,7 +28,7 @@ fn permissions() -> Result<&'static [Permission], ProjectionError> {
     PERMISSIONS
         .get_or_init(|| {
             let mut keys = BTreeSet::new();
-            let rows: Vec<Permission> = include_str!("../permissions.generated.jsonl")
+            let rows: Vec<Permission> = include_str!("../permissions.generated.txt")
                 .lines()
                 .map(|line| {
                     let row: Value = serde_json::from_str(line).ok()?;
