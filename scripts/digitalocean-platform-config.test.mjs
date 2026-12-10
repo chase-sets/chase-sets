@@ -7913,6 +7913,7 @@ cat "$GITHUB_OUTPUT"`,
       ].includes(step.name),
     );
     expect(gates).toHaveLength(4);
+    const marketplaceSignal = job.steps.find((step) => step.name === "Fail marketplace E2E advisory signal");
     for (const [preflight, seed, cleanup, expected] of [
       ["failure", "skipped", "skipped", false],
       ["success", "failure", "success", false],
@@ -7925,6 +7926,23 @@ cat "$GITHUB_OUTPUT"`,
         await_scenario_seed: { outcome: cleanup },
       };
       for (const gate of gates) expect(advisoryCondition(gate.if, steps), gate.name).toBe(expected);
+      expect(advisoryCondition(marketplaceSignal.if, { ...steps, marketplace_e2e: { outcome: "skipped" } })).toBe(
+        expected,
+      );
+    }
+    for (const [outcome, expected] of [
+      ["success", false],
+      ["failure", true],
+      ["cancelled", true],
+    ]) {
+      expect(
+        advisoryCondition(marketplaceSignal.if, {
+          advisory_preflight: { outcome: "success" },
+          scenario_seed: { outcome: "success" },
+          await_scenario_seed: { outcome: "success" },
+          marketplace_e2e: { outcome },
+        }),
+      ).toBe(expected);
     }
     const signal = job.steps.find((step) => step.name === "Fail post-window advisory freshness signal");
     for (const [status, expected] of [
