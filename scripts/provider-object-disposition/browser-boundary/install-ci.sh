@@ -3,6 +3,11 @@
 set -Eeuo pipefail
 stage=initialize
 mark() { stage="$1"; printf 'provider-boundary-installer-stage:%s\n' "$stage"; }
+timing() {
+  if test "${PROVIDER_BOUNDARY_SETUP_TIMING-}" = reinstall; then
+    printf 'provider-boundary-installer-timing:%s:%s\n' "$1" "${EPOCHREALTIME-}"
+  fi
+}
 refuse() { stage="$1"; exit 1; }
 require() { local code="$1"; shift; "$@" || refuse "$code"; }
 finish() {
@@ -105,6 +110,7 @@ install -d -o root -g "$gid" -m 0750 "$target"
 # The workflow's always() step owns teardown even after an early refusal. Do not
 # let a cleanup command replace the original failing stage or exit status.
 mark copy-inputs
+timing copy-inputs
 install -d -m 0755 "$target/source" "$target/root/browser" "$target/root/tmp" "$target/root/proc" "$target/root/old-root" \
   "$target/root/dev/shm" "$target/root/etc" "$target/root/usr/share/fonts" "$target/root/etc/fonts"
 sources=(browser-boundary/launcher.c browser-boundary/apparmor.profile browser-boundary/install-ci.sh browser-boundary/ownership.py browser-boundary/protocol.mjs browser-boundary/bootstrap.mjs test-window-policy.mjs test-window-browser.mjs)
@@ -119,6 +125,7 @@ cp -aL --no-preserve=ownership -- /etc/fonts/. "$target/root/etc/fonts/"
 # Include every ELF (including dlopen libraries), the interpreter and transitive
 # dependencies at their original absolute paths inside the private root.
 mark resolve-dependencies
+timing resolve-dependencies
 while IFS= read -r -d '' binary; do
   if /usr/bin/readelf -h "$binary" >/dev/null 2>&1; then
     dependencies="$(/usr/bin/python3 /usr/bin/lddtree -l "$binary")"
@@ -146,6 +153,7 @@ find "$target/source" "$target/root" -type d -exec chmod 0755 {} +
 find "$target/source" "$target/root" -type f -exec chmod u+rw,go+r,go-w,u-s,g-s {} +
 require installed-symlink test -z "$(find "$target/source" "$target/root" -type l -print -quit)"
 mark build-inventory
+timing build-inventory
 {
   /usr/bin/gcc --version | head -n 1
   /usr/bin/ld --version | head -n 1
@@ -154,11 +162,38 @@ mark build-inventory
   uname -srvm
   printf 'ImageOS=%s\nImageVersion=%s\nUID=%s\nGID=%s\nAdministrator=sudo-capable\n' "$ImageOS" "$ImageVersion" "$uid" "$gid"
 } > "$target/build.txt"
+inventory_paths() {
+  find "$target/source" "$target/root" -type f ! -name installation.h -print0 | sort -z
+  printf '%s\0' "$target/build.txt"
+}
+
+write_file_inventory() {
+  case "$1" in
+    pristine)
+      inventory_paths > "$target/files.paths"
+      xargs -0 sha256sum < "$target/files.paths" > "$target/files.sha256"
+      ;;
+    os-mutant)
+      inventory_paths > "$target/original/mutant.paths"
+      cmp -s "$target/files.paths" "$target/original/mutant.paths" || refuse os-mutant-inventory-paths
+      # Keep the original digest for every other file. The launcher still checks
+      # every inventory entry before it can reach the mutant's interface refusal.
+      local replacement
+      replacement="$(sha256sum "$target/source/browser-boundary/launcher.c")"
+      awk -v replacement="$replacement" '
+        substr($0, 65) == substr(replacement, 65) { print replacement; ++matches; next }
+        { print }
+        END { if (matches != 1) exit 1 }
+      ' "$target/original/files.sha256" > "$target/files.sha256" || refuse os-mutant-inventory-row
+      ;;
+    *) refuse inventory-mode ;;
+  esac
+}
+
 build_launcher() {
   mark build-launcher
   source_digest="$(cd "$target/source"; sha256sum "${sources[@]}" | sha256sum | cut -d ' ' -f 1)"
-  find "$target/source" "$target/root" -type f ! -name installation.h -print0 | sort -z | xargs -0 sha256sum > "$target/files.sha256"
-  sha256sum "$target/build.txt" >> "$target/files.sha256"
+  write_file_inventory "$1"
   files_digest="$(sha256sum "$target/files.sha256" | cut -d ' ' -f 1)"
   printf '#define ADMITTED_UID %s\n#define ADMITTED_GID %s\n#define SOURCE_DIGEST "%s"\n#define FILES_DIGEST "%s"\n' \
     "$uid" "$gid" "$source_digest" "$files_digest" > "$target/source/browser-boundary/installation.h"
@@ -169,8 +204,9 @@ build_launcher() {
   sha256sum "$target/launcher" | cut -d ' ' -f 1 > "$target/launcher.sha256"
   printf '%s\n' "$source_digest" > "$target/source.sha256"
 }
-build_launcher
+build_launcher pristine
 mark load-profile
+timing load-profile
 install -o root -g root -m 0644 "$target/source/browser-boundary/apparmor.profile" "$profile"
 /usr/sbin/apparmor_parser -r "$profile"
 
@@ -286,7 +322,7 @@ cp -p -- "$target/source/browser-boundary/installation.h" "$target/original/inst
 sed 's/unshare(CLONE_NEWNET | CLONE_NEWNS/unshare(CLONE_NEWNS/' \
   "$target/original/launcher.c" > "$target/source/browser-boundary/launcher.c"
 require os-mutant-predicate test "$(grep -c 'unshare(CLONE_NEWNET | CLONE_NEWNS' "$target/original/launcher.c")" = 1
-build_launcher
+build_launcher os-mutant
 mark negative-os-mutant
 printf 'SYNTHETIC governing OS mutant source-sha256:%s\n' "$source_digest"
 refusal external-interface probe
@@ -296,6 +332,7 @@ done
 cp -p -- "$target/original/launcher.c" "$target/source/browser-boundary/launcher.c"
 cp -p -- "$target/original/installation.h" "$target/source/browser-boundary/installation.h"
 require os-mutant-restore-path test "$(realpath -e -- "$target/original")" = "$target/original"
+rm -- "$target/files.paths"
 rm -rf -- "$target/original"
 source_digest="$(cat "$target/source.sha256")"
 files_digest="$(sha256sum "$target/files.sha256" | cut -d ' ' -f 1)"
@@ -303,4 +340,5 @@ mark admission-probe
 probe
 printf 'source-sha256:%s\nfiles-sha256:%s\n' "$source_digest" "$files_digest"
 cat "$target/launcher.sha256"
+timing complete
 mark complete

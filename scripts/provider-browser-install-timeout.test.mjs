@@ -253,7 +253,7 @@ ${setup.slice(0, end + boundary.length)}`;
       ],
       [
         "scripts/provider-object-disposition/browser-boundary/installation-cycle.mjs",
-        "79e85116dbb83ca46eedbe9fd586b5442c4a6a1debf5bdd94cdd309107c7bd73",
+        "185d5999f524bc18cc0d9587758b07f9bad60e267f1ac2e7ca8e3edbaa7cdb50",
       ],
     ]) {
       expect(createHash("sha256").update(readFileSync(path, "utf8").replaceAll("\r\n", "\n")).digest("hex")).toBe(

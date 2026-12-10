@@ -66,6 +66,6 @@ sudo /usr/bin/gcc -std=gnu11 -O2 -Wall -Wextra -Werror \
   -o "$input/scripts/provider-object-disposition/browser-boundary/census-stimulus"
 sudo chmod 0755 "$input/scripts/provider-object-disposition/browser-boundary/census-stimulus"
 sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
-  ImageOS="$ImageOS" ImageVersion="$ImageVersion" /bin/bash \
+  ImageOS="$ImageOS" ImageVersion="$ImageVersion" PROVIDER_BOUNDARY_SETUP_TIMING="${1-}" /bin/bash \
   "$input/scripts/provider-object-disposition/browser-boundary/install-ci.sh" install "$(id -un)" "$browser"
 mark complete
