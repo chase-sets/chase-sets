@@ -12,10 +12,12 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
 import { seedContext as context } from "../../../support/seed-support/context";
+import { runCatalogWithoutProviderSends } from "../api/providers/provider-send-admission";
 import {
   sourceObservationPromotionPreviewToken,
   type SourceObservationPromotionConfirmation,
 } from "../api/promotion/promotion-preview-token";
+import { buildApp, context as routeContext } from "../api/route-modules/route-test-harness";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -255,5 +257,98 @@ describeDb("bulk promotion admission through real Catalog services", () => {
       await pool.query("DROP FUNCTION fail_bulk_review_units()");
     }
     expect(await writes(pool)).toEqual(before);
+  });
+
+  it("observes a deferral unit-write failure separately from a legitimate empty selection", async () => {
+    const mountedServices = sendingServices(pool);
+    const app = buildApp(mountedServices.sourceObservations);
+    const errors: Error[] = [];
+    app.onError((error, c) => {
+      errors.push(error);
+      return c.text("fixture caught enqueue failure", 500);
+    });
+    const post = (body: unknown) =>
+      runCatalogWithoutProviderSends(async () =>
+        app.request("/source-observations/bulk-defer/jobs", {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const before = await writes(pool);
+    const ids = ["deferral_fixture_unaffected_unit", "deferral_fixture_blocked_unit"];
+    await pool.query(
+      `ALTER TABLE catalog_source_observation_bulk_review_work_units
+       ADD CONSTRAINT deferral_fixture_reject_unit CHECK (unit_id <> 'deferral_fixture_blocked_unit')`,
+    );
+    try {
+      expect((await post({ observationIds: ids })).status).toBe(500);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ code: "23514", constraint: "deferral_fixture_reject_unit" });
+      expect(await writes(pool)).toEqual({
+        ...before,
+        jobs: before.jobs + 1,
+        jobEvents: before.jobEvents + 1,
+        bindings: before.bindings + 1,
+      });
+    } finally {
+      await pool.query(
+        "ALTER TABLE catalog_source_observation_bulk_review_work_units DROP CONSTRAINT deferral_fixture_reject_unit",
+      );
+    }
+    const orphan = await pool.query<{ job_id: string; event_context: unknown }>(
+      `SELECT job_id, event_context
+       FROM catalog_source_observation_bulk_review_jobs
+       WHERE job_kind = 'defer' AND payload->'observationIds' = $1::jsonb`,
+      [JSON.stringify(ids)],
+    );
+    expect(orphan.rows).toHaveLength(1);
+    const stranded = orphan.rows[0]!;
+    expect(stranded.event_context).toEqual(routeContext);
+    expect(await unitIds(pool, stranded.job_id)).toEqual([]);
+    const binding = await pool.query(
+      "SELECT window_id, phase, pass FROM catalog_provider_send_job_bindings WHERE job_id = $1",
+      [stranded.job_id],
+    );
+    expect(binding.rows).toEqual([{ window_id: null, phase: null, pass: null }]);
+    await expect(
+      mountedServices.sourceObservations.getBulkReviewJob(stranded.job_id, routeContext),
+    ).resolves.toMatchObject({
+      status: "queued",
+      progress: { total: 2, completed: 0 },
+    });
+
+    const empty = await post({ scope: { provider: "tcgdex", search: "no-deferral-fixture-row-matches" } });
+    expect(empty.status).toBe(202);
+    const emptyJob = (await empty.json()) as { jobId: string };
+    expect(emptyJob.jobId).not.toBe(stranded.job_id);
+    await expect(
+      mountedServices.sourceObservations.getBulkReviewJob(emptyJob.jobId, routeContext),
+    ).resolves.toMatchObject({
+      status: "queued",
+      progress: { total: 0, completed: 0 },
+    });
+
+    // Characterize the incumbent, not a migration requirement: the reconciler
+    // currently treats both zero-unit parents as complete, including the failed
+    // enqueue that never applied either requested deferral.
+    const writesBeforeReconcile = await writes(pool);
+    await expect(
+      runCatalogWithoutProviderSends(() =>
+        mountedServices.sourceObservations.processNextBulkReviewJob({
+          claimOwnerId: "deferral-fixture",
+          claimTtlMs: 10_000,
+        }),
+      ),
+    ).resolves.toBe(2);
+    for (const jobId of [stranded.job_id, emptyJob.jobId]) {
+      expect(await unitIds(pool, jobId)).toEqual([]);
+      await expect(mountedServices.sourceObservations.getBulkReviewJob(jobId, routeContext)).resolves.toMatchObject({
+        status: "completed",
+        progress: { total: 0, completed: 0 },
+        result: { requested: 0, deferred: 0, outcomes: [] },
+      });
+    }
+    expect(await writes(pool)).toEqual({ ...writesBeforeReconcile, jobEvents: writesBeforeReconcile.jobEvents + 2 });
   });
 });
