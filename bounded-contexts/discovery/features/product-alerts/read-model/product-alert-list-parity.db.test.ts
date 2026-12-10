@@ -1,4 +1,7 @@
-import { closeMultiContextTestPools, createMultiContextTestPools } from "@chase-sets/bounded-context-runtime/test-support";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { expect, it } from "vitest";
 import {
@@ -101,7 +104,10 @@ it.skipIf(config === undefined)(
               expect(body.count).toBe(ids.length);
               expect(body.total).toBe(ids.length);
               if (accountId === "acc_owner") {
-                expect(body.items[0]).toMatchObject({ threshold_amount: "10.00", updated_at: "2026-07-13T03:35:42.123Z" });
+                expect(body.items[0]).toMatchObject({
+                  threshold_amount: "10.00",
+                  updated_at: "2026-07-13T03:35:42.123Z",
+                });
               }
               expect(JSON.parse(native.body)).toEqual(body);
             }

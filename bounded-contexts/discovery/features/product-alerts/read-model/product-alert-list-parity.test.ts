@@ -159,9 +159,9 @@ it.skipIf(wireBinary === undefined)(
     const throughPort = await runCortenProductAlertList(wireBinary, read, listOwner, "GET");
     expect(throughPort).toStrictEqual(request(listOwner, "GET", rows));
     expect(verifiedReads).toStrictEqual(throughPort.calls);
-    await expect(
-      runCortenProductAlertList(wireBinary, read, { ...listOwner, permissions: [] }, "GET"),
-    ).rejects.toThrow("Expected exactly one Product Alert Corten read");
+    await expect(runCortenProductAlertList(wireBinary, read, { ...listOwner, permissions: [] }, "GET")).rejects.toThrow(
+      "Expected exactly one Product Alert Corten read",
+    );
     expect(verifiedReads).toHaveLength(1);
 
     for (const response of [

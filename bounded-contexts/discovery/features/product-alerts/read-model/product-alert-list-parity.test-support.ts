@@ -124,7 +124,12 @@ export function requestCortenProductAlertList(
       "calls" in output &&
       Array.isArray(output.calls)
     ) {
-      return { status: output.status, contentType: output.contentType, body: output.body, calls: output.calls as unknown[] };
+      return {
+        status: output.status,
+        contentType: output.contentType,
+        body: output.body,
+        calls: output.calls as unknown[],
+      };
     }
   } catch {
     // Do not attach child stdout or stderr to a failure.
