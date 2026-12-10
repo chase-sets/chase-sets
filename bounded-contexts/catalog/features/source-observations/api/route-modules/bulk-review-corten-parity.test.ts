@@ -150,7 +150,9 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
 it.skipIf(!binary)("does not install writes or the incumbent outcome read", () => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
   for (const [method, suffix, status] of [
-    ["POST", "active", 405],
+    // The pinned detached router answers 501 for an uninstalled HTTP method.
+    // A future serving selector must leave unsupported methods on the host.
+    ["POST", "active", 501],
     ["GET", "job_candidate/outcome", 404],
   ] as const) {
     expect(
