@@ -1,0 +1,251 @@
+import { Hono } from "hono";
+import type { UserId } from "@chase-sets/primitives/typed-ids";
+import { describe, expect, it, vi } from "vitest";
+import { createCatalogIntegrationRolloutControlPolicy } from "../governance/catalog-integration-rollout-controls";
+import { ProviderAdapterRegistry } from "../provider-adapters/registry";
+import type { SourceObservationRouteServices } from "../route";
+import { createCatalogScopeSyncStateRuntime } from "../source-observation-catalog-sync-run-runtime";
+import {
+  staticCatalogProviderIntegrationProfileVersions,
+  type CatalogSyncRunChildJobLink,
+  type CatalogSyncRunDurableJobRecord,
+  type CatalogSyncRunJobStore,
+  type SourceObservationIntegrationDurableJobRecord,
+  type SourceObservationIntegrationJobStore,
+} from "../source-observation-runtime-contracts";
+import { buildApp, context, viewOnlyActor } from "./route-test-harness";
+
+const runId = "run_fixture/%+";
+const path = "/api/catalog/source-observations/catalog-sync-scope/runs/" + encodeURIComponent(runId);
+const createdAt = "2026-01-02T00:00:00.000Z";
+const updatedAt = "2026-01-02T00:01:00.000Z";
+const otherOwner = {
+  ...context,
+  audit: { ...context.audit, performedByUserId: "usr_other" as UserId },
+};
+const jobRecord = {
+  status: "completed",
+  errorMessage: null,
+  eventContext: context,
+  claimOwnerId: null,
+  claimedUntil: null,
+  attemptCount: 1,
+  nextEligibleAt: createdAt,
+  createdAt,
+  startedAt: createdAt,
+  completedAt: updatedAt,
+  updatedAt,
+} as const;
+const scope = {
+  scopeVersion: "catalog-sync-scope-v2",
+  productDomain: "pokemon",
+  reference: { kind: "expansion", scopeRecordId: "scope_fixture" },
+} as const;
+const unit = {
+  providerKey: "tcgdex",
+  unitKey: "tcgdex:pokemon:single-card:source-observation-import",
+  profileKey: "fixture-profile",
+  profileVersion: "v1",
+  displayName: "Fixture provider",
+  role: "primary-source-observation",
+  requirement: "required",
+  childExecutionScope: { provider: "tcgdex", setId: "base1" },
+} as const;
+const preview = {
+  previewVersion: "catalog-sync-provider-participation-preview-v1",
+  scope,
+  status: "ready",
+  startAllowed: true,
+  units: [],
+  estimate: {
+    totalEstimatedRequestCount: null,
+    estimateState: "estimate-unavailable",
+    estimateReason: null,
+    creditConsumingProviders: [],
+  },
+  blockers: [],
+  explanation: "Synthetic stored preview.",
+} as const;
+const childResult = { requested: 3, imported: 3, observed: 4, reapplied: 0, skipped: 0, failed: 0, outcomes: [] };
+const child = {
+  ...jobRecord,
+  jobId: "child_fixture",
+  jobKind: "import",
+  payload: { action: "import", syncRunId: runId, scope: { provider: " tcgdex ", setId: " base1 " } },
+  progress: { phase: "completed", completed: 3, total: 3, currentName: null, status: null },
+  result: childResult,
+} satisfies SourceObservationIntegrationDurableJobRecord;
+
+function link(syncRunLinkState: CatalogSyncRunChildJobLink["syncRunLinkState"]): CatalogSyncRunChildJobLink {
+  const { role: _role, requirement: _requirement, ...fields } = unit;
+  return { ...fields, childJobId: child.jobId, syncRunLinkState, errorMessage: null };
+}
+
+function parent(
+  childLink: CatalogSyncRunChildJobLink = link("attached-to-child-payload"),
+): CatalogSyncRunDurableJobRecord {
+  return {
+    ...jobRecord,
+    jobId: runId,
+    jobKind: "catalog-sync-scope",
+    payload: {
+      runVersion: "catalog-sync-run-v1",
+      idempotencyKey: "fixture-key",
+      scope,
+      selectedUnits: [unit],
+      preview,
+    },
+    progress: { phase: "completed", completed: 1, total: 1, currentName: null, status: "child-job-enqueued" },
+    result: { childJobs: [childLink] },
+  };
+}
+
+function mount(
+  storedParent: CatalogSyncRunDurableJobRecord | null,
+  storedChild: SourceObservationIntegrationDurableJobRecord | null = child,
+  actor = viewOnlyActor,
+) {
+  const getParent = vi.fn<CatalogSyncRunJobStore["get"]>().mockResolvedValue(storedParent);
+  const getChild = vi.fn<SourceObservationIntegrationJobStore["get"]>().mockResolvedValue(storedChild);
+  const { services } = createCatalogScopeSyncStateRuntime({
+    // Only the two recording reads are installed; the fixture has no DB or provider capability.
+    deps: {} as Parameters<typeof createCatalogScopeSyncStateRuntime>[0]["deps"],
+    catalogSyncRunStore: { get: getParent } as CatalogSyncRunJobStore,
+    integrationJobStore: { get: getChild } as SourceObservationIntegrationJobStore,
+    profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    rolloutControlPolicy: createCatalogIntegrationRolloutControlPolicy(),
+    providerAdapterRegistry: new ProviderAdapterRegistry([]),
+  });
+  const route = buildApp(
+    { getCatalogSyncRun: services.getCatalogSyncRun } as SourceObservationRouteServices,
+    undefined,
+    actor,
+  );
+  return { app: new Hono().route("/api/catalog", route), getParent, getChild };
+}
+
+describe("mounted Catalog sync-run read", () => {
+  it("serializes the owned run and its child for a view-only actor", async () => {
+    const { app, getParent, getChild } = mount(parent());
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    await expect(response.json()).resolves.toStrictEqual({
+      syncRunId: runId,
+      scope,
+      status: "completed",
+      progress: {
+        childJobs: { total: 1, queued: 0, running: 0, completed: 1, partial: 0, failed: 0, cancelled: 0, stale: 0 },
+        providerTargets: { completed: 3, total: 3 },
+      },
+      selectedUnits: [unit],
+      childJobs: [
+        {
+          ...link("attached-to-child-payload"),
+          status: "completed",
+          job: {
+            jobId: child.jobId,
+            syncRunId: runId,
+            action: "import",
+            scope: { provider: "tcgdex", setId: "base1" },
+            profileSnapshot: null,
+            reapplyProfileMode: null,
+            status: "completed",
+            operatorStatus: "completed",
+            consistency: {
+              duplicateSubmissionPolicy: "reuse-active-job",
+              profileSnapshotPolicy: "snapshotted-at-enqueue",
+              retryResumePolicy: "skip-completed-outcomes",
+              partialFailurePolicy: "mixed-outcomes",
+              workUnitClaimPolicy: "leased-job-turns",
+            },
+            progress: child.progress,
+            result: childResult,
+            errorMessage: null,
+            createdAt,
+            startedAt: createdAt,
+            completedAt: updatedAt,
+            updatedAt,
+          },
+        },
+      ],
+      consistency: {
+        duplicateSubmissionPolicy: "reuse-active-sync-run",
+        childScopePolicy: "deterministic-from-provider-participation-preview",
+        profileSnapshotPolicy: "selected-active-provider-units-snapshotted-at-enqueue",
+        childRetryResumeCancelPolicy: "delegated-to-provider-import-jobs",
+        partialFailurePolicy: "visible-per-provider-child-job",
+      },
+      preview,
+      errorMessage: null,
+      createdAt,
+      updatedAt,
+    });
+    expect(getParent).toHaveBeenCalledExactlyOnceWith(runId);
+    expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
+  });
+
+  it("serves bodyless HEAD with the same admitted read", async () => {
+    const { app, getParent, getChild } = mount(parent());
+    const response = await app.request(path, { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    await expect(response.text()).resolves.toBe("");
+    expect(getParent).toHaveBeenCalledExactlyOnceWith(runId);
+    expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
+  });
+
+  it("denies missing Catalog view permission before either read", async () => {
+    const { app, getParent, getChild } = mount(parent(), child, { permissions: [] });
+    const response = await app.request(path);
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: { code: "authorization_forbidden", message: "Forbidden." },
+    });
+    expect(getParent).not.toHaveBeenCalled();
+    expect(getChild).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing", null],
+    ["foreign owner", { ...parent(), eventContext: otherOwner }],
+    ["wrong job kind", { ...parent(), jobKind: "import" }],
+  ] as const)("hides a %s parent without reading its child", async (_label, storedParent) => {
+    const { app, getParent, getChild } = mount(storedParent);
+    const response = await app.request(path);
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: { code: "not_found", message: "Catalog sync run was not found." },
+    });
+    expect(getParent).toHaveBeenCalledExactlyOnceWith(runId);
+    expect(getChild).not.toHaveBeenCalled();
+  });
+
+  it("derives completed settled-reuse status even when the historical child is gone", async () => {
+    const { app, getChild } = mount(parent(link("reused-settled-child-job")), null);
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      status: "completed",
+      childJobs: [{ childJobId: child.jobId, status: "completed", job: null }],
+      progress: { providerTargets: { completed: 1, total: 1 } },
+    });
+    expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
+  });
+
+  it("characterizes the legacy disclosure from a stored foreign-owner reuse link, not a Rust contract", async () => {
+    const syntheticDiagnostic = "synthetic foreign child detail";
+    const { app, getChild } = mount(parent(link("reused-settled-child-job")), {
+      ...child,
+      eventContext: otherOwner,
+      errorMessage: syntheticDiagnostic,
+    });
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      status: "completed",
+      childJobs: [{ status: "completed", job: { jobId: child.jobId, errorMessage: syntheticDiagnostic } }],
+    });
+    expect(getChild).toHaveBeenCalledExactlyOnceWith(child.jobId);
+  });
+});
