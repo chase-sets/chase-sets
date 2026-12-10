@@ -1,54 +1,14 @@
 import assert from "node:assert/strict";
-import { isAbsolute, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { loadIncumbent } from "./incumbent-route.mjs";
+import { path } from "./pipe.mjs";
 
-// The optional installed checkout must match the source closure and lockfile.
 const [root] = process.argv.slice(2);
-if (root !== undefined && !isAbsolute(root)) throw new Error("Expected an absolute incumbent checkout.");
-const load = (file) =>
-  import((root ? pathToFileURL(join(root, file)) : new URL(`../../../../${file}`, import.meta.url)).href);
-const commercial = "bounded-contexts/commercial-terms";
-const settlement = "bounded-contexts/settlement";
-const operations = "bounded-contexts/platform-operations";
-const [
-  { createCommercialTermsPublicPolicySources },
-  { createSettlementPublicPolicySources },
-  { createPlatformOperationsPublicPolicySources },
-  { marketplaceSalesFeeSchedulePolicy: marketplace },
-  { checkoutProcessingFeePolicy: checkout },
-  { settlementClearancePolicy: clearance },
-  { settlementPayoutBoundsPolicy: bounds, settlementPayoutFeePolicy: fee },
-  { rateLimitPolicy: limits },
-  { supportDeadlinePublicPolicy: deadlines },
-  { createPublicPolicyValuesRuntime, createPublicPolicyValuesRoutes },
-  { errorHandler },
-] = await Promise.all([
-  ...[commercial, settlement, operations].map((owner) =>
-    load(`${owner}/support/runtime-support/public-policy-sources.ts`),
-  ),
-  load(`${commercial}/features/marketplace-sales-fee/domain/policy.ts`),
-  load(`${commercial}/features/checkout-processing-fee/domain/policy.ts`),
-  load(`${settlement}/features/wallets/domain/clearance-policy.ts`),
-  load(`${settlement}/features/payouts/domain/payout-policy.ts`),
-  load(`${operations}/features/rate-limit-policy/domain/rate-limit-policy.ts`),
-  load(`${operations}/features/support-requests/domain/support-deadline-policy.ts`),
-  load("bounded-contexts/public-presence/features/help/api/public-policy-values.ts"),
-  load("infrastructure/platform-runtime/error-handler.ts"),
-]);
+const { marketplace, checkout, clearance, bounds, fee, limits, deadlines, owners, definitions, home, mount } =
+  await loadIncumbent(root);
 const at = "2026-12-01T00:00:00.000Z";
 const before = "2026-11-01T00:00:00.000Z";
 const after = "2026-12-03T00:00:00.000Z";
 const latest = "2026-12-04T00:00:00.000Z";
-const path = "/api/public-presence/policy-values?asOf=1999-01-01&policyKey=internal";
-const owners = {
-  commercial: { bind: createCommercialTermsPublicPolicySources, policies: [marketplace, checkout] },
-  settlement: { bind: createSettlementPublicPolicySources, policies: [clearance, bounds, fee] },
-  operations: { bind: createPlatformOperationsPublicPolicySources, policies: [limits, deadlines] },
-};
-const definitions = Object.values(owners).flatMap(({ policies }) => policies);
-const home = Object.fromEntries(
-  Object.entries(owners).flatMap(([owner, { policies }]) => policies.map(({ policyKey }) => [policyKey, owner])),
-);
 const row = (value, effective_from, effective_until = null) => ({ value, effective_from, effective_until });
 const launch = Object.fromEntries(definitions.map(({ policyKey }) => [policyKey, [[], []]]));
 const configure = (definition, changes) => ({ ...definition.defaultValue, ...changes });
@@ -153,10 +113,7 @@ for (const [name, rows, status, failureKey, failureReads] of corpus) {
         },
       }),
     );
-    const runtime = createPublicPolicyValuesRuntime(sources);
-    const routes = createPublicPolicyValuesRoutes({ read: () => runtime.read(at) });
-    const app = new routes.constructor().route("/api/public-presence", routes);
-    app.onError(errorHandler);
+    const app = mount(sources, at);
     const log = console.error;
     let diagnostics = 0;
     console.error = () => diagnostics++;
