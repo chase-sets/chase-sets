@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
 import { createMoneyMovementWebhookRoutes, createPayoutRoutes } from "./route";
@@ -13,7 +14,7 @@ const context = {
   },
 };
 
-function createAuthenticatedApp(services: unknown, permissions: readonly string[] | null) {
+function createAuthenticatedApp(services: unknown, permissions: readonly string[] | null, roleKey = "seller") {
   const app = new Hono<SettlementApiEnv>();
   app.use("*", async (c, next) => {
     c.set(
@@ -25,7 +26,7 @@ function createAuthenticatedApp(services: unknown, permissions: readonly string[
             userId: "usr_test",
             accountId: "acc_seller",
             membershipId: "mem_test",
-            roleKey: "seller",
+            roleKey,
             permissions,
           }
         : null,
@@ -429,6 +430,21 @@ describe("settlement payout routes", () => {
       accountId: "acc_seller",
       limit: 5,
     });
+  });
+
+  it.each([
+    ["platform-admin", 200],
+    ["owner", 403],
+  ] as const)("applies platform read authorization to provider idempotency for %s", async (roleKey, status) => {
+    const listProviderIdempotencyKeys = vi.fn(async () => []);
+    const app = createAuthenticatedApp({ listProviderIdempotencyKeys }, ROLE_PERMISSIONS[roleKey], roleKey);
+    const response = await app.request("/payouts/provider-idempotency?limit=5");
+    expect(response.status).toBe(status);
+    if (status === 200) {
+      expect(listProviderIdempotencyKeys).toHaveBeenCalledExactlyOnceWith({ accountId: null, limit: 5 });
+    } else {
+      expect(listProviderIdempotencyKeys).not.toHaveBeenCalled();
+    }
   });
 
   it("queues reconciliation only for payout reconcilers", async () => {

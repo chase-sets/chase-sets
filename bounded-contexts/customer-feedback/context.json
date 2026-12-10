@@ -407,7 +407,7 @@
           "authorization": {
             "kind": "authenticated",
             "requiredPermissions": [
-              "support.view"
+              "support.platform.view"
             ]
           },
           "availability": {
@@ -430,7 +430,7 @@
       "order": 20,
       "visibility": "signed-in",
       "requiredPermissions": [
-        "support.view"
+        "support.platform.view"
       ]
     }
   ],

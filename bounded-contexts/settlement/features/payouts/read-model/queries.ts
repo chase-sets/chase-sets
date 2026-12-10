@@ -667,7 +667,7 @@ export async function listSettlementProviderOperationsForPayout(
 
 export async function listSettlementProviderIdempotencyKeys(
   db: PgQueryable,
-  params: Readonly<{ accountId: string; limit?: number }>,
+  params: Readonly<{ accountId: string | null; limit?: number }>,
 ): Promise<SettlementProviderIdempotencyKeyRow[]> {
   const limit = Math.max(1, Math.min(params.limit ?? 25, 100));
   const result = await db.query<SettlementProviderIdempotencyKeyRow>(
@@ -681,7 +681,7 @@ export async function listSettlementProviderIdempotencyKeys(
        idempotency_key,
        created_at
      FROM settlement_provider_idempotency_keys
-     WHERE account_id = $1
+     WHERE ($1::text IS NULL OR account_id = $1)
      ORDER BY created_at DESC, operation_key DESC
      LIMIT $2`,
     [params.accountId, limit],

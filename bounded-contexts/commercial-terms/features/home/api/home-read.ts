@@ -1,5 +1,4 @@
-import type { AgreementServices } from "../../agreements/api/runtime";
-import type { CommercialAgreementRow } from "../../agreements/read-model/queries";
+import type { CommercialAgreementRow, listPlatformAgreements } from "../../agreements/read-model/queries";
 import type { ScheduleServices } from "../../schedules/api/runtime";
 import type { CommercialTermsScheduleRow } from "../../schedules/read-model/queries";
 import type { CommercialAccountType } from "../../../support/runtime-support/common";
@@ -226,7 +225,9 @@ export type HomeServices = Readonly<{
 
 type HomeRuntimeDeps = Readonly<{
   schedules: Pick<ScheduleServices, "listSchedules">;
-  agreements: Pick<AgreementServices, "listAgreements">;
+  listPlatformAgreements: (
+    params: Parameters<typeof listPlatformAgreements>[1],
+  ) => ReturnType<typeof listPlatformAgreements>;
 }>;
 
 export function createHomeRuntime(deps: HomeRuntimeDeps): HomeServices {
@@ -235,7 +236,7 @@ export function createHomeRuntime(deps: HomeRuntimeDeps): HomeServices {
       const firstPage = { limit: SOURCE_PAGE_SIZE, offset: 0 };
       const [schedules, agreements] = await Promise.all([
         deps.schedules.listSchedules(firstPage),
-        deps.agreements.listAgreements(firstPage),
+        deps.listPlatformAgreements(firstPage),
       ]);
       return resolveCommercialTermsHome({
         schedules: completeRows("schedules", schedules),
