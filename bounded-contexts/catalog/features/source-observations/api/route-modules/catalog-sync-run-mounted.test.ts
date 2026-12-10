@@ -409,6 +409,93 @@ it.skipIf(!publicRunProbe)(
   },
 );
 
+const cortenReadProbe = process.env.CATALOG_PUBLIC_SYNC_RUN_CORTEN_PARITY_BINARY;
+
+it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD responses", async () => {
+  if (!cortenReadProbe || !isAbsolute(cortenReadProbe)) {
+    throw new Error("Expected an absolute Corten HTTP parity binary.");
+  }
+  const cases = [
+    ...syncRunCases().map(([label, storedParent, storedChild, status]) => ({
+      label,
+      storedParent,
+      storedChild,
+      status,
+      actor: viewOnlyActor,
+      requestPath: path,
+      id: runId,
+    })),
+    {
+      label: "requires Catalog view",
+      storedParent: parent(),
+      storedChild: child,
+      status: 403,
+      actor: { permissions: ["catalog.manage"] },
+      requestPath: path,
+      id: runId,
+    },
+    {
+      label: "decodes only once",
+      storedParent: null,
+      storedChild: null,
+      status: 404,
+      actor: viewOnlyActor,
+      requestPath: path.replace(encodeURIComponent(runId), encodeURIComponent(encodeURIComponent(runId))),
+      id: encodeURIComponent(runId),
+    },
+  ];
+  for (const { label, storedParent, storedChild, status, actor, requestPath, id } of cases) {
+    for (const method of ["GET", "HEAD"]) {
+      const { app, getParent } = mount(storedParent, storedChild, actor);
+      const incumbent = await app.request(requestPath, { method });
+      expect(incumbent.status, label).toBe(status);
+      const body = await incumbent.text();
+      const { run_id: _id, ...owner } = input;
+      const native = JSON.parse(
+        execFileSync(cortenReadProbe, {
+          input: JSON.stringify({
+            ...owner,
+            method,
+            path: requestPath,
+            permissions: actor.permissions,
+            parent: storedParent,
+            children: storedChild
+              ? {
+                  [storedChild.jobId]: {
+                    record: storedChild,
+                    lease_expired: isDurableJobClaimExpired(storedChild),
+                  },
+                }
+              : {},
+          }),
+          encoding: "utf8",
+          env: {},
+          timeout: 5_000,
+          maxBuffer: 64 * 1024,
+        }),
+      );
+      const note = `${method}: ${label}`;
+      expect(native.status, note).toBe(status);
+      expect(native.contentType, note).toBe(incumbent.headers.get("content-type"));
+      if (method === "HEAD") {
+        expect(body, note).toBe("");
+        expect(native.body, note).toBe("");
+      } else {
+        expect(JSON.parse(native.body), note).toStrictEqual(JSON.parse(body));
+      }
+      if (status === 403) {
+        expect(getParent, note).not.toHaveBeenCalled();
+        expect(native.opens, note).toBe(0);
+        expect(native.bindings, note).toStrictEqual([]);
+      } else {
+        expect(getParent, note).toHaveBeenCalledExactlyOnceWith(id);
+        expect(native.opens, note).toBe(1);
+        expect(native.bindings, note).toStrictEqual([[id, owner.tenant, owner.account, owner.user]]);
+      }
+    }
+  }
+});
+
 const database = linkedRunParityConfig(
   process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_PG_URL,
   process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_MARKER,

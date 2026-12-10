@@ -30,6 +30,7 @@ dependencies = [
  "corten-run",
  "http-body-util",
  "percent-encoding",
+ "serde",
  "serde_json",
  "tokio",
  "tower",
