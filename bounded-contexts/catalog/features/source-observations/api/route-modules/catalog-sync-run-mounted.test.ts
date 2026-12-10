@@ -1,6 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { isAbsolute } from "node:path";
-import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
+import { readFileSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  type PgQueryable,
+} from "@chase-sets/event-core-postgres";
+import { createPostgresDurableJobStore, durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
 import { Hono } from "hono";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +27,13 @@ import {
   type SourceObservationIntegrationDurableJobRecord,
   type SourceObservationIntegrationJobStore,
 } from "../source-observation-runtime-contracts";
+import {
+  admitPublicRunFrame,
+  assertLinkedRunParityDatabase,
+  databaseName,
+  linkedRunParityConfig,
+  observeNativePublicRun,
+} from "../sync-run-linked-read-parity.test-support";
 import { buildApp, context, viewOnlyActor } from "./route-test-harness";
 
 const runId = "run_fixture/%+";
@@ -104,6 +121,33 @@ function parent(
   };
 }
 
+const tables = {
+  jobsTable: "catalog_source_observation_integration_durable_jobs",
+  eventsTable: "catalog_source_observation_integration_job_events",
+};
+
+function mountRead(
+  deps: Parameters<typeof createCatalogScopeSyncStateRuntime>[0]["deps"],
+  catalogSyncRunStore: CatalogSyncRunJobStore,
+  integrationJobStore: SourceObservationIntegrationJobStore,
+  actor = viewOnlyActor,
+) {
+  const { services } = createCatalogScopeSyncStateRuntime({
+    deps,
+    catalogSyncRunStore,
+    integrationJobStore,
+    profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    rolloutControlPolicy: createCatalogIntegrationRolloutControlPolicy(),
+    providerAdapterRegistry: new ProviderAdapterRegistry([]),
+  });
+  const route = buildApp(
+    { getCatalogSyncRun: services.getCatalogSyncRun } as SourceObservationRouteServices,
+    undefined,
+    actor,
+  );
+  return new Hono().route("/api/catalog", route);
+}
+
 function mount(
   storedParent: CatalogSyncRunDurableJobRecord | null,
   storedChild: SourceObservationIntegrationDurableJobRecord | null = child,
@@ -116,27 +160,16 @@ function mount(
       throw new Error("The mounted read may use only its two recording store methods.");
     },
   };
-  const tables = {
-    jobsTable: "catalog_source_observation_integration_durable_jobs",
-    eventsTable: "catalog_source_observation_integration_job_events",
-  };
   const parentStore: CatalogSyncRunJobStore = createPostgresDurableJobStore(db, tables);
   const childStore: SourceObservationIntegrationJobStore = createPostgresDurableJobStore(db, tables);
-  const { services } = createCatalogScopeSyncStateRuntime({
+  const app = mountRead(
     // Only the two recording reads are installed; the fixture has no DB or provider capability.
-    deps: {} as Parameters<typeof createCatalogScopeSyncStateRuntime>[0]["deps"],
-    catalogSyncRunStore: { ...parentStore, get: getParent },
-    integrationJobStore: { ...childStore, get: getChild },
-    profileVersions: staticCatalogProviderIntegrationProfileVersions,
-    rolloutControlPolicy: createCatalogIntegrationRolloutControlPolicy(),
-    providerAdapterRegistry: new ProviderAdapterRegistry([]),
-  });
-  const route = buildApp(
-    { getCatalogSyncRun: services.getCatalogSyncRun } as SourceObservationRouteServices,
-    undefined,
+    {} as Parameters<typeof createCatalogScopeSyncStateRuntime>[0]["deps"],
+    { ...parentStore, get: getParent },
+    { ...childStore, get: getChild },
     actor,
   );
-  return { app: new Hono().route("/api/catalog", route), getParent, getChild };
+  return { app, getParent, getChild };
 }
 
 describe("mounted Catalog sync-run read", () => {
@@ -282,66 +315,82 @@ describe("mounted Catalog sync-run read", () => {
 
 const publicRunProbe = process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_BINARY;
 
+const input = {
+  run_id: runId,
+  tenant: context.tenantId,
+  account: context.audit.forAccountId,
+  user: context.audit.performedByUserId,
+};
+
+function syncRunCases() {
+  const settled = parent(link("reused-settled-child-job"));
+  const active = parent(link("reused-active-child-job"));
+  const partial = { ...child, result: { ...childResult, failed: 1 } };
+  const empty = { ...parent(), result: null };
+  const queued = {
+    ...child,
+    status: "queued" as const,
+    progress: { ...child.progress, phase: "queued" as const, completed: 0, total: 0 },
+  };
+  const expired = {
+    ...child,
+    status: "running" as const,
+    progress: { ...child.progress, phase: "processing" as const },
+  };
+  const sealed = {
+    ...child,
+    status: "running" as const,
+    payload: {
+      ...child.payload,
+      scope: {
+        ...child.payload.scope,
+        execution: "extension-sealed-products" as const,
+        setName: "  Exact name  ",
+        provider: "\uFEFFtcgdex ",
+      },
+    },
+    progress: { ...child.progress, phase: "waiting-for-extension" as const },
+  };
+  const foreign = { ...child, eventContext: otherOwner, errorMessage: "foreign fixture detail" };
+  const otherTenant = { ...child, eventContext: { ...context, tenantId: "tnt_foreign" as TenantId } };
+  const otherAccount = {
+    ...child,
+    eventContext: { ...context, audit: { ...context.audit, forAccountId: "acc_foreign" as AccountId } },
+  };
+  const ownedChildIds = [child.jobId];
+  return [
+    ["owned", parent(), child, 200, ownedChildIds],
+    ["legacy owned", settled, child, 200, ownedChildIds],
+    ["partial", parent(), partial, 200, ownedChildIds],
+    ["reused active", active, queued, 200, ownedChildIds],
+    ["expired lease", parent(), expired, 200, ownedChildIds],
+    ["extension wait", parent(), sealed, 200, ownedChildIds],
+    ["settled missing child", settled, null, 200, []],
+    ["settled foreign child", settled, foreign, 200, []],
+    ["active foreign child", active, foreign, 200, []],
+    ["same-user sibling tenant", active, otherTenant, 200, []],
+    ["same-user sibling account", settled, otherAccount, 200, []],
+    ["no links", empty, null, 200, []],
+    ["fanout failed", { ...empty, status: "failed" }, null, 200, []],
+    ["foreign parent", { ...parent(), eventContext: otherOwner }, child, 404, null],
+    ["wrong parent kind", { ...parent(), jobKind: "import" }, child, 404, null],
+    ["missing parent", null, child, 404, null],
+  ] as const;
+}
+
 it.skipIf(!publicRunProbe)(
   "matches the mounted authorized Catalog sync-run responses from the same durable records",
   async () => {
     if (!publicRunProbe || !isAbsolute(publicRunProbe)) throw new Error("Expected an absolute native parity binary.");
-    const settled = parent(link("reused-settled-child-job"));
-    const active = parent(link("reused-active-child-job"));
-    const partial = { ...child, result: { ...childResult, failed: 1 } };
-    const empty = { ...parent(), result: null };
-    const queued = {
-      ...child,
-      status: "queued" as const,
-      progress: { ...child.progress, phase: "queued" as const, completed: 0, total: 0 },
-    };
-    const expired = {
-      ...child,
-      status: "running" as const,
-      progress: { ...child.progress, phase: "processing" as const },
-    };
-    const sealed = {
-      ...child,
-      status: "running" as const,
-      payload: {
-        ...child.payload,
-        scope: {
-          ...child.payload.scope,
-          execution: "extension-sealed-products" as const,
-          setName: "  Exact name  ",
-          provider: "\uFEFFtcgdex ",
-        },
-      },
-      progress: { ...child.progress, phase: "waiting-for-extension" as const },
-    };
-    const foreign = { ...child, eventContext: otherOwner, errorMessage: "foreign fixture detail" };
-    const cases = [
-      [parent(), child, 200],
-      [parent(), partial, 200],
-      [active, queued, 200],
-      [parent(), expired, 200],
-      [parent(), sealed, 200],
-      [settled, null, 200],
-      [settled, foreign, 200],
-      [active, foreign, 200],
-      [empty, null, 200],
-      [{ ...empty, status: "failed" }, null, 200],
-      [{ ...parent(), eventContext: otherOwner }, child, 404],
-      [{ ...parent(), jobKind: "import" }, child, 404],
-      [null, child, 404],
-    ] as const;
-    for (const [storedParent, storedChild, status] of cases) {
+    for (const [label, storedParent, storedChild, status] of syncRunCases()) {
       const { app } = mount(storedParent, storedChild);
       const response = await app.request(path);
-      expect(response.status).toBe(status);
+      expect(response.status, label).toBe(status);
       const reply = await response.json();
       const native = JSON.parse(
         execFileSync(publicRunProbe, {
           input: JSON.stringify({
-            run_id: runId,
-            tenant: context.tenantId,
-            account: context.audit.forAccountId,
-            user: context.audit.performedByUserId,
+            ...input,
             parent: storedParent,
             child: storedChild && {
               id: storedChild.jobId,
@@ -355,7 +404,134 @@ it.skipIf(!publicRunProbe)(
           maxBuffer: 64 * 1024,
         }),
       );
-      expect(native).toStrictEqual(status === 200 ? reply : null);
+      expect(native, label).toStrictEqual(status === 200 ? reply : null);
     }
   },
+);
+
+const database = linkedRunParityConfig(
+  process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_PG_URL,
+  process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_MARKER,
+  process.env.CATALOG_PUBLIC_SYNC_RUN_PARITY_SQL_BINARY,
+);
+
+it("refuses incomplete public sync-run proof authority and changed probe SQL or bindings", () => {
+  const url = `postgres://${databaseName}:synthetic@127.0.0.1:38507/${databaseName}`;
+  const mark = "2".repeat(64);
+  const binary = resolve("fixture-probe");
+  expect(linkedRunParityConfig(url, mark, binary)).toEqual({ url, marker: mark, executable: binary });
+  expect(() => linkedRunParityConfig(url.replace("127.0.0.1", "localhost"), mark, binary)).toThrow("IPv4 loopback");
+  expect(() => linkedRunParityConfig(url, undefined, binary)).toThrow("complete");
+  const sql = readFileSync(
+    new URL("../../read-model/sync-run-status-native/src/public-run.sql", import.meta.url),
+    "utf8",
+  );
+  const params = [input.run_id, input.tenant, input.account, input.user];
+  expect(admitPublicRunFrame({ sql, params }, input)).toEqual({ sql, params });
+  expect(() => admitPublicRunFrame({ sql: sql + "; SELECT 1", params }, input)).toThrow("statement");
+  for (const [index, replacement] of ["different-run", "other-tenant", "other-account", "other-user"].entries()) {
+    expect(() => admitPublicRunFrame({ sql, params: params.with(index, replacement) }, input)).toThrow("binding");
+  }
+});
+
+async function seedStoredRecord(
+  db: PgQueryable,
+  record: CatalogSyncRunDurableJobRecord | SourceObservationIntegrationDurableJobRecord,
+  legacy = false,
+) {
+  const persisted = (value: unknown) => JSON.stringify(legacy ? JSON.stringify(value) : value);
+  await db.query(
+    `INSERT INTO catalog_source_observation_integration_durable_jobs
+       (job_id, job_kind, status, payload, progress, result, error_message, event_context,
+        claimed_until, created_at, started_at, completed_at, updated_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8::jsonb, $9, $10, $11, $12, $13)`,
+    [
+      record.jobId,
+      record.jobKind,
+      record.status,
+      persisted(record.payload),
+      persisted(record.progress),
+      record.result === null ? null : persisted(record.result),
+      record.errorMessage,
+      persisted(record.eventContext),
+      record.claimedUntil,
+      record.createdAt,
+      record.startedAt,
+      record.completedAt,
+      record.updatedAt,
+    ],
+  );
+}
+
+async function verifyProbeWithoutStorage(executable: string) {
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  await expect(observeNativePublicRun({ query }, executable, input)).resolves.toEqual({
+    result: null,
+    childIds: null,
+  });
+  expect(query).toHaveBeenCalledOnce();
+}
+
+it.skipIf(!publicRunProbe)("exchanges an admitted public read frame before contacting storage", async () => {
+  if (!publicRunProbe || !isAbsolute(publicRunProbe)) throw new Error("Expected an absolute native parity binary.");
+  await verifyProbeWithoutStorage(publicRunProbe);
+});
+
+it.skipIf(!database)(
+  "matches full mounted Catalog sync-run responses using the native query on the same disposable PostgreSQL rows",
+  async () => {
+    if (!database) throw new Error("Public sync-run parity opt-in is missing.");
+    await verifyProbeWithoutStorage(database.executable);
+    const pools = createMultiContextTestPools({ catalog: database.url });
+    try {
+      const db = await pools.catalog.connect();
+      try {
+        await assertLinkedRunParityDatabase(db, database.marker);
+        await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+        try {
+          await db.query("SET LOCAL statement_timeout = '3s'");
+          expect((await db.query("SELECT pg_try_advisory_xact_lock(94, 441813) AS held")).rows).toEqual([
+            { held: true },
+          ]);
+          await assertLinkedRunParityDatabase(db, database.marker);
+          await db.query("CREATE SCHEMA catalog_linked_run_parity");
+          await db.query("SET LOCAL search_path = catalog_linked_run_parity, pg_catalog");
+          await db.query("SET LOCAL TIME ZONE 'Pacific/Honolulu'");
+          await db.query(durableJobSchemaSql(tables));
+          const app = mountRead(
+            {
+              db,
+              eventStore: createPostgresEventStore({ pool: pools.catalog }),
+              checkpointStore: createPostgresProjectionStore({ db }),
+            },
+            createPostgresDurableJobStore(db, tables),
+            createPostgresDurableJobStore(db, tables),
+          );
+          await seedStoredRecord(db, { ...child, jobId: "unlinked_same_owner" });
+          for (const [label, storedParent, storedChild, status, childIds] of syncRunCases()) {
+            await db.query("SAVEPOINT sync_run_case");
+            const legacy = label === "legacy owned";
+            if (storedParent) await seedStoredRecord(db, storedParent, legacy);
+            if (storedChild) await seedStoredRecord(db, storedChild, legacy);
+            const incumbent = await app.request(path);
+            expect(incumbent.status, label).toBe(status);
+            const body = await incumbent.json();
+            const native = await observeNativePublicRun(db, database.executable, input);
+            expect(native.childIds, label).toStrictEqual(childIds);
+            expect(native.result, label).toStrictEqual(status === 200 ? body : null);
+            await db.query("ROLLBACK TO SAVEPOINT sync_run_case");
+            await db.query("RELEASE SAVEPOINT sync_run_case");
+          }
+        } finally {
+          await db.query("ROLLBACK");
+        }
+        await assertLinkedRunParityDatabase(db, database.marker);
+      } finally {
+        db.release();
+      }
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  20_000,
 );

@@ -14,6 +14,10 @@ const fixedSql = readFileSync(
   new URL("../read-model/sync-run-status-native/src/linked-run.sql", import.meta.url),
   "utf8",
 );
+const publicSql = readFileSync(
+  new URL("../read-model/sync-run-status-native/src/public-run.sql", import.meta.url),
+  "utf8",
+);
 const operatorCancelled = "Operator cancelled provider import job.";
 const maxFrame = 128 * 1024;
 
@@ -61,6 +65,14 @@ export function admitLinkedRunFrame(frame: unknown, request: LinkedRunRequest) {
   return { sql: fixedSql, params };
 }
 
+export function admitPublicRunFrame(frame: unknown, request: LinkedRunRequest) {
+  const params = [request.run_id, request.tenant, request.account, request.user];
+  if (!isDeepStrictEqual(frame, { sql: publicSql, params })) {
+    throw new Error("Public sync-run proof refused a different statement or owner binding.");
+  }
+  return { sql: publicSql, params };
+}
+
 function parseFrame(value: string): unknown {
   if (Buffer.byteLength(value) > maxFrame) throw new Error("Oversized linked-run parity frame.");
   try {
@@ -71,7 +83,32 @@ function parseFrame(value: string): unknown {
 }
 
 export async function observeNativeLinkedRun(db: PgQueryable, executable: string, request: LinkedRunRequest) {
-  const child = spawn(executable, [], { env: {}, stdio: ["pipe", "pipe", "ignore"], timeout: 10_000 });
+  return (await observeNativeRun(db, executable, request, "linked")).result;
+}
+
+export async function observeNativePublicRun(db: PgQueryable, executable: string, request: LinkedRunRequest) {
+  const { result, row } = await observeNativeRun(db, executable, request, "public");
+  if (row === null) return { result, childIds: null };
+  if (
+    typeof row !== "object" ||
+    !("children" in row) ||
+    !row.children ||
+    typeof row.children !== "object" ||
+    Array.isArray(row.children)
+  ) {
+    throw new Error("Public sync-run proof received an invalid SQL child map.");
+  }
+  return { result, childIds: Object.keys(row.children).sort() };
+}
+
+async function observeNativeRun(
+  db: PgQueryable,
+  executable: string,
+  request: LinkedRunRequest,
+  mode: "linked" | "public",
+) {
+  const args = mode === "public" ? ["--snapshot-query"] : [];
+  const child = spawn(executable, args, { env: {}, stdio: ["pipe", "pipe", "ignore"], timeout: 10_000 });
   const closed = new Promise<number | null>((resolve) => {
     child.once("error", () => resolve(null));
     child.once("close", resolve);
@@ -85,15 +122,17 @@ export async function observeNativeLinkedRun(db: PgQueryable, executable: string
     child.stdin.write(JSON.stringify(request) + "\n");
     const statement = await next.next();
     if (statement.done) throw new Error("Missing linked-run SQL.");
-    const { sql, params } = admitLinkedRunFrame(parseFrame(statement.value), request);
-    const { rows } = await db.query(sql, params);
+    const admit = mode === "public" ? admitPublicRunFrame : admitLinkedRunFrame;
+    const { sql, params } = admit(parseFrame(statement.value), request);
+    const { rows } = await db.query<unknown>(sql, params);
     if (rows.length > 1) throw new Error("Linked-run query returned multiple parents.");
-    child.stdin.end(JSON.stringify(rows[0] ?? null) + "\n");
+    const row = rows[0] ?? null;
+    child.stdin.end(JSON.stringify(row) + "\n");
     const reply = await next.next();
     if (reply.done) throw new Error("Missing linked-run result.");
     const result = parseFrame(reply.value);
     if (!(await next.next()).done || (await closed) !== 0) throw new Error("Invalid linked-run probe exit.");
-    return result;
+    return { result, row };
   } finally {
     child.stdin.destroy();
     lines.close();
