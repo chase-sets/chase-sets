@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 stage=initialize
 mark() { stage="$1"; printf 'provider-boundary-installer-stage:%s\n' "$stage"; }
+timing() { printf 'provider-boundary-installer-timing:%s:%s\n' "$1" "${EPOCHREALTIME-}"; }
 refuse() { stage="$1"; exit 1; }
 require() { local code="$1"; shift; "$@" || refuse "$code"; }
 finish() {
@@ -105,6 +106,7 @@ install -d -o root -g "$gid" -m 0750 "$target"
 # The workflow's always() step owns teardown even after an early refusal. Do not
 # let a cleanup command replace the original failing stage or exit status.
 mark copy-inputs
+timing copy-inputs
 install -d -m 0755 "$target/source" "$target/root/browser" "$target/root/tmp" "$target/root/proc" "$target/root/old-root" \
   "$target/root/dev/shm" "$target/root/etc" "$target/root/usr/share/fonts" "$target/root/etc/fonts"
 sources=(browser-boundary/launcher.c browser-boundary/apparmor.profile browser-boundary/install-ci.sh browser-boundary/ownership.py browser-boundary/protocol.mjs browser-boundary/bootstrap.mjs test-window-policy.mjs test-window-browser.mjs)
@@ -119,6 +121,7 @@ cp -aL --no-preserve=ownership -- /etc/fonts/. "$target/root/etc/fonts/"
 # Include every ELF (including dlopen libraries), the interpreter and transitive
 # dependencies at their original absolute paths inside the private root.
 mark resolve-dependencies
+timing resolve-dependencies
 while IFS= read -r -d '' binary; do
   if /usr/bin/readelf -h "$binary" >/dev/null 2>&1; then
     dependencies="$(/usr/bin/python3 /usr/bin/lddtree -l "$binary")"
@@ -146,6 +149,7 @@ find "$target/source" "$target/root" -type d -exec chmod 0755 {} +
 find "$target/source" "$target/root" -type f -exec chmod u+rw,go+r,go-w,u-s,g-s {} +
 require installed-symlink test -z "$(find "$target/source" "$target/root" -type l -print -quit)"
 mark build-inventory
+timing build-inventory
 {
   /usr/bin/gcc --version | head -n 1
   /usr/bin/ld --version | head -n 1
@@ -171,6 +175,7 @@ build_launcher() {
 }
 build_launcher
 mark load-profile
+timing load-profile
 install -o root -g root -m 0644 "$target/source/browser-boundary/apparmor.profile" "$profile"
 /usr/sbin/apparmor_parser -r "$profile"
 
@@ -303,4 +308,5 @@ mark admission-probe
 probe
 printf 'source-sha256:%s\nfiles-sha256:%s\n' "$source_digest" "$files_digest"
 cat "$target/launcher.sha256"
+timing complete
 mark complete
