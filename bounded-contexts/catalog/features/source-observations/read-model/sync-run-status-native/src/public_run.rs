@@ -1,6 +1,6 @@
 //! Catalog's admin sync-run response from a stored parent and linked rows.
 //! The caller supplies the admitted actor and read snapshot, never browser hints.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, future::Future};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +13,93 @@ use crate::{
 #[derive(Debug, Eq, PartialEq)]
 pub struct InvalidSnapshot;
 
+pub const PUBLIC_RUN_SQL: &str = include_str!("public-run.sql");
+
+pub struct PublicRunQuery<'a>([&'a str; 4]);
+
+impl<'a> PublicRunQuery<'a> {
+    pub fn bindings(&self) -> [&'a str; 4] {
+        self.0
+    }
+}
+
+pub trait PublicRunRead {
+    type Error;
+
+    /// Execute only PUBLIC_RUN_SQL on the admitted Catalog connection.
+    fn public_run(
+        &mut self,
+        query: PublicRunQuery<'_>,
+    ) -> impl Future<Output = Result<Option<PublicRunRow>, Self::Error>> + Send;
+}
+
+#[derive(Deserialize)]
+pub struct PublicRunRow {
+    parent: Value,
+    children: BTreeMap<String, ChildSnapshot>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum PublicRunError<E> {
+    InvalidRequest,
+    Storage(E),
+    InvalidSnapshot,
+}
+
+/// Read the public run using the same statement snapshot for its parent and children.
+pub async fn read_public_run<T: PublicRunRead>(
+    store: &mut T,
+    run_id: &str,
+    owner: RunOwner<'_>,
+) -> Result<Option<Value>, PublicRunError<T::Error>> {
+    let [tenant, account, user] = owner.keys();
+    let bindings = [run_id, tenant, account, user];
+    if bindings.iter().any(|value| value.is_empty()) {
+        return Err(PublicRunError::InvalidRequest);
+    }
+    let Some(mut row) = store
+        .public_run(PublicRunQuery(bindings))
+        .await
+        .map_err(PublicRunError::Storage)?
+    else {
+        return Ok(None);
+    };
+    if row.parent.get("jobId").and_then(Value::as_str) != Some(run_id)
+        || row.parent.get("jobKind").and_then(Value::as_str) != Some("catalog-sync-scope")
+        || !owned(&row.parent, &owner)
+    {
+        return Err(PublicRunError::InvalidSnapshot);
+    }
+    // DurableJobStore accepts historical JSON strings as well as stored objects.
+    for key in ["payload", "result"] {
+        decode_json_field(&mut row.parent, key).map_err(|_| PublicRunError::InvalidSnapshot)?;
+    }
+    for snapshot in row
+        .children
+        .values_mut()
+        .filter(|child| owned(&child.record, &owner))
+    {
+        for key in ["payload", "progress", "result"] {
+            decode_json_field(&mut snapshot.record, key)
+                .map_err(|_| PublicRunError::InvalidSnapshot)?;
+        }
+    }
+    project_public_run(run_id, owner, Some(&row.parent), &row.children)
+        .map_err(|_| PublicRunError::InvalidSnapshot)?
+        .map(Some)
+        .ok_or(PublicRunError::InvalidSnapshot)
+}
+
+fn decode_json_field(record: &mut Value, key: &str) -> Result<(), InvalidSnapshot> {
+    if let Some(field) = record.get_mut(key) {
+        if let Some(encoded) = field.as_str() {
+            *field = serde_json::from_str(encoded).map_err(|_| InvalidSnapshot)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
 pub struct ChildSnapshot {
     pub record: Value,
     /// Missing or past expiry at the read clock, as in the linked-run query.
@@ -69,7 +156,7 @@ struct ParentPayload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fanout {
-    child_jobs: Vec<Link>,
+    child_jobs: Option<Vec<Link>>,
 }
 
 #[derive(Deserialize)]
@@ -144,7 +231,8 @@ pub fn project_public_run(
     let selected = parent.payload.selected_units.len();
     for link in parent
         .result
-        .map_or_else(Vec::new, |result| result.child_jobs)
+        .and_then(|result| result.child_jobs)
+        .unwrap_or_default()
     {
         let linked = match link.sync_run_link_state.as_str() {
             "attached-to-child-payload" => LinkState::Attached,

@@ -40,6 +40,10 @@ impl<'a> RunOwner<'a> {
             && !self.user.is_empty()
             && (self.tenant, self.account, self.user) == (tenant, account, user)
     }
+
+    pub(crate) fn keys(&self) -> [&'a str; 3] {
+        [self.tenant, self.account, self.user]
+    }
 }
 
 pub struct LinkedRunQuery<'a>([&'a str; 5]);
