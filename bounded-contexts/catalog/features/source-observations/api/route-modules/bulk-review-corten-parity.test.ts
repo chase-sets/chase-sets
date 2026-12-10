@@ -73,6 +73,14 @@ const cases: Scenario[] = [
     status: 200,
   },
   {
+    name: "completed list uses its six-digit cursor on the mounted route",
+    suffix:
+      "active?status=completed&cursor=" +
+      Buffer.from(JSON.stringify(["2026-12-01T04:04:02.987654Z", "job_49"])).toString("base64url"),
+    replies: [[{ ...candidate, status: "completed", completed_at: created }]],
+    status: 200,
+  },
+  {
     name: "invalid active cursor HEAD is bodyless",
     suffix: "active?cursor=garbage",
     method: "HEAD",
@@ -86,6 +94,18 @@ const cases: Scenario[] = [
     status: 400,
   },
 ];
+
+function nativeWire(executable: string, frame: unknown): unknown {
+  return JSON.parse(
+    execFileSync(executable, [], {
+      env: {},
+      encoding: "utf8",
+      timeout: 5_000,
+      maxBuffer: 128 * 1024,
+      input: JSON.stringify(frame),
+    }),
+  );
+}
 
 it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name", async (entry) => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
@@ -109,21 +129,13 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
   expect(original.status).toBe(entry.status);
   expect(reads).toHaveLength(entry.replies.length);
   const wireBody = await original.text();
-  const actual: unknown = JSON.parse(
-    execFileSync(binary, [], {
-      env: {},
-      encoding: "utf8",
-      timeout: 5_000,
-      maxBuffer: 128 * 1024,
-      input: JSON.stringify({
-        path: "/api/catalog" + path,
-        method,
-        owner: entry.anonymous ? null : context,
-        permissions: entry.permissions ?? ["catalog.view"],
-        replies: entry.replies,
-      }),
-    }),
-  );
+  const actual = nativeWire(binary, {
+    path: "/api/catalog" + path,
+    method,
+    owner: entry.anonymous ? null : context,
+    permissions: entry.permissions ?? ["catalog.view"],
+    replies: entry.replies,
+  });
   expect(original.headers.get("content-type")?.split(";")[0]).toBe("application/json");
   expect(actual).toStrictEqual({
     status: original.status,
@@ -133,4 +145,22 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
     empty: method === "HEAD",
     reads,
   });
+});
+
+it.skipIf(!binary)("does not install writes or the incumbent outcome read", () => {
+  if (!binary) throw new Error("Expected an exact local Corten probe.");
+  for (const [method, suffix, status] of [
+    ["POST", "active", 405],
+    ["GET", "job_candidate/outcome", 404],
+  ] as const) {
+    expect(
+      nativeWire(binary, {
+        path: "/api/catalog" + prefix + suffix,
+        method,
+        owner: context,
+        permissions: ["catalog.view", "catalog.manage"],
+        replies: [],
+      }),
+    ).toMatchObject({ status, reads: [] });
+  }
 });
