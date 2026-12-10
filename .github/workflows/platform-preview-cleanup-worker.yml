@@ -459,45 +459,6 @@ jobs:
             exit 1
           fi
 
-      - name: Terraform init
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: ${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}
-        run: |
-          set -uo pipefail
-          failed=0
-          failed_targets="$RUNNER_TEMP/preview-cleanup-failed-targets"
-          : > "$failed_targets"
-          while IFS= read -r pr_number; do
-            init_phase=$(terraform -chdir=infrastructure/digitalocean/platform init \
-              -no-color \
-              -reconfigure \
-              -backend-config=bucket=chase-sets-terraform-state \
-              "-backend-config=key=platform/previews/pr-${pr_number}.tfstate" \
-              -backend-config=region=us-east-1 \
-              -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-              -backend-config=skip_credentials_validation=true \
-              -backend-config=skip_metadata_api_check=true \
-              -backend-config=skip_region_validation=true \
-              -backend-config=skip_requesting_account_id=true \
-              -backend-config=use_path_style=true \
-              -backend-config=use_lockfile=true 2>&1 | bash scripts/lib/preview-terraform-init-phase.sh) || {
-                printf 'Preview Terraform initialization failed for PR %s (operation=preflight, exit=%s, last-phase=%s).\n' \
-                  "$pr_number" "$?" "${init_phase:-not-reported}" >&2
-                failed=1
-                echo "$pr_number" >> "$failed_targets"
-              }
-          done < "${{ steps.batch-targets.outputs.target_file }}"
-          if [ "$failed" -ne 0 ]; then
-            echo "PREVIEW_BATCH_FAILED=1" >> "$GITHUB_ENV"
-            exit 1
-          fi
-
       - name: Disable stateful destroy guard for approved preview cleanup
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
