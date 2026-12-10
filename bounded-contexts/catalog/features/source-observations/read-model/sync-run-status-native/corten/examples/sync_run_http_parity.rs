@@ -74,7 +74,7 @@ impl PublicRunRead for Snapshot {
     }
 }
 
-async fn probe() -> Result<(), Box<dyn std::error::Error>> {
+async fn probe() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut frame = Vec::new();
     io::stdin()
         .lock()

@@ -430,7 +430,7 @@ it.skipIf(!cortenReadProbe)("matches the mounted Hono and Corten GET and HEAD re
       storedParent: parent(),
       storedChild: child,
       status: 403,
-      actor: { permissions: ["catalog.manage"] },
+      actor: { permissions: ["catalog.manage"] } satisfies typeof viewOnlyActor,
       requestPath: path,
       id: runId,
     },
