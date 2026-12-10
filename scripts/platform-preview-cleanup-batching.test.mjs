@@ -69,6 +69,7 @@ function renderCleanupStep(name, rootPath, targetFile, replacements = {}) {
     "${{ matrix.image_sha }}": "abc123",
     $RUNNER_TEMP: `${rootPath}/runner`,
     $GITHUB_ENV: `${rootPath}/github-env`,
+    "bash scripts/lib/preview-terraform-init-phase.sh": `bash "${path.join(repoRoot, "scripts/lib/preview-terraform-init-phase.sh").replaceAll("\\", "/")}"`,
     ...replacements,
   });
 }
@@ -771,7 +772,6 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
   const names = [
     "Delete preview DNS records",
     "Delete preview Kubernetes namespace",
-    "Terraform init",
     "Disable stateful destroy guard for approved preview cleanup",
     "Import live preview database cluster into cleanup state",
     "Terraform destroy",
@@ -787,6 +787,7 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     "node() {",
     'command="$2"; shift 2; pr=""; cleanup=""',
     'while [ "$#" -gt 0 ]; do case "$1" in --pr-number) pr="$2"; shift 2;; --cleanup-succeeded) cleanup="$2"; shift 2;; *) shift;; esac; done',
+    'if [[ "$command" =~ ^(import-database|apply-destroy-plan)$ ]]; then test "$(cat "$FIXTURE_ROOT/initialized-pr")" = "$pr" || return 8; fi',
     'printf "%s|%s|%s\\n" "$command" "$pr" "$cleanup" >> "$FIXTURE_ROOT/commands.log"',
     `if [[ "$FIXTURE_FAILURE" =~ ^(ownership|foreign|foreign-empty|unknown-state|changed-state|stale-plan|empty-state-ok|owned-state-ok)$ ]] &&
       [[ "$command" =~ ^(import-database|apply-destroy-plan)$ ]]; then
@@ -871,7 +872,11 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
     "return 0",
     "}",
     "terraform() {",
-    'if [ "$FIXTURE_FAILURE" = init ] && [[ "$*" = *"pr-2.tfstate"* ]]; then return 1; fi',
+    '[[ "$*" =~ -backend-config=key=platform/previews/pr-([0-9]+)[.]tfstate ]] || return 8',
+    'local pr="${BASH_REMATCH[1]}"',
+    'printf "init|%s\\n" "$pr" >> "$FIXTURE_ROOT/commands.log"',
+    'if [ "$FIXTURE_FAILURE" = init ] && [ "$pr" = 2 ]; then return 1; fi',
+    'printf "%s\\n" "$pr" > "$FIXTURE_ROOT/initialized-pr"',
     "return 0",
     "}",
     "set +e",
@@ -919,6 +924,14 @@ function executeCleanup({ eventName = "schedule", failure = "none", contextOutco
 }
 
 describe("scheduled preview cleanup batching", () => {
+  it("initializes the exact preview key only immediately before import and destroy", () => {
+    const result = executeCleanup();
+    expect(result.commands.filter((line) => /^(init|import-database|apply-destroy-plan)\|/.test(line))).toEqual([
+      ...[1, 2, 3].flatMap((number) => [`init|${number}`, `import-database|${number}|`]),
+      ...[1, 2, 3].flatMap((number) => [`init|${number}`, `apply-destroy-plan|${number}|`]),
+    ]);
+  });
+
   it.each(["empty-state-ok", "owned-state-ok"])("destroys with %s on the same backend without import", (fixture) => {
     const result = executeCleanup({ failure: fixture });
     const proof = result.commands.indexOf("apply-destroy-plan|2|");
@@ -952,7 +965,7 @@ describe("scheduled preview cleanup batching", () => {
       expect(result.commands.join("\n")).not.toContain("synthetic-production-db");
       expect(result.commands.filter((line) => line.startsWith("applied|"))).toEqual(["applied|1", "applied|3"]);
       expect(result.commands).toContain("retire-state|2|false");
-      expect(result.statuses).toContain("6|1");
+      expect(result.statuses).toContain("5|1");
     },
   );
 
@@ -965,7 +978,7 @@ describe("scheduled preview cleanup batching", () => {
         `retire-state|2|${failure === "retire" ? "true" : "false"}`,
         "retire-state|3|true",
       ]);
-      expect(result.statuses).toContain("6|1");
+      expect(result.statuses).toContain("5|1");
       expect(result.environment).toContain("PREVIEW_BATCH_FAILED=1");
       if (["dns", "namespace", "destroy", "retire"].includes(failure)) {
         expect(result.commands.filter((line) => line.startsWith("apply-destroy-plan|"))).toEqual([
@@ -988,10 +1001,10 @@ describe("scheduled preview cleanup batching", () => {
           ? ["retire-state|1|true", "retire-state|2|true", "retire-state|3|true"]
           : ["retire-state|2|true"],
       );
-      expect(result.statuses).toContain("6|0");
+      expect(result.statuses).toContain("5|0");
       const refused = executeCleanup({ eventName, failure: "dns" });
       expect(refused.commands).toContain("retire-state|2|false");
-      expect(refused.statuses).toContain("6|1");
+      expect(refused.statuses).toContain("5|1");
     },
   );
 
@@ -1002,7 +1015,7 @@ describe("scheduled preview cleanup batching", () => {
       "retire-state|2|false",
       "retire-state|3|false",
     ]);
-    expect(result.statuses).toContain("6|1");
+    expect(result.statuses).toContain("5|1");
   });
 
   it("preserves scheduled destroy and manual skip semantics after disable failure", () => {
@@ -1017,10 +1030,10 @@ describe("scheduled preview cleanup batching", () => {
       "retire-state|2|false",
       "retire-state|3|false",
     ]);
-    expect(scheduled.statuses).toEqual(expect.arrayContaining(["3|1", "4|1", "6|1"]));
+    expect(scheduled.statuses).toEqual(expect.arrayContaining(["2|1", "3|1", "5|1"]));
     const dispatched = executeCleanup({ eventName: "workflow_dispatch", failure: "disable" });
-    expect(dispatched.statuses).toContain("3|1");
-    expect(dispatched.statuses.some((line) => line.startsWith("4|") || line.startsWith("5|"))).toBe(false);
+    expect(dispatched.statuses).toContain("2|1");
+    expect(dispatched.statuses.some((line) => line.startsWith("3|") || line.startsWith("4|"))).toBe(false);
     expect(dispatched.commands).toContain("retire-state|2|false");
   });
 
@@ -1171,23 +1184,30 @@ describe("scheduled preview cleanup batching", () => {
     },
   );
 
-  it("aggregates a per-target failure without skipping later targets", () => {
+  it.each([
+    ["Import live preview database cluster into cleanup state", "before-import"],
+    ["Terraform destroy", "before-destroy"],
+  ])("reports only safe init progress for %s and continues later targets", (stepName, operation) => {
     const root = mkdtempSync(path.join(tmpdir(), "preview-cleanup-loop-"));
     const rootPath = root.replaceAll("\\", "/");
     const bashRoot = rootPath.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`);
     const targetFile = `${rootPath}/runner/preview-cleanup-targets`;
-    const workflowRun = step("destroy-preview", "Terraform init")
-      .run.replaceAll("${{ steps.batch-targets.outputs.target_file }}", targetFile)
-      .replaceAll("$RUNNER_TEMP", `${rootPath}/runner`)
-      .replaceAll("$GITHUB_ENV", `${rootPath}/github-env`);
+    const workflowRun = renderCleanupStep(stepName, rootPath, targetFile);
+    const privateOutput = "synthetic private backend URL and credential";
     const shell = [
       "set -uo pipefail",
       `export PATH="${bashRoot}/bin:/usr/bin:/bin:/mingw64/bin"`,
       `mkdir -p "${rootPath}/bin" "${rootPath}/runner"`,
+      `: > "${rootPath}/github-env"`,
+      `node() { printf '%s\\n' "$*" >> "${rootPath}/node.log"; }`,
       `cat > "${rootPath}/bin/terraform" <<'EOF'`,
       "#!/usr/bin/env bash",
       `printf '%s\\n' "$*" >> "${rootPath}/terraform.log"`,
-      'case "$*" in *pr-2.tfstate*) exit 1;; esac',
+      'case "$*" in',
+      `  *pr-2.tfstate*) printf '%s\\n' 'Initializing the backend...' 'Initializing provider plugins...' '${privateOutput}'; exit 7;;`,
+      `  *pr-4.tfstate*) printf '%s\\n' 'Initializing the backend... ${privateOutput}'; exit 9;;`,
+      "esac",
+      `printf '%s\\n' '${privateOutput}'`,
       "exit 0",
       "EOF",
       `chmod +x "${rootPath}/bin/terraform"`,
@@ -1204,7 +1224,7 @@ describe("scheduled preview cleanup batching", () => {
     const shellPath = `${rootPath}/workflow.sh`;
     try {
       writeFileSync(shellPath, shell);
-      const result = spawnSync(bashLauncher, [shellPath], { encoding: "utf8", timeout: 30_000 });
+      const result = spawnSync(bashLauncher, [shellPath], { cwd: repoRoot, encoding: "utf8", timeout: 30_000 });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain("WORKFLOW_STATUS=1");
       expect(result.stdout.match(/pr-[1-5]\.tfstate/g)).toEqual([
@@ -1214,8 +1234,15 @@ describe("scheduled preview cleanup batching", () => {
         "pr-4.tfstate",
         "pr-5.tfstate",
       ]);
-      expect(result.stdout).toContain("PREVIEW_BATCH_FAILED=1");
-      expect(result.stdout).toMatch(/FAILED_TARGETS_BEGIN\n2\n/);
+      if (operation !== "before-destroy") expect(result.stdout).toContain("PREVIEW_BATCH_FAILED=1");
+      expect(result.stdout).toMatch(/FAILED_TARGETS_BEGIN\n2\n4\n/);
+      expect(result.stderr.trim().split("\n")).toEqual([
+        `Preview Terraform initialization failed for PR 2 (operation=${operation}, exit=7, last-phase=provider-plugins).`,
+        `Preview Terraform initialization failed for PR 4 (operation=${operation}, exit=9, last-phase=not-reported).`,
+      ]);
+      expect(result.stdout + result.stderr).not.toContain(privateOutput);
+      const commands = readFileSync(path.join(root, "node.log"), "utf8");
+      expect([...commands.matchAll(/--pr-number (\d+)/g)].map((match) => match[1])).toEqual(["1", "3", "5"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1432,7 +1459,6 @@ describe("scheduled preview cleanup batching", () => {
     expect(destroy.strategy).toMatchObject({ "max-parallel": 1, "fail-fast": false });
     expect(destroy.concurrency.group).toBe("${{ format('platform-preview-pr-{0}', matrix.pr_number) }}");
     for (const name of [
-      "Terraform init",
       "Disable stateful destroy guard for approved preview cleanup",
       "Import live preview database cluster into cleanup state",
       "Terraform destroy",
@@ -1454,8 +1480,9 @@ describe("scheduled preview cleanup batching", () => {
       steps.indexOf("Resolve cleanup target numbers"),
     );
     expect(steps.indexOf("Resolve cleanup target numbers")).toBeLessThan(steps.indexOf("Delete preview DNS records"));
-    expect(steps.indexOf("Terraform init")).toBeLessThan(
-      steps.indexOf("Disable stateful destroy guard for approved preview cleanup"),
+    expect(steps).not.toContain("Terraform init");
+    expect(steps.indexOf("Disable stateful destroy guard for approved preview cleanup")).toBeLessThan(
+      steps.indexOf("Import live preview database cluster into cleanup state"),
     );
   });
 
@@ -1492,11 +1519,10 @@ describe("scheduled preview cleanup batching", () => {
         "name:Install dependencies#6",
         "name:Configure preview Kubernetes context#7",
         "name:Delete preview Kubernetes namespace#10",
-        "name:Terraform init#11",
-        "name:Disable stateful destroy guard for approved preview cleanup#12",
-        "name:Import live preview database cluster into cleanup state#13",
-        "name:Terraform destroy#14",
-        "name:Retire empty preview Terraform state#15",
+        "name:Disable stateful destroy guard for approved preview cleanup#11",
+        "name:Import live preview database cluster into cleanup state#12",
+        "name:Terraform destroy#13",
+        "name:Retire empty preview Terraform state#14",
       ]),
     );
   });
