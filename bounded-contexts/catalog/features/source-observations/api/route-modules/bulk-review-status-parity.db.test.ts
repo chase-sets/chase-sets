@@ -428,9 +428,12 @@ async function compareStored(
   );
   const observed: Read[] = [];
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const response = await incumbent(db, expected, observed)
-    .request(target, { method })
-    .finally(() => logged.mockRestore());
+  let response: Response;
+  try {
+    response = await incumbent(db, expected, observed).request(target, { method });
+  } finally {
+    logged.mockRestore();
+  }
   expect(response.status).toBe(status);
   expect(observed).toStrictEqual(plan);
   const replies = [];
