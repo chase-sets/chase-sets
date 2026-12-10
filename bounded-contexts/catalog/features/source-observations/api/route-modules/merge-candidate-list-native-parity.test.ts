@@ -229,6 +229,7 @@ it.skipIf(wire === undefined)("keeps read failures private and refuses mutations
     });
   }
   const post = observeWire({ ...input, method: "POST" });
-  expect(post.status).toBe(405);
+  // The pinned detached Corten router returns 501 for methods it does not mount.
+  expect(post.status).toBe(501);
   expect(post.statements).toEqual([]);
 });
