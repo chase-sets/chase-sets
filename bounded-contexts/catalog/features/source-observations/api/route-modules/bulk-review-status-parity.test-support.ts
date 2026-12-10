@@ -33,6 +33,7 @@ export function mountBulkStatus(db: PgQueryable, actor = viewOnlyActor) {
   } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
   const services = {
     getBulkReviewJob: observation.getBulkReviewJob,
+    getBulkReviewPromotionOutcome: observation.getBulkReviewPromotionOutcome,
     getCatalogMergeCandidateBulkJob: candidate.getCatalogMergeCandidateBulkJob,
     listActiveBulkReviewJobs: observation.listActiveBulkReviewJobs,
     listActiveCatalogMergeCandidateBulkJobs: candidate.listActiveCatalogMergeCandidateBulkJobs,
@@ -40,6 +41,7 @@ export function mountBulkStatus(db: PgQueryable, actor = viewOnlyActor) {
   } satisfies Pick<
     SourceObservationRouteServices,
     | "getBulkReviewJob"
+    | "getBulkReviewPromotionOutcome"
     | "getCatalogMergeCandidateBulkJob"
     | "listActiveBulkReviewJobs"
     | "listActiveCatalogMergeCandidateBulkJobs"

@@ -3,6 +3,7 @@
 
 mod application_result;
 pub mod list;
+pub mod outcome;
 
 use serde_json::{Map, Value, json};
 

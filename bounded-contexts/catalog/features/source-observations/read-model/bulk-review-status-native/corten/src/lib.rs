@@ -7,6 +7,7 @@ use std::{convert::Infallible, sync::Arc};
 use catalog_observation_bulk_review_status::{
     Owner, ReadStage, STATUS_SQL,
     list::{InvalidList, plan},
+    outcome::{OUTCOME_EVENTS_SQL, admits_events, terminal_promotion},
     status_from_row,
 };
 use corten::extract::FromRequestParts;
@@ -25,6 +26,12 @@ struct ReadJob {
     selector: String,
 }
 
+#[derive(Route)]
+#[route("/api/catalog/source-observations/bulk-jobs/{selector}/outcome")]
+struct ReadOutcome {
+    selector: String,
+}
+
 #[derive(Clone, Default)]
 pub struct BulkJobAccess(Option<Actor>);
 
@@ -36,7 +43,35 @@ struct Actor {
     user: String,
 }
 
+impl Actor {
+    fn owner(&self) -> Owner<'_> {
+        Owner {
+            tenant: &self.tenant,
+            account: &self.account,
+            user: &self.user,
+        }
+    }
+}
+
 impl BulkJobAccess {
+    fn admitted(self) -> Result<Actor, JsonResponse> {
+        let Some(actor) = self.0 else {
+            return Err(error(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "Authentication required.",
+            ));
+        };
+        if !actor.can_view {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "authorization_forbidden",
+                "Forbidden.",
+            ));
+        }
+        Ok(actor)
+    }
+
     /// Install only from the authenticated Catalog actor and effective
     /// EventStoreContext, never from request headers or query inputs.
     pub fn from_resolved_context(
@@ -82,34 +117,32 @@ pub trait BulkJobReads: Send + Sync + 'static {
 pub fn bulk_job_reads_app(port: impl BulkJobReads) -> App {
     let port = Arc::new(port);
     App::new(Routes::new()).api::<BulkJobs>(|api| {
+        let outcome_port = Arc::clone(&port);
         api.route::<ReadJob>(get(move |uri: Uri, access: BulkJobAccess| {
             let port = Arc::clone(&port);
             async move {
-                let Some(actor) = access.0 else {
-                    return error(
-                        StatusCode::UNAUTHORIZED,
-                        "authentication_required",
-                        "Authentication required.",
-                    );
-                };
-                if !actor.can_view {
-                    return error(
-                        StatusCode::FORBIDDEN,
-                        "authorization_forbidden",
-                        "Forbidden.",
-                    );
-                }
-                let owner = Owner {
-                    tenant: &actor.tenant,
-                    account: &actor.account,
-                    user: &actor.user,
+                let actor = match access.admitted() {
+                    Ok(actor) => actor,
+                    Err(response) => return response,
                 };
                 let selector =
                     request::matched_segment(uri.path().rsplit('/').next().unwrap_or_default());
                 if selector == "active" {
-                    return list(&*port, owner, uri.query().unwrap_or_default()).await;
+                    return list(&*port, actor.owner(), uri.query().unwrap_or_default()).await;
                 }
-                detail(&*port, owner, &request::segment_id(&selector)).await
+                detail(&*port, actor.owner(), &request::segment_id(&selector)).await
+            }
+        }))
+        .route::<ReadOutcome>(get(move |uri: Uri, access: BulkJobAccess| {
+            let port = Arc::clone(&outcome_port);
+            async move {
+                let actor = match access.admitted() {
+                    Ok(actor) => actor,
+                    Err(response) => return response,
+                };
+                let segment =
+                    request::matched_segment(uri.path().rsplit('/').nth(1).unwrap_or_default());
+                outcome(&*port, actor.owner(), &request::segment_id(&segment)).await
             }
         }))
     })
@@ -159,6 +192,35 @@ async fn detail(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonRes
             Err(_) => return internal(),
         }
     }
+    not_found()
+}
+
+async fn outcome(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonResponse {
+    let rows = match port.read(STATUS_SQL, json!([id])).await {
+        Ok(rows) => rows,
+        Err(_) => return internal(),
+    };
+    match rows
+        .first()
+        .map(|row| admits_events(owner, row))
+        .transpose()
+    {
+        Ok(Some(true)) => {}
+        Ok(_) => return not_found(),
+        Err(_) => return internal(),
+    }
+    let rows = match port.read(OUTCOME_EVENTS_SQL, json!([id, 0])).await {
+        Ok(rows) => rows,
+        Err(_) => return internal(),
+    };
+    match terminal_promotion(id, &rows) {
+        Ok(Some(outcome)) => reply(StatusCode::OK, json!({ "outcome": outcome })),
+        Ok(None) => reply(StatusCode::ACCEPTED, json!({ "outcome": null })),
+        Err(_) => internal(),
+    }
+}
+
+fn not_found() -> JsonResponse {
     error(
         StatusCode::NOT_FOUND,
         "not_found",

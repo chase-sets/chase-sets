@@ -32,6 +32,27 @@ const foreign = {
   ...observation,
   event_context: { ...context, audit: { ...context.audit, forAccountId: "acc_other" } },
 };
+const outcomePath = "job%2F%25+/outcome";
+const terminalAt = new Date("2026-12-01T05:04:02.987Z");
+const event = (sequence: number | string, snapshot: unknown) => ({
+  sequence,
+  event_name: "status",
+  snapshot,
+  created_at: terminalAt,
+});
+const partialSnapshot = {
+  action: "promote",
+  status: "completed",
+  progress: { total: 99 },
+  result: {
+    requested: 7,
+    promoted: 2,
+    skipped: 1,
+    failed: 1,
+    outcomes: [{ status: "promoted", observationId: "observation_fixture" }],
+  },
+  errorMessage: null,
+};
 type Scenario = {
   name: string;
   suffix: string;
@@ -40,6 +61,7 @@ type Scenario = {
   anonymous?: boolean;
   replies: (Record<string, unknown>[] | null)[];
   status: number;
+  outcome?: Record<string, unknown> | null;
 };
 
 const cases: Scenario[] = [
@@ -92,6 +114,99 @@ const cases: Scenario[] = [
     replies: [],
     status: 400,
   },
+  { name: "outcome permission precedes storage", suffix: outcomePath, permissions: [], replies: [], status: 403 },
+  { name: "anonymous outcome reads no storage", suffix: outcomePath, anonymous: true, replies: [], status: 401 },
+  { name: "absent outcome never reads events", suffix: outcomePath, replies: [[]], status: 404 },
+  { name: "foreign outcome never reads events", suffix: outcomePath, replies: [[foreign]], status: 404 },
+  {
+    name: "Merge Candidate outcome never falls back",
+    suffix: "job_candidate/outcome",
+    replies: [[candidate]],
+    status: 404,
+  },
+  {
+    name: "outcome admission uses the decoded action, not the storage job kind",
+    suffix: outcomePath,
+    replies: [[{ ...observation, payload: { ...observation.payload, action: "reject" } }]],
+    status: 404,
+  },
+  {
+    name: "active is an opaque outcome ID and an empty event page is pending",
+    suffix: "active/outcome",
+    replies: [[{ ...observation, job_id: "active" }], []],
+    status: 202,
+    outcome: null,
+  },
+  {
+    name: "one bounded event page with no terminal promotion remains pending even if the job row is terminal",
+    suffix: outcomePath,
+    replies: [
+      [{ ...observation, status: "completed" }],
+      Array.from({ length: 100 }, (_, index) => event(index + 1, { action: "promote", status: "running" })),
+    ],
+    status: 202,
+    outcome: null,
+  },
+  {
+    name: "latest terminal promotion wins by sequence from the actual stored event snapshot",
+    suffix: outcomePath,
+    replies: [
+      [observation],
+      [
+        event(1, { ...partialSnapshot, status: "failed", errorMessage: "older terminal" }),
+        event("2", JSON.stringify(partialSnapshot)),
+        event(3, { ...partialSnapshot, action: "reject" }),
+        event(4, { ...partialSnapshot, status: "running" }),
+      ],
+    ],
+    status: 200,
+    outcome: {
+      outcomeId: "job/%+:2",
+      jobId: "job/%+",
+      eventSequence: 2,
+      terminalState: "partial",
+      requested: 7,
+      promoted: 2,
+      skipped: 1,
+      failed: 1,
+      outcomes: partialSnapshot.result.outcomes,
+      errorMessage: null,
+      recordedAt: terminalAt.toISOString(),
+    },
+  },
+  {
+    name: "failed snapshot infers failures from unaccounted work",
+    suffix: outcomePath,
+    replies: [[observation], [event(1, { ...partialSnapshot, status: "failed", errorMessage: "fixture failure" })]],
+    status: 200,
+    outcome: { terminalState: "failed", failed: 4, errorMessage: "fixture failure" },
+  },
+  {
+    name: "old completed snapshot without promotion counters falls back to progress",
+    suffix: outcomePath,
+    replies: [[observation], [event(1, { action: "promote", status: "completed", progress: { total: 3 } })]],
+    status: 200,
+    outcome: { terminalState: "failed", requested: 3, promoted: 0, skipped: 0, failed: 3, outcomes: [] },
+  },
+  {
+    name: "outcome HEAD reads the same snapshot and suppresses the body",
+    suffix: outcomePath,
+    method: "HEAD",
+    replies: [[observation], [event(1, partialSnapshot)]],
+    status: 200,
+  },
+  {
+    name: "bad JSON in a superseded snapshot still fails page decoding",
+    suffix: outcomePath,
+    replies: [[observation], [event(1, "{"), event(2, partialSnapshot)]],
+    status: 500,
+  },
+  {
+    name: "event read failure is sanitized without retry",
+    suffix: outcomePath,
+    replies: [[observation], null],
+    status: 500,
+  },
 ];
 
 it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name", async (entry) => {
@@ -116,6 +231,8 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
   expect(original.status).toBe(entry.status);
   expect(reads).toHaveLength(entry.replies.length);
   const wireBody = await original.text();
+  if (entry.outcome === null) expect(JSON.parse(wireBody)).toStrictEqual({ outcome: null });
+  else if (entry.outcome !== undefined) expect(JSON.parse(wireBody)).toMatchObject({ outcome: entry.outcome });
   const actual = executeBulkProbe(binary, {
     path: "/api/catalog" + path,
     method,
@@ -134,13 +251,13 @@ it.skipIf(!binary).each(cases)("matches the actual mounted Hono response: $name"
   });
 });
 
-it.skipIf(!binary)("does not install writes or the incumbent outcome read", () => {
+it.skipIf(!binary)("does not install writes or the incumbent event stream", () => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
   for (const [method, suffix, status] of [
     // The pinned detached router answers 501 for an uninstalled HTTP method.
     // A future serving selector must leave unsupported methods on the host.
     ["POST", "active", 501],
-    ["GET", "job_candidate/outcome", 404],
+    ["GET", "job_candidate/events", 404],
   ] as const) {
     expect(
       executeBulkProbe(binary, {
