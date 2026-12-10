@@ -3658,6 +3658,43 @@ describe("ephemeral verification release assurance", () => {
 });
 
 describe("canonical SLI issues", () => {
+  it.each([
+    ["holding", "production", [], "breaching", "updated"],
+    ["repairing", "staging", [], "breaching", "updated"],
+    ["recovered", "production", [], "passing", "closed"],
+    ["holding", "merge-group", [], "passing", "closed"],
+    ["holding", "production", ["pull-files:9904"], "insufficient-data", "held-open-insufficient-data"],
+    ["recovered", "production", ["delivery-failure-signatures"], "insufficient-data", "held-open-insufficient-data"],
+  ])(
+    "publishes the current %s %s mutation circuit with truncation %j",
+    async (state, lane, truncated, status, action) => {
+      const id = "open-mutation-circuit";
+      const repository = "chase-sets/chase-sets";
+      const marker = renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: id });
+      const { record } = buildDeliveryHealth({
+        checkedAt: "2026-07-18T12:00:00.000Z",
+        repository,
+        policy,
+        source: {
+          circuits: [{ state, lane, firstObservedAt: "2026-07-16T09:00:00.000Z" }],
+        },
+        apiStatus: { truncated },
+      });
+      const target = record.slis.find((entry) => entry.id === id);
+      expect(target).toMatchObject({ status, sample: 1, severity: "p0" });
+      expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
+      const client = {
+        paginate: async () => [{ number: 55, state: "open", body: marker }],
+        json: vi.fn(async () => ({ number: 55 })),
+      };
+      const updates = await publishSliIssues({ client, repository, record: { ...record, slis: [target] } });
+      expect(updates).toEqual([{ sli: id, action, issueNumber: 55 }]);
+      expect(client.json.mock.calls[0][1].body.state).toBe(
+        action === "closed" ? "closed" : action === "updated" ? "open" : undefined,
+      );
+    },
+  );
+
   it("round-trips hidden markers and updates one existing issue per SLI", async () => {
     const marker = renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: "merge-group-success" });
     expect(parseSliMarker(marker)).toEqual({ schemaVersion: "delivery-health-sli/v1", sli: "merge-group-success" });

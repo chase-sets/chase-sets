@@ -1489,7 +1489,10 @@ function summarizeWindow(source, window, policy) {
     [ephemeralRuns, runTimestamp],
   ].map(([values, timestamp]) => selectMetricSeries(values, window, timestamp).map(timestamp));
   const bounds = window.kind === "last-n" ? deriveLastNBounds(window.end, window.limit, lastNSeries) : window;
-  const failureSignatures = summarizeFailureSignatures(selectMetricSeries(circuits, window, circuitTimestamp));
+  const failureSignatures = summarizeFailureSignatures(
+    selectMetricSeries(circuits, window, circuitTimestamp),
+    source.circuits,
+  );
   const prs = summarizePullRequests(pulls, platformRuns, policy.collection.generatedPaths, window);
   for (const [group, event] of [
     ["pullRequest", "pull_request"],
@@ -1893,7 +1896,7 @@ function isConcurrencyDisplaced(run, automaticRuns, conclusion) {
   });
 }
 
-function summarizeFailureSignatures(circuits) {
+function summarizeFailureSignatures(circuits, currentCircuits) {
   const rootCauseDistribution = countBy(circuits, (circuit) => circuit.rootCauseCode ?? "unknown");
   const recovered = circuits.filter((circuit) => circuit.recoveredAt);
   const detectionSeconds = circuits
@@ -1902,7 +1905,9 @@ function summarizeFailureSignatures(circuits) {
   return {
     sourceCount: circuits.length,
     activeCount: circuits.filter((circuit) => ["observed", "holding", "repairing"].includes(circuit.state)).length,
-    openMutationCircuitCount: circuits.filter(
+    // An unresolved hold is current state, even if its last observation predates this window.
+    currentCircuitCount: currentCircuits.length,
+    openMutationCircuitCount: currentCircuits.filter(
       (circuit) => ["holding", "repairing"].includes(circuit.state) && ["staging", "production"].includes(circuit.lane),
     ).length,
     rootCauseDistribution,
