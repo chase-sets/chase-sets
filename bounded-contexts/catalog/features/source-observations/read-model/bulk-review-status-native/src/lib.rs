@@ -2,6 +2,7 @@
 //! Host permissions and the tenant/account/user context are resolved upstream.
 
 mod application_result;
+pub mod list;
 
 use serde_json::{Map, Value, json};
 
@@ -14,6 +15,21 @@ pub const STATUS_SQL: &str = concat!(
     "         FROM catalog_source_observation_bulk_review_jobs\n",
     "         WHERE job_id = $1",
 );
+
+fn public_job(mut shape: Map<String, Value>, row: &Value, progress: Value, result: Value) -> Value {
+    shape.extend([
+        ("jobId".to_owned(), row["job_id"].clone()),
+        ("status".to_owned(), row["status"].clone()),
+        ("progress".to_owned(), progress),
+        ("result".to_owned(), result),
+        ("errorMessage".to_owned(), row["error_message"].clone()),
+        ("createdAt".to_owned(), row["created_at"].clone()),
+        ("startedAt".to_owned(), row["started_at"].clone()),
+        ("completedAt".to_owned(), row["completed_at"].clone()),
+        ("updatedAt".to_owned(), row["updated_at"].clone()),
+    ]);
+    Value::Object(shape)
+}
 
 #[derive(Clone, Copy)]
 pub struct Owner<'a> {
@@ -71,7 +87,7 @@ pub fn status_from_row(
     if !context_matches {
         return Ok(None);
     }
-    let mut shape = match (stage, kind) {
+    let shape = match (stage, kind) {
         (ReadStage::Observation, "promote" | "reject" | "defer" | "reapply") => {
             observation(payload.as_ref())?
         }
@@ -83,18 +99,16 @@ pub fn status_from_row(
         ) => candidate(kind, payload.as_ref(), result.as_ref())?,
         _ => return Ok(None),
     };
-    shape.extend([
-        ("jobId".to_owned(), row["job_id"].clone()),
-        ("status".to_owned(), row["status"].clone()),
-        ("progress".to_owned(), progress.into_owned()),
-        ("result".to_owned(), result.into_owned()),
-        ("errorMessage".to_owned(), row["error_message"].clone()),
-        ("createdAt".to_owned(), row["created_at"].clone()),
-        ("startedAt".to_owned(), row["started_at"].clone()),
-        ("completedAt".to_owned(), row["completed_at"].clone()),
-        ("updatedAt".to_owned(), row["updated_at"].clone()),
-    ]);
-    Ok(Some(Value::Object(shape)))
+    Ok(Some(public_job(
+        shape,
+        row,
+        progress.into_owned(),
+        result.into_owned(),
+    )))
+}
+
+fn trim_js(text: &str) -> &str {
+    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
 }
 
 fn read_json(value: &Value) -> Result<std::borrow::Cow<'_, Value>, InvalidJob> {
@@ -124,9 +138,7 @@ fn trim_scope(scope: &Value) -> Result<Map<String, Value>, InvalidJob> {
         match scope.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(text)) => {
-                let trimmed = text.trim_matches(|c: char| {
-                    (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}'
-                });
+                let trimmed = trim_js(text);
                 Ok((!trimmed.is_empty()).then_some(trimmed))
             }
             _ => Err(InvalidJob::StoredRecord),

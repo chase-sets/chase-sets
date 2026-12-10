@@ -34,7 +34,17 @@ export function mountBulkStatus(db: PgQueryable, actor = viewOnlyActor) {
   const services = {
     getBulkReviewJob: observation.getBulkReviewJob,
     getCatalogMergeCandidateBulkJob: candidate.getCatalogMergeCandidateBulkJob,
-  } satisfies Pick<SourceObservationRouteServices, "getBulkReviewJob" | "getCatalogMergeCandidateBulkJob">;
+    listActiveBulkReviewJobs: observation.listActiveBulkReviewJobs,
+    listActiveCatalogMergeCandidateBulkJobs: candidate.listActiveCatalogMergeCandidateBulkJobs,
+    listCompletedCatalogMergeCandidateBulkJobs: candidate.listCompletedCatalogMergeCandidateBulkJobs,
+  } satisfies Pick<
+    SourceObservationRouteServices,
+    | "getBulkReviewJob"
+    | "getCatalogMergeCandidateBulkJob"
+    | "listActiveBulkReviewJobs"
+    | "listActiveCatalogMergeCandidateBulkJobs"
+    | "listCompletedCatalogMergeCandidateBulkJobs"
+  >;
   return buildApp(services as SourceObservationRouteServices, undefined, actor);
 }
 
@@ -46,6 +56,10 @@ export function bulkStatusProbePath(path: string | undefined) {
 }
 
 export function observeBulkStatus(executable: string, id: string, rows: readonly unknown[]): unknown {
+  return observeBulkStatusFrame(executable, { id, rows });
+}
+
+export function observeBulkStatusFrame(executable: string, frame: object): unknown {
   try {
     return JSON.parse(
       execFileSync(executable, [], {
@@ -53,7 +67,7 @@ export function observeBulkStatus(executable: string, id: string, rows: readonly
         encoding: "utf8",
         timeout: 5_000,
         maxBuffer: 128 * 1024,
-        input: JSON.stringify({ id, owner: context, rows }),
+        input: JSON.stringify({ ...frame, owner: context }),
       }),
     );
   } catch {
