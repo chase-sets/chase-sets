@@ -20,6 +20,7 @@ import {
   readBoundedQualificationArchive,
   readQualificationArchive,
   readStagingAdvisoryArchive,
+  renderSliIssue,
   renderSliMarker,
   unzipJsonEntries,
   validateEphemeralVerificationRecord,
@@ -2787,6 +2788,60 @@ describe("GitHub collection conventions", () => {
     expect(result.record.windows.rolling7d.prs.created).toBe(8);
     expect(result.record.windows.rolling7d.prs.nonGeneratedChurn.p50).toBe(12);
     expect(result.record.windows.rolling7d.prs.creationToReadySeconds.p50).toBe(3600);
+  });
+
+  it.each([
+    ["breaching", "breaching", 7200, 10, "complete"],
+    ["passing", "passing", 600, 10, "complete"],
+    ["below minimum", "insufficient-data", 7200, 9, "complete"],
+    ["missing merge timestamp", "insufficient-data", null, 9, "partial"],
+    ["incomplete history", "insufficient-data", null, 0, "partial"],
+  ])("uses only the core merge history for the %s case", async (scenario, status, value, sample, completeness) => {
+    const pulls = Array.from({ length: scenario === "below minimum" ? 9 : 10 }, (_, index) => ({
+      number: index + 1,
+      state: "MERGED",
+      createdAt: scenario === "passing" ? "2026-07-14T11:50:00Z" : "2026-07-14T10:00:00Z",
+      mergedAt: "2026-07-14T12:00:00Z",
+      updatedAt: index === 0 ? "2026-07-22T12:00:00Z" : "2026-07-20T12:00:00Z",
+    }));
+    if (scenario === "missing merge timestamp") pulls[0].mergedAt = null;
+    const client = {
+      jsonPage: fixtureJsonPage,
+      json: async (path) => {
+        if (path === "https://api.github.com/graphql") {
+          return {
+            data: {
+              search: {
+                issueCount: pulls.length + (scenario === "incomplete history" ? 1 : 0),
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: pulls,
+              },
+            },
+          };
+        }
+        if (path.startsWith("/pulls/")) throw new Error("PR enrichment unavailable");
+        if (path.includes("/workflows/")) return { total_count: 0, workflow_runs: [] };
+        return {};
+      },
+      paginate: async () => [],
+      status: () => ({ truncated: [], errors: [] }),
+    };
+    const { record } = await collectDeliveryHealth(
+      {
+        repository: qualificationRepository,
+        checkedAt: qualificationCheckedAt,
+        publicationMode: "hourly",
+        updateIssues: false,
+        fetchImpl: async () => new Response("{}"),
+      },
+      { policy, client },
+    );
+    const sli = record.slis.find(({ id }) => id === "creation-to-merge-p90");
+    expect(record.completeness.status).toBe("partial");
+    if (completeness === "complete")
+      expect(record.completeness.reasons).toContain("truncated:pull-request-nested-data");
+    expect(sli).toMatchObject({ status, ...(value === null ? {} : { value }), sample });
+    expect(renderSliIssue(record, sli)).toContain(`Completeness: ${completeness}`);
   });
 
   it("paginates beyond one API page and reports the observed rate limit", async () => {

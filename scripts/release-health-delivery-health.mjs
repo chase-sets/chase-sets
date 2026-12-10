@@ -218,16 +218,19 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return fallback;
     }
   };
-  const [pulls, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
+  const [pullHistory, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
     await Promise.all([
-      safely("pull-requests", () =>
-        fetchPullRequests(
-          client,
-          options.repository,
-          window,
-          policy.collection.maxPages,
-          policy.collection.concurrency,
-        ),
+      safely(
+        "pull-requests",
+        () =>
+          fetchPullRequests(
+            client,
+            options.repository,
+            window,
+            policy.collection.maxPages,
+            policy.collection.concurrency,
+          ),
+        null,
       ),
       safely("platform-pr-runs", () =>
         fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
@@ -252,6 +255,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
         null,
       ),
     ]);
+  const { pulls = [], mergeTime = null } = pullHistory ?? {};
 
   const platformPrRuns = selectWorkflowActivity(platformPrHistory, window);
   const attemptCache = new Map();
@@ -372,6 +376,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
 
   return {
     pulls,
+    mergeTime,
     platformPrTiming,
     platformPrRuns: platformPrRuns.map((run) => ({ ...run, jobs: jobsByRun.get(String(run.id)) ?? [] })),
     dispatchRuns,
@@ -965,7 +970,10 @@ export function buildDeliveryHealth(input) {
   const summaries = Object.fromEntries(
     Object.entries(windows).map(([name, window]) => [name, summarizeWindow(normalized, window, input.policy)]),
   );
-  const completeness = buildCompleteness(normalized, input.apiStatus);
+  const mergeTime = normalized.mergeTime;
+  const matchingMergeWindow = mergeTime?.start === windows.rolling7d.start && mergeTime?.end === windows.rolling7d.end;
+  if (matchingMergeWindow && mergeTime.timing) summaries.rolling7d.prs.creationToMergeSeconds = mergeTime.timing;
+  const completeness = buildCompleteness(normalized, input.apiStatus, matchingMergeWindow ? mergeTime : null);
   const record = {
     schemaVersion: DELIVERY_HEALTH_VERSION,
     generatedAt,
@@ -1062,6 +1070,7 @@ function normalizeSource(source = {}, repository) {
   const combinedDeployRuns = Array.isArray(source.deployRuns) ? source.deployRuns : [];
   return {
     pulls: Array.isArray(source.pulls) ? source.pulls : [],
+    mergeTime: source.mergeTime,
     platformPrRuns: Array.isArray(source.platformPrRuns) ? source.platformPrRuns : [],
     platformPrTiming: source.platformPrTiming ?? { historyComplete: false, runs: [] },
     dispatchRuns: Array.isArray(source.dispatchRuns)
@@ -1984,9 +1993,7 @@ export function evaluateSlis(record, policy) {
     const value = getPath(window, target.metric);
     const sample = getPath(window, target.sampleMetric);
     const mutationCircuitTarget = id === "open-mutation-circuit";
-    const complete = mutationCircuitTarget
-      ? record.completeness.mutationCircuits?.status === "complete"
-      : record.completeness.status === "complete";
+    const complete = completenessForSli(record, id)?.status === "complete";
     const sufficient = complete && Number.isFinite(sample) && sample >= target.minimumSample && Number.isFinite(value);
     const passes = sufficient ? compare(value, target.operator, target.value) : null;
     let severity = target.severity;
@@ -2006,7 +2013,13 @@ export function evaluateSlis(record, policy) {
   return evaluations;
 }
 
-function buildCompleteness(source, apiStatus = {}) {
+function completenessForSli(record, id) {
+  if (id === "open-mutation-circuit") return record.completeness.mutationCircuits;
+  if (id === "creation-to-merge-p90") return record.completeness.mergeTime;
+  return record.completeness;
+}
+
+function buildCompleteness(source, apiStatus = {}, mergeTime) {
   const truncated = Array.isArray(apiStatus.truncated) ? apiStatus.truncated : [];
   const errors = Array.isArray(apiStatus.errors) ? apiStatus.errors : [];
   const missingReleaseArtifacts = source.deployRuns
@@ -2057,12 +2070,23 @@ function buildCompleteness(source, apiStatus = {}) {
       )
       .map((entry) => `source:${entry}`),
   ];
+  const mergeTimeReasons = [
+    ...(!mergeTime ? ["pull-request-history-missing"] : !mergeTime.timing ? ["invalid-pr-merge-timestamps"] : []),
+    ...source.sourceFailures
+      .map(({ source }) => source)
+      .filter((entry) => ["collection-deadline", "publication-deadline"].includes(entry))
+      .map((entry) => `source:${entry}`),
+  ];
   return {
     status: reasons.length === 0 ? "complete" : "partial",
     reasons,
     mutationCircuits: {
       status: mutationCircuitReasons.length === 0 ? "complete" : "partial",
       reasons: mutationCircuitReasons,
+    },
+    mergeTime: {
+      status: mergeTimeReasons.length === 0 ? "complete" : "partial",
+      reasons: mergeTimeReasons,
     },
     api: {
       truncated,
@@ -2235,7 +2259,7 @@ export function renderSliIssue(record, sli) {
     `- Observed: ${formatMetric(sli.value)} from ${sli.sample} samples`,
     `- Target: ${sli.target.operator} ${formatMetric(sli.target.value)} after ${sli.target.minimumSample} samples`,
     `- Generated: ${record.generatedAt}`,
-    `- Completeness: ${(sli.id === "open-mutation-circuit" ? record.completeness.mutationCircuits : record.completeness)?.status ?? "unknown"}`,
+    `- Completeness: ${completenessForSli(record, sli.id)?.status ?? "unknown"}`,
     "",
     sli.status === "breaching"
       ? "Recover the affected delivery lane using the release-process runbook, then let a later complete collection close this canonical signal."
@@ -2710,7 +2734,26 @@ async function fetchPullRequests(client, repository, window, maxPages, concurren
     [pulls, (pull) => pull.createdAt],
     [pulls.filter((pull) => pull.mergedAt), (pull) => pull.mergedAt],
   ]);
-  return enrichPullRequestWindow(client, selected, maxPages, concurrency);
+  return {
+    mergeTime: { start: window.start, end: window.end, timing: summarizeMergedHistory(pulls, window) },
+    pulls: await enrichPullRequestWindow(client, selected, maxPages, concurrency),
+  };
+}
+
+function summarizeMergedHistory(pulls, window) {
+  // Use the reconciled core rows before the updated-at filter and file/review enrichment.
+  const durations = [];
+  for (const pull of pulls) {
+    if (pull.state === "OPEN" || pull.state === "CLOSED") {
+      if (pull.mergedAt !== null) return null;
+      continue;
+    }
+    if (pull.state !== "MERGED") return null;
+    const seconds = durationSeconds(pull.createdAt, pull.mergedAt);
+    if (seconds === null) return null;
+    if (inBounds(pull.mergedAt, window)) durations.push(seconds);
+  }
+  return percentileSummary(durations);
 }
 
 async function fetchPullRequestPage(client, query, cursor) {
