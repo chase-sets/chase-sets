@@ -520,22 +520,26 @@ function executeClosedSchedule(namespaces, overrides = {}) {
     [
       "-c",
       [
+        'export PATH="/usr/bin:$PATH"',
         'timeout() { test "$1" = 15s || return 9; shift; "$@"; }',
         "gh() {",
         '  printf "%s\\n" "$*" >> calls',
         '  if [ "$1" != api ]; then return 0; fi',
         "  number=${4##*/}",
         "  state=closed ref=main",
-        '  case "$number" in 12259) state=open ;; 12260) ref=next ;; 12261) return 1 ;; esac',
+        '  case "$number" in 12259) state=open ;; 12260) ref=next ;; 12267) echo invalid-json; return 0 ;; esac',
+        "  if [ \"$number\" = 12268 ]; then printf '\\000'; fi",
         '  if [ "$number" = 12266 ]; then printf \'{"number":12266,"state":"closed","closed_at":"2026-12-03T20:00:00Z","base":{"ref":"main","repo":{"full_name":"chase-sets/chase-sets"}}}\\n\'; return 0; fi',
         `  printf '{"number":%s,"state":"%s","closed_at":"2026-12-03T20:00:00Z","merged":false,"merged_at":null,"head":{"sha":"${closedHead}"},"base":{"ref":"%s","repo":{"full_name":"chase-sets/chase-sets"}}}\\n' "$number" "$state" "$ref"`,
+        '  if [ "$number" = 12261 ]; then echo synthetic-lookup-error >&2; return 1; fi',
+        '  if [ "$number" = 12269 ]; then return 124; fi',
         "}",
         run,
       ].join("\n"),
     ],
     {
       cwd: root,
-      env: { ...process.env, GITHUB_REPOSITORY: "chase-sets/chase-sets", DEFAULT_BRANCH: "main" },
+      env: { ...process.env, GITHUB_REPOSITORY: "chase-sets/chase-sets", DEFAULT_BRANCH: "main", RUNNER_TEMP: root },
       encoding: "utf8",
       timeout: 30_000,
     },
@@ -546,7 +550,8 @@ function executeClosedSchedule(namespaces, overrides = {}) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  return { ...child, calls };
+  const lookupFiles = readdirSync(root).filter((name) => name.startsWith("preview-cleanup-pr."));
+  return { ...child, calls, lookupFiles };
 }
 
 const scheduledNamespace = (prNumber, decision = "not-open") => ({
@@ -570,13 +575,28 @@ describe("automatic closed preview cleanup", () => {
       scheduledNamespace(12265),
       scheduledNamespace(12265),
       scheduledNamespace(12266),
+      scheduledNamespace(12267),
+      scheduledNamespace(12268),
+      scheduledNamespace(12269),
     ]);
     expect(result.status, result.stderr).toBe(0);
     expect(result.calls).toEqual([
       ...[12259, 12260, 12261, 12265].map((number) => `api --method GET repos/chase-sets/chase-sets/pulls/${number}`),
       `workflow run platform-preview-cleanup.yml --repo chase-sets/chase-sets --ref main -f pr_number=12265 -f closed_pr_recheck=true -f expected_pr_head=${closedHead}`,
-      "api --method GET repos/chase-sets/chase-sets/pulls/12266",
+      ...[12266, 12267, 12268, 12269].map((number) => `api --method GET repos/chase-sets/chase-sets/pulls/${number}`),
     ]);
+    expect(result.stdout.trim().split(/\r?\n/)).toEqual([
+      "GitHub PR record rejected for preview 12259; no cleanup was dispatched.",
+      "GitHub PR record rejected for preview 12260; no cleanup was dispatched.",
+      "GitHub PR lookup failed for preview 12261 (exit 1); no cleanup was dispatched.",
+      "Dispatched a closed-PR re-check for preview 12265.",
+      "GitHub PR record rejected for preview 12266; no cleanup was dispatched.",
+      "GitHub PR record rejected for preview 12267; no cleanup was dispatched.",
+      "GitHub PR record rejected for preview 12268; no cleanup was dispatched.",
+      "GitHub PR lookup failed for preview 12269 (exit 124); no cleanup was dispatched.",
+    ]);
+    expect(result.stderr).toBe("");
+    expect(result.lookupFiles).toEqual([]);
   });
 
   it("bounds and orders the discovery work without expanding the full daily sweep", () => {
