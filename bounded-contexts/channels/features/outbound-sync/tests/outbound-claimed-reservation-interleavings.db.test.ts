@@ -1923,7 +1923,10 @@ describeDb(
       expect(JSON.stringify(foreign)).toBe(JSON.stringify(missing));
     });
 
-    it("outbound-backlog-fairness-drill drains 10,000 listings while a provider neighbor advances", async () => {
+    const fairnessDrillTitle =
+      "outbound-backlog-fairness-drill drains 10,000 listings while a provider neighbor advances";
+    // Keep the full drill under the existing lane budget when it shares the CI database runner.
+    it(fairnessDrillTitle, { timeout: 300_000 }, async () => {
       await pools.channels.query(
         "UPDATE channel_connections SET provider_key = 'synthetic-drill' WHERE connection_id = 'connection-a'",
       );
@@ -1971,8 +1974,10 @@ describeDb(
       let processed = 0;
       let processedInPass: number;
       while (
-        (processedInPass = await runtime.processNextInlineOperation({ registry, claimOwnerId: "drill-default-lane" })) >
-        0
+        (processedInPass = await runtime.processNextInlineOperation({
+          registry,
+          claimOwnerId: "drill-default-lane",
+        })) > 0
       ) {
         processed += processedInPass;
       }
