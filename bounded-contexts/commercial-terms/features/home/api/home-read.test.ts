@@ -341,11 +341,11 @@ describe("commercial terms home runtime: bounded sources", () => {
     agreements: Readonly<{ items: CommercialAgreementRow[]; total: number }> = { items: [], total: 0 },
   ) {
     const listSchedules = vi.fn(async () => schedules);
-    const listAgreements = vi.fn(async () => agreements);
+    const listPlatformAgreements = vi.fn(async () => agreements);
     return {
       listSchedules,
-      listAgreements,
-      home: createHomeRuntime({ schedules: { listSchedules }, agreements: { listAgreements } }),
+      listPlatformAgreements,
+      home: createHomeRuntime({ schedules: { listSchedules }, listPlatformAgreements }),
     };
   }
 
@@ -353,17 +353,20 @@ describe("commercial terms home runtime: bounded sources", () => {
     const full = rows(250, (index) =>
       schedule({ schedule_id: `cts_${String(index).padStart(3, "0")}`, status: "inactive" }),
     );
-    const { home, listSchedules, listAgreements } = runtime(
+    const { home, listSchedules, listPlatformAgreements } = runtime(
       { items: full, total: full.length },
-      { items: [agreement()], total: 1 },
+      {
+        items: [agreement(), agreement({ agreement_id: "cag_synthetic_adjacent", account_id: "acc_seller_adjacent" })],
+        total: 2,
+      },
     );
 
     const result = await home.readHome({ resolvedAt, scheduleId: null });
 
     expect(listSchedules).toHaveBeenCalledWith({ limit: 250, offset: 0 });
-    expect(listAgreements).toHaveBeenCalledWith({ limit: 250, offset: 0 });
+    expect(listPlatformAgreements).toHaveBeenCalledWith({ limit: 250, offset: 0 });
     expect(result.resolvedAt).toBe(resolvedAt);
-    expect(result.activeTerms.map((term) => term.id)).toEqual(["cag_seller"]);
+    expect(result.activeTerms.map((term) => term.id).sort()).toEqual(["cag_seller", "cag_synthetic_adjacent"]);
   });
 
   it.each(["schedules", "agreements"] as const)("refuses a 250 + 1 %s tail instead of truncating", async (source) => {
@@ -438,11 +441,11 @@ describe("GET /api/commercial-terms/home", () => {
       ],
       total: 2,
     }));
-    const listAgreements = vi.fn(async () => ({
+    const listPlatformAgreements = vi.fn(async () => ({
       items: [agreement({ effective_until: "2026-08-15T00:00:00.000Z" })],
       total: 1,
     }));
-    const services = createHomeRuntime({ schedules: { listSchedules }, agreements: { listAgreements } });
+    const services = createHomeRuntime({ schedules: { listSchedules }, listPlatformAgreements });
 
     const response = await createApp(services, ["commercial-terms.view"], clock).request("/?schedule=cts_upcoming");
 

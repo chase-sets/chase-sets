@@ -78,7 +78,7 @@
           },
           "authorization": {
             "kind": "authenticated",
-            "requiredPermissions": ["support.view"]
+            "requiredPermissions": ["support.platform.view"]
           },
           "availability": {
             "web": true,
@@ -99,7 +99,7 @@
       "section": "support",
       "order": 20,
       "visibility": "signed-in",
-      "requiredPermissions": ["support.view"]
+      "requiredPermissions": ["support.platform.view"]
     }
   ],
   "directoryIntent": {

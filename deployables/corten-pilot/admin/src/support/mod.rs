@@ -1,6 +1,5 @@
-//! Support's operator pages. Support > CSAT dashboard is [`csat`] and Support > Platform Feedback
-//! [`feedback`], each its own area; this module is the ones that
-//! need `support.manage`, as admin-web's nav entries do. So far Support > Reference Lookup (admin-web's `/support/reference-lookup`, Platform Operations'
+//! Support's operator pages. Support > Reference Lookup needs `support.platform.manage`, as its
+//! admin-web nav entry does (admin-web's `/support/reference-lookup`, Platform Operations'
 //! `SupportReferenceLookupPage`): an operator pastes a support reference (`ORD-`, `SHP-`, `PYO-`,
 //! `SUP-`, `CSG-`, `CS-SL-`, or a raw typed id) and gets the owning record's summary and a link to
 //! its admin page. Read from `/api/platform/support-reference-lookup/{reference}` as the
@@ -25,13 +24,13 @@ pub mod views;
 use crate::{
     api::segment,
     app::{Shared, sign_in},
-    auth::{Staff, SupportManage},
+    auth::{Staff, SupportPlatformManage},
     text::Sup,
 };
 
 const CONTEXT: &str = "platform-operations";
 
-#[corten::routes(state = crate::app::Shared, area = crate::support::url::Lookup, caller = crate::auth::Staff<crate::auth::SupportManage>)]
+#[corten::routes(state = crate::app::Shared, area = crate::support::url::Lookup, caller = crate::auth::Staff<crate::auth::SupportPlatformManage>)]
 pub mod url {
     /// The lookup, with the reference searched for, if any.
     #[derive(Clone, Debug, Default)]
@@ -90,7 +89,7 @@ fn record_href(req: &Req, path: &str) -> Option<String> {
 
 async fn lookup(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Lookup>,

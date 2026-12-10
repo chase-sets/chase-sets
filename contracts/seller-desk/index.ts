@@ -521,7 +521,7 @@ export const SELLER_DESK_ACTIONS: readonly SellerDeskAction[] = [
   {
     id: "payout.edit",
     entity: "payout",
-    permission: "payouts.manage",
+    permission: "payouts.request",
     feedback: "preview-panel",
     disclosure: "drawer",
     replaces: ["edit-payout"],
@@ -533,14 +533,6 @@ export const SELLER_DESK_ACTIONS: readonly SellerDeskAction[] = [
     feedback: "status-banner",
     disclosure: "page",
     replaces: ["manage-payout-account", "start-payout-setup", "refresh-payout-setup"],
-  },
-  {
-    id: "wallet-adjustment.reconcile",
-    entity: "wallet-adjustment",
-    permission: "payouts.reconcile",
-    feedback: "status-banner",
-    disclosure: "drawer",
-    replaces: ["run-reconciliation", "write-off", "reverse"],
   },
 ] as const;
 
