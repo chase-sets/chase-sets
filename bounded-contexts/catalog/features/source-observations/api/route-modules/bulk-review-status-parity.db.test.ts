@@ -20,10 +20,11 @@ import { context } from "./route-test-harness";
 const database = "catalog_observation_bulk_status_parity";
 const markerPrefix = "catalog-observation-bulk-status-parity:";
 const path = "/source-observations/bulk-jobs/";
+const failedPath = "/source-observations/merge-candidate-bulk-jobs/failed";
 const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
 
 // Exact incumbent statements: durable-job-store.get/listActive and Catalog
-// listMatchingCatalogMergeCandidateBulkJobs (active) / listCompletedCatalogMergeCandidateBulkJobs.
+// listMatchingCatalogMergeCandidateBulkJobs (active and failed) / listCompletedCatalogMergeCandidateBulkJobs.
 // Keep SQL from the probe inert until both the statement bytes and the typed
 // values match this fixture's reviewed read and owner.
 const statementDigests = {
@@ -31,10 +32,12 @@ const statementDigests = {
   observations: "761c58c1c817712feb76562180d669e15b9eec39ece9bda2878ccc5c340a70b2",
   active: "d9b0ceb4a1899d13a1817b6d149dd22fe3ad04fbc9a7d949e44fa008fb9bb952",
   completed: "a76794ab04022d29b80dd1a9ab90322462dde40fe97fda77aac836b21bec49f5",
+  failed: "2da1e34b697f267bce487574550122a5c77beda0e497185d0fe6cb44fc71cb8e",
 } as const;
 type Read = { sql: string; parameters: readonly unknown[] };
 type Expected = { statement: keyof typeof statementDigests; parameters: readonly unknown[]; count: number };
-type Wire = { status: number; body: unknown; reads: Read[] };
+type RequestMethod = "GET" | "HEAD";
+type Wire = { status: number; body: unknown; empty: boolean; reads: Read[] };
 
 function configuration(url?: string, marker?: string, binary?: string) {
   if (url === undefined && marker === undefined) return undefined;
@@ -94,10 +97,10 @@ function readPlan(frame: Wire, expected: Expected, planCount: number): Read[] {
   return frame.reads.map((read) => admitRead(read, expected));
 }
 
-function native(executable: string, suffix: string, replies: readonly unknown[]): Wire {
+function native(executable: string, target: string, replies: readonly unknown[], method: RequestMethod = "GET"): Wire {
   return executeBulkProbe(executable, {
-    method: "GET",
-    path: "/api/catalog" + path + suffix,
+    method,
+    path: "/api/catalog" + target,
     owner: context,
     permissions: ["catalog.view"],
     replies,
@@ -167,7 +170,7 @@ it("refuses changed SQL, a changed or differently typed ID, and an extra read", 
   expect((await mounted.request(path + encodeURIComponent(id))).status).toBe(404);
   expect(reads).toHaveLength(2);
   const read = reads[0]!;
-  const plan = { reads: [read, read], status: 404, body: null };
+  const plan = { reads: [read, read], status: 404, body: null, empty: true };
   expect(readPlan(plan, expected, 2)).toStrictEqual(plan.reads);
   for (const wrong of [[read], [read, read, read]]) {
     expect(() => readPlan({ ...plan, reads: wrong }, expected, 2)).toThrow("plan status or size");
@@ -187,17 +190,19 @@ const applicationKind = "merge-candidate-promote-application-v1";
 const legacyKind = "merge-candidate-promote";
 const candidateKinds = [applicationKind, legacyKind, "merge-candidate-defer"];
 const fixtureScope = "scope_fixture_history";
+const failedScope = "scope_fixture_failed";
+const missingFailedScope = "scope_fixture_no_failed_jobs";
 const boundaryTimestamp = "2026-12-01T04:04:02.987654Z";
 const cursor = Buffer.from(JSON.stringify([boundaryTimestamp, "history_050"])).toString("base64url");
 const activeSuffix = "active?kind=merge-candidate-promote&scopeRecordId=scope_fixture_active";
 const historySuffix = "active?status=completed&scopeRecordId=" + fixtureScope;
-const listReads: { suffix: string; expected: Expected }[] = [
+const listReads: { target: string; expected: Expected }[] = [
   {
-    suffix: "active",
+    target: path + "active",
     expected: { statement: "observations", parameters: [["promote", "reject", "defer", "reapply"]], count: 1 },
   },
   {
-    suffix: activeSuffix,
+    target: path + activeSuffix,
     expected: {
       statement: "active",
       parameters: [[legacyKind, applicationKind], ["queued", "running"], "scope_fixture_active", ...owner, 50],
@@ -205,7 +210,7 @@ const listReads: { suffix: string; expected: Expected }[] = [
     },
   },
   {
-    suffix: historySuffix,
+    target: path + historySuffix,
     expected: {
       statement: "completed",
       parameters: [candidateKinds, fixtureScope, ...owner, null, null, 51],
@@ -213,7 +218,7 @@ const listReads: { suffix: string; expected: Expected }[] = [
     },
   },
   {
-    suffix: historySuffix + "&cursor=" + cursor,
+    target: path + historySuffix + "&cursor=" + cursor,
     expected: {
       statement: "completed",
       parameters: [candidateKinds, fixtureScope, ...owner, boundaryTimestamp, "history_050", 51],
@@ -222,14 +227,41 @@ const listReads: { suffix: string; expected: Expected }[] = [
   },
 ];
 
+function failedList(scope: string) {
+  return {
+    target: failedPath + "?scopeRecordId=" + scope,
+    expected: {
+      statement: "failed",
+      parameters: [candidateKinds, ["failed"], scope, ...owner, 50],
+      count: 1,
+    } satisfies Expected,
+  };
+}
+
 it.skipIf(!binary)("admits each mounted Corten plan through the independently pinned incumbent read", async () => {
   if (!binary) throw new Error("Expected an exact local Corten probe.");
-  for (const { suffix, expected } of listReads) {
+  for (const { target, expected } of [...listReads, failedList(failedScope), failedList(missingFailedScope)]) {
     const observed: Read[] = [];
     const mounted = incumbent({ query: vi.fn().mockResolvedValue({ rows: [] }) }, expected, observed);
-    expect((await mounted.request(path + suffix)).status).toBe(200);
+    expect((await mounted.request(target)).status).toBe(200);
     expect(observed).toHaveLength(1);
-    expect(readPlan(native(binary, suffix, [[]]), expected, 1)).toStrictEqual(observed);
+    expect(readPlan(native(binary, target, [[]]), expected, 1)).toStrictEqual(observed);
+    if (expected.statement === "failed") {
+      // Do not execute a failed-list probe with another owner's keys, scope,
+      // states, or page size, even when its fixed statement is unchanged.
+      for (const [index, value] of [
+        [1, ["running"]],
+        [2, "scope_different"],
+        [3, "tnt_other"],
+        [4, "acc_other"],
+        [5, "usr_other"],
+        [6, "50"],
+      ] as const) {
+        const parameters = [...expected.parameters];
+        parameters[index] = value;
+        expect(() => admitRead({ sql: observed[0]!.sql, parameters }, expected)).toThrow("different statement or binding");
+      }
+    }
   }
 });
 
@@ -337,26 +369,67 @@ async function seed(db: PgQueryable) {
   }
 }
 
+async function seedFailedCandidates(db: PgQueryable) {
+  const payload = { scopeRecordId: failedScope, reason: null };
+  const newer = "2026-12-01T04:05:02.987654Z";
+  // More own rows than the cap, all at the same timestamp: the last included
+  // row proves the descending job-ID tie-break, not just timestamp ordering.
+  await db.query(
+    `INSERT INTO catalog_source_observation_bulk_review_jobs
+       (job_id, job_kind, status, payload, event_context, created_at, updated_at)
+     SELECT 'failed_' || lpad(i::text, 3, '0'), $1, 'failed', $2::jsonb, $3::jsonb,
+            $4::timestamptz, $4::timestamptz
+       FROM generate_series(1, 52) AS series(i)`,
+    [legacyKind, JSON.stringify(payload), JSON.stringify(context), createdAt],
+  );
+  for (const [id, kind, data, actor, status, created] of [
+    ["failed_v1", applicationKind, { ...application, ...payload }, context, "failed", boundaryTimestamp],
+    ["failed_defer", "merge-candidate-defer", payload, context, "failed", boundaryTimestamp],
+    ["wrong_kind", "promote", payload, context, "failed", newer],
+    ["wrong_status", legacyKind, payload, context, "completed", newer],
+    ["wrong_scope", legacyKind, { ...payload, scopeRecordId: "another_scope" }, context, "failed", newer],
+    ["wrong_tenant", legacyKind, payload, { ...context, tenantId: "tnt_other" }, "failed", newer],
+    [
+      "wrong_account",
+      legacyKind,
+      payload,
+      { ...context, audit: { ...context.audit, forAccountId: "acc_other" } },
+      "failed",
+      newer,
+    ],
+    ["wrong_user", legacyKind, payload, foreignOwner, "failed", newer],
+  ] as const) {
+    await db.query(
+      `INSERT INTO catalog_source_observation_bulk_review_jobs
+         (job_id, job_kind, status, payload, event_context, created_at, completed_at, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::timestamptz,
+               CASE WHEN $3 = 'completed' THEN $6::timestamptz ELSE NULL END, $6::timestamptz)`,
+      [id, kind, status, JSON.stringify(data), JSON.stringify(actor), created],
+    );
+  }
+}
+
 async function compareStored(
   db: PgQueryable,
   executable: string,
-  suffix: string,
+  target: string,
   expected: Expected,
   status: number,
   rowCounts: readonly number[],
+  method: RequestMethod = "GET",
 ) {
   // An empty synthetic execution records the native plan without opening the
   // database. Execute only its admitted exact statements in the transaction,
   // then run the same mounted handler with the returned real rows.
   const emptyReplies = expected.statement === "status" ? [[], []] : [[]];
-  const plan = readPlan(native(executable, suffix, emptyReplies), expected, emptyReplies.length).slice(
+  const plan = readPlan(native(executable, target, emptyReplies, method), expected, emptyReplies.length).slice(
     0,
     expected.count,
   );
   const observed: Read[] = [];
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const response = await incumbent(db, expected, observed)
-    .request(path + suffix)
+    .request(target, { method })
     .finally(() => logged.mockRestore());
   expect(response.status).toBe(status);
   expect(observed).toStrictEqual(plan);
@@ -366,11 +439,13 @@ async function compareStored(
     replies.push(result.rows);
   }
   expect(replies.map((rows) => rows.length)).toEqual(rowCounts);
-  const body: unknown = await response.json();
-  const actual = native(executable, suffix, replies);
-  expect({ status: actual.status, body: actual.body, reads: actual.reads }).toStrictEqual({
+  const body: unknown = method === "HEAD" ? null : await response.json();
+  if (method === "HEAD") expect(await response.text()).toBe("");
+  const actual = native(executable, target, replies, method);
+  expect({ status: actual.status, body: actual.body, empty: actual.empty, reads: actual.reads }).toStrictEqual({
     status,
     body,
+    empty: method === "HEAD",
     reads: plan,
   });
   return body;
@@ -379,9 +454,9 @@ async function compareStored(
 type Page = { items: { jobId: string; promotionApplicationVersion?: number | null }[]; count: number; cursor?: string };
 
 async function compareLists(db: PgQueryable, executable: string) {
-  const compare = async (index: number, count: number, suffix?: string) => {
+  const compare = async (index: number, count: number, target?: string) => {
     const fixture = listReads[index]!;
-    return (await compareStored(db, executable, suffix ?? fixture.suffix, fixture.expected, 200, [count])) as Page;
+    return (await compareStored(db, executable, target ?? fixture.target, fixture.expected, 200, [count])) as Page;
   };
   const observations = await compare(0, 2);
   expect(observations).toMatchObject({ items: [{ jobId: "active_owned_observation" }], count: 1, total: 1 });
@@ -396,12 +471,31 @@ async function compareLists(db: PgQueryable, executable: string) {
   expect(first.count).toBe(50);
   expect(first.items.at(-1)?.jobId).toBe("history_050");
   expect(first.cursor).toBe(cursor);
-  const second = await compare(3, 3, historySuffix + "&cursor=" + first.cursor);
+  const second = await compare(3, 3, path + historySuffix + "&cursor=" + first.cursor);
   expect(second.count).toBe(3);
   expect(second.items.map((job) => job.jobId)).toEqual(["history_049", "history_053", "history_052"]);
   expect(second).not.toHaveProperty("cursor");
   const ids = [...first.items, ...second.items].map((job) => job.jobId);
   expect(ids.slice().sort()).toEqual(Array.from({ length: 53 }, (_, i) => `history_${String(i + 1).padStart(3, "0")}`));
+}
+
+async function compareFailedLists(db: PgQueryable, executable: string) {
+  const { target, expected } = failedList(failedScope);
+  const page = (await compareStored(db, executable, target, expected, 200, [50])) as Page;
+  expect(page.count).toBe(50);
+  expect(page).not.toHaveProperty("total");
+  expect(page).not.toHaveProperty("cursor");
+  expect(page.items.map((job) => [job.jobId, job.promotionApplicationVersion])).toStrictEqual([
+    ["failed_v1", 1],
+    ["failed_defer", null],
+    ...Array.from({ length: 48 }, (_, i) => ["failed_" + String(52 - i).padStart(3, "0"), null]),
+  ]);
+  const absent = failedList(missingFailedScope);
+  expect(await compareStored(db, executable, absent.target, absent.expected, 200, [0])).toStrictEqual({
+    items: [],
+    count: 0,
+  });
+  await compareStored(db, executable, target, expected, 200, [50], "HEAD");
 }
 
 it.skipIf(!config)(
@@ -430,7 +524,7 @@ it.skipIf(!config)(
             const body = await compareStored(
               db,
               config.binary,
-              encodeURIComponent(id),
+              path + encodeURIComponent(id),
               { statement: "status", parameters: [id], count: reads },
               status,
               Array.from({ length: reads }, () => (id === "absent" ? 0 : 1)),
@@ -451,6 +545,10 @@ it.skipIf(!config)(
             Array.from({ length: 2 }, () => ({ error: { code: "not_found", message: "Bulk job was not found." } })),
           );
           await compareLists(db, config.binary);
+          // Keep failed-list nonmatching seeds out of the incumbent active and
+          // history witnesses, while retaining one transaction and one DB run.
+          await seedFailedCandidates(db);
+          await compareFailedLists(db, config.binary);
         } finally {
           await db.query("ROLLBACK");
         }
