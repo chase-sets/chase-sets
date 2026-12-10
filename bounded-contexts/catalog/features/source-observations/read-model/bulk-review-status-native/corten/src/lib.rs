@@ -1,0 +1,190 @@
+//! Detached Catalog bulk-job reads. No host, pool, selector or session is
+//! created here. The mounting host supplies the effective actor context.
+mod request;
+
+use std::{convert::Infallible, sync::Arc};
+
+use catalog_observation_bulk_review_status::{
+    Owner, ReadStage, STATUS_SQL,
+    list::{InvalidList, plan},
+    status_from_row,
+};
+use corten::extract::FromRequestParts;
+use corten::http::{StatusCode, Uri, request::Parts};
+use corten::prelude::get;
+use corten::{App, Json, JsonResponse, Route, Routes, ToJson};
+use serde_json::{Value, json};
+
+#[derive(Route)]
+#[route("/api/catalog/source-observations/bulk-jobs")]
+struct BulkJobs;
+
+#[derive(Route)]
+#[route("/api/catalog/source-observations/bulk-jobs/{selector}")]
+struct ReadJob {
+    selector: String,
+}
+
+#[derive(Clone, Default)]
+pub struct BulkJobAccess(Option<Actor>);
+
+#[derive(Clone)]
+struct Actor {
+    can_view: bool,
+    tenant: String,
+    account: String,
+    user: String,
+}
+
+impl BulkJobAccess {
+    /// Install only from the authenticated Catalog actor and effective
+    /// EventStoreContext, never from request headers or query inputs.
+    pub fn from_resolved_context(
+        permissions: &[impl AsRef<str>],
+        tenant: String,
+        account: String,
+        user: String,
+    ) -> Self {
+        if tenant.is_empty() || account.is_empty() || user.is_empty() {
+            return Self::default();
+        }
+        Self(Some(Actor {
+            can_view: permissions
+                .iter()
+                .any(|permission| permission.as_ref() == "catalog.view"),
+            tenant,
+            account,
+            user,
+        }))
+    }
+}
+
+impl<S: Sync> FromRequestParts<S> for BulkJobAccess {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts.extensions.get::<Self>().cloned().unwrap_or_default())
+    }
+}
+
+pub struct BulkReadFailed;
+
+/// Receives only a fixed Catalog statement with bound parameters chosen by
+/// the owner. Return raw rows in query order with incumbent timestamp format.
+pub trait BulkJobReads: Send + Sync + 'static {
+    fn read(
+        &self,
+        statement: &'static str,
+        parameters: Value,
+    ) -> impl Future<Output = Result<Vec<Value>, BulkReadFailed>> + Send;
+}
+
+pub fn bulk_job_reads_app(port: impl BulkJobReads) -> App {
+    let port = Arc::new(port);
+    App::new(Routes::new()).api::<BulkJobs>(|api| {
+        api.route::<ReadJob>(get(move |uri: Uri, access: BulkJobAccess| {
+            let port = Arc::clone(&port);
+            async move {
+                let Some(actor) = access.0 else {
+                    return error(
+                        StatusCode::UNAUTHORIZED,
+                        "authentication_required",
+                        "Authentication required.",
+                    );
+                };
+                if !actor.can_view {
+                    return error(
+                        StatusCode::FORBIDDEN,
+                        "authorization_forbidden",
+                        "Forbidden.",
+                    );
+                }
+                let owner = Owner {
+                    tenant: &actor.tenant,
+                    account: &actor.account,
+                    user: &actor.user,
+                };
+                let selector =
+                    request::matched_segment(uri.path().rsplit('/').next().unwrap_or_default());
+                if selector == "active" {
+                    return list(&*port, owner, uri.query().unwrap_or_default()).await;
+                }
+                detail(&*port, owner, &request::segment_id(&selector)).await
+            }
+        }))
+    })
+}
+
+async fn list(port: &impl BulkJobReads, owner: Owner<'_>, query: &str) -> JsonResponse {
+    let query = request::ListQuery::parse(query);
+    let read = match plan(query.filter(), owner) {
+        Ok(read) => read,
+        Err(InvalidList::Filter) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_filter",
+                "Use a supported candidate job kind and scope record ID. Only completed jobs accept a status filter or page cursor.",
+            );
+        }
+        Err(InvalidList::Cursor) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "The completed-job page cursor is invalid.",
+            );
+        }
+    };
+    let (sql, parameters) = read.statement();
+    match port.read(sql, parameters.clone()).await {
+        Ok(rows) => match read.finish(&rows) {
+            Ok(body) => reply(StatusCode::OK, body),
+            Err(_) => internal(),
+        },
+        Err(_) => internal(),
+    }
+}
+
+async fn detail(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonResponse {
+    for stage in [ReadStage::Observation, ReadStage::MergeCandidate] {
+        match port.read(STATUS_SQL, json!([id])).await {
+            Ok(rows) => {
+                if let Some(row) = rows.first() {
+                    match status_from_row(stage, owner, row) {
+                        Ok(Some(job)) => return reply(StatusCode::OK, job),
+                        Err(_) => return internal(),
+                        Ok(None) => {}
+                    }
+                }
+            }
+            Err(_) => return internal(),
+        }
+    }
+    error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "Bulk job was not found.",
+    )
+}
+
+#[derive(ToJson)]
+#[serde(transparent)]
+struct Document(Value);
+
+fn reply(status: StatusCode, body: Value) -> JsonResponse {
+    Json(Document(body)).with_status(status)
+}
+
+fn error(status: StatusCode, code: &str, message: &str) -> JsonResponse {
+    reply(
+        status,
+        json!({ "error": { "code": code, "message": message } }),
+    )
+}
+
+fn internal() -> JsonResponse {
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Internal server error.",
+    )
+}
