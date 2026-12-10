@@ -10,9 +10,6 @@ export function getSafeAdminReturnTo(searchParams: URLSearchParams, fallback: st
 }
 
 export function createAdminGoogleWorkspaceSocialLoginHref(returnTo: string) {
-  const searchParams = new URLSearchParams({
-    journey: "admin",
-    returnTo,
-  });
-  return `/api/auth/social/google/start?${searchParams.toString()}`;
+  const searchParams = new URLSearchParams({ returnTo });
+  return `/api/auth/admin/social/google/start?${searchParams.toString()}`;
 }
