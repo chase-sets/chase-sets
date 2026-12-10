@@ -194,9 +194,12 @@ it("uses the actual Discovery picker subscription", () => {
   async function refused(): Promise<never> {
     throw new Error("The subscription control cannot access a database.");
   }
-  expect(pickerSubscription({ query: refused, connect: refused })).toMatchObject({
+  const pool = { query: refused, connect: refused };
+  const runner = createSubscriptionRunner("discovery", pool, pool, pickerSubscription(pool));
+  expect(runner).toMatchObject({
     subscriptionName: "discovery.collections-saved-list-picker-projection",
     subscriptionVersion: 1,
+    checkpointKey: key,
     errorPolicy: "strict-per-stream",
     checkpointBatchSize: 100,
   });
