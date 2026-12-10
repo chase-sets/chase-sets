@@ -7,21 +7,34 @@ import {
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it, vi } from "vitest";
 import { catalogScopeRegistrySchemaSql } from "../../../scope-registry/read-model/schema";
+import { getSourceObservationDetail } from "../../read-model/queries";
 import { catalogSourceObservationSchemaSql } from "../../read-model/schema";
+import type { SourceObservationRouteServices } from "../route";
+import { buildApp, viewOnlyActor } from "./route-test-harness";
 import {
   admitListReadPair,
+  listParityBinary,
   listParityConfig,
   listParityDatabase,
   listReadPortQuery,
   mountedSourceObservationList,
-  observeListProbe,
+  observeListProbe as observeProbe,
   type ListRead,
 } from "./source-observation-list-parity.test-support";
 
-const config = listParityConfig(
+function pairedParityConfig(url?: string, marker?: string, listBinary?: string, detailBinary?: string) {
+  const list = listParityConfig(url, marker, listBinary);
+  if (!list) return undefined;
+  const detail = listParityBinary(detailBinary);
+  if (!detail) throw new Error("Catalog list/detail PostgreSQL parity requires both Rust probes.");
+  return { ...list, detail };
+}
+
+const config = pairedParityConfig(
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_PG_URL,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_MARKER,
   process.env.CATALOG_SOURCE_OBSERVATION_LIST_PARITY_BINARY,
+  process.env.CATALOG_SOURCE_OBSERVATION_DETAIL_PARITY_BINARY,
 );
 
 async function assertListParityDatabase(db: PgQueryable, marker: string) {
@@ -43,7 +56,21 @@ async function assertListParityDatabase(db: PgQueryable, marker: string) {
   }
 }
 
-describe("Catalog list parity admission", () => {
+function admitDetailRead(frame: unknown, statements: readonly ListRead[], id: string): ListRead {
+  const [statement] = statements;
+  if (
+    statements.length !== 1 ||
+    !statement ||
+    !/^SELECT \*, .* FROM catalog_source_observations WHERE observation_id = \$1$/u.test(statement.sql) ||
+    !isDeepStrictEqual(statement.parameters, [id]) ||
+    !isDeepStrictEqual(frame, { statement, body: null })
+  ) {
+    throw new Error("Catalog detail parity refused a different statement or parameter binding.");
+  }
+  return statement;
+}
+
+describe("Catalog list/detail parity admission", () => {
   const executable = resolve("synthetic-probe");
   const marker = "1".repeat(64);
   const fakeUrl = `postgresql://${listParityDatabase}:fixture-only@127.0.0.1:38507/${listParityDatabase}`;
@@ -86,6 +113,39 @@ describe("Catalog list parity admission", () => {
     }
   });
 
+  it("does not silently fall back to executing list only in the combined database case", () => {
+    const detail = resolve("synthetic-detail-probe");
+    expect(pairedParityConfig(undefined, undefined, executable, detail)).toBeUndefined();
+    expect(pairedParityConfig(fakeUrl, marker, executable, detail)).toEqual({
+      url: fakeUrl,
+      marker,
+      binary: executable,
+      detail,
+    });
+    expect(() => pairedParityConfig(fakeUrl, marker, executable)).toThrow("both Rust probes");
+    expect(() => pairedParityConfig(fakeUrl, marker, executable, "relative-detail")).toThrow("absolute path");
+  });
+
+  it("admits only the sole mounted detail read with the exact ID and empty plan response", () => {
+    const id = " obs'/missing ";
+    const statement = {
+      sql: "SELECT *, observed_at AS observed_at FROM catalog_source_observations WHERE observation_id = $1",
+      parameters: [id],
+    };
+    const frame = { statement: structuredClone(statement), body: null };
+    expect(admitDetailRead(frame, [statement], id)).toBe(statement);
+    for (const candidate of [
+      { ...frame, statement: { ...statement, sql: statement.sql + " LIMIT 1" } },
+      { ...frame, statement: { ...statement, parameters: [id.trim()] } },
+      { ...frame, body: {} },
+      { ...frame, extra: true },
+    ]) {
+      expect(() => admitDetailRead(candidate, [statement], id)).toThrow("statement or parameter binding");
+    }
+    expect(() => admitDetailRead(frame, [statement, statement], id)).toThrow("statement or parameter binding");
+    expect(() => admitDetailRead(frame, [statement], "wrong-id")).toThrow("statement or parameter binding");
+  });
+
   it("refuses changed SQL, a changed parameter type, a missing query or an extra reply field", () => {
     const count = {
       sql: "SELECT COUNT(*) as count FROM catalog_source_observations WHERE provider_key = $1",
@@ -116,7 +176,18 @@ async function seedList(db: PgQueryable) {
   const silver = { name: "Silver", seriesId: "s", expansionName: "set" };
   const rows = [
     ["obs-b", "tcgdex", "en", "changed", recent, silver, { detail: { productLineId: "op" } }],
-    ["obs-a", "tcgdex", "en", "observed", recent, silver, { productLineId: "op" }],
+    [
+      "obs-a",
+      "tcgdex",
+      "en",
+      "observed",
+      recent,
+      silver,
+      {
+        productLineId: "op",
+        offers: [{ SellerId: "synthetic-seller", marketPrice: { value: 9.5 }, note: "synthetic" }],
+      },
+    ],
     [
       "obs-wrong-product",
       "tcgdex",
@@ -182,18 +253,55 @@ async function compareList(
   expect(body.items.map((item) => item.observation_id)).toEqual(expected.ids);
   for (const item of body.items) expect(item).not.toHaveProperty("source_payload");
 
-  const [count, page] = admitListReadPair(observeListProbe(binary, { action: "plan", query }), statements);
+  const [count, page] = admitListReadPair(observeProbe(binary, { action: "plan", query }), statements);
   const countResult = await db.query<{ count: string }>(count.sql, count.parameters);
   const pageResult = await db.query(page.sql, page.parameters);
   expect(countResult.rows).toHaveLength(1);
-  expect(
-    observeListProbe(binary, { query, total: Number(countResult.rows[0]?.count), items: pageResult.rows }),
-  ).toEqual({ statements, body });
+  expect(observeProbe(binary, { query, total: Number(countResult.rows[0]?.count), items: pageResult.rows })).toEqual({
+    statements,
+    body,
+  });
   return body;
 }
 
+async function compareDetail(db: PgQueryable, binary: string, id: string, status: 200 | 404) {
+  const statements: ListRead[] = [];
+  const recording: PgQueryable = {
+    query<Row>(sql: string, parameters: readonly unknown[] = []) {
+      statements.push({ sql, parameters });
+      return db.query<Row>(sql, parameters);
+    },
+  };
+  const services = {
+    getSourceObservationDetail: (id) => getSourceObservationDetail(recording, id),
+  } satisfies Pick<SourceObservationRouteServices, "getSourceObservationDetail">;
+  const app = buildApp(services as SourceObservationRouteServices, undefined, viewOnlyActor);
+  const response = await app.request("/source-observations/" + encodeURIComponent(id));
+  expect(response.status).toBe(status);
+  const body: unknown = await response.json();
+  const statement = admitDetailRead(observeProbe(binary, { id, rows: [] }), statements, id);
+  // The child never supplies the SQL we execute. The admitted statement is the
+  // one observed from the incumbent route on this same transaction.
+  const result = await db.query(statement.sql, statement.parameters);
+  expect(result.rows).toHaveLength(status === 200 ? 1 : 0);
+  if (status === 200) {
+    expect(result.rows[0]).toMatchObject({
+      source_payload: { offers: [{ SellerId: "synthetic-seller", marketPrice: { value: 9.5 }, note: "synthetic" }] },
+    });
+    expect(body).toMatchObject({
+      observation_id: id,
+      observed_at: "2026-01-02T01:04:05.000006Z",
+      source_updated_at: null,
+      source_payload: { offers: [{ SellerId: "<redacted>", marketPrice: "<redacted>", note: "synthetic" }] },
+    });
+  } else {
+    expect(body).toEqual({ error: { code: "not_found", message: "Source observation not found." } });
+  }
+  expect(observeProbe(binary, { id, rows: result.rows })).toEqual({ statement, body: status === 200 ? body : null });
+}
+
 it.skipIf(config === undefined)(
-  "matches the mounted Catalog source observation list against same-target PostgreSQL rows",
+  "matches the mounted Catalog source observation list and detail against the same PostgreSQL rows",
   async () => {
     if (!config) throw new Error("Catalog list requires its marked disposable PostgreSQL target.");
     const pools = createMultiContextTestPools({ catalog: config.url });
@@ -227,6 +335,8 @@ it.skipIf(config === undefined)(
             total: 1,
           });
           await compareList(db, config.binary, "?provider=synthetic-absent", { ids: [], total: 0 });
+          await compareDetail(db, config.detail, "obs-a", 200);
+          await compareDetail(db, config.detail, " obs'/missing ", 404);
         } finally {
           await db.query("ROLLBACK");
         }
