@@ -87,7 +87,8 @@ fn run() -> Result<(), ()> {
         output: io::stdout(),
     };
     let event: Event = fixture.receive()?;
-    match pin!(project(&mut fixture, &event)).poll(&mut Context::from_waker(Waker::noop())) {
+    let outcome = pin!(project(&mut fixture, &event)).poll(&mut Context::from_waker(Waker::noop()));
+    match outcome {
         Poll::Ready(Ok(())) => fixture.send(json!({"kind": "done"})),
         _ => Err(()),
     }
