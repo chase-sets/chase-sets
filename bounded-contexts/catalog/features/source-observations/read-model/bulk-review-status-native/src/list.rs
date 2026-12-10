@@ -4,7 +4,9 @@
 mod cursor;
 
 use crate::{
-    InvalidJob, Owner, ReadStage, candidate, public_job, read_json, status_from_row, trim_js,
+    InvalidJob, Owner, ReadStage, candidate, public_job,
+    read::{Read, ReadKind, ReadParam},
+    read_json, status_from_row, trim_js,
 };
 use serde_json::{Value, json};
 
@@ -12,7 +14,7 @@ const PAGE_SIZE: usize = 50;
 const APP: &str = "merge-candidate-promote-application-v1";
 const PROMOTE: &str = "merge-candidate-promote";
 const DEFER: &str = "merge-candidate-defer";
-const OBS_SQL: &str = concat!(
+pub(super) const OBS_SQL: &str = concat!(
     "SELECT \n",
     "  job_id,\n  job_kind,\n  status,\n  payload,\n  progress,\n  result,\n",
     "  error_message,\n  event_context,\n  claim_owner_id,\n  claimed_until,\n",
@@ -24,7 +26,7 @@ const OBS_SQL: &str = concat!(
     "         ORDER BY created_at ASC\n",
     "         LIMIT 50",
 );
-const ACTIVE_SQL: &str =
+pub(super) const ACTIVE_SQL: &str =
     "SELECT job_id, job_kind, status, payload, progress, result, error_message,
               created_at, started_at, completed_at, updated_at
        FROM catalog_source_observation_bulk_review_jobs
@@ -36,7 +38,7 @@ const ACTIVE_SQL: &str =
          AND event_context->'audit'->>'performedByUserId' = $6::text
        ORDER BY created_at ASC, job_id ASC
        LIMIT $7";
-const COMPLETED_SQL: &str = "SELECT job_id,
+pub(super) const COMPLETED_SQL: &str = "SELECT job_id,
               job_kind,
               status,
               payload,
@@ -60,13 +62,6 @@ const COMPLETED_SQL: &str = "SELECT job_id,
        ORDER BY completed_at DESC, job_id DESC
        LIMIT $8";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    Observations,
-    Active,
-    Completed,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum InvalidList {
     Filter,
@@ -74,9 +69,8 @@ pub enum InvalidList {
 }
 
 pub struct ListRead<'a> {
-    mode: Mode,
+    query: Read,
     owner: Owner<'a>,
-    parameters: Value,
 }
 
 #[derive(Default)]
@@ -97,9 +91,13 @@ pub fn plan<'a>(filter: ListFilter<'_>, owner: Owner<'a>) -> Result<ListRead<'a>
     let after = trim(filter.cursor);
     if [scope, kind, status, after].iter().all(Option::is_none) {
         return Ok(ListRead {
-            mode: Mode::Observations,
+            query: Read::new(
+                ReadKind::ActiveObservationList,
+                vec![ReadParam::TextArray(&[
+                    "promote", "reject", "defer", "reapply",
+                ])],
+            ),
             owner,
-            parameters: json!([["promote", "reject", "defer", "reapply"]]),
         });
     }
     let kinds: &[&str] = match kind {
@@ -108,53 +106,48 @@ pub fn plan<'a>(filter: ListFilter<'_>, owner: Owner<'a>) -> Result<ListRead<'a>
         Some(DEFER) => &[DEFER],
         Some(_) => return Err(InvalidList::Filter),
     };
-    let (mode, parameters) = match status {
+    let nullable_scope = || ReadParam::NullableText(scope.map(str::to_owned));
+    let tenant = || ReadParam::Text(owner.tenant.to_owned());
+    let account = || ReadParam::Text(owner.account.to_owned());
+    let user = || ReadParam::Text(owner.user.to_owned());
+    let query = match status {
         Some("completed") => {
             let after = after.map(cursor::decode).transpose()?;
             let (time, id) = after.map_or((None, None), |[time, id]| (Some(time), Some(id)));
-            (
-                Mode::Completed,
-                json!([
-                    kinds,
-                    scope,
-                    owner.tenant,
-                    owner.account,
-                    owner.user,
-                    time,
-                    id,
-                    PAGE_SIZE + 1
-                ]),
+            Read::new(
+                ReadKind::CompletedCandidateList,
+                vec![
+                    ReadParam::TextArray(kinds),
+                    nullable_scope(),
+                    tenant(),
+                    account(),
+                    user(),
+                    ReadParam::NullableTimestampKey(time),
+                    ReadParam::NullableText(id),
+                    ReadParam::Int8((PAGE_SIZE + 1) as i64),
+                ],
             )
         }
-        None if after.is_none() => (
-            Mode::Active,
-            json!([
-                kinds,
-                ["queued", "running"],
-                scope,
-                owner.tenant,
-                owner.account,
-                owner.user,
-                PAGE_SIZE
-            ]),
+        None if after.is_none() => Read::new(
+            ReadKind::ActiveCandidateList,
+            vec![
+                ReadParam::TextArray(kinds),
+                ReadParam::TextArray(&["queued", "running"]),
+                nullable_scope(),
+                tenant(),
+                account(),
+                user(),
+                ReadParam::Int8(PAGE_SIZE as i64),
+            ],
         ),
         _ => return Err(InvalidList::Filter),
     };
-    Ok(ListRead {
-        mode,
-        owner,
-        parameters,
-    })
+    Ok(ListRead { query, owner })
 }
 
 impl ListRead<'_> {
-    pub fn statement(&self) -> (&'static str, &Value) {
-        let sql = match self.mode {
-            Mode::Observations => OBS_SQL,
-            Mode::Active => ACTIVE_SQL,
-            Mode::Completed => COMPLETED_SQL,
-        };
-        (sql, &self.parameters)
+    pub fn query(&self) -> &Read {
+        &self.query
     }
 
     /// Accepts rows from this read in PostgreSQL order; timestamps use the wire
@@ -163,7 +156,7 @@ impl ListRead<'_> {
     pub fn finish(&self, rows: &[Value]) -> Result<Value, InvalidJob> {
         let mut items = Vec::new();
         for row in rows.iter().take(PAGE_SIZE) {
-            if self.mode == Mode::Observations {
+            if self.query.kind() == ReadKind::ActiveObservationList {
                 if let Some(item) = status_from_row(ReadStage::Observation, self.owner, row)? {
                     items.push(item);
                 }
@@ -172,9 +165,9 @@ impl ListRead<'_> {
             }
         }
         let count = items.len();
-        if self.mode == Mode::Observations {
+        if self.query.kind() == ReadKind::ActiveObservationList {
             Ok(json!({ "items": items, "total": count, "count": count }))
-        } else if self.mode == Mode::Completed && rows.len() > PAGE_SIZE {
+        } else if self.query.kind() == ReadKind::CompletedCandidateList && rows.len() > PAGE_SIZE {
             let last = &rows[PAGE_SIZE - 1];
             let time = last["completed_at_key"]
                 .as_str()

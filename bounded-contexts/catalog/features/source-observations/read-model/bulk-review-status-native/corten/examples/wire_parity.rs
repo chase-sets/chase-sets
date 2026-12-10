@@ -1,6 +1,7 @@
 use catalog_observation_bulk_review_corten::{
     BulkJobAccess, BulkJobReads, BulkReadFailed, bulk_job_reads_app,
 };
+use catalog_observation_bulk_review_status::read::Read as BulkRead;
 use corten::http::{Body, Request, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -20,15 +21,12 @@ struct Reads {
 }
 
 impl BulkJobReads for Fixture {
-    async fn read(
-        &self,
-        statement: &'static str,
-        parameters: Value,
-    ) -> Result<Vec<Value>, BulkReadFailed> {
+    async fn read(&self, query: &BulkRead) -> Result<Vec<Value>, BulkReadFailed> {
         let mut reads = self.0.lock().map_err(|_| BulkReadFailed)?;
+        let parameters: Vec<_> = query.params().iter().map(Value::from).collect();
         reads
             .observed
-            .push(json!({ "sql": statement, "parameters": parameters }));
+            .push(json!({ "sql": query.sql(), "parameters": parameters }));
         let reply = reads.remaining.pop_front().ok_or(BulkReadFailed)?;
         match reply {
             Value::Array(rows) => Ok(rows),

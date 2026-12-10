@@ -5,9 +5,10 @@ mod request;
 use std::{convert::Infallible, sync::Arc};
 
 use catalog_observation_bulk_review_status::{
-    Owner, ReadStage, STATUS_SQL,
+    Owner, ReadStage,
     list::{InvalidList, plan},
-    outcome::{OUTCOME_EVENTS_SQL, admits_events, terminal_promotion},
+    outcome::{admitted_events, terminal_promotion},
+    read::Read,
     status_from_row,
 };
 use corten::extract::FromRequestParts;
@@ -104,14 +105,11 @@ impl<S: Sync> FromRequestParts<S> for BulkJobAccess {
 
 pub struct BulkReadFailed;
 
-/// Receives only a fixed Catalog statement with bound parameters chosen by
+/// Receives only a fixed Catalog read with typed parameters chosen by
 /// the owner. Return raw rows in query order with incumbent timestamp format.
 pub trait BulkJobReads: Send + Sync + 'static {
-    fn read(
-        &self,
-        statement: &'static str,
-        parameters: Value,
-    ) -> impl Future<Output = Result<Vec<Value>, BulkReadFailed>> + Send;
+    fn read(&self, query: &Read)
+    -> impl Future<Output = Result<Vec<Value>, BulkReadFailed>> + Send;
 }
 
 pub fn bulk_job_reads_app(port: impl BulkJobReads) -> App {
@@ -167,8 +165,7 @@ async fn list(port: &impl BulkJobReads, owner: Owner<'_>, query: &str) -> JsonRe
             );
         }
     };
-    let (sql, parameters) = read.statement();
-    match port.read(sql, parameters.clone()).await {
+    match port.read(read.query()).await {
         Ok(rows) => match read.finish(&rows) {
             Ok(body) => reply(StatusCode::OK, body),
             Err(_) => internal(),
@@ -178,8 +175,9 @@ async fn list(port: &impl BulkJobReads, owner: Owner<'_>, query: &str) -> JsonRe
 }
 
 async fn detail(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonResponse {
+    let query = Read::status(id);
     for stage in [ReadStage::Observation, ReadStage::MergeCandidate] {
-        match port.read(STATUS_SQL, json!([id])).await {
+        match port.read(&query).await {
             Ok(rows) => {
                 if let Some(row) = rows.first() {
                     match status_from_row(stage, owner, row) {
@@ -196,20 +194,20 @@ async fn detail(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonRes
 }
 
 async fn outcome(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonResponse {
-    let rows = match port.read(STATUS_SQL, json!([id])).await {
+    let rows = match port.read(&Read::status(id)).await {
         Ok(rows) => rows,
         Err(_) => return internal(),
     };
-    match rows
+    let query = match rows
         .first()
-        .map(|row| admits_events(owner, row))
+        .map(|row| admitted_events(owner, id, row))
         .transpose()
     {
-        Ok(Some(true)) => {}
+        Ok(Some(Some(query))) => query,
         Ok(_) => return not_found(),
         Err(_) => return internal(),
-    }
-    let rows = match port.read(OUTCOME_EVENTS_SQL, json!([id, 0])).await {
+    };
+    let rows = match port.read(&query).await {
         Ok(rows) => rows,
         Err(_) => return internal(),
     };

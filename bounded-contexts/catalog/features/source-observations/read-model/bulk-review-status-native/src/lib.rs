@@ -4,6 +4,7 @@
 mod application_result;
 pub mod list;
 pub mod outcome;
+pub mod read;
 
 use serde_json::{Map, Value, json};
 

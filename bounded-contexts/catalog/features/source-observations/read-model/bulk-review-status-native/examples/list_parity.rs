@@ -30,8 +30,9 @@ fn compare(frame: Value) -> Option<Value> {
         }
         Err(_) => return None,
     };
-    let (sql, parameters) = read.statement();
-    let reads = [json!({ "sql": sql, "parameters": parameters })];
+    let query = read.query();
+    let parameters: Vec<_> = query.params().iter().map(Value::from).collect();
+    let reads = [json!({ "sql": query.sql(), "parameters": parameters })];
     Some(match read.finish(rows) {
         Ok(body) => json!({ "reads": reads, "status": 200, "body": body, "code": null }),
         Err(_) => json!({ "reads": reads, "status": 500, "body": null, "code": null }),

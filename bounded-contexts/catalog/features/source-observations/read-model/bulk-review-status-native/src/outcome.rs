@@ -1,4 +1,4 @@
-use super::{InvalidJob, Owner, ReadStage, read_json, status_from_row};
+use super::{InvalidJob, Owner, ReadStage, read::Read, read_json, status_from_row};
 use serde_json::{Value, json};
 
 pub const OUTCOME_EVENTS_SQL: &str = concat!(
@@ -10,9 +10,14 @@ pub const OUTCOME_EVENTS_SQL: &str = concat!(
     "         LIMIT 100",
 );
 
-pub fn admits_events(owner: Owner<'_>, row: &Value) -> Result<bool, InvalidJob> {
+pub fn admitted_events(
+    owner: Owner<'_>,
+    job_id: &str,
+    row: &Value,
+) -> Result<Option<Read>, InvalidJob> {
     Ok(status_from_row(ReadStage::Observation, owner, row)?
-        .is_some_and(|job| job["action"] == "promote"))
+        .filter(|job| job["action"] == "promote" && job["jobId"] == job_id)
+        .map(|_| Read::outcome_events(job_id)))
 }
 
 fn promotion_result(result: &Value) -> Result<Option<&Value>, InvalidJob> {
