@@ -453,7 +453,7 @@ async function compareEvidence(db: PgQueryable, binary: string, id: string, stat
       return result;
     },
   };
-  const services = {
+  const services: Partial<SourceObservationRouteServices> = {
     getSourceObservationDetail: (observationId) => getSourceObservationDetail(recording, observationId),
     listProductContentsEvidenceLabels: async () => {
       const [contentTypes, inclusionPolicies] = await Promise.all([
