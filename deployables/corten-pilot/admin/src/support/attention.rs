@@ -2,7 +2,7 @@
 //! Feedback's `FeedbackAttentionSurface`): the attention metrics and the queue of low-score
 //! and reopened cases with their priority, rating, SLA, delivery outcomes and owner. Read from
 //! `/api/customer-feedback/attention` as the signed-in staff member; the page needs
-//! `support.view`, its nav entry's permission, as admin-web's route does.
+//! `support.platform.view`, its nav entry's permission, as admin-web's route does.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -22,14 +22,14 @@ use super::views;
 use crate::{
     api::segment,
     app::{Shared, read_failed},
-    auth::{Staff, SupportView},
+    auth::{Staff, SupportPlatformView},
     text::Sup,
 };
 
 const CONTEXT: &str = "customer-feedback";
 const PATH: &str = "/api/customer-feedback/attention";
 
-#[corten::routes(state = crate::app::Shared, area = crate::support::attention::url::Attention, caller = crate::auth::Staff<crate::auth::SupportView>)]
+#[corten::routes(state = crate::app::Shared, area = crate::support::attention::url::Attention, caller = crate::auth::Staff<crate::auth::SupportPlatformView>)]
 pub mod url {
     use corten::{Fields, Route};
 
@@ -129,7 +129,7 @@ pub fn duration(t: Sup, ms: Option<f64>) -> String {
 
 async fn attention(
     req: Req,
-    Caller(staff): Caller<Staff<SupportView>>,
+    Caller(staff): Caller<Staff<SupportPlatformView>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Attention>,

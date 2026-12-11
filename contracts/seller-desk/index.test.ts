@@ -52,15 +52,30 @@ describe("Seller entities", () => {
     }
   });
 
-  it("references every entity from at least one action", () => {
+  it("keeps wallet adjustments as the only read-only seller entity", () => {
     const referenced = new Set(SELLER_DESK_ACTIONS.map((action) => action.entity));
-    for (const entity of SELLER_ENTITIES) {
-      expect(referenced.has(entity.id)).toBe(true);
-    }
+    expect(SELLER_ENTITIES.filter((entity) => !referenced.has(entity.id)).map((entity) => entity.id)).toEqual([
+      "wallet-adjustment",
+    ]);
   });
 });
 
 describe("Action vocabulary", () => {
+  it("uses the seller request permission to edit a payout draft", () => {
+    expect(SELLER_DESK_ACTIONS.find((action) => action.id === "payout.edit")).toMatchObject({
+      permission: "payouts.request",
+      replaces: ["edit-payout"],
+    });
+  });
+
+  it("does not advertise platform reconciliation actions to sellers", () => {
+    expect(SELLER_DESK_ACTIONS.map((action) => action.id)).not.toContain("wallet-adjustment.reconcile");
+    const intents = SELLER_DESK_ACTIONS.flatMap((action) => action.replaces);
+    for (const intent of ["run-reconciliation", "write-off", "reverse"]) {
+      expect(intents).not.toContain(intent);
+    }
+  });
+
   it("retires the buyer-mute analytics action and both form intents", () => {
     expect(SELLER_DESK_ACTIONS.map((action) => action.id)).not.toContain("offer.mute-buyer");
     const intents = SELLER_DESK_ACTIONS.flatMap((action) => action.replaces);
@@ -141,9 +156,6 @@ describe("Action vocabulary", () => {
       "manage-payout-account",
       "start-payout-setup",
       "refresh-payout-setup",
-      "run-reconciliation",
-      "write-off",
-      "reverse",
       "open-manual-sync",
       "pause-repricing-policy",
       "resume-repricing-policy",

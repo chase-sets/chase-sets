@@ -49,12 +49,17 @@ impl Config {
     }
 }
 
-/// The pilot's sign-in, coming back to the screen the request was for: the path's section and
-/// screen (`/catalog/dimensions` for `/catalog/dimensions/dim_1/edit`), as admin-web returns.
+/// Ordinary sign-in returns to the section and screen, never a deep form action.
 pub(crate) fn sign_in_at(path: &str) -> Option<corten::http::Uri> {
+    guard_sign_in_at(path, None)
+}
+
+pub(crate) fn guard_sign_in_at(path: &str, workspace_get: Option<&str>) -> Option<corten::http::Uri> {
     let page: String = path.split('/').filter(|s| !s.is_empty()).take(2).map(|s| format!("/{s}")).collect();
-    let page = if page.is_empty() { "/".to_owned() } else { page };
-    crate::sign_in::url::SignIn { ask: crate::sign_in::Ask::back_to(&page) }.href().parse().ok()
+    let page = if page.is_empty() { "/" } else { &page };
+    let mut ask = crate::sign_in::Ask::back_to(page);
+    ask.workspace_return_to = workspace_get.filter(|target| *target != page).map(str::to_owned);
+    crate::sign_in::url::SignIn { ask }.href().parse().ok()
 }
 
 /// admin-web's origin (`ADMIN_WEB_ORIGIN`), for sign-in and the admin pages the pilot links to.

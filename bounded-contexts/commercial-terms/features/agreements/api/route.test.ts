@@ -1,8 +1,12 @@
 import { Hono } from "hono";
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { describe, expect, it, vi } from "vitest";
 import type { CommercialTermsApiEnv } from "../../../api";
+import { createCommercialTermsPolicyRuntime } from "../../../support/runtime-support/policy-runtime";
 import { createAgreementRoutes } from "./route";
-import type { AgreementServices } from "./runtime";
+import { createAgreementRuntime, type AgreementServices } from "./runtime";
 
 const context = {
   tenantId: "tnt_test" as never,
@@ -32,6 +36,38 @@ function createApp(services: Partial<AgreementServices>, permissions: readonly s
 }
 
 describe("commercial terms agreement routes", () => {
+  it("lists and counts only the authenticated platform admin's account agreements", async () => {
+    const newer = { agreement_id: "cag_synthetic_own_newer", account_id: "acc_admin" };
+    const older = { agreement_id: "cag_synthetic_own_older", account_id: "acc_admin" };
+    const adjacent = { agreement_id: "cag_synthetic_adjacent", account_id: "acc_admin_other" };
+    const query = vi.fn(async (sql: string, values: readonly unknown[]) => {
+      const scoped = sql.includes("agreement.value->>'accountId' = $1");
+      const rows = [newer, adjacent, older].filter((row) => !scoped || row.account_id === values[0]);
+      if (sql.includes("COUNT(*)")) return { rows: [{ count: String(rows.length) }] };
+      const limit = Number(values.at(-2));
+      const offset = Number(values.at(-1));
+      return { rows: rows.slice(offset, offset + limit) };
+    });
+    const db: PgQueryable = { query: query as PgQueryable["query"] };
+    const { eventStore } = createInMemoryEventStore();
+    const policies = createCommercialTermsPolicyRuntime({ eventStore, db });
+    const app = createApp(createAgreementRuntime({ policies, db }), ROLE_PERMISSIONS["platform-admin"]);
+    const response = await app.request("/?accountId=acc_admin_other&limit=1&offset=1");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ items: [older], total: 2, count: 1 });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenNthCalledWith(1, expect.stringContaining("COUNT(*)"), ["acc_admin"]);
+    expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining("LIMIT $2 OFFSET $3"), ["acc_admin", 1, 1]);
+  });
+
+  it("does not restore the platform commercial terms read grant to the seller role", async () => {
+    const listAccountAgreements = vi.fn();
+    const response = await createApp({ listAccountAgreements }, ROLE_PERMISSIONS.owner, "owner").request("/");
+    expect(response.status).toBe(403);
+    expect(listAccountAgreements).not.toHaveBeenCalled();
+  });
+
   const agreementBody = {
     label: "Preferred",
     marketplaceSalesFeePercentageBps: 550,

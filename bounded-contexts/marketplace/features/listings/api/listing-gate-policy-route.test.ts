@@ -12,7 +12,7 @@ const context = {
   },
 };
 
-function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[]) {
+function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[], roleKey = "platform-admin") {
   const app = new Hono<MarketplaceApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", {
@@ -21,7 +21,7 @@ function createApp(policies: Partial<PolicyRuntime>, permissions: readonly strin
       userId: "usr_admin",
       accountId: "acc_admin",
       membershipId: "mem_test",
-      roleKey: "admin",
+      roleKey,
       permissions,
     });
     c.set("context", context);
@@ -41,6 +41,20 @@ const samplePolicyValue = {
 };
 
 describe("marketplace listing-gate policy routes", () => {
+  it.each([
+    ["POST", "/"],
+    ["PUT", "/pol_1"],
+  ])("denies an account owner on %s %s before touching policy data", async (method, path) => {
+    const resolvePolicy = vi.fn();
+    const getPolicyDocument = vi.fn();
+    const createPolicyDocument = vi.fn();
+    const revisePolicyDocument = vi.fn();
+    const services = { resolvePolicy, getPolicyDocument, createPolicyDocument, revisePolicyDocument };
+    const app = createApp(services, ["listings.manage"], "owner");
+    expect((await app.request(path, { method })).status).toBe(403);
+    for (const operation of Object.values(services)) expect(operation).not.toHaveBeenCalled();
+  });
+
   it("returns the resolved current policy for viewers", async () => {
     const resolvePolicy = vi.fn(async () => ({
       policyKey: "marketplace.listing-gate",
@@ -91,7 +105,7 @@ describe("marketplace listing-gate policy routes", () => {
 
   it("returns a command snapshot when creating the listing-gate policy", async () => {
     const createPolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 1 }));
-    const app = createApp({ createPolicyDocument }, ["listings.manage"]);
+    const app = createApp({ createPolicyDocument }, ["platform-policy.manage"]);
 
     const response = await app.request("/", {
       method: "POST",
@@ -134,7 +148,7 @@ describe("marketplace listing-gate policy routes", () => {
 
   it("revises the listing-gate policy through the admin API", async () => {
     const revisePolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 2 }));
-    const app = createApp({ revisePolicyDocument }, ["listings.manage"]);
+    const app = createApp({ revisePolicyDocument }, ["platform-policy.manage"]);
 
     const response = await app.request("/pol_1", {
       method: "PUT",

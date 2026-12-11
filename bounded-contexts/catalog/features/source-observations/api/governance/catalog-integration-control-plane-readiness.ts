@@ -18,7 +18,7 @@ import {
 } from "./catalog-integration-dry-run-proofs";
 import {
   catalogProviderCredentialReadinessToTransportDiagnostic,
-  type CatalogProviderCredentialReadiness,
+  type CatalogProviderCredentialObservation,
   type CatalogProviderCredentialRequirement,
   type CatalogProviderCredentialReadinessState,
 } from "./catalog-integration-credential-readiness";
@@ -26,8 +26,12 @@ import {
   createCatalogIntegrationRolloutControlPolicyFromEnv,
   type CatalogIntegrationRolloutControlPolicy,
 } from "./catalog-integration-rollout-controls";
+import {
+  readCatalogIntegrationReadiness,
+  type CatalogIntegrationReadinessUnitEvidence,
+} from "./catalog-integration-readiness-evidence";
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
-import type { ProviderTransportDiagnostic, ProviderUsageSnapshot } from "../provider-adapters/provider-adapter";
+import type { ProviderTransportDiagnostic } from "../provider-adapters/provider-adapter";
 import { resolveCatalogProviderDuplicatePrevention } from "../promotion/provider-duplicate-prevention-resolver";
 import type {
   CatalogIntegrationControlPlaneReadiness,
@@ -47,143 +51,88 @@ export async function buildCatalogIntegrationControlPlaneReadiness(
   dryRunProofRegistry: CatalogIntegrationDryRunProofRegistry = createCatalogIntegrationDryRunProofRegistry(),
   rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy = createCatalogIntegrationRolloutControlPolicyFromEnv(),
 ): Promise<CatalogIntegrationControlPlaneReadiness> {
-  const units: CatalogIntegrationControlPlaneUnitReadiness[] = [];
-  const providerUsage: ProviderUsageSnapshot[] = [];
-  const rolloutControls = rolloutControlPolicy.snapshot();
-
-  for (const providerKey of providerAdapterRegistry.listProviderKeys()) {
-    const adapter = providerAdapterRegistry.require(providerKey);
-    const [descriptors, transportDiagnostics, credentialReadiness, usageSnapshot] = await Promise.all([
-      adapter.listIntegrationUnits(),
-      adapter.getTransportDiagnostics(),
-      adapter.getCredentialReadiness(),
-      adapter.getUsageSnapshot?.() ?? null,
-    ]);
-    if (usageSnapshot) providerUsage.push(usageSnapshot);
-
-    for (const descriptor of descriptors) {
-      const dryRun = (await dryRunProofRegistry.get(descriptor.unitKey)?.()) ?? null;
-      const dryRunDiagnostics =
-        dryRun?.diagnostics.map((diagnostic) => ({
-          code: diagnostic.code,
-          severity: diagnostic.severity,
-          message: diagnostic.diagnosticText,
-          unitKey: diagnostic.unitKey,
-          retryAfterSeconds: undefined,
-        })) ?? [];
-      const unitCredentialReadiness = selectUnitCredentialReadiness(credentialReadiness, descriptor.unitKey);
-      const credentialDiagnostics = unitCredentialReadiness
-        .map(catalogProviderCredentialReadinessToTransportDiagnostic)
-        .filter((diagnostic): diagnostic is ProviderTransportDiagnostic => diagnostic !== null);
-      const providerDiagnostics = [
-        ...transportDiagnostics.filter(
-          (diagnostic) => !diagnostic.unitKey || diagnostic.unitKey === descriptor.unitKey,
-        ),
-        ...credentialDiagnostics,
-      ].map((diagnostic) => toControlPlaneDiagnostic(diagnostic, "provider-adapter"));
-      const rolloutDiagnostics = rolloutControlDiagnosticsForUnit(rolloutControlPolicy, {
-        providerKey: descriptor.providerKey,
-        unitKey: descriptor.unitKey,
-      });
-      const catalogDiagnostics = dryRunDiagnostics.map((diagnostic) => toControlPlaneDiagnostic(diagnostic, "catalog"));
-      const unitDiagnostics = [...providerDiagnostics, ...catalogDiagnostics, ...rolloutDiagnostics];
-      const errorCount = countDiagnostics(unitDiagnostics, "error");
-      const dryRunErrorCount = countDiagnostics(catalogDiagnostics, "error");
-      const credentialStatus = summarizeUnitCredentialReadiness(unitCredentialReadiness);
-      const transportRolloutBlocked = rolloutControlPolicy.decide({
-        capability: "provider-transport",
-        providerKey: descriptor.providerKey,
-        unitKey: descriptor.unitKey,
-      }).allowed
-        ? false
-        : true;
-
-      units.push({
-        unitKey: descriptor.unitKey,
-        providerKey: descriptor.providerKey,
-        displayName: descriptor.displayName,
-        productDomain: descriptor.productDomain,
-        productForm: descriptor.productForm,
-        ingestionPurpose: descriptor.ingestionPurpose ?? null,
-        profileVersion: descriptor.profileVersion ?? "",
-        semanticReadiness: dryRun && dryRunErrorCount === 0 && dryRun.observations.length > 0 ? "ready" : "blocked",
-        credentialReadiness: credentialStatus.readiness,
-        credentialReadinessState: credentialStatus.state,
-        credentialRequirement: credentialStatus.requirement,
-        credentialDiagnosticCode: credentialStatus.diagnosticCode,
-        transportReadiness:
-          !transportRolloutBlocked && countDiagnostics(providerDiagnostics, "error") === 0 ? "ready" : "blocked",
-        fixtureValidationStatus: dryRun && dryRun.observations.length > 0 ? "ready" : "blocked",
-        dryRunStatus: dryRun && dryRunErrorCount === 0 ? "completed" : "blocked",
-        observationFacts: dryRun?.observations.length ?? 0,
-        diagnosticCounts: {
-          info: countDiagnostics(unitDiagnostics, "info"),
-          warning: countDiagnostics(unitDiagnostics, "warning"),
-          error: errorCount,
-        },
-        diagnostics: unitDiagnostics,
-        latestDiagnosticText: unitDiagnostics.at(-1)?.message ?? null,
-        dryRunEvidence:
-          dryRun?.observations.map((observation) => ({
-            externalKey: observation.externalKey,
-            sourceUrl: observation.sourceUrl ?? null,
-            sourceHash: observation.sourceHash ?? null,
-            normalizedFacts: observation.normalizedFacts,
-          })) ?? [],
-      });
-    }
-  }
-
-  return {
-    generatedAt: new Date().toISOString(),
-    rolloutControls,
-    units,
-    providerUsage,
-  };
+  return readCatalogIntegrationReadiness(
+    providerAdapterRegistry,
+    dryRunProofRegistry,
+    rolloutControlPolicy,
+    projectUnit,
+  );
 }
 
-export function rolloutControlDiagnosticsForUnit(
-  rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy,
-  input: Readonly<{ providerKey: string; unitKey: string }>,
-): readonly CatalogIntegrationControlPlaneDiagnostic[] {
-  const controls = [
-    rolloutControlPolicy.decide({
-      capability: "provider-transport",
-      providerKey: input.providerKey,
-      unitKey: input.unitKey,
-    }),
-    rolloutControlPolicy.decide({
-      capability: "provider-option-query",
-      providerKey: input.providerKey,
-      unitKey: input.unitKey,
-    }),
-    rolloutControlPolicy.decide({
-      capability: "import",
-      providerKey: input.providerKey,
-      unitKey: input.unitKey,
-    }),
-  ].flatMap((decision) => decision.controls);
-  const uniqueControls = new Map(controls.map((control) => [control.controlId, control]));
-
-  return [...uniqueControls.values()].map((control) => ({
+function projectUnit({
+  descriptor,
+  transportDiagnostics,
+  credentialReadiness,
+  dryRun,
+  transport,
+  optionQueryControls,
+  importControls,
+}: CatalogIntegrationReadinessUnitEvidence): CatalogIntegrationControlPlaneUnitReadiness {
+  const { unitKey } = descriptor;
+  const unitCredentials = selectUnitCredentialReadiness(credentialReadiness, unitKey);
+  const credentialDiagnostics = unitCredentials
+    .map(catalogProviderCredentialReadinessToTransportDiagnostic)
+    .filter((diagnostic): diagnostic is ProviderTransportDiagnostic => diagnostic !== null);
+  const providerDiagnostics = [
+    ...transportDiagnostics.filter((diagnostic) => !diagnostic.unitKey || diagnostic.unitKey === unitKey),
+    ...credentialDiagnostics,
+  ].map((diagnostic) => toControlPlaneDiagnostic(diagnostic, "provider-adapter"));
+  const controls = new Map(
+    [...transport.controls, ...optionQueryControls, ...importControls].map((control) => [control.controlId, control]),
+  );
+  const rolloutDiagnostics: CatalogIntegrationControlPlaneDiagnostic[] = [...controls.values()].map((control) => ({
     code: "catalog-integration-rollout-control-denied",
     severity: control.severity === "error" ? "error" : "warning",
     message: control.message,
-    unitKey: input.unitKey,
+    unitKey,
     retryAfterSeconds: null,
     source: "catalog",
   }));
+  const catalogDiagnostics =
+    dryRun?.diagnostics.map(({ code, severity, diagnosticText, unitKey }) =>
+      toControlPlaneDiagnostic({ code, severity, message: diagnosticText, unitKey }, "catalog"),
+    ) ?? [];
+  const diagnostics = [...providerDiagnostics, ...catalogDiagnostics, ...rolloutDiagnostics];
+  const credentialStatus = summarizeUnitCredentialReadiness(unitCredentials);
+  const dryRunCompleted = dryRun !== null && countDiagnostics(catalogDiagnostics, "error") === 0;
+  const dryRunEvidence = dryRun?.observations ?? [];
+  return {
+    unitKey,
+    providerKey: descriptor.providerKey,
+    displayName: descriptor.displayName,
+    productDomain: descriptor.productDomain,
+    productForm: descriptor.productForm,
+    ingestionPurpose: descriptor.ingestionPurpose ?? null,
+    profileVersion: descriptor.profileVersion ?? "",
+    semanticReadiness: dryRunCompleted && dryRunEvidence.length > 0 ? "ready" : "blocked",
+    credentialReadiness: credentialStatus.readiness,
+    credentialReadinessState: credentialStatus.state,
+    credentialRequirement: credentialStatus.requirement,
+    credentialDiagnosticCode: credentialStatus.diagnosticCode,
+    transportReadiness: transport.allowed && countDiagnostics(providerDiagnostics, "error") === 0 ? "ready" : "blocked",
+    fixtureValidationStatus: dryRunEvidence.length > 0 ? "ready" : "blocked",
+    dryRunStatus: dryRunCompleted ? "completed" : "blocked",
+    observationFacts: dryRunEvidence.length,
+    diagnosticCounts: {
+      info: countDiagnostics(diagnostics, "info"),
+      warning: countDiagnostics(diagnostics, "warning"),
+      error: countDiagnostics(diagnostics, "error"),
+    },
+    diagnostics,
+    latestDiagnosticText: diagnostics.at(-1)?.message ?? null,
+    dryRunEvidence,
+  };
 }
 
 export function selectUnitCredentialReadiness(
-  readiness: readonly CatalogProviderCredentialReadiness[],
+  readiness: readonly CatalogProviderCredentialObservation[],
   unitKey: string,
-): readonly CatalogProviderCredentialReadiness[] {
+): readonly CatalogProviderCredentialObservation[] {
   const attributed = readiness.filter((item) => item.unitKey === unitKey);
   return attributed.length > 0 ? attributed : readiness.filter((item) => !item.unitKey);
 }
 
-export function summarizeUnitCredentialReadiness(readiness: readonly CatalogProviderCredentialReadiness[]): Readonly<{
+export function summarizeUnitCredentialReadiness(readiness: readonly CatalogProviderCredentialObservation[]): Readonly<{
   readiness: "ready" | "blocked" | "not-required";
   state: CatalogProviderCredentialReadinessState;
   requirement: CatalogProviderCredentialRequirement;

@@ -1,0 +1,179 @@
+name: Platform Production Cluster Add-ons
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "preflight production cluster addons" or "apply production cluster addons" for the selected mode.
+        required: true
+        type: string
+      release_ref:
+        description: Exact reviewed main SHA; this workflow never deploys application images.
+        required: true
+        type: string
+      preflight_only:
+        description: Verify the production target, pinned inputs and ownership without writing.
+        default: true
+        type: boolean
+      expected_plan:
+        description: Reviewed preflight plan SHA-256. Required only for apply.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  admit:
+    name: Admit production add-on maintenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      admitted_at: ${{ steps.dispatch.outputs.admitted_at }}
+    env:
+      CONFIRM: ${{ inputs.confirm }}
+      RELEASE_REF: ${{ inputs.release_ref }}
+      PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+      EXPECTED_PLAN: ${{ inputs.expected_plan }}
+    steps:
+      - name: Require a confirmed first attempt on exact main
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refuse() { echo 'Exact production add-on dispatch required.' >&2; exit 1; }
+          case "$PREFLIGHT_ONLY" in
+            true) expected='preflight production cluster addons'; [[ -z "$EXPECTED_PLAN" ]] || refuse ;;
+            false) expected='apply production cluster addons'; [[ "$EXPECTED_PLAN" =~ ^[0-9a-f]{64}$ ]] || refuse ;;
+            *) refuse ;;
+          esac
+          [[ "$GITHUB_REPOSITORY" == chase-sets/chase-sets && "$GITHUB_REF" == refs/heads/main &&
+            "$GITHUB_WORKFLOW_REF" == chase-sets/chase-sets/.github/workflows/platform-production-cluster-addons.yml@refs/heads/main &&
+            "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 &&
+            "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ &&
+            "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$RELEASE_REF" == "$GITHUB_SHA" &&
+            "$RELEASE_REF" =~ ^[0-9a-f]{40}$ && "$RELEASE_REF" != 0000000000000000000000000000000000000000 &&
+            "$CONFIRM" == "$expected" ]] || refuse
+          current_main="$(gh api repos/chase-sets/chase-sets/git/ref/heads/main --jq '.object.sha' 2>/dev/null)" || refuse
+          [[ "$current_main" == "$RELEASE_REF" ]] || refuse
+          printf 'admitted_at=%s\n' "$(date -u +%s)" >> "$GITHUB_OUTPUT"
+
+  maintain:
+    name: Maintain production add-ons
+    needs: admit
+    # Only admitted applies use the incumbent writer group. A preflight never enters it.
+    concurrency:
+      group: ${{ inputs.preflight_only && format('production-addon-preflight-{0}', github.run_id) || 'platform-registry-mutation' }}
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment: production
+    env:
+      CONFIRM: ${{ inputs.confirm }}
+      RELEASE_REF: ${{ inputs.release_ref }}
+      PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+      EXPECTED_PLAN: ${{ inputs.expected_plan }}
+      PRODUCTION_RELEASE_LOCKED: ${{ vars.PRODUCTION_RELEASE_LOCKED || 'false' }}
+      PRODUCTION_RELEASE_LOCK_REASON: ${{ vars.PRODUCTION_RELEASE_LOCK_REASON || '' }}
+      PRODUCTION_RELEASE_LOCK_REFERENCE: ${{ vars.PRODUCTION_RELEASE_LOCK_REFERENCE || '' }}
+      PRODUCTION_RELEASE_LOCK_EXIT_ROUTE: ${{ vars.PRODUCTION_RELEASE_LOCK_EXIT_ROUTE || '' }}
+      PRODUCTION_RELEASE_LOCK_DEADLINE: ${{ vars.PRODUCTION_RELEASE_LOCK_DEADLINE || '' }}
+      DOKS_CLUSTER_IDENTITY: ${{ vars.DOKS_EXPECTED_PRODUCTION_CLUSTER_UID }}
+      DOKS_ARGO_ROLLOUTS_ENABLED: ${{ vars.PRODUCTION_ARGO_ROLLOUTS_ENABLED }}
+      DOKS_ADMITTED_AT: ${{ needs.admit.outputs.admitted_at }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+
+      - name: Verify the production dispatch before credentials and install locked root tooling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! current_main="$(gh api repos/chase-sets/chase-sets/git/ref/heads/main --jq '.object.sha' 2>/dev/null)" ||
+             [[ "$current_main" != "$RELEASE_REF" ||
+                ! "$DOKS_CLUSTER_IDENTITY" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ||
+                ! "$DOKS_ARGO_ROLLOUTS_ENABLED" =~ ^(true|false)$ ||
+                ( "$PREFLIGHT_ONLY" == false && "$PRODUCTION_RELEASE_LOCKED" != false ) ]]; then
+            echo 'Production target, current main or release lock refused maintenance.' >&2
+            exit 1
+          fi
+          unset GH_TOKEN
+          pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        with:
+          no_auth: "true"
+
+      - name: Bind the production DOKS state and current context
+        working-directory: infrastructure/digitalocean/doks
+        env:
+          KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          TF_IN_AUTOMATION: "true"
+          TF_INPUT: "false"
+        run: |
+          set -euo pipefail
+          umask 077
+          refuse() { echo 'Production DOKS state or context unavailable.' >&2; exit 1; }
+          [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" && -n "$DIGITALOCEAN_ACCESS_TOKEN" ]] || refuse
+          ../../../scripts/terraform-init-with-retry.sh -lockfile=readonly \
+            -backend-config=bucket=chase-sets-terraform-state \
+            -backend-config=key=doks/production.tfstate \
+            -backend-config=region=us-east-1 \
+            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
+            -backend-config=skip_credentials_validation=true \
+            -backend-config=skip_metadata_api_check=true \
+            -backend-config=skip_region_validation=true \
+            -backend-config=skip_requesting_account_id=true \
+            -backend-config=use_path_style=true \
+            -backend-config=use_lockfile=true >/dev/null 2>&1 || refuse
+          cluster_id="$(terraform output -raw cluster_id 2>/dev/null)" || refuse
+          [[ "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || refuse
+          requested_at="$(date -u +%s)"
+          doctl kubernetes cluster kubeconfig show "$cluster_id" --expiry-seconds 3600 > "$KUBECONFIG" 2>/dev/null || refuse
+          chmod 400 "$KUBECONFIG"
+          context="$(kubectl --kubeconfig="$KUBECONFIG" config current-context 2>/dev/null)" || refuse
+          [[ "$context" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$ ]] || refuse
+          printf 'DOKS_KUBE_CONTEXT=%s\n' "$context" >> "$GITHUB_ENV"
+          printf 'DOKS_KUBE_REQUESTED_AT=%s\n' "$requested_at" >> "$GITHUB_ENV"
+
+      - name: Execute the one production add-on maintenance attempt
+        env:
+          KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
+          GH_TOKEN: ${{ github.token }}
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ !inputs.preflight_only && secrets.DIGITALOCEAN_ACCESS_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$PREFLIGHT_ONLY" == true ]]; then
+            node ./scripts/doks-production-addon-maintenance.mjs
+          else
+            umask 077
+            node ./scripts/doks-production-addon-maintenance.mjs > "$RUNNER_TEMP/doks-production-addon-capture.json"
+          fi
+
+      - name: Upload production add-on readback
+        if: inputs.preflight_only == false
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-addon-capture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/doks-production-addon-capture.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove temporary production context and capture
+        if: always()
+        env:
+          KUBECONFIG: ${{ runner.temp }}/doks-production-maintenance.kubeconfig
+        run: rm -f -- "$KUBECONFIG" "$RUNNER_TEMP/doks-production-addon-capture.json"

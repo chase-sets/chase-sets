@@ -766,7 +766,13 @@ describe("digitalocean-preview-cleanup-sweep", () => {
       listDatabaseClusters: async () => [{ id: "synthetic-legacy", name: "preview-pr-41-postgres" }],
       commandOutput,
     });
-    expect(record.result).toBe("failure");
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: [
+        `Preview Terraform database binding could not be verified (${response instanceof Error ? "absence-list" : "absence-proof"}).`,
+      ],
+    });
     expect(commandOutput.mock.calls.map(([command]) => command)).toEqual(["terraform", "aws"]);
     expect(await readdir(options.runnerTemp)).toEqual([]);
     expect(JSON.stringify(record)).not.toContain("synthetic-private");
@@ -788,9 +794,91 @@ describe("digitalocean-preview-cleanup-sweep", () => {
       listDatabaseClusters: async () => [{ id: "synthetic-legacy", name: "preview-pr-41-postgres" }],
       commandOutput,
     });
-    expect(record.result).toBe("failure");
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: ["Preview Terraform database binding could not be verified (backend-identity)."],
+    });
     expect(commandOutput).not.toHaveBeenCalled();
     expect(await readdir(options.runnerTemp)).toEqual([]);
+  });
+
+  it.each([
+    ["backend-read", [], new Error("synthetic-private-backend-error")],
+    ["state-pull", ["terraform"], new Error("synthetic-private-command-error")],
+    ["state-binding", ["terraform"], "synthetic-private-state-body"],
+  ])("reports a sanitized pre-import %s failure without writes", async (stage, commands, response) => {
+    const options = databaseFixture(41);
+    const commandOutput = vi.fn(async () => {
+      if (response instanceof Error) throw response;
+      return response;
+    });
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+      readBackend: async () => {
+        if (stage === "backend-read") throw response;
+        return syntheticBackend(41);
+      },
+      listDatabaseClusters: async () => [{ id: "synthetic-legacy", name: "preview-pr-41-postgres" }],
+      commandOutput,
+    });
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      selectedCluster: null,
+      errors: [`Preview Terraform database binding could not be verified (${stage}).`],
+    });
+    expect(JSON.stringify(record)).not.toContain("synthetic-private");
+    expect(commandOutput.mock.calls.map(([command]) => command)).toEqual(commands);
+    if (commands.length > 0) {
+      expect(commandOutput.mock.calls[0][1]).toEqual([`-chdir=${options.terraformDirectory}`, "state", "pull"]);
+    }
+    expect(await readdir(options.runnerTemp)).toEqual([]);
+  });
+
+  it.each([
+    ["null", "backend-identity"],
+    ["{}", "backend-identity"],
+    ["{", "backend-read"],
+  ])("classifies backend document %s as %s without writes", async (json, stage) => {
+    const options = databaseFixture(41);
+    const commandOutput = vi.fn();
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+      readBackend: async () => JSON.parse(json),
+      listDatabaseClusters: async () => [],
+      commandOutput,
+    });
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: [`Preview Terraform database binding could not be verified (${stage}).`],
+    });
+    expect(commandOutput).not.toHaveBeenCalled();
+    expect(await readdir(options.runnerTemp)).toEqual([]);
+  });
+
+  it("classifies a non-default Terraform workspace before reading the backend", async () => {
+    const options = databaseFixture(41);
+    const readBackend = vi.fn();
+    const commandOutput = vi.fn();
+    vi.stubEnv("TF_WORKSPACE", "synthetic-private-workspace");
+    try {
+      const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+        readBackend,
+        listDatabaseClusters: async () => [],
+        commandOutput,
+      });
+      expect(record).toMatchObject({
+        result: "failure",
+        action: "not-evaluated",
+        errors: ["Preview Terraform database binding could not be verified (terraform-environment)."],
+      });
+      expect(JSON.stringify(record)).not.toContain("synthetic-private-workspace");
+      expect(readBackend).not.toHaveBeenCalled();
+      expect(commandOutput).not.toHaveBeenCalled();
+      expect(await readdir(options.runnerTemp)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("does not issue Terraform commands without a proof path for import or proof file for apply", async () => {
@@ -1829,21 +1917,6 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     ]);
     expect(result.record.phases.map((phase) => phase.count)).toEqual([4, 1, 1, 1, 7]);
 
-    const dedicatedDns = await discoverPreviewCleanupTargets(discoveryOptions(), {
-      awsJson: async () => ({ Contents: [] }),
-      listDatabaseClusters: async () => [],
-      listDomains: async () => [{ name: "preview.chasesets.com" }],
-      listDomainRecords: async () => [
-        { id: "ns", type: "NS", name: "@", data: "ns1" },
-        { id: "soa", type: "SOA", name: "@", data: "soa" },
-        { id: "wild", type: "A", name: "*", data: "159.203.145.65" },
-        { id: "pr", type: "A", name: "pr-9", data: "159.203.145.65" },
-        { id: "wild-pr", type: "A", name: "*.pr-9", data: "159.203.145.65" },
-      ],
-      listNamespaces: async () => [],
-    });
-    expect(dedicatedDns.record.phases[2].count).toBe(5);
-
     const warning = await discoverPreviewCleanupTargets(discoveryOptions(), {
       awsJson: async () => ({ Contents: [] }),
       listDatabaseClusters: async () => {
@@ -1939,6 +2012,34 @@ describe("digitalocean-preview-cleanup-sweep", () => {
       "pr-lookups",
     ]);
     expect(budget.record.phases.map((phase) => phase.count)).toEqual([null, null, null, null, null]);
+  });
+
+  it("counts dedicated preview DNS records without contacting GitHub", async () => {
+    const unexpectedFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network request"));
+    const fetchPullRequest = vi.fn(async () => ({ state: "closed", merged: false }));
+    try {
+      const dedicatedDns = await discoverPreviewCleanupTargets(discoveryOptions(), {
+        awsJson: async () => ({ Contents: [] }),
+        listDatabaseClusters: async () => [],
+        listDomains: async () => [{ name: "preview.chasesets.com" }],
+        listDomainRecords: async () => [
+          { id: "ns", type: "NS", name: "@", data: "ns1" },
+          { id: "soa", type: "SOA", name: "@", data: "soa" },
+          { id: "wild", type: "A", name: "*", data: "159.203.145.65" },
+          { id: "pr", type: "A", name: "pr-9", data: "159.203.145.65" },
+          { id: "wild-pr", type: "A", name: "*.pr-9", data: "159.203.145.65" },
+        ],
+        listNamespaces: async () => [],
+        fetchPullRequest,
+      });
+      expect(dedicatedDns.record.phases[2].count).toBe(5);
+      expect(dedicatedDns.record.result).toBe("success");
+      expect(dedicatedDns.record.targets.map(({ prNumber }) => prNumber)).toEqual([9]);
+      expect(fetchPullRequest.mock.calls.map(([prNumber]) => prNumber)).toEqual([9]);
+      expect(unexpectedFetch).not.toHaveBeenCalled();
+    } finally {
+      unexpectedFetch.mockRestore();
+    }
   });
 });
 
