@@ -30,17 +30,9 @@ import {
 } from "../governance/catalog-integration-rollout-controls";
 import { requireCatalogIntegrationControlPlanePermission } from "../admin/admin-control-plane-rbac";
 
-/** Internal, per-composition selection. No browser headers, cookies, or URL origin cross this port. */
-export type SourceObservationBulkJobReader = (
-  read: Readonly<{
-    method: "GET" | "HEAD";
-    target: string;
-    owner: Readonly<{
-      tenantId: string;
-      audit: Readonly<{ forAccountId: string; performedByUserId: string }>;
-    }>;
-  }>,
-) => Promise<Readonly<{ status: 200 | 202 | 400 | 404 | 500; body: Readonly<Record<string, unknown>> | null }>>;
+import type { SourceObservationBulkJobReader } from "../bulk-job-reader";
+
+export type { SourceObservationBulkJobReader };
 
 async function selectedBulkJobRead(c: Context<CatalogAuthoringEnv>, reader: SourceObservationBulkJobReader) {
   const method = c.req.method;

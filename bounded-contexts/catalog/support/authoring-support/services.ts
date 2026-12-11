@@ -24,7 +24,7 @@ import { createReferenceDataRuntime } from "../../features/reference-data/api/ru
 import { createCatalogScopeRegistryRuntime } from "../../features/scope-registry/api/runtime";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../features/source-observations/api/provider-integration-profile-store";
 import { createSourceObservationRuntime } from "../../features/source-observations/api/runtime";
-import type { SourceObservationBulkJobReader } from "../../features/source-observations/api/route-modules/bulk-review-job-routes";
+import type { SourceObservationBulkJobReader } from "../../features/source-observations/api/bulk-job-reader";
 import { createScopeSyncBatchRuntime } from "../../features/scope-sync-batches/api/runtime";
 import { createScopeSyncCountRuntime } from "../../features/scope-sync-batches/api/count-runtime";
 import { createCountStore, countAccountSlot } from "../../features/scope-sync-batches/read-model/count-store";
