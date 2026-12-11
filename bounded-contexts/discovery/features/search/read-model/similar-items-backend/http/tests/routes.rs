@@ -5,7 +5,7 @@ use chase_sets_discovery_similar_items::{ReadError, Select, SimilarRead};
 use chase_sets_discovery_similar_items_http::{detached_app, mount_similar_items};
 use corten::http::{Body, Request, StatusCode, header};
 use corten::prelude::get;
-use corten::{Json, Route, Router};
+use corten::{App, Json, Route, Router, Routes};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -202,11 +202,18 @@ struct Suggest;
 #[tokio::test]
 async fn literal_suggest_item_page_and_nested_similar_coexist() {
     let read = Fixture::default();
-    let app = chase_sets_discovery_item_page_http::detached_app(read.clone(), str::cmp, |_| {
-        "page miss".into()
-    })
-    .api::<Marketplace>(|api| api.route::<Suggest>(get(|| async { Json("suggest") })));
-    let app = mount_similar_items(app, read.clone(), str::cmp, false).router();
+    let app = App::new(Routes::new())
+        .api::<Marketplace>(|api| {
+            let api = api.route::<Suggest>(get(|| async { Json("suggest") }));
+            let api = chase_sets_discovery_item_page_http::item_page_routes(
+                api,
+                read.clone(),
+                str::cmp,
+                |_| "page miss".into(),
+            );
+            mount_similar_items(api, read.clone(), str::cmp, false)
+        })
+        .router();
     let (_, _, bytes) = send(&app, "GET", "suggest?q=one", false).await;
     assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), "suggest");
     assert!(read.0.lock().unwrap().is_empty());

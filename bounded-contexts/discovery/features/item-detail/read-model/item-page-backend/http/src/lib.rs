@@ -9,7 +9,7 @@ use corten::extract::FromRequestParts;
 use corten::http::{StatusCode, request::Parts};
 use corten::json::Raw;
 use corten::prelude::get;
-use corten::{App, Json, JsonResponse, Route, Routes, ToJson};
+use corten::{Api, App, Json, JsonResponse, Prefix, Route, Routes, ToJson};
 #[path = "../../../../api/hono_decode.rs"]
 mod hono_decode;
 use hono_decode::decode_segment;
@@ -29,33 +29,47 @@ pub fn detached_app(
     collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
     localize: impl Fn(&'static str) -> String + Send + Sync + 'static,
 ) -> App {
+    mount_item_page(App::new(Routes::new()), read, collate, localize)
+}
+
+pub fn mount_item_page(
+    app: App,
+    read: impl ItemPageRead + Send + 'static,
+    collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
+    localize: impl Fn(&'static str) -> String + Send + Sync + 'static,
+) -> App {
+    app.api::<Marketplace>(|api| item_page_routes(api, read, collate, localize))
+}
+
+pub fn item_page_routes<P: Prefix>(
+    api: Api<P>,
+    read: impl ItemPageRead + Send + 'static,
+    collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
+    localize: impl Fn(&'static str) -> String + Send + Sync + 'static,
+) -> Api<P> {
     let read = Arc::new(read);
     let collate = Arc::new(collate);
     let localize = Arc::new(localize);
-    App::new(Routes::new()).api::<Marketplace>(|api| {
-        api.route::<ItemPage<'_>>(get(move |input: ReadInput| {
-            let read = read.clone();
-            let collate = collate.clone();
-            let localize = localize.clone();
-            async move {
-                let reply =
-                    read_public_item_page(read.as_ref(), &input.0, |a, b| collate(a, b)).await;
-                let Ok(reply) = reply else {
-                    return internal_error();
-                };
-                // The core has only 200 and 404; avoid a second routing decision.
-                let status =
-                    StatusCode::from_u16(reply.status()).expect("item page response status");
-                let encoded = reply
-                    .into_json(|key| localize(key))
-                    .and_then(|body| serde_json::to_vec(&body));
-                match encoded.ok().and_then(|bytes| Raw::new(bytes).ok()) {
-                    Some(body) => Json(body).with_status(status),
-                    None => internal_error(),
-                }
+    api.route::<ItemPage<'_>>(get(move |input: ReadInput| {
+        let read = read.clone();
+        let collate = collate.clone();
+        let localize = localize.clone();
+        async move {
+            let reply = read_public_item_page(read.as_ref(), &input.0, |a, b| collate(a, b)).await;
+            let Ok(reply) = reply else {
+                return internal_error();
+            };
+            // The core has only 200 and 404; avoid a second routing decision.
+            let status = StatusCode::from_u16(reply.status()).expect("item page response status");
+            let encoded = reply
+                .into_json(|key| localize(key))
+                .and_then(|body| serde_json::to_vec(&body));
+            match encoded.ok().and_then(|bytes| Raw::new(bytes).ok()) {
+                Some(body) => Json(body).with_status(status),
+                None => internal_error(),
             }
-        }))
-    })
+        }
+    }))
 }
 
 #[derive(ToJson)]

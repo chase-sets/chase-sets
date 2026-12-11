@@ -7,7 +7,7 @@ use corten::extract::FromRequestParts;
 use corten::http::{StatusCode, request::Parts};
 use corten::json::Raw;
 use corten::prelude::get;
-use corten::{App, Json, JsonError, Public, Route, Routes};
+use corten::{Api, App, Json, JsonError, Prefix, Public, Route, Routes};
 
 #[path = "../../../../../item-detail/api/hono_decode.rs"]
 mod hono_decode;
@@ -38,34 +38,33 @@ pub fn detached_app(
     collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
     semantic: bool,
 ) -> App {
-    mount_similar_items(App::new(Routes::new()), reader, collate, semantic)
+    App::new(Routes::new())
+        .api::<Marketplace>(|api| mount_similar_items(api, reader, collate, semantic))
 }
 
-pub fn mount_similar_items(
-    app: App,
+pub fn mount_similar_items<P: Prefix>(
+    api: Api<P>,
     reader: impl SimilarRead + Send + 'static,
     collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
     semantic: bool,
-) -> App {
+) -> Api<P> {
     let reader = Arc::new(HttpRead(reader));
     let collate = Arc::new(collate);
-    app.api::<Marketplace>(|api| {
-        api.route::<SimilarItems<'_>>(get(move |input: Input| {
-            let reader = reader.clone();
-            let collate = collate.clone();
-            async move {
-                let request = Request {
-                    reference: input.reference,
-                    limit: input.limit,
-                    semantic,
-                };
-                let reply = read(reader.as_ref(), &request, |a, b| collate(a, b)).await;
-                let result = reply.map_err(|_| internal_error()).and_then(wire_reply);
-                Public::new(Duration::from_secs(60), result)
-                    .stale_while_revalidate(Duration::from_secs(300))
-            }
-        }))
-    })
+    api.route::<SimilarItems<'_>>(get(move |input: Input| {
+        let reader = reader.clone();
+        let collate = collate.clone();
+        async move {
+            let request = Request {
+                reference: input.reference,
+                limit: input.limit,
+                semantic,
+            };
+            let reply = read(reader.as_ref(), &request, |a, b| collate(a, b)).await;
+            let result = reply.map_err(|_| internal_error()).and_then(wire_reply);
+            Public::new(Duration::from_secs(60), result)
+                .stale_while_revalidate(Duration::from_secs(300))
+        }
+    }))
 }
 
 fn wire_reply(reply: serde_json::Value) -> Result<Json<Raw>, JsonError> {

@@ -1,7 +1,8 @@
 # Detached Discovery similar-items route
 
 `detached_app` serves `GET /api/marketplace/items/{id}/similar`. A host can
-instead pass its existing Corten app to `mount_similar_items`. Both accept the
+instead pass its existing Corten `Api` to `mount_similar_items`, alongside
+`item_page_routes` under a single marketplace prefix. Both entry points accept the
 same injected read, collation and explicit semantic-search setting. Neither
 opens a connection, enables a driver, or installs a production route.
 
