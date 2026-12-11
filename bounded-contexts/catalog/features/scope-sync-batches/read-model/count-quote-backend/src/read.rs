@@ -12,6 +12,9 @@ use crate::{
     verify_owned_quote,
 };
 
+mod spend;
+pub use spend::*;
+
 pub const STORED_QUOTE_SQL: &str =
     "SELECT event_id,payload,recorded_at FROM catalog_scope_sync_count_history
 WHERE account_slot=$1 AND quote_id=$2 AND event_kind='quoted' LIMIT 1";

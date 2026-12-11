@@ -8,6 +8,7 @@ import {
   quoteParityConfig,
   quoteParityDatabase,
   quoteReadPlan,
+  spendReadPlan,
 } from "./retained-count-quote-db-parity.test-support";
 
 const probe = resolve("synthetic-retained-quote-probe");
@@ -102,5 +103,24 @@ describe("Catalog retained quote fixture authority", () => {
       "slot",
       "1970-01-01T00:00:00.000Z",
     ]);
+  });
+
+  it("admits one fixed spend SELECT and refuses any slot, cursor, limit or statement drift", async () => {
+    const before = "2026-02-06T06:20:00.000-05:00";
+    const read = spendReadPlan("owned", { before, limit: 8 })[0]!;
+    expect(spendReadPlan("owned", {})[0]!.frame.params).toEqual(["owned", null, 50]);
+    for (const limit of [0, 101, 1.5]) expect(() => spendReadPlan("owned", { limit })).toThrow("parity limit");
+    const run = vi.fn().mockResolvedValue([]);
+    for (const denied of [
+      { ...read.frame, sql: read.frame.sql.replace("DESC", "ASC") },
+      { ...read.frame, params: ["foreign", before, 8] },
+      { ...read.frame, params: ["owned", null, 8] },
+      { ...read.frame, params: ["owned", before, "8"] },
+    ]) {
+      await expect(executeMatchedQuoteRead(denied, read, run)).rejects.toThrow("different SQL or bindings");
+    }
+    expect(run).not.toHaveBeenCalled();
+    await expect(executeMatchedQuoteRead(read.frame, read, run)).resolves.toEqual([]);
+    expect(run).toHaveBeenCalledExactlyOnceWith(read);
   });
 });

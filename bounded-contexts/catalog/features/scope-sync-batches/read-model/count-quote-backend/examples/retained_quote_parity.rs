@@ -1,5 +1,6 @@
 //! Disposable parity probe. This process has no database connection or client.
 use std::{
+    cell::RefCell,
     future::Future,
     io::{self, BufRead, BufReader, Read, Write},
     pin::pin,
@@ -50,6 +51,29 @@ struct Request {
 enum View {
     Ordinary,
     Preparation,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireRequest {
+    Quote(Request),
+    Spend(SpendRequest),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SpendRequest {
+    view: SpendView,
+    environment: String,
+    now: String,
+    before: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SpendView {
+    Spend,
 }
 
 #[derive(Deserialize)]
@@ -278,17 +302,76 @@ async fn replay(reads: &mut Reads, request: Request) -> io::Result<()> {
     }
 }
 
+#[derive(Deserialize)]
+struct SpendRow {
+    event_id: String,
+    quote_id: Option<String>,
+    count_kind: Option<String>,
+    result: Option<Box<RawValue>>,
+}
+
+struct SpendReads<'a>(RefCell<&'a mut Reads>);
+
+impl CountSpendHistoryReads for SpendReads<'_> {
+    type Error = io::Error;
+
+    async fn spend_history(
+        &self,
+        query: CountSpendHistoryQuery<'_>,
+    ) -> io::Result<Vec<CountSpendHistoryRow>> {
+        let (slot, before, limit) = query.bindings();
+        self.0
+            .borrow_mut()
+            .rows::<SpendRow>(query.sql(), json!([slot, before, limit]))?
+            .into_iter()
+            .map(|(row, wire)| {
+                Ok(CountSpendHistoryRow {
+                    event_id: row.event_id,
+                    quote_id: row.quote_id,
+                    count_kind: row.count_kind,
+                    recorded_at_iso: wire.recorded_at.ok_or_else(invalid)?,
+                    result: row.result,
+                })
+            })
+            .collect()
+    }
+}
+
+async fn dispatch(reads: &mut Reads, request: WireRequest) -> io::Result<()> {
+    match request {
+        WireRequest::Quote(request) => replay(reads, request).await,
+        WireRequest::Spend(SpendRequest {
+            view: SpendView::Spend,
+            environment,
+            now,
+            before,
+            limit,
+        }) => {
+            let slot = CountAccountSlot::from_configuration(&environment, "synthetic");
+            let reads = SpendReads(RefCell::new(reads));
+            let rows =
+                read_count_spend_history(&reads, &slot, limit, before.as_deref(), || now).await?;
+            send(
+                json!({"status": 200, "body": serde_json::to_string(&rows).map_err(|_| invalid())?}),
+            )
+        }
+    }
+}
+
 fn main() -> io::Result<()> {
     if std::env::args_os().len() != 1 {
         return Err(invalid());
     }
     let mut input = BufReader::new(io::stdin());
-    let request: Request = receive(&mut input)?;
+    let request: WireRequest = receive(&mut input)?;
     let mut reads = Reads {
         input,
-        now_ms: request.now_ms,
+        now_ms: match &request {
+            WireRequest::Quote(request) => request.now_ms,
+            WireRequest::Spend(_) => 0,
+        },
     };
-    let mut call = pin!(replay(&mut reads, request));
+    let mut call = pin!(dispatch(&mut reads, request));
     let Poll::Ready(result) = Future::poll(call.as_mut(), &mut Context::from_waker(Waker::noop()))
     else {
         return Err(invalid());
