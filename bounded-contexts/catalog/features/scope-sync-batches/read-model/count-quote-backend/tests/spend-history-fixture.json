@@ -1,0 +1,176 @@
+{
+  "environment": "fixture-environment",
+  "revision": "fixture-account-v1",
+  "generatedAt": "2026-12-10T06:06:07.009Z",
+  "before": "2026-12-10T07:06:07.100+01:00",
+  "rows": [
+    {
+      "event_id": "complete",
+      "quote_id": "synthetic-quote",
+      "count_kind": "sealed",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "outcome": "complete",
+        "evidence": {
+          "observedAt": "2026-12-10T05:06:07.009999-01:00",
+          "expiresAt": "2026-12-11T06:06:07.009Z",
+          "providerPayload": "not-on-wire"
+        }
+      }
+    },
+    {
+      "event_id": "uncertain",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": null
+    },
+    {
+      "event_id": "failed",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "outcome": "failed",
+        "evidence": []
+      }
+    },
+    {
+      "event_id": "invalid-outcome",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "outcome": 42
+      }
+    },
+    {
+      "event_id": "future-debit",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:06:07.010Z",
+      "result": null
+    },
+    {
+      "event_id": "future-evidence",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "outcome": "complete",
+        "evidence": {
+          "observedAt": "2026-12-10T07:06:07.010+01:00"
+        }
+      }
+    },
+    {
+      "event_id": "invalid-expiry",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "evidence": {
+          "expiresAt": false
+        }
+      }
+    },
+    {
+      "event_id": "invalid-offset",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "evidence": {
+          "observedAt": "2026-12-10T00:00:00+0100"
+        }
+      }
+    },
+    {
+      "event_id": "minute-precision",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "evidence": {
+          "observedAt": "2026-12-10T06:02Z"
+        }
+      }
+    },
+    {
+      "event_id": "foreign-shape",
+      "quote_id": null,
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": null
+    },
+    {
+      "event_id": "missing-kind",
+      "quote_id": "synthetic-quote",
+      "count_kind": null,
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": null
+    },
+    {
+      "event_id": "explicit-null-outcome",
+      "quote_id": "synthetic-quote",
+      "count_kind": "cards",
+      "recorded_at": "2026-12-10T06:00:07.000Z",
+      "result": {
+        "outcome": null,
+        "evidence": {
+          "expiresAt": "2026-12-09T06:06:07.009Z"
+        }
+      }
+    }
+  ],
+  "query": {
+    "sql": "SELECT d.event_id,d.quote_id,d.count_kind,d.payload,d.recorded_at,r.payload AS result\n      FROM catalog_scope_sync_count_history d LEFT JOIN catalog_scope_sync_count_history r ON r.debit_id=d.event_id AND r.event_kind='result'\n      WHERE d.account_slot=$1 AND d.event_kind='debit' AND ($2::timestamptz IS NULL OR d.recorded_at < $2::timestamptz)\n      ORDER BY d.position DESC LIMIT $3",
+    "bindings": [
+      "1ce9183a80b66fa2c174d30c276c7d72874b007b17fa76df56ca517e371beef4",
+      "2026-12-10T07:06:07.100+01:00",
+      75
+    ]
+  },
+  "output": [
+    {
+      "debitId": "complete",
+      "quoteId": "synthetic-quote",
+      "kind": "sealed",
+      "credits": 1,
+      "outcome": "complete",
+      "debitedAt": "2026-12-10T06:00:07.000Z",
+      "observedAt": "2026-12-10T05:06:07.009999-01:00",
+      "expiresAt": "2026-12-11T06:06:07.009Z"
+    },
+    {
+      "debitId": "uncertain",
+      "quoteId": "synthetic-quote",
+      "kind": "cards",
+      "credits": 1,
+      "outcome": "uncertain",
+      "debitedAt": "2026-12-10T06:00:07.000Z",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "debitId": "failed",
+      "quoteId": "synthetic-quote",
+      "kind": "cards",
+      "credits": 1,
+      "outcome": "failed",
+      "debitedAt": "2026-12-10T06:00:07.000Z",
+      "observedAt": null,
+      "expiresAt": null
+    },
+    {
+      "debitId": "explicit-null-outcome",
+      "quoteId": "synthetic-quote",
+      "kind": "cards",
+      "credits": 1,
+      "outcome": "uncertain",
+      "debitedAt": "2026-12-10T06:00:07.000Z",
+      "observedAt": null,
+      "expiresAt": "2026-12-09T06:06:07.009Z"
+    }
+  ]
+}

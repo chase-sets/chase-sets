@@ -86,6 +86,10 @@ const debitsSql = `SELECT d.event_id,d.scope_record_id,d.count_kind,d.query_key,
 FROM catalog_scope_sync_count_history d
 LEFT JOIN catalog_scope_sync_count_history r ON r.debit_id=d.event_id AND r.event_kind='result' AND r.account_slot=d.account_slot
 WHERE d.account_slot=$1 AND d.quote_id=$2 AND d.event_kind='debit' ORDER BY d.position LIMIT $3`;
+const spendSql = `SELECT d.event_id,d.quote_id,d.count_kind,d.payload,d.recorded_at,r.payload AS result
+      FROM catalog_scope_sync_count_history d LEFT JOIN catalog_scope_sync_count_history r ON r.debit_id=d.event_id AND r.event_kind='result'
+      WHERE d.account_slot=$1 AND d.event_kind='debit' AND ($2::timestamptz IS NULL OR d.recorded_at < $2::timestamptz)
+      ORDER BY d.position DESC LIMIT $3`;
 const fixedStatements = new Set([
   storedSql,
   historicalSql,
@@ -95,6 +99,7 @@ const fixedStatements = new Set([
   totalsSql,
   allocationSql,
   debitsSql,
+  spendSql,
 ]);
 
 type Param = string | number | null;
@@ -113,6 +118,23 @@ export type QuoteParityRequest = Readonly<{
   now: string;
   nowMs: number;
 }>;
+
+export type SpendParityRequest = Readonly<{
+  view: "spend";
+  environment: QuoteParityRequest["environment"];
+  now: string;
+  before?: string;
+  limit?: number;
+}>;
+
+export function spendReadPlan(
+  slot: string,
+  input: Readonly<Pick<SpendParityRequest, "before" | "limit">>,
+): readonly QuoteRead[] {
+  const limit = input.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid Catalog spend parity limit.");
+  return [{ frame: { sql: spendSql, params: [slot, input.before ?? null, limit] } }];
+}
 
 export function quoteReadPlan(
   scope: { slot: string; quoteId: string; key: string; nowMs: number; observedMs: number | null },
@@ -179,7 +201,7 @@ function parseFrame(frame: string): unknown {
 
 export async function replayRetainedQuote(
   binary: string,
-  request: QuoteParityRequest,
+  request: QuoteParityRequest | SpendParityRequest,
   reads: readonly QuoteRead[],
   run: (expected: QuoteRead) => Promise<readonly WireRow[]>,
 ) {
