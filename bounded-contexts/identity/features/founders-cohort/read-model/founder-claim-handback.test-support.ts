@@ -126,7 +126,10 @@ export async function applyNativeFounderHandback(binary: string, client: PgPoolC
         ) {
           throw new Error("Founder hand-back refused an unreviewed statement.");
         }
-        assert.deepEqual(bindings, expected.map(String));
+        // The child reports a fixed token in place of the account after checking
+        // it against the payload; the statement still binds the expected account.
+        const wire = phase === "claim" ? ["account:payload", ...expected.slice(1)] : expected;
+        assert.deepEqual(bindings, wire.map(String));
         const result = await client.query<Record<string, unknown>>(sql, expected);
         switch (phase) {
           case "read-recovery":

@@ -152,16 +152,18 @@ async function applyNative(executable: string, client: PgPoolClient, { event, da
   if (!sql || /[\r\n]/.test(line) || createHash("sha256").update(sql).digest("hex") !== claimSqlDigest) {
     throw new Error("Founder fixture refused an unreviewed statement.");
   }
+  // The probe reports a fixed token after checking the account binding, so the
+  // identifier never reaches its output; the statement binds the known account.
   expect(bindings).toEqual([
-    data.accountId,
+    "account:input",
     String(data.founderNumber),
     data.qualifyingActType,
     data.qualifyingActId,
     data.claimedAt,
     String(event.streamVersion),
   ]);
-  const [account, number, actType, act, at, version] = bindings;
-  await client.query(sql, [account, Number(number), actType, act, at, Number(version)]);
+  const [, number, actType, act, at, version] = bindings;
+  await client.query(sql, [data.accountId, Number(number), actType, act, at, Number(version)]);
 }
 
 describe.skipIf(binary === undefined)("native founders-cohort projection against disposable PostgreSQL", () => {
