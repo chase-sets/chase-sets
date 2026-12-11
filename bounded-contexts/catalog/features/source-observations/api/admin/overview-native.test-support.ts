@@ -128,6 +128,8 @@ const evidence = {
   degradedDiagnostic: null,
   bulkFirstConfirmed: null,
   perRecordFallbackReason: null,
+  selectedFields: [],
+  pageSize: null,
 } as const satisfies NonNullable<SourceObservationIntegrationJobOutcome["providerUsageEvidence"]>;
 
 const failure = job("failure", {
