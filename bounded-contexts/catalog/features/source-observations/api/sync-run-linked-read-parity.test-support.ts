@@ -117,7 +117,12 @@ export async function observeMountedPublicRun(
   ) {
     throw new Error("Invalid mounted sync-run HTTP result.");
   }
-  return { status: result.status, body: result.body, contentType: result.contentType, childIds: publicRunChildIds(row) };
+  return {
+    status: result.status,
+    body: result.body,
+    contentType: result.contentType,
+    childIds: publicRunChildIds(row),
+  };
 }
 
 function publicRunChildIds(row: unknown) {
