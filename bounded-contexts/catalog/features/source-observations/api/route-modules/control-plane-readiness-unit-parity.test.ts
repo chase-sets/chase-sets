@@ -318,6 +318,55 @@ it("collects once in owner order and excludes adapter-only credential and usage 
   expect(evidence.providerUsage).toEqual([usage, otherUsage]);
 });
 
+it("drops adapter, proof and rollout policy fields that readiness does not own", async () => {
+  const billedUsage: ProviderUsageSnapshot = {
+    ...usage,
+    billingPeriod: {
+      startsAt: "2026-12-01T00:00:00.000Z",
+      endsAt: "2027-01-01T00:00:00.000Z",
+      overageCreditsConsumed: 0,
+    },
+  };
+  async function read(tagged: boolean) {
+    const tag = <T extends object>(value: T): T => (tagged ? ({ ...value, adapterOnly: ownerOnly } as T) : value);
+    const source = new ProviderAdapterRegistry([
+      adapter(
+        [proved, rejected, empty].map(tag),
+        credentials.map(tag),
+        transportDiagnostics.map(tag),
+        tag({ ...billedUsage, billingPeriod: tag(billedUsage.billingPeriod!) }),
+      ),
+    ]);
+    const taggedProofs: CatalogIntegrationDryRunProofRegistry = new Map(
+      proofs.map((proof) => [
+        proof.unitKey,
+        async () =>
+          tag({ ...proof, diagnostics: proof.diagnostics.map(tag), observations: proof.observations.map(tag) }),
+      ]),
+    );
+    const taggedPolicy: CatalogIntegrationRolloutControlPolicy = {
+      ...policy,
+      snapshot: () => {
+        const snapshot = policy.snapshot();
+        return tag({ ...snapshot, controls: snapshot.controls.map(tag) });
+      },
+      decide: (input) => {
+        const decision = policy.decide(input);
+        return tag({ ...decision, controls: decision.controls.map(tag) });
+      },
+    };
+    const readiness = await buildCatalogIntegrationControlPlaneReadiness(source, taggedProofs, taggedPolicy);
+    return JSON.stringify({ ...readiness, generatedAt: generatedAt });
+  }
+  const plain = await read(false);
+  const tagged = await read(true);
+  expect(tagged).not.toContain(ownerOnly);
+  expect(tagged).toBe(plain);
+  expect((JSON.parse(plain) as CatalogIntegrationControlPlaneReadiness).providerUsage[0]?.billingPeriod).toEqual(
+    billedUsage.billingPeriod,
+  );
+});
+
 it.skipIf(binary === undefined)(
   "matches the mounted Hono and Corten readiness documents and admission on GET and HEAD",
   async () => {
