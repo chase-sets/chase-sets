@@ -55,6 +55,7 @@ describe("PricingBulkRepricePage", () => {
     expect(upload?.closest(".ds-glass")).toBeNull();
     expect(upload?.closest(".shadow-tokenSm")).toBeNull();
     expect(html).toContain("Applying price changes.");
+    expect(rendered.textContent).toContain("of 5 rows");
   });
 
   it("says bulk reprice is not available, with nothing to upload or download, while Pricing has it off", () => {
