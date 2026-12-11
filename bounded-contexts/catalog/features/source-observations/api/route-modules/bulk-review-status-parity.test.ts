@@ -86,7 +86,7 @@ const foreignAccount = { ...context, audit: { ...context.audit, forAccountId: "a
 const foreignUser = { ...context, audit: { ...context.audit, performedByUserId: "usr_other" } };
 const foreignTenant = { ...context, tenantId: "tnt_other" };
 
-function mount(replies: readonly unknown[], actor = viewOnlyActor) {
+function mount(replies: readonly (Record<string, unknown> | null)[], actor = viewOnlyActor) {
   const reads: { sql: string; parameters: readonly unknown[] }[] = [];
   const db: PgQueryable = {
     query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
