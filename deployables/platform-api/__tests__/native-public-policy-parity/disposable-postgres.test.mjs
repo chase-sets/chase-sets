@@ -31,7 +31,7 @@ const env = Object.fromEntries(
   }),
 );
 
-test("all three loopback bindings and distinct synthetic credentials are required before connecting", () => {
+void test("all three loopback bindings and distinct synthetic credentials are required before connecting", () => {
   const admitted = targets(env);
   assert.deepEqual(
     admitted.map(({ owner }) => owner),
@@ -59,7 +59,7 @@ test("all three loopback bindings and distinct synthetic credentials are require
   }
 });
 
-test("marker, ownership, identity, cross-owner CONNECT and strict reader rights must all match", async () => {
+void test("marker, ownership, identity, cross-owner CONNECT and strict reader rights must all match", async () => {
   const { owner, marker } = targets(env)[1];
   const row = {
     database: database(owner),
@@ -109,7 +109,7 @@ test("marker, ownership, identity, cross-owner CONNECT and strict reader rights 
   await assert.rejects(verify([row, row]), /Refused/u);
 });
 
-test("seed plan binds owner, effective endpoints and every query-order decoy", () => {
+void test("seed plan binds owner, effective endpoints and every query-order decoy", () => {
   const oracle = {
     at: start,
     home,
