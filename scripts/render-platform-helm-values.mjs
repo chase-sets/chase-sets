@@ -211,8 +211,12 @@ export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
   // and give the scheduler enough information to avoid memory-pressure churn.
-  // This preserves the existing 1 vCPU / 1 GiB API envelope while
-  // reserving a conservative baseline that lets the scheduler place both.
+  // Requests reserve a conservative baseline that lets the scheduler place
+  // both. The 1536Mi limit (production stays at 1 GiB) leaves room for the
+  // deploy's representative-commerce-state seed, which runs through tsx
+  // inside this container beside the live API: at 1 GiB it was OOM-killed
+  // (exit 137) while loading modules in Platform Deploy 48823804794 and
+  // 48833647408.
   //
   // Tolerant process liveness (startupPath/livenessPath/livenessProbe) is now
   // a base-chart default for platform-api (see componentsWithStartupProbe /
@@ -230,7 +234,7 @@ export const doksStagingApiOverrides = {
     },
     limits: {
       cpu: "1",
-      memory: "1Gi",
+      memory: "1536Mi",
     },
   },
   rollout: rolloutValues(true, true, "/health/ready"),
