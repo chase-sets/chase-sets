@@ -313,6 +313,99 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, consumerSource);
     expectUnrecognizedRust(report, consumerExample);
   });
+
+  const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
+  const itemPageManifest = `${itemPageDir}/Cargo.toml`;
+  const itemPageSource = `${itemPageDir}/src/postgres.rs`;
+  const itemPageExample = `${itemPageDir}/examples/native_item_page_parity.rs`;
+  const itemPageStatements = [
+    "src/lib.rs",
+    "src/item_page.sql",
+    "src/sql/contents.sql",
+    "src/sql/included_in.sql",
+    "src/sql/listing_window.sql",
+    "src/sql/market_summary.sql",
+    "src/sql/offer_window.sql",
+    "src/sql/product_listings.sql",
+    "src/sql/product_offers.sql",
+  ].map((target) => `${itemPageDir}/${target}`);
+
+  function itemPageFiles() {
+    const repo = new URL("../../", import.meta.url);
+    const paths = [itemPageManifest, ...itemPageStatements, itemPageSource, itemPageExample];
+    return {
+      ...nativeFiles(),
+      ...Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")])),
+    };
+  }
+
+  it("recognizes the exact item page reader at its Cargo dependency path", () => {
+    const report = scanNativeFixture(itemPageFiles());
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(member(report, itemPageManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, itemPageSource)?.class).toBe("rust-validated-seam-consumer");
+    expect(member(report, itemPageExample)?.class).toBe("rust-validated-seam-consumer");
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+  });
+
+  it.each([
+    ["listing window bound", "src/sql/listing_window.sql", "LIMIT 25", "LIMIT 26"],
+    ["page lookup parameter", "src/lib.rs", "read_fixed(read, PAGE, reference)", "read_fixed(read, PAGE, key)"],
+  ])("refuses the item page reader when only its executed statements change: %s", (_name, target, before, after) => {
+    const files = itemPageFiles();
+    const path = `${itemPageDir}/${target}`;
+    const original = files[path];
+    files[path] = original.replace(before, after);
+    expect(files[path]).not.toBe(original);
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    expectUnrecognizedRust(report, itemPageManifest);
+    expectUnrecognizedRust(report, itemPageSource);
+    expectUnrecognizedRust(report, itemPageExample);
+  });
+
+  it("refuses the item page reader when a pinned statement file is missing", () => {
+    const missing = `${itemPageDir}/src/sql/contents.sql`;
+    const files = itemPageFiles();
+    delete files[missing];
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, itemPageManifest);
+    expectUnrecognizedRust(report, itemPageSource);
+  });
+
+  it("does not admit a raw client added next to the reviewed item page example", () => {
+    const sibling = `${itemPageDir}/examples/raw.rs`;
+    const report = scanNativeFixture({ ...itemPageFiles(), [sibling]: rawRustClient });
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, itemPageExample)?.class).toBe("rust-validated-seam-consumer");
+    expectUnrecognizedRust(report, sibling);
+  });
+
+  it("does not let the intact Corten adapter bind to a verified item page reader at its dependency path", () => {
+    // The exact item page reader sits where the unchanged adapter manifest
+    // resolves its reader dependency; only the suggestion reader may serve it.
+    const files = nativeFiles(true);
+    for (const path of [consumerManifest, consumerSql, consumerSource, consumerExample]) delete files[path];
+    for (const [path, content] of Object.entries(itemPageFiles())) {
+      if (path.startsWith(`${itemPageDir}/`)) files[path.replace(itemPageDir, consumerDir)] = content;
+    }
+
+    const report = scanNativeFixture(files);
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, consumerSource)?.class).toBe("rust-validated-seam-consumer");
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
+  });
 });
 
 describe("managed Postgres client policy inventory (#7313)", () => {

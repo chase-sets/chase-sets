@@ -100,19 +100,47 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
   "u",
 );
 // No general Rust program analysis is claimed here. Admit only the reviewed
-// connector (including its TLS/config implementation), Discovery's reviewed
-// ManagedClient uses, and the HTTP adapter bound to that specific reader.
+// connector (including its TLS/config implementation), each reviewed reader's
+// ManagedClient uses, and the HTTP adapter bound to the suggestion reader.
 // A new binding, program or client needs review.
 // Pins cover complete sources, not tokens that could survive in dead code.
+// Each reader pins the files that define the statements and parameters it
+// sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
   owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
-  consumerManifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
-  consumerSql: "87799167474b519cae9d825f5c8ab9793a8881b89625d0af9dd7122359c523a6",
-  consumers: {
-    "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
-    "examples/native_suggestion_parity.rs": "2362d4aa613cdb4b4c2836b4c9f8532c0a75c3812216c1afbc2f691a47e90542",
-  },
+  readers: [
+    {
+      manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
+      statements: {
+        "src/lib.rs": "87799167474b519cae9d825f5c8ab9793a8881b89625d0af9dd7122359c523a6",
+      },
+      consumers: {
+        "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
+        "examples/native_suggestion_parity.rs": "2362d4aa613cdb4b4c2836b4c9f8532c0a75c3812216c1afbc2f691a47e90542",
+      },
+      adapterTarget: true,
+    },
+    {
+      manifest: "d584f71ca15449591cc1f28720510d20751cadb7c1bbfa243ad2085100938753",
+      statements: {
+        "src/lib.rs": "673bb7f73f3cfaa86f5e86fad5d6f2dee07ec4ddc004253e94e83db8b3c4e588",
+        "src/item_page.sql": "21ac2258cf3ee5d2d04c919237d2bbd26ea60108b32ea3fe23c48834e76fb696",
+        "src/sql/contents.sql": "6dd38332eaca31963973a373e37a55e92ad181b142502c7d78faaa369164d125",
+        "src/sql/included_in.sql": "b2437c7376b0494fe6389c3aa408b1881e1885b56c30a9d1b83544345028a613",
+        "src/sql/listing_window.sql": "6121a4edcc04024bb1a85723b6cc3f9048a3a007a01f27bb57b74f2760daa065",
+        "src/sql/market_summary.sql": "b2a8bf5d2f01e5d891dd105dccbe14e7695e3b3575bc58302394aad98e479c3d",
+        "src/sql/offer_window.sql": "2d7469c84992c47c5a8037250344c6370784e9a6e12c7164165fec7f3884847d",
+        "src/sql/product_listings.sql": "7e64d683ebb3e9b291c104e8e2fe68ced881aea73d4525b2247ab21586da1aaf",
+        "src/sql/product_offers.sql": "876a1f4b05400232bf546f8ecc8274cf981b1922baaf35791ea7b68ac39798a6",
+      },
+      consumers: {
+        "src/postgres.rs": "75cdb7f34beadeac5492bcc2bc5916b1c264daa4ab2055680f37e7e0f45b695f",
+        "examples/native_item_page_parity.rs": "486c5981a000b7380669cca725cf574aee612c415fbdbf7c24ddcab76008b1b3",
+      },
+      adapterTarget: false,
+    },
+  ],
   adapterManifest: "aea224a95129819a2116a7fec657974a70dc71fd0e5e9f0bd8fe05efea3ac295",
   adapters: {
     "src/lib.rs": "57533f9f715d8e5eeef937531aa410c69fc5dab77e7c9e26c80f3de7a3fb70ed",
@@ -140,8 +168,8 @@ function markRustBindings(files) {
     if (digest === nativeProof.ownerManifest) {
       const source = files.get(path.posix.join(dir, "src/lib.rs"));
       if (rustDigest(source) === nativeProof.owner) owners.push({ file, source, dir });
-    } else if (digest === nativeProof.consumerManifest) {
-      consumers.push({ file, dir });
+    } else if (nativeProof.readers.some((reader) => reader.manifest === digest)) {
+      consumers.push({ file, dir, reader: nativeProof.readers.find((reader) => reader.manifest === digest) });
     } else if (digest === nativeProof.adapterManifest) {
       adapters.push({ file, dir });
     }
@@ -151,22 +179,25 @@ function markRustBindings(files) {
   owner.source.rustClass = "rust-validated-seam-owner";
   owner.file.rustClass = "rust-bound-manifest";
   const boundReaders = new Set();
-  for (const { file, dir } of consumers) {
+  for (const { file, dir, reader } of consumers) {
     // Only parse this declaration in an exact, recognized Cargo manifest.
     // A crate named like the trust owner is not proof of a binding to it.
     const dependency = /^chase-sets-managed-postgres = \{ path = "([^"]+)"/mu.exec(file.text)?.[1];
     if (!dependency || path.posix.normalize(path.posix.join(dir, dependency)) !== owner.dir) continue;
     // Both consumers execute statements defined in the library, not at their call sites.
-    if (rustDigest(files.get(path.posix.join(dir, "src/lib.rs"))) !== nativeProof.consumerSql) continue;
+    const statementsIntact = Object.entries(reader.statements).every(
+      ([target, expected]) => rustDigest(files.get(path.posix.join(dir, target))) === expected,
+    );
+    if (!statementsIntact) continue;
     let complete = true;
-    for (const [target, expected] of Object.entries(nativeProof.consumers)) {
+    for (const [target, expected] of Object.entries(reader.consumers)) {
       const source = files.get(path.posix.join(dir, target));
       if (rustDigest(source) === expected) source.rustClass = "rust-validated-seam-consumer";
       else complete = false;
     }
     if (complete) {
       file.rustClass = "rust-bound-manifest";
-      boundReaders.add(dir);
+      if (reader.adapterTarget) boundReaders.add(dir);
     }
   }
   for (const { file, dir } of adapters) {
