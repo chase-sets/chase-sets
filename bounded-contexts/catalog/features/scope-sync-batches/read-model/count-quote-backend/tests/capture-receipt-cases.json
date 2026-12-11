@@ -1,0 +1,616 @@
+{
+  "full": {
+    "schemaVersion": "scope-sync-count-lifecycle/v1",
+    "attribution": {
+      "dispatchId": "synthetic-dispatch",
+      "runnerRunId": "300",
+      "runnerRunAttempt": 1,
+      "runnerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "packetHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "reviewReceiptHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "phases": [
+        {
+          "phase": "admission",
+          "startedAt": "2026-10-13T08:02:00.000Z",
+          "endedAt": "2026-10-13T08:02:05.000Z"
+        },
+        {
+          "phase": "baseline",
+          "startedAt": "2026-10-13T08:02:05.000Z",
+          "endedAt": "2026-10-13T08:02:07.000Z"
+        },
+        {
+          "phase": "quote",
+          "startedAt": "2026-10-13T08:02:10.000Z",
+          "endedAt": "2026-10-13T08:02:40.000Z"
+        },
+        {
+          "phase": "acquisition",
+          "startedAt": "2026-10-13T08:03:00.000Z",
+          "endedAt": "2026-10-13T08:03:05.000Z"
+        },
+        {
+          "phase": "preview",
+          "startedAt": "2026-10-13T08:04:00.000Z",
+          "endedAt": "2026-10-13T08:04:30.000Z"
+        },
+        {
+          "phase": "pre-confirm",
+          "startedAt": "2026-10-13T08:05:00.000Z",
+          "endedAt": "2026-10-13T08:05:30.000Z"
+        },
+        {
+          "phase": "freeze",
+          "startedAt": "2026-10-13T08:05:30.000Z",
+          "endedAt": "2026-10-13T08:06:00.000Z"
+        }
+      ]
+    },
+    "authority": {
+      "dispatchId": "synthetic-dispatch",
+      "dispatchedAt": "2026-10-13T08:00:00.000Z",
+      "packetHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "runnerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "review": {
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "receiptHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "dispatchId": "synthetic-review"
+      },
+      "budget": {
+        "withinAllowance": true,
+        "remainingCredits": 30,
+        "unreflectedCredits": 3,
+        "reservedCredits": 2,
+        "observedAt": "2026-10-13T08:00:00.000Z",
+        "countCap": 2,
+        "usageCap": 9,
+        "totalCap": 11,
+        "periodReserve": {
+          "runId": "synthetic-dispatch",
+          "startsAt": "2026-01-01T00:00:00.000Z",
+          "endsAt": "2027-01-01T00:00:00.000Z",
+          "observedAt": "2026-10-13T08:00:00.000Z",
+          "credits": 0
+        }
+      },
+      "deployment": {
+        "environment": "staging",
+        "runId": "100",
+        "attempt": 1,
+        "jobId": "200",
+        "jobName": "Deploy Staging",
+        "stepNumber": 35,
+        "stepName": "Deploy staging Kubernetes release",
+        "conclusion": "success",
+        "startedAt": "2026-10-13T07:40:00.000Z",
+        "completedAt": "2026-10-13T07:45:00.000Z",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "logSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "logDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "pods": {
+        "observedAt": "2026-10-13T08:01:00.000Z",
+        "adminReplicas": 1,
+        "apiReplicas": 2,
+        "ready": [
+          {
+            "component": "admin",
+            "image": "registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "imageId": "docker-pullable://registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          {
+            "component": "api",
+            "image": "registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "imageId": "docker-pullable://registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          {
+            "component": "api",
+            "image": "registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "imageId": "docker-pullable://registry.example.invalid/synthetic/platform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+      "collection": {
+        "collectedAt": "2026-10-13T08:01:30.000Z",
+        "outcome": "bound",
+        "reason": null,
+        "binding": {
+          "runId": "100",
+          "attempt": 1,
+          "jobId": "200",
+          "stepNumber": 35,
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "createdFrom": "2026-09-08T07:40:00.000Z",
+        "runCount": 4,
+        "attemptCount": 4,
+        "jobCount": 9,
+        "pageCount": 13,
+        "definitionCount": 3,
+        "nonMutatingJobCount": 5
+      }
+    },
+    "startedAt": "2026-10-13T08:02:00.000Z",
+    "frozenAt": "2026-10-13T08:06:00.000Z",
+    "selection": {
+      "scopeRecordId": "synthetic-scope",
+      "accountRevision": "synthetic-account-revision",
+      "productDomain": "one-piece",
+      "parentValue": "OP01",
+      "languageCode": "en"
+    },
+    "access": {
+      "originHost": "admin.staging.chasesets.com",
+      "role": "platform-admin",
+      "permissions": ["catalog.view", "catalog.manage"],
+      "ownerMatch": true,
+      "checkedAt": "2026-10-13T08:02:01.000Z"
+    },
+    "units": [
+      {
+        "unitKey": "scrydex:one-piece:set:reference-data",
+        "profileKey": "synthetic-set",
+        "profileVersion": "synthetic-1",
+        "mappingId": "synthetic-mapping-0",
+        "mappingVersion": "2026-10-13T07:00:00.000Z",
+        "setCoordinate": "OP01",
+        "estimate": 1,
+        "blockers": []
+      },
+      {
+        "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+        "profileKey": "synthetic-cards",
+        "profileVersion": "synthetic-1",
+        "mappingId": "synthetic-mapping-1",
+        "mappingVersion": "2026-10-13T07:00:00.000Z",
+        "setCoordinate": "OP01",
+        "estimate": 2,
+        "blockers": []
+      },
+      {
+        "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+        "profileKey": "synthetic-sealed",
+        "profileVersion": "synthetic-1",
+        "mappingId": "synthetic-mapping-2",
+        "mappingVersion": "2026-10-13T07:00:00.000Z",
+        "setCoordinate": "OP01",
+        "estimate": 1,
+        "blockers": []
+      }
+    ],
+    "notices": {
+      "initial": {
+        "at": "2026-10-13T08:02:08.000Z",
+        "fingerprint": "9999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "final": {
+        "at": "2026-10-13T08:02:45.000Z",
+        "fingerprint": "8888888888888888888888888888888888888888888888888888888888888888",
+        "readBackAt": "2026-10-13T08:02:46.000Z",
+        "readBackFingerprint": "8888888888888888888888888888888888888888888888888888888888888888"
+      },
+      "approvalAt": "2026-10-13T08:03:00.000Z"
+    },
+    "quote": {
+      "quoteId": "00000000-0000-4000-8000-000000000001",
+      "fingerprint": "7777777777777777777777777777777777777777777777777777777777777777",
+      "state": "complete",
+      "membershipFingerprint": "6666666666666666666666666666666666666666666666666666666666666666",
+      "authorityFingerprint": "5555555555555555555555555555555555555555555555555555555555555555",
+      "expiresAt": "2026-10-13T08:12:10.000Z",
+      "queries": [
+        {
+          "environment": "staging",
+          "accountRevision": "synthetic-account-revision",
+          "providerKey": "scrydex",
+          "productDomain": "one-piece",
+          "profileKey": "synthetic-cards",
+          "profileVersion": "synthetic-1",
+          "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+          "kind": "cards",
+          "languageCode": "en",
+          "parentValue": "OP01",
+          "requestFingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        {
+          "environment": "staging",
+          "accountRevision": "synthetic-account-revision",
+          "providerKey": "scrydex",
+          "productDomain": "one-piece",
+          "profileKey": "synthetic-sealed",
+          "profileVersion": "synthetic-1",
+          "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+          "kind": "sealed",
+          "languageCode": "en",
+          "parentValue": "OP01",
+          "requestFingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "missingKinds": ["cards", "sealed"],
+      "reusedKinds": [],
+      "plannedCredits": 2,
+      "cap": 2,
+      "perKindBound": 1
+    },
+    "usage": {
+      "bootstrap": "skipped",
+      "creditState": "available",
+      "totalCredits": 1000,
+      "remainingCredits": 100,
+      "usedCredits": 900,
+      "observedAt": "2026-10-13T08:01:00.000Z",
+      "ageMs": 120000,
+      "providerUpdatedAt": null,
+      "lagCategory": "documented-window",
+      "unreflectedCredits": 2,
+      "reservedCredits": 2,
+      "additionalUsageCredits": 0,
+      "persisted": true
+    },
+    "acquisitions": [
+      {
+        "evidence": {
+          "query": {
+            "environment": "staging",
+            "accountRevision": "synthetic-account-revision",
+            "providerKey": "scrydex",
+            "productDomain": "one-piece",
+            "profileKey": "synthetic-cards",
+            "profileVersion": "synthetic-1",
+            "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+            "kind": "cards",
+            "languageCode": "en",
+            "parentValue": "OP01",
+            "requestFingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "validationKind": "page-1-count",
+          "sourceId": "synthetic-cards-debit",
+          "totalCount": 121,
+          "pageSize": 100,
+          "returnedPage": 1,
+          "returnedItemCount": 100,
+          "observedAt": "2026-10-13T08:03:01.500Z",
+          "expiresAt": "2026-10-13T08:18:01.500Z"
+        },
+        "debitId": "synthetic-cards-debit",
+        "quoteId": "00000000-0000-4000-8000-000000000001",
+        "kind": "cards",
+        "debitedAt": "2026-10-13T08:03:00.500Z",
+        "credits": 1,
+        "outcome": "complete",
+        "reused": false,
+        "priorReceiptHash": null,
+        "method": "GET"
+      }
+    ],
+    "consumption": [
+      {
+        "phase": "preview",
+        "requestId": "synthetic-preview-request",
+        "kind": "cards",
+        "query": {
+          "environment": "staging",
+          "accountRevision": "synthetic-account-revision",
+          "providerKey": "scrydex",
+          "productDomain": "one-piece",
+          "profileKey": "synthetic-cards",
+          "profileVersion": "synthetic-1",
+          "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+          "kind": "cards",
+          "languageCode": "en",
+          "parentValue": "OP01",
+          "requestFingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "source": {
+          "query": {
+            "environment": "staging",
+            "accountRevision": "synthetic-account-revision",
+            "providerKey": "scrydex",
+            "productDomain": "one-piece",
+            "profileKey": "synthetic-cards",
+            "profileVersion": "synthetic-1",
+            "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+            "kind": "cards",
+            "languageCode": "en",
+            "parentValue": "OP01",
+            "requestFingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "validationKind": "page-1-count",
+          "sourceId": "synthetic-cards-debit",
+          "totalCount": 121,
+          "pageSize": 100,
+          "returnedPage": 1,
+          "returnedItemCount": 100,
+          "observedAt": "2026-10-13T08:03:01.500Z",
+          "expiresAt": "2026-10-13T08:18:01.500Z"
+        },
+        "readAt": "2026-10-13T08:04:10.000Z",
+        "ageMs": 68500,
+        "pages": 2,
+        "estimate": 2,
+        "planFingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    ],
+    "sends": [
+      {
+        "sequence": 1,
+        "phase": "acquisition",
+        "requestId": "synthetic-acquisition-request",
+        "category": "cards",
+        "usage": null,
+        "requestFingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "debitedAt": "2026-10-13T08:03:01.000Z",
+        "respondedAt": "2026-10-13T08:03:01.500Z",
+        "status": 200,
+        "outcome": "response"
+      },
+      {
+        "sequence": 1,
+        "phase": "acquisition",
+        "requestId": "synthetic-acquisition-request",
+        "category": "cards",
+        "usage": null,
+        "requestFingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "debitedAt": "2026-10-13T08:03:01.000Z",
+        "respondedAt": "2026-10-13T08:03:01.500Z",
+        "status": 200,
+        "outcome": "response"
+      }
+    ],
+    "accounting": {
+      "possibleSends": {
+        "bootstrap": 0,
+        "acquisition": 2,
+        "preview": 3,
+        "pre-confirm": 3,
+        "other": 0
+      },
+      "total": 8,
+      "debitedCountCredits": 2,
+      "plannedMaximumCredits": 10
+    },
+    "preConfirm": {
+      "comparedFingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "currentFingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "eligible": true,
+      "refusal": null,
+      "blockers": [],
+      "effectsCapability": false
+    },
+    "effects": {
+      "baseline": {
+        "at": "2026-10-13T08:02:06.000Z",
+        "batches": 4,
+        "reservations": 1,
+        "jobs": 9,
+        "enqueues": 9,
+        "imports": 3
+      },
+      "final": {
+        "at": "2026-10-13T08:06:00.000Z",
+        "batches": 4,
+        "reservations": 1,
+        "jobs": 9,
+        "enqueues": 9,
+        "imports": 3
+      },
+      "complete": true
+    },
+    "freezeCollection": {
+      "collectedAt": "2026-10-13T08:06:00.000Z",
+      "outcome": "bound",
+      "reason": null,
+      "binding": {
+        "runId": "100",
+        "attempt": 1,
+        "jobId": "200",
+        "stepNumber": 35,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "createdFrom": "2026-09-08T07:40:00.000Z",
+      "runCount": 4,
+      "attemptCount": 4,
+      "jobCount": 9,
+      "pageCount": 13,
+      "definitionCount": 3,
+      "nonMutatingJobCount": 5
+    },
+    "stopReasons": [],
+    "classification": {
+      "verdict": "CONFORMING",
+      "reasons": [],
+      "acceptance": {
+        "9431-ac7": {
+          "verdict": "CONFORMING",
+          "reasons": []
+        },
+        "9424-ac5": {
+          "verdict": "CONFORMING",
+          "reasons": []
+        }
+      }
+    }
+  },
+  "stop": {
+    "schemaVersion": "scope-sync-count-lifecycle-stop/v1",
+    "attribution": {
+      "dispatchId": "synthetic-dispatch",
+      "runnerRunId": "300",
+      "runnerRunAttempt": 1,
+      "runnerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "packetHash": null,
+      "reviewReceiptHash": null,
+      "phases": [
+        {
+          "phase": "admission",
+          "startedAt": "2026-10-13T08:02:00.000Z",
+          "endedAt": "2026-10-13T08:02:01.000Z"
+        }
+      ]
+    },
+    "stoppedAt": "2026-10-13T08:02:01.000Z",
+    "phase": "admission",
+    "reason": "authority-unbound",
+    "evidence": {},
+    "classification": {
+      "verdict": "INCOMPLETE",
+      "reasons": ["authority-unbound"],
+      "acceptance": {
+        "9431-ac7": {
+          "verdict": "INCOMPLETE",
+          "reasons": ["authority-unbound"]
+        },
+        "9424-ac5": {
+          "verdict": "INCOMPLETE",
+          "reasons": ["authority-unbound"]
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "full lifecycle shape",
+      "accepted": true
+    },
+    {
+      "name": "early stop permits no evidence",
+      "accepted": true,
+      "stop": true
+    },
+    {
+      "name": "early stop permits one real section",
+      "accepted": true,
+      "stop": true,
+      "copy": ["quote"]
+    },
+    {
+      "name": "full receipt read does not reclassify evidence",
+      "accepted": true,
+      "set": [["/classification/verdict", "FAILED"]]
+    },
+    {
+      "name": "early stop may omit dispatch and review authority",
+      "accepted": true,
+      "stop": true,
+      "set": [
+        ["/attribution/dispatchId", null],
+        ["/attribution/packetHash", null],
+        ["/attribution/reviewReceiptHash", null]
+      ]
+    },
+    {
+      "name": "unknown receipt version",
+      "accepted": false,
+      "set": [["/schemaVersion", "scope-sync-count-lifecycle/v2"]]
+    },
+    {
+      "name": "full receipt requires freeze collection",
+      "accepted": false,
+      "remove": ["/freezeCollection"]
+    },
+    {
+      "name": "full receipt does not admit arbitrary data",
+      "accepted": false,
+      "set": [["/extra", "unexpected"]]
+    },
+    {
+      "name": "full attribution cannot borrow stop nullability",
+      "accepted": false,
+      "set": [["/attribution/dispatchId", null]]
+    },
+    {
+      "name": "stopped receipt rejects unknown stop reason",
+      "accepted": false,
+      "set": [["/reason", "unknown"]],
+      "stop": true
+    },
+    {
+      "name": "partial evidence still rejects unknown fields",
+      "accepted": false,
+      "set": [["/evidence/unknown", true]],
+      "stop": true
+    },
+    {
+      "name": "partial evidence still validates the supplied section",
+      "accepted": false,
+      "set": [["/evidence/quote/cap", 3]],
+      "stop": true,
+      "copy": ["quote"]
+    },
+    {
+      "name": "nested stop evidence attribution is full, not nullable",
+      "accepted": false,
+      "set": [["/evidence/attribution/dispatchId", null]],
+      "stop": true,
+      "copy": ["attribution"]
+    },
+    {
+      "name": "malformed deployment collection binding",
+      "accepted": false,
+      "set": [["/freezeCollection/binding/jobId", "01"]]
+    },
+    {
+      "name": "usage age bounded at fifteen minutes",
+      "accepted": false,
+      "set": [["/usage/ageMs", 900001]]
+    },
+    {
+      "name": "exact number of access permissions",
+      "accepted": false,
+      "set": [["/access/permissions", ["catalog.view"]]]
+    },
+    {
+      "name": "staging origin cannot be replaced",
+      "accepted": false,
+      "set": [["/access/originHost", "admin.example.com"]]
+    },
+    {
+      "name": "quote query retains the correct kind unit",
+      "accepted": false,
+      "set": [["/quote/queries/0/unitKey", "scrydex:one-piece:sealed-product:source-observation-import"]]
+    },
+    {
+      "name": "acquisition must have page one evidence",
+      "accepted": false,
+      "set": [["/acquisitions/0/evidence/validationKind", "complete-cache"]]
+    },
+    {
+      "name": "acquisition requires both page facts",
+      "accepted": false,
+      "remove": ["/acquisitions/0/evidence/returnedPage"]
+    },
+    {
+      "name": "nullable send status but never non HTTP status",
+      "accepted": false,
+      "set": [["/sends/0/status", 600]]
+    },
+    {
+      "name": "bounded sends in accounting",
+      "accepted": false,
+      "set": [["/accounting/possibleSends/preview", 12]]
+    },
+    {
+      "name": "nonzero pages when present",
+      "accepted": false,
+      "set": [["/consumption/0/pages", 0]]
+    },
+    {
+      "name": "pre-confirm cannot enable effects",
+      "accepted": false,
+      "set": [["/preConfirm/effectsCapability", true]]
+    },
+    {
+      "name": "effect counts cannot be negative",
+      "accepted": false,
+      "set": [["/effects/final/jobs", -1]]
+    },
+    {
+      "name": "classification names both exact acceptance rows",
+      "accepted": false,
+      "set": [["/classification/acceptance/9424-ac5/verdict", "PASS"]]
+    }
+  ]
+}

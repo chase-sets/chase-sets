@@ -1,0 +1,239 @@
+{
+  "at": "2024-02-28T23:55:00.123Z",
+  "before": {
+    "schemaVersion": 1,
+    "runId": "00000000-0000-4000-8000-000000000040",
+    "ownerHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "admittedAt": "2024-02-28T23:55:00.123Z",
+    "expiresAt": "2024-02-29T00:10:00.123Z",
+    "status": "open",
+    "scopeRecordId": "scope-synthetic-op01",
+    "host": {
+      "fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "dispatchId": "synthetic-dispatch",
+      "packetHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "runnerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "deployment": {
+        "runId": "100",
+        "jobId": "200",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "netCredits": 25
+    },
+    "phases": ["baseline", "bootstrap"],
+    "request": {
+      "requestId": "00000000-0000-4000-8000-000000000041",
+      "phase": "bootstrap"
+    },
+    "sends": [],
+    "baseline": {
+      "recordedAt": "2024-02-28T23:55:00.123Z",
+      "selection": {
+        "scopeRecordId": "scope-synthetic-op01",
+        "scopeRecordVersion": "2024-02-28T23:55:00.123Z",
+        "accountRevision": "fixture",
+        "productDomain": "one-piece",
+        "parentValue": "OP01",
+        "languageCode": "en"
+      },
+      "units": [
+        {
+          "unitKey": "scrydex:one-piece:set:reference-data",
+          "profileKey": "fixture",
+          "profileVersion": "1",
+          "mappingId": "mapping-0",
+          "mappingVersion": "2024-02-28T23:55:00.123Z",
+          "setCoordinate": "OP01"
+        },
+        {
+          "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+          "profileKey": "fixture",
+          "profileVersion": "1",
+          "mappingId": "mapping-1",
+          "mappingVersion": "2024-02-28T23:55:00.123Z",
+          "setCoordinate": "OP01"
+        },
+        {
+          "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+          "profileKey": "fixture",
+          "profileVersion": "1",
+          "mappingId": "mapping-2",
+          "mappingVersion": "2024-02-28T23:55:00.123Z",
+          "setCoordinate": "OP01"
+        }
+      ],
+      "countAuthority": {
+        "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "headroom": 30,
+        "allowed": true
+      },
+      "effects": {
+        "at": "2024-02-28T23:55:00.123Z",
+        "batches": 0,
+        "reservations": 0,
+        "jobs": 0,
+        "enqueues": 0,
+        "imports": 0
+      }
+    },
+    "notice": {
+      "recordedAt": "2024-02-28T23:55:00.123Z",
+      "fingerprint": "e9810d1afec099ccdb467b8b9caf04f8b2537019e9100f198bcf01c710a31348",
+      "body": {
+        "kind": "initial",
+        "environment": "staging",
+        "selection": {
+          "scopeRecordId": "scope-synthetic-op01",
+          "scopeRecordVersion": "2024-02-28T23:55:00.123Z",
+          "accountRevision": "fixture",
+          "productDomain": "one-piece",
+          "parentValue": "OP01",
+          "languageCode": "en"
+        },
+        "host": {
+          "fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "dispatchId": "synthetic-dispatch",
+          "packetHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "runnerSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "deployment": {
+            "runId": "100",
+            "jobId": "200",
+            "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "netCredits": 25
+        },
+        "caps": {
+          "count": 2,
+          "usage": 9,
+          "total": 11,
+          "bootstrap": 1,
+          "preview": 4,
+          "preConfirm": 4,
+          "otherProviders": 0
+        },
+        "overage": "refused",
+        "countDebits": "separate-from-batch-reservation",
+        "baselineFingerprint": "4c2c800bb1044050363e61ae9bd1f4afca4eb4436e8a1e006cc2f9c0ab8a7ac3"
+      }
+    },
+    "usage": null,
+    "periodLedger": {
+      "plannedCredits": 10,
+      "decision": {
+        "admitted": true,
+        "reason": null,
+        "runId": "synthetic-dispatch",
+        "observedAt": "2024-02-28T23:55:00.123Z",
+        "period": {
+          "startsAt": "2024-02-01T00:00:00Z",
+          "endsAt": "2024-03-01T00:00:00Z",
+          "overageCreditsConsumed": 0
+        },
+        "consumedCredits": 0,
+        "unreflectedCredits": 0,
+        "plannedCredits": 10
+      },
+      "terminal": null
+    },
+    "authority": null,
+    "quote": null,
+    "quoteUsage": null,
+    "budget": null,
+    "quoteReadBackAt": null,
+    "finalNotice": null,
+    "approvalAt": null,
+    "acquisition": null,
+    "reads": [],
+    "windows": [
+      {
+        "phase": "baseline",
+        "startedAt": "2024-02-28T23:55:00.123Z",
+        "endedAt": "2024-02-28T23:55:00.123Z"
+      },
+      {
+        "phase": "bootstrap",
+        "startedAt": "2024-02-28T23:55:00.123Z",
+        "endedAt": null
+      }
+    ],
+    "frozenAt": null,
+    "seal": null,
+    "receipt": null
+  },
+  "debit": {
+    "sends": [
+      {
+        "sequence": 1,
+        "requestId": "00000000-0000-4000-8000-000000000041",
+        "phase": "bootstrap",
+        "category": "usage",
+        "usage": {
+          "purpose": "bootstrap"
+        },
+        "requestFingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "debitedAt": "2024-02-28T23:55:00.123Z",
+        "status": null,
+        "respondedAt": null
+      }
+    ]
+  },
+  "result": {
+    "sends": [
+      {
+        "sequence": 1,
+        "requestId": "00000000-0000-4000-8000-000000000041",
+        "phase": "bootstrap",
+        "category": "usage",
+        "usage": {
+          "purpose": "bootstrap"
+        },
+        "requestFingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "debitedAt": "2024-02-28T23:55:00.123Z",
+        "status": 204,
+        "respondedAt": "2024-02-28T23:55:00.123Z"
+      }
+    ]
+  },
+  "finish": {
+    "request": null,
+    "windows": [
+      {
+        "phase": "baseline",
+        "startedAt": "2024-02-28T23:55:00.123Z",
+        "endedAt": "2024-02-28T23:55:00.123Z"
+      },
+      {
+        "phase": "bootstrap",
+        "startedAt": "2024-02-28T23:55:00.123Z",
+        "endedAt": "2024-02-28T23:55:00.123Z"
+      }
+    ]
+  },
+  "stop": {
+    "status": "stopped",
+    "periodLedger": {
+      "plannedCredits": 10,
+      "decision": {
+        "admitted": true,
+        "reason": null,
+        "runId": "synthetic-dispatch",
+        "observedAt": "2024-02-28T23:55:00.123Z",
+        "period": {
+          "startsAt": "2024-02-01T00:00:00Z",
+          "endsAt": "2024-03-01T00:00:00Z",
+          "overageCreditsConsumed": 0
+        },
+        "consumedCredits": 0,
+        "unreflectedCredits": 0,
+        "plannedCredits": 10
+      },
+      "terminal": {
+        "outcome": "uncertain",
+        "at": "2024-02-28T23:55:00.123Z",
+        "unreflectedCredits": 1
+      }
+    }
+  }
+}

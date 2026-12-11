@@ -9,6 +9,11 @@ use chase_sets_identity_founders_cohort_worker::{
 #[path = "claim_parity/handback.rs"]
 mod handback;
 
+/// The probe never writes the account identifier. It checks that the native
+/// binding is exactly the input account and reports this fixed token instead;
+/// the parent binds its own copy of the account when it executes the statement.
+const ACCOUNT_IS_INPUT: &str = "account:input";
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--hand-back"] {
@@ -59,9 +64,12 @@ fn main() {
     let future = upsert_founder_claim(&event, async |sql, bindings| {
         let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
         let claim = bindings.claim;
+        if claim.account_id != account.as_str() {
+            return Err(());
+        }
         println!(
             "{sql}\t{}\t{}\t{}\t{}\t{}\t{}",
-            claim.account_id,
+            ACCOUNT_IS_INPUT,
             claim.founder_number,
             claim.qualifying_act_type,
             claim.qualifying_act_id,

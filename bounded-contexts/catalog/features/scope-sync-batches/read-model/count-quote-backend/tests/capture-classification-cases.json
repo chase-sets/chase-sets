@@ -1,0 +1,77 @@
+[
+  { "name": "full conforming control" },
+  { "name": "stop without fabricated evidence", "stop": true },
+  {
+    "name": "runner mismatch in authority",
+    "edits": [["/authority/review/head", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]
+  },
+  {
+    "name": "deployment log mismatch",
+    "edits": [["/authority/deployment/logSha", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]
+  },
+  { "name": "deployment order mismatch", "edits": [["/authority/deployment/completedAt", "2026-10-13T07:35:00.000Z"]] },
+  { "name": "wrong ready count", "edits": [["/authority/pods/apiReplicas", 3]] },
+  { "name": "stale observation", "edits": [["/authority/budget/observedAt", "2026-10-13T07:10:00.000Z"]] },
+  { "name": "insufficient dispatch budget", "edits": [["/authority/budget/remainingCredits", 0]] },
+  {
+    "name": "short discovery window in collector",
+    "edits": [["/authority/collection/createdFrom", "2026-10-01T00:00:00.000Z"]]
+  },
+  { "name": "collection step drift", "edits": [["/authority/collection/binding/stepNumber", 36]] },
+  { "name": "receipt attribution mismatch", "edits": [["/attribution/dispatchId", "another-dispatch"]] },
+  { "name": "capture elapsed too long", "edits": [["/frozenAt", "2026-10-13T08:30:00.000Z"]] },
+  { "name": "phase chronology", "edits": [["/attribution/phases/2/startedAt", "2026-10-13T08:00:00.000Z"]] },
+  { "name": "missing phase", "drop": ["/attribution/phases/1"] },
+  { "name": "stale notices", "edits": [["/notices/final/readBackAt", "2026-10-13T08:00:00.000Z"]] },
+  { "name": "duplicate access permissions", "edits": [["/access/permissions/1", "catalog.view"]] },
+  { "name": "foreign membership revision", "edits": [["/selection/accountRevision", "another-revision"]] },
+  { "name": "expired quote", "edits": [["/quote/expiresAt", "2026-10-13T08:01:00.000Z"]] },
+  {
+    "name": "unknown spend",
+    "edits": [
+      ["/usage/creditState", "unknown"],
+      ["/usage/remainingCredits", null]
+    ]
+  },
+  { "name": "balance above total", "edits": [["/usage/totalCredits", 0]] },
+  { "name": "remaining headroom", "edits": [["/usage/remainingCredits", 1]] },
+  { "name": "eligible with refusal", "edits": [["/preConfirm/refusal", "capture-stopped"]] },
+  { "name": "write attempt in planner", "edits": [["/sends/1/category", "other"]] },
+  { "name": "missing plan send", "drop": ["/sends/2"] },
+  { "name": "failed possible send", "edits": [["/sends/0/status", 503]] },
+  { "name": "send after freeze", "edits": [["/sends/0/respondedAt", "2026-10-13T08:08:00.000Z"]] },
+  { "name": "debit accounting", "edits": [["/accounting/debitedCountCredits", 0]] },
+  { "name": "unknown effects", "edits": [["/effects/complete", false]] },
+  { "name": "changed job effects", "edits": [["/effects/final/jobs", 900]] },
+  { "name": "effects observed before seal", "edits": [["/effects/final/at", "2026-10-13T08:03:00.000Z"]] },
+  { "name": "freeze deploy drift", "edits": [["/freezeCollection/binding/jobId", "201"]] },
+  {
+    "name": "changed confirmation proof",
+    "edits": [["/preConfirm/currentFingerprint", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"]]
+  },
+  { "name": "foreign debit projection", "edits": [["/acquisitions/0/debitId", "another-debit"]] },
+  { "name": "debit beyond expiry", "edits": [["/acquisitions/0/debitedAt", "2026-10-13T08:30:00.000Z"]] },
+  { "name": "missing writer acquisition", "drop": ["/acquisitions/0"] },
+  { "name": "fresh read pinned to wrong request", "edits": [["/consumption/0/requestId", "another-request"]] },
+  { "name": "read estimates wrong", "edits": [["/consumption/0/pages", 99]] },
+  { "name": "writer evidence total differs", "edits": [["/acquisitions/0/evidence/totalCount", 125]] },
+  {
+    "name": "cross-kind reason scopes",
+    "edits": [
+      ["/consumption/0/source", null],
+      ["/consumption/1/requestId", "other-request"]
+    ]
+  },
+  {
+    "name": "leak in otherwise shaped deployment label",
+    "edits": [["/authority/deployment/jobName", "not-logged Bearer synthetic"]]
+  },
+  { "name": "leak in nested key", "edits": [["/authority/sessionId", "test-only"]] },
+  { "name": "decoded Base64-auth marker", "edits": [["/stopReasons", ["basic YWJjZGVm"]]] },
+  { "name": "missing schema required field", "drop": ["/effects"] },
+  {
+    "name": "stop has impossible boundary",
+    "stop": true,
+    "edits": [["/evidence/frozenAt", "2026-10-13T08:30:00.000Z"]]
+  }
+]

@@ -402,6 +402,195 @@ it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted H
   expect(reads).toStrictEqual((actual as { reads: typeof reads }).reads);
 });
 
+const replayPath = fullPrefix + "job%2F%25+/events";
+const terminalJob = { ...observation, status: "completed", completed_at: terminalAt };
+function replayEvent(sequence: number, status: string, encoded = false) {
+  const snapshot = {
+    jobId: observation.job_id,
+    status,
+    action: "promote",
+    progress: { total: 2, completed: sequence },
+    reason: "persisted",
+    result: status === "failed" ? { requested: 2, promoted: 1, failed: 1 } : null,
+  };
+  return event(sequence, encoded ? JSON.stringify(snapshot) : snapshot);
+}
+
+function parseReplay(text: string) {
+  if (!text) return [];
+  expect(text.endsWith("\n\n")).toBe(true);
+  return text
+    .slice(0, -2)
+    .split("\n\n")
+    .map((frame) => {
+      const [, id, name, data] = /^id: (\d+)\nevent: ([^\n]+)\ndata: ([^\n]+)$/u.exec(frame) ?? [];
+      if (!id || !name || !data) throw new Error("Expected one Catalog SSE frame.");
+      return { sequence: Number(id), name, data: JSON.parse(data) as unknown };
+    });
+}
+
+const replayCases = [
+  {
+    name: "last event header wins and stops at the first terminal snapshot",
+    query: "cursor=5",
+    header: "observation:4",
+    replies: [[terminalJob], [replayEvent(5, "failed", true), replayEvent(6, "completed")]],
+    after: [4],
+    expectedIds: [5],
+  },
+  {
+    name: "first decoded query cursor is used",
+    query: "cur%73or=3&cursor=5",
+    replies: [[terminalJob], [replayEvent(4, "running"), replayEvent(5, "failed")]],
+    after: [3],
+    expectedIds: [4, 5],
+  },
+  {
+    name: "invalid nonempty header restarts instead of using the query",
+    query: "cursor=5",
+    header: "invalid",
+    replies: [[terminalJob], [replayEvent(3, "running"), replayEvent(5, "failed")]],
+    after: [0],
+    expectedIds: [3, 5],
+  },
+  {
+    name: "already consumed terminal history closes without a frame",
+    query: "cursor=5",
+    replies: [[terminalJob], [], [terminalJob]],
+    after: [5],
+    expectedIds: [],
+  },
+  {
+    name: "backpressure uses the current snapshot at the end of the page",
+    query: "",
+    replies: [
+      [terminalJob],
+      Array.from({ length: 100 }, (_, n) => replayEvent(n + 1, "running")),
+      Array.from({ length: 100 }, (_, n) => replayEvent(n + 101, "running")),
+      Array.from({ length: 54 }, (_, n) => replayEvent(n + 201, "running")),
+      [terminalJob],
+    ],
+    after: [0, 100, 200],
+    expectedIds: [...Array.from({ length: 250 }, (_, n) => n + 1), 254],
+    sync: true,
+  },
+];
+
+type ReplayRead = { sql: string; parameters: readonly unknown[] };
+type ReplayWire = {
+  status: number;
+  media: string | null;
+  cache: string | null;
+  connection: string | null;
+  body: string;
+  reads: ReplayRead[];
+};
+
+function recordedReplies(replies: readonly (readonly Record<string, unknown>[])[], reads: ReplayRead[]): PgQueryable {
+  return {
+    async query<Row>(sql: string, parameters: readonly unknown[] = []) {
+      const rows = replies[reads.push({ sql, parameters }) - 1];
+      if (!rows) throw new Error("Unexpected Catalog replay read.");
+      return { rows: rows as unknown as Row[], rowCount: rows.length };
+    },
+  };
+}
+
+function sameReplayReads(rust: readonly ReplayRead[], hono: readonly ReplayRead[]) {
+  const tokens = (reads: readonly ReplayRead[]) =>
+    reads.map(({ sql, parameters }) => ({ sql: sql.trim().split(/\s+/u), parameters }));
+  expect(tokens(rust)).toStrictEqual(tokens(hono));
+}
+
+async function incumbentReplay(entry: (typeof replayCases)[number]) {
+  const path = entry.query ? replayPath + "?" + entry.query : replayPath;
+  const headers = { ...spoofed, ...(entry.header ? { "last-event-id": entry.header } : {}) };
+  const reads: ReplayRead[] = [];
+  const original = await catalogMount(recordedReplies(entry.replies, reads)).request(path, { headers });
+  const expectedFrames = parseReplay(await original.text());
+  expect(original.status).toBe(200);
+  expect(expectedFrames.map(({ sequence }) => sequence)).toStrictEqual(entry.expectedIds);
+  if (entry.sync) {
+    expect(expectedFrames.at(-1)).toMatchObject({
+      name: "sync.required",
+      data: { kind: "sync.required", reason: "replay-backpressure", snapshot: { status: "completed" } },
+    });
+  }
+  expect(original.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+  expect(original.headers.get("cache-control")).toBe("no-store");
+  expect(reads).toHaveLength(entry.replies.length);
+  expect(reads.filter(({ parameters }) => parameters.length === 2).map(({ parameters }) => parameters)).toStrictEqual(
+    entry.after.map((sequence) => [observation.job_id, sequence]),
+  );
+  return { path, original, expectedFrames, reads };
+}
+
+it.each(replayCases)("mounts Catalog replay from raw Hono rows: $name", async (entry) => {
+  await incumbentReplay(entry);
+});
+
+it.skipIf(!binary).each(replayCases)("matches mounted Catalog replay in Corten: $name", async (entry) => {
+  if (!binary) throw new Error("Expected an exact local Corten probe.");
+  const { path, original, expectedFrames, reads } = await incumbentReplay(entry);
+  const actual = executeBulkProbe(binary, {
+    mode: "events",
+    method: "GET",
+    path,
+    owner: context,
+    permissions: ["catalog.view"],
+    lastEventId: entry.header,
+    replies: entry.replies,
+  }) as ReplayWire;
+  expect(actual.status).toBe(original.status);
+  expect(actual.media).toBe(original.headers.get("content-type"));
+  expect(actual.cache).toBe(original.headers.get("cache-control"));
+  expect(actual.connection).toBe(original.headers.get("connection"));
+  expect(parseReplay(actual.body)).toStrictEqual(expectedFrames);
+  sameReplayReads(actual.reads, reads);
+});
+
+const replayRefusals = [
+  { name: "anonymous with spoofed headers", status: 401, permissions: [], anonymous: true, replies: [] },
+  { name: "manage-only permission", status: 403, permissions: ["catalog.manage"], replies: [] },
+  { name: "absent", status: 404, replies: [[]] },
+  { name: "foreign", status: 404, replies: [[foreign]] },
+  { name: "Merge Candidate family", status: 404, replies: [[{ ...candidate, job_id: observation.job_id }]] },
+];
+
+async function incumbentRefusal(entry: (typeof replayRefusals)[number]) {
+  const reads: ReplayRead[] = [];
+  const permissions = entry.permissions ?? ["catalog.view"];
+  const actor = entry.anonymous ? null : { ...viewOnlyActor, permissions };
+  const original = await catalogMount(recordedReplies(entry.replies, reads), actor).request(replayPath, {
+    headers: spoofed,
+  });
+  expect(original.status).toBe(entry.status);
+  expect(reads).toHaveLength(entry.replies.length);
+  expect(reads.every(({ parameters }) => parameters.length === 1)).toBe(true);
+  return { original, permissions, reads };
+}
+
+it.each(replayRefusals)("refuses Catalog history in Hono: $name", async (entry) => {
+  await incumbentRefusal(entry);
+});
+
+it.skipIf(!binary).each(replayRefusals)("matches Catalog history refusals in Corten: $name", async (entry) => {
+  if (!binary) throw new Error("Expected an exact local Corten probe.");
+  const { original, permissions, reads } = await incumbentRefusal(entry);
+  const actual = executeBulkProbe(binary, {
+    mode: "events",
+    method: "GET",
+    path: replayPath,
+    owner: entry.anonymous ? null : context,
+    permissions,
+    replies: entry.replies,
+  }) as ReplayWire;
+  expect(actual.status).toBe(original.status);
+  expect(actual.media?.split(";")[0]).toBe("application/json");
+  expect(JSON.parse(actual.body)).toStrictEqual(await original.json());
+  sameReplayReads(actual.reads, reads);
+});
+
 it("does not fall back to the old reader if the selected transport fails", async () => {
   const reader = vi.fn<SourceObservationBulkJobReader>(async () => {
     throw new Error("Selected transport failed.");

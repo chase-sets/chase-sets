@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::io::{self, BufRead, Read, Write};
 
 use chase_sets_bounded_context_runtime::{
@@ -19,6 +20,15 @@ const LEASE: ApplicationLease<'static> = ApplicationLease {
 };
 
 type WireError = &'static str;
+
+/// The fixture never writes the account identifier. The claim step checks the
+/// native binding against the account in the event payload the parent sent and
+/// reports this fixed token; the parent binds its own expected account.
+const ACCOUNT_IS_PAYLOAD: &str = "account:payload";
+
+thread_local! {
+    static PAYLOAD_ACCOUNT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
 
 pub async fn replay_one_claim() -> Result<(), WireError> {
     let result = run_claim_pass(
@@ -95,6 +105,12 @@ impl FounderClaimSource for Source {
             ],
         );
         let mut row = reply_json("event")?;
+        let account = row
+            .pointer("/payload/accountId")
+            .and_then(Value::as_str)
+            .ok_or("missing payload account")?
+            .to_owned();
+        PAYLOAD_ACCOUNT.with_borrow_mut(|stored| *stored = Some(account));
         Ok(vec![FounderClaimPgRow {
             event_id: string_field(&row, "event_id")?.into(),
             stream_id: string_field(&row, "stream_id")?.into(),
@@ -285,11 +301,15 @@ impl SubscriptionApplicationTransaction<OwnedFounderCohortEvent> for Target {
         event: &OwnedFounderCohortEvent,
     ) -> Result<SubscriptionHandlerProgress, Self::Error> {
         upsert_founder_claim(event, async |statement, b| {
+            PAYLOAD_ACCOUNT
+                .with_borrow(|account| account.as_deref() == Some(b.claim.account_id))
+                .then_some(())
+                .ok_or("claim account differs from the event payload")?;
             sql(
                 "claim",
                 statement,
                 &[
-                    b.claim.account_id,
+                    ACCOUNT_IS_PAYLOAD,
                     &b.claim.founder_number.to_string(),
                     b.claim.qualifying_act_type,
                     b.claim.qualifying_act_id,

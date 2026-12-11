@@ -1,0 +1,94 @@
+{
+  "base": {
+    "snapshot": {
+      "allowance": 100000,
+      "balance": 50056,
+      "observedAt": "2026-10-13T08:02:00.000Z",
+      "period": {
+        "startsAt": "2026-10-01T00:00:00.000Z",
+        "endsAt": "2026-11-01T00:00:00.000Z",
+        "overageCreditsConsumed": 0
+      }
+    },
+    "reserve": {
+      "runId": "fixture",
+      "startsAt": "2026-10-01T00:00:00.000Z",
+      "endsAt": "2026-11-01T00:00:00.000Z",
+      "observedAt": "2026-10-13T08:02:00.000Z",
+      "credits": 50
+    },
+    "durableCredits": 5,
+    "plannedCredits": 1,
+    "runId": "fixture",
+    "now": "2026-10-13T08:02:00.000Z"
+  },
+  "cases": [
+    { "name": "exact cap", "expected": [true, 49944, 55] },
+    { "name": "one over", "input": { "plannedCredits": 2 }, "expected": [false, 49944, 55] },
+    {
+      "name": "zero sends still over cap",
+      "input": { "durableCredits": 7, "plannedCredits": 0 },
+      "expected": [false, 49944, 57]
+    },
+    {
+      "name": "freshness is inclusive across an ISO offset",
+      "snapshot": { "observedAt": "2026-10-13T08:47:00+01:00" },
+      "expected": [true, 49944, 55]
+    },
+    {
+      "name": "minute-only observation is not accepted",
+      "snapshot": { "observedAt": "2026-10-13T07:47Z" },
+      "invalidObservation": true,
+      "expected": [false, null, 55]
+    },
+    {
+      "name": "snapshot one millisecond too old",
+      "snapshot": { "observedAt": "2026-10-13T07:46:59.999Z" },
+      "expected": [false, null, 55]
+    },
+    {
+      "name": "reserve from the future",
+      "reserve": { "observedAt": "2026-10-13T08:02:00.001Z" },
+      "expected": [false, 49944, null]
+    },
+    { "name": "wrong run", "reserve": { "runId": "different" }, "expected": [false, 49944, null] },
+    {
+      "name": "same instant is not same period string",
+      "reserve": { "startsAt": "2026-10-01T01:00:00.000+01:00" },
+      "expected": [false, 49944, null]
+    },
+    { "name": "unknown reserve", "reserve": { "credits": null }, "expected": [false, 49944, null] },
+    { "name": "extra reserve data", "reserve": { "unexpected": true }, "expected": [false, 49944, null] },
+    { "name": "unknown durable commitments", "input": { "durableCredits": null }, "expected": [false, 49944, null] },
+    {
+      "name": "unsafe unreflected sum",
+      "input": { "durableCredits": 9007199254740991 },
+      "expected": [false, 49944, null]
+    },
+    { "name": "missing retained period", "snapshot": { "period": null }, "expected": [false, null, null] },
+    {
+      "name": "period end is exclusive",
+      "snapshot": {
+        "period": {
+          "startsAt": "2026-10-01T00:00:00.000Z",
+          "endsAt": "2026-10-13T08:02:00.000Z",
+          "overageCreditsConsumed": 0
+        }
+      },
+      "reserve": { "endsAt": "2026-10-13T08:02:00.000Z" },
+      "expected": [false, null, 55]
+    },
+    {
+      "name": "already paid overage",
+      "snapshot": {
+        "period": {
+          "startsAt": "2026-10-01T00:00:00.000Z",
+          "endsAt": "2026-11-01T00:00:00.000Z",
+          "overageCreditsConsumed": 1
+        }
+      },
+      "expected": [false, null, 55]
+    },
+    { "name": "balance greater than allowance", "snapshot": { "balance": 100001 }, "expected": [false, null, 55] }
+  ]
+}
