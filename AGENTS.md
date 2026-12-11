@@ -15,6 +15,6 @@ Agents get dev/test secrets only through `scripts/agent-secrets/with-secrets.ps1
 ## Bounded tool output
 
 - Never dump the full environment (`env`, `Get-ChildItem Env:`) or a whole directory tree; list a specific path or a filtered glob.
-- Read files in ranges (`Get-Content -TotalCount`/`-Skip`, `sed -n`), never whole above about 200 lines.
+- Read files above about 200 lines in ranges (a read offset and limit, `sed -n`, or `Get-Content -TotalCount`/`-Skip`), never whole.
 - Find files with `rg -l`, then search only those or a narrow subtree. Cap line width too (`rg --max-columns`, or narrow `jq` fields).
 - Trim long output with `Select-Object -First`/`tail`; redirect output longer than a screen to the worktree's ignored scratch path and read the relevant slice. Run `git diff --stat` before a full `git diff`.
