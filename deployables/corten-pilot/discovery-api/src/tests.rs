@@ -1,4 +1,5 @@
 use super::*;
+use chase_sets_discovery_similar_items::{ReadError, Select};
 use chase_sets_discovery_suggestions::Suggestion;
 use corten::http::{Body, Request, Response, header};
 use http_body_util::BodyExt;
@@ -80,6 +81,66 @@ async fn composed_reads_preserve_the_literal_route_and_decode_only_the_page_refe
 
 async fn send(app: App, method: &str, path: &str) -> Response {
     app.router().oneshot(Request::builder().method(method).uri(path).body(Body::empty()).unwrap()).await.unwrap()
+}
+
+struct SimilarFixture(bool);
+
+impl SimilarRead for SimilarFixture {
+    async fn rows(&self, select: Select<'_>) -> Result<Vec<Value>, ReadError> {
+        match select {
+            Select::Source("missing") => Ok(vec![]),
+            Select::Source("broken") => Err(ReadError::Query),
+            Select::Source("suggest") => Ok(vec![json!({"catalog_item_id":"source", "search_embedding":"[1]"})]),
+            Select::Semantic { .. } if self.0 => Ok(vec![json!({
+                "catalog_item_id":"peer", "slug":"peer", "title":"Peer", "same_category":false, "semantic_similarity":1.0
+            })]),
+            _ => panic!("unexpected similar-items read"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn similar_mount_preserves_sibling_routes_and_the_public_http_contract() {
+    let app = |page: bool, semantic: Option<bool>| compose(
+        |_| async { Ok(Suggestions { items: vec![], count: 0 }) },
+        page.then(PageRead::default),
+        semantic.map(|enabled| (SimilarFixture(enabled), enabled)),
+    );
+    let path = "/api/marketplace/items/suggest/similar";
+    for page in [false, true] {
+        assert_eq!(send(app(page, None), "GET", path).await.status(), StatusCode::NOT_FOUND);
+        for semantic in [false, true] {
+            let mounted = || app(page, Some(semantic));
+            let response = send(mounted(), "GET", path).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "public, max-age=60, stale-while-revalidate=300");
+            assert_eq!(json_body(response).await["mode"], if semantic { "semantic" } else { "none" });
+            assert_eq!(json_body(send(mounted(), "GET", SUGGEST_PATH).await).await, json!({"items":[], "count":0}));
+            let item = send(mounted(), "GET", "/api/marketplace/items/hit").await;
+            assert_eq!(item.status(), if page { StatusCode::OK } else { StatusCode::NOT_FOUND });
+        }
+    }
+    for (id, status, code, message) in [
+        ("missing", StatusCode::NOT_FOUND, "not_found", "Item not found."),
+        ("broken", StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error."),
+    ] {
+        let path = format!("/api/marketplace/items/{id}/similar");
+        for method in ["GET", "HEAD"] {
+            let response = send(app(true, Some(false)), method, &path).await;
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-cache");
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+            if method == "HEAD" {
+                assert!(response.into_body().collect().await.unwrap().to_bytes().is_empty());
+            } else {
+                assert_eq!(json_body(response).await, json!({"error":{"code":code,"message":message}}));
+            }
+        }
+    }
+    let head = send(app(false, Some(false)), "HEAD", path).await;
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(head.headers()[header::CACHE_CONTROL], "public, max-age=60, stale-while-revalidate=300");
+    assert!(head.into_body().collect().await.unwrap().to_bytes().is_empty());
 }
 
 async fn json_body(response: Response) -> Value {

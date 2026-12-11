@@ -24,6 +24,16 @@ deadline; either driver's exit stops the service. Readiness still probes the
 suggestion views only: the item reader has no cheap readiness method, and a
 full item lookup would not establish access to all projections on a miss.
 
+An independent `DISCOVERY_SIMILAR_ITEMS_DATABASE_URL` enables GET and HEAD at
+`/api/marketplace/items/{id}/similar` only in this standalone process. An absent
+or whitespace-only login leaves the route unmounted and ignores
+`DISCOVERY_SIMILAR_ITEMS_SEMANTIC`. With a login, that setting must be exactly
+`true` or `false` before startup; choose it to match whether the incumbent has
+a retrieval provider. There is no inferred default. The reader uses the same
+verified login deadline and fatal disconnect handling, with no fallback login
+or additional readiness probe. No production configuration sets either variable;
+this mount changes no grants, traffic selection or deployment.
+
 The literal `suggest` path belongs to the inner suggestions API. Other item
 references use Discovery's item route and its Hono-compatible parameter decoder,
 en-US ICU collation and exported English not-found message. GET and bodyless

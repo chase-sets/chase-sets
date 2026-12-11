@@ -101,7 +101,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 );
 // No general Rust program analysis is claimed here. Admit only the reviewed
 // connector (including its TLS/config implementation), each reviewed reader's
-// ManagedClient uses, and the HTTP adapter bound to both exact native readers.
+// ManagedClient uses, and the HTTP adapter bound to its exact native readers.
 // A new binding, program or client needs review.
 // Pins cover complete sources, not tokens that could survive in dead code.
 // Each reader pins the files that define the statements and parameters it
@@ -122,6 +122,7 @@ const nativeProof = {
         "src/postgres.rs": "6924b09eba0d7245b7de90b78ad1e9d89d5fd4d323105a3f9b6b36eb8cd448ef",
         "examples/native_similar_items_parity.rs": "f1c0dd9306ce6ed87cec1683cac9ddd44728d6b66471aef81c6e629869a5d622",
       },
+      adapterDependency: "chase-sets-discovery-similar-items",
     },
     {
       manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
@@ -154,15 +155,15 @@ const nativeProof = {
       adapterDependency: "chase-sets-discovery-item-page",
     },
   ],
-  adapterManifest: "ac65efca9cb1c262b57f3f19900867b9d3b3e97108c4531e4f54e7dbc10ba267",
+  adapterManifest: "61b88eac8eee1f91cbac9e66de7365e17dbf2286c16e9dc50eab4a1cdda755d2",
   adapters: {
-    "src/lib.rs": "276a2a0774ad7f20425d947dffc26daa0b51a93bddcce1de320c26daa999ce23",
-    "src/main.rs": "d4992a884ed1da007d03efa1ba82d89a5202c4a90999508ec6c41d4951483df3",
+    "src/lib.rs": "67e840974b31df5b2593828b169638746f0a05160eb71e82552b6d8ac304befa",
+    "src/main.rs": "3e038ad4c10a89e70558abca40cfb16e644d1673022d9e2ec086aa556f766f8c",
     "examples/corten_suggestion_parity.rs": "299a7b076f82a0f84444c1e30e052c00339b7092c3b7020ba5d0ad4dbdb21825",
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage)Reader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage|Similar)Reader\s*::\s*open\b/u;
 const cargoDriver =
   /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
