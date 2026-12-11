@@ -20,6 +20,11 @@ export type CatalogProviderCredentialReadinessState = ProviderCredentialReadines
 
 export type CatalogProviderCredentialReadiness = ProviderCredentialReadiness<string, CatalogIntegrationUnitKey>;
 
+export type CatalogProviderCredentialObservation = Pick<
+  CatalogProviderCredentialReadiness,
+  "unitKey" | "requirement" | "state" | "importBlocking" | "diagnosticCode" | "message"
+>;
+
 export type CatalogProviderCredentialReadinessScope = ProviderCredentialReadinessScope;
 
 export type CatalogProviderCredentialReadinessEvidence = ProviderCredentialReadinessEvidence;
@@ -104,7 +109,7 @@ export function catalogProviderCredentialReadinessDiagnosticCode(
 }
 
 export function catalogProviderCredentialReadinessToTransportDiagnostic(
-  readiness: CatalogProviderCredentialReadiness,
+  readiness: CatalogProviderCredentialObservation,
 ): ProviderTransportDiagnostic | null {
   if (!readiness.diagnosticCode) {
     return null;
