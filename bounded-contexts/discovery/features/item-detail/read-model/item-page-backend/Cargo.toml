@@ -4,10 +4,21 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+native-postgres = ["dep:chase-sets-managed-postgres", "dep:tokio-postgres"]
+
 [dependencies]
+chase-sets-managed-postgres = { path = "../../../../../../infrastructure/event-core-postgres/native", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio-postgres = { version = "0.7", optional = true }
 
 [dev-dependencies]
 icu_collator = "=2.3.1"
 icu_locale_core = "2.3"
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+
+[[example]]
+name = "native_item_page_parity"
+required-features = ["native-postgres"]

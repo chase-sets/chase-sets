@@ -8,6 +8,8 @@ use serde_json::Value;
 
 pub mod contents;
 pub mod market;
+#[cfg(feature = "native-postgres")]
+pub mod postgres;
 pub mod reply;
 
 mod wire;
