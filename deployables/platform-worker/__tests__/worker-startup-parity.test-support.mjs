@@ -5,7 +5,7 @@ import {
   assertRunnerCapacity,
   assertRunnerLaneIsolation,
   summarizeRunnerCapacity,
-} from "../../../infrastructure/platform-runtime/worker-capacity.ts";
+} from "@chase-sets/platform-runtime/worker-capacity";
 
 const executable = process.argv[2];
 assert.ok(executable && isAbsolute(executable), "Pass the absolute compiled Rust example path.");

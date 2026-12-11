@@ -8,6 +8,9 @@ import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 const executable = process.argv[2];
 assert.ok(executable && isAbsolute(executable), "Pass the absolute compiled Rust example path.");
 const source = new URL("../../../infrastructure/platform-runtime/worker.ts", import.meta.url);
+// worker.ts re-exports and uses the incumbent lease naming helpers. That module has no
+// runtime imports, so the fixture links the real source instead of a stub.
+const leaseSource = new URL("../../../infrastructure/platform-runtime/worker-lease.ts", import.meta.url);
 
 const workerDependencies = {
   "@chase-sets/bounded-context-runtime": [
@@ -34,6 +37,7 @@ const workerDependencies = {
   "./worker-jobs": ["createDurableJobLaneRunners"],
 };
 const stripped = stripTypeScriptTypes(await readFile(source, "utf8"));
+const strippedLease = stripTypeScriptTypes(await readFile(leaseSource, "utf8"));
 
 async function incumbentTrace(trace) {
   let now = 0;
@@ -54,7 +58,12 @@ async function incumbentTrace(trace) {
     clearInterval: () => {},
   });
   const module = new SourceTextModule(stripped, { context: clock, identifier: source.href });
+  const lease = new SourceTextModule(strippedLease, { context: clock, identifier: leaseSource.href });
+  await lease.link((specifier) => {
+    throw new Error(`Unexpected lease fixture import: ${specifier}`);
+  });
   await module.link((specifier) => {
+    if (specifier === "./worker-lease") return lease;
     assert.ok(Object.hasOwn(workerDependencies, specifier), `Unexpected scheduler fixture import: ${specifier}`);
     const names = workerDependencies[specifier];
     return new SyntheticModule(

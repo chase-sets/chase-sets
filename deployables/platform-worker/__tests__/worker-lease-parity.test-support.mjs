@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { isAbsolute } from "node:path";
-import { createPostgresPlatformControlPlane } from "../../../infrastructure/platform-runtime/control-plane.ts";
+import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 
 const executable = process.argv[2];
 assert.ok(executable && isAbsolute(executable), "Pass the absolute compiled Rust example path.");

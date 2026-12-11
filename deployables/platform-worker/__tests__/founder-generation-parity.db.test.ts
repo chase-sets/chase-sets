@@ -6,6 +6,10 @@ import {
   resetProjectionGroup,
   resolveModuleProjectionGroups,
 } from "@chase-sets/bounded-context-runtime";
+import {
+  createMultiContextTestDatabaseUrls,
+  ensureMultiContextTestDatabases,
+} from "@chase-sets/bounded-context-runtime/test-support";
 import { createPgPool, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   assertDisposableWorkerParityDatabase,
@@ -111,24 +115,32 @@ describe.skipIf(process.env.FOUNDER_GENERATION_PG_PARITY !== "1")("Founder gener
   it("serializes both directions against the incumbent reset", async () => {
     const token = disposableWorkerParityToken(process.env.WORKER_RUST_PARITY_DB_TOKEN);
     const lockSql = await readFile(new URL("../native/src/lock_founder_generation.sql", import.meta.url), "utf8");
-    const pool = createPgPool(disposableWorkerParityUrl(process.env.TEST_DATABASE_URL), {
+    const adminUrl = disposableWorkerParityUrl(process.env.TEST_DATABASE_URL);
+    // Bind to the externally marked disposable server before creating anything on it,
+    // then run in a fresh per-context Identity database on that server.
+    const admin = createPgPool(adminUrl, { max: 1, connectionTimeoutMillis: 3_000, statementTimeoutMillis: 7_000 });
+    try {
+      const marked = await admin.connect();
+      try {
+        await assertDisposableWorkerParityDatabase(marked, token);
+      } finally {
+        marked.release();
+      }
+    } finally {
+      await (admin as typeof admin & { end: () => Promise<void> }).end();
+    }
+    const databaseUrls = createMultiContextTestDatabaseUrls(adminUrl, [context], "founder-generation");
+    await ensureMultiContextTestDatabases(adminUrl, databaseUrls);
+    const pool = createPgPool(databaseUrls[context], {
       max: 2,
       connectionTimeoutMillis: 3_000,
       statementTimeoutMillis: 7_000,
     });
     try {
       const replay = await pool.connect();
-      let created = false;
       try {
         const incumbent = await pool.connect();
         try {
-          await assertDisposableWorkerParityDatabase(replay, token);
-          await assertDisposableWorkerParityDatabase(incumbent, token);
-          await replay.query("CREATE SCHEMA founder_generation_parity");
-          created = true;
-          for (const client of [replay, incumbent]) {
-            await client.query("SET search_path TO founder_generation_parity, pg_catalog");
-          }
           await replay.query(composeModuleSchemaSql(identityModule));
           const pid = async (client: PgPoolClient) =>
             (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
@@ -244,11 +256,7 @@ describe.skipIf(process.env.FOUNDER_GENERATION_PG_PARITY !== "1")("Founder gener
           incumbent.release();
         }
       } finally {
-        try {
-          if (created) await replay.query("DROP SCHEMA founder_generation_parity CASCADE");
-        } finally {
-          replay.release();
-        }
+        replay.release();
       }
     } finally {
       await (pool as typeof pool & { end: () => Promise<void> }).end();
