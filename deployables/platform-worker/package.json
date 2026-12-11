@@ -30,6 +30,7 @@
     "@chase-sets/collections": "workspace:*",
     "@chase-sets/commercial-terms": "workspace:*",
     "@chase-sets/discovery": "workspace:*",
+    "@chase-sets/easypost-postage": "workspace:*",
     "@chase-sets/event-core-postgres": "workspace:*",
     "@chase-sets/fulfillment": "workspace:*",
     "@chase-sets/google-merchant": "workspace:*",

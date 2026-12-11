@@ -20,7 +20,7 @@ import {
   createPlatformEmailNotificationAdapter,
 } from "@chase-sets/notifications/server";
 import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
-import { createPostageLabelProvider } from "@chase-sets/fulfillment/server";
+import { createPostageLabelProvider } from "./postage-provider-binding";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";

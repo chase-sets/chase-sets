@@ -657,9 +657,6 @@ importers:
       '@chase-sets/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
-      '@chase-sets/easypost-postage':
-        specifier: workspace:*
-        version: link:../../infrastructure/easypost-postage
       '@chase-sets/event-core':
         specifier: workspace:*
         version: link:../../contracts/event-core
@@ -2097,6 +2094,9 @@ importers:
       '@chase-sets/discovery':
         specifier: workspace:*
         version: link:../../bounded-contexts/discovery
+      '@chase-sets/easypost-postage':
+        specifier: workspace:*
+        version: link:../../infrastructure/easypost-postage
       '@chase-sets/event-core-postgres':
         specifier: workspace:*
         version: link:../../infrastructure/event-core-postgres

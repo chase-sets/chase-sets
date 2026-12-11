@@ -11,7 +11,7 @@ import { createClient } from "redis";
 import { refreshProjectionReplaySummary } from "@chase-sets/bounded-context-runtime";
 import { createFacebookSocialLoginProvider, createGoogleSocialLoginProvider } from "@chase-sets/auth/server";
 import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
-import { createPostageLabelProvider } from "@chase-sets/fulfillment/server";
+import { createPostageLabelProvider } from "./postage-provider-binding";
 import { createEasyPostPostageWebhookGateway } from "@chase-sets/easypost-postage";
 import { createCatalogAssetStorage, createSourceObservationTelemetry } from "@chase-sets/catalog/server";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";

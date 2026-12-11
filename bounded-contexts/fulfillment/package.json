@@ -35,7 +35,6 @@
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/notification-outbox": "workspace:*",
     "@chase-sets/object-storage": "workspace:*",
-    "@chase-sets/easypost-postage": "workspace:*",
     "@chase-sets/order-groups": "workspace:*",
     "@chase-sets/outbound-messaging": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
