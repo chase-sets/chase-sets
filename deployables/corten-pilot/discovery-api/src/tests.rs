@@ -74,7 +74,7 @@ async fn composed_reads_preserve_the_literal_route_and_decode_only_the_page_refe
     // Hono accepts this encoded prefix and returns 404 for unsupported POST.
     assert_eq!(send(app(), "GET", "/api/%6darketplace/items/hit").await.status(), StatusCode::NOT_FOUND);
     let wrong_method = send(app(), "POST", "/api/marketplace/items/hit").await;
-    assert_eq!(wrong_method.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(wrong_method.status(), StatusCode::NOT_IMPLEMENTED);
     assert!(read.0.lock().unwrap().is_empty());
 }
 

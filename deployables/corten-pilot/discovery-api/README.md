@@ -29,7 +29,7 @@ references use Discovery's item route and its Hono-compatible parameter decoder,
 en-US ICU collation and exported English not-found message. GET and bodyless
 HEAD preserve the public item status and JSON media type. Unlike Hono's bare
 item route, Corten sends `Cache-Control: private, no-cache`, refuses an encoded static
-prefix, and returns a method error rather than treating POST as a missing route.
+prefix, and returns 501 for POST (no route in the app implements it), not Hono's 404.
 Internal errors stay sanitized. This mount does not enable public selection,
 provision views or grants, or establish restricted item-page readiness.
 
