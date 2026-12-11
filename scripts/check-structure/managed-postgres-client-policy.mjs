@@ -122,7 +122,6 @@ const nativeProof = {
         "src/postgres.rs": "6924b09eba0d7245b7de90b78ad1e9d89d5fd4d323105a3f9b6b36eb8cd448ef",
         "examples/native_similar_items_parity.rs": "19c1ae18b8eef626bdfd01ae28d0dfe3546726c3df57c5f9aafdfc7431a847cf",
       },
-      adapterTarget: false,
     },
     {
       manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
@@ -223,8 +222,9 @@ function markRustBindings(files) {
         path.posix.normalize(path.posix.join(dir, target)),
       ]),
     );
-    if (!nativeProof.readers.every((reader) => boundReaders.get(paths.get(reader.adapterDependency)) === reader))
-      continue;
+    // Only readers the adapter composes declare an adapterDependency; each must resolve exactly.
+    const composed = nativeProof.readers.filter((reader) => reader.adapterDependency);
+    if (!composed.every((reader) => boundReaders.get(paths.get(reader.adapterDependency)) === reader)) continue;
     const targets = Object.entries(nativeProof.adapters).map(([target, expected]) => ({
       source: files.get(path.posix.join(dir, target)),
       expected,
