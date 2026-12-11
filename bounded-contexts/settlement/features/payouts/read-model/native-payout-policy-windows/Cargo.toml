@@ -1,0 +1,9 @@
+[package]
+name = "chase-sets-settlement-payout-policy-windows"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-native-fresh-policy-window = { path = "../../../../../../infrastructure/platform-policy/native-fresh-window" }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
