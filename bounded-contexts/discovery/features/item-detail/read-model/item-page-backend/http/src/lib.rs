@@ -1,5 +1,5 @@
 //! Detached public item-page route. The host supplies an admitted read,
-//! the collation, and the localized messages. No deployable mounts this app.
+//! the collation, and the localized messages.
 
 use std::{borrow::Cow, cmp::Ordering, convert::Infallible, sync::Arc};
 
@@ -27,10 +27,19 @@ pub fn detached_app(
     collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
     localize: impl Fn(&'static str) -> String + Send + Sync + 'static,
 ) -> App {
+    mount_item_page(App::new(Routes::new()), read, collate, localize)
+}
+
+pub fn mount_item_page(
+    app: App,
+    read: impl ItemPageRead + Send + 'static,
+    collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
+    localize: impl Fn(&'static str) -> String + Send + Sync + 'static,
+) -> App {
     let read = Arc::new(read);
     let collate = Arc::new(collate);
     let localize = Arc::new(localize);
-    App::new(Routes::new()).api::<Marketplace>(|api| {
+    app.api::<Marketplace>(|api| {
         api.route::<ItemPage<'_>>(get(move |input: ReadInput| {
             let read = read.clone();
             let collate = collate.clone();
