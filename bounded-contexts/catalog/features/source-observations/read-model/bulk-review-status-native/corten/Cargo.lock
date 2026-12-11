@@ -15,18 +15,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "catalog-observation-bulk-review-status"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "catalog-observation-bulk-review-corten"
 version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
+ "catalog-observation-bulk-review-stream",
+ "chase-sets-durable-job-stream",
  "corten-run",
+ "form_urlencoded",
+ "futures-util",
  "http-body-util",
  "percent-encoding",
  "serde_json",
@@ -35,10 +32,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-observation-bulk-review-status"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "catalog-observation-bulk-review-stream"
+version = "0.1.0"
+dependencies = [
+ "catalog-observation-bulk-review-status",
+ "chase-sets-durable-job-stream",
+ "serde_json",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "chase-sets-durable-job-stream"
+version = "0.1.0"
 
 [[package]]
 name = "corten-macros"

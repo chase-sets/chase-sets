@@ -63,8 +63,8 @@ impl Actor {
 }
 
 impl BulkJobAccess {
-    fn admitted(self) -> Result<Actor, JsonResponse> {
-        let Some(actor) = self.0 else {
+    fn admitted(&self) -> Result<&Actor, JsonResponse> {
+        let Some(actor) = &self.0 else {
             return Err(error(
                 StatusCode::UNAUTHORIZED,
                 "authentication_required",
@@ -79,6 +79,11 @@ impl BulkJobAccess {
             ));
         }
         Ok(actor)
+    }
+
+    /// Check the same resolved actor and permission before opening a read stream.
+    pub fn read_owner(&self) -> Result<Owner<'_>, JsonResponse> {
+        self.admitted().map(Actor::owner)
     }
 
     /// Install only from the authenticated Catalog actor and effective

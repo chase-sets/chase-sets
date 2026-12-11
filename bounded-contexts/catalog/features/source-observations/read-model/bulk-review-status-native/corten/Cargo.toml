@@ -11,6 +11,10 @@ percent-encoding = "2"
 serde_json = "1"
 
 [dev-dependencies]
+catalog-observation-bulk-review-stream = { path = "../stream" }
+chase-sets-durable-job-stream = { path = "../../../../../../../infrastructure/platform-runtime/native-durable-job-stream" }
+form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false }
 http-body-util = "0.1"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 tower = { version = "0.5", features = ["util"] }

@@ -1,3 +1,6 @@
+#[path = "wire_parity/events.rs"]
+mod events;
+
 use catalog_observation_bulk_review_corten::{
     BulkJobAccess, BulkJobReads, BulkReadFailed, bulk_job_reads_app,
 };
@@ -22,11 +25,19 @@ struct Reads {
 
 impl BulkJobReads for Fixture {
     async fn read(&self, query: &BulkRead) -> Result<Vec<Value>, BulkReadFailed> {
+        self.rows(
+            query.sql(),
+            query.params().iter().map(Value::from).collect(),
+        )
+    }
+}
+
+impl Fixture {
+    fn rows(&self, sql: &str, parameters: Vec<Value>) -> Result<Vec<Value>, BulkReadFailed> {
         let mut reads = self.0.lock().map_err(|_| BulkReadFailed)?;
-        let parameters: Vec<_> = query.params().iter().map(Value::from).collect();
         reads
             .observed
-            .push(json!({ "sql": query.sql(), "parameters": parameters }));
+            .push(json!({ "sql": sql, "parameters": parameters }));
         let reply = reads.remaining.pop_front().ok_or(BulkReadFailed)?;
         match reply {
             Value::Array(rows) => Ok(rows),
@@ -66,11 +77,21 @@ async fn compare(frame: Value) -> Option<Value> {
                 owner["audit"]["performedByUserId"].as_str()?.into(),
             ));
     }
-    let response = bulk_job_reads_app(fixture.clone())
-        .router()
-        .oneshot(request)
-        .await
-        .ok()?;
+    let event_mode = frame["mode"] == "events";
+    let app = if event_mode {
+        if request.method() != corten::http::Method::GET {
+            return None;
+        }
+        if let Some(id) = frame["lastEventId"].as_str() {
+            request
+                .headers_mut()
+                .insert("last-event-id", id.parse().ok()?);
+        }
+        events::app(fixture.clone())
+    } else {
+        bulk_job_reads_app(fixture.clone())
+    };
+    let response = app.router().oneshot(request).await.ok()?;
     let status = response.status().as_u16();
     let media = response
         .headers()
@@ -82,11 +103,22 @@ async fn compare(frame: Value) -> Option<Value> {
         .get(header::CACHE_CONTROL)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let connection = response
+        .headers()
+        .get(header::CONNECTION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let body = response.into_body().collect().await.ok()?.to_bytes();
     let json = serde_json::from_slice::<Value>(&body).ok();
     let reads = fixture.0.lock().ok()?;
     if !reads.remaining.is_empty() {
         return None;
+    }
+    if event_mode {
+        return Some(json!({
+            "status": status, "media": media, "cache": cache, "connection": connection,
+            "body": std::str::from_utf8(&body).ok()?, "reads": reads.observed,
+        }));
     }
     Some(
         json!({ "status": status, "media": media, "cache": cache, "empty": body.is_empty(),
@@ -102,16 +134,20 @@ async fn main() -> io::Result<()> {
     let input = (buffer.len() as u64 <= LIMIT)
         .then(|| serde_json::from_slice(&buffer).ok())
         .flatten();
-    let output = match input {
-        Some(frame) => compare(frame).await,
-        None => None,
-    }
-    .ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid synthetic bulk job wire frame",
-        )
-    })?;
+    let output = tokio::task::LocalSet::new()
+        .run_until(async {
+            match input {
+                Some(frame) => compare(frame).await,
+                None => None,
+            }
+        })
+        .await
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid synthetic bulk job wire frame",
+            )
+        })?;
     println!("{output}");
     Ok(())
 }
