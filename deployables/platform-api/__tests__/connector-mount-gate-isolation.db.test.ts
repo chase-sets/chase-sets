@@ -34,7 +34,7 @@ import {
 } from "./bootstrap-db-test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createInventoryExternalChannelSaleRecorderForPool } from "@chase-sets/inventory/server";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { parseGlobalPosition, type EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   prepareConnectorBoundSettlement,
   connectorSettlementEffects,
@@ -393,11 +393,53 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
       );
       return runner.runOnce();
     };
-    const poll = async () => {
+    const enqueueSyntheticWork = async (channelListingId: string) => {
+      const operation = await channels.outboundSync.enqueueDesiredState({
+        connectionId,
+        channelListingId,
+        listingId: `listing-${channelListingId}`,
+        operationKind: "publish",
+        listingRevision: 1,
+        desiredStateSequence: 1,
+        desiredStateHash: "1".repeat(64),
+        payload: {
+          kind: "draft",
+          draft: {
+            channelListingId,
+            listingRevision: 1,
+            title: "Synthetic",
+            description: "Synthetic heartbeat hold work",
+            categoryKey: "category",
+            conditionKey: "condition",
+            price: { amountMinor: 1_000, currency: "USD" },
+            quantity: 1,
+            attributes: [],
+          },
+        },
+        envelope: {
+          sourceEventId: `event-${channelListingId}`,
+          sourceStreamId: `channels.channel-listing-${channelListingId}`,
+          sourceStreamVersion: 1,
+          sourceGlobalPosition: parseGlobalPosition("1"),
+          sourceOccurredAt: new Date().toISOString(),
+        },
+      });
+      if (!operation) throw new Error("Synthetic outbound work was not enqueued");
+      return operation.operationId;
+    };
+    const workStatus = async (operationId: string) =>
+      (await channels.outboundSync.readOutboundOperationsByIds({ connectionId, operationIds: [operationId] })).map(
+        ({ status }) => status,
+      );
+    const poll = async (reservedOperationIds: readonly string[] = []) => {
       const response = await connector("claim");
       expect(response.status).toBe(200);
       const body = await response.json();
-      expect(body.reservation).toBeNull();
+      if (reservedOperationIds.length === 0) expect(body.reservation).toBeNull();
+      else
+        expect(body.reservation.operations.map(({ operationId }: { operationId: string }) => operationId)).toEqual(
+          reservedOperationIds,
+        );
       expect(Number.isInteger(body.pollWindowSeconds)).toBe(true);
       expect(body.pollWindowSeconds).toBeGreaterThanOrEqual(1);
       expect(body.pollWindowSeconds).toBeLessThanOrEqual(3600);
@@ -421,7 +463,10 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
       expect(await authority()).toMatchObject({ heartbeatRevision: 0, lastSeenAt: null });
       expect(await health()).toMatchObject({ connection: { status: "active" }, systemPaused: false });
       const before = await effects();
-      const firstDue = await poll();
+      // Synthetic outbound work is claimable through the mounted route while the connection is healthy.
+      const claimable = await enqueueSyntheticWork("fixture-claimable-while-healthy");
+      const firstDue = await poll([claimable]);
+      expect(await workStatus(claimable)).toEqual(["in-flight"]);
       expect(await authority()).toMatchObject({ heartbeatRevision: 1 });
       expect((await sweep(firstDue - 1000)).processed).toBe(0);
       expect(await effects()).toEqual(before);
@@ -448,6 +493,8 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
       expect(await authority()).toMatchObject({ heartbeatRevision: 2, lastSeenAt: new Date(firstDue).toISOString() });
       expect(await effects()).toEqual(before);
       expect(await health()).toMatchObject({ connection: { status: "active" }, systemPaused: false });
+      // Eligible work on its own lane is already queued before the missed poll opens the hold.
+      const queued = await enqueueSyntheticWork("fixture-queued-before-hold");
 
       expect((await sweep(nextDue - 1000)).processed).toBe(0);
       expect(await effects()).toEqual(before);
@@ -462,6 +509,13 @@ describe("connector-mount-gate-isolation / connector-redirect-pin", () => {
       expect(events.rows).toMatchObject([{ payload: { reasonCode: "connector-liveness", generation: 1 } }]);
       const held = await effects();
       expect((await sweep(nextDue)).processed).toBe(0);
+      expect(await effects()).toEqual(held);
+
+      // Membership is intact, so only the hold can withhold the queued work from this mounted claim.
+      const outboundBeforeHeldClaim = (await connectorSettlementEffects(pools.channels)).e1;
+      await poll();
+      expect(await workStatus(queued)).toEqual(["pending"]);
+      expect((await connectorSettlementEffects(pools.channels)).e1).toEqual(outboundBeforeHeldClaim);
       expect(await effects()).toEqual(held);
 
       const heldAuthority = await authority();
