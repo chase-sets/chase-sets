@@ -57,9 +57,14 @@ for (const javaScriptEnabled of [true, false]) {
     );
     check((await page.locator("h1").textContent())?.trim() === "Sign In", `${label}: the sign-in page renders`);
     const workspace = await page.getByRole("link", { name: "Continue with Google Workspace" }).getAttribute("href");
+    const signInUrl = new URL(page.url());
+    const workspaceUrl = workspace === null ? null : new URL(workspace, signInUrl);
     check(
-      Boolean(workspace?.includes("/api/auth/social/google/start?journey=admin")),
-      `${label}: Google Workspace is offered (${workspace})`,
+      workspaceUrl?.origin === signInUrl.origin &&
+        workspaceUrl.pathname === "/api/auth/admin/pilot/social/google/start" &&
+        workspaceUrl.search === `?returnTo=${encodeURIComponent(screen)}` &&
+        workspaceUrl.hash === "",
+      `${label}: Google Workspace offers the fixed Pilot start with one encoded returnTo (${workspace})`,
     );
     let fit = await layout(page);
     check(
@@ -91,10 +96,11 @@ for (const javaScriptEnabled of [true, false]) {
       Boolean(session?.httpOnly) && session?.sameSite === "Lax" && session.expires > Date.now() / 1000,
       `${label}: the session cookie is HttpOnly, Lax and lasts`,
     );
-    const menu = page.getByLabel("Account menu");
-    check((await menu.count()) === 1, `${label}: the account menu is there`);
-    await menu.click();
-    const signOut = page.getByRole("button", { name: "Sign out" });
+    const menuButton = page.getByRole("button", { name: "Account menu", exact: true });
+    check((await menuButton.count()) === 1, `${label}: the account menu button is there`);
+    await menuButton.click();
+    const menu = page.getByRole("menu", { name: "Account menu", exact: true });
+    const signOut = menu.getByRole("menuitem", { name: "Sign out", exact: true });
     check(await signOut.isVisible(), `${label}: the menu opens to Sign out`);
     fit = await layout(page);
     check(fit.fits, `${label}: the page fits with the menu open`);
