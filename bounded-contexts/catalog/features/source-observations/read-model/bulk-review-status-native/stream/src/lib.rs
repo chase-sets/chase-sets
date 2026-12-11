@@ -6,11 +6,11 @@ use catalog_observation_bulk_review_status::{
     InvalidJob, Owner, ReadStage, read::Read, status_from_row,
 };
 use chase_sets_durable_job_stream::{
-    EventHistory, JobSnapshot, ReadEventPage, Replay, StoredEventStream, StoredEventStreamError,
+    EventHistory, FrameSink, JobSnapshot, ReadEventPage, Replay, StoredEventStream, StoredEventStreamError,
     StoredEventStreamSession, StoredJobEvent, StreamTiming, resume_after,
 };
 use serde_json::Value;
-use std::{ops::AsyncFnMut, time::Duration};
+use std::time::Duration;
 
 const EVENTS_TABLE: &str = "catalog_source_observation_bulk_review_job_events";
 
@@ -20,13 +20,13 @@ pub trait ObservationReplayIo: ReadEventPage<Snapshot = Value> {
     fn select_current(
         &mut self,
         read: &Read,
-    ) -> impl Future<Output = Result<Option<Value>, Self::Error>>;
+    ) -> impl Future<Output = Result<Option<Value>, Self::Error>> + Send;
     fn cancelled(&self) -> bool;
     fn wait_for_job(
         &mut self,
         job_id: &str,
         poll: Duration,
-    ) -> impl Future<Output = Result<(), Self::Error>>;
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,8 +62,8 @@ impl<'a> ObservationReplay<'a> {
         io: &mut R,
         last_event_id: Option<&str>,
         first_query_cursor: Option<&str>,
-        now_ms: impl FnMut() -> u64,
-        mut write: impl AsyncFnMut(String) -> Result<(), R::Error>,
+        now_ms: impl FnMut() -> u64 + Send,
+        write: impl FrameSink<R::Error>,
     ) -> Result<(), StoredEventStreamError<ReplayError<R::Error>>> {
         let history = EventHistory::new(EVENTS_TABLE).expect("Catalog's fixed event table");
         StoredEventStream::new(&history, self.job_id)
@@ -73,7 +73,7 @@ impl<'a> ObservationReplay<'a> {
                 &mut Session { scope: self, io },
                 |snapshot| present(self.job_id, snapshot),
                 now_ms,
-                async |frame| write(frame).await.map_err(ReplayError::Io),
+                IoSink(write),
             )
             .await
     }
@@ -96,6 +96,14 @@ impl<'a> ObservationReplay<'a> {
             }
             _ => Ok(None),
         }
+    }
+}
+
+struct IoSink<W>(W);
+
+impl<E: Send, W: FrameSink<E>> FrameSink<ReplayError<E>> for IoSink<W> {
+    async fn write(&mut self, frame: String) -> Result<(), ReplayError<E>> {
+        self.0.write(frame).await.map_err(ReplayError::Io)
     }
 }
 

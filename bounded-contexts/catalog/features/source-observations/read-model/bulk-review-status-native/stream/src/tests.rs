@@ -171,9 +171,9 @@ fn resume_uses_persisted_frames_through_first_terminal_event() {
             header,
             query,
             || 0,
-            async |frame| {
+            |frame| {
                 frames.push(frame);
-                Ok(())
+                std::future::ready(Ok(()))
             },
         ))
         .unwrap();
@@ -206,7 +206,7 @@ fn exhausted_terminal_replay_checks_the_current_job_row_without_emitting() {
         None,
         Some("5"),
         || 0,
-        async |_| panic!("already-consumed history must not produce a frame"),
+        |_| -> std::future::Ready<Result<(), _>> { panic!("already-consumed history must not produce a frame") },
     ))
     .unwrap();
     assert_eq!(io.status_reads, 2);
@@ -230,9 +230,9 @@ fn backpressure_uses_current_scoped_status_at_end_of_actual_page() {
         None,
         None,
         || 0,
-        async |frame| {
+        |frame| {
             frames.push(frame);
-            Ok(())
+            std::future::ready(Ok(()))
         },
     ))
     .unwrap();
@@ -264,7 +264,7 @@ fn oversized_cursor_never_restarts_or_reads_history() {
             Some("2147483648"),
             None,
             || 0,
-            async |_| { panic!("out of range cursor must not restart history") }
+            |_| -> std::future::Ready<Result<(), _>> { panic!("out of range cursor must not restart history") }
         )),
         Err(StoredEventStreamError::History(
             EventHistoryError::CursorOutOfRange
@@ -287,7 +287,7 @@ fn mismatched_persisted_job_fails_before_writing_any_of_the_page() {
             None,
             None,
             || 0,
-            async |_| { panic!("invalid page must not produce a frame") }
+            |_| -> std::future::Ready<Result<(), _>> { panic!("invalid page must not produce a frame") }
         )),
         Err(StoredEventStreamError::Presentation(
             ReplayError::InvalidEvent

@@ -104,7 +104,10 @@ async fn open(
             result = stream.pump(
                 &mut session, last_event_id.as_deref(), cursor.as_deref(),
                 || start.elapsed().as_millis() as u64,
-                async |frame| sender.send(Ok(Bytes::from(frame))).await.map_err(|_| read_error()),
+                |frame| {
+                    let sender = sender.clone();
+                    async move { sender.send(Ok(Bytes::from(frame))).await.map_err(|_| read_error()) }
+                },
             ) => Some(result),
         };
         if outcome.is_some_and(|result| result.is_err()) {
