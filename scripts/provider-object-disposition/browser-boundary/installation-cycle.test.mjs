@@ -10,6 +10,83 @@ import { installationCycle, withInstallationCycle } from "./installation-cycle.m
 
 afterEach(() => vi.restoreAllMocks());
 
+const timingRecords = [
+  "copy-inputs:1796515200.100000",
+  "resolve-dependencies:1796515200.280001",
+  "build-inventory:1796515200.900000",
+  "load-profile:1796515202.050000",
+  "complete:1796515205.400002",
+];
+
+function stubSetupTiming(records, exactEnd = true) {
+  execute
+    .mockResolvedValueOnce({
+      stdout: Buffer.from("provider-boundary-cleanup-stage:complete\n"),
+      stderr: Buffer.alloc(0),
+    })
+    .mockResolvedValueOnce({
+      stdout: Buffer.from(
+        records.map((record) => `provider-boundary-installer-timing:${record}\n`).join("") +
+          "SYNTHETIC_PRIVATE_OUTPUT\n" +
+          (exactEnd ? "provider-boundary-setup-stage:complete\n" : ""),
+      ),
+      stderr: Buffer.alloc(0),
+    });
+}
+
+it("prints only fixed duration fields after the existing successful setup and readmission", async () => {
+  admit.mockClear();
+  stubSetupTiming(timingRecords);
+  const output = vi.spyOn(console, "log").mockImplementation(() => {});
+  await installationCycle("SYNTHETIC");
+  expect(admit).toHaveBeenCalledOnce();
+  expect(output.mock.calls).toEqual([
+    ["installed-boundary per-case SYNTHETIC cleanup: complete; status=0; exact-end=true"],
+    ["installed-boundary per-case SYNTHETIC setup: complete; status=0; exact-end=true"],
+    [
+      'installed-boundary per-case SYNTHETIC setup-timing: {"copyInputsUs":180001,"resolveDependenciesUs":619999,"buildInventoryUs":1150000,"profileAndControlsUs":3350002}',
+    ],
+  ]);
+  expect(output.mock.invocationCallOrder[2]).toBeGreaterThan(admit.mock.invocationCallOrder[0]);
+});
+
+it.each([
+  ["missing", timingRecords.slice(1)],
+  ["duplicate", [...timingRecords, timingRecords[4]]],
+  ["reordered", [timingRecords[1], timingRecords[0], ...timingRecords.slice(2)]],
+  ["backwards", [...timingRecords.slice(0, 4), "complete:1796515201.400002"]],
+  ["outside setup budget", [...timingRecords.slice(0, 4), "complete:1796515335.400002"]],
+  ["unrecognized or private values", [...timingRecords.slice(0, 4), "complete:SYNTHETIC_PRIVATE"]],
+])("omits %s timings without changing successful readmission", async (_, records) => {
+  admit.mockClear();
+  stubSetupTiming(records);
+  const output = vi.spyOn(console, "log").mockImplementation(() => {});
+  await installationCycle("SYNTHETIC");
+  expect(admit).toHaveBeenCalledOnce();
+  expect(output.mock.calls).toHaveLength(2);
+  expect(JSON.stringify(output.mock.calls)).not.toContain("SYNTHETIC_PRIVATE");
+});
+
+it("valid timing does not replace the setup completion marker", async () => {
+  admit.mockClear();
+  stubSetupTiming(timingRecords, false);
+  const output = vi.spyOn(console, "log").mockImplementation(() => {});
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(installationCycle("SYNTHETIC")).rejects.toThrow("per-case-installation-incomplete");
+  expect(admit).not.toHaveBeenCalled();
+  expect(output.mock.calls).toHaveLength(1);
+  expect(JSON.stringify(errors.mock.calls)).not.toContain("SYNTHETIC_PRIVATE");
+});
+
+it("does not emit setup timing when readmission refuses", async () => {
+  stubSetupTiming(timingRecords);
+  const output = vi.spyOn(console, "log").mockImplementation(() => {});
+  const refusal = new Error("synthetic refusal");
+  admit.mockRejectedValueOnce(refusal);
+  await expect(installationCycle("SYNTHETIC")).rejects.toBe(refusal);
+  expect(output.mock.calls).toHaveLength(2);
+});
+
 it("each completed case removes exact names before reinstalling and readmitting", async () => {
   execute
     .mockResolvedValueOnce({

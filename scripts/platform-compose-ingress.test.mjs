@@ -170,6 +170,34 @@ describe("platform-compose-ingress", () => {
     }
   });
 
+  it("forwards each cookie on an upstream redirect as a separate header", async () => {
+    const cookies = [
+      "first=; Path=/; Max-Age=0",
+      "second=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+      "third=; Path=/; Max-Age=0",
+    ];
+    const upstream = createHttpServer((_request, response) => {
+      response.writeHead(303, { location: "/signed-out", "set-cookie": cookies });
+      response.end();
+    });
+    const upstreamPort = await listen(upstream);
+    const server = createComposeIngressServer({
+      webTarget: `http://127.0.0.1:${upstreamPort}`,
+      apiTarget: "http://127.0.0.1:9",
+    });
+
+    try {
+      const port = await listen(server);
+      const response = await fetch(`http://127.0.0.1:${port}/sign-out`, { redirect: "manual" });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("/signed-out");
+      expect(response.headers.getSetCookie()).toEqual(cookies);
+    } finally {
+      await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await new Promise((resolve, reject) => upstream.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
+
   it("answers a compressed upstream page whole, without the encoded length", async () => {
     const page = `<html><body>${"x".repeat(5000)}<label>Email or phone<input></label></body></html>`;
     const compressed = gzipSync(page);

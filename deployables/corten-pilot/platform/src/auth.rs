@@ -481,6 +481,11 @@ pub async fn social(
     }
     let gateway = |error: reqwest::Error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY);
     let res = sent.send().await.map_err(gateway)?;
+    social_answer(res, place).await
+}
+
+/// Relay an already fetched social response using the ordinary redirect and cookie rules.
+pub async fn social_answer(res: reqwest::Response, place: impl Fn(&str) -> Option<String>) -> corten::Result<Relay> {
     let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut kept = HeaderMap::new();
     for name in SOCIAL_KEPT {
@@ -496,7 +501,7 @@ pub async fn social(
             }
         }
     }
-    let body = res.bytes().await.map_err(gateway)?;
+    let body = res.bytes().await.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
     Ok(Relay::new(status, kept, Body::from(body)))
 }
 /// Seconds until `expires_at`, none past it (`maxAgeSecondsFromExpiry`).

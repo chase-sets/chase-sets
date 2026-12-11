@@ -105,6 +105,83 @@ sudo() {
   }
 });
 
+it("SYNTHETIC mutant inventory matches a fresh scan without re-sealing a second file", () => {
+  const target = mkdtempSync(path.join(tmpdir(), "SYNTHETIC-mutant-inventory-"));
+  const original = path.join(target, "original");
+  const source = path.join(target, "source", "browser-boundary");
+  const launcherPath = path.join(source, "launcher.c");
+  const browser = path.join(target, "root", "browser with spaces");
+  const first = installer.indexOf("inventory_paths() {");
+  const last = installer.indexOf("build_launcher() {");
+  try {
+    expect(first >= 0 && last > first).toBe(true);
+    mkdirSync(original);
+    mkdirSync(source, { recursive: true });
+    mkdirSync(path.dirname(browser));
+    writeFileSync(launcherPath, "pristine\n");
+    writeFileSync(browser, "browser\n");
+    writeFileSync(path.join(source, "installation.h"), "generated header\n");
+    writeFileSync(path.join(target, "build.txt"), "build inventory\n");
+    const script = path.join(target, "check.sh");
+    writeFileSync(
+      script,
+      'set -Eeuo pipefail\ntarget="$1"\nrefuse() { printf "%s\\n" "$1" >&2; exit 1; }\n' +
+        installer.slice(first, last) +
+        `case "$2" in
+  rescan)
+    find "$target/source" "$target/root" -type f ! -name installation.h -print0 | sort -z | xargs -0 sha256sum
+    sha256sum "$target/build.txt"
+    ;;
+  check) sha256sum --strict --check --status "$target/files.sha256" ;;
+  *) write_file_inventory "$2" ;;
+esac
+`,
+    );
+    const run = (mode) => spawnSync(shell, [shellPath(script), shellPath(target), mode], { encoding: "utf8" });
+    const success = (mode) => {
+      const result = run(mode);
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
+      return result.stdout;
+    };
+    const failed = (mode, refusal) => {
+      const { status, stderr } = run(mode);
+      expect({ status, stderr }).toEqual({ status: 1, stderr: refusal });
+    };
+    const inventory = path.join(target, "files.sha256");
+    const saved = path.join(original, "files.sha256");
+    success("pristine");
+    const pristine = readFileSync(inventory, "utf8");
+    expect(pristine).toBe(success("rescan"));
+    writeFileSync(saved, pristine);
+    writeFileSync(launcherPath, "mutant\n");
+    success("os-mutant");
+    const mutant = readFileSync(inventory, "utf8");
+    expect(mutant).not.toBe(pristine);
+    expect(mutant).toBe(success("rescan"));
+    success("check");
+
+    writeFileSync(browser, "changed browser\n");
+    success("os-mutant");
+    expect(readFileSync(inventory, "utf8")).toBe(mutant);
+    failed("check", "");
+    rmSync(browser);
+    failed("os-mutant", "os-mutant-inventory-paths\n");
+    writeFileSync(browser, "browser\n");
+    const extra = path.join(target, "root", "extra");
+    writeFileSync(extra, "unexpected file\n");
+    failed("os-mutant", "os-mutant-inventory-paths\n");
+    rmSync(extra);
+    const launcherLine = pristine.split("\n").find((line) => line.endsWith("/launcher.c"));
+    expect(launcherLine).toBeDefined();
+    writeFileSync(saved, pristine + launcherLine + "\n");
+    failed("os-mutant", "os-mutant-inventory-row\n");
+    writeFileSync(saved, pristine.replace(launcherLine + "\n", ""));
+    failed("os-mutant", "os-mutant-inventory-row\n");
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
 it("source identity inventory is shared by setup and admission", () => {
   const sources = /^sources=\(([^)]+)\)$/m.exec(installer)[1].split(" ");
   expect(sources).toEqual(SOURCE_FILES);
