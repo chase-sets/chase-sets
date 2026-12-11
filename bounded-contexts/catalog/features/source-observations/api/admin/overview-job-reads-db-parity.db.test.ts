@@ -13,8 +13,12 @@ import {
 } from "./overview-job-reads-db-parity.test-support";
 import {
   canonicalJobRead,
+  detailInput,
+  jobDetailCases,
+  jobDetailRows,
   jobReadCases,
   readIncumbent,
+  readIncumbentDetailWithCapability,
   readIncumbentWithCapability,
 } from "./overview-job-reads-native.test-support";
 
@@ -55,7 +59,7 @@ async function seedRows(db: PgQueryable, rows: readonly Record<string, unknown>[
 }
 
 it.skipIf(config === undefined)(
-  "compares scoped Catalog overview job reads and window boundaries through the same PostgreSQL rows",
+  "compares Catalog integration job detail and overview windows through the same PostgreSQL rows",
   async () => {
     if (!config) throw new Error("Missing disposable Catalog overview job-read parity opt-in.");
     const { binary } = config;
@@ -66,6 +70,15 @@ it.skipIf(config === undefined)(
         const expected = await readIncumbent(empty);
         await executeMatchedJobRead(plan.statement, expected.statement, async () => []);
         return plan;
+      }),
+    );
+    const details = await Promise.all(
+      jobDetailCases.map(async ([id, extensions, exists, status]) => {
+        const input = detailInput(id, extensions);
+        const plan = nativeJobRead(binary, { ...input, rows: [] });
+        const expected = await readIncumbentDetailWithCapability(input, []);
+        await executeMatchedJobRead(plan.statement, expected.statement, async () => []);
+        return { input, plan, exists, status };
       }),
     );
     const pools = createMultiContextTestPools({ test: config.url });
@@ -143,6 +156,24 @@ it.skipIf(config === undefined)(
             } finally {
               await db.query("ROLLBACK TO SAVEPOINT catalog_job_case");
               await db.query("RELEASE SAVEPOINT catalog_job_case");
+            }
+          }
+
+          await seedRows(db, jobDetailRows);
+          for (const { input, plan, exists, status } of details) {
+            const incumbent = await readIncumbentDetailWithCapability(input, [], db);
+            const selected = await executeMatchedJobRead(plan.statement, incumbent.statement, async (statement) => {
+              const result = await db.query(statement.sql, statement.values);
+              return result.rows;
+            });
+            expect(selected, input.jobId).toHaveLength(exists ? 1 : 0);
+            const native = nativeJobRead(binary, { ...input, rows: selected });
+            expect(native.statement).toEqual(plan.statement);
+            expect(native.body).toStrictEqual(canonicalJobRead(incumbent).body);
+            if (status === null) {
+              expect(incumbent.body, input.jobId).toBeNull();
+            } else {
+              expect(incumbent.body).toMatchObject({ jobId: input.jobId, operatorStatus: status });
             }
           }
         } finally {
