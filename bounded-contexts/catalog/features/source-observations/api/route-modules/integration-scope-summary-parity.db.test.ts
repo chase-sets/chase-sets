@@ -196,7 +196,7 @@ async function compare(db: PgQueryable, binary: string, query: string, ids: read
   const services = {
     listIntegrationScopes: (params) => listSourceObservationIntegrationScopes(read, params),
   } satisfies Pick<SourceObservationRouteServices, "listIntegrationScopes">;
-  const app = buildApp(services as SourceObservationRouteServices, undefined, viewOnlyActor);
+  const app = buildApp(services as unknown as SourceObservationRouteServices, undefined, viewOnlyActor);
   const response = await app.request(requestPath + query, { method });
   expect(response.status).toBe(200);
   expect(reads).toBe(1);

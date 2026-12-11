@@ -75,7 +75,7 @@ function mount(rows: readonly SourceObservationIntegrationScopeRow[], actor = vi
   const services = {
     listIntegrationScopes: (params) => listSourceObservationIntegrationScopes(db, params),
   } satisfies Pick<SourceObservationRouteServices, "listIntegrationScopes">;
-  return { app: buildApp(services as SourceObservationRouteServices, undefined, actor), query };
+  return { app: buildApp(services as unknown as SourceObservationRouteServices, undefined, actor), query };
 }
 
 async function mounted(result: (typeof cases)[number]) {
