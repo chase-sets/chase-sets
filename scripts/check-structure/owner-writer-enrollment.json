@@ -728,6 +728,17 @@
       "enrollment": "bounded-contexts/channels/features/ebay-connection/api/runtime.ts::createEbayConnectionRuntime > callback"
     },
     {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/setup-reconciliation.ts",
+      "symbol": "createEbaySellerSetupReconciliation > process",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-connection/api/setup-reconciliation.ts::createEbaySellerSetupReconciliation > process",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "Seller setup eligibility observations append to their own eligibility stream and never change a canonical Connection."
+    },
+    {
       "file": "bounded-contexts/channels/features/ebay-connection/api/setup-runtime.ts",
       "symbol": "createEbaySellerSetupRuntime > appendToStream",
       "sink": "deps.eventStore.appendToStreamInTransaction",

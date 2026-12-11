@@ -56,8 +56,10 @@ if (!adminDatabaseUrl && process.env.CI) {
 }
 
 const describeDatabase = adminDatabaseUrl ? describe : describe.skip;
-// Includes the context-owned seller compliance and eBay deletion runners.
-const EXPECTED_REGISTERED_RUNNER_COUNT = 36;
+// Includes the context-owned seller compliance, eBay deletion and eBay seller setup runners.
+const EXPECTED_REGISTERED_RUNNER_COUNT = 37;
+// Dispatch-scheduled runners keep their own schedule and never claim platform_scheduled_runners.
+const SELF_SCHEDULED_RUNNER_NAMES = new Set(["channels.ebay-seller-setup-reconciliation"]);
 const NEGATIVE_CONTROL_RUNNER_NAME = "negative-control.ambiguous-joined-sql";
 const runtimeProfile = "public" as const;
 const contextNames = getPlatformWorkerContextsForRuntimeProfile(runtimeProfile);
@@ -778,7 +780,9 @@ describeDatabase("registered platform-worker scheduled runners", () => {
       [registeredRunners.map((runner) => runner.name)],
     );
 
-    expect(result.rows.map((row) => row.runner_name)).toEqual(registeredRunners.map((runner) => runner.name).sort());
+    const claimed = registeredRunners.filter((runner) => !SELF_SCHEDULED_RUNNER_NAMES.has(runner.name));
+    expect(registeredRunners.length - claimed.length).toBe(SELF_SCHEDULED_RUNNER_NAMES.size);
+    expect(result.rows.map((row) => row.runner_name)).toEqual(claimed.map((runner) => runner.name).sort());
     expect(result.rows.every((row) => row.last_completed_at !== null)).toBe(true);
     expect(result.rows.some((row) => row.runner_name === "durable-jobs.retention")).toBe(true);
     expect(

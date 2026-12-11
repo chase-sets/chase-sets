@@ -11,6 +11,24 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { ebayCredentialMaintenancePolicy } from "../../features/ebay-connection/domain/credential-maintenance";
 
+export function createChannelsEbaySellerSetupReconciliationRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels)) return [];
+  return [
+    {
+      name: "channels.ebay-seller-setup-reconciliation",
+      kind: "job",
+      // The host still holds the job lease; the schedule CAS is the only time gate.
+      runOnce: async () => ({
+        processed: await channels.ebaySellerSetupReconciliation.sweep(),
+        lastGlobalPosition: "0" as never,
+      }),
+    },
+  ];
+}
+
 export function createChannelsEbayCredentialRefreshRunners({
   services,
   controlPlane,

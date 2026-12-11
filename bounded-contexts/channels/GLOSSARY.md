@@ -484,3 +484,13 @@ admitted by the closed item parser are material; list metadata is not. Raw provi
 items are not persisted. `channels.ebay-seller-setup.selected` publishes the closed
 `EbaySellerSetupSelectedV1` payload and selection instant in envelope `occurredAt`.
 Recurring observation consumes that baseline; it never creates one retroactively.
+
+## eBay Seller Setup Eligibility
+
+`ChannelSellerSetupEligibility/v1` records whether a bounded Sandbox observation
+proved that the current selection's policies and locations still match their
+selection-time material. `current` is eligible; `attention-required` and
+`unknown` are not. This fact is an input to Channel Publication Eligibility,
+not a transport gate or a seller lifecycle change. The scheduled worker needs
+separate host admission for the exact Sandbox account and Connection; OAuth
+configuration alone does not admit it.

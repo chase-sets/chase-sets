@@ -210,6 +210,7 @@ export {
   createChannelsEbayAccountDeletionConsumerRunners,
   createChannelsConnectorLivenessSweepRunners,
   createChannelsEbayCredentialRefreshRunners,
+  createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,
@@ -226,3 +227,10 @@ export {
   type SetupSelection,
   type EbaySellerSetupSelectedV1,
 } from "./features/ebay-connection/domain/setup-selection";
+export {
+  channelSellerSetupEligibilityCodec,
+  decodeChannelSellerSetupEligibility,
+  ebaySellerSetupReconciliationPolicy,
+  type ChannelSellerSetupEligibility,
+  type EbaySellerSetupReconciliationAdmission,
+} from "./features/ebay-connection/domain/setup-reconciliation";
