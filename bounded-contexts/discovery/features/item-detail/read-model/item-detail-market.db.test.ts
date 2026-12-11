@@ -1,4 +1,7 @@
+import { isAbsolute } from "node:path";
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -8,20 +11,55 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { t } from "@chase-sets/localization";
 import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { module as discoveryModule } from "../../../index";
+import { discoveryItemDetailRoutes } from "../api/route";
+import { readRustItemPageFixture } from "./item-page-parity.test-support";
 import { getDiscoveryItemDetail } from "./queries";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
+const parityBinary = process.env.DISCOVERY_ITEM_PAGE_PARITY_BINARY;
 if (!databaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for item-detail market DB tests in CI.");
 }
+if (parityBinary !== undefined && (!databaseUrl || !isAbsolute(parityBinary))) {
+  throw new Error("Item-page parity requires a disposable fixture and an absolute binary path.");
+}
 const describeDb = databaseUrl ? describe : describe.skip;
+
+async function requireItemPageParityDatabase(connection: string) {
+  const target = URL.parse(connection);
+  if (
+    !target ||
+    !["postgres:", "postgresql:"].includes(target.protocol) ||
+    target.hostname !== "127.0.0.1" ||
+    !target.port ||
+    target.search ||
+    target.hash
+  ) {
+    throw new Error("Item-page parity requires an explicit loopback Postgres fixture.");
+  }
+  const probe = createMultiContextTestPools({ probe: connection });
+  try {
+    const marker = await probe.probe.query<{ marker: string | null }>(
+      `SELECT pg_catalog.shobj_description(db.oid, 'pg_database') AS marker
+       FROM pg_catalog.pg_database AS db
+       WHERE db.datname = pg_catalog.current_database()`,
+    );
+    if (marker.rows[0]?.marker !== "chase-sets:discovery-item-page:disposable:v1") {
+      throw new Error("Item-page fixture identity did not match.");
+    }
+  } finally {
+    await closeMultiContextTestPools(probe);
+  }
+}
 
 describeDb("Discovery item-detail market ordering and product facts on Postgres", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
+    if (parityBinary !== undefined) await requireItemPageParityDatabase(databaseUrl!);
     const urls = createMultiContextTestDatabaseUrls(databaseUrl!, ["discovery"], "item_detail_market");
     await ensureMultiContextTestDatabases(databaseUrl!, urls);
     pool = createMultiContextTestPools(urls).discovery;
@@ -45,7 +83,7 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
     if (pool) await closeMultiContextTestPools({ discovery: pool });
   });
 
-  it("keeps the canonical boundary order, guards invalid prices, and returns out-of-window product facts", async () => {
+  async function seedMarket() {
     const normalListings = Array.from({ length: 24 }, (_, index) => {
       const number = String(index + 1).padStart(2, "0");
       return `('listing_${number}', 'listing-${number}', 'market-item', 'acc_seller', 'inv_${number}', 'cat_market', 'product_${number}',
@@ -85,9 +123,11 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
         ('offer_best', 'acc_buyer', 'cat_market', 'product_outside', 'Market item', '7.00', 'USD', 1, 2, 'submitted',
          '2026-01-01T00:00:02.000Z', '2026-01-01T00:00:02.000Z');
     `);
+  }
 
+  it("keeps the canonical boundary order, guards invalid prices, and returns out-of-window product facts", async () => {
+    await seedMarket();
     const detail = await getDiscoveryItemDetail(pool, "market-item");
-
     expect(detail).not.toBeNull();
     expect(detail!.market_listings).toHaveLength(25);
     expect(detail!.market_listings.map((listing) => listing.listing_id)).toContain("listing_tie_old");
@@ -114,4 +154,98 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
     expect(detail?.market_products).toEqual([]);
     expect(detail?.market_product_listings).toEqual([]);
   });
+
+  it.skipIf(parityBinary === undefined)(
+    "matches the mounted public item page with the Rust projection on disposable Postgres",
+    async () => {
+      await seedMarket();
+      await pool.query(`
+        INSERT INTO discovery_item_detail_pages (catalog_item_id, slug, title, status, product_schema)
+        VALUES ('cat_empty', 'empty-item', 'Empty item', 'published', '{}'::jsonb),
+               ('cat_precision', 'precision-item', 'Precision item', 'published', '{}'::jsonb);
+        INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug)
+        VALUES ('item', 'retired-item', 'cat_retired', 'market-item');
+        INSERT INTO discovery_item_detail_product_contents
+          (line_id, container_catalog_item_id, contained_catalog_item_id, quantity, content_type_id,
+           content_type_display_name, inclusion_policy_id, inclusion_policy_display_name, resolved_fact_hash)
+        VALUES ('line_contains', 'cat_market', 'cat_empty', 2, 'card',
+                '{"defaultLocale":"en","values":{"en":"Card"}}'::jsonb, NULL, NULL, 'fixture-a'),
+               ('line_included', 'cat_empty', 'cat_market', NULL, 'bonus',
+                '{"values":{"ja":"Bonus"}}'::jsonb, 'included',
+                '{"defaultLocale":"en","values":{"en":"Included"}}'::jsonb, 'fixture-b');
+        INSERT INTO discovery_market_listings
+          (listing_id, listing_slug, product_slug, account_id, inventory_item_id, catalog_catalog_item_id,
+           product_id, item_title, price_amount, price_currency_code, listing_stream_version, quantity_cap,
+           supply_total_quantity, active_held_quantity, product_measure_snapshot, status, created_at)
+        VALUES ('listing_z', 'precision-z', 'precision-item', 'acc_seller', 'inv_precision_z', 'cat_precision',
+                'product_precision_z', 'Precision item', '2.00', 'USD', 1, 1, 1, 0, '{}'::jsonb, 'active',
+                '1969-12-31T23:59:59.999100Z'),
+               ('listing_a', 'precision-a', 'precision-item', 'acc_seller', 'inv_precision_a', 'cat_precision',
+                'product_precision_a', 'Precision item', '2.00', 'USD', 1, 1, 1, 0, '{}'::jsonb, 'active',
+                '1969-12-31T23:59:59.999900Z');
+        INSERT INTO discovery_offer_demand_matches
+          (offer_id, buyer_account_id, catalog_catalog_item_id, product_id, item_title, price_amount,
+           price_currency_code, offer_stream_version, quantity_requested, status, created_at)
+        VALUES ('offer_z', 'acc_buyer', 'cat_precision', 'product_precision_z', 'Precision item', '2.00',
+                'USD', 1, 1, 'submitted', '1969-12-31T23:59:59.999100Z'),
+               ('offer_a', 'acc_buyer', 'cat_precision', 'product_precision_a', 'Precision item', '2.00',
+                'USD', 1, 1, 'submitted', '1969-12-31T23:59:59.999900Z');
+      `);
+      const app = new Hono<AuthenticatedApiEnv>().route(
+        "/api/marketplace/items",
+        discoveryItemDetailRoutes({
+          getItemDetail: (reference) => getDiscoveryItemDetail(pool, reference),
+          getSellerOverlay: () => {
+            throw new Error("Public item parity must not use the seller overlay.");
+          },
+          findSimilarItems: () => {
+            throw new Error("Public item parity must not read suggestions.");
+          },
+          projectors: [],
+        }),
+      );
+      const fixtures = [
+        { itemReference: "market-item", catalogItemId: "cat_market" },
+        { itemReference: "cat_market", catalogItemId: "cat_market" },
+        { itemReference: "retired-item", catalogItemId: "cat_market" },
+        { itemReference: "empty-item", catalogItemId: "cat_empty" },
+        { itemReference: "precision-item", catalogItemId: "cat_precision" },
+        { itemReference: "missing'--", catalogItemId: null },
+      ] as const;
+      for (const fixture of fixtures) {
+        const response = await app.request(`/api/marketplace/items/${encodeURIComponent(fixture.itemReference)}`);
+        const incumbent: unknown = await response.json();
+        const native = await readRustItemPageFixture(parityBinary!, pool, fixture);
+        expect(native.status).toBe(response.status);
+        if (fixture.catalogItemId === null) {
+          expect(response.status).toBe(404);
+          const messageKey = "discovery.features.itemDetail.api.route.item.not.found";
+          expect(native.selects).toBe(1);
+          // The native fixture sends the exact message key in place of a localization host.
+          expect(native.body).toEqual({ error: { code: "not_found", message: messageKey } });
+          expect(incumbent).toEqual({ error: { code: "not_found", message: t(messageKey) } });
+          continue;
+        }
+        expect(response.status).toBe(200);
+        expect(incumbent).toHaveProperty("catalog_item_id", fixture.catalogItemId);
+        expect(native.selects).toBe(8);
+        expect(native.body).toEqual(incumbent);
+        if (fixture.itemReference === "market-item") {
+          expect(native.body.market_listings).toHaveLength(25);
+          expect(native.body.contents).toHaveLength(1);
+          expect(native.body.included_in).toHaveLength(1);
+        }
+        if (fixture.itemReference === "empty-item") {
+          expect(native.body.market_listings).toEqual([]);
+        }
+        if (fixture.itemReference === "precision-item") {
+          // PostgreSQL ordered z before a by microseconds. Both become the same
+          // JavaScript millisecond, so the public windows break the tie by id.
+          expect(native.body.market_listings).toMatchObject([{ listing_id: "listing_a" }, { listing_id: "listing_z" }]);
+          expect(native.body.offer_demand_matches).toMatchObject([{ offer_id: "offer_a" }, { offer_id: "offer_z" }]);
+        }
+      }
+    },
+    60_000,
+  );
 });

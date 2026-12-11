@@ -1,0 +1,13 @@
+[package]
+name = "chase-sets-discovery-item-page"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+icu_collator = "=2.3.1"
+icu_locale_core = "2.3"
