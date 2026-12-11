@@ -161,7 +161,7 @@ function mounted(
     listProductContentsEvidenceLabels,
   } satisfies Pick<SourceObservationRouteServices, "getSourceObservationDetail" | "listProductContentsEvidenceLabels">;
   return {
-    request: () => buildApp(services as SourceObservationRouteServices, undefined, actor).request(path),
+    request: () => buildApp(services as unknown as SourceObservationRouteServices, undefined, actor).request(path),
     statements,
     listProductContentsEvidenceLabels,
   };
