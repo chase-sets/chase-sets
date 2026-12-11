@@ -278,7 +278,7 @@ async function commitWhileResetClears(writer: PgPoolClient, resetter: PgPoolClie
 
 function incumbentOn(writer: PgPoolClient, beforeCommit: () => Promise<void>, scenario: Scenario) {
   const bound: PgTransactionalPool = {
-    query: (sql, parameters) => writer.query(sql, parameters),
+    query: writer.query.bind(writer),
     connect: async () => ({
       query: async <Row = Record<string, unknown>>(sql: string, parameters?: readonly unknown[]) => {
         if (sql === "COMMIT") {

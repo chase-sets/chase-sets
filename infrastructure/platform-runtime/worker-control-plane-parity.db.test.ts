@@ -124,15 +124,7 @@ async function withRust<T>(
         if (statusProcessed === undefined || expectedRows !== (statusProcessed === 11 ? 0 : 1)) {
           throw new Error("Expected a fixed runner status case.");
         }
-        const bindings = [
-          "parity-runner",
-          "projection-group",
-          fence[1],
-          leaseToken,
-          "running",
-          statusProcessed,
-          null,
-        ];
+        const bindings = ["parity-runner", "projection-group", fence[1], leaseToken, "running", statusProcessed, null];
         expect(params).toEqual(bindings);
         const status = await client.query(statement, bindings);
         expect(status.rowCount).toBe(expectedRows);

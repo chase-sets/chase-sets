@@ -203,14 +203,14 @@ async function runRust(
 
 function incumbentOn(writer: PgPoolClient, scenario: Scenario, beforeCommit: () => Promise<void>) {
   const bound: PgTransactionalPool = {
-    query: (sql, parameters) => writer.query(sql, parameters),
+    query: writer.query.bind(writer),
     connect: async () => ({
-      query: async (sql, parameters) => {
+      query: async <Row = Record<string, unknown>>(sql: string, parameters?: readonly unknown[]) => {
         if (sql === "COMMIT") {
           await beforeCommit();
           if (scenario === "rollback") await writer.query("INSERT INTO fixture_child VALUES (1)");
         }
-        return writer.query(sql, parameters);
+        return writer.query<Row>(sql, parameters);
       },
       release: () => {},
     }),
