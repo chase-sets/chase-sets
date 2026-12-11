@@ -10,11 +10,6 @@ import type { ChannelProviderRegistry } from "../../features/publication-port/do
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { ebayCredentialMaintenancePolicy } from "../../features/ebay-connection/domain/credential-maintenance";
-import {
-  createInventoryExternalChannelSaleRecorderForPool,
-  type RecordExternalChannelSale,
-} from "@chase-sets/inventory/server";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
 export function createChannelsEbayCredentialRefreshRunners({
   services,
@@ -179,18 +174,6 @@ export function accountScopedWorkerContext(accountId: string): EventStoreContext
       forAccountId: accountId as never,
     },
   };
-}
-
-export function createChannelsWorkerExternalChannelSaleRecorder(
-  pool: PgTransactionalPool,
-  consumerPool?: PgTransactionalPool,
-): RecordExternalChannelSale {
-  return async (command) =>
-    createInventoryExternalChannelSaleRecorderForPool(
-      pool,
-      accountScopedWorkerContext(command.accountId),
-      consumerPool,
-    )(command);
 }
 type CreateChannelsScheduledReconciliationRunnersConfig = Readonly<{}>;
 export function createChannelsScheduledReconciliationRunners({
