@@ -34,7 +34,11 @@ const cases = [
     "database-pool-pressure",
     {
       databasePoolPressure: {
-        counterAvailability: { status: "partial", unavailableReason: "fixture-no-provider", unavailableCounters: [3, "totalClients"] },
+        counterAvailability: {
+          status: "partial",
+          unavailableReason: "fixture-no-provider",
+          unavailableCounters: [3, "totalClients"],
+        },
         pools: [{ waiting: true }],
       },
       loops: [loop("jobs", { activeRunnerCount: 0 }), loop("dispatch"), loop("jobs"), loop("projections")],
@@ -46,17 +50,37 @@ const cases = [
     "count qualifying objects in both snapshots, once per field family, before contention",
     "projection-repair-needed",
     { groups: [{ blocked_stream_count: 2 }], runners: [{ lastError: "projection-group-lease-busy detail" }] },
-    { projectionStatus: [{ groups: { repair: { blockedStreamCount: 1, blocked_stream_count: 3, poison_event_count: 1, state: "degraded" } } }] },
+    {
+      projectionStatus: [
+        {
+          groups: {
+            repair: { blockedStreamCount: 1, blocked_stream_count: 3, poison_event_count: 1, state: "degraded" },
+          },
+        },
+      ],
+    },
   ],
   ["do not attribute deeply nested unrelated objects", "no-hot-lag-evidence", {}, { projectionStatus: tooDeep }],
   [
     "sum deferred outcomes and matching errors without exposing text or counting background failures",
     "projection-group-lease-contention",
     {
-      runners: [{ last_error: "projection-group-lease-busy private-fixture-marker" }, { last_error: "", lastError: "projection-group-lease-busy ignored" }],
-      projectionWakeIntentBreakdown: [hot({ state: "failed", intentCount: 1 }), hot({ priorityLane: "background", state: "failed", intentCount: 500 })],
+      runners: [
+        { last_error: "projection-group-lease-busy private-fixture-marker" },
+        { last_error: "", lastError: "projection-group-lease-busy ignored" },
+      ],
+      projectionWakeIntentBreakdown: [
+        hot({ state: "failed", intentCount: 1 }),
+        hot({ priorityLane: "background", state: "failed", intentCount: 500 }),
+      ],
     },
-    { wakeOutcomes: [{ reason: "deferred" }, { outcome: "projection-group-lease-busy", count: 4 }, { outcome: "ignored", count: 10 }] },
+    {
+      wakeOutcomes: [
+        { reason: "deferred" },
+        { outcome: "projection-group-lease-busy", count: 4 },
+        { outcome: "ignored", count: 10 },
+      ],
+    },
   ],
   [
     "queued hot work without configured capacity and the timestamp fallback",
@@ -81,8 +105,16 @@ const cases = [
     "hot-lane-queueing",
     {
       projectionWakeControls: hotEnabled,
-      projectionWakeIntentBreakdown: [hot({ oldestAgeMs: 9 }), hot({ oldestAgeMs: 17 }), hot({ oldestCreatedAt: "2026-12-01T12:00:00.000Z" })],
-      loops: [loop("wakes", { activeReservedSlotCount: 0, reservedRunnerSlots: 1 }), loop("inventory-jobs"), loop("wakes", { activeReservedSlotCount: 1, reservedRunnerSlots: 1, leaseMissCount: 4 })],
+      projectionWakeIntentBreakdown: [
+        hot({ oldestAgeMs: 9 }),
+        hot({ oldestAgeMs: 17 }),
+        hot({ oldestCreatedAt: "2026-12-01T12:00:00.000Z" }),
+      ],
+      loops: [
+        loop("wakes", { activeReservedSlotCount: 0, reservedRunnerSlots: 1 }),
+        loop("inventory-jobs"),
+        loop("wakes", { activeReservedSlotCount: 1, reservedRunnerSlots: 1, leaseMissCount: 4 }),
+      ],
     },
   ],
   [
@@ -120,12 +152,14 @@ for (const [label, cause, workerStatus, options] of cases) {
     ...options,
   };
   const incumbent = attributeProjectionHotLag(input);
-  const native = JSON.parse(execFileSync(executable, [], {
-    input: JSON.stringify(input),
-    env: {},
-    encoding: "utf8",
-    timeout: 5_000,
-  }));
+  const native = JSON.parse(
+    execFileSync(executable, [], {
+      input: JSON.stringify(input),
+      env: {},
+      encoding: "utf8",
+      timeout: 5_000,
+    }),
+  );
   assert.equal(incumbent.attribution.primaryCause, cause, label);
   assert.deepEqual(native, incumbent, label);
   if (input.timestampSource === "live-worker") {

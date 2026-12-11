@@ -69,9 +69,9 @@ function founderGroup(incumbent: PgPoolClient) {
   if (!declaration) throw new Error("Missing the incumbent Founder projection declaration.");
   // This fixture has exactly two known backends. The outer test owns release.
   const pinned: PgTransactionalPool = {
-    query: (sql, parameters) => incumbent.query(sql, parameters),
+    query: incumbent.query.bind(incumbent),
     connect: async () => ({
-      query: (sql, parameters) => incumbent.query(sql, parameters),
+      query: incumbent.query.bind(incumbent),
       release: () => {},
     }),
   };
@@ -183,7 +183,7 @@ describe.skipIf(process.env.FOUNDER_GENERATION_PG_PARITY !== "1")("Founder gener
               }
             }
           }
-          if (!firstReset) throw new Error("The incumbent reset was not submitted.");
+          if (firstReset === undefined) throw new Error("The incumbent reset was not submitted.");
           const successor = unwrap(await firstReset);
           if (!successor) throw new Error("Expected the incumbent reset generation.");
           expect(BigInt(successor.generation)).toBeGreaterThan(BigInt(initial.generation));
