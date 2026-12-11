@@ -280,6 +280,7 @@
     "bounded-contexts/identity/features/api-keys/read-model/queries.ts",
     "bounded-contexts/identity/features/consents/read-model/projection.ts",
     "bounded-contexts/identity/features/consents/read-model/queries.ts",
+    "bounded-contexts/identity/features/founders-cohort/read-model/founder-claim-handback.test-support.ts",
     "bounded-contexts/identity/features/founders-cohort/read-model/projection.ts",
     "bounded-contexts/identity/features/founders-cohort/read-model/queries.ts",
     "bounded-contexts/identity/features/invitations/read-model/projection.ts",
