@@ -314,6 +314,51 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, consumerExample);
   });
 
+  const similarDir = "bounded-contexts/discovery/features/search/read-model/similar-items-backend";
+  const similarPaths = [
+    "Cargo.toml",
+    "src/lib.rs",
+    "src/sql/source.sql",
+    "src/sql/semantic.sql",
+    "src/sql/category.sql",
+    "src/postgres.rs",
+    "examples/native_similar_items_parity.rs",
+  ];
+  function similarFiles() {
+    const repo = new URL("../../", import.meta.url);
+    return {
+      ...nativeFiles(),
+      ...Object.fromEntries(
+        similarPaths.map((name) => {
+          const file = similarDir + "/" + name;
+          return [file, readFileSync(new URL(file, repo), "utf8")];
+        }),
+      ),
+    };
+  }
+  it("binds the exact similar-items reader but not a raw sibling", () => {
+    const files = similarFiles();
+    const raw = similarDir + "/examples/raw.rs";
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, similarDir + "/Cargo.toml")?.class).toBe("rust-bound-manifest");
+    for (const name of similarPaths.slice(-2))
+      expect(member(ok, similarDir + "/" + name)?.class).toBe("rust-validated-seam-consumer");
+    const extra = scanNativeFixture({ ...files, [raw]: rawRustClient });
+    expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(extra, raw);
+  });
+  it.each(["changed", "missing"])("refuses similar items when only semantic SQL is %s", (mode) => {
+    const files = similarFiles();
+    const sql = similarDir + "/src/sql/semantic.sql";
+    if (mode === "missing") delete files[sql];
+    else files[sql] = files[sql].replace("LIMIT $5", "LIMIT ($5 + 1)");
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    for (const name of ["Cargo.toml", ...similarPaths.slice(-2)])
+      expectUnrecognizedRust(report, similarDir + "/" + name);
+  });
+
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
