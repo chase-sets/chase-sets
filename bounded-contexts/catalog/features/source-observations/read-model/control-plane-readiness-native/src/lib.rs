@@ -11,6 +11,8 @@ mod job_failure_reason;
 pub mod overview;
 pub mod readiness;
 pub mod readiness_unit;
+pub mod scrydex_usage_cache;
+pub mod scrydex_usage_ledger;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
