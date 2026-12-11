@@ -11,6 +11,8 @@ import {
   collectNextWorkFacts,
   EXCLUSION_REASONS,
   ISSUES_QUERY,
+  OPEN_PULL_REQUESTS_QUERY,
+  extractIssueReferences,
   main,
   parseArguments,
   rankNextWork,
@@ -850,6 +852,14 @@ const MILESTONES = [
   },
 ];
 
+const pullRequestsPage = (nodes, { totalCount = nodes.length, endCursor = null } = {}) => ({
+  data: {
+    repository: {
+      pullRequests: connection(nodes, { hasNextPage: endCursor !== null, endCursor, totalCount }),
+    },
+  },
+});
+
 function graphqlRouter(pagesByCursor, extra = () => undefined, milestonePages = [MILESTONES]) {
   return (request) => {
     if (request.method === "GET") {
@@ -858,6 +868,7 @@ function graphqlRouter(pagesByCursor, extra = () => undefined, milestonePages = 
     }
     const routed = extra(request);
     if (routed !== undefined) return routed;
+    if (request.body.query === OPEN_PULL_REQUESTS_QUERY) return { json: pullRequestsPage([]) };
     expect(request.body.query).toBe(ISSUES_QUERY);
     return pagesByCursor(request.body.variables.after);
   };
@@ -905,13 +916,19 @@ describe("next-work collection", () => {
     const collected = await collectNextWorkFacts(paced.options);
 
     expect(
-      paced.requests.map(({ method, body }) => (method === "GET" ? "milestones" : (body.variables.after ?? "page"))),
-    ).toEqual(["milestones", "page", "blocked-1", "page-1", "page-1"]);
+      paced.requests.map(({ method, body }) =>
+        method === "GET"
+          ? "milestones"
+          : body.query === OPEN_PULL_REQUESTS_QUERY
+            ? "prs"
+            : (body.variables.after ?? "page"),
+      ),
+    ).toEqual(["milestones", "page", "blocked-1", "page-1", "page-1", "prs"]);
     expect(paced.requests.every(({ method, body }) => method === "GET" || !/\bmutation\b/.test(body.query))).toBe(true);
     const starts = paced.requests.map(({ at }) => at);
     expect(starts.slice(1).every((start, index) => start - starts[index] >= 1000)).toBe(true);
     expect(paced.sleeps).toContain(7000);
-    expect(collected.collection).toEqual({ requests: 5, wallSeconds: expect.any(Number) });
+    expect(collected.collection).toEqual({ requests: 6, wallSeconds: expect.any(Number) });
     expect(collected.issues.map(({ number }) => number)).toEqual([1, 2, 3]);
     expect(collected.issues[0].blockedBy).toHaveLength(21);
     expect(collected.issues[2]).toMatchObject({ openPrs: [801], dispatchRank: 30, boardStatus: "Refined" });
@@ -963,7 +980,7 @@ describe("next-work collection", () => {
       }),
     );
     expect((await collectNextWorkFacts(recovered.options)).issues).toHaveLength(2);
-    expect(recovered.requests).toHaveLength(4);
+    expect(recovered.requests).toHaveLength(5);
 
     // Open milestones are paged until a short REST page.
     const filler = Array.from({ length: 100 }, (_, index) => ({
@@ -1038,5 +1055,67 @@ describe("next-work collection", () => {
     await expect(collectNextWorkFacts(limited.options)).rejects.toMatchObject({ code: "NEXT_WORK_RATE_LIMITED" });
     expect(limited.sleeps.filter((ms) => ms === 60_000)).toHaveLength(3);
     expect(limited.requests).toHaveLength(5);
+  });
+});
+
+describe("next-work open pull request references", () => {
+  it("reads closing, Part of and Refs references to this repository only", () => {
+    const link = "https://github.com/chase-sets/chase-sets/issues";
+    const cases = [
+      ["Part of #8317", [8317]],
+      ["part of: #8317", [8317]],
+      ["Refs #1. Fixes #2 and resolves #3", [1, 2, 3]],
+      ["Closes chase-sets/chase-sets#9", [9]],
+      [`Part of [#8317 Finish worker provider migration](${link}/8317)`, [8317]],
+      [`Refs ${link}/12#issuecomment-5`, [12]],
+      ["Part of chase-sets/chase-sets-controller#5", []],
+      ["Part of [#5 Other repo](https://github.com/chase-sets/chase-sets-controller/issues/5)", []],
+      ["Related to #4, see #77", []],
+      ["Part of #8317 and Part of #8317", [8317]],
+      ["", []],
+    ];
+    for (const [text, expected] of cases) {
+      expect(extractIssueReferences(text, REPOSITORY), text).toEqual(expected);
+    }
+  });
+
+  it("counts referencing open pull requests, drafts included, as open work", async () => {
+    const partOf = rawIssue(1);
+    const closing = rawIssue(2, { closedByPullRequestsReferences: connection([{ number: 801, state: "OPEN" }]) });
+    const untouched = rawIssue(3);
+    const prs = (after) =>
+      after === null
+        ? pullRequestsPage([{ number: 12405, title: "Compose worker jobs", body: "Part of #1" }], {
+            totalCount: 2,
+            endCursor: "pr-1",
+          })
+        : pullRequestsPage([{ number: 801, title: "Fix it", body: "Refs #2\nPart of #404" }], { totalCount: 2 });
+    const github = scriptedGitHub(
+      graphqlRouter(
+        () => ({ json: issuesPage([partOf, closing, untouched]) }),
+        ({ body }) => (body.query === OPEN_PULL_REQUESTS_QUERY ? { json: prs(body.variables.after) } : undefined),
+      ),
+    );
+    const collected = await collectNextWorkFacts(github.options);
+    expect(collected.issues.map(({ number, openPrs }) => [number, openPrs])).toEqual([
+      [1, [12405]],
+      [2, [801]],
+      [3, []],
+    ]);
+    const actions = Object.fromEntries(
+      rankNextWork(collected).classes.product.map((entry) => [entry.issue, entry.action]),
+    );
+    expect(actions).toMatchObject({ 1: "pr-open", 2: "pr-open", 3: "implement" });
+
+    // A short open pull request listing fails closed after one retry.
+    const short = scriptedGitHub(
+      graphqlRouter(
+        () => ({ json: issuesPage([partOf]) }),
+        ({ body }) =>
+          body.query === OPEN_PULL_REQUESTS_QUERY ? { json: pullRequestsPage([], { totalCount: 1 }) } : undefined,
+      ),
+    );
+    await expect(collectNextWorkFacts(short.options)).rejects.toMatchObject({ code: "NEXT_WORK_FACTS_INCOMPLETE" });
+    expect(short.requests).toHaveLength(6);
   });
 });

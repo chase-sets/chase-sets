@@ -73,6 +73,79 @@ query NextWorkIssues($owner:String!, $repository:String!, $after:String) {
   }
 }`;
 
+// Open pull requests are read once per pass so work referenced by "Part of"
+// or "Refs" (which GitHub does not record as a closing reference) still
+// counts as an open PR for the issue it names. Drafts are included.
+export const OPEN_PULL_REQUESTS_QUERY = `
+query NextWorkOpenPullRequests($owner:String!, $repository:String!, $after:String) {
+  repository(owner:$owner, name:$repository) {
+    pullRequests(states:OPEN, first:${PAGE_SIZE}, after:$after, orderBy:{field:CREATED_AT, direction:ASC}) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes { number title body }
+    }
+  }
+}`;
+
+const REFERENCE_KEYWORD = String.raw`(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part\s+of|refs?|references?)`;
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Returns the issue numbers a pull request title or body names through a
+ * closing keyword, "Part of" or "Refs", as `#N`, `owner/name#N`, a bare
+ * issue URL or a Markdown link to one, all in the same repository.
+ */
+export function extractIssueReferences(text, nameWithOwner) {
+  if (typeof text !== "string" || text.length === 0) return [];
+  const repository = escapeRegExp(nameWithOwner);
+  const url = String.raw`https://github\.com/${repository}/issues/(\d+)(?![\d/])`;
+  const target = [
+    String.raw`(?<![\w/])#(\d+)\b`,
+    String.raw`(?<![\w/.-])${repository}#(\d+)\b`,
+    String.raw`\[[^\]\n]*\]\(\s*<?${url}`,
+    url,
+  ].join("|");
+  const pattern = new RegExp(String.raw`(?<![\w-])${REFERENCE_KEYWORD}\s*:?\s+(?:${target})`, "gi");
+  const numbers = new Set();
+  for (const match of text.matchAll(pattern)) {
+    const value = match.slice(1).find((group) => group !== undefined);
+    const number = Number(value);
+    if (Number.isSafeInteger(number) && number > 0) numbers.add(number);
+  }
+  return [...numbers];
+}
+
+async function collectOpenPullRequestReferences(transport, repository) {
+  const references = new Map();
+  const seen = new Set();
+  let after = null;
+  let totalCount = null;
+  do {
+    const data = await transport.graphql(OPEN_PULL_REQUESTS_QUERY, {
+      owner: repository.owner,
+      repository: repository.name,
+      after,
+    });
+    const page = data?.repository?.pullRequests;
+    if (!page || !Array.isArray(page.nodes)) throw incomplete("open pull requests page is missing");
+    totalCount = page.totalCount;
+    for (const pullRequest of page.nodes) {
+      seen.add(pullRequest.number);
+      const text = `${pullRequest.title ?? ""}\n${pullRequest.body ?? ""}`;
+      for (const issueNumber of extractIssueReferences(text, repository.nameWithOwner)) {
+        if (!references.has(issueNumber)) references.set(issueNumber, new Set());
+        references.get(issueNumber).add(pullRequest.number);
+      }
+    }
+    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+  } while (after !== null);
+  if (seen.size !== totalCount) throw incomplete(`collected ${seen.size} distinct open pull requests of ${totalCount}`);
+  return references;
+}
+
 const OVERFLOW_QUERIES = Object.freeze({
   labels: LABELS_QUERY,
   blockedBy: BLOCKED_BY_QUERY,
@@ -606,6 +679,7 @@ async function collectAttempt(transport, repository) {
 
   if (byId.size !== totalCount) throw incomplete(`collected ${byId.size} distinct issues of ${totalCount}`);
   const issues = [...byId.values()].sort((left, right) => left.number - right.number);
+
   let unlockCounts;
   try {
     unlockCounts = new Map(
@@ -617,7 +691,15 @@ async function collectAttempt(transport, repository) {
   } catch (error) {
     throw incomplete(`unlock reducer failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-  return { milestones, issues: issues.map((issue) => ({ ...issue, unlockCount: unlockCounts.get(issue.id) ?? 0 })) };
+  const references = await collectOpenPullRequestReferences(transport, repository);
+  return {
+    milestones,
+    issues: issues.map((issue) => {
+      const referenced = references.get(issue.number) ?? [];
+      const openPrs = [...new Set([...issue.openPrs, ...referenced])].sort((left, right) => left - right);
+      return { ...issue, openPrs, unlockCount: unlockCounts.get(issue.id) ?? 0 };
+    }),
+  };
 }
 
 /**
