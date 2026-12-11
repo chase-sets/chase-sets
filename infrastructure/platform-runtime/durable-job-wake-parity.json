@@ -1,0 +1,83 @@
+[
+  {
+    "name": "current composite",
+    "channel": "durable_job_events",
+    "emitterSource": "durable-job-store",
+    "payload": "{\"schemaVersion\":1,\"payloadVersion\":1,\"kind\":\"durable-job.event\",\"source\":\"durable-job-store\",\"emittedAt\":\"2026-12-03T00:00:00.000Z\",\"payload\":{\"jobId\":\"job_1\",\"sequence\":3}}",
+    "wakes": true
+  },
+  {
+    "name": "Catalog work-unit composite on its own channel",
+    "channel": "catalog_source_observation_durable_job_events",
+    "listenChannel": "catalog_source_observation_durable_job_events",
+    "emitterSource": "durable-job-work-units",
+    "payload": "{\"schemaVersion\":1,\"payloadVersion\":1,\"kind\":\"durable-job.event\",\"source\":\"durable-job-work-units\",\"emittedAt\":\"2026-12-03T00:00:00.000Z\",\"payload\":{\"jobId\":\"job_1\",\"sequence\":3}}",
+    "wakes": true
+  },
+  {
+    "name": "legacy during rollback",
+    "channel": "durable_job_events",
+    "payload": "{\"jobId\":\"job_1\",\"sequence\":1}",
+    "wakes": true
+  },
+  {
+    "name": "other job",
+    "channel": "durable_job_events",
+    "payload": "{\"jobId\":\"job_2\",\"sequence\":1}",
+    "wakes": false
+  },
+  {
+    "name": "other channel",
+    "channel": "unrelated_events",
+    "payload": "{\"jobId\":\"job_1\",\"sequence\":1}",
+    "wakes": false
+  },
+  {
+    "name": "missing payload",
+    "channel": "durable_job_events",
+    "payload": null,
+    "wakes": false
+  },
+  {
+    "name": "malformed JSON",
+    "channel": "durable_job_events",
+    "payload": "{\"jobId\":\"job_1\"",
+    "wakes": false
+  },
+  {
+    "name": "numeric job identity",
+    "channel": "durable_job_events",
+    "payload": "{\"jobId\":1,\"sequence\":1}",
+    "wakes": false
+  },
+  {
+    "name": "other typed kind with matching top-level legacy identity",
+    "channel": "durable_job_events",
+    "payload": "{\"schemaVersion\":1,\"payloadVersion\":1,\"kind\":\"projection-operation.event\",\"source\":\"synthetic\",\"emittedAt\":\"2026-12-03T00:00:00.000Z\",\"jobId\":\"job_1\",\"payload\":{\"jobId\":\"job_1\",\"sequence\":3}}",
+    "wakes": false
+  },
+  {
+    "name": "wrong composite job with matching top-level legacy identity",
+    "channel": "durable_job_events",
+    "payload": "{\"schemaVersion\":1,\"payloadVersion\":1,\"kind\":\"durable-job.event\",\"source\":\"durable-job-store\",\"emittedAt\":\"2026-12-03T00:00:00.000Z\",\"jobId\":\"job_1\",\"payload\":{\"jobId\":\"job_2\",\"sequence\":3}}",
+    "wakes": false
+  },
+  {
+    "name": "unsupported schema with nested job identity",
+    "channel": "durable_job_events",
+    "payload": "{\"schemaVersion\":2,\"payloadVersion\":1,\"kind\":\"durable-job.event\",\"source\":\"durable-job-store\",\"emittedAt\":\"2026-12-03T00:00:00.000Z\",\"payload\":{\"jobId\":\"job_1\",\"sequence\":3}}",
+    "wakes": false
+  },
+  {
+    "name": "unsupported schema still matches a top-level legacy job identity",
+    "channel": "durable_job_events",
+    "payload": "{\"schemaVersion\":2,\"jobId\":\"job_1\",\"payload\":{\"jobId\":\"job_2\"}}",
+    "wakes": true
+  },
+  {
+    "name": "matching job with a disallowed envelope field",
+    "channel": "durable_job_events",
+    "payload": "{\"schemaVersion\":1,\"payloadVersion\":1,\"kind\":\"durable-job.event\",\"source\":\"durable-job-store\",\"emittedAt\":\"2026-12-03T00:00:00.000Z\",\"payload\":{\"jobId\":\"job_1\",\"sequence\":3,\"secret\":\"synthetic\"}}",
+    "wakes": false
+  }
+]

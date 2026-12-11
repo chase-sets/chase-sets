@@ -1,0 +1,44 @@
+{
+  "lanes": [
+    {
+      "workflow": "discovery.google-shopping-full-sync-jobs",
+      "lane": 1,
+      "name": "job:discovery.google-shopping-full-sync-jobs.lane-1",
+      "lease": "job:job:discovery.google-shopping-full-sync-jobs.lane-1"
+    },
+    {
+      "workflow": "discovery.google-shopping-incremental-sync-jobs",
+      "lane": 1,
+      "name": "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+      "lease": "job:job:discovery.google-shopping-incremental-sync-jobs.lane-1"
+    },
+    {
+      "workflow": "discovery.google-shopping-diagnostics-jobs",
+      "lane": 1,
+      "name": "job:discovery.google-shopping-diagnostics-jobs.lane-1",
+      "lease": "job:job:discovery.google-shopping-diagnostics-jobs.lane-1"
+    },
+    {
+      "workflow": "discovery.google-shopping-diagnostics-jobs",
+      "lane": 2,
+      "name": "job:discovery.google-shopping-diagnostics-jobs.lane-2",
+      "lease": "job:job:discovery.google-shopping-diagnostics-jobs.lane-2"
+    }
+  ],
+  "leases": [
+    { "kind": "job", "name": "retention-sweeps", "override": null, "lease": "job:retention-sweeps" },
+    {
+      "kind": "projection-group",
+      "name": "fixture:catalog",
+      "override": null,
+      "lease": "projection-group:fixture:catalog"
+    },
+    {
+      "kind": "projection-group",
+      "name": "fixture:catalog",
+      "override": "projection-group:cohort-1:fixture:catalog",
+      "lease": "projection-group:cohort-1:fixture:catalog"
+    },
+    { "kind": "job", "name": "fixture-explicit-empty", "override": "", "lease": "" }
+  ]
+}
