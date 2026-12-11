@@ -1073,6 +1073,16 @@ describe("next-work open pull request references", () => {
       ["Related to #4, see #77", []],
       ["Part of #8317 and Part of #8317", [8317]],
       ["", []],
+      // Invalid destinations and link labels never count.
+      [`Refs ${link}/17abc`, []],
+      [`Part of [x](${link}/17%2Fcomments)`, []],
+      ["Refs [Refs #17](https://github.com/synthetic-external/synthetic-other/issues/99)", []],
+      [`Part of ${link.replace("/issues", "/pull")}/17`, []],
+      [`Part of ${link}/17/comments`, []],
+      // A keyword must be a whole word and pair with the reference that follows it.
+      ["érefs #17", []],
+      ["prefs #17", []],
+      ["Update generated refs\n#17 is mentioned here.", []],
     ];
     for (const [text, expected] of cases) {
       expect(extractIssueReferences(text, REPOSITORY), text).toEqual(expected);
@@ -1085,11 +1095,12 @@ describe("next-work open pull request references", () => {
     const untouched = rawIssue(3);
     const prs = (after) =>
       after === null
-        ? pullRequestsPage([{ number: 12405, title: "Compose worker jobs", body: "Part of #1" }], {
+        ? pullRequestsPage([{ number: 9101, title: "Synthetic worker jobs", body: "Part of #1" }], {
             totalCount: 2,
             endCursor: "pr-1",
           })
         : pullRequestsPage([{ number: 801, title: "Fix it", body: "Refs #2\nPart of #404" }], { totalCount: 2 });
+    expect(OPEN_PULL_REQUESTS_QUERY).toContain("pullRequests(states:OPEN,");
     const github = scriptedGitHub(
       graphqlRouter(
         () => ({ json: issuesPage([partOf, closing, untouched]) }),
@@ -1098,7 +1109,7 @@ describe("next-work open pull request references", () => {
     );
     const collected = await collectNextWorkFacts(github.options);
     expect(collected.issues.map(({ number, openPrs }) => [number, openPrs])).toEqual([
-      [1, [12405]],
+      [1, [9101]],
       [2, [801]],
       [3, []],
     ]);
@@ -1117,5 +1128,59 @@ describe("next-work open pull request references", () => {
     );
     await expect(collectNextWorkFacts(short.options)).rejects.toMatchObject({ code: "NEXT_WORK_FACTS_INCOMPLETE" });
     expect(short.requests).toHaveLength(6);
+
+    // A title keyword never pairs with a body number.
+    const split = scriptedGitHub(
+      graphqlRouter(
+        () => ({ json: issuesPage([rawIssue(17)]) }),
+        ({ body }) =>
+          body.query === OPEN_PULL_REQUESTS_QUERY
+            ? {
+                json: pullRequestsPage([
+                  { number: 9104, title: "Update generated refs", body: "#17 is mentioned here." },
+                ]),
+              }
+            : undefined,
+      ),
+    );
+    expect((await collectNextWorkFacts(split.options)).issues[0].openPrs).toEqual([]);
+
+    // Broken paging fails closed after one retry instead of looping or
+    // accepting a partial listing.
+    const brokenPaging = {
+      "next page without a cursor": () =>
+        pullRequestsPage([{ number: 9105, title: "", body: "" }], { totalCount: 1, endCursor: "" }),
+      "repeated cursor": () =>
+        pullRequestsPage([{ number: 9106, title: "", body: "" }], { totalCount: 2, endCursor: "same" }),
+      "count changes within a pass": (after) =>
+        after === null
+          ? pullRequestsPage(
+              [
+                { number: 9107, title: "", body: "" },
+                { number: 9108, title: "", body: "" },
+              ],
+              { totalCount: 3, endCursor: "p-1" },
+            )
+          : pullRequestsPage([], { totalCount: 2 }),
+    };
+    for (const [shape, page] of Object.entries(brokenPaging)) {
+      const failing = scriptedGitHub(
+        graphqlRouter(
+          () => ({ json: issuesPage([partOf]) }),
+          ({ body }) => (body.query === OPEN_PULL_REQUESTS_QUERY ? { json: page(body.variables.after) } : undefined),
+        ),
+      );
+      await expect(collectNextWorkFacts(failing.options), shape).rejects.toMatchObject({
+        code: "NEXT_WORK_FACTS_INCOMPLETE",
+      });
+      expect(failing.requests.length, shape).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it("scans long whitespace without backtracking", () => {
+    const started = performance.now();
+    expect(extractIssueReferences(`Refs${" ".repeat(65_000)}x`, REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences(`${"Refs ".repeat(20_000)}x`, REPOSITORY)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

@@ -87,33 +87,77 @@ query NextWorkOpenPullRequests($owner:String!, $repository:String!, $after:Strin
   }
 }`;
 
-const REFERENCE_KEYWORD = String.raw`(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part\s+of|refs?|references?)`;
+// Unicode-aware boundaries so "érefs" or "prefs" never read as a keyword.
+const REFERENCE_KEYWORD =
+  /(?<![\p{L}\p{N}_-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part[ \t]+of|refs?|references?)(?![\p{L}\p{N}_])/giu;
+const REFERENCE_SEPARATOR = /[ \t]*(?::[ \t]*)?/y;
+const MARKDOWN_LINK_LABEL = /\[([^\]\n]*)\]\(/g;
+const MARKDOWN_LINK = /\[[^\]\n]*\]\([ \t]*<?([^\s)>]*)>?[^)\n]*\)/y;
+const BARE_URL = /https:\/\/github\.com\/[^\s)\]>]*/y;
+const QUALIFIED_REFERENCE = /([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#(\d+)(?![\p{L}\p{N}_])/uy;
+const SHORT_REFERENCE = /#(\d+)(?![\p{L}\p{N}_])/uy;
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function stickyMatch(pattern, text, index) {
+  pattern.lastIndex = index;
+  return pattern.exec(text);
+}
+
+function positiveIssueNumber(value) {
+  const number = Number(value);
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(number) ? number : null;
+}
+
+// Only an exact https://github.com/<owner>/<name>/issues/<N> path counts;
+// query strings and fragments (issue comments) are allowed.
+function issueNumberFromUrl(value, nameWithOwner) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.host !== "github.com") return null;
+  const match = /^\/([^/]+)\/([^/]+)\/issues\/([^/]+)$/.exec(url.pathname);
+  if (!match || `${match[1]}/${match[2]}`.toLowerCase() !== nameWithOwner.toLowerCase()) return null;
+  return positiveIssueNumber(match[3]);
+}
+
+function referenceAt(text, index, nameWithOwner) {
+  const link = stickyMatch(MARKDOWN_LINK, text, index);
+  if (link) return { number: issueNumberFromUrl(link[1], nameWithOwner), end: link.index + link[0].length };
+  const bare = stickyMatch(BARE_URL, text, index);
+  if (bare) return { number: issueNumberFromUrl(bare[0], nameWithOwner), end: bare.index + bare[0].length };
+  const qualified = stickyMatch(QUALIFIED_REFERENCE, text, index);
+  if (qualified) {
+    const same = qualified[1].toLowerCase() === nameWithOwner.toLowerCase();
+    return { number: same ? positiveIssueNumber(qualified[2]) : null, end: qualified.index + qualified[0].length };
+  }
+  const short = stickyMatch(SHORT_REFERENCE, text, index);
+  if (short) return { number: positiveIssueNumber(short[1]), end: short.index + short[0].length };
+  return null;
 }
 
 /**
- * Returns the issue numbers a pull request title or body names through a
- * closing keyword, "Part of" or "Refs", as `#N`, `owner/name#N`, a bare
- * issue URL or a Markdown link to one, all in the same repository.
+ * Returns the issue numbers one pull request field (title or body) names
+ * through a closing keyword, "Part of" or "Refs", as `#N`, `owner/name#N`, an
+ * issue URL or a Markdown link to one, all in the same repository. Markdown
+ * link labels are never read as references themselves.
  */
 export function extractIssueReferences(text, nameWithOwner) {
   if (typeof text !== "string" || text.length === 0) return [];
-  const repository = escapeRegExp(nameWithOwner);
-  const url = String.raw`https://github\.com/${repository}/issues/(\d+)(?![\d/])`;
-  const target = [
-    String.raw`(?<![\w/])#(\d+)\b`,
-    String.raw`(?<![\w/.-])${repository}#(\d+)\b`,
-    String.raw`\[[^\]\n]*\]\(\s*<?${url}`,
-    url,
-  ].join("|");
-  const pattern = new RegExp(String.raw`(?<![\w-])${REFERENCE_KEYWORD}\s*:?\s+(?:${target})`, "gi");
+  // Blank link labels so text inside them cannot pose as a reference; the
+  // destination is what a link reference points at.
+  const masked = text.replace(MARKDOWN_LINK_LABEL, (whole, label) => `[${" ".repeat(label.length)}](`);
   const numbers = new Set();
-  for (const match of text.matchAll(pattern)) {
-    const value = match.slice(1).find((group) => group !== undefined);
-    const number = Number(value);
-    if (Number.isSafeInteger(number) && number > 0) numbers.add(number);
+  REFERENCE_KEYWORD.lastIndex = 0;
+  for (let keyword = REFERENCE_KEYWORD.exec(masked); keyword !== null; keyword = REFERENCE_KEYWORD.exec(masked)) {
+    const keywordEnd = keyword.index + keyword[0].length;
+    const separator = stickyMatch(REFERENCE_SEPARATOR, masked, keywordEnd);
+    if (!separator || separator[0].length === 0) continue;
+    const reference = referenceAt(masked, keywordEnd + separator[0].length, nameWithOwner);
+    if (reference === null) continue;
+    if (reference.number !== null) numbers.add(reference.number);
+    REFERENCE_KEYWORD.lastIndex = Math.max(REFERENCE_KEYWORD.lastIndex, reference.end);
   }
   return [...numbers];
 }
@@ -121,6 +165,7 @@ export function extractIssueReferences(text, nameWithOwner) {
 async function collectOpenPullRequestReferences(transport, repository) {
   const references = new Map();
   const seen = new Set();
+  const cursors = new Set();
   let after = null;
   let totalCount = null;
   do {
@@ -130,17 +175,34 @@ async function collectOpenPullRequestReferences(transport, repository) {
       after,
     });
     const page = data?.repository?.pullRequests;
-    if (!page || !Array.isArray(page.nodes)) throw incomplete("open pull requests page is missing");
+    if (!page || !Array.isArray(page.nodes) || !Number.isSafeInteger(page.totalCount)) {
+      throw incomplete("open pull requests page is missing");
+    }
+    if (totalCount !== null && page.totalCount !== totalCount) {
+      throw incomplete(`open pull request count changed from ${totalCount} to ${page.totalCount} within one pass`);
+    }
     totalCount = page.totalCount;
     for (const pullRequest of page.nodes) {
+      if (!Number.isSafeInteger(pullRequest?.number)) throw incomplete("open pull request has no number");
       seen.add(pullRequest.number);
-      const text = `${pullRequest.title ?? ""}\n${pullRequest.body ?? ""}`;
-      for (const issueNumber of extractIssueReferences(text, repository.nameWithOwner)) {
-        if (!references.has(issueNumber)) references.set(issueNumber, new Set());
-        references.get(issueNumber).add(pullRequest.number);
+      // Title and body are separate fields; a keyword in one never pairs with a number in the other.
+      for (const field of [pullRequest.title, pullRequest.body]) {
+        for (const issueNumber of extractIssueReferences(field ?? "", repository.nameWithOwner)) {
+          if (!references.has(issueNumber)) references.set(issueNumber, new Set());
+          references.get(issueNumber).add(pullRequest.number);
+        }
       }
     }
-    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    if (page.pageInfo?.hasNextPage === true) {
+      const cursor = page.pageInfo.endCursor;
+      if (typeof cursor !== "string" || cursor.length === 0 || cursors.has(cursor)) {
+        throw incomplete("open pull requests advertised another page without a new cursor");
+      }
+      cursors.add(cursor);
+      after = cursor;
+    } else {
+      after = null;
+    }
   } while (after !== null);
   if (seen.size !== totalCount) throw incomplete(`collected ${seen.size} distinct open pull requests of ${totalCount}`);
   return references;
