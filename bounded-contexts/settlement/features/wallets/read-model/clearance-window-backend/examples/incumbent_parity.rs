@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     future::Future,
-    io::stdin,
+    io::{BufRead, BufReader, Stdin, Write, stdin, stdout},
     pin::pin,
     sync::Mutex,
     task::{Context, Poll, Waker},
@@ -19,6 +19,81 @@ fn encoded(policy: &ClearancePolicy) -> Value {
         "extendedClearanceDays": policy.extended_clearance_days,
         "highValueThresholdAmount": policy.high_value_threshold_amount,
     })
+}
+
+fn window_json(
+    window: &chase_sets_native_fresh_policy_window::FreshWindow<ClearancePolicy>,
+) -> Value {
+    json!({
+        "current": {
+            "value": encoded(&window.current.value),
+            "effectiveFrom": window.current.effective_from,
+        },
+        "upcoming": window.upcoming.iter().map(|entry| json!({
+            "value": encoded(&entry.value),
+            "effectiveFrom": entry.effective_from,
+            "effectiveUntil": entry.effective_until,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn decode_rows(rows: &Value) -> Result<Vec<ActivePolicyRow<Value>>, ()> {
+    rows.as_array()
+        .ok_or(())?
+        .iter()
+        .map(|row| {
+            let effective_until = match row.get("effective_until").ok_or(())? {
+                Value::Null => None,
+                Value::String(value) => Some(value.clone()),
+                _ => return Err(()),
+            };
+            Ok(ActivePolicyRow {
+                value: row.get("value").ok_or(())?.clone(),
+                effective_from: row["effective_from"].as_str().ok_or(())?.into(),
+                effective_until,
+            })
+        })
+        .collect()
+}
+
+struct Pipe(Mutex<BufReader<Stdin>>);
+
+fn receive(input: &mut impl BufRead) -> Value {
+    let mut line = String::new();
+    input.read_line(&mut line).expect("fixture pipe read");
+    serde_json::from_str(&line).expect("fixture pipe JSON")
+}
+
+fn send(value: Value) {
+    let mut output = stdout().lock();
+    writeln!(output, "{value}").expect("fixture pipe write");
+    output.flush().expect("fixture pipe flush");
+}
+
+impl SettlementClearanceDocuments for Pipe {
+    type Error = ();
+
+    async fn select(
+        &self,
+        read: ClearanceDocumentsRead,
+    ) -> Result<Vec<ActivePolicyRow<Value>>, ()> {
+        send(json!({"kind": "query", "sql": read.sql(), "params": [read.policy_key()]}));
+        let reply = receive(&mut *self.0.lock().unwrap());
+        decode_rows(reply.get("rows").ok_or(())?)
+    }
+}
+
+fn run_pipe() {
+    let mut input = BufReader::new(stdin());
+    let request = receive(&mut input);
+    let at = request["at"].as_str().expect("fixture point in time");
+    let owner = Pipe(Mutex::new(input));
+    let mut task = pin!(read_public_clearance_window(&owner, at));
+    let Poll::Ready(Ok(window)) = task.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+    else {
+        panic!("fixture policy window unavailable");
+    };
+    send(json!({"kind": "result", "window": window_json(&window)}));
 }
 
 struct Owner<'a> {
@@ -46,19 +121,14 @@ impl SettlementClearanceDocuments for Owner<'_> {
             .unwrap()
             .pop_front()
             .expect("unexpected read");
-        rows.as_array().ok_or(()).map(|rows| {
-            rows.iter()
-                .map(|row| ActivePolicyRow {
-                    value: row["value"].clone(),
-                    effective_from: row["effective_from"].as_str().unwrap().into(),
-                    effective_until: row["effective_until"].as_str().map(str::to_owned),
-                })
-                .collect()
-        })
+        decode_rows(&rows)
     }
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--pipe") {
+        return run_pipe();
+    }
     let fixture: Value =
         serde_json::from_reader(stdin().lock()).expect("Settlement incumbent fixture");
     assert_eq!(encoded(&ClearancePolicy::launch()), fixture["defaultValue"]);
@@ -96,25 +166,7 @@ fn main() {
         let outcome = match result {
             Ok(window) => {
                 assert_eq!(window.resolved_at, at, "{name}");
-                let upcoming = window
-                    .upcoming
-                    .iter()
-                    .map(|entry| {
-                        json!({
-                            "value": encoded(&entry.value),
-                            "effectiveFrom": entry.effective_from,
-                            "effectiveUntil": entry.effective_until,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let encoded = json!({
-                    "current": {
-                        "value": encoded(&window.current.value),
-                        "effectiveFrom": window.current.effective_from,
-                    },
-                    "upcoming": upcoming,
-                });
-                assert_eq!(encoded, case["window"], "{name}");
+                assert_eq!(window_json(&window), case["window"], "{name}");
                 "ok".to_owned()
             }
             Err(WindowError::CurrentRead(())) => "currentRead".to_owned(),
