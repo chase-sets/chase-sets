@@ -54,6 +54,12 @@ impl CountAccountSlot {
     pub fn binding(&self) -> &str {
         &self.fingerprint
     }
+
+    /// The existing staging-only preparation fence, for callers that must refuse
+    /// before opening a ledger session. It does not widen write authority.
+    pub fn permits_preparation(&self) -> bool {
+        self.permits_preparation
+    }
 }
 
 #[derive(Clone, Copy)]

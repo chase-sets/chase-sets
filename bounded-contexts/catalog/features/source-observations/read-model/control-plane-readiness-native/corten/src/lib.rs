@@ -2,6 +2,7 @@
 
 mod overview;
 mod readiness;
+pub mod scrydex_usage;
 mod snapshots;
 mod wake;
 pub use overview::{ControlPlaneOverviewAccess, control_plane_overview_app};
