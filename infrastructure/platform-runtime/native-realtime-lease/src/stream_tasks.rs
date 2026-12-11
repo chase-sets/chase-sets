@@ -149,5 +149,5 @@ impl StreamTasks {
 }
 
 #[cfg(test)]
-#[path = "stream_task_tests.rs"]
+#[path = "stream_tasks_tests.rs"]
 mod tests;
