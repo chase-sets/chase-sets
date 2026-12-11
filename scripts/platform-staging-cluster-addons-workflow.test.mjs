@@ -43,6 +43,7 @@ const STEP = Object.freeze({
   resolve: "Resolve release commit",
   context: "Configure staging Kubernetes context",
   before: "Capture Helm releases before apply",
+  candidatePreflight: "Prepare staging ingress maintenance candidate",
   probe: "Probe DigitalOcean token presence",
   apply: "Apply staging cluster add-ons",
   after: "Capture Helm releases after apply",
@@ -415,6 +416,7 @@ function assertDispatchBoundary(raw) {
     INGRESS_NGINX_ONLY: "${{ inputs.ingress_nginx_only }}",
     EXPECTED_INGRESS_RELEASE: "${{ inputs.expected_ingress_release }}",
     INGRESS_RESTORE_MODE: "${{ inputs.ingress_restore }}",
+    CAPTURE_MAINTENANCE_CANDIDATE: "${{ inputs.capture_maintenance_candidate }}",
     RESTORE_SOURCE_RUN: "${{ inputs.restore_source_run }}",
     RESTORE_SOURCE_ATTEMPT: "${{ inputs.restore_source_attempt }}",
     RESTORE_SOURCE_COMMIT: "${{ inputs.restore_source_commit }}",
@@ -551,7 +553,10 @@ function assertScopedApply(raw) {
   const workflow = parseYaml(raw);
   const apply = stepNamed(workflow, STEP.apply);
   expect(apply.id).toBe("apply");
-  expect(apply.if).toBe("inputs.preflight_only == false && inputs.ingress_restore == false");
+  expect(apply.if).toBe(
+    "inputs.preflight_only == false && inputs.ingress_restore == false && " +
+      "(inputs.capture_maintenance_candidate == false || steps.candidate-preflight.outcome == 'success')",
+  );
   expect(apply.run).toMatch(/^set -euo pipefail$/m);
   const invocations = [...apply.run.matchAll(/node \.\/scripts\/doks-cluster-addons\.mjs([^|\n]*)/g)];
   expect(invocations.map((match) => match[1].trim())).toEqual(['--environment staging "${component_args[@]}" 2>&1']);
@@ -677,6 +682,7 @@ function assertBoundedEvidence(raw) {
     "inputs.capture_maintenance_candidate == true && github.ref == 'refs/heads/main' && " +
       "inputs.release_ref == github.sha && inputs.ingress_nginx_only == true && " +
       "inputs.preflight_only == false && inputs.ingress_restore == false && " +
+      "steps.candidate-preflight.outcome == 'success' && " +
       "steps.apply.outcome == 'success' && steps.after-apply.outcome == 'success' && steps.evidence.outcome == 'success'",
   );
   expect(candidate["continue-on-error"]).toBe(true);
@@ -684,9 +690,13 @@ function assertBoundedEvidence(raw) {
   expect(candidate.env).toEqual({
     DOKS_CLUSTER_IDENTITY: "${{ vars.STAGING_DOKS_KUBE_SYSTEM_UID }}",
     DOKS_ARGO_ROLLOUTS_ENABLED: "${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED }}",
+    DOKS_CERT_MANAGER_ARCHIVE: "${{ steps.candidate-preflight.outputs.archive }}",
   });
-  expect(candidate.run).toContain("https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz");
-  expect(candidate.run).toContain("0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef");
+  expect(candidate.run).not.toContain("curl");
+  const prepare = stepNamed(workflow, STEP.candidatePreflight);
+  expect(prepare.id).toBe("candidate-preflight");
+  expect(prepare.run).toContain("https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz");
+  expect(prepare.run).toContain("0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef");
   expect(apply.env.CANDIDATE_FILE).toBe("${{ github.workspace }}/artifacts/staging-ingress-maintenance-candidate.json");
 
   const scan = stepNamed(workflow, STEP.scan);
@@ -811,15 +821,16 @@ function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
     if (result.error) throw result.error;
     return result;
   };
-  const collect = (overrides = {}) =>
-    run(
-      STEP.candidate,
+  const prepare = (overrides = {}) => {
+    writeFileSync(outputs, "");
+    const result = run(
+      STEP.candidatePreflight,
       {
         DOKS_CLUSTER_IDENTITY: uid,
         KUBE_SYSTEM_UID: uid,
         DOKS_ARGO_ROLLOUTS_ENABLED: "false",
         PIN_CASE: "accepted",
-        COLLECT_EXIT: "0",
+        GITHUB_OUTPUT: outputs.replaceAll("\\", "/"),
         ...overrides,
       },
       `
@@ -832,6 +843,21 @@ function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
         if [ "$PIN_CASE" = 'accepted' ]; then
           sha256sum() { IFS= read -r _; }
         fi
+      `,
+    );
+    return { ...result, output: readFileSync(outputs, "utf8").trim() };
+  };
+  const collect = (overrides = {}, prepared = prepare()) => {
+    expect(prepared.status).toBe(0);
+    expect(prepared.output).toMatch(/^archive=.+/);
+    return run(
+      STEP.candidate,
+      {
+        DOKS_CERT_MANAGER_ARCHIVE: prepared.output.slice("archive=".length),
+        COLLECT_EXIT: "0",
+        ...overrides,
+      },
+      `
         node() {
           printf 'collect\\n' >> "$RUNNER_TEMP/calls"
           test "$1" = './scripts/doks-capture-staging-maintenance-receipt.mjs' &&
@@ -841,6 +867,7 @@ function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
         }
       `,
     );
+  };
   const scan = (outcome, prelude) => {
     writeFileSync(outputs, "");
     const result = run(
@@ -858,7 +885,7 @@ function candidateFixture(onTestFinished, { rootEvidence = true } = {}) {
     const uploads = { standard, candidate: standard && outcome === "success" && output === "candidate_scan=approved" };
     return { ...result, output, uploads };
   };
-  return { baseline, root, calls, candidate: common.CANDIDATE_FILE, collect, scan };
+  return { baseline, root, calls, candidate: common.CANDIDATE_FILE, prepare, collect, scan };
 }
 
 describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
@@ -875,11 +902,46 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     RESTORE_SOURCE_RUN: "200",
     RESTORE_SOURCE_ATTEMPT: "2",
     RESTORE_SOURCE_COMMIT: "b".repeat(40),
+    CAPTURE_MAINTENANCE_CANDIDATE: "false",
   };
   const clearSource = { RESTORE_SOURCE_RUN: "", RESTORE_SOURCE_ATTEMPT: "", RESTORE_SOURCE_COMMIT: "" };
 
   it.each([
     ["exact restore", {}, true],
+    ["candidate capture cannot select restore", { CAPTURE_MAINTENANCE_CANDIDATE: "true" }, false],
+    [
+      "candidate capture cannot select a full add-on apply",
+      {
+        ...clearSource,
+        CONFIRM,
+        INGRESS_NGINX_ONLY: "false",
+        INGRESS_RESTORE_MODE: "false",
+        CAPTURE_MAINTENANCE_CANDIDATE: "true",
+      },
+      false,
+    ],
+    [
+      "candidate capture cannot select preflight only",
+      {
+        ...clearSource,
+        CONFIRM: CONFIRM_INGRESS,
+        PREFLIGHT_ONLY: "true",
+        INGRESS_RESTORE_MODE: "false",
+        CAPTURE_MAINTENANCE_CANDIDATE: "true",
+      },
+      false,
+    ],
+    [
+      "candidate capture accepts exact forward ingress apply",
+      {
+        ...clearSource,
+        CONFIRM: CONFIRM_INGRESS,
+        INGRESS_RESTORE_MODE: "false",
+        EXPECTED_INGRESS_RELEASE: "3,ingress-nginx-4.11.3,1.11.3",
+        CAPTURE_MAINTENANCE_CANDIDATE: "true",
+      },
+      true,
+    ],
     ["exact reconciled restore", { CONFIRM: CONFIRM_RECONCILED_RESTORE }, true],
     [
       "reconciliation cannot select the apply path",
@@ -1695,6 +1757,15 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     expect(parseYaml(source).name).toBe("Platform Staging Cluster Add-ons");
   });
 
+  it("prepares a requested candidate before the planner can mutate ingress", () => {
+    const workflow = parseYaml(source);
+    const prepare = stepNamed(workflow, STEP.candidatePreflight);
+    expect(stepIndex(workflow, STEP.context)).toBeLessThan(stepIndex(workflow, STEP.candidatePreflight));
+    expect(stepIndex(workflow, STEP.candidatePreflight)).toBeLessThan(stepIndex(workflow, STEP.apply));
+    expect(prepare.if).toBe("inputs.capture_maintenance_candidate == true");
+    expect(prepare["continue-on-error"]).toBeUndefined();
+  });
+
   it.each(Object.entries(assertions))("holds the %s contract", (_label, assertion) => {
     assertion(source);
   });
@@ -1703,26 +1774,29 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     ["missing UID pin", { DOKS_CLUSTER_IDENTITY: "" }],
     ["wrong target UID", { KUBE_SYSTEM_UID: "11111111-2222-4333-8444-555555555556" }],
     ["missing rollout setting", { DOKS_ARGO_ROLLOUTS_ENABLED: "" }],
-  ])("SYNTHETIC candidate refuses %s before requesting the archive", ([_label, overrides], { onTestFinished }) => {
+  ])("SYNTHETIC preflight refuses %s before requesting the archive", ([_label, overrides], { onTestFinished }) => {
     const f = candidateFixture(onTestFinished);
-    expect(f.collect(overrides).status).toBe(1);
+    const result = f.prepare(overrides);
+    expect(result.status).toBe(1);
+    expect(result.output).toBe("");
     expect(() => readFileSync(f.calls)).toThrow(/ENOENT/);
     expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
     expect(f.scan("failure").status).toBe(0);
     expect(readFileSync(f.root, "utf8")).toBe(f.baseline);
   });
 
-  it("SYNTHETIC candidate refuses missing root evidence before requesting the archive", ({ onTestFinished }) => {
+  it("SYNTHETIC missing root evidence cannot reach the collector after preparation", ({ onTestFinished }) => {
     const f = candidateFixture(onTestFinished, { rootEvidence: false });
     expect(f.collect().status).toBe(1);
-    expect(() => readFileSync(f.calls)).toThrow(/ENOENT/);
+    expect(readFileSync(f.calls, "utf8")).toBe("fetch\n");
     expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
   });
 
-  it.for(["wrong", "missing"])("SYNTHETIC %s archive cannot reach the collector", (pinCase, { onTestFinished }) => {
+  it.for(["wrong", "missing"])("SYNTHETIC %s archive cannot admit the apply", (pinCase, { onTestFinished }) => {
     const f = candidateFixture(onTestFinished);
-    const result = f.collect({ PIN_CASE: pinCase });
+    const result = f.prepare({ PIN_CASE: pinCase });
     expect(result.status).toBe(1);
+    expect(result.output).toBe("");
     expect(result.stderr).toContain("pinned cert-manager archive unavailable or mismatched");
     expect(readFileSync(f.calls, "utf8")).toBe("fetch\n");
     expect(() => readFileSync(f.candidate)).toThrow(/ENOENT/);
@@ -1742,6 +1816,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   it("SYNTHETIC candidate is staged separately and scanned before upload", ({ onTestFinished }) => {
     const f = candidateFixture(onTestFinished);
     expect(f.collect().status).toBe(0);
+    expect(readFileSync(f.calls, "utf8")).toBe("fetch\ncollect\n");
     expect(JSON.parse(readFileSync(f.candidate, "utf8")).status).toBe("candidate");
     const scan = f.scan("success");
     expect(scan.uploads).toEqual({ standard: true, candidate: true });

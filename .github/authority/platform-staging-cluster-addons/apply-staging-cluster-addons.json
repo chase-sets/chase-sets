@@ -24,21 +24,21 @@
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Probe DigitalOcean token presence#9",
+      "stepAnchor": "name:Probe DigitalOcean token presence#10",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Apply staging cluster add-ons#10",
+      "stepAnchor": "name:Apply staging cluster add-ons#11",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Scan evidence for the DigitalOcean token#14",
+      "stepAnchor": "name:Scan evidence for the DigitalOcean token#15",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     }

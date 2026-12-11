@@ -98,8 +98,10 @@ rules! {
     MembershipsView => "memberships.view";
     /// Support > Reported Content (its moderation actions too: the API asks for the same).
     ReportedContentView => "reported-content.view";
-    /// Support > Reference Lookup (and Support's other operator pages).
+    /// Support Requests and eBay deletion.
     SupportManage => "support.manage";
+    /// Support > Reference Lookup.
+    SupportPlatformManage => "support.platform.manage";
     /// Growth > Waitlist, Promo Bar and Campaign Analytics (Public Presence's admin API asks for the
     /// same, for reads and writes alike).
     GrowthView => "public-presence.view";
@@ -109,7 +111,7 @@ rules! {
     /// Platform > Insights (Offer Economics and the Ops Dashboard; the API asks for the same).
     InsightsView => "insights-dashboards.view";
     /// Support > Customer Feedback (admin-web's route takes its nav entry's permission).
-    SupportView => "support.view";
+    SupportPlatformView => "support.platform.view";
     /// Catalog's bulk previews: a `GET` that writes nothing, for the staff who may make the change
     /// it previews (the bar is theirs alone, and the API asks for the same).
     CatalogManage => crate::catalog::MANAGE;

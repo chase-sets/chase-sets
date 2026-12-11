@@ -1000,11 +1000,24 @@ jobs:
           NODE
           )"
 
+          if [ -z "$candidates" ]; then exit 0; fi
+          if ! pr_record="$(mktemp -- "$RUNNER_TEMP/preview-cleanup-pr.XXXXXXXX" 2>/dev/null)"; then
+            echo "Could not prepare a private file for the GitHub PR lookup; no cleanup was dispatched."
+            exit 0
+          fi
+          trap 'rm -f -- "$pr_record"' EXIT
+
           # Absence from the open-PR inventory is only a lookup hint.
           for pr_number in ${candidates}; do
-            if ! head_sha="$(timeout 15s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$pr_number" 2>/dev/null |
-              node ./scripts/lib/preview-cleanup-pr.mjs "$pr_number" "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH" 2>/dev/null)"; then
-              echo "Closed PR not confirmed for preview $pr_number; no cleanup was dispatched."
+            # Keep raw bytes for validation; command substitution would strip NULs.
+            if timeout 15s gh api --method GET "repos/$GITHUB_REPOSITORY/pulls/$pr_number" 2>/dev/null > "$pr_record"; then
+              if ! head_sha="$(node ./scripts/lib/preview-cleanup-pr.mjs "$pr_number" "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH" \
+                2>/dev/null < "$pr_record")"; then
+                echo "GitHub PR record rejected for preview $pr_number; no cleanup was dispatched."
+                continue
+              fi
+            else
+              echo "GitHub PR lookup failed for preview $pr_number (exit $?); no cleanup was dispatched."
               continue
             fi
             timeout 15s gh workflow run platform-preview-cleanup.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" \

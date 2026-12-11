@@ -59,7 +59,9 @@ collapse — `pause`/`bulk-pause-listings` are one listing lifecycle transition,
 payout-setup intents are one manage-account flow, and the shipment dispatch verbs are one
 transition. Permissions follow the existing binary seller policy: reads need
 `<domain>.view`, mutations need `<domain>.manage` or a scoped verb (`listings.price`,
-`payouts.request`, `payouts.setup`, `payouts.reconcile`). No new roles.
+`payouts.request`, `payouts.setup`). Editing a payout draft uses `payouts.request`
+and does not change a submitted payout. Wallet adjustments remain read-only in
+Seller Desk; reconciliation is a platform operator action. No new roles.
 
 Feedback shapes: **status-banner** (transient banner on the invoking surface),
 **row-transition** (the entity's row changes state in place), **preview-panel** (a typed,

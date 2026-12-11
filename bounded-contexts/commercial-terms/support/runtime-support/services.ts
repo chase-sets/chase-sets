@@ -2,6 +2,7 @@ import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } 
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { createAgreementRuntime } from "../../features/agreements/api/runtime";
+import { listPlatformAgreements } from "../../features/agreements/read-model/queries";
 import { createHomeRuntime, type HomeServices } from "../../features/home/api/home-read";
 import { createResolutionRuntime } from "../../features/resolutions/api/runtime";
 import { createScheduleRuntime } from "../../features/schedules/api/runtime";
@@ -51,7 +52,7 @@ export function createCommercialTermsServices(pool: PgTransactionalPool): Commer
   return {
     schedules,
     agreements,
-    home: createHomeRuntime({ schedules, agreements }),
+    home: createHomeRuntime({ schedules, listPlatformAgreements: (params) => listPlatformAgreements(db, params) }),
     resolutions,
     policies,
     projectors: [...policies.projectors],

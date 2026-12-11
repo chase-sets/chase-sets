@@ -185,7 +185,7 @@ export function createPayoutRoutes(services: PayoutServices) {
     }
 
     const items = await services.listProviderIdempotencyKeys({
-      accountId: access.actor.accountId,
+      accountId: access.actor.permissions.includes("payouts.platform.view") ? null : access.accountId,
       limit: Number(c.req.query("limit") ?? 25),
     });
 

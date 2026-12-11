@@ -12,7 +12,7 @@ const context = {
   },
 };
 
-function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[]) {
+function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[], roleKey = "platform-admin") {
   const app = new Hono<SettlementApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", {
@@ -21,7 +21,7 @@ function createApp(policies: Partial<PolicyRuntime>, permissions: readonly strin
       userId: "usr_admin",
       accountId: "acc_admin",
       membershipId: "mem_test",
-      roleKey: "admin",
+      roleKey,
       permissions,
     });
     c.set("context", context);
@@ -38,6 +38,20 @@ const samplePolicyValue = {
 };
 
 describe("settlement payout-bounds policy routes", () => {
+  it.each([
+    ["GET", "/"],
+    ["GET", "/pol_1"],
+  ])("denies an account owner on %s %s before touching policy data", async (method, path) => {
+    const resolvePolicy = vi.fn();
+    const getPolicyDocument = vi.fn();
+    const createPolicyDocument = vi.fn();
+    const revisePolicyDocument = vi.fn();
+    const services = { resolvePolicy, getPolicyDocument, createPolicyDocument, revisePolicyDocument };
+    const app = createApp(services, ["payouts.view"], "owner");
+    expect((await app.request(path, { method })).status).toBe(403);
+    for (const operation of Object.values(services)) expect(operation).not.toHaveBeenCalled();
+  });
+
   it("returns the resolved current policy for viewers", async () => {
     const resolvePolicy = vi.fn(async () => ({
       policyKey: "settlement.payout-bounds",
@@ -62,7 +76,7 @@ describe("settlement payout-bounds policy routes", () => {
       history: [],
     }));
     const app = createApp({ resolvePolicy: resolvePolicy as PolicyRuntime["resolvePolicy"], getPolicyDocument }, [
-      "payouts.view",
+      "payouts.platform.view",
     ]);
 
     const response = await app.request("/");
@@ -116,7 +130,7 @@ describe("settlement payout-bounds policy routes", () => {
 
   it("requires manage permission for policy revisions", async () => {
     const revisePolicyDocument = vi.fn();
-    const app = createApp({ revisePolicyDocument }, ["payouts.view"]);
+    const app = createApp({ revisePolicyDocument }, ["payouts.platform.view"]);
 
     const response = await app.request("/pol_1", {
       method: "PUT",
@@ -157,24 +171,30 @@ describe("settlement payout-bounds policy routes", () => {
     );
   });
 
-  it("returns 404 for a document id that does not belong to this policy", async () => {
-    const getPolicyDocument = vi.fn(async () => ({
-      document_id: "pol_other",
-      policy_key: "some-other.policy",
-      context_name: "settlement",
-      schema_summary: "test",
-      status: "active",
-      value: {},
-      effective_from: "2026-01-01T00:00:00.000Z",
-      effective_until: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      updated_at: "2026-01-01T00:00:00.000Z",
-      history: [],
-    }));
-    const app = createApp({ getPolicyDocument }, ["payouts.view"]);
+  it.each([
+    ["settlement.payout-bounds", 200],
+    ["some-other.policy", 404],
+  ])(
+    "serves a policy document to platform admins only when it belongs to this policy (%s)",
+    async (policyKey, status) => {
+      const getPolicyDocument = vi.fn(async () => ({
+        document_id: "pol_other",
+        policy_key: policyKey,
+        context_name: "settlement",
+        schema_summary: "test",
+        status: "active",
+        value: {},
+        effective_from: "2026-01-01T00:00:00.000Z",
+        effective_until: null,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        history: [],
+      }));
+      const app = createApp({ getPolicyDocument }, ["payouts.platform.view"]);
 
-    const response = await app.request("/pol_other");
+      const response = await app.request("/pol_other");
 
-    expect(response.status).toBe(404);
-  });
+      expect(response.status).toBe(status);
+    },
+  );
 });

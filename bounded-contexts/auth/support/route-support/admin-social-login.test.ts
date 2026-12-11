@@ -24,12 +24,15 @@ describe("admin social login route support", () => {
     );
   });
 
-  it("builds Google Workspace SSO links with the requested route", () => {
+  it("uses the fixed Admin Web Workspace start and preserves the requested route", () => {
     expect(createAdminGoogleWorkspaceSocialLoginHref("/support/platform-feedback")).toBe(
-      "/api/auth/social/google/start?journey=admin&returnTo=%2Fsupport%2Fplatform-feedback",
+      "/api/auth/admin/social/google/start?returnTo=%2Fsupport%2Fplatform-feedback",
     );
     expect(createAdminGoogleWorkspaceSocialLoginHref("/catalog/integrations")).toBe(
-      "/api/auth/social/google/start?journey=admin&returnTo=%2Fcatalog%2Fintegrations",
+      "/api/auth/admin/social/google/start?returnTo=%2Fcatalog%2Fintegrations",
+    );
+    expect(createAdminGoogleWorkspaceSocialLoginHref("/growth/waitlist?status=new")).toBe(
+      "/api/auth/admin/social/google/start?returnTo=%2Fgrowth%2Fwaitlist%3Fstatus%3Dnew",
     );
   });
 });
