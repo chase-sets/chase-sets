@@ -32,7 +32,9 @@ or whitespace-only login leaves the route unmounted and ignores
 a retrieval provider. There is no inferred default. The reader uses the same
 verified login deadline and fatal disconnect handling, with no fallback login
 or additional readiness probe. No production configuration sets either variable;
-this mount changes no grants, traffic selection or deployment.
+this mount changes no grants, traffic selection or deployment. The host keeps its
+existing sorted JSON object keys rather than enabling insertion-order maps for
+every route; the detached similar-items crates keep their standalone defaults.
 
 The literal `suggest` path belongs to the inner suggestions API. Other item
 references use Discovery's item route and its Hono-compatible parameter decoder,

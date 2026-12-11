@@ -109,6 +109,13 @@ async fn similar_mount_preserves_sibling_routes_and_the_public_http_contract() {
     let path = "/api/marketplace/items/suggest/similar";
     for page in [false, true] {
         assert_eq!(send(app(page, None), "GET", path).await.status(), StatusCode::NOT_FOUND);
+        if page {
+            let body = send(app(true, None), "GET", "/api/marketplace/items/hit").await
+                .into_body().collect().await.unwrap().to_bytes();
+            let mut sorted: Value = serde_json::from_slice(&body).unwrap();
+            sorted.sort_all_objects();
+            assert_eq!(body.as_ref(), serde_json::to_vec(&sorted).unwrap());
+        }
         for semantic in [false, true] {
             let mounted = || app(page, Some(semantic));
             let response = send(mounted(), "GET", path).await;

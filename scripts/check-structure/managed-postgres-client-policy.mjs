@@ -111,7 +111,7 @@ const nativeProof = {
   owner: "123f12297540cbdac2a8dbfb8d79f395e033dc2738d1260252b73159dcd407e2",
   readers: [
     {
-      manifest: "98ba34715ce1ea0ecfe1517cc3082c4ee04c502eafc6e64f9c8284339769fe74",
+      manifest: "cca6563f0a03e232d69b54d96089d9339f899847a4eee935298751d65174f108",
       statements: {
         "src/lib.rs": "dc51f7aa8593c56fb4363033f9f0370b0fb6abe972b0202c35f0b6fc62097bcf",
         "src/sql/source.sql": "3a493ae8b84e6c363c50f26854ab4f40ff8a2a86740dcc66b1e31168a60179eb",
@@ -155,7 +155,7 @@ const nativeProof = {
       adapterDependency: "chase-sets-discovery-item-page",
     },
   ],
-  adapterManifest: "61b88eac8eee1f91cbac9e66de7365e17dbf2286c16e9dc50eab4a1cdda755d2",
+  adapterManifest: "dd1b49fbc044a98018b562e06c1383e7fd03ec631feba4e4265c56d4d8a671fa",
   adapters: {
     "src/lib.rs": "67e840974b31df5b2593828b169638746f0a05160eb71e82552b6d8ac304befa",
     "src/main.rs": "3e038ad4c10a89e70558abca40cfb16e644d1673022d9e2ec086aa556f766f8c",
