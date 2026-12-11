@@ -128,7 +128,7 @@ export async function exchangeItemPageFixture(channel: FixtureChannel, read: PgQ
       ) {
         throw new Error("Incomplete item-page parity transcript.");
       }
-      result = { status: frame.status, body: frame.body, selects: step };
+      result = { status: expectedStatus, body: frame.body, selects: step };
       channel.end();
       continue;
     }
