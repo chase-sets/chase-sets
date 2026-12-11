@@ -67,7 +67,7 @@ type Trace = { sql: string; params: readonly unknown[]; rows: unknown[] };
 
 async function seed(db: PgQueryable) {
   await db.query("TRUNCATE discovery_search_items");
-  const vector = JSON.stringify([1, ...Array<number>(1023).fill(0)]);
+  const vector = (first: number) => JSON.stringify([first, ...Array<number>(1023).fill(0)]);
   await db.query(
     `INSERT INTO discovery_search_items
     (catalog_item_id,slug,title,status,category_slugs,category_names,search_embedding)
@@ -76,15 +76,17 @@ async function seed(db: PgQueryable) {
       ('by-name','by-name','Z name','active','[]','["Cards"]',null),
       ('none','none','None','active','[]','[]',null),
       ('inactive','inactive','Invisible','archived','["cards"]','["Cards"]',$1::halfvec),
-      ('peer','p','Éclair','active','["cards"]','["Cards"]',$1::halfvec)`,
-    [vector],
+      ('shadow','source','Slug shadows canonical ID','active','[]','[]',null),
+      ('peer','p','Éclair','active','["cards"]','["Cards"]',$2::halfvec)`,
+    [vector(1), vector(0.98)],
   );
   await db.query(
     `INSERT INTO discovery_search_items(catalog_item_id,slug,title,status,search_embedding,image_urls,product_asset_sets,image_fallback)
-    SELECT 'tie-'||n,'tie-'||n,CASE WHEN n=1 THEN 'Á' ELSE 'Zoo' END,'active',$1::halfvec,
+    SELECT 'tie-'||n,'tie-'||n,CASE WHEN n=1 THEN 'Á' ELSE 'Zoo' END,'active',
+      CASE WHEN n<=2 THEN $1::halfvec ELSE $2::halfvec END,
       '["", "  ", 7, null, "raw", "raw", " spaced "]','[{"kind":"sample"}]','{"url":"placeholder"}'
     FROM generate_series(1,10) AS n`,
-    [vector],
+    [vector(1), vector(0.5)],
   );
 }
 async function mounted(db: PgQueryable, i: number) {
