@@ -95,7 +95,7 @@ describe("public item-page parity fixture exchange", () => {
         exit: Promise.resolve(exit),
       },
       {
-        query: (sql, params) => {
+        query: (sql: string, params?: readonly unknown[]) => {
           reads.push([sql, params]);
           return Promise.resolve({ rows: [] });
         },
