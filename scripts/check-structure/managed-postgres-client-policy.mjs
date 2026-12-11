@@ -119,7 +119,7 @@ const nativeProof = {
         "src/sql/category.sql": "aabac1481dd38a8339bc5e0e3e17ff699da44088366cb4a1206e00f18068ea8a",
       },
       consumers: {
-        "src/postgres.rs": "adb249b2c3c600aa44e68525f7c86569b8951f80334448ec82b4c4664c90e138",
+        "src/postgres.rs": "6924b09eba0d7245b7de90b78ad1e9d89d5fd4d323105a3f9b6b36eb8cd448ef",
         "examples/native_similar_items_parity.rs": "19c1ae18b8eef626bdfd01ae28d0dfe3546726c3df57c5f9aafdfc7431a847cf",
       },
       adapterTarget: false,

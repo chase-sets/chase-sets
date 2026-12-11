@@ -98,7 +98,7 @@ fn object(row: &Row) -> Result<Value, ReadError> {
                 _ => return Err(ReadError::Invalid),
             },
         };
-        if fields.insert(col.name().clone(), value).is_some() {
+        if fields.insert(col.name().to_owned(), value).is_some() {
             return Err(ReadError::Invalid);
         }
     }
