@@ -1,7 +1,7 @@
 //! Detached public item-page route. The host supplies an admitted read,
 //! the collation, and the localized messages. No deployable mounts this app.
 
-use std::{borrow::Cow, cmp::Ordering, convert::Infallible, sync::Arc};
+use std::{cmp::Ordering, convert::Infallible, sync::Arc};
 
 use chase_sets_discovery_item_page::{ItemPageRead, reply::read_public_item_page};
 use corten::answer::Anonymous;
@@ -10,7 +10,9 @@ use corten::http::{StatusCode, request::Parts};
 use corten::json::Raw;
 use corten::prelude::get;
 use corten::{App, Json, JsonResponse, Route, Routes, ToJson};
-use percent_encoding::percent_decode_str;
+#[path = "../../../../api/hono_decode.rs"]
+mod hono_decode;
+use hono_decode::decode_segment;
 
 #[derive(Route)]
 #[route("/api/marketplace")]
@@ -91,55 +93,4 @@ impl FromRequestParts<()> for ReadInput {
         let raw = parts.uri.path().rsplit('/').next().unwrap_or_default();
         Ok(Self(decode_segment(raw).into_owned()))
     }
-}
-
-// Hono protects encoded percent signs before decoding the route path (where
-// reserved delimiters stay encoded), then decodes the matched parameter.
-fn decode_segment(value: &str) -> Cow<'_, str> {
-    if !value.contains('%') {
-        return Cow::Borrowed(value);
-    }
-    let protected = value.replace("%25", "%2525");
-    Cow::Owned(decode_runs(&decode_runs(&protected, true), false))
-}
-
-// Both incumbent passes fall back to contiguous %HH runs if a complete
-// decode fails. Each run is valid UTF-8 in full or stays escaped in full.
-fn decode_runs(value: &str, preserve_reserved: bool) -> String {
-    let mut out = Vec::with_capacity(value.len());
-    let mut remaining = value;
-    while let Some(start) = remaining.find('%') {
-        out.extend_from_slice(&remaining.as_bytes()[..start]);
-        remaining = &remaining[start..];
-        let mut end = 0;
-        while let Some([b'%', a, b]) = remaining.as_bytes().get(end..end + 3) {
-            if !a.is_ascii_hexdigit() || !b.is_ascii_hexdigit() {
-                break;
-            }
-            end += 3;
-        }
-        if end == 0 {
-            out.push(b'%');
-            remaining = &remaining[1..];
-        } else {
-            let run = &remaining[..end];
-            match percent_decode_str(run).decode_utf8() {
-                Ok(decoded) if preserve_reserved => {
-                    for (escape, byte) in run.as_bytes().chunks_exact(3).zip(decoded.bytes()) {
-                        if b";/?:@&=+$,#".contains(&byte) {
-                            out.extend_from_slice(escape);
-                        } else {
-                            out.push(byte);
-                        }
-                    }
-                }
-                Ok(decoded) => out.extend_from_slice(decoded.as_bytes()),
-                Err(_) => out.extend_from_slice(run.as_bytes()),
-            }
-            remaining = &remaining[end..];
-        }
-    }
-    out.extend_from_slice(remaining.as_bytes());
-    // The only replacements inside decoded UTF-8 runs are ASCII delimiters.
-    String::from_utf8(out).expect("decoded path is UTF-8")
 }
