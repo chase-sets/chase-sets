@@ -34,7 +34,11 @@ export async function captureCloseCases(
     }
     f.clock.now = "2026-10-13T08:04:11.000Z";
     const boundary = await f.lifecycle.freeze(captureSession(), seal);
-    const body = { runId: boundary.runId, ...seal, collection: captureAuthority().collection };
+    const body = {
+      runId: boundary.runId,
+      ...seal,
+      collection: { ...captureAuthority().collection, outcome: "bound" as const },
+    };
     const snapshot = structuredClone(f.run());
     const finalEffects = mode === "no-effects" ? null : await f.deps.readEffects(boundary.frozenAt);
     const ledger = snapshot.quote ? await f.readCountEvidence() : null;
