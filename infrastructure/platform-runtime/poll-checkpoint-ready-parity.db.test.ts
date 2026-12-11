@@ -181,6 +181,7 @@ async function runRust(
     const satisfySql = fixedSql(satisfy, "satisfy");
     expect(satisfy.params).toEqual([key, source, position]);
     expect((await writer.query(satisfySql, [key, source, position])).rowCount).toBe(1);
+    reply(ok);
     const notify = await next();
     const notifySql = fixedSql(notify, "notify");
     const notice = Array.isArray(notify.params) ? notify.params[1] : undefined;
