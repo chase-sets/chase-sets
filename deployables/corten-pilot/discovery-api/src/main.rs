@@ -129,6 +129,9 @@ mod tests {
         assert_eq!(serve_with_drivers(pending(), ready(Ok(())), Some(pending())).await, Err(Stop::ConnectionClosed));
         assert_eq!(serve_with_drivers(pending(), pending(), Some(ready(Ok(())))).await, Err(Stop::ConnectionClosed));
         assert_eq!(serve_with_drivers(ready(Ok(())), ready(Ok(())), Some(pending())).await, Ok(()));
-        assert_eq!(serve_with_drivers(ready(Err(io::Error::other("local bind failure"))), pending(), Some(pending())).await, Err(Stop::HttpFailed));
+        assert_eq!(
+            serve_with_drivers(ready(Err(io::Error::other("local bind failure"))), pending(), Some(pending())).await,
+            Err(Stop::HttpFailed)
+        );
     }
 }

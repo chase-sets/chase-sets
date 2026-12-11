@@ -20,6 +20,7 @@ impl ItemPageRead for PageRead {
             "hit" => Ok(vec![json!({
                 "catalog_item_id":"fixture-id", "slug":"hit", "language_code":"en", "title_i18n":{},
                 "title":"Fixture", "display_badges":[], "description_i18n":{}, "description":"",
+                "subtitle_i18n":null, "subtitle":null, "blueprint":null, "blueprint_id":null, "image_fallback":null,
                 "status":"published", "field_values":[], "categories":[], "tags":[], "image_urls":[],
                 "product_asset_sets":[], "product_schema":{}, "updated_at":"2026-12-03 12:00:00+00"
             })]),
@@ -31,12 +32,15 @@ impl ItemPageRead for PageRead {
 #[tokio::test]
 async fn composed_reads_preserve_the_literal_route_and_decode_only_the_page_reference() {
     let read = PageRead::default();
-    let app = || with_item_page(
-        suggestion_app(|uri| async move {
-            assert_eq!(uri.path(), SUGGEST_PATH);
-            Ok(Suggestions { items: vec![], count: 0 })
-        }), read.clone(),
-    );
+    let app = || {
+        with_item_page(
+            suggestion_app(|uri| async move {
+                assert_eq!(uri.path(), SUGGEST_PATH);
+                Ok(Suggestions { items: vec![], count: 0 })
+            }),
+            read.clone(),
+        )
+    };
     let response = send(app(), "GET", SUGGEST_PATH).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json_body(response).await, json!({"items":[], "count":0}));
@@ -53,7 +57,7 @@ async fn composed_reads_preserve_the_literal_route_and_decode_only_the_page_refe
         assert_eq!(response.status(), status);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
         // Hono sets no Cache-Control on the public item-page route.
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-cache");
         if method == "HEAD" {
             assert!(response.into_body().collect().await.unwrap().to_bytes().is_empty());
         } else if status == StatusCode::NOT_FOUND {

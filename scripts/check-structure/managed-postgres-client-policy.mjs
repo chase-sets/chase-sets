@@ -143,8 +143,8 @@ const nativeProof = {
   ],
   adapterManifest: "236c8ad143c148ce6a8f2377d584a20801e3a968b176ab43a0cf678dcce959a1",
   adapters: {
-    "src/lib.rs": "61dffd0ff7f1181b1d4c0dc94ba131e969236424256c92332ee2ba8369ba3030",
-    "src/main.rs": "306b63cdba62d1f108591fd95ab601628c0f9791201b94ba98bde3e3a6fe57f1",
+    "src/lib.rs": "276a2a0774ad7f20425d947dffc26daa0b51a93bddcce1de320c26daa999ce23",
+    "src/main.rs": "d4992a884ed1da007d03efa1ba82d89a5202c4a90999508ec6c41d4951483df3",
     "examples/corten_suggestion_parity.rs": "299a7b076f82a0f84444c1e30e052c00339b7092c3b7020ba5d0ad4dbdb21825",
   },
 };

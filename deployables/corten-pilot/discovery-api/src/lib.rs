@@ -19,11 +19,17 @@ pub fn with_item_page(app: App, reader: impl ItemPageRead + Send + 'static) -> A
     let collator = icu_collator::Collator::try_new(
         icu_locale_core::locale!("en-US").into(),
         icu_collator::options::CollatorOptions::default(),
-    ).expect("compiled en-US collation");
-    mount_item_page(app, reader, move |a, b| collator.compare(a, b), |key| {
-        assert_eq!(key, "discovery.features.itemDetail.api.route.item.not.found");
-        ItemPageMsg::for_locale("en").not_found().to_owned()
-    })
+    )
+    .expect("compiled en-US collation");
+    mount_item_page(
+        app,
+        reader,
+        move |a, b| collator.compare(a, b),
+        |key| {
+            assert_eq!(key, "discovery.features.itemDetail.api.route.item.not.found");
+            ItemPageMsg::for_locale("en").not_found().to_owned()
+        },
+    )
 }
 
 #[derive(Route)]

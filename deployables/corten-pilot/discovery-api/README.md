@@ -28,7 +28,7 @@ The literal `suggest` path belongs to the inner suggestions API. Other item
 references use Discovery's item route and its Hono-compatible parameter decoder,
 en-US ICU collation and exported English not-found message. GET and bodyless
 HEAD preserve the public item status and JSON media type. Unlike Hono's bare
-item route, Corten keeps its protective cache header, refuses an encoded static
+item route, Corten sends `Cache-Control: private, no-cache`, refuses an encoded static
 prefix, and returns a method error rather than treating POST as a missing route.
 Internal errors stay sanitized. This mount does not enable public selection,
 provision views or grants, or establish restricted item-page readiness.
