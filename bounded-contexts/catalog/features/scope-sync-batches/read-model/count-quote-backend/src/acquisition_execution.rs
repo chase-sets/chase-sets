@@ -16,8 +16,12 @@ use crate::{
     CountAcquisitionPreflight, CountAttemptPorts, CountAttemptState, CountDebitBinding,
     CountDebitMode, CountSelectionReads, CountTargetOutcome, OrdinaryPeriodContinuation,
     QuoteOwner, QuoteRefused, ResolvedCountAcquisition,
-    acquisition_attempt::execute_bound_count_target, count_fingerprint, fingerprint::Fields,
-    preflight_count_acquisition, schema::string, verify_owned_quote,
+    acquisition_attempt::{CountAttemptTransport, OrdinaryTransport, execute_bound_count_target},
+    count_fingerprint,
+    fingerprint::Fields,
+    preflight_count_acquisition,
+    schema::string,
+    verify_owned_quote,
 };
 
 pub struct CountAcquisitionRequest<'a, Period> {
@@ -41,12 +45,14 @@ impl CountOwnedQuote<'_> {
     }
 }
 
+#[derive(serde::Serialize)]
 pub struct ObservedCountAuthority {
     pub fingerprint: String,
     pub allowed: bool,
     pub headroom: Option<u32>,
 }
 
+#[derive(Debug)]
 pub struct CountWholeReservation {
     /// The committed allocation event ID; claims and release use this exact ID.
     pub execution_id: String,
@@ -130,6 +136,14 @@ pub trait CountAcquisitionPorts: CountAttemptPorts + CountQuoteContext {
 pub async fn acquire_count_quote<P: CountAcquisitionPorts>(
     request: CountAcquisitionRequest<'_, P::Period>,
     ports: &mut P,
+) -> AcquisitionResult<P> {
+    acquire_count_quote_with_transport(request, ports, &mut OrdinaryTransport).await
+}
+
+pub(crate) async fn acquire_count_quote_with_transport<P: CountAcquisitionPorts>(
+    request: CountAcquisitionRequest<'_, P::Period>,
+    ports: &mut P,
+    transport: &mut impl CountAttemptTransport<P>,
 ) -> AcquisitionResult<P> {
     use CountAcquireError::*;
 
@@ -246,6 +260,7 @@ pub async fn acquire_count_quote<P: CountAcquisitionPorts>(
                 stored["selection"],
                 stored["membershipFingerprint"],
                 ports,
+                transport,
             )
             .await
             .map_err(Resolve)?;

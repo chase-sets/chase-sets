@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -19,6 +20,10 @@ const OWNER: &str = "2347f24f100c6059dd5266e7dbb8f6b3f57230a7db77c54583b2a20ed7a
 const AT: &str = "2024-02-28T23:55:00.123Z";
 const AT_MS: i64 = 1_709_164_500_123;
 const EXPIRES: &str = "2024-02-29T00:10:00.123Z";
+const PERIOD_START: &str = "2024-02-01T00:00:00.000009Z";
+const PERIOD_END: &str = "2024-03-01T00:00:00Z";
+const RUN: &str = "bound-period";
+const CAPTURE: &str = "00000000-0000-4000-8000-000000000005";
 const REFUSAL: CountLedgerWriteError<&str> =
     CountLedgerWriteError::Operation(CountLedgerOperationError::Refused);
 
@@ -73,6 +78,7 @@ struct Tx<'a> {
     already_approved: bool,
     has_debit: bool,
     dberror: Option<&'static str>,
+    admission: Option<Admission>,
 }
 
 impl<'a> Tx<'a> {
@@ -86,6 +92,7 @@ impl<'a> Tx<'a> {
             already_approved: false,
             has_debit: true,
             dberror: None,
+            admission: None,
         }
     }
     fn call(&self, name: &'static str) {
@@ -519,5 +526,762 @@ fn close_is_owner_and_execution_fenced_even_if_expired_and_never_duplicates_the_
                 ["lock", "load", "allocation", "rollback"]
             );
         }
+    }
+}
+
+struct Admission {
+    explicit_usage: Option<Option<Box<RawValue>>>,
+    period_run: &'static str,
+    remaining: u32,
+    recent: Vec<AllocationRow>,
+    latest: VecDeque<Option<CountClaimLatestDebit>>,
+    spend: CountClaimSpend,
+    executions: u64,
+    previous: u64,
+    sealed_approval: bool,
+    period_credits: u64,
+    uncertain: u64,
+}
+
+impl Default for Admission {
+    fn default() -> Self {
+        Self {
+            explicit_usage: None,
+            period_run: RUN,
+            remaining: 2,
+            recent: vec![],
+            latest: Default::default(),
+            spend: CountClaimSpend {
+                aggregate: 0,
+                per_scope: 0,
+                per_kind: 0,
+            },
+            executions: 0,
+            previous: 0,
+            sealed_approval: true,
+            period_credits: 0,
+            uncertain: 0,
+        }
+    }
+}
+
+fn usage(remaining: u32) -> Box<RawValue> {
+    to_raw_value(&json!({
+        "remainingCredits": remaining, "totalCredits": 10, "observedAt": AT, "attemptState": "checked",
+        "billingPeriod": {"startsAt":PERIOD_START,"endsAt":PERIOD_END,"overageCreditsConsumed":0}
+    })).unwrap()
+}
+
+fn usage_key(remaining: u32) -> String {
+    count_fingerprint(&usage(remaining)).unwrap()
+}
+
+fn reserve() -> Box<RawValue> {
+    to_raw_value(&json!({
+        "runId":RUN,"startsAt":PERIOD_START,"endsAt":PERIOD_END,"observedAt":AT,"credits":0,
+    }))
+    .unwrap()
+}
+
+fn gate(reserve: &RawValue) -> CountPeriodGate<'_> {
+    CountPeriodGate {
+        run_id: RUN,
+        reserve,
+    }
+}
+
+fn count_observation(period: &RawValue) -> ScrydexCountUsageObservation<'_> {
+    ScrydexCountUsageObservation {
+        total_credits: Some(10),
+        remaining_credits: Some(2),
+        observed_at: Some(AT),
+        billing_period: Some(period),
+        attempt: CountUsageObservationAttempt::Checked,
+    }
+}
+
+#[test]
+fn bootstrap_usage_writer_appends_only_the_changed_redacted_snapshot_under_lock() {
+    let slot = slot();
+    let period = to_raw_value(&json!({
+        "startsAt": PERIOD_START, "endsAt": PERIOD_END, "overageCreditsConsumed": 0
+    }))
+    .unwrap();
+    for case in ["first", "same", "changed", "invalid", "insert", "commit"] {
+        let trace = RefCell::default();
+        let mut observation = count_observation(&period);
+        if case == "changed" {
+            observation.remaining_credits = Some(1);
+        } else if case == "invalid" {
+            observation.observed_at = Some("not-a-timestamp");
+        }
+        let tx = Tx {
+            admission: Some(Admission {
+                explicit_usage: matches!(case, "first" | "insert" | "commit").then_some(None),
+                ..Admission::default()
+            }),
+            dberror: matches!(case, "insert" | "commit").then_some(case),
+            ..Tx::new(&slot, &trace)
+        };
+        let result = run(retain_count_capture_usage_observation(
+            tx,
+            &slot,
+            &observation,
+        ));
+        let trace = trace.borrow();
+        match case {
+            "same" => {
+                assert_eq!(result, Ok(()));
+                assert_eq!(trace.calls, ["lock", "usage", "commit"]);
+                assert!(trace.row.is_none());
+                continue;
+            }
+            "insert" => {
+                assert_eq!(
+                    result,
+                    Err(CountLedgerWriteError::Operation(
+                        CountLedgerOperationError::Storage("insert")
+                    ))
+                );
+                assert_eq!(
+                    trace.calls,
+                    ["lock", "usage", "stamp", "insert", "rollback"]
+                );
+            }
+            "commit" => assert_eq!(result, Err(CountLedgerWriteError::Commit("commit"))),
+            _ => assert_eq!(result, Ok(())),
+        }
+        if case != "insert" {
+            assert_eq!(trace.calls, ["lock", "usage", "stamp", "insert", "commit"]);
+        }
+        let row = trace.row.as_ref().unwrap();
+        assert_eq!(row[1].as_deref(), Some(slot.binding()));
+        assert_eq!(row[2].as_deref(), Some("usage"));
+        assert!(row[3..8].iter().all(Option::is_none));
+        assert_eq!(row[9].as_deref(), Some(AT));
+        let expected: Value = match case {
+            "invalid" => {
+                json!({"remainingCredits":null,"totalCredits":null,"attemptState":"unavailable","observedAt":null})
+            }
+            "changed" => serde_json::from_str(usage(1).get()).unwrap(),
+            _ => serde_json::from_str(usage(2).get()).unwrap(),
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(row[8].as_deref().unwrap()).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn bootstrap_period_requires_the_producer_match_and_excludes_only_the_owned_capture_run() {
+    let slot = slot();
+    let exact = to_raw_value(&json!({
+        "startsAt": PERIOD_START, "endsAt": PERIOD_END, "overageCreditsConsumed": 0
+    }))
+    .unwrap();
+    let other = to_raw_value(&json!({
+        "startsAt": PERIOD_START, "endsAt": "2024-03-02T00:00:00Z", "overageCreditsConsumed": 0
+    }))
+    .unwrap();
+    for case in [
+        "match",
+        "one-too-many",
+        "wrong-period",
+        "wrong-balance",
+        "wrong-time",
+        "outage",
+        "commit",
+    ] {
+        let trace = RefCell::default();
+        let mut observation = count_observation(if case == "wrong-period" {
+            &other
+        } else {
+            &exact
+        });
+        if case == "outage" {
+            observation.attempt = CountUsageObservationAttempt::Unavailable;
+        } else if case == "wrong-balance" {
+            observation.remaining_credits = Some(3);
+        } else if case == "wrong-time" {
+            observation.observed_at = Some("2024-02-28T23:55:00.124Z");
+        }
+        let tx = Tx {
+            admission: Some(Admission {
+                period_run: CAPTURE,
+                period_credits: 49_981,
+                uncertain: 1,
+                ..Admission::default()
+            }),
+            dberror: (case == "commit").then_some("commit"),
+            ..Tx::new(&slot, &trace)
+        };
+        let result = run(check_count_capture_bootstrap_period(
+            tx,
+            &slot,
+            CountCaptureBootstrapPeriod {
+                capture_run_id: CAPTURE,
+                gate: gate(&reserve()),
+                observation: &observation,
+                preflight_sent: case == "one-too-many",
+            },
+        ));
+        let trace = trace.borrow();
+        assert_eq!(
+            trace.calls,
+            [
+                "lock",
+                "usage",
+                "totals",
+                "recent",
+                "period-credits",
+                "commit"
+            ]
+        );
+        assert!(trace.row.is_none());
+        if case == "commit" {
+            assert_eq!(result, Err(CountLedgerWriteError::Commit("commit")));
+        } else {
+            let decision = result.unwrap();
+            assert_eq!(decision.admitted, case == "match", "{case}");
+            let row = serde_json::to_value(decision).unwrap();
+            assert_eq!(row["runId"], RUN, "{case}");
+            assert_eq!(
+                row["plannedCredits"],
+                if case == "one-too-many" { 11 } else { 10 },
+                "{case}"
+            );
+            if matches!(case, "match" | "one-too-many") {
+                assert_eq!(row["unreflectedCredits"], 49_982, "{case}");
+            } else {
+                for redacted in [
+                    "observedAt",
+                    "period",
+                    "consumedCredits",
+                    "unreflectedCredits",
+                ] {
+                    assert!(row[redacted].is_null(), "{case} retained {redacted}");
+                }
+            }
+        }
+    }
+}
+
+const PERIOD_READS: [&str; 4] = ["usage", "totals", "recent", "period-credits"];
+
+impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
+    async fn count_executions(
+        &mut self,
+        key: CountLedgerQuoteKey<'_>,
+    ) -> Result<u64, &'static str> {
+        self.call("history");
+        assert_eq!(key.bindings(), [self.slot.binding(), QUOTE]);
+        Ok(self.admission.as_ref().unwrap().executions)
+    }
+    async fn count_ordinary_debits(
+        &mut self,
+        key: CountLedgerQuoteKey<'_>,
+    ) -> Result<u64, &'static str> {
+        self.call("previous-debits");
+        assert_eq!(key.bindings(), [self.slot.binding(), QUOTE]);
+        Ok(self.admission.as_ref().unwrap().previous)
+    }
+    async fn has_sealed_approval(
+        &mut self,
+        key: CountSealedApproval<'_>,
+    ) -> Result<bool, &'static str> {
+        self.call("sealed-approval");
+        let [slot, quote, seal] = key.bindings();
+        assert_eq!((slot, quote), (self.slot.binding(), QUOTE));
+        assert_eq!(seal.len(), 64);
+        Ok(self.admission.as_ref().unwrap().sealed_approval)
+    }
+    async fn read_claim_spend(
+        &mut self,
+        key: CountClaimSpendKey<'_>,
+    ) -> Result<Option<CountClaimSpend>, &'static str> {
+        self.call("spent");
+        assert_eq!(
+            key.bindings(),
+            [self.slot.binding(), QUOTE, "scope", "cards"]
+        );
+        let spend = &self.admission.as_ref().unwrap().spend;
+        Ok(Some(CountClaimSpend {
+            aggregate: spend.aggregate,
+            per_scope: spend.per_scope,
+            per_kind: spend.per_kind,
+        }))
+    }
+    async fn read_claim_latest(
+        &mut self,
+        key: CountClaimLatestKey<'_>,
+    ) -> Result<Option<CountClaimLatestDebit>, &'static str> {
+        self.call("latest");
+        assert_eq!(
+            key.bindings(),
+            [
+                self.slot.binding(),
+                &count_fingerprint(&to_raw_value(&query()).unwrap()).unwrap()
+            ]
+        );
+        Ok(self
+            .admission
+            .as_mut()
+            .unwrap()
+            .latest
+            .pop_front()
+            .flatten())
+    }
+    async fn read_usage_snapshot(
+        &mut self,
+        key: UsageSnapshotQuery<'_>,
+    ) -> Result<Option<Box<RawValue>>, &'static str> {
+        self.call("usage");
+        assert_eq!(key.bindings(), [self.slot.binding()]);
+        let admission = self.admission.as_ref().unwrap();
+        Ok(admission
+            .explicit_usage
+            .clone()
+            .unwrap_or_else(|| Some(usage(admission.remaining))))
+    }
+    async fn read_usage_totals(
+        &mut self,
+        key: UsageTotalsQuery<'_>,
+    ) -> Result<Option<UsageTotals>, &'static str> {
+        self.call("totals");
+        assert_eq!(
+            key.bindings(),
+            (self.slot.binding(), Some(AT_MS - 1_800_000))
+        );
+        Ok(Some(UsageTotals {
+            debits: 0,
+            reserved: 0,
+        }))
+    }
+    async fn read_recent_allocations(
+        &mut self,
+        key: PreparationAllocationsQuery<'_>,
+    ) -> Result<Vec<AllocationRow>, &'static str> {
+        self.call("recent");
+        assert_eq!(
+            key.bindings(),
+            (
+                self.slot.binding(),
+                None,
+                Some(self.current_time - 1_800_000)
+            )
+        );
+        Ok(self
+            .admission
+            .as_ref()
+            .unwrap()
+            .recent
+            .iter()
+            .map(|row| AllocationRow {
+                quote_id: row.quote_id.clone(),
+                payload: row.payload.clone(),
+                converted: row.converted,
+                recorded_at: row.recorded_at.clone(),
+                ended_at: row.ended_at.clone(),
+            })
+            .collect())
+    }
+    async fn read_period_credits(
+        &mut self,
+        key: CountPeriodCreditsKey<'_>,
+    ) -> Result<Option<CountPeriodCredits>, &'static str> {
+        self.call("period-credits");
+        let admission = self.admission.as_ref().unwrap();
+        assert_eq!(
+            key.bindings(),
+            (
+                admission.period_run,
+                Some(AT_MS - 1_800_000),
+                self.slot.binding(),
+                Some(PERIOD_START)
+            )
+        );
+        Ok(Some(CountPeriodCredits {
+            credits: admission.period_credits,
+            uncertain: admission.uncertain,
+        }))
+    }
+}
+
+fn approved_fixture(remaining: u32) -> (Box<RawValue>, String) {
+    let mut quote = json!({
+        "quoteId":QUOTE,"membershipFingerprint":"member","targets":[
+            {"scopeRecordId":"scope","query":query(),"blocked":false,"source":null}
+        ],
+        "authority":{"allowed":true,"headroom":remaining,"fingerprint":usage_key(remaining)},
+        "selection":{},"plannedCredits":2,"cap":2,"expiresAt":EXPIRES,"state":"quoted"
+    });
+    let checksum = count_fingerprint(&to_raw_value(&quote).unwrap()).unwrap();
+    quote["fingerprint"] = json!(checksum);
+    (
+        to_raw_value(&json!({"owner":OWNER,"quote":quote})).unwrap(),
+        checksum,
+    )
+}
+
+#[test]
+fn capture_and_uncertain_credit_query_matches_the_existing_ledger() {
+    let incumbent = include_str!("../../count-store.ts");
+    let (prefix, suffix) = incumbent.split_once("AS uncertain").unwrap();
+    let (_, query_start) = prefix.rsplit_once('`').unwrap();
+    let (query_end, _) = suffix.split_once('`').unwrap();
+    assert_eq!(
+        format!("{query_start}AS uncertain{query_end}")
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        COUNT_LEDGER_PERIOD_CREDITS_SQL
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn full_reservation_gates_under_lock_before_usage_refusal_but_after_history_and_closes_on_error() {
+    let slot = slot();
+    let owner = owner();
+    let (stored, seal) = approved_fixture(2);
+    let quote = CountOwnedQuote {
+        quote: verify_owned_quote(Some(&stored), QUOTE, &owner).unwrap(),
+        quote_id: QUOTE,
+        owner: &owner,
+        request_fingerprint: &seal,
+    };
+    for case in [
+        "full",
+        "charged",
+        "replayed",
+        "usage-changed",
+        "period-refuses",
+        "commit-error",
+    ] {
+        let trace = RefCell::default();
+        let mut admission = Admission {
+            executions: u64::from(case == "replayed"),
+            period_credits: if case == "period-refuses" { 49_991 } else { 0 },
+            ..Admission::default()
+        };
+        if case == "charged" {
+            admission.recent.push(allocation(false).allocation);
+        }
+        let tx = Tx {
+            payload: Some(stored.clone()),
+            admission: Some(admission),
+            dberror: (case == "commit-error").then_some("commit"),
+            ..Tx::new(&slot, &trace)
+        };
+        let expected = ObservedCountAuthority {
+            allowed: true,
+            headroom: Some(2),
+            fingerprint: if case == "usage-changed" {
+                usage_key(3)
+            } else {
+                usage_key(2)
+            },
+        };
+        let result = run(write_count_reservation(
+            tx,
+            &slot,
+            &quote,
+            &expected,
+            Some(&gate(&reserve())),
+        ));
+        let mut calls = vec!["lock", "load", "history", "usage", "totals", "recent"];
+        if case != "replayed" {
+            calls.extend(PERIOD_READS);
+        }
+        if matches!(case, "full" | "commit-error") {
+            assert_eq!(
+                assert_row(&trace, &slot, "allocated", None, None),
+                json!({
+                    "schemaVersion":"catalog-count-quote-allocation/v1","admission":"whole-quote",
+                    "plannedCredits":2,"quoteFingerprint":seal,"authorityFingerprint":usage_key(2),"expiresAt":EXPIRES
+                })
+            );
+            calls.extend(["stamp", "insert", "commit"]);
+            if case == "full" {
+                let result = result.unwrap();
+                assert_eq!(result.execution_id, EVENT);
+                let decision: Value =
+                    serde_json::from_str(result.period_decision.unwrap().get()).unwrap();
+                assert_eq!(decision["plannedCredits"], 2);
+                assert_eq!(decision["unreflectedCredits"], 0);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(CountLedgerWriteError::Commit("commit"))
+                ));
+            }
+        } else {
+            calls.push("rollback");
+            let error = result.unwrap_err();
+            if case == "period-refuses" {
+                let CountLedgerWriteError::Operation(CountLedgerOperationError::PeriodCap(
+                    decision,
+                )) = error
+                else {
+                    panic!("expected a typed period refusal");
+                };
+                assert_eq!(json!(decision)["plannedCredits"], 2);
+            } else {
+                assert_eq!(error, REFUSAL);
+            }
+        }
+        assert_eq!(trace.borrow().calls, calls);
+    }
+}
+
+#[test]
+fn ordinary_period_uses_only_the_unspent_cap_without_touching_capacity_or_debits() {
+    let slot = slot();
+    let owner = owner();
+    let (stored, seal) = approved_fixture(2);
+    let quote = CountOwnedQuote {
+        quote: verify_owned_quote(Some(&stored), QUOTE, &owner).unwrap(),
+        quote_id: QUOTE,
+        owner: &owner,
+        request_fingerprint: &seal,
+    };
+    for (past, planned) in [(1, 1), (3, 0), (9_007_199_254_740_992, 0)] {
+        let trace = RefCell::default();
+        let tx = Tx {
+            payload: Some(stored.clone()),
+            admission: Some(Admission {
+                previous: past,
+                ..Admission::default()
+            }),
+            ..Tx::new(&slot, &trace)
+        };
+        let result = run(check_count_ordinary_period(
+            tx,
+            &slot,
+            &quote,
+            &gate(&reserve()),
+        ));
+        if past > 3 {
+            assert_eq!(result.unwrap_err(), REFUSAL);
+            assert_eq!(
+                trace.borrow().calls,
+                ["lock", "load", "previous-debits", "rollback"]
+            );
+        } else {
+            let decision: Value = serde_json::from_str(result.unwrap().get()).unwrap();
+            assert_eq!(decision["plannedCredits"], planned);
+            let mut calls = vec!["lock", "load", "previous-debits"];
+            calls.extend(PERIOD_READS);
+            calls.push("commit");
+            assert_eq!(trace.borrow().calls, calls);
+        }
+    }
+}
+
+#[test]
+fn claims_convert_zero_net_capacity_only_for_the_live_execution_and_never_send_on_lost_commit() {
+    let slot = slot();
+    let owner = owner();
+    let query = to_raw_value(&query()).unwrap();
+    let key = count_fingerprint(&query).unwrap();
+    for case in [
+        "ordinary",
+        "ordinary-zero",
+        "whole-zero",
+        "whole-negative",
+        "displaced",
+        "ended",
+        "cap",
+        "period-refuses-claim",
+        "commit-error",
+    ] {
+        let trace = RefCell::default();
+        let whole = matches!(
+            case,
+            "whole-zero" | "whole-negative" | "displaced" | "ended"
+        );
+        let remaining = if case == "whole-negative" { 1 } else { 2 };
+        let (stored, _) = approved_fixture(remaining);
+        let binding = CountDebitBinding {
+            quote: verify_owned_quote(Some(&stored), QUOTE, &owner).unwrap(),
+            quote_id: QUOTE,
+            owner_fingerprint: OWNER,
+            expected_authority_fingerprint: &usage_key(remaining),
+            scope_record_id: "scope",
+            query: &query,
+            query_key: &key,
+        };
+        let held = || {
+            let mut row = allocation(case == "ended");
+            row.allocation.converted = 0;
+            row
+        };
+        let mut admission = Admission {
+            remaining,
+            period_credits: if case == "period-refuses-claim" {
+                49_989
+            } else {
+                0
+            },
+            uncertain: u64::from(case == "period-refuses-claim") * 3,
+            ..Admission::default()
+        };
+        if matches!(case, "ordinary-zero" | "whole-zero" | "whole-negative") {
+            admission.recent.push(held().allocation);
+        }
+        if case == "cap" {
+            admission.spend.per_kind = 1;
+        }
+        let tx = Tx {
+            payload: Some(stored.clone()),
+            admission: Some(admission),
+            allocation: if whole { vec![held()] } else { vec![] },
+            dberror: (case == "commit-error").then_some("commit"),
+            ..Tx::new(&slot, &trace)
+        };
+        let reserve = reserve();
+        let period = gate(&reserve);
+        let mode = if whole {
+            CountDebitMode::WholeQuote {
+                execution_id: if case == "displaced" {
+                    EVENT
+                } else {
+                    EXECUTION
+                },
+            }
+        } else {
+            CountDebitMode::Ordinary {
+                period: Some(&period),
+            }
+        };
+        let result = run(write_count_claim(tx, &slot, &owner, &binding, mode));
+        let mut calls = vec!["lock", "load", "allocation"];
+        if !matches!(case, "displaced" | "ended") {
+            calls.extend([
+                "sealed-approval",
+                "latest",
+                "latest",
+                "usage",
+                "totals",
+                "recent",
+                "spent",
+            ]);
+        }
+        if matches!(case, "ordinary" | "whole-zero" | "commit-error") {
+            if !whole {
+                calls.extend(PERIOD_READS);
+            }
+            calls.extend(["stamp", "insert", "commit"]);
+            let trace = trace.borrow();
+            let row = trace
+                .row
+                .as_ref()
+                .unwrap()
+                .each_ref()
+                .map(|entry| entry.as_deref());
+            assert_eq!(
+                &row[..8],
+                &[
+                    Some(EVENT),
+                    Some(slot.binding()),
+                    Some("debit"),
+                    Some(QUOTE),
+                    Some(&key),
+                    None,
+                    Some("scope"),
+                    Some("cards")
+                ]
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(row[8].unwrap()).unwrap(),
+                json!({"query":query,"credits":1})
+            );
+            if case == "commit-error" {
+                assert_eq!(result, Err(CountLedgerWriteError::Commit("commit")));
+            } else {
+                assert_eq!(
+                    result,
+                    Ok(CountDebitClaim::Committed {
+                        debit_id: EVENT.into()
+                    })
+                );
+            }
+        } else if case == "period-refuses-claim" {
+            calls.extend(PERIOD_READS);
+            calls.push("rollback");
+            let Err(CountLedgerWriteError::Operation(CountLedgerOperationError::PeriodCap(
+                decision,
+            ))) = result
+            else {
+                panic!("expected a typed period refusal");
+            };
+            let decision = json!(decision);
+            assert_eq!(decision["plannedCredits"], 1);
+            assert_eq!(decision["unreflectedCredits"], 49_992);
+        } else {
+            assert_eq!(result, Err(REFUSAL));
+            calls.push("rollback");
+        }
+        assert_eq!(trace.borrow().calls, calls);
+    }
+}
+
+#[test]
+fn current_evidence_yields_reuse_but_an_old_unresolved_debit_still_blocks() {
+    let slot = slot();
+    let owner = owner();
+    let (stored, _) = approved_fixture(2);
+    let query = to_raw_value(&query()).unwrap();
+    let key = count_fingerprint(&query).unwrap();
+    let binding = CountDebitBinding {
+        quote: verify_owned_quote(Some(&stored), QUOTE, &owner).unwrap(),
+        quote_id: QUOTE,
+        owner_fingerprint: OWNER,
+        expected_authority_fingerprint: &usage_key(2),
+        scope_record_id: "scope",
+        query: &query,
+        query_key: &key,
+    };
+    for fresh in [true, false] {
+        let trace = RefCell::default();
+        let latest = || {
+            Some(CountClaimLatestDebit {
+                event_id: DEBIT.into(),
+                recorded_at: "2024-01-01T00:00:00Z".into(),
+                result: fresh.then(|| {
+                    to_raw_value(&json!({"outcome":"complete","evidence":{
+                        "query":query,"validationKind":"page-1-count","sourceId":DEBIT,
+                        "totalCount":1,"pageSize":1,"returnedItemCount":1,"returnedPage":1,
+                        "observedAt":AT,"expiresAt":EXPIRES
+                    }}))
+                    .unwrap()
+                }),
+            })
+        };
+        let tx = Tx {
+            payload: Some(stored.clone()),
+            admission: Some(Admission {
+                latest: [latest(), latest()].into(),
+                ..Admission::default()
+            }),
+            ..Tx::new(&slot, &trace)
+        };
+        let result = run(write_count_claim(
+            tx,
+            &slot,
+            &owner,
+            &binding,
+            CountDebitMode::Ordinary { period: None },
+        ));
+        let mut calls = vec!["lock", "load", "allocation", "sealed-approval", "latest"];
+        if fresh {
+            calls.push("commit");
+            assert_eq!(result, Ok(CountDebitClaim::ReuseOnly));
+        } else {
+            calls.extend(["latest", "rollback"]);
+            assert_eq!(result, Err(REFUSAL));
+        }
+        assert_eq!(trace.borrow().calls, calls);
     }
 }

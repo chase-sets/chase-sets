@@ -40,6 +40,7 @@ pub struct CountDebitBinding<'a> {
     pub query_key: &'a str,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum CountDebitClaim {
     Refused,
     ReuseOnly,
@@ -125,6 +126,30 @@ pub trait CountAttemptPorts: CountSelectionReads {
     ) -> impl Future<Output = bool>;
 }
 
+pub(crate) trait CountAttemptTransport<P> {
+    fn send(
+        &mut self,
+        ports: &mut P,
+        binding: &CountDebitBinding<'_>,
+        debit_id: &str,
+        request: &ScrydexCountRequest,
+    ) -> impl Future<Output = Result<CountPageResponse, CountAttemptFailure>>;
+}
+
+pub(crate) struct OrdinaryTransport;
+
+impl<P: CountAttemptPorts> CountAttemptTransport<P> for OrdinaryTransport {
+    async fn send(
+        &mut self,
+        ports: &mut P,
+        binding: &CountDebitBinding<'_>,
+        debit_id: &str,
+        request: &ScrydexCountRequest,
+    ) -> Result<CountPageResponse, CountAttemptFailure> {
+        ports.send_once(binding, debit_id, request).await
+    }
+}
+
 /// Advance one target after the enclosing acquisition's preflight. A reuse
 /// resolver error is propagated, as in the incumbent. No retry happens here.
 pub async fn execute_count_target<P: CountAttemptPorts>(
@@ -154,6 +179,7 @@ pub async fn execute_count_target<P: CountAttemptPorts>(
         stored["selection"],
         stored["membershipFingerprint"],
         ports,
+        &mut OrdinaryTransport,
     )
     .await
 }
@@ -164,6 +190,7 @@ pub(crate) async fn execute_bound_count_target<P: CountAttemptPorts>(
     selection: &RawValue,
     membership_fingerprint: &RawValue,
     ports: &mut P,
+    transport: &mut impl CountAttemptTransport<P>,
 ) -> Result<CountTargetOutcome, P::ResolveError> {
     use CountTargetOutcome::*;
     let debit_id = match ports.claim_debit(binding, mode).await {
@@ -189,7 +216,7 @@ pub(crate) async fn execute_bound_count_target<P: CountAttemptPorts>(
         CountDebitClaim::Committed { .. } => return Ok(DebitRefused),
     };
     let attempt = if let Some(request) = bound_request(binding.query) {
-        match ports.send_once(binding, &debit_id, &request).await {
+        match transport.send(ports, binding, &debit_id, &request).await {
             Ok(page) => evidence(binding, &debit_id, page, ports.now_unix_ms())
                 .ok_or(CountAttemptFailure::Definitive),
             Err(error) => Err(error),
