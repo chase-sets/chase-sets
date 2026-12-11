@@ -12,8 +12,8 @@ clamping to the backend. The backend retains Hono's query-failure fallback
 (e.g. missing source); errors returned by the backend produce a fixed JSON
 500 without diagnostics.
 
-For anonymous successes both routes' implementations of the similar-items
-contract send `public, max-age=60, stale-while-revalidate=300`. Corten keeps
+For anonymous successes Hono and Corten both send
+`public, max-age=60, stale-while-revalidate=300`. Corten keeps
 credentialed requests private. On misses and internal errors it supplies
 `private, no-cache`, not an absent cache header; a POST to this GET-only
 route returns Corten's 501 rather than the unhandled Hono 404. HEAD has the

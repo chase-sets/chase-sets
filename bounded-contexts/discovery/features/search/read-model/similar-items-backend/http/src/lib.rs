@@ -52,12 +52,14 @@ pub fn mount_similar_items(
                 let reply = read(reader.as_ref(), &request, |a, b| collate(a, b)).await;
                 let result: Result<_, JsonError> = match reply {
                     Ok(reply) if reply["status"] == 200 => Ok(Json(raw(&reply["body"]))),
-                    Ok(reply) if reply["status"] == 404 => {
-                        Err(Json(raw(&reply["body"])).with_status(StatusCode::NOT_FOUND).into())
-                    }
+                    Ok(reply) if reply["status"] == 404 => Err(Json(raw(&reply["body"]))
+                        .with_status(StatusCode::NOT_FOUND)
+                        .into()),
                     _ => Err(Json(raw(&json!({"error": {
                         "code": "internal_error", "message": "Internal server error."
-                    }}))).with_status(StatusCode::INTERNAL_SERVER_ERROR).into()),
+                    }})))
+                    .with_status(StatusCode::INTERNAL_SERVER_ERROR)
+                    .into()),
                 };
                 Public::new(Duration::from_secs(60), result)
                     .stale_while_revalidate(Duration::from_secs(300))
@@ -81,7 +83,12 @@ impl FromRequestParts<()> for Input {
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _: &()) -> Result<Self, Self::Rejection> {
-        let id = parts.uri.path().rsplit('/').nth(1).expect("matched item reference");
+        let id = parts
+            .uri
+            .path()
+            .rsplit('/')
+            .nth(1)
+            .expect("matched item reference");
         Ok(Self {
             reference: hono_decode::decode_segment(id).into_owned(),
             limit: parts.uri.query().and_then(raw_limit),
@@ -91,9 +98,13 @@ impl FromRequestParts<()> for Input {
 
 fn raw_limit(query: &str) -> Option<String> {
     // Hono's named query lookup tries literal keys before its encoded-name fallback.
-    let pairs = query.split('&').map(|s| s.split_once('=').unwrap_or((s, "")));
+    let pairs = query
+        .split('&')
+        .map(|s| s.split_once('=').unwrap_or((s, "")));
     let decode = |s: &str| hono_decode::decode_runs(&s.replace('+', " "), false);
-    pairs.clone().find(|(name, _)| *name == "limit")
+    pairs
+        .clone()
+        .find(|(name, _)| *name == "limit")
         .or_else(|| pairs.into_iter().find(|(name, _)| decode(name) == "limit"))
         .map(|(_, value)| decode(value))
 }

@@ -34,11 +34,8 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-discovery-item-page",
  "corten-run",
- "http-body-util",
  "percent-encoding",
  "serde_json",
- "tokio",
- "tower",
 ]
 
 [[package]]
