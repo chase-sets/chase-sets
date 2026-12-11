@@ -40,7 +40,9 @@ describe("channel-reconciliation-real-composition-contract", () => {
     const contracts = source("bounded-contexts/channels/features/reconciliation/domain/contracts.ts");
     const inventory = source("bounded-contexts/inventory/support/runtime-support/services.ts");
     const worker = source("deployables/platform-worker/src/main.ts");
-    const saleRecorderOwner = source("bounded-contexts/channels/support/runtime-support/reconciliation-sale-recorder.ts");
+    const saleRecorderOwner = source(
+      "bounded-contexts/channels/support/runtime-support/reconciliation-sale-recorder.ts",
+    );
     expect(contracts).toContain('import type { RecordExternalChannelSale } from "@chase-sets/inventory/server"');
     expect(inventory).toContain("createInventoryExternalChannelSaleRuntime(deps, holdCollisions).bind(context)");
     expect(worker).toContain("createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace)");
