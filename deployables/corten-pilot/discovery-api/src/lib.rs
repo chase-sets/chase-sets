@@ -5,6 +5,7 @@ use chase_sets_discovery_item_page::ItemPageRead;
 use chase_sets_discovery_item_page_http::mount_item_page;
 use chase_sets_discovery_suggestions::{NativeReadError, NativeSuggestionReader, Suggestions};
 use corten::http::{StatusCode, Uri};
+use corten::i18n::Messages;
 use corten::prelude::get;
 use corten::{App, Json, JsonResponse, Route, Routes, ToJson};
 use std::sync::Arc;
