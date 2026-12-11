@@ -1,0 +1,27 @@
+beginning||0|0
+no-header-or-query|||0
+header-wins|4|8|4
+legacy-header-wins|job_1:9|8|9
+invalid-header-still-wins|not-a-cursor|8|0
+zero-header-still-wins|0|8|0
+query-cursor||23|23
+query-suffix||job_1:9|9
+whole-decimal||7.0|7
+positive-exponent||1e2|100
+whole-negative-exponent||100e-2|1
+legacy-suffix-after-negative||-17|17
+legacy-suffix-after-fraction||7.12|12
+legacy-suffix-after-underflow||1e-400|400
+legacy-suffix-after-overflow||1e400|400
+legacy-suffix-after-invalid-binary||0b18|18
+positive-hex||0Xff|255
+positive-octal||0O17|15
+positive-binary||0b101|5
+decimal-leading-zero||010|10
+trimmed-number|| +42 |42
+untrimmed-suffix||job:7 |0
+maximum-safe||9007199254740991|9007199254740991
+unsafe-number||9007199254740992|0
+unsafe-suffix||job:9007199254740992|0
+unsafe-hex-uses-decimal-suffix||0x20000000000000|20000000000000
+rounded-to-unsafe-falls-back||9007199254740991.9|9
