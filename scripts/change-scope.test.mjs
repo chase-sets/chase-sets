@@ -28,6 +28,10 @@ import { renderedCopyTuples } from "../infrastructure/playwright-evidence/render
 import { selectVerifyStaticGuardTests } from "./verify-static-surfaces.mjs";
 import { ciGatePlanOutputMap, createCiGatePlan } from "./ci-gate-plan.mjs";
 import {
+  shouldRunDiscoverySuggestionImage,
+  shouldRunDiscoverySuggestionParity,
+} from "./lib/discovery-suggestion-parity-scope.mjs";
+import {
   canonicalProofCommands,
   requireCanonicalProofResult,
   resolveRequiredProofPaths,
@@ -4984,6 +4988,7 @@ describe("change-scope", () => {
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/digitalocean/platform/main.tf",
       "Dockerfile",
+      ".dockerignore",
       "scripts/platform-kubernetes-deployment.mjs",
     ];
     const results = runtimeFixtures.map((file) => {
@@ -5071,6 +5076,56 @@ describe("change-scope", () => {
     });
 
     expect(scope.deployRequired).toBe(false);
+  });
+
+  it.each([
+    "bounded-contexts/catalog/native/src/lib.rs",
+    "bounded-contexts/catalog/native/Cargo.toml",
+    "infrastructure/platform-runtime/native/Cargo.lock",
+    "infrastructure/platform-runtime/native/target/debug/build/output.json",
+  ])("keeps unwired Rust inputs out of incumbent runtime scope: %s", (file) => {
+    expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
+      directlyRuntimeAffectedWorkspaces: [],
+      buildRequired: false,
+      dockerImageRequired: false,
+      deployRequired: false,
+      composeSmokeRequired: false,
+      docsOnly: false,
+      localChecksRequired: true,
+    });
+  });
+
+  it.each([
+    "bounded-contexts/catalog/native/targeting.ts",
+    "bounded-contexts/catalog/native/shared.sql",
+    "infrastructure/platform-runtime/native/shared.json",
+  ])("keeps adjacent workspace runtime inputs in scope: %s", (file) => {
+    expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
+      buildRequired: true,
+      dockerImageRequired: true,
+      deployRequired: true,
+      composeSmokeRequired: true,
+    });
+  });
+
+  it.each([
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", false],
+    ["infrastructure/event-core-postgres/native/src/lib.rs", false],
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true],
+    ["infrastructure/event-core-postgres/native/Cargo.toml", true],
+  ])("preserves Corten consumers independently of incumbent image scope: %s", (file, deployRequired) => {
+    const changedFiles = [file];
+    expect(classifyChanges({ changedFiles })).toMatchObject({
+      directlyRuntimeAffectedWorkspaces: [],
+      dockerImageRequired: false,
+      composeSmokeRequired: false,
+      deployRequired,
+      cortenPilotCheckRequired: true,
+      dbTestsRequired: true,
+    });
+    const changedFilesJson = JSON.stringify(changedFiles);
+    expect(shouldRunDiscoverySuggestionParity(changedFilesJson)).toBe(true);
+    expect(shouldRunDiscoverySuggestionImage(changedFilesJson)).toBe(true);
   });
 
   it("requires the Corten pilot check for Discovery export and serving inputs on their own", () => {
