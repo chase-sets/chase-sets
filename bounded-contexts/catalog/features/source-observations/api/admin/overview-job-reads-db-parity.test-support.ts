@@ -56,7 +56,7 @@ export async function executeMatchedJobRead<Row>(
 
 export function nativeJobRead(
   binary: string,
-  input: Omit<JobReadFixture, "rows"> & { rows: readonly Record<string, unknown>[] },
+  input: Omit<JobReadFixture, "rows"> & { rows: readonly Record<string, unknown>[]; jobId?: string },
 ) {
   try {
     const responses = JSON.parse(
