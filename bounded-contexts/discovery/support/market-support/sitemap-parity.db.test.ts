@@ -112,7 +112,7 @@ it.skipIf(binary === undefined)(
         ('cat','cat','cat','Category','active',1,'2026-07-13 05:35:42.123456+02'),
         ('empty','empty','empty','Empty','active',0,now()),('inactive','inactive','inactive','Inactive','inactive',2,now());
       INSERT INTO discovery_market_accounts (account_id,seller_slug,status,seller_listing_availability_status,updated_at) VALUES
-        ('seller','seller','active','available','2026-07-13 05:35:42.123456+02'),
+        ('seller','card-shop','active','available','2026-07-13 05:35:42.123456+02'),
         ('away','away','active','unavailable',now()),('closed','closed','closed','available',now()),('none','none','active','available',now());
       INSERT INTO discovery_market_listings (listing_id,listing_slug,account_id,inventory_item_id,catalog_catalog_item_id,product_id,
         price_amount,price_currency_code,listing_stream_version,quantity_cap,active_held_quantity,product_measure_snapshot,status,updated_at)
@@ -138,7 +138,7 @@ it.skipIf(binary === undefined)(
       const paths = {
         items: ["/items/a", "/items/z"],
         categories: ["/categories/cat"],
-        sellers: ["/accounts/seller"],
+        sellers: ["/accounts/card-shop"],
         listings: ["/listings/listing"],
         sets: ["/sets/set"],
       };
