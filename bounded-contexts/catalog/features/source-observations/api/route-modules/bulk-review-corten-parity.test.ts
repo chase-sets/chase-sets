@@ -1,0 +1,453 @@
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { Hono } from "hono";
+import { expect, it, vi } from "vitest";
+import type { SourceObservationBulkJobReader } from "./bulk-review-job-routes";
+import { bulkStatusProbePath, executeBulkProbe, mountBulkStatus } from "./bulk-review-status-parity.test-support";
+import { context, viewOnlyActor } from "./route-test-harness";
+
+const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
+const prefix = "/source-observations/bulk-jobs/";
+const fullPrefix = "/api/catalog" + prefix;
+const failedCandidatesPath = "/api/catalog/source-observations/merge-candidate-bulk-jobs/failed";
+const spoofed = {
+  "x-catalog-permission": "catalog.view",
+  "x-tenant-id": "foreign",
+  "x-account-id": "foreign",
+  "x-user-id": "foreign",
+};
+const created = new Date("2026-12-01T04:04:02.987Z");
+const observation = {
+  job_id: "job/%+",
+  job_kind: "promote",
+  status: "running",
+  payload: { action: "promote", scope: { provider: " fixture " }, reason: null },
+  event_context: context,
+  claim_owner_id: "not-on-wire",
+  result: null,
+  progress: { total: 2 },
+  error_message: null,
+  created_at: created,
+  started_at: null,
+  completed_at: null,
+  updated_at: created,
+};
+const candidate = {
+  ...observation,
+  job_id: "job_candidate",
+  job_kind: "merge-candidate-promote-application-v1",
+  payload: { scopeRecordId: "scope_fixture", reason: null, promotionApplicationVersion: 1 },
+};
+const failedCandidate = {
+  ...candidate,
+  status: "failed",
+  progress: { phase: "failed", completed: 1, total: 2, currentName: null, status: null },
+  completed_at: created,
+  error_message: "Fixture candidate failed.",
+};
+const failedLegacyCandidate = {
+  ...failedCandidate,
+  job_id: "job_old",
+  job_kind: "merge-candidate-promote",
+  payload: { scopeRecordId: "scope_fixture", reason: null },
+};
+const foreign = {
+  ...observation,
+  event_context: { ...context, audit: { ...context.audit, forAccountId: "acc_other" } },
+};
+const outcomePath = "job%2F%25+/outcome";
+const terminalAt = new Date("2026-12-01T05:04:02.987Z");
+const event = (sequence: number | string, snapshot: unknown) => ({
+  sequence,
+  event_name: "status",
+  snapshot,
+  created_at: terminalAt,
+});
+const partialSnapshot = {
+  action: "promote",
+  status: "completed",
+  progress: { total: 99 },
+  result: {
+    requested: 7,
+    promoted: 2,
+    skipped: 1,
+    failed: 1,
+    outcomes: [{ status: "promoted", observationId: "observation_fixture" }],
+  },
+  errorMessage: null,
+};
+type Scenario = {
+  name: string;
+  suffix: string;
+  failedCandidates?: true;
+  method?: string;
+  permissions?: string[];
+  anonymous?: boolean;
+  replies: (Record<string, unknown>[] | null)[];
+  status: number;
+  outcome?: Record<string, unknown> | null;
+};
+
+const cases: Scenario[] = [
+  { name: "anonymous with spoofed headers", suffix: "active", anonymous: true, replies: [], status: 401 },
+  {
+    name: "a write permission does not replace the explicit view permission",
+    suffix: "job_candidate",
+    permissions: ["catalog.manage"],
+    replies: [],
+    status: 403,
+  },
+  { name: "owned opaque ID", suffix: "job%2F%25+", replies: [[observation]], status: 200 },
+  { name: "owned HEAD", suffix: "job%2F%25+", method: "HEAD", replies: [[observation]], status: 200 },
+  { name: "two-stage versioned status", suffix: "job_candidate", replies: [[candidate], [candidate]], status: 200 },
+  { name: "foreign status equals absent", suffix: "job%2F%25+", replies: [[foreign], [foreign]], status: 404 },
+  { name: "absent status", suffix: "job_missing", replies: [[], []], status: 404 },
+  { name: "failed first storage read never falls back", suffix: "job_candidate", replies: [null], status: 500 },
+  { name: "encoded list literal", suffix: "%61ctive", replies: [[observation, foreign]], status: 200 },
+  { name: "encoded percent is still a detail", suffix: "%2561ctive", replies: [[], []], status: 404 },
+  {
+    name: "first decoded list filter wins, unsigned owner hints are ignored",
+    suffix: "active?scopeRecord%49d=scope_fixture&scopeRecordId=other&kind=merge-candidate-promote&tenantId=other",
+    replies: [[candidate]],
+    status: 200,
+  },
+  {
+    name: "malformed percent run stays intact and literal plus is decoded only in the query",
+    suffix: "active?scopeRecordId=x%41%FF%42+tail",
+    replies: [[]],
+    status: 200,
+  },
+  {
+    name: "completed list uses its six-digit cursor on the mounted route",
+    suffix:
+      "active?status=completed&cursor=" +
+      Buffer.from(JSON.stringify(["2026-12-01T04:04:02.987654Z", "job_49"])).toString("base64url"),
+    replies: [[{ ...candidate, status: "completed", completed_at: created }]],
+    status: 200,
+  },
+  {
+    name: "invalid active cursor HEAD is bodyless",
+    suffix: "active?cursor=garbage",
+    method: "HEAD",
+    replies: [],
+    status: 400,
+  },
+  {
+    name: "invalid completed cursor stays local",
+    suffix: "active?status=completed&cursor=wrong",
+    replies: [],
+    status: 400,
+  },
+  { name: "outcome permission precedes storage", suffix: outcomePath, permissions: [], replies: [], status: 403 },
+  { name: "anonymous outcome reads no storage", suffix: outcomePath, anonymous: true, replies: [], status: 401 },
+  { name: "absent outcome never reads events", suffix: outcomePath, replies: [[]], status: 404 },
+  { name: "foreign outcome never reads events", suffix: outcomePath, replies: [[foreign]], status: 404 },
+  {
+    name: "Merge Candidate outcome never falls back",
+    suffix: "job_candidate/outcome",
+    replies: [[candidate]],
+    status: 404,
+  },
+  {
+    name: "outcome admission uses the decoded action, not the storage job kind",
+    suffix: outcomePath,
+    replies: [[{ ...observation, payload: { ...observation.payload, action: "reject" } }]],
+    status: 404,
+  },
+  {
+    name: "active is an opaque outcome ID and an empty event page is pending",
+    suffix: "active/outcome",
+    replies: [[{ ...observation, job_id: "active" }], []],
+    status: 202,
+    outcome: null,
+  },
+  {
+    name: "one bounded event page with no terminal promotion remains pending even if the job row is terminal",
+    suffix: outcomePath,
+    replies: [
+      [{ ...observation, status: "completed" }],
+      Array.from({ length: 100 }, (_, index) => event(index + 1, { action: "promote", status: "running" })),
+    ],
+    status: 202,
+    outcome: null,
+  },
+  {
+    name: "latest terminal promotion wins by sequence from the actual stored event snapshot",
+    suffix: outcomePath,
+    replies: [
+      [observation],
+      [
+        event(1, { ...partialSnapshot, status: "failed", errorMessage: "older terminal" }),
+        event("2", JSON.stringify(partialSnapshot)),
+        event(3, { ...partialSnapshot, action: "reject" }),
+        event(4, { ...partialSnapshot, status: "running" }),
+      ],
+    ],
+    status: 200,
+    outcome: {
+      outcomeId: "job/%+:2",
+      jobId: "job/%+",
+      eventSequence: 2,
+      terminalState: "partial",
+      requested: 7,
+      promoted: 2,
+      skipped: 1,
+      failed: 1,
+      outcomes: partialSnapshot.result.outcomes,
+      errorMessage: null,
+      recordedAt: terminalAt.toISOString(),
+    },
+  },
+  {
+    name: "failed snapshot infers failures from unaccounted work",
+    suffix: outcomePath,
+    replies: [[observation], [event(1, { ...partialSnapshot, status: "failed", errorMessage: "fixture failure" })]],
+    status: 200,
+    outcome: { terminalState: "failed", failed: 4, errorMessage: "fixture failure" },
+  },
+  {
+    name: "old completed snapshot without promotion counters falls back to progress",
+    suffix: outcomePath,
+    replies: [[observation], [event(1, { action: "promote", status: "completed", progress: { total: 3 } })]],
+    status: 200,
+    outcome: { terminalState: "failed", requested: 3, promoted: 0, skipped: 0, failed: 3, outcomes: [] },
+  },
+  {
+    name: "outcome HEAD reads the same snapshot and suppresses the body",
+    suffix: outcomePath,
+    method: "HEAD",
+    replies: [[observation], [event(1, partialSnapshot)]],
+    status: 200,
+  },
+  {
+    name: "bad JSON in a superseded snapshot still fails page decoding",
+    suffix: outcomePath,
+    replies: [[observation], [event(1, "{"), event(2, partialSnapshot)]],
+    status: 500,
+  },
+  {
+    name: "event read failure is sanitized without retry",
+    suffix: outcomePath,
+    replies: [[observation], null],
+    status: 500,
+  },
+  {
+    name: "failed list preserves order, owner and first scope value and ignores other list filters",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=+scope_fixture+&scopeRecordId=foreign&kind=invalid&status=completed&tenantId=foreign",
+    replies: [[failedCandidate, failedLegacyCandidate]],
+    status: 200,
+  },
+  {
+    name: "failed list accepts an encoded scope key and returns an empty envelope",
+    failedCandidates: true,
+    suffix: "?scopeRecord%49d=scope_fixture",
+    replies: [[]],
+    status: 200,
+  },
+  {
+    name: "failed list prefers the literal scope key over an earlier encoded spelling",
+    failedCandidates: true,
+    suffix: "?scopeRecord%49d=foreign&scopeRecordId=scope_fixture",
+    replies: [[]],
+    status: 200,
+  },
+  {
+    name: "failed list does not substitute an encoded scope for a bare literal key",
+    failedCandidates: true,
+    suffix: "?scopeRecord%49d=scope_fixture&scopeRecordId",
+    replies: [],
+    status: 400,
+  },
+  {
+    name: "failed list HEAD reads the same scoped query without a body",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    method: "HEAD",
+    replies: [[failedCandidate]],
+    status: 200,
+  },
+  { name: "failed list refuses absent scope before SQL", failedCandidates: true, suffix: "", replies: [], status: 400 },
+  {
+    name: "failed list refuses blank first scope without falling through to the second",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=%EF%BB%BF+&scopeRecordId=scope_fixture",
+    replies: [],
+    status: 400,
+  },
+  {
+    name: "failed list refuses anonymous spoofing before scope or SQL",
+    failedCandidates: true,
+    suffix: "",
+    anonymous: true,
+    replies: [],
+    status: 401,
+  },
+  {
+    name: "failed list refuses the write permission alone before SQL",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    permissions: ["catalog.manage"],
+    replies: [],
+    status: 403,
+  },
+  {
+    name: "failed list sanitizes a read error without retry",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    replies: [null],
+    status: 500,
+  },
+  {
+    name: "failed list rejects a legacy job with a version-1 discriminator",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    replies: [[{ ...failedLegacyCandidate, payload: failedCandidate.payload }]],
+    status: 500,
+  },
+];
+
+type ReaderResult = Awaited<ReturnType<SourceObservationBulkJobReader>>;
+const catalogMount = (...arguments_: Parameters<typeof mountBulkStatus>) =>
+  new Hono().route("/api/catalog", mountBulkStatus(...arguments_)).onError(errorHandler);
+
+async function withQuietErrorLog(request: () => Response | Promise<Response>) {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    return await request();
+  } finally {
+    logged.mockRestore();
+  }
+}
+
+it.skipIf(!binary).each(cases)("selects the Rust read and restores the mounted Hono response: $name", async (entry) => {
+  if (!binary) throw new Error("Expected an exact local Corten probe.");
+  const reads: { sql: string; parameters: readonly unknown[] }[] = [];
+  const db: PgQueryable = {
+    async query<Row>(sql: string, parameters: readonly unknown[] = []) {
+      const n = reads.push({ sql, parameters }) - 1;
+      const rows = entry.replies[n];
+      if (!rows) throw new Error("Synthetic read failure.");
+      return { rows: rows as unknown as Row[], rowCount: rows.length };
+    },
+  };
+  const actor = entry.anonymous ? null : { ...viewOnlyActor, permissions: entry.permissions ?? ["catalog.view"] };
+  const method = entry.method ?? "GET";
+  const path = (entry.failedCandidates ? failedCandidatesPath : fullPrefix) + entry.suffix;
+  const original = await withQuietErrorLog(() => catalogMount(db, actor).request(path, { method, headers: spoofed }));
+  expect(original.status).toBe(entry.status);
+  expect(reads).toHaveLength(entry.replies.length);
+  if (entry.failedCandidates && reads.length > 0) {
+    expect(reads[0]?.sql).toContain("ORDER BY created_at DESC, job_id DESC");
+    expect(reads[0]?.parameters).toStrictEqual([
+      ["merge-candidate-promote-application-v1", "merge-candidate-promote", "merge-candidate-defer"],
+      ["failed"],
+      "scope_fixture",
+      context.tenantId,
+      context.audit.forAccountId,
+      context.audit.performedByUserId,
+      50,
+    ]);
+  }
+  const wireBody = await original.text();
+  if (entry.outcome === null) expect(JSON.parse(wireBody)).toStrictEqual({ outcome: null });
+  else if (entry.outcome !== undefined) expect(JSON.parse(wireBody)).toMatchObject({ outcome: entry.outcome });
+  const actual = executeBulkProbe(binary, {
+    path,
+    method,
+    owner: entry.anonymous ? null : context,
+    permissions: entry.permissions ?? ["catalog.view"],
+    replies: entry.replies,
+  });
+  expect(original.headers.get("content-type")?.split(";")[0]).toBe("application/json");
+  expect(actual).toStrictEqual({
+    status: original.status,
+    media: "application/json",
+    cache: "private, no-cache",
+    body: wireBody ? JSON.parse(wireBody) : null,
+    empty: method === "HEAD",
+    reads,
+  });
+
+  const legacyRead = vi.fn(async () => {
+    throw new Error("Selected request must not read incumbent storage.");
+  });
+  const reader = vi.fn<SourceObservationBulkJobReader>(async (read) => {
+    const selected = executeBulkProbe(binary, {
+      path: read.target,
+      method: read.method,
+      owner: read.owner,
+      permissions: ["catalog.view"],
+      replies: entry.replies,
+    });
+    expect(selected).toStrictEqual(actual);
+    return selected as ReaderResult;
+  });
+  const selected = await catalogMount({ query: legacyRead }, actor, reader).request(path, { method, headers: spoofed });
+  expect(selected.status).toBe(original.status);
+  expect(selected.headers.get("content-type")).toBe(original.headers.get("content-type"));
+  if (method === "HEAD") expect(await selected.text()).toBe("");
+  else expect(await selected.json()).toStrictEqual(JSON.parse(wireBody));
+  expect(legacyRead).not.toHaveBeenCalled();
+  if (entry.status === 401 || entry.status === 403) {
+    expect(reader).not.toHaveBeenCalled();
+  } else {
+    expect(reader).toHaveBeenCalledExactlyOnceWith({ target: path, method, owner: context });
+  }
+
+  reads.length = 0;
+  const restored = await withQuietErrorLog(() => catalogMount(db, actor).request(path, { method, headers: spoofed }));
+  expect(restored.status).toBe(original.status);
+  expect(await restored.text()).toBe(wireBody);
+  expect(reads).toStrictEqual((actual as { reads: typeof reads }).reads);
+});
+
+it("does not fall back to the old reader if the selected transport fails", async () => {
+  const reader = vi.fn<SourceObservationBulkJobReader>(async () => {
+    throw new Error("Selected transport failed.");
+  });
+  const incumbent = vi.fn(async () => {
+    throw new Error("Incumbent must not run.");
+  });
+  const response = await withQuietErrorLog(() =>
+    catalogMount({ query: incumbent }, viewOnlyActor, reader).request(fullPrefix + outcomePath),
+  );
+  expect(reader).toHaveBeenCalledOnce();
+  expect(incumbent).not.toHaveBeenCalled();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toStrictEqual({ error: { code: "internal_error", message: "Internal server error." } });
+});
+
+it("leaves the neighboring event route and non-read methods outside selection", async () => {
+  const reader = vi.fn<SourceObservationBulkJobReader>();
+  const incumbent = vi.fn(async () => ({ rows: [], rowCount: 0 }));
+  const app = catalogMount({ query: incumbent }, viewOnlyActor, reader);
+  const events = await app.request(fullPrefix + "job_missing/events");
+  expect(events.status).toBe(404);
+  expect(await events.json()).toStrictEqual({ error: { code: "not_found", message: "Bulk job was not found." } });
+  expect(incumbent).toHaveBeenCalledOnce();
+  const unsupported = await app.request(fullPrefix + "active", { method: "POST" });
+  expect(unsupported.status).toBe(404);
+  expect(incumbent).toHaveBeenCalledOnce();
+  expect(reader).not.toHaveBeenCalled();
+});
+
+it.skipIf(!binary)("does not install writes or the incumbent event stream", () => {
+  if (!binary) throw new Error("Expected an exact local Corten probe.");
+  for (const [method, suffix, status] of [
+    // The pinned detached router answers 501 for an uninstalled HTTP method.
+    // A future serving selector must leave unsupported methods on the host.
+    ["POST", "active", 501],
+    ["GET", "job_candidate/events", 404],
+  ] as const) {
+    expect(
+      executeBulkProbe(binary, {
+        path: "/api/catalog" + prefix + suffix,
+        method,
+        owner: context,
+        permissions: ["catalog.view", "catalog.manage"],
+        replies: [],
+      }),
+    ).toMatchObject({ status, reads: [] });
+  }
+});
