@@ -162,7 +162,7 @@ function protocolCompare(binary: string, i: number, result: Awaited<ReturnType<t
 
 export async function compareSimilarItems(db: PgQueryable, admin: string, discovery: string) {
   await seed(db);
-  const expected = [];
+  const expected: Awaited<ReturnType<typeof mounted>>["page"][] = [];
   for (let i = 0; i < cases.length; i++) {
     const result = await mounted(db, i);
     if (protocol) protocolCompare(protocol, i, result);
