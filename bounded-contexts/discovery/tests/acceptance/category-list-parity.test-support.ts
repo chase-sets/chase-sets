@@ -35,7 +35,36 @@ export function checkedCategoryListQuery(message: unknown, filters: Filters) {
 }
 
 export async function readRustCategoryList(executable: string, read: PgQueryable, filters: Filters): Promise<unknown> {
-  if (!isAbsolute(executable)) throw new Error("Expected an absolute category list parity executable path.");
+  return readRustCategory(executable, read, filters, (message) => checkedCategoryListQuery(message, filters));
+}
+
+export async function readRustCategoryDetail(
+  executable: string,
+  read: PgQueryable,
+  reference: string,
+): Promise<unknown> {
+  return readRustCategory(executable, read, reference, (message) => {
+    if (
+      message.kind !== "query" ||
+      typeof message.sql !== "string" ||
+      createHash("sha256").update(message.sql).digest("hex") !==
+        "1d5e411e64b86e82f007fba8b0849b2260e9e8295d85c33360c71bec61cf77ea" ||
+      !Array.isArray(message.params) ||
+      message.params.length !== 1 ||
+      message.params[0] !== reference
+    )
+      throw new Error("Refused unexpected category detail parity SQL or binding.");
+    return { sql: message.sql, params: [reference] };
+  });
+}
+
+async function readRustCategory(
+  executable: string,
+  read: PgQueryable,
+  request: Filters | string,
+  checkQuery: (message: Record<string, unknown>) => { sql: string; params: string[] },
+): Promise<unknown> {
+  if (!isAbsolute(executable)) throw new Error("Expected an absolute category parity executable path.");
   const child = spawn(executable, { env: {}, stdio: ["pipe", "pipe", "ignore"], timeout: 10_000 });
   const closed = new Promise<number | null>((resolve) => {
     child.once("close", resolve);
@@ -46,24 +75,24 @@ export async function readRustCategoryList(executable: string, read: PgQueryable
   });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   try {
-    child.stdin.write(JSON.stringify(filters) + "\n");
+    child.stdin.write(JSON.stringify(request) + "\n");
     let queried = false;
     let result: { value: unknown } | undefined;
     for await (const line of lines) {
       const message: unknown = JSON.parse(line);
-      if (result || !isRecord(message)) throw new Error("Unexpected category list parity output.");
+      if (result || !isRecord(message)) throw new Error("Unexpected category parity output.");
       if (!queried) {
-        const { sql, params } = checkedCategoryListQuery(message, filters);
+        const { sql, params } = checkQuery(message);
         const { rows } = await read.query(sql, params);
         queried = true;
         child.stdin.end(JSON.stringify(rows) + "\n");
       } else if (message.kind === "result" && "value" in message) {
         result = { value: message.value };
       } else {
-        throw new Error("Expected one category list parity result after the fixed read.");
+        throw new Error("Expected one category parity result after the fixed read.");
       }
     }
-    if ((await closed) !== 0 || !result) throw new Error("The category list parity worker did not return an answer.");
+    if ((await closed) !== 0 || !result) throw new Error("The category parity worker did not return an answer.");
     return result.value;
   } finally {
     lines.close();

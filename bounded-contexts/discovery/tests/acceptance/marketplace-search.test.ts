@@ -56,7 +56,7 @@ import { suggestDiscoveryItems } from "../../features/search/read-model/suggesti
 import { classifyProtectedSearchTokens } from "../../features/search/domain/protected-search-tokens";
 import { lookupServedSearchSetCodes } from "../../features/search/read-model/queries";
 import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
-import { readRustCategoryList } from "./category-list-parity.test-support";
+import { readRustCategoryDetail, readRustCategoryList } from "./category-list-parity.test-support";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
@@ -872,6 +872,109 @@ describe("marketplace search", () => {
       }
     }
   });
+
+  it.skipIf(process.env.DISCOVERY_CATEGORY_DETAIL_PARITY_BINARY === undefined)(
+    "matches native category detail winners and not-found responses against PostgreSQL",
+    async () => {
+      const executable = process.env.DISCOVERY_CATEGORY_DETAIL_PARITY_BINARY;
+      if (!executable) throw new Error("Missing category detail parity executable.");
+      const root = {
+        category_id: "root-id",
+        key: "root",
+        slug: "cards",
+        name: "Cards",
+        description: "Collectibles",
+        status: "active",
+        parent_category_id: null,
+        parent_category: null,
+        display_order: 42,
+        item_count: 5,
+        updated_at: "2026-02-04T00:10:11.123Z",
+      };
+      const child = {
+        ...root,
+        category_id: "cards",
+        key: "singles",
+        slug: "old singles",
+        name: "Singles",
+        parent_category_id: root.category_id,
+        parent_category: { categoryId: root.category_id, name: root.name },
+        status: "archived",
+        display_order: 3,
+        item_count: 2,
+      };
+      const zero = { ...root, category_id: "zero-id", key: "zero", slug: "zero", item_count: 0 };
+      const negative = { ...root, category_id: "negative-id", key: "negative", slug: "negative", item_count: -1 };
+      for (const row of [child, zero, negative, root]) {
+        await pools.discovery.query(
+          `INSERT INTO discovery_categories
+             (category_id, key, slug, name, description, status, parent_category_id, parent_category,
+              display_order, item_count, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            row.category_id,
+            row.key,
+            row.slug,
+            row.name,
+            row.description,
+            row.status,
+            row.parent_category_id,
+            row.parent_category,
+            row.display_order,
+            row.item_count,
+            "2026-02-03T19:10:11.123-05:00",
+          ],
+        );
+      }
+      for (const [kind, from, id, to] of [
+        ["category", "by-old-id", "cards", "stale-slug"],
+        ["category", "by-target", "stale-id", "cards"],
+        ["category", "cards", "negative-id", "negative"],
+        ["category", "root-id", "cards", "old singles"],
+        ["category", "zero", "cards", "old singles"],
+        ["category", "negative-id", "root-id", "cards"],
+        ["item", "not-category", "root-id", "cards"],
+      ]) {
+        await pools.discovery.query(
+          "INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug) VALUES ($1,$2,$3,$4)",
+          [kind, from, id, to],
+        );
+      }
+      const cases = [
+        ["cards", root],
+        ["root-id", root],
+        ["old%20singles", child],
+        ["by-old-id", child],
+        ["by-target", root],
+        ["zero", null],
+        ["negative-id", null],
+        ["missing", null],
+        ["not-category", null],
+        ["Cards", null],
+        ["%20cards", null],
+      ] as const;
+      let compared = 0;
+      for (const [segment, expected] of cases) {
+        const response = await app.request(`/api/marketplace/categories/${segment}`);
+        expect(response.headers.get("location"), segment).toBeNull();
+        const wire = {
+          status: response.status,
+          contentType: response.headers.get("content-type"),
+          body: await response.json(),
+        };
+        expect(wire, segment).toEqual({
+          status: expected ? 200 : 404,
+          contentType: "application/json",
+          body: expected ?? { error: { code: "not_found", message: "Category not found." } },
+        });
+        expect(await readRustCategoryDetail(executable, pools.discovery, decodeURIComponent(segment)), segment).toEqual(
+          wire,
+        );
+        compared++;
+      }
+      expect(compared).toBe(cases.length);
+    },
+  );
 
   it("pins exact cross-tier relevance order against PostgreSQL", async () => {
     await seedSearchIndexRegressionFixture();
