@@ -6,6 +6,78 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use tower::ServiceExt;
 
+#[derive(Clone, Default)]
+struct PageRead(Arc<Mutex<Vec<String>>>);
+
+impl ItemPageRead for PageRead {
+    type Error = ();
+
+    async fn rows(&self, select: chase_sets_discovery_item_page::ItemPageSelect<'_>) -> Result<Vec<Value>, ()> {
+        let [key] = select.params();
+        self.0.lock().unwrap().push(key.to_owned());
+        match key {
+            "broken" => Err(()),
+            "hit" => Ok(vec![json!({
+                "catalog_item_id":"fixture-id", "slug":"hit", "language_code":"en", "title_i18n":{},
+                "title":"Fixture", "display_badges":[], "description_i18n":{}, "description":"",
+                "subtitle_i18n":null, "subtitle":null, "blueprint":null, "blueprint_id":null, "image_fallback":null,
+                "status":"published", "field_values":[], "categories":[], "tags":[], "image_urls":[],
+                "product_asset_sets":[], "product_schema":{}, "updated_at":"2026-12-03 12:00:00+00"
+            })]),
+            _ => Ok(vec![]),
+        }
+    }
+}
+
+#[tokio::test]
+async fn composed_reads_preserve_the_literal_route_and_decode_only_the_page_reference() {
+    let read = PageRead::default();
+    let app = || {
+        with_item_page(
+            suggestion_app(|uri| async move {
+                assert_eq!(uri.path(), SUGGEST_PATH);
+                Ok(Suggestions { items: vec![], count: 0 })
+            }),
+            read.clone(),
+        )
+    };
+    let response = send(app(), "GET", SUGGEST_PATH).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await, json!({"items":[], "count":0}));
+    assert!(read.0.lock().unwrap().is_empty());
+
+    for (method, reference, status) in [
+        ("GET", "p%2Fq", StatusCode::NOT_FOUND),
+        ("GET", "hit", StatusCode::OK),
+        ("HEAD", "hit", StatusCode::OK),
+        ("HEAD", "missing", StatusCode::NOT_FOUND),
+        ("GET", "broken", StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let response = send(app(), method, &format!("/api/marketplace/items/{reference}")).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        // Hono sets no Cache-Control on the public item-page route.
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-cache");
+        if method == "HEAD" {
+            assert!(response.into_body().collect().await.unwrap().to_bytes().is_empty());
+        } else if status == StatusCode::NOT_FOUND {
+            assert_eq!(json_body(response).await, json!({"error":{"code":"not_found","message":"Item not found."}}));
+            assert_eq!(*read.0.lock().unwrap(), ["p/q"]);
+        } else if status == StatusCode::OK {
+            assert_eq!(json_body(response).await["catalog_item_id"], "fixture-id");
+        } else {
+            assert_eq!(json_body(response).await, json!({"error":{"code":"internal_error","message":"Internal server error."}}));
+        }
+    }
+
+    read.0.lock().unwrap().clear();
+    // Hono accepts this encoded prefix and returns 404 for unsupported POST.
+    assert_eq!(send(app(), "GET", "/api/%6darketplace/items/hit").await.status(), StatusCode::NOT_FOUND);
+    let wrong_method = send(app(), "POST", "/api/marketplace/items/hit").await;
+    assert_eq!(wrong_method.status(), StatusCode::NOT_IMPLEMENTED);
+    assert!(read.0.lock().unwrap().is_empty());
+}
+
 async fn send(app: App, method: &str, path: &str) -> Response {
     app.router().oneshot(Request::builder().method(method).uri(path).body(Body::empty()).unwrap()).await.unwrap()
 }

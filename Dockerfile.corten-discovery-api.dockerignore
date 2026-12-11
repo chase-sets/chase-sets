@@ -5,6 +5,10 @@
 !bounded-contexts/
 !bounded-contexts/discovery/
 !bounded-contexts/discovery/features/
+!bounded-contexts/discovery/features/item-detail/
+!bounded-contexts/discovery/features/item-detail/read-model/
+!bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/
+!bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/**
 !bounded-contexts/discovery/features/search/
 !bounded-contexts/discovery/features/search/read-model/
 !bounded-contexts/discovery/features/search/read-model/suggestion-backend/
