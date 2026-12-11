@@ -122,7 +122,7 @@ const nativeProof = {
       adapterDependency: "chase-sets-discovery-suggestions",
     },
     {
-      manifest: "d584f71ca15449591cc1f28720510d20751cadb7c1bbfa243ad2085100938753",
+      manifest: "d05ff7002ccfdc816be280a005b6ff132223f6ef07aa3030c8c8ee83d162fb9b",
       statements: {
         "src/lib.rs": "673bb7f73f3cfaa86f5e86fad5d6f2dee07ec4ddc004253e94e83db8b3c4e588",
         "src/item_page.sql": "21ac2258cf3ee5d2d04c919237d2bbd26ea60108b32ea3fe23c48834e76fb696",
@@ -141,7 +141,7 @@ const nativeProof = {
       adapterDependency: "chase-sets-discovery-item-page",
     },
   ],
-  adapterManifest: "236c8ad143c148ce6a8f2377d584a20801e3a968b176ab43a0cf678dcce959a1",
+  adapterManifest: "ac65efca9cb1c262b57f3f19900867b9d3b3e97108c4531e4f54e7dbc10ba267",
   adapters: {
     "src/lib.rs": "276a2a0774ad7f20425d947dffc26daa0b51a93bddcce1de320c26daa999ce23",
     "src/main.rs": "d4992a884ed1da007d03efa1ba82d89a5202c4a90999508ec6c41d4951483df3",
