@@ -13,7 +13,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   createCertificates,
   startSentinel,
@@ -25,10 +25,12 @@ import { module as discoveryModule } from "../../../index";
 import { discoveryItemDetailRoutes } from "../api/route";
 import {
   itemPageFixtureCaPath,
-  itemPageReadTables,
+  itemPageBaseTables,
+  itemPageReadViews,
   withNativeItemPageProbe,
 } from "./item-page-native-parity.test-support";
 import { readRustItemPageFixture } from "./item-page-parity.test-support";
+import { installItemPageReaderViews } from "./item-page-reader-views";
 import { getDiscoveryItemDetail } from "./queries";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -87,6 +89,7 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
     await resetMultiContextTestSchemas({ discovery: pool });
     await pool.query(realtimeOutboxSchemaSql);
     await bootstrapContextDatabase(discoveryModule, pool);
+    await withPgTransaction(pool, installItemPageReaderViews);
     await pool.query(`
       INSERT INTO discovery_market_accounts
         (account_id, seller_slug, seller_display_name, status, seller_listing_availability_status)
@@ -180,7 +183,26 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
       VALUES ('cat_empty', 'empty-item', 'Empty item', 'published', '{}'::jsonb),
              ('cat_precision', 'precision-item', 'Precision item', 'published', '{}'::jsonb);
       INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug)
-      VALUES ('item', 'retired-item', 'cat_retired', 'market-item');
+      VALUES ('item', 'retired-item', 'cat_retired', 'market-item'),
+             ('item', 'old-item-id', 'cat_market', ''),
+             ('category', 'not-an-item-alias', 'cat_market', 'market-item');
+      INSERT INTO discovery_market_accounts (account_id, status, seller_listing_availability_status)
+      VALUES ('acc_unavailable', 'active', 'away');
+      INSERT INTO discovery_buyer_offer_standing (account_id, offers_away, away_stream_version)
+      VALUES ('acc_unavailable', true, 1);
+      INSERT INTO discovery_market_listings
+        (listing_id, listing_slug, product_slug, account_id, inventory_item_id, catalog_catalog_item_id,
+         product_id, item_title, price_amount, price_currency_code, listing_stream_version, quantity_cap,
+         product_measure_snapshot, status)
+      VALUES ('hidden_inactive', 'inactive', 'empty-item', 'acc_seller', 'inv_inactive', 'cat_empty',
+              'product_inactive', 'Empty', '1', 'USD', 1, 1, '{}', 'inactive'),
+             ('hidden_seller', 'away', 'empty-item', 'acc_unavailable', 'inv_unavailable', 'cat_empty',
+              'product_unavailable', 'Empty', '1', 'USD', 1, 1, '{}', 'active');
+      INSERT INTO discovery_offer_demand_matches
+        (offer_id, buyer_account_id, catalog_catalog_item_id, product_id, item_title, price_amount,
+         price_currency_code, offer_stream_version, quantity_requested, status)
+      VALUES ('hidden_accepted', 'acc_buyer', 'cat_empty', 'product_accepted', 'Empty', '9', 'USD', 1, 1, 'accepted'),
+             ('hidden_away', 'acc_unavailable', 'cat_empty', 'product_away', 'Empty', '9', 'USD', 1, 1, 'submitted');
       INSERT INTO discovery_item_detail_product_contents
         (line_id, container_catalog_item_id, contained_catalog_item_id, quantity, content_type_id,
          content_type_display_name, inclusion_policy_id, inclusion_policy_display_name, resolved_fact_hash)
@@ -229,6 +251,8 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
     { itemReference: "market-item", catalogItemId: "cat_market" },
     { itemReference: "cat_market", catalogItemId: "cat_market" },
     { itemReference: "retired-item", catalogItemId: "cat_market" },
+    { itemReference: "old-item-id", catalogItemId: "cat_market" },
+    { itemReference: "not-an-item-alias", catalogItemId: null },
     { itemReference: "empty-item", catalogItemId: "cat_empty" },
     { itemReference: "precision-item", catalogItemId: "cat_precision" },
     { itemReference: "missing'--", catalogItemId: null },
@@ -265,6 +289,8 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
         }
         if (fixture.itemReference === "empty-item") {
           expect(native.body.market_listings).toEqual([]);
+          expect(native.body.offer_demand_matches).toEqual([]);
+          expect(native.body.market_products).toEqual([]);
         }
         if (fixture.itemReference === "precision-item") {
           // PostgreSQL ordered z before a by microseconds. Both become the same
@@ -297,10 +323,14 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
         await copyFile(certs.caA, itemPageFixtureCaPath(directory));
         await setup.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
         try {
-          // SELECT on exactly the tables the fixed statements read: a statement
-          // touching any other relation fails instead of passing on ambient grants.
           await setup.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
-          for (const table of itemPageReadTables) await setup.query(`GRANT SELECT ON public.${table} TO ${role}`);
+          for (const view of itemPageReadViews) await setup.query(`GRANT SELECT ON public.${view} TO ${role}`);
+          for (const table of itemPageBaseTables) {
+            await withPgTransaction(setup, async (db) => {
+              await db.query(`SET LOCAL ROLE ${role}`);
+              await expect(db.query(`SELECT * FROM public.${table} LIMIT 0`)).rejects.toMatchObject({ code: "42501" });
+            });
+          }
           const sentinel = await startSentinel();
           const proxy = await startTlsProxy(certs.serverA, { host: target.hostname, port: Number(target.port) });
           try {
@@ -337,7 +367,7 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
           }
         } finally {
           // Only grants to this newly created random role, and only in this database.
-          for (const table of itemPageReadTables) {
+          for (const table of itemPageReadViews) {
             await setup.query(`REVOKE ALL PRIVILEGES ON public.${table} FROM ${role}`);
           }
           await setup.query(`REVOKE USAGE ON SCHEMA public FROM ${role}`);
