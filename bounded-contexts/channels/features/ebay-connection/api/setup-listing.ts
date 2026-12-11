@@ -41,7 +41,7 @@ export async function readEbaySetupJson(
   const response = await fetch(url, init);
   if (response.status === 401) throw new EbaySetupAuthenticationDenied();
   if (response.status === 404 && url.startsWith(`${origin}${locationPath}/`)) {
-    const document = record(await readEbayProviderJson(response, 65536, 404), ["errors"]);
+    const document = record(await readEbayProviderJson(response, 65536, true), ["errors"]);
     if (Array.isArray(document.errors) && document.errors.length === 1) {
       const item = record(document.errors[0], ["errorId", "domain", "category", "message", "parameters"]);
       if (item.errorId === 25805 && item.domain === "API_INVENTORY" && item.category === "REQUEST")

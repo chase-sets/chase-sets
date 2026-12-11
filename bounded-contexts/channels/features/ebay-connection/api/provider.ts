@@ -11,10 +11,10 @@ export interface EbayOAuthProvider {
 export async function readEbayProviderJson(
   response: Response,
   maximumBytes = 65536,
-  allowedErrorStatus?: 404,
+  // Callers that already matched an expected error status may read its bounded body.
+  acceptErrorBody = false,
 ): Promise<unknown> {
-  if ((!response.ok && response.status !== allowedErrorStatus) || !response.body)
-    throw new EbayConnectionError("provider-unavailable");
+  if ((!response.ok && !acceptErrorBody) || !response.body) throw new EbayConnectionError("provider-unavailable");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
