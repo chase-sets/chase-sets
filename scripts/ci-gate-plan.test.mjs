@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.mjs";
+import { classifyChanges, listChangedFiles, resolveChangeScope, toOutputMap } from "./change-scope.mjs";
 import {
   CI_GATE_CATEGORIES,
   CI_GATE_DEFINITIONS,
@@ -1582,6 +1582,147 @@ describe("shared CI gate plan", () => {
       name: "Corten Pilot Check",
       result: "${{ needs['corten-pilot-check'].result }}",
       required: "${{ needs['change-scope'].outputs.corten_pilot_check_required }}",
+    });
+  });
+
+  it("skips the advisory Pilot action only after exact PR scope selects the required check", () => {
+    const workflow = parseYaml(readFileSync(".github/workflows/corten-pilot.yml", "utf8"));
+    const steps = workflow.jobs.check.steps;
+    const selector = steps.find(({ id }) => id === "platform-pilot");
+    expect(selector.if).toBe("github.event_name == 'pull_request'");
+    expect(selector["continue-on-error"]).toBe(true);
+    expect(steps.find(({ uses }) => uses === "./.github/actions/corten-pilot-check").if).toBe(
+      "steps.platform-pilot.outputs.required != 'true'",
+    );
+    const script = selector.run.split("\n").slice(1, -2).join("\n");
+    const directory = mkdtempSync(path.join(os.tmpdir(), "pilot-advisory-"));
+    const shallow = path.join(directory, "shallow");
+    const source = path.join(directory, "source");
+    const output = path.join(directory, "output");
+    mkdirSync(source);
+    const git = (cwd, ...args) =>
+      execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    try {
+      git(source, "init", "-b", "main");
+      git(source, "config", "user.email", "pilot-advisory@example.test");
+      git(source, "config", "user.name", "Pilot Advisory Test");
+      git(source, "commit", "--allow-empty", "-m", "base");
+      const base = git(source, "rev-parse", "HEAD");
+      const cases = [
+        ["mixed", ["deployables/corten-pilot/admin/nav.json", "packages/ui/src/index.ts"], true],
+        ["indirect", ["packages/ui/src/index.ts"], false],
+      ];
+      for (const [name, paths, required] of cases) {
+        git(source, "switch", "-c", name, base);
+        for (const file of paths) {
+          mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
+          writeFileSync(path.join(source, file), "fixture");
+        }
+        git(source, "add", "--all");
+        git(source, "commit", "-m", name);
+        git(source, "switch", "-c", `merge-${name}`, base);
+        git(source, "merge", "--no-ff", "--no-edit", name);
+        const checkout = path.join(shallow, name);
+        git(directory, "clone", "--depth", "2", "--branch", `merge-${name}`, pathToFileURL(source).href, checkout);
+        const head = git(checkout, "rev-parse", "HEAD");
+        const env = {
+          ...process.env,
+          GIT_DIR: path.join(checkout, ".git"),
+          GIT_WORK_TREE: checkout,
+          GITHUB_OUTPUT: output,
+          PR_BASE: base,
+          PR_HEAD: head,
+        };
+        const selected = () => {
+          writeFileSync(output, "");
+          execFileSync(process.execPath, ["--input-type=module"], { env, input: script, encoding: "utf8" });
+          return readFileSync(output, "utf8");
+        };
+        expect(selected(), name).toBe(required ? "required=true\n" : "");
+        env.PR_HEAD = "0".repeat(40);
+        expect(selected(), `${name} unavailable diff`).toBe("");
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  describe("cleanup-only application preview", () => {
+    const sweepSource = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+    const sweepTest = "scripts/digitalocean-preview-cleanup-sweep.test.mjs";
+    const diagnosticPaths = [sweepSource, sweepTest];
+    const pr = { mode: "pull-request", provenance: "same-repository" };
+    const previewGate = (plan) => plan.gates.find(({ id }) => id === "preview-deploy-smoke");
+
+    it.each([
+      { name: "the diagnostic two-path diff", changedFiles: diagnosticPaths },
+      { name: "the sweep source alone", changedFiles: [sweepSource] },
+    ])("declines only application preview for $name", ({ changedFiles }) => {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      expect(scope).toMatchObject({
+        clusterPreviewRequired: true,
+        deployRequired: true,
+        terraformRequired: true,
+        localChecksRequired: true,
+        unitTestsRequired: true,
+      });
+      const plan = createCiGatePlan({ ...pr, scope });
+      const withoutPathEvidence = createCiGatePlan({ ...pr, scope: { ...scope, changedFiles: [] } });
+      expect(previewGate(withoutPathEvidence)).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+      expect(plan).toEqual({
+        ...withoutPathEvidence,
+        gates: withoutPathEvidence.gates.map((gate) =>
+          gate.id === "preview-deploy-smoke" ? { ...gate, selection: "NOT_REQUIRED", reason: "cleanup-only" } : gate,
+        ),
+      });
+      expect(ciGatePlanOutputMap(plan).preview_deploy_smoke_required).toBe("false");
+    });
+
+    it.each([
+      "scripts/platform-kubernetes-deployment.mjs",
+      "Dockerfile",
+      "README.md",
+      "scripts/digitalocean-preview-cleanup-sweep-extra.mjs",
+    ])("retains scope-selected preview when the sweep also changes with %s", (path) => {
+      const scope = classifyChanges({ changedFiles: [...diagnosticPaths, path], workspaces });
+      expect(previewGate(createCiGatePlan({ ...pr, scope }))).toMatchObject({ selection: "REQUIRED", reason: "scope" });
+    });
+
+    it.each([
+      ["preview", "preview-label"],
+      ["full-ci", "scope"],
+      ["ci-circuit-repair", "scope"],
+    ])("retains preview with the %s label", (label, reason) => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(previewGate(createCiGatePlan({ ...pr, scope, labels: [label] }))).toMatchObject({
+        selection: "REQUIRED",
+        reason,
+      });
+    });
+
+    it("plans an ordinary tracking label exactly like no labels", () => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(createCiGatePlan({ ...pr, scope, labels: ["area:infrastructure"] })).toEqual(
+        createCiGatePlan({ ...pr, scope }),
+      );
+    });
+
+    it.each([
+      { inputs: { ...pr, provenance: "fork" }, selection: "NOT_REQUIRED", reason: "fork" },
+      { inputs: { mode: "pull-request" }, selection: "UNDECIDABLE", reason: "missing-provenance" },
+      { inputs: { ...pr, mode: "merge-group" }, selection: "NOT_REQUIRED", reason: "merge-group" },
+    ])("retains the $reason preview decision", ({ inputs, selection, reason }) => {
+      const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
+      expect(previewGate(createCiGatePlan({ ...inputs, scope }))).toMatchObject({ selection, reason });
+    });
+
+    it("keeps preview required when the base is missing", () => {
+      const { scope, fallbackReason } = resolveChangeScope("refs/heads/ci-gate-plan-test-missing-base", "HEAD", {
+        workspaces,
+      });
+      expect(fallbackReason).toBe("merge-base-failed");
+      expect(scope.changedFiles).toEqual([]);
+      expect(previewGate(createCiGatePlan({ ...pr, scope }))).toMatchObject({ selection: "REQUIRED", reason: "scope" });
     });
   });
 

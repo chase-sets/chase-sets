@@ -1,0 +1,7 @@
+id: 4
+event: status
+data: {"status":"running","progress":{"completed":1}}
+
+id: 5
+event: status
+data: {"status":"completed","progress":{"completed":2}}

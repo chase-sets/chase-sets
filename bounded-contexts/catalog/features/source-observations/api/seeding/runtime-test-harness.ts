@@ -1668,7 +1668,7 @@ export function createBulkReviewJobHarness(
     progressTotal?: number;
     carriedOutcomes?: ReadonlyArray<{ observationId: string; status: "rejected"; reason?: string | null }>;
     terminalWorkUnits?: boolean;
-    action?: "reject" | "promote";
+    action?: "reject" | "promote" | "defer";
   } = {},
 ) {
   const action = options.action ?? "reject";

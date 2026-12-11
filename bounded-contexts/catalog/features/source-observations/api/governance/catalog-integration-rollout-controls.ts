@@ -203,6 +203,50 @@ export function createCatalogIntegrationRolloutControlPolicy(
   return policy;
 }
 
+const rolloutEvidenceCapabilities = [
+  "provider-transport",
+  "provider-option-query",
+  "import",
+  "promotion",
+  "reapply",
+] as const;
+
+export function catalogIntegrationRolloutEvidence(snapshot: CatalogIntegrationRolloutControlSnapshot) {
+  const units = new Map<string, { providerKey: string; unitKey: string; decisions: Record<string, boolean> }>();
+  for (const version of catalogProviderIntegrationProfileVersions) {
+    const providerKey = version.providerKey;
+    const unitKey = catalogProviderProfileVersionIngestionUnitKey(version);
+    const key = `${providerKey}/${unitKey}`;
+    if (units.has(key)) continue;
+    units.set(key, {
+      providerKey,
+      unitKey,
+      decisions: Object.fromEntries(
+        rolloutEvidenceCapabilities.map((capability) => [
+          capability,
+          decideCatalogIntegrationRollout({ capability, providerKey, unitKey }, snapshot.controls).allowed,
+        ]),
+      ),
+    });
+  }
+  return {
+    schemaVersion: "catalog-rollout-evidence/v1" as const,
+    policyGeneratedAt: snapshot.generatedAt,
+    controls: snapshot.controls.map(
+      ({ controlId, status, severity, capabilities, providerKeys, profileKeys, unitKeys }) => ({
+        controlId,
+        status,
+        severity,
+        capabilities,
+        providerKeys,
+        profileKeys,
+        unitKeys,
+      }),
+    ),
+    units: [...units.values()],
+  };
+}
+
 /**
  * Admits a capability for the resolved execution profile version's ingestion
  * unit. Provider-only checks cannot match unit-scoped stops or signoff gates,

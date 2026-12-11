@@ -8,6 +8,8 @@ import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.m
 import { readEnv, readOption } from "./lib/cli-options.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 
+const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+
 const forceDeployOutput = {
   deploy: "true",
   exposure_posture_changed: "false",
@@ -58,16 +60,40 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
     cwd,
     execFileSync: exec,
   });
-  const scope = (dependencies.classifyChanges ?? classifyChanges)({
+  const classify = dependencies.classifyChanges ?? classifyChanges;
+  const scopeInput = {
     changedFiles,
     workspaces: dependencies.workspaces ?? listWorkspacePackages({ repoRoot: cwd }),
     baseDir: cwd,
-  });
-  const output = toOutputMap(scope);
+  };
+  const scope = classify(scopeInput);
+  // The sweep runs in separate preview cleanup workflows. Keep the full scope for downstream policy.
+  const deploy =
+    scope.deployRequired &&
+    (!changedFiles.includes(previewCleanupSweep) ||
+      !corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) ||
+      classify({ ...scopeInput, changedFiles: changedFiles.filter((file) => file !== previewCleanupSweep) })
+        .deployRequired);
+  const output = { ...toOutputMap(scope), deploy: String(deploy) };
   writeOutputs(append, options.githubOutputPath, output);
   writeChangedFilesFile(writeFile, options.changedFilesOutPath, output.changed_files_json);
   log(JSON.stringify(output, null, 2));
-  return { deploy: scope.deployRequired, reason: "scoped", baseCommit, latestMain: null, output, scope };
+  return { deploy, reason: "scoped", baseCommit, latestMain: null, output, scope };
+}
+
+function corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) {
+  try {
+    // Match listChangedFiles' comparison range, but bypass its display-path quoting and trimming.
+    const mergeBase = exec("git", ["merge-base", baseCommit, releaseCommit], { cwd, encoding: "utf8" }).trim();
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mergeBase)) return false;
+    const paths = exec("git", ["diff", "--no-renames", "--name-only", "-z", `${mergeBase}...${releaseCommit}`], {
+      cwd,
+      encoding: "buffer",
+    });
+    return Buffer.isBuffer(paths) && paths.equals(Buffer.from(`${changedFiles.join("\0")}\0`));
+  } catch {
+    return false;
+  }
 }
 
 export function resolveReleaseDiffBase({ exec = execFileSync, gitPath = "git", cwd = repoRoot, releaseCommit }) {

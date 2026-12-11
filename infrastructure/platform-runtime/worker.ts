@@ -31,6 +31,23 @@ import { randomUUID } from "node:crypto";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
+import {
+  createProjectionGroupRunnerLeaseName,
+  createProjectionGroupRunnerName,
+  createWorkerRunnerLeaseName,
+  DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+  tryRunWithRenewedLease,
+  type RunWithRenewedLeaseInput,
+} from "./worker-lease";
+
+export {
+  createProjectionGroupRunnerLeaseName,
+  createProjectionGroupRunnerName,
+  createWorkerRunnerLeaseName,
+  DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
+  tryRunWithRenewedLease,
+  type RunWithRenewedLeaseInput,
+} from "./worker-lease";
 
 export type WorkerHostName = "platform-worker";
 export type WorkerHostRuntimeProfile = "landing" | "proof" | "public";
@@ -172,7 +189,6 @@ type WorkerHostPools = Readonly<
   Record<string, PgTransactionalPool | Readonly<Record<string, PgTransactionalPool>> | undefined>
 >;
 
-export const DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS = 15_000;
 const DEFAULT_WORKER_STATUS_HEARTBEAT_INTERVAL_MS = 60_000;
 export const DEFAULT_PROJECTION_OPERATION_TIMEOUT_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS = 7_200_000;
@@ -1444,25 +1460,6 @@ async function runLeasedRunner(
   return { leaseAcquired: true };
 }
 
-export function createWorkerRunnerLeaseName(runner: Pick<WorkerRunner, "kind" | "name" | "leaseName">): string {
-  return runner.leaseName ?? `${runner.kind}:${runner.name}`;
-}
-
-export function createProjectionGroupRunnerName(
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
-) {
-  return `${group.targetContextName}.${group.projectionName}`;
-}
-
-export function createProjectionGroupRunnerLeaseName(
-  group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">,
-): string {
-  return createWorkerRunnerLeaseName({
-    kind: "projection-group",
-    name: createProjectionGroupRunnerName(group),
-  });
-}
-
 export class ProjectionGroupRevisionStaleError extends Error {
   constructor(group: Pick<ContextProjectionGroup, "targetContextName" | "projectionName">) {
     super(
@@ -2077,34 +2074,6 @@ function requireProjectionOperationField(
   return value;
 }
 
-export type RunWithRenewedLeaseInput = Readonly<{
-  leaseName: string;
-  ownerId: string;
-  ttlMs: number;
-  renewIntervalMs: number;
-  /**
-   * How long to keep retrying lease acquisition before giving up. The
-   * scheduled projection-group runner yields its lease between idle passes,
-   * so a short acquisition window lets a queued operation win the lease
-   * instead of failing instantly on momentary contention. Defaults to a
-   * single attempt.
-   */
-  acquireTimeoutMs?: number;
-  acquireRetryIntervalMs?: number;
-  idleInTransactionSessionTimeoutMs?: number;
-  statementTimeoutMs?: number;
-  /**
-   * Upstream abort signal (e.g. the operation execution deadline). When it
-   * fires the held lease stops renewing immediately instead of waiting for the
-   * next `shouldAbort` poll, so a timed-out operation cannot keep the shared
-   * projection-group lease alive against the scheduled runner.
-   */
-  signal?: AbortSignal;
-  shouldAbort?: () => Promise<boolean>;
-  abortPollIntervalMs?: number;
-  metadata?: Record<string, unknown>;
-}>;
-
 async function runWithRenewedLease<T>(
   controlPlane: PlatformControlPlane,
   input: RunWithRenewedLeaseInput,
@@ -2116,140 +2085,6 @@ async function runWithRenewedLease<T>(
   }
 
   return outcome.result;
-}
-
-export async function tryRunWithRenewedLease<T>(
-  controlPlane: PlatformControlPlane,
-  input: RunWithRenewedLeaseInput,
-  work: (context: ProjectionRunContext) => Promise<T>,
-): Promise<Readonly<{ acquired: true; result: T }> | Readonly<{ acquired: false }>> {
-  const lease = await acquireLeaseWithinTimeout(controlPlane, input);
-  if (!lease) {
-    return { acquired: false };
-  }
-
-  let leaseActive = true;
-  const abortController = new AbortController();
-  let renewalTimer: ReturnType<typeof setInterval> | undefined;
-  const stopRenewing = () => {
-    leaseActive = false;
-    clearInterval(renewalTimer);
-  };
-  // Chain the held lease off any upstream signal (the operation execution
-  // deadline) so an in-flight abort stops lease renewal at once rather than up
-  // to one `shouldAbort` poll interval later. Without this a timed-out
-  // operation keeps renewing the shared `projection-group:<name>` lease while
-  // its leaked work settles, starving the scheduled group runner.
-  const abortLease = () => {
-    stopRenewing();
-    abortController.abort();
-  };
-  if (input.signal?.aborted) {
-    abortLease();
-  } else {
-    input.signal?.addEventListener("abort", abortLease, { once: true });
-  }
-  const throwIfLeaseLost = () => {
-    if (!leaseActive || abortController.signal.aborted) {
-      throw new Error(`Lost lease '${lease.leaseName}'.`);
-    }
-  };
-  let renewalInFlight = false;
-  let missedRenewalTick = false;
-  const resetRenewalTimer = () => {
-    clearInterval(renewalTimer);
-    renewalTimer = setInterval(() => void renew(), input.renewIntervalMs);
-    renewalTimer.unref?.();
-  };
-  const renew = async () => {
-    if (!leaseActive) return;
-    if (renewalInFlight) {
-      missedRenewalTick = true;
-      return;
-    }
-    renewalInFlight = true;
-    try {
-      if (!(await controlPlane.renewLease(lease, input.ttlMs))) {
-        abortLease();
-        return;
-      }
-    } catch {
-      abortLease();
-      return;
-    } finally {
-      renewalInFlight = false;
-    }
-    // Postgres extends the lease before the reply reaches us. Catch up on a
-    // missed tick now and time the next tick from that follow-up renewal.
-    if (leaseActive && missedRenewalTick) {
-      missedRenewalTick = false;
-      resetRenewalTimer();
-      void renew();
-    }
-  };
-  if (leaseActive) resetRenewalTimer();
-  const abortPollTimer =
-    input.shouldAbort && input.abortPollIntervalMs && input.abortPollIntervalMs > 0
-      ? setInterval(() => {
-          void input
-            .shouldAbort?.()
-            .then((shouldAbort) => {
-              if (shouldAbort) abortLease();
-            })
-            .catch(abortLease);
-        }, input.abortPollIntervalMs)
-      : null;
-  abortPollTimer?.unref?.();
-
-  try {
-    const result = await work({
-      ownerId: lease.ownerId,
-      fencingToken: lease.fencingToken,
-      operationId: typeof input.metadata?.operationId === "string" ? (input.metadata.operationId as string) : undefined,
-      signal: abortController.signal,
-      idleInTransactionSessionTimeoutMs:
-        input.idleInTransactionSessionTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
-      statementTimeoutMs: input.statementTimeoutMs,
-      throwIfLeaseLost,
-    });
-    return { acquired: true, result };
-  } finally {
-    stopRenewing();
-    if (abortPollTimer) {
-      clearInterval(abortPollTimer);
-    }
-    input.signal?.removeEventListener("abort", abortLease);
-    await controlPlane.releaseLease(lease);
-  }
-}
-
-async function acquireLeaseWithinTimeout(
-  controlPlane: PlatformControlPlane,
-  input: RunWithRenewedLeaseInput,
-): Promise<PlatformLease | null> {
-  const acquireDeadline = Date.now() + Math.max(0, Math.floor(input.acquireTimeoutMs ?? 0));
-  const retryIntervalMs = Math.max(50, Math.floor(input.acquireRetryIntervalMs ?? 500));
-
-  for (;;) {
-    const lease = await controlPlane.acquireLease({
-      leaseName: input.leaseName,
-      ownerId: input.ownerId,
-      ttlMs: input.ttlMs,
-      metadata: input.metadata,
-    });
-    if (lease) {
-      return lease;
-    }
-
-    const remainingMs = acquireDeadline - Date.now();
-    if (remainingMs <= 0) {
-      return null;
-    }
-    if (input.shouldAbort && (await input.shouldAbort())) {
-      return null;
-    }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(retryIntervalMs, remainingMs)));
-  }
 }
 
 async function isProjectionOperationCancelRequested(

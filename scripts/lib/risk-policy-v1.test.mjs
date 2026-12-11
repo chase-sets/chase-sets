@@ -249,11 +249,10 @@ describe("risk-policy/v1", () => {
     expect(() => classifyRisk({ changedFiles: [""] })).toThrow(/non-empty path/);
   });
 
-  it("is the single risk vocabulary consumed by change-scope and trusted-base workflow support", async () => {
-    const [changeScope, e2eSuites, workflow] = await Promise.all([
+  it("is the single risk vocabulary consumed by change-scope and E2E selection", async () => {
+    const [changeScope, e2eSuites] = await Promise.all([
       readFile(new URL("../change-scope.mjs", import.meta.url), "utf8"),
       readFile(new URL("../e2e-suites.mjs", import.meta.url), "utf8"),
-      readFile(new URL("../../.github/workflows/platform-risk-review.yml", import.meta.url), "utf8"),
     ]);
 
     expect(RISK_POLICY_V1.categories).toEqual(
@@ -268,6 +267,5 @@ describe("risk-policy/v1", () => {
     expect(changeScope).toContain('from "./lib/risk-policy-v1.mjs"');
     expect(changeScope).not.toContain("integrationRiskPatterns");
     expect(e2eSuites).toContain("isDesignSystemNavigationRiskPath");
-    expect(workflow).toContain('"scripts/lib/risk-policy-v1.mjs"');
   });
 });

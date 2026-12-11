@@ -15,6 +15,7 @@ export const discoveryWakeRegistryEntry = registryEntry({
     "customer-feedback:customer-feedback-csat-outcome-fact-projection",
   ],
   routeDependencyIds: [
+    "discovery.catalog-publish-to-suggestions-receipt",
     "discovery.item-detail-listing-publication-self-refresh",
     "discovery.item-detail-ship-from-setup-self-refresh",
     "discovery.saved-list-addition-picker-self-refresh",

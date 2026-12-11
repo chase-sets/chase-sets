@@ -1,0 +1,578 @@
+{
+  "preview": {
+    "phase": "preview",
+    "requestId": "synthetic-preview-request",
+    "planFingerprint": "972d1a3403438a0e0504a5cd05bd8d96214dbad1b687015c35abfbdc5bd5f700",
+    "comparedFingerprint": null,
+    "eligible": true,
+    "refusal": null,
+    "effectsCapability": false,
+    "plan": {
+      "selection": {
+        "mode": "ids",
+        "scopeRecordIds": ["scope-synthetic-op01"]
+      },
+      "budget": {
+        "maxScopesPerTurn": 1,
+        "defaultProviderConcurrency": 1,
+        "providerConcurrency": {},
+        "providerRequestLimits": {},
+        "creditedProviderRequestLimits": {
+          "scrydex": 10
+        },
+        "providerFailureThreshold": 3
+      },
+      "resolvedAt": "2026-10-13T08:04:10.000Z",
+      "status": "ready",
+      "blockers": [],
+      "scopes": [
+        {
+          "scopeRecordId": "scope-synthetic-op01",
+          "scopeRecordVersion": "2026-10-13T07:00:00.000Z",
+          "mappingVersions": [
+            {
+              "mappingId": "mapping-synthetic-0",
+              "version": "2026-10-13T07:00:00.000Z",
+              "reviewStatus": "accepted"
+            },
+            {
+              "mappingId": "mapping-synthetic-1",
+              "version": "2026-10-13T07:00:00.000Z",
+              "reviewStatus": "accepted"
+            },
+            {
+              "mappingId": "mapping-synthetic-2",
+              "version": "2026-10-13T07:00:00.000Z",
+              "reviewStatus": "accepted"
+            }
+          ],
+          "profileVersions": [
+            {
+              "providerKey": "scrydex",
+              "unitKey": "scrydex:one-piece:set:reference-data",
+              "profileKey": "one-piece-set-reference-data",
+              "profileVersion": "2026.06.22"
+            },
+            {
+              "providerKey": "scrydex",
+              "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+              "profileKey": "one-piece-card-print-source-observation",
+              "profileVersion": "2026.06.22"
+            },
+            {
+              "providerKey": "scrydex",
+              "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+              "profileKey": "one-piece-sealed-product-source-observation",
+              "profileVersion": "2026.06.22"
+            }
+          ],
+          "scope": {
+            "scopeVersion": "catalog-sync-scope-v2",
+            "productDomain": "one-piece",
+            "languageCode": null,
+            "reference": {
+              "kind": "set",
+              "scopeRecordId": "scope-synthetic-op01"
+            },
+            "providerParticipation": {
+              "selectedUnitKeys": [
+                "scrydex:one-piece:set:reference-data",
+                "scrydex:one-piece:single-card:source-observation-import",
+                "scrydex:one-piece:sealed-product:source-observation-import"
+              ]
+            }
+          },
+          "providerUnitCount": 3,
+          "status": "ready",
+          "startAllowed": true,
+          "blockers": [],
+          "participationBlockers": [],
+          "units": [
+            {
+              "providerKey": "scrydex",
+              "unitKey": "scrydex:one-piece:set:reference-data",
+              "profileKey": "one-piece-set-reference-data",
+              "profileVersion": "2026.06.22",
+              "selected": true,
+              "defaultSelected": true,
+              "eligibility": "eligible",
+              "requirement": "required",
+              "role": "reference-data",
+              "estimate": {
+                "countSourceId": null,
+                "targetCount": null,
+                "estimatedRequestCount": 1,
+                "requestStrategy": "bulk-first",
+                "estimateState": "estimated",
+                "usageCheckState": "checked"
+              },
+              "blockers": []
+            },
+            {
+              "providerKey": "scrydex",
+              "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+              "profileKey": "one-piece-card-print-source-observation",
+              "profileVersion": "2026.06.22",
+              "selected": true,
+              "defaultSelected": true,
+              "eligibility": "eligible",
+              "requirement": "required",
+              "role": "primary-source-observation",
+              "estimate": {
+                "countSourceId": "synthetic-cards-debit",
+                "targetCount": 121,
+                "estimatedRequestCount": 2,
+                "requestStrategy": "bulk-first",
+                "estimateState": "estimated",
+                "usageCheckState": "checked"
+              },
+              "blockers": []
+            },
+            {
+              "providerKey": "scrydex",
+              "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+              "profileKey": "one-piece-sealed-product-source-observation",
+              "profileVersion": "2026.06.22",
+              "selected": true,
+              "defaultSelected": true,
+              "eligibility": "eligible",
+              "requirement": "required",
+              "role": "primary-source-observation",
+              "estimate": {
+                "countSourceId": "synthetic-sealed-debit",
+                "targetCount": 7,
+                "estimatedRequestCount": 1,
+                "requestStrategy": "bulk-first",
+                "estimateState": "estimated",
+                "usageCheckState": "checked"
+              },
+              "blockers": []
+            }
+          ]
+        }
+      ]
+    },
+    "winners": [
+      {
+        "kind": "cards",
+        "query": {
+          "environment": "staging",
+          "accountRevision": "synthetic-revision",
+          "providerKey": "scrydex",
+          "productDomain": "one-piece",
+          "profileKey": "one-piece-card-print-source-observation",
+          "profileVersion": "2026.06.22",
+          "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+          "kind": "cards",
+          "languageCode": "en",
+          "parentValue": "OP01",
+          "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+        },
+        "source": {
+          "query": {
+            "environment": "staging",
+            "accountRevision": "synthetic-revision",
+            "providerKey": "scrydex",
+            "productDomain": "one-piece",
+            "profileKey": "one-piece-card-print-source-observation",
+            "profileVersion": "2026.06.22",
+            "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+            "kind": "cards",
+            "languageCode": "en",
+            "parentValue": "OP01",
+            "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+          },
+          "sourceId": "synthetic-cards-debit",
+          "totalCount": 121,
+          "pageSize": 100,
+          "observedAt": "2026-10-13T08:03:01.500Z",
+          "expiresAt": "2026-10-13T08:18:01.500Z",
+          "validationKind": "page-1-count",
+          "returnedPage": 1,
+          "returnedItemCount": 100
+        },
+        "readAt": "2026-10-13T08:04:10.000Z"
+      },
+      {
+        "kind": "sealed",
+        "query": {
+          "environment": "staging",
+          "accountRevision": "synthetic-revision",
+          "providerKey": "scrydex",
+          "productDomain": "one-piece",
+          "profileKey": "one-piece-sealed-product-source-observation",
+          "profileVersion": "2026.06.22",
+          "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+          "kind": "sealed",
+          "languageCode": "en",
+          "parentValue": "OP01",
+          "requestFingerprint": "81b4c274a627e1f1af318fc99f228e7660b54cfd7e10a1c647b0c8614d68fecb"
+        },
+        "source": {
+          "query": {
+            "environment": "staging",
+            "accountRevision": "synthetic-revision",
+            "providerKey": "scrydex",
+            "productDomain": "one-piece",
+            "profileKey": "one-piece-sealed-product-source-observation",
+            "profileVersion": "2026.06.22",
+            "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+            "kind": "sealed",
+            "languageCode": "en",
+            "parentValue": "OP01",
+            "requestFingerprint": "81b4c274a627e1f1af318fc99f228e7660b54cfd7e10a1c647b0c8614d68fecb"
+          },
+          "sourceId": "synthetic-sealed-debit",
+          "totalCount": 7,
+          "pageSize": 100,
+          "observedAt": "2026-10-13T08:03:01.500Z",
+          "expiresAt": "2026-10-13T08:18:01.500Z",
+          "validationKind": "page-1-count",
+          "returnedPage": 1,
+          "returnedItemCount": 7
+        },
+        "readAt": "2026-10-13T08:04:10.000Z"
+      }
+    ]
+  },
+  "confirmation": {
+    "phase": "pre-confirm",
+    "requestId": "synthetic-pre-confirm-request",
+    "comparedFingerprint": "972d1a3403438a0e0504a5cd05bd8d96214dbad1b687015c35abfbdc5bd5f700"
+  },
+  "cases": [
+    {
+      "name": "observed page-one preview",
+      "accepted": true
+    },
+    {
+      "name": "observed preview and pre-confirm",
+      "accepted": true,
+      "appendConfirmation": true
+    },
+    {
+      "name": "observed complete cache",
+      "accepted": true,
+      "set": [
+        ["/0/requestId", "synthetic-cache-request"],
+        [
+          "/0/plan/scopes/0/units/1/estimate/countSourceId",
+          "sha256:b424be3d8125dd8480c7a1db5d562acbc9d45799172beb861549fe8ec7e6a1be"
+        ],
+        [
+          "/0/winners/0/source",
+          {
+            "query": {
+              "environment": "staging",
+              "accountRevision": "synthetic-revision",
+              "providerKey": "scrydex",
+              "productDomain": "one-piece",
+              "profileKey": "one-piece-card-print-source-observation",
+              "profileVersion": "2026.06.22",
+              "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+              "kind": "cards",
+              "languageCode": "en",
+              "parentValue": "OP01",
+              "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+            },
+            "sourceId": "sha256:b424be3d8125dd8480c7a1db5d562acbc9d45799172beb861549fe8ec7e6a1be",
+            "totalCount": 121,
+            "pageSize": 100,
+            "observedAt": "2026-10-13T08:03:01.500Z",
+            "expiresAt": "2026-10-13T08:18:01.500Z",
+            "validationKind": "complete-cache"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "nothing to compare in a preview",
+      "set": [["/0/comparedFingerprint", "972d1a3403438a0e0504a5cd05bd8d96214dbad1b687015c35abfbdc5bd5f700"]],
+      "accepted": false
+    },
+    {
+      "name": "effects forbidden",
+      "set": [["/0/effectsCapability", true]],
+      "accepted": false
+    },
+    {
+      "name": "eligible cannot also refuse",
+      "set": [["/0/refusal", "scope-sync-batch-blocked"]],
+      "accepted": false
+    },
+    {
+      "name": "at most two retained reads",
+      "appendConfirmation": true,
+      "appendPreview": true,
+      "accepted": false
+    },
+    {
+      "name": "duplicate winner kind",
+      "set": [
+        [
+          "/0/winners",
+          [
+            {
+              "kind": "cards",
+              "query": {
+                "environment": "staging",
+                "accountRevision": "synthetic-revision",
+                "providerKey": "scrydex",
+                "productDomain": "one-piece",
+                "profileKey": "one-piece-card-print-source-observation",
+                "profileVersion": "2026.06.22",
+                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                "kind": "cards",
+                "languageCode": "en",
+                "parentValue": "OP01",
+                "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+              },
+              "source": {
+                "query": {
+                  "environment": "staging",
+                  "accountRevision": "synthetic-revision",
+                  "providerKey": "scrydex",
+                  "productDomain": "one-piece",
+                  "profileKey": "one-piece-card-print-source-observation",
+                  "profileVersion": "2026.06.22",
+                  "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                  "kind": "cards",
+                  "languageCode": "en",
+                  "parentValue": "OP01",
+                  "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+                },
+                "sourceId": "synthetic-cards-debit",
+                "totalCount": 121,
+                "pageSize": 100,
+                "observedAt": "2026-10-13T08:03:01.500Z",
+                "expiresAt": "2026-10-13T08:18:01.500Z",
+                "validationKind": "page-1-count",
+                "returnedPage": 1,
+                "returnedItemCount": 100
+              },
+              "readAt": "2026-10-13T08:04:10.000Z"
+            },
+            {
+              "kind": "cards",
+              "query": {
+                "environment": "staging",
+                "accountRevision": "synthetic-revision",
+                "providerKey": "scrydex",
+                "productDomain": "one-piece",
+                "profileKey": "one-piece-card-print-source-observation",
+                "profileVersion": "2026.06.22",
+                "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                "kind": "cards",
+                "languageCode": "en",
+                "parentValue": "OP01",
+                "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+              },
+              "source": {
+                "query": {
+                  "environment": "staging",
+                  "accountRevision": "synthetic-revision",
+                  "providerKey": "scrydex",
+                  "productDomain": "one-piece",
+                  "profileKey": "one-piece-card-print-source-observation",
+                  "profileVersion": "2026.06.22",
+                  "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+                  "kind": "cards",
+                  "languageCode": "en",
+                  "parentValue": "OP01",
+                  "requestFingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+                },
+                "sourceId": "synthetic-cards-debit",
+                "totalCount": 121,
+                "pageSize": 100,
+                "observedAt": "2026-10-13T08:03:01.500Z",
+                "expiresAt": "2026-10-13T08:18:01.500Z",
+                "validationKind": "page-1-count",
+                "returnedPage": 1,
+                "returnedItemCount": 100
+              },
+              "readAt": "2026-10-13T08:04:10.000Z"
+            }
+          ]
+        ]
+      ],
+      "accepted": false
+    },
+    {
+      "name": "missing a referenced source",
+      "set": [
+        [
+          "/0/winners",
+          [
+            {
+              "kind": "sealed",
+              "query": {
+                "environment": "staging",
+                "accountRevision": "synthetic-revision",
+                "providerKey": "scrydex",
+                "productDomain": "one-piece",
+                "profileKey": "one-piece-sealed-product-source-observation",
+                "profileVersion": "2026.06.22",
+                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                "kind": "sealed",
+                "languageCode": "en",
+                "parentValue": "OP01",
+                "requestFingerprint": "81b4c274a627e1f1af318fc99f228e7660b54cfd7e10a1c647b0c8614d68fecb"
+              },
+              "source": {
+                "query": {
+                  "environment": "staging",
+                  "accountRevision": "synthetic-revision",
+                  "providerKey": "scrydex",
+                  "productDomain": "one-piece",
+                  "profileKey": "one-piece-sealed-product-source-observation",
+                  "profileVersion": "2026.06.22",
+                  "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                  "kind": "sealed",
+                  "languageCode": "en",
+                  "parentValue": "OP01",
+                  "requestFingerprint": "81b4c274a627e1f1af318fc99f228e7660b54cfd7e10a1c647b0c8614d68fecb"
+                },
+                "sourceId": "synthetic-sealed-debit",
+                "totalCount": 7,
+                "pageSize": 100,
+                "observedAt": "2026-10-13T08:03:01.500Z",
+                "expiresAt": "2026-10-13T08:18:01.500Z",
+                "validationKind": "page-1-count",
+                "returnedPage": 1,
+                "returnedItemCount": 7
+              },
+              "readAt": "2026-10-13T08:04:10.000Z"
+            }
+          ]
+        ]
+      ],
+      "accepted": false
+    },
+    {
+      "name": "wrong source id",
+      "set": [["/0/winners/0/source/sourceId", "different-source"]],
+      "accepted": false
+    },
+    {
+      "name": "source query differs from the winner",
+      "set": [
+        [
+          "/0/winners/0/source/query/requestFingerprint",
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        ]
+      ],
+      "accepted": false
+    },
+    {
+      "name": "winner and source agree on a version not selected by the plan",
+      "set": [
+        ["/0/winners/0/query/profileVersion", "other"],
+        ["/0/winners/0/source/query/profileVersion", "other"]
+      ],
+      "accepted": false
+    },
+    {
+      "name": "page-one count inconsistent with total",
+      "set": [["/0/winners/0/source/returnedItemCount", 1]],
+      "accepted": false
+    },
+    {
+      "name": "page-one must retain returned page",
+      "remove": ["/0/winners/0/source/returnedPage"],
+      "accepted": false
+    },
+    {
+      "name": "cache cannot retain page-one fields",
+      "set": [["/0/winners/0/source/validationKind", "complete-cache"]],
+      "accepted": false
+    },
+    {
+      "name": "backward source time window",
+      "set": [["/0/winners/0/source/expiresAt", "2026-10-13T08:02:01.500Z"]],
+      "accepted": false
+    },
+    {
+      "name": "scope reference disagrees with the selected scope",
+      "set": [["/0/plan/scopes/0/scope/reference/scopeRecordId", "different-scope"]],
+      "accepted": false
+    },
+    {
+      "name": "selected unit count disagrees with roster",
+      "set": [["/0/plan/scopes/0/providerUnitCount", 2]],
+      "accepted": false
+    },
+    {
+      "name": "selected profile version disagrees with unit",
+      "set": [["/0/plan/scopes/0/profileVersions/1/profileVersion", "other"]],
+      "accepted": false
+    },
+    {
+      "name": "unknown evidence fields cannot slip through",
+      "set": [["/0/plan/effects", true]],
+      "accepted": false
+    },
+    {
+      "name": "same source id for another kind does not satisfy a missing card winner",
+      "accepted": false,
+      "set": [
+        ["/0/plan/scopes/0/units/1/estimate/countSourceId", "synthetic-sealed-debit"],
+        [
+          "/0/winners",
+          [
+            {
+              "kind": "sealed",
+              "query": {
+                "environment": "staging",
+                "accountRevision": "synthetic-revision",
+                "providerKey": "scrydex",
+                "productDomain": "one-piece",
+                "profileKey": "one-piece-sealed-product-source-observation",
+                "profileVersion": "2026.06.22",
+                "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                "kind": "sealed",
+                "languageCode": "en",
+                "parentValue": "OP01",
+                "requestFingerprint": "81b4c274a627e1f1af318fc99f228e7660b54cfd7e10a1c647b0c8614d68fecb"
+              },
+              "source": {
+                "query": {
+                  "environment": "staging",
+                  "accountRevision": "synthetic-revision",
+                  "providerKey": "scrydex",
+                  "productDomain": "one-piece",
+                  "profileKey": "one-piece-sealed-product-source-observation",
+                  "profileVersion": "2026.06.22",
+                  "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+                  "kind": "sealed",
+                  "languageCode": "en",
+                  "parentValue": "OP01",
+                  "requestFingerprint": "81b4c274a627e1f1af318fc99f228e7660b54cfd7e10a1c647b0c8614d68fecb"
+                },
+                "sourceId": "synthetic-sealed-debit",
+                "totalCount": 7,
+                "pageSize": 100,
+                "observedAt": "2026-10-13T08:03:01.500Z",
+                "expiresAt": "2026-10-13T08:18:01.500Z",
+                "validationKind": "page-1-count",
+                "returnedPage": 1,
+                "returnedItemCount": 7
+              },
+              "readAt": "2026-10-13T08:04:10.000Z"
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "blocked preview preserves the refusal and lacks a card source",
+      "accepted": true,
+      "set": [
+        ["/0/eligible", false],
+        ["/0/refusal", "scope-sync-batch-blocked"],
+        ["/0/plan/status", "blocked"],
+        ["/0/plan/scopes/0/units/1/estimate/countSourceId", null],
+        ["/0/winners/0/source", null]
+      ]
+    }
+  ]
+}

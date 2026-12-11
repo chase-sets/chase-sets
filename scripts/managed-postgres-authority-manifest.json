@@ -3959,84 +3959,84 @@
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#12",
+      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#11",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#12",
+      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#11",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#12",
+      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#11",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#12",
+      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#11",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#12",
+      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#11",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#12",
+      "stepAnchor": "name:Disable stateful destroy guard for approved preview cleanup#11",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Import live preview database cluster into cleanup state#13",
+      "stepAnchor": "name:Import live preview database cluster into cleanup state#12",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Import live preview database cluster into cleanup state#13",
+      "stepAnchor": "name:Import live preview database cluster into cleanup state#12",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Import live preview database cluster into cleanup state#13",
+      "stepAnchor": "name:Import live preview database cluster into cleanup state#12",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Import live preview database cluster into cleanup state#13",
+      "stepAnchor": "name:Import live preview database cluster into cleanup state#12",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Import live preview database cluster into cleanup state#13",
+      "stepAnchor": "name:Import live preview database cluster into cleanup state#12",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Import live preview database cluster into cleanup state#13",
+      "stepAnchor": "name:Import live preview database cluster into cleanup state#12",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
@@ -4085,126 +4085,84 @@
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#15",
+      "stepAnchor": "name:Retire empty preview Terraform state#14",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#15",
+      "stepAnchor": "name:Retire empty preview Terraform state#14",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#15",
+      "stepAnchor": "name:Retire empty preview Terraform state#14",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#15",
+      "stepAnchor": "name:Retire empty preview Terraform state#14",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#15",
+      "stepAnchor": "name:Retire empty preview Terraform state#14",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#15",
+      "stepAnchor": "name:Retire empty preview Terraform state#14",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform destroy#14",
+      "stepAnchor": "name:Terraform destroy#13",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform destroy#14",
+      "stepAnchor": "name:Terraform destroy#13",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform destroy#14",
+      "stepAnchor": "name:Terraform destroy#13",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform destroy#14",
+      "stepAnchor": "name:Terraform destroy#13",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform destroy#14",
+      "stepAnchor": "name:Terraform destroy#13",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform destroy#14",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform init#11",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform init#11",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform init#11",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform init#11",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform init#11",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Terraform init#11",
+      "stepAnchor": "name:Terraform destroy#13",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
@@ -5388,6 +5346,34 @@
       "file": ".github/workflows/platform-preview-wildcard-tls.yml",
       "jobId": "restore-preview-wildcard-tls",
       "stepAnchor": "name:Converge staging preview DNS-01 token and renewal#6",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "digitalocean-ops"
+    },
+    {
+      "file": ".github/workflows/platform-production-cluster-addons.yml",
+      "jobId": "maintain",
+      "stepAnchor": "name:Bind the production DOKS state and current context#6",
+      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
+      "purpose": "digitalocean-ops"
+    },
+    {
+      "file": ".github/workflows/platform-production-cluster-addons.yml",
+      "jobId": "maintain",
+      "stepAnchor": "name:Bind the production DOKS state and current context#6",
+      "secretName": "SPACES_ACCESS_ID",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/platform-production-cluster-addons.yml",
+      "jobId": "maintain",
+      "stepAnchor": "name:Bind the production DOKS state and current context#6",
+      "secretName": "SPACES_SECRET_KEY",
+      "purpose": "spaces-evidence"
+    },
+    {
+      "file": ".github/workflows/platform-production-cluster-addons.yml",
+      "jobId": "maintain",
+      "stepAnchor": "name:Execute the one production add-on maintenance attempt#7",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
@@ -10210,7 +10196,7 @@
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Apply staging cluster add-ons#10",
+      "stepAnchor": "name:Apply staging cluster add-ons#11",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
@@ -10238,14 +10224,14 @@
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Probe DigitalOcean token presence#9",
+      "stepAnchor": "name:Probe DigitalOcean token presence#10",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "jobId": "apply-staging-cluster-addons",
-      "stepAnchor": "name:Scan evidence for the DigitalOcean token#14",
+      "stepAnchor": "name:Scan evidence for the DigitalOcean token#15",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },

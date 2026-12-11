@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
@@ -102,6 +103,7 @@ const EPHEMERAL_RECORD_MAX_BYTES = 256 * 1024;
 const QUALIFICATION_RECORD_MAX_BYTES = 64 * 1024;
 
 export function parseDeliveryHealthArgs(argv, env = process.env) {
+  const timeout = readEnv("DELIVERY_HEALTH_TIMEOUT_MS", env);
   return {
     repository: readOption(argv, "--repository") ?? readEnv("GITHUB_REPOSITORY", env),
     token: readOption(argv, "--token") ?? readEnv("GH_TOKEN", env) ?? readEnv("GITHUB_TOKEN", env),
@@ -112,9 +114,10 @@ export function parseDeliveryHealthArgs(argv, env = process.env) {
     githubOutputPath: readOption(argv, "--github-output") ?? readEnv("GITHUB_OUTPUT", env),
     githubSummaryPath: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env),
     updateIssues: parseBoolean(readOption(argv, "--update-issues") ?? "false"),
+    timeoutMs: timeout === null ? undefined : /^[0-9]+$/.test(timeout) ? Number(timeout) : NaN,
     policyPath: readOption(argv, "--policy") ?? DELIVERY_HEALTH_POLICY_PATH,
     fetchImpl: globalThis.fetch,
-    sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+    sleep: (milliseconds, signal) => delay(milliseconds, undefined, { signal }),
   };
 }
 
@@ -150,20 +153,46 @@ export async function collectDeliveryHealth(options, dependencies = {}) {
   validateOptions(options);
   const policy = dependencies.policy ?? (await readDeliveryHealthPolicy(options.policyPath));
   validatePolicy(policy);
-  const client = dependencies.client ?? createGitHubClient(options, policy.collection);
+  const deadlineSignal = options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
+  const client = dependencies.client ?? createGitHubClient({ ...options, deadlineSignal }, policy.collection);
   const end = new Date(options.checkedAt);
   const queryStart = new Date(end.getTime() - policy.windows.rolling7dDays * 86_400_000).toISOString();
-  const source = dependencies.source ?? (await collectSourceData({ options, policy, client, queryStart }));
-  const result = buildDeliveryHealth({
-    checkedAt: options.checkedAt,
-    publicationMode: options.publicationMode,
-    repository: options.repository,
-    policy,
-    source,
-    apiStatus: source.apiStatus ?? client.status(),
+  let source;
+  try {
+    source =
+      dependencies.source ??
+      (await collectSourceData({ options: { ...options, deadlineSignal }, policy, client, queryStart }));
+  } catch (error) {
+    if (!deadlineSignal?.aborted) throw error;
+    source = {};
+  }
+  const build = (deadlinePhase) => ({
+    ...buildDeliveryHealth({
+      checkedAt: options.checkedAt,
+      publicationMode: options.publicationMode,
+      repository: options.repository,
+      policy,
+      source: deadlinePhase
+        ? {
+            ...source,
+            sourceFailures: [...(source.sourceFailures ?? []), { source: `${deadlinePhase}-deadline` }],
+          }
+        : source,
+      apiStatus: source.apiStatus ?? client.status(),
+    }),
+    ...(deadlinePhase && { deadlinePhase }),
   });
+  if (deadlineSignal?.aborted) return build("collection");
+  const result = build();
+  if (deadlineSignal?.aborted) return build("collection");
   if (options.updateIssues) {
-    result.issueUpdates = await publishSliIssues({ client, repository: options.repository, record: result.record });
+    try {
+      result.issueUpdates = await publishSliIssues({ client, repository: options.repository, record: result.record });
+      if (deadlineSignal?.aborted) return build("publication");
+    } catch (error) {
+      if (!deadlineSignal?.aborted) throw error;
+      return build("publication");
+    }
   }
   return result;
 }
@@ -172,7 +201,9 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const workflows = policy.collection.workflowSources;
   const window = { start: queryStart, end: options.checkedAt, limit: policy.windows.lastN };
   const sourceFailures = [];
+  const running = () => !options.deadlineSignal?.aborted;
   const safely = async (source, collect) => {
+    if (!running()) return [];
     try {
       return await collect();
     } catch (error) {
@@ -180,18 +211,18 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return [];
     }
   };
-  const [pulls, platformPrRuns, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues] = await Promise.all([
+  const [pulls, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues] = await Promise.all([
     safely("pull-requests", () =>
       fetchPullRequests(client, options.repository, window, policy.collection.maxPages, policy.collection.concurrency),
     ),
     safely("platform-pr-runs", () =>
-      fetchWorkflowRuns(client, workflows.platformPr, window, policy.collection.maxPages),
+      fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
     ),
     safely("release-dispatch-runs", () =>
       fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
     ),
     safely("platform-deploy-runs", () =>
-      fetchWorkflowRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
+      fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
     ),
     safely("ephemeral-verification-runs", () =>
       fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
@@ -201,9 +232,11 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     ),
   ]);
 
+  const platformPrRuns = selectWorkflowActivity(platformPrHistory, window);
   const attemptCache = new Map();
   const runIdCounts = countBy(platformPrRuns, (run) => String(run.id));
   await mapConcurrent(platformPrRuns, policy.collection.concurrency, async (run) => {
+    if (!running()) return;
     if (!["pull_request", "merge_group"].includes(run.event)) return;
     const key = String(run.id);
     if (runIdCounts[key] !== 1 || !validateFirstAttempt({ ...run, run_attempt: 1 }, run, options.repository)) {
@@ -270,6 +303,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const ephemeralArtifactStatusByRun = new Map();
   const artifactFailures = [];
   await mapConcurrent(actualRuns, policy.collection.concurrency, async (run) => {
+    if (!running()) return;
     try {
       const records = await fetchReleaseHealthArtifacts(client, run.id);
       releaseRecordsByRun.set(String(run.id), records);
@@ -278,6 +312,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   });
   await mapConcurrent(ephemeralRuns, policy.collection.concurrency, async (run) => {
+    if (!running()) return;
     try {
       const result = await fetchEphemeralVerificationArtifact(client, run);
       ephemeralArtifactStatusByRun.set(String(run.id), result.status);
@@ -288,8 +323,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   });
 
-  const qualification = await collectQualificationEvidence({ options, client });
-  if (qualification.schemaVersion === "delivery-health-qualification/v2") {
+  const qualification = running() ? await collectQualificationEvidence({ options, client }) : undefined;
+  if (running() && qualification?.schemaVersion === "delivery-health-qualification/v2") {
     await collectStagingEvidence({
       options,
       policy,
@@ -304,8 +339,19 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     qualification.metrics = summarizeQualificationMetrics(qualification);
   }
 
+  const platformPrTiming = await collectPlatformPrTiming({
+    history: platformPrHistory,
+    window,
+    recentStart: buildWindows(window.end, policy.windows).rolling24h.start,
+    concurrency: policy.collection.concurrency,
+    historyComplete: running() && firstAttemptCollectionComplete,
+    repository: options.repository,
+    client,
+  });
+
   return {
     pulls,
+    platformPrTiming,
     platformPrRuns: platformPrRuns.map((run) => ({ ...run, jobs: jobsByRun.get(String(run.id)) ?? [] })),
     dispatchRuns,
     deployRuns: deployRuns.map((run) => ({
@@ -995,6 +1041,7 @@ function normalizeSource(source = {}, repository) {
   return {
     pulls: Array.isArray(source.pulls) ? source.pulls : [],
     platformPrRuns: Array.isArray(source.platformPrRuns) ? source.platformPrRuns : [],
+    platformPrTiming: source.platformPrTiming ?? { historyComplete: false, runs: [] },
     dispatchRuns: Array.isArray(source.dispatchRuns)
       ? source.dispatchRuns
       : combinedDeployRuns.filter((run) => run.event === "push"),
@@ -1431,19 +1478,40 @@ function summarizeWindow(source, window, policy) {
   const pulls = selectByWindow(source.pulls, window, (pull) => pull.updatedAt ?? pull.createdAt);
   const platformRuns = selectByWindow(source.platformPrRuns, window, runTimestamp);
   const dispatchRuns = selectByWindow(source.dispatchRuns, window, runTimestamp);
-  const deployRuns = selectByWindow(source.deployRuns, window, runTimestamp);
+  const deployRuns = selectByWindow(source.deployRuns, window, deployAttemptTimestamp);
   const ephemeralRuns = selectByWindow(source.ephemeralRuns, window, runTimestamp);
   const circuits = selectByWindow(source.circuits, window, circuitTimestamp);
   const lastNSeries = [
-    platformRuns.filter((run) => run.event === "pull_request"),
-    platformRuns.filter((run) => run.event === "merge_group"),
-    dispatchRuns,
-    deployRuns.filter((run) => run.event === "workflow_dispatch"),
-    ephemeralRuns,
-  ].map((values) => selectMetricSeries(values, window, runTimestamp));
+    [platformRuns.filter((run) => run.event === "pull_request"), runTimestamp],
+    [platformRuns.filter((run) => run.event === "merge_group"), runTimestamp],
+    [dispatchRuns, runTimestamp],
+    ...deployScopeSeries(deployRuns),
+    [ephemeralRuns, runTimestamp],
+  ].map(([values, timestamp]) => selectMetricSeries(values, window, timestamp).map(timestamp));
   const bounds = window.kind === "last-n" ? deriveLastNBounds(window.end, window.limit, lastNSeries) : window;
-  const failureSignatures = summarizeFailureSignatures(selectMetricSeries(circuits, window, circuitTimestamp));
+  const failureSignatures = summarizeFailureSignatures(
+    selectMetricSeries(circuits, window, circuitTimestamp),
+    source.circuits,
+  );
   const prs = summarizePullRequests(pulls, platformRuns, policy.collection.generatedPaths, window);
+  for (const [group, event] of [
+    ["pullRequest", "pull_request"],
+    ["mergeGroup", "merge_group"],
+    ["combined", null],
+  ]) {
+    const timing = selectMetricSeries(
+      source.platformPrTiming.runs.filter((run) => event === null || run.event === event),
+      window,
+      (run) => run.startedAt,
+    );
+    const duration = percentileSummary(timing.map((run) => run.seconds));
+    const collectionComplete = source.platformPrTiming.historyComplete && duration.sampleCount === timing.length;
+    prs.platformPr[group].executionSeconds = {
+      ...duration,
+      ...(!collectionComplete && { p50: null, p90: null }),
+      collectionComplete,
+    };
+  }
   for (const event of ["pullRequest", "mergeGroup"]) {
     if (!source.collection.firstAttemptCollectionComplete) {
       prs.platformPr[event].firstAttempt.coverage = "partial";
@@ -1574,13 +1642,14 @@ function summarizeRuns(runs) {
     queueWaitSeconds: percentileSummary(
       runs.map((run) => durationSeconds(run.created_at ?? run.createdAt, run.run_started_at ?? run.runStartedAt)),
     ),
-    executionSeconds: percentileSummary(
-      runs.map((run) => durationSeconds(run.run_started_at ?? run.runStartedAt, run.updated_at ?? run.completedAt)),
-    ),
   };
 }
 
 function validateFirstAttempt(attempt, run, repository) {
+  return validateWorkflowAttempt(attempt, run, repository, 1);
+}
+
+function validateWorkflowAttempt(attempt, run, repository, expectedAttempt) {
   if (
     !attempt ||
     !Number.isSafeInteger(run.id) ||
@@ -1596,7 +1665,7 @@ function validateFirstAttempt(attempt, run, repository) {
     attempt.event !== run.event ||
     attempt.head_sha !== run.head_sha ||
     attempt.repository?.full_name !== repository ||
-    attempt.run_attempt !== 1 ||
+    attempt.run_attempt !== expectedAttempt ||
     !(typeof attempt.conclusion === "string" || attempt.conclusion === null) ||
     !["completed", "queued", "in_progress", "waiting", "requested", "pending"].includes(attempt.status)
   )
@@ -1648,7 +1717,7 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
   const recoveryRuns = deployRuns.filter(
     (run) => platformDeployRunScope(run) === "staging-only" && !hasProductionReleaseArtifact(run),
   );
-  const actualRuns = selectMetricSeries(fullRuns, window, runTimestamp);
+  const actualRuns = selectMetricSeries(fullRuns, window, deployAttemptTimestamp);
   const actualOutcomes = actualRuns.map((run) => actualReleaseOutcome(run));
   const actualCounts = countBy(actualOutcomes, (entry) => entry.outcome);
   const actualNumerator = sumOutcomes(actualCounts, SUCCESS_OUTCOMES);
@@ -1658,14 +1727,21 @@ function summarizeReleases(dispatchRuns, deployRuns, ephemeralRuns, window) {
     selectMetricSeries(
       [...fullRuns, ...recoveryRuns.filter((run) => stagingRecoveryEvidence(run))],
       window,
-      runTimestamp,
+      deployAttemptTimestamp,
     ),
     "staging",
   );
   const production = summarizeStage(actualRuns, "production");
   const ephemeral = summarizeEphemeral(ephemeralRuns, window);
   return {
-    dispatch: summarizeRuns(dispatchRuns),
+    dispatch: {
+      ...summarizeRuns(dispatchRuns),
+      executionSeconds: percentileSummary(
+        dispatchRuns.map((run) =>
+          durationSeconds(run.run_started_at ?? run.runStartedAt, run.updated_at ?? run.completedAt),
+        ),
+      ),
+    },
     actual: {
       runCount: actualRuns.length,
       outcomes: actualCounts,
@@ -1820,7 +1896,7 @@ function isConcurrencyDisplaced(run, automaticRuns, conclusion) {
   });
 }
 
-function summarizeFailureSignatures(circuits) {
+function summarizeFailureSignatures(circuits, currentCircuits) {
   const rootCauseDistribution = countBy(circuits, (circuit) => circuit.rootCauseCode ?? "unknown");
   const recovered = circuits.filter((circuit) => circuit.recoveredAt);
   const detectionSeconds = circuits
@@ -1829,7 +1905,9 @@ function summarizeFailureSignatures(circuits) {
   return {
     sourceCount: circuits.length,
     activeCount: circuits.filter((circuit) => ["observed", "holding", "repairing"].includes(circuit.state)).length,
-    openMutationCircuitCount: circuits.filter(
+    // An unresolved hold is current state, even if its last observation predates this window.
+    currentCircuitCount: currentCircuits.length,
+    openMutationCircuitCount: currentCircuits.filter(
       (circuit) => ["holding", "repairing"].includes(circuit.state) && ["staging", "production"].includes(circuit.lane),
     ).length,
     rootCauseDistribution,
@@ -1976,7 +2054,15 @@ export function renderDeliveryHealthMarkdown(record) {
       `| ${name} | ${formatRate(window.prs.platformPr.pullRequest)} | ${formatRate(window.prs.platformPr.mergeGroup)} | ${formatRate(window.releases.actual)} | ${formatRate(window.releases.ephemeral)} | ${formatSeconds(window.prs.platformPr.combined.executionSeconds.p90)} | ${formatSeconds(window.prs.creationToMergeSeconds.p90)} |`,
     );
   }
-  lines.push("", "### Advisory qualification evidence", "", `Evidence: ${record.qualification.status}.`);
+  lines.push(
+    "",
+    "PR CI timing uses exact completed attempt durations grouped by latest attempt start. An incomplete timing cohort has no percentile.",
+    "Deploy evidence windows use the latest attempt start, not edits to the workflow run row.",
+    "",
+    "### Advisory qualification evidence",
+    "",
+    `Evidence: ${record.qualification.status}.`,
+  );
   if (record.qualification.status === "disabled")
     lines.push("Qualification is disabled; no advisory assertion is made.");
   lines.push(
@@ -2186,16 +2272,24 @@ export function createGitHubClient(options, collection = {}) {
   };
   const maxPages = collection.maxPages ?? 10;
   const retries = collection.retries ?? 3;
+  const operationSignal = ({ signal }) =>
+    options.deadlineSignal && signal
+      ? AbortSignal.any([options.deadlineSignal, signal])
+      : (options.deadlineSignal ?? signal);
 
   async function request(pathOrUrl, requestOptions = {}) {
     const url = String(pathOrUrl).startsWith("http")
       ? String(pathOrUrl)
       : `${API_BASE_URL}/repos/${options.repository}${pathOrUrl}`;
     let lastError;
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const retryLimit = requestOptions.retry === false ? 0 : retries;
+    const signal = operationSignal(requestOptions);
+    for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
+      signal?.throwIfAborted();
       try {
         const response = await options.fetchImpl(url, {
           method: requestOptions.method ?? "GET",
+          ...(signal && { signal }),
           headers: {
             Accept: requestOptions.accept ?? "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -2204,25 +2298,27 @@ export function createGitHubClient(options, collection = {}) {
           },
           ...(requestOptions.body === undefined ? {} : { body: JSON.stringify(requestOptions.body) }),
         });
+        signal?.throwIfAborted();
         updateRateLimit(status, response.headers);
         if (response.ok) return response;
         if (response.status === 404) throw new Error("github-not-found");
         const rateLimitResponse =
           response.status === 429 ||
-          (response.status === 403 && Number(response.headers?.get?.("x-ratelimit-remaining")) === 0);
+          (response.status === 403 && readRateLimitNumber(response.headers, "x-ratelimit-remaining") === 0);
         if (![502, 503, 504].includes(response.status) && !rateLimitResponse) {
           throw new Error(`GitHub API request failed for ${safeRequestLabel(url)}: ${response.status}`);
         }
-        if (attempt === retries)
+        if (attempt === retryLimit)
           throw new Error(`GitHub API request failed for ${safeRequestLabel(url)}: ${response.status}`);
         status.retryCount += 1;
         if (rateLimitResponse) status.rateLimited = true;
-        await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
+        await options.sleep(Math.min(4_000, 250 * 2 ** attempt), signal);
       } catch (error) {
+        signal?.throwIfAborted();
         lastError = error;
-        if (attempt === retries || !isRetryableError(error)) break;
+        if (attempt === retryLimit || !isRetryableError(error)) break;
         status.retryCount += 1;
-        await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
+        await options.sleep(Math.min(4_000, 250 * 2 ** attempt), signal);
       }
     }
     const message = boundedError(lastError);
@@ -2230,23 +2326,30 @@ export function createGitHubClient(options, collection = {}) {
     throw new Error(message);
   }
 
-  async function json(path, requestOptions = {}) {
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+  async function jsonPage(path, requestOptions = {}) {
+    const retryLimit = requestOptions.retry === false ? 0 : retries;
+    const signal = operationSignal(requestOptions);
+    for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       const response = await request(path, requestOptions);
-      if (response.status === 204) return null;
+      if (response.status === 204) return { payload: null, link: "" };
       try {
-        return await response.json();
+        return { payload: await response.json(), link: response.headers?.get?.("link") ?? "" };
       } catch (error) {
-        if (attempt === retries) {
+        signal?.throwIfAborted();
+        if (attempt === retryLimit) {
           const message = "github-response-invalid";
           if (!requestOptions.advisory) status.errors.push(message);
           throw new Error(message);
         }
         status.retryCount += 1;
-        await options.sleep(Math.min(4_000, 250 * 2 ** attempt));
+        await options.sleep(Math.min(4_000, 250 * 2 ** attempt), signal);
       }
     }
     throw new Error("github-response-invalid");
+  }
+
+  async function json(path, requestOptions = {}) {
+    return (await jsonPage(path, requestOptions)).payload;
   }
 
   async function paginate(path, select = (payload) => payload, pagination = {}) {
@@ -2268,8 +2371,12 @@ export function createGitHubClient(options, collection = {}) {
     };
     for (let page = 1; page <= pageLimit; page += 1) {
       base.searchParams.set("page", String(page));
-      const response = await request(base.href);
-      const payload = await response.json();
+      let firstOrFetchedPage = page === 1 ? pagination.firstPage : undefined;
+      if (!firstOrFetchedPage) {
+        const response = await request(base.href);
+        firstOrFetchedPage = { payload: await response.json(), link: response.headers?.get?.("link") ?? "" };
+      }
+      const { payload, link } = firstOrFetchedPage;
       const entries = select(payload);
       if (!Array.isArray(entries) || entries.length > perPage || payload?.incomplete_results === true) return refused();
       const observedTotal = payload?.total_count;
@@ -2296,7 +2403,6 @@ export function createGitHubClient(options, collection = {}) {
         identities.add(String(identity));
       }
       values.push(...entries);
-      const link = response.headers?.get?.("link") ?? "";
       if (link.length > 8192) return refused();
       const next = [];
       for (const part of link ? link.split(/,\s*(?=<)/) : []) {
@@ -2345,6 +2451,7 @@ export function createGitHubClient(options, collection = {}) {
   return {
     request,
     json,
+    jsonPage,
     paginate,
     markTruncated: (source) => status.truncated.push(source),
     status: () => structuredClone(status),
@@ -2353,27 +2460,79 @@ export function createGitHubClient(options, collection = {}) {
 
 // A created-date window alone loses old runs retried today. Reconcile disjoint
 // historical partitions before selecting latest-activity and independent last-N series.
-async function collectPartitionedHistory({ end, maxPages, read, identity, createdAt }) {
+async function collectPartitionedHistory({
+  end,
+  maxPages,
+  read,
+  identity,
+  createdAt,
+  concurrency = 1,
+  firstSplitStart,
+}) {
+  const endSecond = Math.floor(Date.parse(end) / 1000);
   let queries = 0;
+  let active = 0;
+  let failure;
+  const waiters = [];
   const seen = new Map();
-  const visit = async (start, finish) => {
-    if (++queries > maxPages * 8) throw new Error("history_partition_limit");
+  async function withReadSlot(operation) {
+    if (active < concurrency) active += 1;
+    else await new Promise((resolve) => waiters.push(resolve));
+    try {
+      if (failure) throw failure;
+      return await operation();
+    } catch (error) {
+      failure ??= error;
+      throw error;
+    } finally {
+      const next = waiters.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  }
+
+  async function visit(start, finish) {
+    try {
+      return await collectRange(start, finish);
+    } catch (error) {
+      failure ??= error;
+      throw error;
+    }
+  }
+
+  async function collectRange(start, finish) {
     const range = `${new Date(start * 1000).toISOString()}..${new Date(finish * 1000 + 999).toISOString()}`;
-    const collection = await read(range);
+    const collection = await withReadSlot(() => {
+      if (++queries > maxPages * 8) throw new Error("history_partition_limit");
+      return read(range);
+    });
     if (!Number.isSafeInteger(collection.total) || collection.total < 0)
       throw new Error("history_collection_incomplete");
     if (collection.total >= 1000 || collection.total > maxPages * 100) {
       if (start >= finish) throw new Error("history_provider_cap");
-      const midpoint = Math.floor((start + finish) / 2);
-      const left = await visit(start, midpoint);
-      const right = await visit(midpoint + 1, finish);
+      const midpoint =
+        start === 0 && finish === endSecond && firstSplitStart > start && firstSplitStart <= finish
+          ? firstSplitStart - 1
+          : Math.floor((start + finish) / 2);
+      let left;
+      let right;
+      if (concurrency === 1) {
+        left = await visit(start, midpoint);
+        right = await visit(midpoint + 1, finish);
+      } else {
+        // Reconcile in date order, but let disjoint metadata and page reads overlap.
+        // Settle both sides before returning so no request outlives the source result.
+        const children = await Promise.allSettled([visit(start, midpoint), visit(midpoint + 1, finish)]);
+        if (children.some((child) => child.status === "rejected")) throw failure;
+        [left, right] = children.map((child) => child.value);
+      }
       const total = left.total + right.total;
       // A saturated provider count is a lower bound, not an exact parent total.
       if (collection.saturated ? total < collection.total : total !== collection.total)
         throw new Error("history_total_changed");
       return { total, values: [...left.values, ...right.values] };
     }
-    const values = await collection.collect();
+    const values = await withReadSlot(collection.collect);
     if (values.length !== collection.total) throw new Error("history_total_changed");
     for (const value of values) {
       const key = identity(value);
@@ -2391,17 +2550,22 @@ async function collectPartitionedHistory({ end, maxPages, read, identity, create
       seen.set(String(key), range);
     }
     return { total: collection.total, values };
-  };
-  return (await visit(0, Math.floor(Date.parse(end) / 1000))).values;
+  }
+  return (await visit(0, endSecond)).values;
 }
 
-function selectCollectedWindow(values, window, series) {
+function selectCollectedWindow(
+  values,
+  window,
+  series,
+  rollingTimestamp = (value) => value.updatedAt ?? runTimestamp(value),
+) {
   const selected = new Set();
   for (const [cohort, timestamp] of series) {
     for (const value of selectMetricSeries(cohort, { kind: "last-n", limit: window.limit, end: window.end }, timestamp))
       selected.add(value);
   }
-  return values.filter((value) => selected.has(value) || inBounds(value.updatedAt ?? runTimestamp(value), window));
+  return values.filter((value) => selected.has(value) || inBounds(rollingTimestamp(value), window));
 }
 
 function sameRepositoryPath(actualPath, expectedPath, repositoryIds) {
@@ -2559,14 +2723,39 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency) {
 }
 
 async function fetchWorkflowRuns(client, workflow, window, maxPages) {
-  const runs = await collectPartitionedHistory({
-    end: window.end,
+  return selectWorkflowActivity(await fetchWorkflowRunHistory(client, workflow, window.end, maxPages), window);
+}
+
+async function fetchPlatformDeployRuns(client, workflow, window, maxPages) {
+  // Recent deploys are dense. Give them a smaller first partition while still visiting
+  // and reconciling the entire older prefix, which can contain rerun candidates.
+  const firstSplitStart = Math.floor(Date.parse(window.end) / 1000) - 366 * 86_400;
+  const runs = (
+    await fetchWorkflowRunHistory(client, workflow, window.end, maxPages, { concurrency: 2, firstSplitStart })
+  ).filter((run) => run.event === "workflow_dispatch");
+  if (runs.some((run) => !deployAttemptTimestamp(run))) throw new Error("deploy_attempt_start_unavailable");
+  // Before opening jobs or artifacts, retain independent full, recovery and unknown-scope
+  // candidates. The enrichment step can still reject scope; a title alone is not deployment proof.
+  return selectCollectedWindow(runs, window, deployScopeSeries(runs), deployAttemptTimestamp);
+}
+
+function deployScopeSeries(runs) {
+  const byScope = Map.groupBy(runs, (run) => platformDeployRunScope(run, []));
+  return [...byScope.values()].map((group) => [group, deployAttemptTimestamp]);
+}
+
+async function fetchWorkflowRunHistory(client, workflow, end, maxPages, { concurrency = 1, firstSplitStart } = {}) {
+  return collectPartitionedHistory({
+    end,
     maxPages,
+    concurrency,
+    firstSplitStart,
     identity: (run) => run.id,
     createdAt: (run) => run.created_at,
     read: async (range) => {
       const path = `/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=100&created=${encodeURIComponent(range)}`;
-      const first = await client.json(path);
+      const firstPage = await client.jsonPage(path);
+      const first = firstPage.payload;
       if (first?.incomplete_results === true) throw new Error("history_collection_incomplete");
       return {
         total: first?.total_count,
@@ -2578,10 +2767,14 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
             maxPages,
             requireTotal: true,
             providerCap: 1000,
+            firstPage,
           }),
       };
     },
   });
+}
+
+function selectWorkflowActivity(runs, window) {
   return selectCollectedWindow(
     runs,
     window,
@@ -2590,6 +2783,65 @@ async function fetchWorkflowRuns(client, workflow, window, maxPages) {
       runTimestamp,
     ]),
   );
+}
+
+async function collectPlatformPrTiming({
+  history,
+  window,
+  recentStart,
+  concurrency,
+  historyComplete,
+  repository,
+  client,
+}) {
+  // The list supplies the latest attempt's start, not its finish. Keep both last-N event series
+  // independently of the mutable outcome/activity cohort before looking up terminal witnesses.
+  const terminal = history.filter(
+    (run) => run.status === "completed" && ["pull_request", "merge_group"].includes(run.event),
+  );
+  const startedAt = (run) => normalizeIso(run.run_started_at);
+  if (!historyComplete || !terminal.every(startedAt)) return { historyComplete: false, runs: [] };
+  const lastN = ["pull_request", "merge_group"].flatMap((event) =>
+    selectMetricSeries(
+      terminal.filter((run) => run.event === event),
+      { kind: "last-n", limit: window.limit, end: window.end },
+      startedAt,
+    ),
+  );
+  const recent = terminal
+    .filter((run) => inBounds(startedAt(run), window))
+    .sort((left, right) => Date.parse(startedAt(right)) - Date.parse(startedAt(left)));
+  const ordered = [...new Set([...recent.filter((run) => startedAt(run) >= recentStart), ...lastN, ...recent])];
+  // Keep separate bounds for ordinary runs and bursts. Do not consume the remaining quota
+  // needed by issue publication, or substitute list timestamps for unavailable attempts.
+  const { rateLimitRemaining } = client.status();
+  const available = Number.isSafeInteger(rateLimitRemaining) ? Math.max(0, rateLimitRemaining - 50) : 0;
+  const admitted = new Set(ordered.slice(0, Math.min(300, available)));
+  const signal = AbortSignal.timeout(20_000);
+  const runs = await mapConcurrent(ordered, concurrency, async (run) => {
+    const started = startedAt(run);
+    const timing = { event: run.event, startedAt: started, seconds: null };
+    if (signal.aborted || !admitted.has(run) || !validateWorkflowAttempt(run, run, repository, run.run_attempt))
+      return timing;
+    try {
+      const exact = await client.json(`/actions/runs/${run.id}/attempts/${run.run_attempt}`, {
+        advisory: true,
+        retry: false,
+        signal,
+      });
+      if (
+        validateWorkflowAttempt(exact, run, repository, run.run_attempt)?.status !== "completed" ||
+        exact.conclusion !== run.conclusion ||
+        normalizeIso(exact.run_started_at) !== started ||
+        !inBounds(exact.updated_at, { start: started, end: window.end })
+      )
+        return timing;
+      return { ...timing, seconds: durationSeconds(started, exact.updated_at) };
+    } catch {
+      return timing;
+    }
+  });
+  return { historyComplete: true, runs };
 }
 
 async function fetchRunJobs(client, runId, maxPages, runAttempt = null) {
@@ -2981,7 +3233,7 @@ function selectMetricSeries(values, window, timestamp) {
 }
 
 function deriveLastNBounds(end, limit, groups) {
-  const timestamps = groups.flat().map(runTimestamp).filter(Boolean).sort();
+  const timestamps = groups.flat().filter(Boolean).sort();
   return {
     kind: "last-n",
     limit,
@@ -2996,6 +3248,14 @@ function circuitTimestamp(circuit) {
 
 function runTimestamp(run) {
   return run.updated_at ?? run.completedAt ?? run.created_at ?? run.createdAt ?? null;
+}
+
+function deployAttemptTimestamp(run) {
+  const started = normalizeIso(run.run_started_at ?? run.runStartedAt);
+  const attempt = run.run_attempt ?? run.runAttempt ?? 1;
+  // A first attempt can be skipped or cancelled without a start. The original run creation
+  // says nothing about a rerun, so never use it to place a later attempt in the window.
+  return started ?? (attempt === 1 ? normalizeIso(run.created_at ?? run.createdAt) : null);
 }
 
 function inBounds(value, bounds) {
@@ -3079,13 +3339,20 @@ function compare(value, operator, target) {
 }
 
 function updateRateLimit(status, headers) {
-  const remaining = Number(headers?.get?.("x-ratelimit-remaining"));
-  if (Number.isFinite(remaining)) {
+  const remaining = readRateLimitNumber(headers, "x-ratelimit-remaining");
+  if (remaining !== null) {
     status.rateLimitRemaining =
       status.rateLimitRemaining === null ? remaining : Math.min(status.rateLimitRemaining, remaining);
   }
-  const reset = Number(headers?.get?.("x-ratelimit-reset"));
-  if (Number.isFinite(reset)) status.rateLimitResetAt = new Date(reset * 1000).toISOString();
+  const reset = readRateLimitNumber(headers, "x-ratelimit-reset");
+  if (reset !== null && reset <= 8_640_000_000_000) status.rateLimitResetAt = new Date(reset * 1000).toISOString();
+}
+
+function readRateLimitNumber(headers, name) {
+  const raw = headers?.get?.(name);
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 function isRetryableError(error) {
@@ -3134,6 +3401,9 @@ function formatSeconds(value) {
   return Number.isFinite(value) ? `${Math.round(value)}s` : "n/a";
 }
 
+// Hosted collection takes 13-14 minutes; the workflow sets the deadline below its job timeout.
+export const DELIVERY_HEALTH_MAX_TIMEOUT_MS = 1_800_000;
+
 function validateOptions(options) {
   if (!options.repository || !/^[-\w.]+\/[-\w.]+$/.test(options.repository))
     throw new Error("GitHub repository is required.");
@@ -3141,6 +3411,13 @@ function validateOptions(options) {
   if (!["hourly", "daily"].includes(options.publicationMode))
     throw new Error("publicationMode must be hourly or daily.");
   if (typeof options.fetchImpl !== "function") throw new Error("A fetch implementation is required.");
+  if (
+    options.timeoutMs !== undefined &&
+    (!Number.isSafeInteger(options.timeoutMs) ||
+      options.timeoutMs < 1 ||
+      options.timeoutMs > DELIVERY_HEALTH_MAX_TIMEOUT_MS)
+  )
+    throw new Error(`DELIVERY_HEALTH_TIMEOUT_MS must be an integer from 1 to ${DELIVERY_HEALTH_MAX_TIMEOUT_MS}.`);
 }
 
 function validatePolicy(policy) {
@@ -3198,6 +3475,10 @@ export async function runDeliveryHealthCommand(argv, env = process.env, dependen
     const result = await collectDeliveryHealth(options, dependencies);
     await writeOutputs(options, result);
     if (!options.githubSummaryPath) console.log(result.markdown);
+    if (result.deadlinePhase) {
+      console.error(`Delivery Health exceeded its ${result.deadlinePhase} deadline; incomplete record retained.`);
+      return 2;
+    }
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

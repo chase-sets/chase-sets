@@ -15,7 +15,7 @@ import { settlementClearancePolicy, type SettlementClearancePolicyValue } from "
 
 function requireAccess(
   c: { get(key: "actor"): SettlementApiEnv["Variables"]["actor"] },
-  permission: "payouts.view" | "payouts.manage",
+  permission: "payouts.platform.view" | "payouts.manage",
 ) {
   const actor = c.get("actor");
   if (!actor) {
@@ -79,7 +79,7 @@ export function createClearancePolicyRoutes(policies: PolicyRuntime) {
   const app = new Hono<SettlementApiEnv>();
 
   app.get("/", async (c) => {
-    const access = requireAccess(c, "payouts.view");
+    const access = requireAccess(c, "payouts.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -100,7 +100,7 @@ export function createClearancePolicyRoutes(policies: PolicyRuntime) {
   });
 
   app.get("/:id", async (c) => {
-    const access = requireAccess(c, "payouts.view");
+    const access = requireAccess(c, "payouts.platform.view");
     if (access.response) {
       return access.response;
     }

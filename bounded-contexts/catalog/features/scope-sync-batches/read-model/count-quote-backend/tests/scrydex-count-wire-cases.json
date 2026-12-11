@@ -1,0 +1,191 @@
+{
+  "requests": [
+    {
+      "name": "one-piece-card",
+      "kind": "OnePieceCards",
+      "parent": "OP01",
+      "path": "cards",
+      "query": [
+        ["page", "1"],
+        ["page_size", "250"],
+        ["q", "printings:OP01"],
+        [
+          "select",
+          "id,name,number,printed_number,rarity,rarity_code,type,images,language,language_code,expansion,printings,variants"
+        ]
+      ],
+      "fingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+    },
+    {
+      "name": "quoted-card",
+      "kind": "OnePieceCards",
+      "parent": "A \\ \"\u00e9\"",
+      "path": "cards",
+      "query": [
+        ["page", "1"],
+        ["page_size", "250"],
+        ["q", "printings:\"A \\ \\\"\u00e9\\\"\""],
+        [
+          "select",
+          "id,name,number,printed_number,rarity,rarity_code,type,images,language,language_code,expansion,printings,variants"
+        ]
+      ],
+      "fingerprint": "69ebb61a5c00ce8563957cada885b98452cb487248050042b40a5224dacdb27d"
+    },
+    {
+      "name": "trim-card",
+      "kind": "OnePieceCards",
+      "parent": "\u00a0OP01\ufeff",
+      "path": "cards",
+      "query": [
+        ["page", "1"],
+        ["page_size", "250"],
+        ["q", "printings:OP01"],
+        [
+          "select",
+          "id,name,number,printed_number,rarity,rarity_code,type,images,language,language_code,expansion,printings,variants"
+        ]
+      ],
+      "fingerprint": "35ccb96c7d80eb99a341f965a7be20997dc3a83c1e6a3ff98a74f3fe7652f6ed"
+    },
+    {
+      "name": "lorcana-card",
+      "kind": "LorcanaCards",
+      "parent": "set_2",
+      "path": "cards",
+      "query": [
+        ["page", "1"],
+        ["page_size", "250"],
+        ["q", "expansion.id:set_2"],
+        [
+          "select",
+          "id,name,number,printed_number,rarity,rarity_code,supertype,ink_types,ink_type,images,language,language_code,expansion,printings,variants,tcgplayer_id"
+        ]
+      ],
+      "fingerprint": "cd2eb4bc8a2d62e00f66fa6ca015f50006ed8b33bc68b09eddcce3ae04fcd8b8"
+    },
+    {
+      "name": "lorcana-quoted",
+      "kind": "LorcanaCards",
+      "parent": "Chapter '\u03b2'",
+      "path": "cards",
+      "query": [
+        ["page", "1"],
+        ["page_size", "250"],
+        ["q", "expansion.id:\"Chapter '\u03b2'\""],
+        [
+          "select",
+          "id,name,number,printed_number,rarity,rarity_code,supertype,ink_types,ink_type,images,language,language_code,expansion,printings,variants,tcgplayer_id"
+        ]
+      ],
+      "fingerprint": "accaf22b9fa91c4d97e0e1dc854434a03516a6118f356f461db83e3cecb4677b"
+    },
+    {
+      "name": "sealed-encoded",
+      "kind": "OnePieceSealed",
+      "parent": "A/\u65e5\u672c +?'!()*[]%",
+      "path": "expansions/A%2F%E6%97%A5%E6%9C%AC%20%2B%3F'!()*%5B%5D%25/sealed",
+      "query": [
+        ["page", "1"],
+        ["page_size", "100"],
+        ["select", "id,name,type,images,language,language_code,expansion"]
+      ],
+      "fingerprint": "14a5645f92c1ef1ab5efd07e8fce716aedcb7ca56ba4fc14124c7a78645f27e1"
+    },
+    {
+      "name": "sealed-preserves-whitespace",
+      "kind": "OnePieceSealed",
+      "parent": " OP01 ",
+      "path": "expansions/%20OP01%20/sealed",
+      "query": [
+        ["page", "1"],
+        ["page_size", "100"],
+        ["select", "id,name,type,images,language,language_code,expansion"]
+      ],
+      "fingerprint": "b2fa1eac2ce43456d4851c4f4b06a0bcaf92d4de93c8e522aade562d93756562"
+    }
+  ],
+  "pages": [
+    {
+      "name": "snake",
+      "body": { "data": [{ "id": "discard" }], "total_count": 3, "page_size": 1, "page": 1, "count": 1 },
+      "result": { "totalCount": 3, "pageSize": 1, "returnedPage": 1, "returnedItemCount": 1 }
+    },
+    {
+      "name": "camel",
+      "body": { "data": [null, {}], "totalCount": 2, "pageSize": 3, "page": 1 },
+      "result": { "totalCount": 2, "pageSize": 3, "returnedPage": 1, "returnedItemCount": 2 }
+    },
+    {
+      "name": "both",
+      "body": { "data": [], "total_count": 0, "totalCount": 0, "page_size": 2, "pageSize": 2, "page": 1 },
+      "result": { "totalCount": 0, "pageSize": 2, "returnedPage": 1, "returnedItemCount": 0 }
+    },
+    {
+      "name": "empty",
+      "body": { "data": [], "total_count": 0, "page_size": 2147483647, "page": 1 },
+      "result": { "totalCount": 0, "pageSize": 2147483647, "returnedPage": 1, "returnedItemCount": 0 }
+    },
+    {
+      "name": "max-total",
+      "body": { "data": [null], "total_count": 2147483647, "page_size": 1, "page": 1, "next_page": "ignored" },
+      "result": { "totalCount": 2147483647, "pageSize": 1, "returnedPage": 1, "returnedItemCount": 1 }
+    },
+    {
+      "name": "totals-disagree",
+      "body": { "data": [], "total_count": 0, "totalCount": 1, "page_size": 2, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "sizes-disagree",
+      "body": { "data": [], "total_count": 0, "page_size": 2, "pageSize": 3, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "present-null-primary",
+      "body": { "data": [], "total_count": null, "totalCount": 0, "page_size": 2, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "present-null-alias",
+      "body": { "data": [], "total_count": 0, "totalCount": null, "page_size": 2, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "items-truncated",
+      "body": { "data": [null], "total_count": 3, "page_size": 2, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "items-too-many",
+      "body": { "data": [null, null, null], "total_count": 2, "page_size": 2, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "declared-count-mismatch",
+      "body": { "data": [], "total_count": 0, "page_size": 2, "page": 1, "count": 1 },
+      "result": null
+    },
+    {
+      "name": "declared-count-null",
+      "body": { "data": [], "total_count": 0, "page_size": 2, "page": 1, "count": null },
+      "result": null
+    },
+    { "name": "data-object", "body": { "data": {}, "total_count": 0, "page_size": 2, "page": 1 }, "result": null },
+    { "name": "page-string", "body": { "data": [], "total_count": 0, "page_size": 2, "page": "1" }, "result": null },
+    { "name": "next-page", "body": { "data": [], "total_count": 0, "page_size": 2, "page": 2 }, "result": null },
+    { "name": "bad-size", "body": { "data": [], "total_count": 0, "page_size": 0, "page": 1 }, "result": null },
+    { "name": "fraction", "body": { "data": [], "total_count": 0.25, "page_size": 2, "page": 1 }, "result": null },
+    {
+      "name": "total-too-large",
+      "body": { "data": [null], "total_count": 2147483648, "page_size": 1, "page": 1 },
+      "result": null
+    },
+    {
+      "name": "size-too-large",
+      "body": { "data": [], "total_count": 0, "page_size": 2147483648, "page": 1 },
+      "result": null
+    },
+    { "name": "null-envelope", "body": null, "result": null }
+  ]
+}

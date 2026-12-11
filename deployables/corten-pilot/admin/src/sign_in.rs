@@ -19,15 +19,14 @@
 //! `passkey.js`): its press asks `POST /access/sign-in/passkey` for a challenge, the browser signs
 //! it, and the form is sent with the credential. Without a script the form comes without one and
 //! the page says the passkey sign-in failed. Google Workspace is a link to Auth's start
-//! (`/api/auth/social/google/start?journey=admin`), which the pilot relays where nothing else serves
-//! `/api` (`platform::auth::social`): Google comes back to the page's origin, and Auth's answer to
-//! the pilot's page when it serves it. A session started
-//! here is the platform's cookie (`chase_sets_session`, HttpOnly, SameSite=Lax, Secure on https);
-//! the browser then goes back to `returnTo`, on the pilot when it serves the path and on
-//! admin-web otherwise.
+//! (`/api/auth/admin/pilot/social/google/start`), which the pilot relays where nothing else serves
+//! `/api`: Google comes back to the page's origin through the normal callback. Auth binds the
+//! Workspace destination at start; the pilot does not choose it again after issuance. The session
+//! uses the platform cookie (`chase_sets_session`, HttpOnly, SameSite=Lax, Secure on https).
+//! Ordinary sign-in returns to the pilot when it serves the path, and to admin-web otherwise.
 use corten::{
     ClientIp, Local, Relay,
-    http::{HeaderMap, StatusCode, Uri},
+    http::{Body, HeaderMap, StatusCode, Uri, header},
     prelude::*,
     security::cookie::SetCookie,
 };
@@ -38,7 +37,7 @@ use platform::auth::{
 use serde_json::{Value, json};
 
 use crate::{
-    api::{ApiError, Caller, segment},
+    api::{ApiError, Caller},
     app::{Config, Shared},
     text::SignInMsg,
     views::{self, Layout},
@@ -108,6 +107,7 @@ pub mod sign_out {
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
     pub return_to: Option<String>,
+    pub workspace_return_to: Option<String>,
     pub sign_in_identifier: Option<String>,
     pub sign_in_method: Option<String>,
     pub social_login_error: Option<String>,
@@ -280,9 +280,116 @@ fn refusal(t: SignInMsg, intent: &str, error: &ApiError) -> (StatusCode, &'stati
 /// the pilot's relay where nothing else serves `/api`, so Google comes back to this origin. Its
 /// link takes `data-reload`: the start is a redirect to Google, not a page, so a touch or a hover
 /// must not prefetch it and a click must not fetch it as a page first.
-pub fn workspace(return_to: &str) -> String {
-    let start = crate::site::files::SocialSignIn { provider: "google", step: "start" }.href();
-    format!("{start}?journey=admin&returnTo={}", segment(return_to))
+fn workspace(req: &Req, hint: Option<&str>) -> crate::site::files::WorkspaceStart {
+    let page = hint.and_then(local_target).filter(|to| {
+        let path = to.path().trim_end_matches('/');
+        let mut parts = path.trim_start_matches('/').split('/');
+        let section = parts.next().unwrap_or("");
+        let screen = parts.next();
+        (path.is_empty() || crate::auth::SECTIONS.contains(&section))
+            && !matches!(
+                (section, screen),
+                ("access" | "catalog", Some("sign-in")) | ("access", Some("account-select" | "sign-out"))
+            )
+            && !workspace_resource(path)
+            && req.serves(to)
+    });
+    crate::site::files::WorkspaceStart { back: Back { return_to: Some(page.map_or_else(|| "/".into(), |to| to.to_string())) } }
+}
+
+// Downloads and live streams can have GET handlers without being sign-in landing pages.
+fn workspace_resource(path: &str) -> bool {
+    let segments: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    matches!(
+        segments.as_slice(),
+        [
+            "catalog",
+            "dimensions"
+                | "fields"
+                | "categories"
+                | "components"
+                | "blueprints"
+                | "display-templates"
+                | "reference-types"
+                | "reference-records"
+                | "catalog-items",
+            "live"
+        ] | ["catalog", "jobs", _, "live"]
+            | ["platform", "projections" | "operations-attention", "live"]
+            | ["commerce", "payout-operations", "live"]
+            | ["growth", "google-shopping", "live"]
+            | ["growth", "waitlist", "export"]
+            | ["support", "platform-feedback", "export"]
+            | ["support", "requests", _, "attachments", _]
+    )
+}
+
+fn local_target(text: &str) -> Option<Local> {
+    let local = Local::parse(text)?;
+    if text.contains('#')
+        || local.path().to_ascii_lowercase().contains("%2f")
+        || text
+            .match_indices('%')
+            .any(|(i, _)| !text.as_bytes().get(i + 1..i + 3).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)))
+        || percent_encoding::percent_decode_str(text).any(|b| b == b'\\' || b.is_ascii_control())
+        || text.parse::<Uri>().is_err()
+    {
+        return None;
+    }
+    Some(local)
+}
+
+fn bound_target(text: &str) -> String {
+    local_target(text).map_or_else(|| DEFAULT_SUCCESS.into(), |local| local.to_string())
+}
+
+/// Locally only: send the same fixed start as ingress. Host is for callback URL construction,
+/// not for choosing the journey. Rebuild the query from the typed route, never the raw URI.
+pub(crate) async fn workspace_start(
+    req: Req,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(start): Params<crate::site::files::WorkspaceStart>,
+) -> corten::Result<Relay> {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let path = workspace(&req, start.back.return_to.as_deref()).href();
+    workspace_relay(&caller, &headers, &path, None).await
+}
+
+async fn workspace_relay(caller: &Caller<'_>, headers: &HeaderMap, path: &str, callback: Option<&Req>) -> corten::Result<Relay> {
+    let mut sent = caller.request_unfollowed(crate::api::Method::GET, path, "auth");
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        sent = sent.header(header::HOST, host);
+    }
+    let gateway = |error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY);
+    let res = sent.send().await.map_err(gateway)?;
+    if let Some(req) = callback {
+        let mut markers = res.headers().get_all("x-auth-admin-pilot-workspace").iter();
+        if !(markers.next().is_some_and(|v| v == "1") && markers.next().is_none()) {
+            return platform::auth::social_answer(res, |path| ordinary_target(req, path)).await;
+        }
+    }
+    let status = res.status();
+    let mut kept = HeaderMap::new();
+    for name in [header::CACHE_CONTROL, header::CONTENT_TYPE, header::REFERRER_POLICY] {
+        if let Some(value) = res.headers().get(&name) {
+            kept.insert(name, value.clone());
+        }
+    }
+    if let Some(location) = res.headers().get(header::LOCATION) {
+        let value = if callback.is_some() {
+            bound_target(location.to_str().unwrap_or("/")).parse().map_err(corten::Error::new)?
+        } else {
+            location.clone()
+        };
+        kept.insert(header::LOCATION, value);
+    }
+    if callback.is_some() {
+        for cookie in res.headers().get_all(header::SET_COOKIE) {
+            kept.append(header::SET_COOKIE, cookie.clone());
+        }
+    }
+    Ok(Relay::new(status, kept, Body::from(res.bytes().await.map_err(gateway)?)))
 }
 
 /// Where a path on the site is: the pilot's page when it serves it, admin-web's otherwise.
@@ -328,15 +435,19 @@ fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) 
             req.redirect(&account_select::AccountSelect { back: Back { return_to: Some(return_to.to_owned()) } })?
         }
     };
-    let cleared = secure(config, SetCookie::remove(platform::auth::SELECTION_COOKIE));
-    Ok(res.with_cookie(cleared).with_cookie(secure(config, keep)))
+    Ok(with_auth_cookie(res, config, keep))
+}
+
+fn with_auth_cookie(res: corten::HtmlResponse, config: &Config, keep: SetCookie) -> corten::HtmlResponse {
+    res.with_cookie(secure(config, SetCookie::remove(platform::auth::SELECTION_COOKIE))).with_cookie(secure(config, keep))
 }
 
 fn render(req: &Req, status: StatusCode, screen: &SignInScreen) -> HtmlResult {
     let t: SignInMsg = req.t();
+    let workspace = workspace(req, screen.ask.workspace_return_to.as_deref().or(screen.ask.return_to.as_deref()));
     let page = html! {
         <Layout req={req} viewer={None} title={t.route_sign_in()} head={html! { <meta name="robots" content="noindex"> }}>
-            <views::SignInPage t={t} screen={screen} />
+            <views::SignInPage t={t} screen={screen} workspace={&workspace} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -359,7 +470,7 @@ pub(crate) async fn challenge(
     platform::auth::passkey_challenge(&caller, client, &form).await
 }
 
-/// Google Workspace's start or Google's return, relayed to Auth (`platform::auth::social`).
+/// Shared social relay, including Google's return.
 pub(crate) async fn social(
     req: Req,
     State(config): State<Shared>,
@@ -368,8 +479,17 @@ pub(crate) async fn social(
     Params(route): Params<crate::site::files::SocialSignIn<'_>>,
 ) -> corten::Result<Relay> {
     let caller = config.platform.caller(&headers, config.proto, None);
-    let place = |path: &str| journeyless_refusal(path).or_else(|| destination(&req, path).map(|to| to.to_string()));
+    if route.provider.as_str() == "google" && route.step.as_str() == "callback" {
+        let callback = crate::site::files::SocialSignIn { provider: "google", step: "callback" }.href().to_string();
+        let path = uri.query().map_or_else(|| callback.clone(), |query| format!("{callback}?{query}"));
+        return workspace_relay(&caller, &headers, &path, Some(&req)).await;
+    }
+    let place = |path: &str| ordinary_target(&req, path);
     platform::auth::social(&caller, &headers, route.provider.as_str(), route.step.as_str(), uri.query(), place).await
+}
+
+fn ordinary_target(req: &Req, path: &str) -> Option<String> {
+    journeyless_refusal(path).or_else(|| destination(req, path).map(|to| to.to_string()))
 }
 
 /// The catalog's sign-in: the same page, at the access sign-in's address.
@@ -556,8 +676,30 @@ pub(crate) async fn select(
     let Some(token) = selection_token(&headers) else { return sign_in_again(&req, &back) };
     let caller = config.platform.caller(&headers, config.proto, None);
     let body = json!({ "selectionToken": token, "accountId": form.account_id });
-    match call::<Authenticated>(&caller, client, "/api/auth/account-selection/complete", body).await {
-        Ok(result) => complete(&req, &config, &safe_return_to(back.return_to.as_deref(), DEFAULT_SUCCESS), result),
+    #[derive(serde::Deserialize)]
+    struct Completed {
+        #[serde(flatten)]
+        result: Authenticated,
+        #[serde(rename = "returnTo")]
+        bound: Option<String>,
+    }
+    match call::<Completed>(&caller, client, "/api/auth/account-selection/complete", body).await {
+        Ok(Completed { result, bound }) => {
+            if let Some(path) = bound {
+                if !matches!(result, Authenticated::SessionStarted { .. }) {
+                    return Err(corten::Error::status(StatusCode::BAD_GATEWAY));
+                }
+                let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;
+                let to: Uri = bound_target(&path).parse().map_err(corten::Error::new)?;
+                return Ok(with_auth_cookie(req.redirect(&to)?, &config, keep));
+            }
+            complete(&req, &config, &safe_return_to(back.return_to.as_deref(), DEFAULT_SUCCESS), result)
+        }
+        Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
+            let mut screen = SignInScreen::new(req.t(), Ask::default());
+            screen.error = Some(req.t::<SignInMsg>().social_admin_permission_required());
+            render(&req, StatusCode::FORBIDDEN, &screen)
+        }
         Err(error) => {
             let refused = refusal(req.t(), "account-selection", &error);
             select_render(&req, &caller, client, token, &back, Some(refused)).await

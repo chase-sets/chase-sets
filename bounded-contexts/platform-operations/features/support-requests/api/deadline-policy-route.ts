@@ -17,7 +17,7 @@ import { supportDeadlinePolicy, type SupportDeadlinePolicyValue } from "../domai
 
 function requireAccess(
   c: { get(key: "actor"): SupportApiEnv["Variables"]["actor"] },
-  permission: "support.view" | "support.manage",
+  permission: "support.platform.view" | "support.platform.manage",
 ) {
   const actor = c.get("actor");
   if (!actor) {
@@ -77,7 +77,7 @@ export function createSupportDeadlinePolicyRoutes(policies: PolicyRuntime) {
   const app = new Hono<SupportApiEnv>();
 
   app.get("/", async (c) => {
-    const access = requireAccess(c, "support.view");
+    const access = requireAccess(c, "support.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -98,7 +98,7 @@ export function createSupportDeadlinePolicyRoutes(policies: PolicyRuntime) {
   });
 
   app.get("/:id", async (c) => {
-    const access = requireAccess(c, "support.view");
+    const access = requireAccess(c, "support.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -120,7 +120,7 @@ export function createSupportDeadlinePolicyRoutes(policies: PolicyRuntime) {
   });
 
   app.post("/", async (c) => {
-    const access = requireAccess(c, "support.manage");
+    const access = requireAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -152,7 +152,7 @@ export function createSupportDeadlinePolicyRoutes(policies: PolicyRuntime) {
   });
 
   app.put("/:id", async (c) => {
-    const access = requireAccess(c, "support.manage");
+    const access = requireAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }

@@ -226,7 +226,7 @@ function assertAuthorityRequests(requests) {
 
 // The captured Deploy Staging generation and readiness bodies served through the real
 // selector and observers; `plant` adds marker text to GitHub free-text fields.
-function capturedWorld({ plant = [] } = {}) {
+function capturedWorld({ plant = [], legacyWeb = false } = {}) {
   const { root, deployedHead, intendedHead } = gitRepository("authority-real-");
   const platform = JSON.parse(
     readFileSync(new URL("./fixtures/staging-deploy-generation/captured-platform-deploy.json", import.meta.url)),
@@ -279,8 +279,16 @@ function capturedWorld({ plant = [] } = {}) {
     const parsed = new URL(url);
     if (parsed.pathname === "/api/marketplace/payment-provider-mode")
       return new Response(JSON.stringify(providerMode), { headers: { "content-type": "application/json" } });
-    if (parsed.pathname === "/health/ready")
-      return new Response(readiness.web.body, { headers: { "content-type": "application/json" } });
+    if (parsed.pathname === "/health/ready") {
+      if (legacyWeb) return new Response(readiness.web.body, { headers: { "content-type": "application/json" } });
+      return new Response(readiness.cortenWeb.body, {
+        status: readiness.cortenWeb.httpStatus,
+        headers: {
+          "content-type": readiness.cortenWeb.mediaType,
+          "cache-control": readiness.cortenWeb.cacheControl,
+        },
+      });
+    }
     if (parsed.pathname === "/api/health/ready")
       return new Response(readiness.backend.body, { headers: { "content-type": "application/json" } });
     if (parsed.pathname === "/api/auth/password-sign-in")
@@ -1135,9 +1143,12 @@ describe("staging evidence authority live wiring", () => {
     const result = await new Promise((resolve, reject) => {
       const child = spawn(process.execPath, tokens.slice(1), {
         cwd: fileURLToPath(new URL("..", import.meta.url)),
-        env: Object.fromEntries(
-          ["PATH", "SystemRoot"].filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
-        ),
+        env: {
+          ...Object.fromEntries(
+            ["PATH", "SystemRoot"].filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
+          ),
+          TSX_DISABLE_CACHE: "1",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -1182,6 +1193,16 @@ describe("staging evidence authority live wiring", () => {
     });
     assertAuthorityRequests(world.requests);
     expect(runResult.stdout).toBe(readFileSync(join(world.ioRoot, "receipt.json"), "utf8") + "\n");
+  });
+
+  it("stops before backend readiness or sign-in when the web tier returns the legacy shape", async () => {
+    const world = capturedWorld({ legacyWeb: true });
+    const result = await runWorld(world);
+    expectClosedStop(result, 1, "failed", "readiness-schema-unexpected");
+    expect(world.requests.map(({ url, method }) => `${method} ${new URL(url).origin}${new URL(url).pathname}`)).toEqual(
+      AUTHORITY_REQUESTS.slice(0, -2),
+    );
+    expect(existsSync(join(world.ioRoot, "receipt.json"))).toBe(false);
   });
 
   it.each([
