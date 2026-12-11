@@ -24,6 +24,7 @@ import { createReferenceDataRuntime } from "../../features/reference-data/api/ru
 import { createCatalogScopeRegistryRuntime } from "../../features/scope-registry/api/runtime";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../features/source-observations/api/provider-integration-profile-store";
 import { createSourceObservationRuntime } from "../../features/source-observations/api/runtime";
+import type { SourceObservationBulkJobReader } from "../../features/source-observations/api/route-modules/bulk-review-job-routes";
 import { createScopeSyncBatchRuntime } from "../../features/scope-sync-batches/api/runtime";
 import { createScopeSyncCountRuntime } from "../../features/scope-sync-batches/api/count-runtime";
 import { createCountStore, countAccountSlot } from "../../features/scope-sync-batches/read-model/count-store";
@@ -50,6 +51,7 @@ export type CatalogHostPorts = Readonly<{
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
   catalogAssetStorage?: CatalogAssetStorage;
   sourceObservationTelemetry?: SourceObservationTelemetry;
+  bulkJobReader?: SourceObservationBulkJobReader;
   catalogOperatorAuthority?: CatalogOperatorAuthority;
   catalogMarketObservationRequests?: TcgplayerMarketObservationRequestSource;
 }>;
@@ -70,7 +72,9 @@ export type CatalogServices = Readonly<{
   providerScopeMappings: ReturnType<typeof createProviderScopeMappingRuntime>;
   providerScopeDiscovery: ReturnType<typeof createProviderScopeDiscoveryRuntime>;
   providerIntegrationProfiles: ReturnType<typeof createCatalogProviderIntegrationProfileVersionStore>;
-  sourceObservations: ReturnType<typeof createSourceObservationRuntime>;
+  sourceObservations: ReturnType<typeof createSourceObservationRuntime> & {
+    bulkJobReader?: SourceObservationBulkJobReader;
+  };
   scopeSyncBatches: ReturnType<typeof createScopeSyncBatchRuntime>;
   // Dormant staging count capture; no other environment composes a capture store.
   countCapture: CountCaptureLifecycle | null;
@@ -281,7 +285,9 @@ export function createCatalogServices(
     providerScopeMappings,
     providerScopeDiscovery,
     providerIntegrationProfiles,
-    sourceObservations,
+    sourceObservations: ports.bulkJobReader
+      ? { ...sourceObservations, bulkJobReader: ports.bulkJobReader }
+      : sourceObservations,
     scopeSyncBatches,
     countCapture:
       countEnvironment === "staging"
