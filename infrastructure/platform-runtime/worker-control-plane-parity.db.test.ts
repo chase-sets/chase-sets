@@ -298,7 +298,7 @@ describe.skipIf(parityBinary === undefined)("native worker control plane against
           await secondary.query("SET search_path TO worker_lease_fence_parity, pg_catalog");
           await bootstrapPlatformControlPlane(primary);
           const incumbent = createPostgresPlatformControlPlane({
-            query: (statement, params) => secondary.query(statement, params),
+            query: secondary.query.bind(secondary),
             connect: async () => {
               throw new Error("The incumbent lease operations must use the bound session.");
             },

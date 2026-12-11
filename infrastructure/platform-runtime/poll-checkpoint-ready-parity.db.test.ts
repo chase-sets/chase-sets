@@ -280,12 +280,12 @@ function incumbentOn(writer: PgPoolClient, beforeCommit: () => Promise<void>, sc
   const bound: PgTransactionalPool = {
     query: (sql, parameters) => writer.query(sql, parameters),
     connect: async () => ({
-      query: async (sql, parameters) => {
+      query: async <Row = Record<string, unknown>>(sql: string, parameters?: readonly unknown[]) => {
         if (sql === "COMMIT") {
           await beforeCommit();
           if (scenario === "rollback") await writer.query("INSERT INTO fixture_deferred_child VALUES (1)");
         }
-        return writer.query(sql, parameters);
+        return writer.query<Row>(sql, parameters);
       },
       release: () => {},
     }),
