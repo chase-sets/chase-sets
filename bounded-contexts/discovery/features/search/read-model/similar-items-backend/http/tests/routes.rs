@@ -25,12 +25,24 @@ impl SimilarRead for Fixture {
                 match key {
                     "missing" => Ok(vec![]),
                     "bad" => Err(ReadError::Invalid),
+                    "source-error" => Err(ReadError::Query),
                     "row" => Ok(vec![json!({"private": "do not disclose"})]),
+                    "peer-error" => Ok(vec![json!({
+                        "catalog_item_id":"failing-peer-read", "category_slugs":["games"], "search_embedding":"[1]"
+                    })]),
                     _ => Ok(vec![json!({
                         "catalog_item_id":"source", "category_slugs":["games"], "search_embedding":"[1]"
                     })]),
                 }
             }
+            Select::Semantic {
+                id: "failing-peer-read",
+                ..
+            }
+            | Select::Category {
+                id: "failing-peer-read",
+                ..
+            } => Err(ReadError::Query),
             Select::Semantic { candidates, .. } => {
                 calls.push(format!("semantic:{candidates}"));
                 Ok(vec![])
@@ -211,6 +223,26 @@ async fn literal_suggest_item_page_and_nested_similar_coexist() {
         *read.0.lock().unwrap(),
         ["item:a/b", "source:a/b", "category:2"]
     );
+}
+
+#[tokio::test]
+async fn query_failures_at_any_stage_are_not_cached_or_reported_as_misses() {
+    for (key, semantic) in [
+        ("source-error", false),
+        ("peer-error", true),
+        ("peer-error", false),
+    ] {
+        let app = detached_app(Fixture::default(), str::cmp, semantic).router();
+        let (status, cache, bytes) = send(&app, "GET", &format!("{key}/similar"), false).await;
+        assert_eq!(
+            (status, cache.as_str()),
+            (StatusCode::INTERNAL_SERVER_ERROR, PRIVATE)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"error":{"code":"internal_error","message":"Internal server error."}})
+        );
+    }
 }
 
 #[tokio::test]

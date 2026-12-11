@@ -1,14 +1,13 @@
 //! Detached public similar-items route. Only the host selects the reader and semantic setting.
 use std::{cmp::Ordering, convert::Infallible, sync::Arc, time::Duration};
 
-use chase_sets_discovery_similar_items::{Request, SimilarRead, read};
+use chase_sets_discovery_similar_items::{ReadError, Request, Select, SimilarRead, read};
 use corten::answer::Anonymous;
 use corten::extract::FromRequestParts;
 use corten::http::{StatusCode, request::Parts};
 use corten::json::Raw;
 use corten::prelude::get;
 use corten::{App, Json, JsonError, Public, Route, Routes};
-use serde_json::json;
 
 #[path = "../../../../../item-detail/api/hono_decode.rs"]
 mod hono_decode;
@@ -21,6 +20,17 @@ struct Marketplace;
 #[route("/api/marketplace/items/{id}/similar")]
 struct SimilarItems<'a> {
     id: &'a str,
+}
+
+// The detached HTTP contract must not turn a failed lookup into a cacheable
+// empty result or a 404. Preserve empty successful reads, but make all port
+// errors fatal to the backend's otherwise best-effort ranking operation.
+struct HttpRead<R>(R);
+
+impl<R: SimilarRead> SimilarRead for HttpRead<R> {
+    async fn rows(&self, select: Select<'_>) -> Result<Vec<serde_json::Value>, ReadError> {
+        self.0.rows(select).await.map_err(|_| ReadError::Invalid)
+    }
 }
 
 pub fn detached_app(
@@ -37,7 +47,7 @@ pub fn mount_similar_items(
     collate: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
     semantic: bool,
 ) -> App {
-    let reader = Arc::new(reader);
+    let reader = Arc::new(HttpRead(reader));
     let collate = Arc::new(collate);
     app.api::<Marketplace>(|api| {
         api.route::<SimilarItems<'_>>(get(move |input: Input| {
@@ -50,17 +60,7 @@ pub fn mount_similar_items(
                     semantic,
                 };
                 let reply = read(reader.as_ref(), &request, |a, b| collate(a, b)).await;
-                let result: Result<_, JsonError> = match reply {
-                    Ok(reply) if reply["status"] == 200 => Ok(Json(raw(&reply["body"]))),
-                    Ok(reply) if reply["status"] == 404 => Err(Json(raw(&reply["body"]))
-                        .with_status(StatusCode::NOT_FOUND)
-                        .into()),
-                    _ => Err(Json(raw(&json!({"error": {
-                        "code": "internal_error", "message": "Internal server error."
-                    }})))
-                    .with_status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .into()),
-                };
+                let result = reply.map_err(|_| internal_error()).and_then(wire_reply);
                 Public::new(Duration::from_secs(60), result)
                     .stale_while_revalidate(Duration::from_secs(300))
             }
@@ -68,8 +68,26 @@ pub fn mount_similar_items(
     })
 }
 
-fn raw(value: &serde_json::Value) -> Raw {
-    Raw::new(serde_json::to_vec(value).expect("JSON value")).expect("serialized JSON")
+fn wire_reply(reply: serde_json::Value) -> Result<Json<Raw>, JsonError> {
+    let body = serde_json::to_vec(&reply["body"])
+        .ok()
+        .and_then(|bytes| Raw::new(bytes).ok())
+        .ok_or_else(internal_error)?;
+    match reply["status"].as_u64() {
+        Some(200) => Ok(Json(body)),
+        Some(404) => Err(Json(body).with_status(StatusCode::NOT_FOUND).into()),
+        _ => Err(internal_error()),
+    }
+}
+
+fn internal_error() -> JsonError {
+    let body = Raw::new(
+        br#"{"error":{"code":"internal_error","message":"Internal server error."}}"#.as_slice(),
+    )
+    .expect("static JSON error");
+    Json(body)
+        .with_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .into()
 }
 
 struct Input {

@@ -8,9 +8,9 @@ opens a connection, enables a driver, or installs a production route.
 The route and the item page compile the same Discovery Hono segment decoder.
 Query extraction gives the first literal `limit` precedence over encoded
 spellings, decodes plus as space, and delegates decimal-prefix parsing and
-clamping to the backend. The backend retains Hono's query-failure fallback
-(e.g. missing source); errors returned by the backend produce a fixed JSON
-500 without diagnostics.
+clamping to the backend. Unlike the incumbent's best-effort SQL fallback,
+the HTTP adapter treats a failed read at any stage as a fixed JSON 500,
+without diagnostics. An empty successful source lookup remains a JSON 404.
 
 For anonymous successes Hono and Corten both send
 `public, max-age=60, stale-while-revalidate=300`. Corten keeps
