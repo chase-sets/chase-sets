@@ -71,26 +71,28 @@ pub struct CountLedgerAppend<'a> {
     event_id: String,
     slot: &'a str,
     kind: &'static str,
-    quote_id: &'a str,
+    quote_id: Option<&'a str>,
     query_key: Option<&'a str>,
     debit_id: Option<&'a str>,
+    scope_id: Option<&'a str>,
+    count_kind: Option<&'a str>,
     payload: &'a RawValue,
     recorded_at: String,
 }
 
 impl CountLedgerAppend<'_> {
     /// Values in SQL order. A typed driver must bind the last two as JSONB
-    /// and timestamptz. These four event kinds leave scope/kind null.
+    /// and timestamptz. Only debit events bind the target scope and count kind.
     pub fn bindings(&self) -> [Option<&str>; 10] {
         [
             Some(&self.event_id),
             Some(self.slot),
             Some(self.kind),
-            Some(self.quote_id),
+            self.quote_id,
             self.query_key,
             self.debit_id,
-            None,
-            None,
+            self.scope_id,
+            self.count_kind,
             Some(self.payload.get()),
             Some(&self.recorded_at),
         ]
@@ -131,6 +133,7 @@ pub trait CountLedgerWriteTransaction<E> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CountLedgerOperationError<E> {
     Refused,
+    PeriodCap(Box<crate::CountPeriodDecision>),
     Storage(E),
 }
 
@@ -250,7 +253,7 @@ async fn record<E>(
     .await
 }
 
-fn valid_result(result: &RawValue, key: &str, debit_id: &str, now_ms: i64) -> bool {
+pub(crate) fn valid_result(result: &RawValue, key: &str, debit_id: &str, now_ms: i64) -> bool {
     if let Some((_, evidence)) = complete_evidence(result) {
         let at = string(evidence["observedAt"]).and_then(|value| instant_millis(&value));
         let expires = string(evidence["expiresAt"]).and_then(|value| instant_millis(&value));
@@ -318,11 +321,11 @@ async fn close<E>(
     append(tx, slot, "allocation-ended", quote_id, None, None, &end).await
 }
 
-fn key<'a>(slot: &'a CountAccountSlot, quote_id: &'a str) -> CountLedgerQuoteKey<'a> {
+pub(crate) fn key<'a>(slot: &'a CountAccountSlot, quote_id: &'a str) -> CountLedgerQuoteKey<'a> {
     CountLedgerQuoteKey([slot.binding(), quote_id])
 }
 
-async fn lock<E>(
+pub(crate) async fn lock<E>(
     tx: &mut impl CountLedgerWriteTransaction<E>,
     slot: &CountAccountSlot,
 ) -> Result<(), CountLedgerOperationError<E>> {
@@ -331,7 +334,7 @@ async fn lock<E>(
         .map_err(CountLedgerOperationError::Storage)
 }
 
-async fn load<E>(
+pub(crate) async fn load<E>(
     tx: &mut impl CountLedgerWriteTransaction<E>,
     slot: &CountAccountSlot,
     quote_id: &str,
@@ -350,6 +353,39 @@ async fn append<E>(
     debit_id: Option<&str>,
     payload: &RawValue,
 ) -> Result<(), CountLedgerOperationError<E>> {
+    append_event(
+        tx,
+        slot,
+        kind,
+        Some(quote_id),
+        EventKeys {
+            query_key,
+            debit_id,
+            scope_id: None,
+            count_kind: None,
+        },
+        payload,
+    )
+    .await
+    .map(drop)
+}
+
+#[derive(Default)]
+pub(crate) struct EventKeys<'a> {
+    pub(crate) query_key: Option<&'a str>,
+    pub(crate) debit_id: Option<&'a str>,
+    pub(crate) scope_id: Option<&'a str>,
+    pub(crate) count_kind: Option<&'a str>,
+}
+
+pub(crate) async fn append_event<E>(
+    tx: &mut impl CountLedgerWriteTransaction<E>,
+    slot: &CountAccountSlot,
+    kind: &'static str,
+    quote_id: Option<&str>,
+    keys: EventKeys<'_>,
+    payload: &RawValue,
+) -> Result<String, CountLedgerOperationError<E>> {
     let stamp = tx
         .new_event_stamp()
         .map_err(CountLedgerOperationError::Storage)?;
@@ -357,26 +393,33 @@ async fn append<E>(
         return Err(QuoteRefused.into());
     }
     let recorded_at = utc_millis_iso(stamp.now_unix_ms).ok_or(QuoteRefused)?;
+    let id = stamp.event_id.clone();
     tx.append_count_event(CountLedgerAppend {
         event_id: stamp.event_id,
         slot: slot.binding(),
         kind,
         quote_id,
-        query_key,
-        debit_id,
+        query_key: keys.query_key,
+        debit_id: keys.debit_id,
+        scope_id: keys.scope_id,
+        count_kind: keys.count_kind,
         payload,
         recorded_at,
     })
     .await
-    .map_err(CountLedgerOperationError::Storage)
+    .map_err(CountLedgerOperationError::Storage)?;
+    Ok(id)
 }
 
-async fn finish<E>(
+pub(crate) async fn finish<T, E>(
     tx: impl CountLedgerWriteTransaction<E>,
-    result: Result<(), CountLedgerOperationError<E>>,
-) -> Result<(), CountLedgerWriteError<E>> {
+    result: Result<T, CountLedgerOperationError<E>>,
+) -> Result<T, CountLedgerWriteError<E>> {
     match result {
-        Ok(()) => tx.commit().await.map_err(CountLedgerWriteError::Commit),
+        Ok(value) => {
+            tx.commit().await.map_err(CountLedgerWriteError::Commit)?;
+            Ok(value)
+        }
         Err(operation) => match tx.rollback().await {
             Ok(()) => Err(CountLedgerWriteError::Operation(operation)),
             Err(error) => Err(CountLedgerWriteError::Rollback { operation, error }),

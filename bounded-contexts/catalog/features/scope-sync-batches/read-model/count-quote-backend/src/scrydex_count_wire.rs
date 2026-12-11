@@ -24,6 +24,7 @@ pub enum ScrydexCountKind {
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct ScrydexCountRequest {
+    kind: ScrydexCountKind,
     path: String,
     query: Vec<(&'static str, String)>,
 }
@@ -69,7 +70,11 @@ impl ScrydexCountRequest {
                 format!("expansions/{}/sealed", encode_component(parent))
             }
         };
-        Some(Self { path, query })
+        Some(Self { kind, path, query })
+    }
+
+    pub(crate) fn kind(&self) -> ScrydexCountKind {
+        self.kind
     }
 
     pub fn path(&self) -> &str {

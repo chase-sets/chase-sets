@@ -6,13 +6,15 @@ use serde_json::{
 };
 
 use crate::{
-    CountAccountSlot, QuoteId, QuoteOwner, ReadRetainedQuoteError, RetainedQuoteReads,
+    CountAccountSlot, ObservedCountAuthority, QuoteId, QuoteOwner, ReadRetainedQuoteError,
+    RetainedQuoteReads,
+    billing_period::{BillingPeriod, PeriodSnapshot, billing_period},
     count_fingerprint,
     fingerprint::{Fields, canonical_object},
     read_retained_quote,
     schema::{
-        complete_evidence, count_query, hex64, instant, instant_millis, nonempty, one_of, shape,
-        string, valid_uuid,
+        complete_evidence, count_query, hex64, instant_millis, nonempty, one_of, shape, string,
+        valid_uuid,
     },
 };
 
@@ -43,17 +45,17 @@ LEFT JOIN catalog_scope_sync_count_history r ON r.debit_id=d.event_id AND r.even
 WHERE d.account_slot=$1 AND d.quote_id=$2 AND d.event_kind='debit' ORDER BY d.position LIMIT $3";
 
 const MAX_DEBITS: usize = 10_000;
-const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const USAGE_LAG_MS: i64 = 1_800_000;
-const ALLOCATION_WINDOW_MS: i64 = 1_800_000;
+pub(crate) const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub(crate) const USAGE_LAG_MS: i64 = 1_800_000;
+pub(crate) const ALLOCATION_WINDOW_MS: i64 = 1_800_000;
 const USAGE_FRESHNESS_MS: i64 = 900_000;
 
-pub struct UsageSnapshotQuery<'a>(&'a str);
-pub struct UsageTotalsQuery<'a>(&'a str, Option<i64>);
-pub struct PreparationAllocationsQuery<'a>(&'a str, AllocationScope<'a>);
+pub struct UsageSnapshotQuery<'a>(pub(crate) &'a str);
+pub struct UsageTotalsQuery<'a>(pub(crate) &'a str, pub(crate) Option<i64>);
+pub struct PreparationAllocationsQuery<'a>(pub(crate) &'a str, pub(crate) AllocationScope<'a>);
 pub struct PreparationDebitsQuery<'a>(&'a str, QuoteId<'a>);
 
-enum AllocationScope<'a> {
+pub(crate) enum AllocationScope<'a> {
     Recent(i64),
     Quote(QuoteId<'a>),
 }
@@ -133,6 +135,72 @@ pub trait PreparationReads: RetainedQuoteReads {
         &mut self,
         query: PreparationDebitsQuery<'_>,
     ) -> impl Future<Output = Result<Vec<PreparationDebitRow>, Self::Error>> + Send;
+}
+
+/// The three retained usage ledger reads, without quote or write authority.
+pub trait CountUsageReads<E> {
+    fn retained_usage_snapshot(
+        &mut self,
+        query: UsageSnapshotQuery<'_>,
+    ) -> impl Future<Output = Result<Option<Box<RawValue>>, E>> + Send;
+
+    fn retained_usage_totals(
+        &mut self,
+        query: UsageTotalsQuery<'_>,
+    ) -> impl Future<Output = Result<Option<UsageTotals>, E>> + Send;
+
+    fn retained_recent_allocations(
+        &mut self,
+        query: PreparationAllocationsQuery<'_>,
+    ) -> impl Future<Output = Result<Vec<AllocationRow>, E>> + Send;
+}
+
+impl<R: PreparationReads> CountUsageReads<R::Error> for R {
+    fn retained_usage_snapshot(
+        &mut self,
+        query: UsageSnapshotQuery<'_>,
+    ) -> impl Future<Output = Result<Option<Box<RawValue>>, R::Error>> + Send {
+        self.usage_snapshot(query)
+    }
+
+    fn retained_usage_totals(
+        &mut self,
+        query: UsageTotalsQuery<'_>,
+    ) -> impl Future<Output = Result<Option<UsageTotals>, R::Error>> + Send {
+        self.usage_totals(query)
+    }
+
+    fn retained_recent_allocations(
+        &mut self,
+        query: PreparationAllocationsQuery<'_>,
+    ) -> impl Future<Output = Result<Vec<AllocationRow>, R::Error>> + Send {
+        self.allocations(query)
+    }
+}
+
+/// The incumbent authority result: missing or unusable evidence is unknown,
+/// while known exhausted/overcommitted usage is allowed with zero headroom.
+/// This read is not an admission; a future debit must recheck under its lock.
+pub async fn read_retained_count_authority<E, R: CountUsageReads<E>>(
+    reads: &mut R,
+    slot: &CountAccountSlot,
+    now_ms: impl FnOnce() -> i64,
+) -> Result<ObservedCountAuthority, ReadRetainedQuoteError<E>> {
+    let ledger = read_usage_ledger(reads, slot, || Some(now_ms())).await?;
+    let usage = ledger.payload.as_deref().and_then(usage_snapshot);
+    let nil = from_str("null")?;
+    let headroom = usable_headroom(
+        usage.as_ref(),
+        ledger.totals.as_ref(),
+        &ledger.recent,
+        ledger.at_millis,
+    )
+    .map(|available| available as u32);
+    Ok(ObservedCountAuthority {
+        fingerprint: count_fingerprint(usage.as_ref().map_or(nil, |snapshot| snapshot.raw))?,
+        headroom,
+        allowed: headroom.is_some(),
+    })
 }
 
 /// A staging-only read of an owned quote. The clock supplies the store's
@@ -239,20 +307,20 @@ pub(crate) async fn read_planning_headroom<R: PreparationReads>(
     })())
 }
 
-async fn read_usage_ledger<R: PreparationReads>(
+async fn read_usage_ledger<E, R: CountUsageReads<E>>(
     reads: &mut R,
     slot: &CountAccountSlot,
     after_usage: impl FnOnce() -> Option<i64>,
-) -> Result<UsageLedger, ReadRetainedQuoteError<R::Error>> {
+) -> Result<UsageLedger, ReadRetainedQuoteError<E>> {
     let slot = slot.binding();
     let raw_usage = reads
-        .usage_snapshot(UsageSnapshotQuery(slot))
+        .retained_usage_snapshot(UsageSnapshotQuery(slot))
         .await
         .map_err(ReadRetainedQuoteError::Store)?;
     let at_millis = after_usage().ok_or(ReadRetainedQuoteError::InvalidProjection)?;
     let usage = raw_usage.as_deref().and_then(usage_snapshot);
     let totals = reads
-        .usage_totals(UsageTotalsQuery(
+        .retained_usage_totals(UsageTotalsQuery(
             slot,
             usage
                 .as_ref()
@@ -262,7 +330,7 @@ async fn read_usage_ledger<R: PreparationReads>(
         .await
         .map_err(ReadRetainedQuoteError::Store)?;
     let recent = reads
-        .allocations(PreparationAllocationsQuery(
+        .retained_recent_allocations(PreparationAllocationsQuery(
             slot,
             AllocationScope::Recent(
                 at_millis
@@ -280,16 +348,28 @@ async fn read_usage_ledger<R: PreparationReads>(
     })
 }
 
-struct Usage<'a> {
-    raw: &'a RawValue,
+pub(crate) struct Usage<'a> {
+    pub(crate) raw: &'a RawValue,
     observed_at: Option<String>,
-    observed_millis: Option<i64>,
+    pub(crate) observed_millis: Option<i64>,
     remaining: Option<u64>,
     total: Option<u64>,
     checked: bool,
+    period: Option<BillingPeriod>,
 }
 
-fn bounded_integer(raw: &RawValue, min: u64, max: u64) -> Option<u64> {
+impl Usage<'_> {
+    pub(crate) fn into_period_snapshot(self) -> PeriodSnapshot {
+        PeriodSnapshot {
+            allowance: self.total.filter(|_| self.checked),
+            balance: self.remaining,
+            observed_at: self.observed_at,
+            period: self.period,
+        }
+    }
+}
+
+pub(crate) fn bounded_integer(raw: &RawValue, min: u64, max: u64) -> Option<u64> {
     let value: f64 = raw.get().parse().ok()?;
     (value.fract() == 0.0 && value >= min as f64 && value <= max as f64).then_some(value as u64)
 }
@@ -302,20 +382,7 @@ fn nullable_credits(raw: &RawValue) -> Option<Option<u64>> {
     }
 }
 
-fn billing_period(raw: &RawValue) -> bool {
-    raw.get() == "null"
-        || from_str::<Fields<'_>>(raw.get()).is_ok_and(|fields| {
-            shape(
-                &fields,
-                &["startsAt", "endsAt", "overageCreditsConsumed"],
-                &[],
-            ) && instant(fields["startsAt"])
-                && instant(fields["endsAt"])
-                && bounded_integer(fields["overageCreditsConsumed"], 0, SAFE_INTEGER).is_some()
-        })
-}
-
-fn usage_snapshot(raw: &RawValue) -> Option<Usage<'_>> {
+pub(crate) fn usage_snapshot(raw: &RawValue) -> Option<Usage<'_>> {
     let fields: Fields<'_> = from_str(raw.get()).ok()?;
     if !shape(
         &fields,
@@ -329,10 +396,7 @@ fn usage_snapshot(raw: &RawValue) -> Option<Usage<'_>> {
     ) || !one_of(
         fields["attemptState"],
         &["checked", "unavailable", "not-configured"],
-    ) || !fields
-        .get("billingPeriod")
-        .is_none_or(|period| billing_period(period))
-    {
+    ) {
         return None;
     }
     let observed = fields["observedAt"];
@@ -350,22 +414,29 @@ fn usage_snapshot(raw: &RawValue) -> Option<Usage<'_>> {
         remaining: nullable_credits(fields["remainingCredits"])?,
         total: nullable_credits(fields["totalCredits"])?,
         checked: one_of(fields["attemptState"], &["checked"]),
+        period: match fields
+            .get("billingPeriod")
+            .filter(|raw| raw.get() != "null")
+        {
+            Some(raw) => Some(billing_period(raw)?),
+            None => None,
+        },
     })
 }
 
-struct Allocation<'a> {
+pub(crate) struct Allocation<'a> {
     row: &'a AllocationRow,
-    planned: u64,
+    pub(crate) planned: u64,
     expiry: i64,
 }
 
 impl Allocation<'_> {
-    fn active(&self, at: i64) -> bool {
+    pub(crate) fn active(&self, at: i64) -> bool {
         self.row.ended_at.is_none() && self.expiry >= at
     }
 }
 
-fn valid_allocation(row: &AllocationRow) -> Option<Allocation<'_>> {
+pub(crate) fn valid_allocation(row: &AllocationRow) -> Option<Allocation<'_>> {
     let fields: Fields<'_> = from_str(row.payload.get()).ok()?;
     if row.quote_id.as_deref().is_none_or(str::is_empty)
         || row.converted > SAFE_INTEGER
@@ -408,6 +479,15 @@ fn usable_headroom(
     recent: &[AllocationRow],
     at_millis: i64,
 ) -> Option<u64> {
+    signed_headroom(usage, totals, recent, at_millis).map(|net| net.max(0) as u64)
+}
+
+pub(crate) fn signed_headroom(
+    usage: Option<&Usage<'_>>,
+    totals: Option<&UsageTotals>,
+    recent: &[AllocationRow],
+    at_millis: i64,
+) -> Option<i128> {
     let usage = usage?;
     let age = at_millis.checked_sub(usage.observed_millis?)?;
     let remaining = usage.remaining?;
@@ -431,7 +511,7 @@ fn usable_headroom(
         Some(sum + u128::from(remaining))
     })?;
     let committed = u128::from(totals.debits) + u128::from(totals.reserved) + held;
-    Some(u128::from(remaining).saturating_sub(committed) as u64)
+    Some(i128::from(remaining) - i128::try_from(committed).ok()?)
 }
 
 fn admission(rows: &[AllocationRow], at: i64) -> Value {
