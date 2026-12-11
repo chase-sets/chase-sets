@@ -95,6 +95,7 @@
     "bounded-contexts/catalog/features/source-observations/api/source-observation-promotion-reference-hierarchy.ts",
     "bounded-contexts/catalog/features/source-observations/api/source-observation-sealed-request-answer.ts",
     "bounded-contexts/catalog/features/source-observations/api/source-observation-set-name-requests.ts",
+    "bounded-contexts/catalog/features/source-observations/api/sync-run-linked-read-parity.test-support.ts",
     "bounded-contexts/catalog/features/source-observations/read-model/catalog-merge-candidate-projection.ts",
     "bounded-contexts/catalog/features/source-observations/read-model/integration-scope-summary.ts",
     "bounded-contexts/catalog/features/source-observations/read-model/projection.ts",
