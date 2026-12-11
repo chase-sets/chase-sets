@@ -1,4 +1,7 @@
-import { isAbsolute } from "node:path";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
@@ -11,20 +14,33 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createCertificates,
+  startSentinel,
+  startTlsProxy,
+} from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { t } from "@chase-sets/localization";
 import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { module as discoveryModule } from "../../../index";
 import { discoveryItemDetailRoutes } from "../api/route";
+import {
+  itemPageFixtureCaPath,
+  itemPageReadTables,
+  withNativeItemPageProbe,
+} from "./item-page-native-parity.test-support";
 import { readRustItemPageFixture } from "./item-page-parity.test-support";
 import { getDiscoveryItemDetail } from "./queries";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const parityBinary = process.env.DISCOVERY_ITEM_PAGE_PARITY_BINARY;
+const nativeBinary = process.env.DISCOVERY_ITEM_PAGE_NATIVE_PARITY_BINARY;
 if (!databaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for item-detail market DB tests in CI.");
 }
-if (parityBinary !== undefined && (!databaseUrl || !isAbsolute(parityBinary))) {
-  throw new Error("Item-page parity requires a disposable fixture and an absolute binary path.");
+for (const binary of [parityBinary, nativeBinary]) {
+  if (binary !== undefined && (!databaseUrl || !isAbsolute(binary))) {
+    throw new Error("Item-page parity requires a disposable fixture and an absolute binary path.");
+  }
 }
 const describeDb = databaseUrl ? describe : describe.skip;
 
@@ -57,11 +73,13 @@ async function requireItemPageParityDatabase(connection: string) {
 
 describeDb("Discovery item-detail market ordering and product facts on Postgres", () => {
   let pool: PgTransactionalPool;
+  let discoveryUrl: string;
 
   beforeAll(async () => {
-    if (parityBinary !== undefined) await requireItemPageParityDatabase(databaseUrl!);
+    if (parityBinary !== undefined || nativeBinary !== undefined) await requireItemPageParityDatabase(databaseUrl!);
     const urls = createMultiContextTestDatabaseUrls(databaseUrl!, ["discovery"], "item_detail_market");
     await ensureMultiContextTestDatabases(databaseUrl!, urls);
+    discoveryUrl = urls.discovery;
     pool = createMultiContextTestPools(urls).discovery;
   });
 
@@ -155,63 +173,73 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
     expect(detail?.market_product_listings).toEqual([]);
   });
 
+  async function seedPublicItemPages() {
+    await seedMarket();
+    await pool.query(`
+      INSERT INTO discovery_item_detail_pages (catalog_item_id, slug, title, status, product_schema)
+      VALUES ('cat_empty', 'empty-item', 'Empty item', 'published', '{}'::jsonb),
+             ('cat_precision', 'precision-item', 'Precision item', 'published', '{}'::jsonb);
+      INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug)
+      VALUES ('item', 'retired-item', 'cat_retired', 'market-item');
+      INSERT INTO discovery_item_detail_product_contents
+        (line_id, container_catalog_item_id, contained_catalog_item_id, quantity, content_type_id,
+         content_type_display_name, inclusion_policy_id, inclusion_policy_display_name, resolved_fact_hash)
+      VALUES ('line_contains', 'cat_market', 'cat_empty', 2, 'card',
+              '{"defaultLocale":"en","values":{"en":"Card"}}'::jsonb, NULL, NULL, 'fixture-a'),
+             ('line_included', 'cat_empty', 'cat_market', NULL, 'bonus',
+              '{"values":{"ja":"Bonus"}}'::jsonb, 'included',
+              '{"defaultLocale":"en","values":{"en":"Included"}}'::jsonb, 'fixture-b');
+      INSERT INTO discovery_market_listings
+        (listing_id, listing_slug, product_slug, account_id, inventory_item_id, catalog_catalog_item_id,
+         product_id, item_title, price_amount, price_currency_code, listing_stream_version, quantity_cap,
+         supply_total_quantity, active_held_quantity, product_measure_snapshot, status, created_at)
+      VALUES ('listing_z', 'precision-z', 'precision-item', 'acc_seller', 'inv_precision_z', 'cat_precision',
+              'product_precision_z', 'Precision item', '2.00', 'USD', 1, 1, 1, 0, '{}'::jsonb, 'active',
+              '1969-12-31T23:59:59.999100Z'),
+             ('listing_a', 'precision-a', 'precision-item', 'acc_seller', 'inv_precision_a', 'cat_precision',
+              'product_precision_a', 'Precision item', '2.00', 'USD', 1, 1, 1, 0, '{}'::jsonb, 'active',
+              '1969-12-31T23:59:59.999900Z');
+      INSERT INTO discovery_offer_demand_matches
+        (offer_id, buyer_account_id, catalog_catalog_item_id, product_id, item_title, price_amount,
+         price_currency_code, offer_stream_version, quantity_requested, status, created_at)
+      VALUES ('offer_z', 'acc_buyer', 'cat_precision', 'product_precision_z', 'Precision item', '2.00',
+              'USD', 1, 1, 'submitted', '1969-12-31T23:59:59.999100Z'),
+             ('offer_a', 'acc_buyer', 'cat_precision', 'product_precision_a', 'Precision item', '2.00',
+              'USD', 1, 1, 'submitted', '1969-12-31T23:59:59.999900Z');
+    `);
+  }
+
+  function publicItemApp() {
+    return new Hono<AuthenticatedApiEnv>().route(
+      "/api/marketplace/items",
+      discoveryItemDetailRoutes({
+        getItemDetail: (reference) => getDiscoveryItemDetail(pool, reference),
+        getSellerOverlay: () => {
+          throw new Error("Public item parity must not use the seller overlay.");
+        },
+        findSimilarItems: () => {
+          throw new Error("Public item parity must not read suggestions.");
+        },
+        projectors: [],
+      }),
+    );
+  }
+
+  const publicFixtures = [
+    { itemReference: "market-item", catalogItemId: "cat_market" },
+    { itemReference: "cat_market", catalogItemId: "cat_market" },
+    { itemReference: "retired-item", catalogItemId: "cat_market" },
+    { itemReference: "empty-item", catalogItemId: "cat_empty" },
+    { itemReference: "precision-item", catalogItemId: "cat_precision" },
+    { itemReference: "missing'--", catalogItemId: null },
+  ] as const;
+
   it.skipIf(parityBinary === undefined)(
     "matches the mounted public item page with the Rust projection on disposable Postgres",
     async () => {
-      await seedMarket();
-      await pool.query(`
-        INSERT INTO discovery_item_detail_pages (catalog_item_id, slug, title, status, product_schema)
-        VALUES ('cat_empty', 'empty-item', 'Empty item', 'published', '{}'::jsonb),
-               ('cat_precision', 'precision-item', 'Precision item', 'published', '{}'::jsonb);
-        INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug)
-        VALUES ('item', 'retired-item', 'cat_retired', 'market-item');
-        INSERT INTO discovery_item_detail_product_contents
-          (line_id, container_catalog_item_id, contained_catalog_item_id, quantity, content_type_id,
-           content_type_display_name, inclusion_policy_id, inclusion_policy_display_name, resolved_fact_hash)
-        VALUES ('line_contains', 'cat_market', 'cat_empty', 2, 'card',
-                '{"defaultLocale":"en","values":{"en":"Card"}}'::jsonb, NULL, NULL, 'fixture-a'),
-               ('line_included', 'cat_empty', 'cat_market', NULL, 'bonus',
-                '{"values":{"ja":"Bonus"}}'::jsonb, 'included',
-                '{"defaultLocale":"en","values":{"en":"Included"}}'::jsonb, 'fixture-b');
-        INSERT INTO discovery_market_listings
-          (listing_id, listing_slug, product_slug, account_id, inventory_item_id, catalog_catalog_item_id,
-           product_id, item_title, price_amount, price_currency_code, listing_stream_version, quantity_cap,
-           supply_total_quantity, active_held_quantity, product_measure_snapshot, status, created_at)
-        VALUES ('listing_z', 'precision-z', 'precision-item', 'acc_seller', 'inv_precision_z', 'cat_precision',
-                'product_precision_z', 'Precision item', '2.00', 'USD', 1, 1, 1, 0, '{}'::jsonb, 'active',
-                '1969-12-31T23:59:59.999100Z'),
-               ('listing_a', 'precision-a', 'precision-item', 'acc_seller', 'inv_precision_a', 'cat_precision',
-                'product_precision_a', 'Precision item', '2.00', 'USD', 1, 1, 1, 0, '{}'::jsonb, 'active',
-                '1969-12-31T23:59:59.999900Z');
-        INSERT INTO discovery_offer_demand_matches
-          (offer_id, buyer_account_id, catalog_catalog_item_id, product_id, item_title, price_amount,
-           price_currency_code, offer_stream_version, quantity_requested, status, created_at)
-        VALUES ('offer_z', 'acc_buyer', 'cat_precision', 'product_precision_z', 'Precision item', '2.00',
-                'USD', 1, 1, 'submitted', '1969-12-31T23:59:59.999100Z'),
-               ('offer_a', 'acc_buyer', 'cat_precision', 'product_precision_a', 'Precision item', '2.00',
-                'USD', 1, 1, 'submitted', '1969-12-31T23:59:59.999900Z');
-      `);
-      const app = new Hono<AuthenticatedApiEnv>().route(
-        "/api/marketplace/items",
-        discoveryItemDetailRoutes({
-          getItemDetail: (reference) => getDiscoveryItemDetail(pool, reference),
-          getSellerOverlay: () => {
-            throw new Error("Public item parity must not use the seller overlay.");
-          },
-          findSimilarItems: () => {
-            throw new Error("Public item parity must not read suggestions.");
-          },
-          projectors: [],
-        }),
-      );
-      const fixtures = [
-        { itemReference: "market-item", catalogItemId: "cat_market" },
-        { itemReference: "cat_market", catalogItemId: "cat_market" },
-        { itemReference: "retired-item", catalogItemId: "cat_market" },
-        { itemReference: "empty-item", catalogItemId: "cat_empty" },
-        { itemReference: "precision-item", catalogItemId: "cat_precision" },
-        { itemReference: "missing'--", catalogItemId: null },
-      ] as const;
+      await seedPublicItemPages();
+      const app = publicItemApp();
+      const fixtures = publicFixtures;
       for (const fixture of fixtures) {
         const response = await app.request(`/api/marketplace/items/${encodeURIComponent(fixture.itemReference)}`);
         const incumbent: unknown = await response.json();
@@ -247,5 +275,79 @@ describeDb("Discovery item-detail market ordering and product facts on Postgres"
       }
     },
     60_000,
+  );
+
+  it.skipIf(nativeBinary === undefined)(
+    "matches the mounted public item page through a restricted native reader login",
+    async () => {
+      await seedPublicItemPages();
+      const app = publicItemApp();
+      const target = new URL(discoveryUrl);
+      const database = target.pathname.slice(1);
+      expect(database).toMatch(/^item_detail_market_discovery_[0-9a-f]{8}$/);
+      // The database owner cannot create logins; the fixture administrator does, on this database only.
+      const adminUrl = new URL(databaseUrl!);
+      adminUrl.pathname = `/${database}`;
+      const { setup } = createMultiContextTestPools({ setup: adminUrl.href });
+      const role = `item_page_reader_${randomUUID().replaceAll("-", "")}`;
+      const password = randomUUID();
+      const directory = await mkdtemp(join(tmpdir(), "discovery-item-page-native-"));
+      try {
+        const certs = await createCertificates(directory);
+        await copyFile(certs.caA, itemPageFixtureCaPath(directory));
+        await setup.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
+        try {
+          // SELECT on exactly the tables the fixed statements read: a statement
+          // touching any other relation fails instead of passing on ambient grants.
+          await setup.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+          for (const table of itemPageReadTables) await setup.query(`GRANT SELECT ON public.${table} TO ${role}`);
+          const sentinel = await startSentinel();
+          const proxy = await startTlsProxy(certs.serverA, { host: target.hostname, port: Number(target.port) });
+          try {
+            const references = publicFixtures.map((fixture) => fixture.itemReference);
+            const login = { port: proxy.port, database, role, password };
+            await withNativeItemPageProbe(nativeBinary!, directory, sentinel.port, async (probe) => {
+              await expect(probe({ login: { ...login, password: "wrong-password" }, references })).rejects.toThrow(
+                "verified login refused",
+              );
+              const native = await probe({ login, references });
+              for (const [index, fixture] of publicFixtures.entries()) {
+                const response = await app.request(
+                  `/api/marketplace/items/${encodeURIComponent(fixture.itemReference)}`,
+                );
+                const incumbent: unknown = await response.json();
+                const page = native[index]!;
+                expect(page.status).toBe(response.status);
+                if (fixture.catalogItemId === null) {
+                  const messageKey = "discovery.features.itemDetail.api.route.item.not.found";
+                  expect(response.status).toBe(404);
+                  expect(page.body).toEqual({ error: { code: "not_found", message: messageKey } });
+                  expect(incumbent).toEqual({ error: { code: "not_found", message: t(messageKey) } });
+                  continue;
+                }
+                expect(response.status).toBe(200);
+                expect(incumbent).toHaveProperty("catalog_item_id", fixture.catalogItemId);
+                expect(page.body).toEqual(incumbent);
+              }
+            });
+            expect(sentinel.connections()).toBe(0);
+            expect(proxy.connections()).toBeGreaterThan(0);
+          } finally {
+            await Promise.all([sentinel.close(), proxy.close()]);
+          }
+        } finally {
+          // Only grants to this newly created random role, and only in this database.
+          for (const table of itemPageReadTables) {
+            await setup.query(`REVOKE ALL PRIVILEGES ON public.${table} FROM ${role}`);
+          }
+          await setup.query(`REVOKE USAGE ON SCHEMA public FROM ${role}`);
+          await setup.query(`DROP ROLE ${role}`);
+        }
+      } finally {
+        await closeMultiContextTestPools({ setup });
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+    90_000,
   );
 });
