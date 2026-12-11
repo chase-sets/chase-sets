@@ -6,8 +6,8 @@ use catalog_observation_bulk_review_status::{
     InvalidJob, Owner, ReadStage, read::Read, status_from_row,
 };
 use chase_sets_durable_job_stream::{
-    EventHistory, FrameSink, JobSnapshot, ReadEventPage, Replay, StoredEventStream, StoredEventStreamError,
-    StoredEventStreamSession, StoredJobEvent, StreamTiming, resume_after,
+    EventHistory, FrameSink, JobSnapshot, ReadEventPage, Replay, StoredEventStream,
+    StoredEventStreamError, StoredEventStreamSession, StoredJobEvent, StreamTiming, resume_after,
 };
 use serde_json::Value;
 use std::time::Duration;
