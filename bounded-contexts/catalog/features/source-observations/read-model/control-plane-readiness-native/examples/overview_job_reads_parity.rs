@@ -1,6 +1,6 @@
 use std::{
     future::{Future, ready},
-    io::{self, Read},
+    io::{self, Read, Write},
     pin::pin,
     task::{Context, Poll, Waker},
 };
@@ -100,7 +100,7 @@ async fn read(case: Case) -> Option<Value> {
     Some(json!({"statement": statement?, "body": body}))
 }
 
-fn project_fixture() -> Option<String> {
+fn project_fixture() -> Option<Vec<Value>> {
     const MAX_BYTES: u64 = 256 * 1024;
     let mut input = Vec::new();
     io::stdin()
@@ -111,7 +111,7 @@ fn project_fixture() -> Option<String> {
         return None;
     }
     let cases: Vec<Case> = serde_json::from_slice(&input).ok()?;
-    let output = cases
+    cases
         .into_iter()
         .map(
             |case| match pin!(read(case)).poll(&mut Context::from_waker(Waker::noop())) {
@@ -119,14 +119,14 @@ fn project_fixture() -> Option<String> {
                 Poll::Pending => None,
             },
         )
-        .collect::<Option<Vec<_>>>()?;
-    serde_json::to_string(&output).ok()
+        .collect::<Option<Vec<_>>>()
 }
 
 fn main() -> Result<(), &'static str> {
-    println!(
-        "{}",
-        project_fixture().ok_or("Catalog overview job-read fixture refused")?
-    );
-    Ok(())
+    let output = project_fixture().ok_or("Catalog overview job-read fixture refused")?;
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &output)
+        .ok()
+        .and_then(|()| stdout.write_all(b"\n").ok())
+        .ok_or("Catalog overview job-read frame was not written")
 }
