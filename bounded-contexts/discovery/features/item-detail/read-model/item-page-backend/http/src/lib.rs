@@ -1,5 +1,5 @@
 //! Detached public item-page route. The host supplies an admitted read,
-//! the collation, and the localized messages. No deployable mounts this app.
+//! the collation, and the localized messages.
 
 use std::{cmp::Ordering, convert::Infallible, sync::Arc};
 
@@ -10,7 +10,6 @@ use corten::http::{StatusCode, request::Parts};
 use corten::json::Raw;
 use corten::prelude::get;
 use corten::{Api, App, Json, JsonResponse, Prefix, Route, Routes, ToJson};
-#[path = "../../../../api/hono_decode.rs"]
 mod hono_decode;
 use hono_decode::decode_segment;
 

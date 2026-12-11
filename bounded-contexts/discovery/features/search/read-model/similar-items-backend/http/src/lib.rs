@@ -9,7 +9,7 @@ use corten::json::Raw;
 use corten::prelude::get;
 use corten::{Api, App, Json, JsonError, Prefix, Public, Route, Routes};
 
-#[path = "../../../../../item-detail/api/hono_decode.rs"]
+#[path = "../../../../../item-detail/read-model/item-page-backend/http/src/hono_decode.rs"]
 mod hono_decode;
 
 #[derive(Route)]
