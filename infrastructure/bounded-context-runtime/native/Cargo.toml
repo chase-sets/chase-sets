@@ -1,0 +1,8 @@
+[package]
+name = "chase-sets-bounded-context-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-event-core-postgres-read-model = { path = "../../event-core-postgres/native-read-model" }
