@@ -14,6 +14,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-ini
 
 WORKDIR /app
 COPY deployables/corten-pilot/ deployables/corten-pilot/
+COPY bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/ bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/
 COPY bounded-contexts/discovery/features/search/read-model/suggestion-backend/ bounded-contexts/discovery/features/search/read-model/suggestion-backend/
 COPY bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json bounded-contexts/discovery/features/search/domain/
 COPY infrastructure/event-core-postgres/native/ infrastructure/event-core-postgres/native/

@@ -1,13 +1,17 @@
 [package]
 name = "corten-discovery-api"
-description = "Corten composition for the Discovery suggestions HTTP endpoint."
+description = "Corten composition for Discovery suggestions and the optional public item page."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+chase-sets-discovery-item-page = { path = "../../../bounded-contexts/discovery/features/item-detail/read-model/item-page-backend", features = ["native-postgres"] }
+chase-sets-discovery-item-page-http = { path = "../../../bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/http" }
 chase-sets-discovery-suggestions = { path = "../../../bounded-contexts/discovery/features/search/read-model/suggestion-backend", features = ["native-postgres"] }
 corten.workspace = true
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
 opentelemetry.workspace = true
 platform = { workspace = true, features = ["otlp"] }
 tokio.workspace = true

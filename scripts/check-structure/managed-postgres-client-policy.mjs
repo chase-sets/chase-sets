@@ -101,7 +101,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 );
 // No general Rust program analysis is claimed here. Admit only the reviewed
 // connector (including its TLS/config implementation), each reviewed reader's
-// ManagedClient uses, and the HTTP adapter bound to the suggestion reader.
+// ManagedClient uses, and the HTTP adapter bound to both exact native readers.
 // A new binding, program or client needs review.
 // Pins cover complete sources, not tokens that could survive in dead code.
 // Each reader pins the files that define the statements and parameters it
@@ -133,10 +133,10 @@ const nativeProof = {
         "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
         "examples/native_suggestion_parity.rs": "2362d4aa613cdb4b4c2836b4c9f8532c0a75c3812216c1afbc2f691a47e90542",
       },
-      adapterTarget: true,
+      adapterDependency: "chase-sets-discovery-suggestions",
     },
     {
-      manifest: "d584f71ca15449591cc1f28720510d20751cadb7c1bbfa243ad2085100938753",
+      manifest: "d05ff7002ccfdc816be280a005b6ff132223f6ef07aa3030c8c8ee83d162fb9b",
       statements: {
         "src/lib.rs": "673bb7f73f3cfaa86f5e86fad5d6f2dee07ec4ddc004253e94e83db8b3c4e588",
         "src/item_page.sql": "ad4152ecb1a01334e45be3651255a5a8dd51c47a689ae4bc7a2ba925db35ffc8",
@@ -152,18 +152,18 @@ const nativeProof = {
         "src/postgres.rs": "75cdb7f34beadeac5492bcc2bc5916b1c264daa4ab2055680f37e7e0f45b695f",
         "examples/native_item_page_parity.rs": "915e04ee203aed0cc6c85eae71d387ae33d2f40b8d843124eeffc6e443d75e51",
       },
-      adapterTarget: false,
+      adapterDependency: "chase-sets-discovery-item-page",
     },
   ],
-  adapterManifest: "aea224a95129819a2116a7fec657974a70dc71fd0e5e9f0bd8fe05efea3ac295",
+  adapterManifest: "ac65efca9cb1c262b57f3f19900867b9d3b3e97108c4531e4f54e7dbc10ba267",
   adapters: {
-    "src/lib.rs": "57533f9f715d8e5eeef937531aa410c69fc5dab77e7c9e26c80f3de7a3fb70ed",
-    "src/main.rs": "0a71063806ea0d4ab5f0e0bb861513c1ba45ba8b6fad4f78d432bed2cc7c3b5b",
+    "src/lib.rs": "276a2a0774ad7f20425d947dffc26daa0b51a93bddcce1de320c26daa999ce23",
+    "src/main.rs": "d4992a884ed1da007d03efa1ba82d89a5202c4a90999508ec6c41d4951483df3",
     "examples/corten_suggestion_parity.rs": "299a7b076f82a0f84444c1e30e052c00339b7092c3b7020ba5d0ad4dbdb21825",
   },
 };
 const rustDriver =
-  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNativeSuggestionReader\s*::\s*open\b/u;
+  /\b(?:tokio_postgres(?:_rustls)?|chase_sets_managed_postgres|sqlx|diesel|NoTls|postgres_(?:native_tls|openssl))\b|\bpostgres\s*::\s*(?:Client|Config|NoTls|connect)\b|\bNative(?:Suggestion|ItemPage)Reader\s*::\s*open\b/u;
 const cargoDriver =
   /(?<![\w-])(?:tokio-postgres|chase-sets-managed-postgres|chase-sets-discovery-suggestions|postgres|sqlx|diesel)(?![\w-])/u;
 
@@ -192,7 +192,7 @@ function markRustBindings(files) {
   const owner = owners[0];
   owner.source.rustClass = "rust-validated-seam-owner";
   owner.file.rustClass = "rust-bound-manifest";
-  const boundReaders = new Set();
+  const boundReaders = new Map();
   for (const { file, dir, reader } of consumers) {
     // Only parse this declaration in an exact, recognized Cargo manifest.
     // A crate named like the trust owner is not proof of a binding to it.
@@ -211,14 +211,20 @@ function markRustBindings(files) {
     }
     if (complete) {
       file.rustClass = "rust-bound-manifest";
-      if (reader.adapterTarget) boundReaders.add(dir);
+      boundReaders.set(dir, reader);
     }
   }
   for (const { file, dir } of adapters) {
     // The exact adapter manifest opts in to native-postgres. Its path must
     // resolve to a complete reader proof, not just a crate with the same name.
-    const dependency = /^chase-sets-discovery-suggestions = \{ path = "([^"]+)"/mu.exec(file.text)?.[1];
-    if (!dependency || !boundReaders.has(path.posix.normalize(path.posix.join(dir, dependency)))) continue;
+    const paths = new Map(
+      Array.from(file.text.matchAll(/^([\w-]+) = \{ path = "([^"]+)"/gmu), ([, name, target]) => [
+        name,
+        path.posix.normalize(path.posix.join(dir, target)),
+      ]),
+    );
+    if (!nativeProof.readers.every((reader) => boundReaders.get(paths.get(reader.adapterDependency)) === reader))
+      continue;
     const targets = Object.entries(nativeProof.adapters).map(([target, expected]) => ({
       source: files.get(path.posix.join(dir, target)),
       expected,

@@ -166,7 +166,17 @@ describe("managed Postgres Rust client recognition", () => {
   function nativeFiles(includeAdapter = false) {
     const repo = new URL("../../", import.meta.url);
     const paths = [ownerManifest, ownerSource, consumerManifest, consumerSql, consumerSource, consumerExample];
-    if (includeAdapter) paths.push(adapterManifest, adapterLibrary, adapterMain, adapterExample);
+    if (includeAdapter)
+      paths.push(
+        adapterManifest,
+        adapterLibrary,
+        adapterMain,
+        adapterExample,
+        itemPageManifest,
+        ...itemPageStatements,
+        itemPageSource,
+        itemPageExample,
+      );
     return Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")]));
   }
 
@@ -192,11 +202,12 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
   });
 
-  it("recognizes the exact Corten adapter only through the bound Discovery reader", () => {
+  it("recognizes the exact composed Corten adapter through both bound Discovery readers", () => {
     const report = scanNativeFixture(nativeFiles(true));
 
     expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
     expect(member(report, adapterManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, itemPageManifest)?.class).toBe("rust-bound-manifest");
     for (const path of [adapterLibrary, adapterMain, adapterExample]) {
       expect(member(report, path)?.class).toBe("rust-validated-seam-consumer");
     }
@@ -398,7 +409,7 @@ describe("managed Postgres Rust client recognition", () => {
     ["listing window bound", "src/sql/listing_window.sql", "LIMIT 25", "LIMIT 26"],
     ["page lookup parameter", "src/lib.rs", "read_fixed(read, PAGE, reference)", "read_fixed(read, PAGE, key)"],
   ])("refuses the item page reader when only its executed statements change: %s", (_name, target, before, after) => {
-    const files = itemPageFiles();
+    const files = nativeFiles(true);
     const path = `${itemPageDir}/${target}`;
     const original = files[path];
     files[path] = original.replace(before, after);
@@ -412,6 +423,7 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, itemPageManifest);
     expectUnrecognizedRust(report, itemPageSource);
     expectUnrecognizedRust(report, itemPageExample);
+    for (const path of [adapterManifest, adapterMain, adapterExample]) expectUnrecognizedRust(report, path);
   });
 
   it("refuses the item page reader when a pinned statement file is missing", () => {
@@ -437,7 +449,7 @@ describe("managed Postgres Rust client recognition", () => {
 
   it("does not let the intact Corten adapter bind to a verified item page reader at its dependency path", () => {
     // The exact item page reader sits where the unchanged adapter manifest
-    // resolves its reader dependency; only the suggestion reader may serve it.
+    // resolves its suggestion dependency; the second valid binding cannot substitute for the first.
     const files = nativeFiles(true);
     for (const path of [consumerManifest, consumerSql, consumerSource, consumerExample]) delete files[path];
     for (const [path, content] of Object.entries(itemPageFiles())) {
