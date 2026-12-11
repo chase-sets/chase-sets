@@ -100,7 +100,7 @@ const reviewsLocalePaths = ["api", "integrations", "read-model", "ui"].map(
 );
 const legacyPricingLocale = `${englishLocaleRoot}/pricing.ts`;
 const pricingHealthLocale = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
-const bulkRepriceLocale = "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts";
+const bulkRepriceLocale = "bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/localization/locales/en.ts";
 const pricingCompatibilityBlocks = [
   ["Pricing Health", pricingHealthLocale, "pricing.features.pricingHealth."],
   ["Bulk Reprice Ingestion", bulkRepriceLocale, "pricing.features.bulkRepriceIngestion."],

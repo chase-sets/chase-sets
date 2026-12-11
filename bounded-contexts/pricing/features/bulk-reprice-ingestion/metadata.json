@@ -1,5 +1,5 @@
 {
-  "localeCatalogs": ["bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts"],
+  "localeCatalogs": ["bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/localization/locales/en.ts"],
   "slice": "bulk-reprice-ingestion",
   "ownedNoun": "bulk-reprice-job",
   "directoryIntent": {

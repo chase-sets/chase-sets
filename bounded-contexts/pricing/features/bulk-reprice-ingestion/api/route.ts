@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
 import type { PricingApiEnv } from "../../../api";
 import { buildBulkRepriceCsvTemplate } from "../domain/csv";
-import { t } from "../localization/translator";
+import { t } from "../ui/localization/translator";
 import { BulkRepriceAttemptConflictError, toBulkRepriceJobStatus, type BulkRepriceIngestionServices } from "./runtime";
 
 function requireBulkRepriceAccess(c: { get(key: "actor"): PricingApiEnv["Variables"]["actor"] }) {

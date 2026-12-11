@@ -1,8 +1,8 @@
 import { hasTranslation as sharedHas, t as sharedT } from "@chase-sets/localization";
 import { pricingEnglishTranslations } from "@chase-sets/localization/locales/en/pricing";
 import { describe, expect, it } from "vitest";
-import { bulkRepriceEnglishTranslations } from "../localization/locales/en";
-import { hasTranslation, t } from "../localization/translator";
+import { bulkRepriceEnglishTranslations } from "../ui/localization/locales/en";
+import { hasTranslation, t } from "../ui/localization/translator";
 
 describe("Bulk Reprice Ingestion localization", () => {
   it("serves the same copy locally, from the legacy Pricing catalog, and from the shared translator", () => {

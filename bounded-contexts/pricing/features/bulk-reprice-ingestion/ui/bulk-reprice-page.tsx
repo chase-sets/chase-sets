@@ -18,7 +18,7 @@ import {
 } from "@chase-sets/design-system";
 import { RouterForm } from "@chase-sets/design-system/react-router";
 import type { BulkRepriceJobStatus } from "../api/runtime";
-import { t } from "../localization/translator";
+import { t } from "./localization/translator";
 
 function useBulkRepriceJob(
   jobId?: string | null,

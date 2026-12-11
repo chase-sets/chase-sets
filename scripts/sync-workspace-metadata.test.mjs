@@ -932,7 +932,7 @@ describe("owner-local localization bridge", () => {
   it("refreshes both Bulk Reprice blocks around unrelated copy and the Pricing Health block", async () => {
     const fixture = await createMetadataFixture();
     const legacy = "contracts/localization/locales/en/pricing.ts";
-    const bulk = "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts";
+    const bulk = "bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/localization/locales/en.ts";
     const health = "bounded-contexts/pricing/features/pricing-health/ui/localization/locales/en.ts";
     const rows = "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.rows.of.total";
     const route = "pricing.routes.marketplace.bulkReprice.action.failed";
@@ -1036,12 +1036,12 @@ describe("owner-local localization bridge", () => {
     {
       title: "Bulk Reprice Ingestion",
       prefix: "pricing.features.bulkRepriceIngestion.",
-      owner: "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts",
+      owner: "bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/localization/locales/en.ts",
     },
     {
       title: "Bulk Reprice Route",
       prefix: "pricing.routes.marketplace.bulkReprice.",
-      owner: "bounded-contexts/pricing/features/bulk-reprice-ingestion/localization/locales/en.ts",
+      owner: "bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/localization/locales/en.ts",
     },
   ];
 

@@ -17,7 +17,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../../../", import.meta.url
 const featureDirName = "bulk-reprice-ingestion";
 const metadataCompositionRoot = path.normalize("bounded-contexts/pricing/context.source.mjs");
 const metadataImport =
-  /^import bulkRepriceIngestion from "\.\/features\/bulk-reprice-ingestion\/metadata\.json" with \{ type: "json" \};$/m;
+  'import bulkRepriceIngestion from "./features/bulk-reprice-ingestion/metadata.json" with { type: "json" };';
 const featureImportPattern = new RegExp(
   `\\b(?:from\\s+|import(?:\\s*\\(\\s*|\\s+))["'][^"']*${featureDirName}[^"']*["']`,
 );
@@ -129,7 +129,7 @@ describe("bulk reprice ingestion removability", () => {
 
   it("allows only the feature metadata import in the Pricing manifest", () => {
     const manifest = readFileSync(path.join(repoRoot, metadataCompositionRoot), "utf8");
-    expect(manifest).toMatch(metadataImport);
+    expect(manifest).toContain(metadataImport);
     expect(hasUndocumentedFeatureImport(metadataCompositionRoot, manifest)).toBe(false);
     expect(hasUndocumentedFeatureImport(path.normalize("bounded-contexts/another/context.source.mjs"), manifest)).toBe(
       true,
