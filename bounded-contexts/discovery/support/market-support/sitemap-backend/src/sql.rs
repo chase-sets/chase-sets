@@ -21,13 +21,18 @@ macro_rules! visible_listing {
 impl Kind {
     pub(crate) fn count_sql(self) -> &'static str {
         match self {
-            Self::Items => "SELECT COUNT(*)::text AS count
+            Self::Items => {
+                "SELECT COUNT(*)::text AS count
        FROM discovery_item_detail_pages
-       WHERE slug <> '' AND status = 'active'",
-            Self::Categories => "SELECT COUNT(*)::text AS count
+       WHERE slug <> '' AND status = 'active'"
+            }
+            Self::Categories => {
+                "SELECT COUNT(*)::text AS count
        FROM discovery_categories
-       WHERE slug <> '' AND status = 'active' AND item_count > 0",
-            Self::Sellers => concat!("SELECT COUNT(*)::text AS count
+       WHERE slug <> '' AND status = 'active' AND item_count > 0"
+            }
+            Self::Sellers => concat!(
+                "SELECT COUNT(*)::text AS count
        FROM discovery_market_accounts AS account
        WHERE account.seller_slug <> ''
          AND account.status = 'active'
@@ -35,33 +40,47 @@ impl Kind {
            SELECT 1
              FROM discovery_market_listings AS listing
              WHERE listing.account_id = account.account_id
-               AND ", visible_listing!(), "
-         )"),
-            Self::Listings => concat!("SELECT COUNT(*)::text AS count
+               AND ",
+                visible_listing!(),
+                "
+         )"
+            ),
+            Self::Listings => concat!(
+                "SELECT COUNT(*)::text AS count
        FROM discovery_market_listings AS listing
        INNER JOIN discovery_market_accounts AS account
          ON account.account_id = listing.account_id
        WHERE listing.listing_slug <> ''
-         AND ", visible_listing!(), ""),
-            Self::Sets => "SELECT COUNT(*)::text AS count
+         AND ",
+                visible_listing!(),
+                ""
+            ),
+            Self::Sets => {
+                "SELECT COUNT(*)::text AS count
        FROM discovery_search_catalog_reference_records
-       WHERE slug <> '' AND status = 'active'",
+       WHERE slug <> '' AND status = 'active'"
+            }
         }
     }
 
     pub(crate) fn page_sql(self) -> &'static str {
         match self {
-            Self::Items => "SELECT slug, updated_at
+            Self::Items => {
+                "SELECT slug, updated_at
          FROM discovery_item_detail_pages
          WHERE slug <> '' AND status = 'active'
          ORDER BY slug ASC
-         LIMIT $1 OFFSET $2",
-            Self::Categories => "SELECT slug, updated_at
+         LIMIT $1 OFFSET $2"
+            }
+            Self::Categories => {
+                "SELECT slug, updated_at
          FROM discovery_categories
          WHERE slug <> '' AND status = 'active' AND item_count > 0
          ORDER BY slug ASC
-         LIMIT $1 OFFSET $2",
-            Self::Sellers => concat!("SELECT account.seller_slug, account.updated_at
+         LIMIT $1 OFFSET $2"
+            }
+            Self::Sellers => concat!(
+                "SELECT account.seller_slug, account.updated_at
          FROM discovery_market_accounts AS account
          WHERE account.seller_slug <> ''
            AND account.status = 'active'
@@ -69,23 +88,32 @@ impl Kind {
              SELECT 1
                FROM discovery_market_listings AS listing
                WHERE listing.account_id = account.account_id
-                 AND ", visible_listing!(), "
+                 AND ",
+                visible_listing!(),
+                "
            )
          ORDER BY account.seller_slug ASC
-         LIMIT $1 OFFSET $2"),
-            Self::Listings => concat!("SELECT listing.listing_slug, listing.updated_at
+         LIMIT $1 OFFSET $2"
+            ),
+            Self::Listings => concat!(
+                "SELECT listing.listing_slug, listing.updated_at
          FROM discovery_market_listings AS listing
          INNER JOIN discovery_market_accounts AS account
            ON account.account_id = listing.account_id
          WHERE listing.listing_slug <> ''
-           AND ", visible_listing!(), "
+           AND ",
+                visible_listing!(),
+                "
          ORDER BY listing.listing_slug ASC
-         LIMIT $1 OFFSET $2"),
-            Self::Sets => "SELECT slug, updated_at
+         LIMIT $1 OFFSET $2"
+            ),
+            Self::Sets => {
+                "SELECT slug, updated_at
          FROM discovery_search_catalog_reference_records
          WHERE slug <> '' AND status = 'active'
          ORDER BY slug ASC
-         LIMIT $1 OFFSET $2",
+         LIMIT $1 OFFSET $2"
+            }
         }
     }
 }
