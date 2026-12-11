@@ -33,7 +33,7 @@ pub(crate) fn decode_runs(value: &str, preserve_reserved: bool) -> String {
             let run = &remaining[..end];
             match percent_decode_str(run).decode_utf8() {
                 Ok(decoded) if preserve_reserved => {
-                    for (escape, byte) in run.as_bytes().chunks_exact(3).zip(decoded.bytes()) {
+                    for (escape, byte) in run.as_bytes().as_chunks::<3>().0.iter().zip(decoded.bytes()) {
                         if b";/?:@&=+$,#".contains(&byte) {
                             out.extend_from_slice(escape);
                         } else {
