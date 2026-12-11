@@ -26,7 +26,13 @@ import { retrieveDiscoveryItems } from "../features/search/read-model/hybrid-ret
 import type { DiscoveryEmbeddingProvider } from "../features/search/integrations/voyage-embedding-provider";
 import { queryVocabularyPolicy } from "../features/search/domain/query-vocabulary-policy";
 
+import {
+  compareSimilarItems,
+  optedIn,
+  requireSimilarFixture,
+} from "../features/search/read-model/similar-items-parity.test-support";
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
+let discoveryUrl: string;
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixtureDirectory = path.join(root, "bounded-contexts/discovery/tests/fixtures/search-relevance");
@@ -37,7 +43,9 @@ let report: relevanceDomain.RelevanceReport;
 describe("Discovery search golden-query relevance gate", () => {
   beforeAll(async () => {
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery relevance DB lane.");
+    if (optedIn) await requireSimilarFixture(databaseBaseUrl);
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "search_relevance");
+    discoveryUrl = databaseUrls.discovery;
     await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
     const pools = createMultiContextTestPools(databaseUrls);
     pool = pools.discovery;
@@ -365,6 +373,14 @@ describe("Discovery search golden-query relevance gate", () => {
     expect(nullEmbeddingFallback?.mode).toBe("category");
     expect(nullEmbeddingFallback?.items.map((item) => item.catalog_item_id)).not.toContain("charizard-base-4");
   });
+
+  it.skipIf(!optedIn)(
+    "matches mounted similar items through the fixed protocol and restricted native login",
+    async () => {
+      await compareSimilarItems(pool, databaseBaseUrl!, discoveryUrl);
+    },
+    90_000,
+  );
 });
 
 async function readJson(fileName: string): Promise<unknown> {
