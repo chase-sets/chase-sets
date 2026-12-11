@@ -10,8 +10,8 @@ chase-sets-discovery-item-page = { path = "../../../bounded-contexts/discovery/f
 chase-sets-discovery-item-page-http = { path = "../../../bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/http" }
 chase-sets-discovery-suggestions = { path = "../../../bounded-contexts/discovery/features/search/read-model/suggestion-backend", features = ["native-postgres"] }
 corten.workspace = true
-icu_collator = "=2.3.1"
-icu_locale_core = "2.3"
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
 opentelemetry.workspace = true
 platform = { workspace = true, features = ["otlp"] }
 tokio.workspace = true
