@@ -112,7 +112,11 @@ fn feed_object(value: Value) -> serde_json::Result<Value> {
         Value::String(s) if !s.is_empty() => serde_json::from_str(&s)?,
         other => other,
     };
-    Ok(if parsed.is_object() { parsed } else { Value::Null })
+    Ok(if parsed.is_object() {
+        parsed
+    } else {
+        Value::Null
+    })
 }
 
 #[derive(Serialize)]
@@ -133,12 +137,20 @@ pub fn listing_detail_response(row: Option<PublicListing>) -> serde_json::Result
         } else {
             listing.seller_badges = json!([]);
         }
-        listing.google_shopping_structured_data_payload = feed_object(listing.google_shopping_structured_data_payload)?;
+        listing.google_shopping_structured_data_payload =
+            feed_object(listing.google_shopping_structured_data_payload)?;
         (200, serde_json::to_value(listing)?)
     } else {
-        (404, json!({"error":{"code":"not_found","message":"Listing not found."}}))
+        (
+            404,
+            json!({"error":{"code":"not_found","message":"Listing not found."}}),
+        )
     };
-    Ok(DetailResponse { status, content_type: "application/json", body })
+    Ok(DetailResponse {
+        status,
+        content_type: "application/json",
+        body,
+    })
 }
 
 #[cfg(test)]
@@ -164,6 +176,9 @@ mod tests {
         let reply = listing_detail_response(None).unwrap();
         assert_eq!(reply.status, 404);
         assert_eq!(reply.content_type, "application/json");
-        assert_eq!(reply.body, json!({"error":{"code":"not_found","message":"Listing not found."}}));
+        assert_eq!(
+            reply.body,
+            json!({"error":{"code":"not_found","message":"Listing not found."}})
+        );
     }
 }

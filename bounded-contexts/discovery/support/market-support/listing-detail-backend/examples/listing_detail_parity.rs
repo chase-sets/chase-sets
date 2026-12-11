@@ -1,4 +1,6 @@
-use chase_sets_discovery_listing_detail::{PublicListing, listing_detail_query, listing_detail_response};
+use chase_sets_discovery_listing_detail::{
+    PublicListing, listing_detail_query, listing_detail_response,
+};
 use serde_json::json;
 use std::io;
 

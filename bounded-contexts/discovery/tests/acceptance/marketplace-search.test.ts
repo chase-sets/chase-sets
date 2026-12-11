@@ -57,6 +57,7 @@ import { classifyProtectedSearchTokens } from "../../features/search/domain/prot
 import { lookupServedSearchSetCodes } from "../../features/search/read-model/queries";
 import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
 import { readRustCategoryList } from "./category-list-parity.test-support";
+import { proveListingDetail } from "./listing-detail-parity.test-support";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
@@ -759,6 +760,13 @@ describe("marketplace search", () => {
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
   });
+
+  it.skipIf(process.env.DISCOVERY_LISTING_DETAIL_PARITY_BINARY === undefined)(
+    "matches the mounted public listing detail read with the native fixed query",
+    async () => {
+      await proveListingDetail(process.env.DISCOVERY_LISTING_DETAIL_PARITY_BINARY!, pools.discovery, app);
+    },
+  );
 
   it("pins the category list query and wire contract against PostgreSQL", async () => {
     const root = {
