@@ -56,10 +56,11 @@ const request = {
   nowMs: Date.parse(fixture.at),
   action: { kind: "debit", fingerprint: fixture.debit.sends[0]!.requestFingerprint },
 } as const satisfies CaptureParityRequest;
+const debitedEnvelope = { ...fixture.before, ...fixture.debit };
 const append = {
   kind: "append",
   sql: "INSERT INTO catalog_scope_sync_count_capture_history (run_id, owner_hash, payload) VALUES ($1, $2, $3::jsonb)",
-  params: [binding.runId, binding.ownerHash, JSON.stringify(fixture.debit)],
+  params: [binding.runId, binding.ownerHash, JSON.stringify(debitedEnvelope)],
 };
 const seal = { dispatchId: fixture.before.host.dispatchId, runnerRunId: "300", runnerRunAttempt: 1 };
 const sealAction = { kind: "seal", ...seal } as const;
@@ -195,7 +196,7 @@ FROM catalog_scope_records WHERE scope_record_id = $1 ORDER BY scope_record_id A
     const reads = { scope: captureScope, slot: "test-slot", usageObservedAtMs: 0 };
     const command = {
       ...reads,
-      command: { admitted: fixture.debit, response: {} },
+      command: { admitted: debitedEnvelope, response: {} },
     };
     const latest = {
       kind: "admission-latest",
@@ -219,7 +220,7 @@ FROM catalog_scope_records WHERE scope_record_id = $1 ORDER BY scope_record_id A
     ).toThrow();
     expect(() =>
       captureBaselineCommand(
-        { ...append, params: [req.runId, req.ownerHash, JSON.stringify({ ...fixture.debit, sends: [] })] },
+        { ...append, params: [req.runId, req.ownerHash, JSON.stringify({ ...debitedEnvelope, sends: [] })] },
         "admission-append",
         req,
         command,
@@ -236,7 +237,7 @@ FROM catalog_scope_records WHERE scope_record_id = $1 ORDER BY scope_record_id A
       phase: "baseline",
       action: { kind: "initialNotice" },
     };
-    const expected = { before: fixture.before, written: fixture.debit, response: { notice: fixture.before.notice } };
+    const expected = { before: fixture.before, written: debitedEnvelope, response: { notice: fixture.before.notice } };
     const owner = {
       kind: "notice-owner",
       sql: "SELECT DISTINCT ON (run_id) payload FROM catalog_scope_sync_count_capture_history WHERE owner_hash = $1 ORDER BY run_id, position DESC",
@@ -282,7 +283,7 @@ FROM catalog_scope_records WHERE scope_record_id = $1 ORDER BY scope_record_id A
       captureParityCommand(
         {
           ...append,
-          params: [...append.params.slice(0, 2), JSON.stringify({ ...fixture.debit, ownerHash: "different-owner" })],
+          params: [...append.params.slice(0, 2), JSON.stringify({ ...debitedEnvelope, ownerHash: "different-owner" })],
         },
         "read",
         request,
