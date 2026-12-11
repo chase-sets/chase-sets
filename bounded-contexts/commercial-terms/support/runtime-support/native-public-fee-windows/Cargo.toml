@@ -1,0 +1,10 @@
+[package]
+name = "chase-sets-commercial-terms-public-fee-windows"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-native-fresh-policy-window = { path = "../../../../../infrastructure/platform-policy/native-fresh-window" }
+ryu-js = "=1.0.4"
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
