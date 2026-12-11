@@ -6,8 +6,15 @@ export type NativeItemPage = Readonly<{ status: number; body: Record<string, unk
 type Login = Readonly<{ port: number; database: string; role: string; password: string }>;
 type Probe = (input: Readonly<{ login: Login; references: readonly string[] }>) => Promise<NativeItemPage[]>;
 
-/** Every table the eight fixed statements read; the disposable reader gets SELECT on these only. */
-export const itemPageReadTables = [
+export const itemPageReadViews = [
+  "discovery_item_page_reader_pages",
+  "discovery_item_page_reader_aliases",
+  "discovery_item_page_reader_listings",
+  "discovery_item_page_reader_offers",
+  "discovery_item_page_reader_content_lines",
+] as const;
+
+export const itemPageBaseTables = [
   "discovery_item_detail_pages",
   "discovery_slug_redirects",
   "discovery_item_detail_product_contents",

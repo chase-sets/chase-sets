@@ -7,14 +7,14 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 const maxFrameBytes = 2 * 1024 * 1024;
 const source = new URL("./item-page-backend/src/", import.meta.url);
 const fixedSelects = [
-  ["item_page.sql", "21ac2258cf3ee5d2d04c919237d2bbd26ea60108b32ea3fe23c48834e76fb696"],
-  ["sql/market_summary.sql", "b2a8bf5d2f01e5d891dd105dccbe14e7695e3b3575bc58302394aad98e479c3d"],
-  ["sql/listing_window.sql", "6121a4edcc04024bb1a85723b6cc3f9048a3a007a01f27bb57b74f2760daa065"],
-  ["sql/offer_window.sql", "2d7469c84992c47c5a8037250344c6370784e9a6e12c7164165fec7f3884847d"],
-  ["sql/product_listings.sql", "7e64d683ebb3e9b291c104e8e2fe68ced881aea73d4525b2247ab21586da1aaf"],
-  ["sql/product_offers.sql", "876a1f4b05400232bf546f8ecc8274cf981b1922baaf35791ea7b68ac39798a6"],
-  ["sql/contents.sql", "6dd38332eaca31963973a373e37a55e92ad181b142502c7d78faaa369164d125"],
-  ["sql/included_in.sql", "b2437c7376b0494fe6389c3aa408b1881e1885b56c30a9d1b83544345028a613"],
+  ["item_page.sql", "ad4152ecb1a01334e45be3651255a5a8dd51c47a689ae4bc7a2ba925db35ffc8"],
+  ["sql/market_summary.sql", "95fff72cb27869a908877d9f75c51f23ad231e05a806cebfb4d170be29afb059"],
+  ["sql/listing_window.sql", "4c4a5039c0c90d5c45a579653dcbed3d8462222cebc3ce9e766e949039c6c9eb"],
+  ["sql/offer_window.sql", "b6b678038dc3b87460706c986823aaba3495ebb59b489c9e73ee8527e7bfd006"],
+  ["sql/product_listings.sql", "7be29f05410f979c1081e3ecd9352c8ba5f4c3c539403507330adb5a9c9a15c7"],
+  ["sql/product_offers.sql", "aadab94a309bf462ac045a706ee63ebfcaefc66bb2d06d351995d1b5522548f7"],
+  ["sql/contents.sql", "0a6df27196eb59f6f4bbe3d02cf89976daed06332278f52f5aeba5f67d9a0fe7"],
+  ["sql/included_in.sql", "2f38a34ad9109fb802e89e62cbae1e5ee00e3b165961e827fd274a96a1473f6a"],
 ] as const;
 
 type Scope = Readonly<{ itemReference: string; catalogItemId: string | null }>;

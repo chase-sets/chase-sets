@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { t } from "@chase-sets/localization";
 import { subscribeDurableJobStatus } from "@chase-sets/platform-runtime/durable-job-web";
 import {
   Button,
@@ -19,6 +18,7 @@ import {
 } from "@chase-sets/design-system";
 import { RouterForm } from "@chase-sets/design-system/react-router";
 import type { BulkRepriceJobStatus } from "../api/runtime";
+import { t } from "./localization/translator";
 
 function useBulkRepriceJob(
   jobId?: string | null,

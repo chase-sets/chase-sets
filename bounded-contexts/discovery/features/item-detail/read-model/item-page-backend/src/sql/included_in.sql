@@ -28,10 +28,10 @@ SELECT
        line.resolution_status,
        line.target_lifecycle_status,
        line.updated_at::text AS updated_at
-     FROM discovery_item_detail_product_contents AS line
-     LEFT JOIN discovery_item_detail_pages AS container
+     FROM public.discovery_item_page_reader_content_lines AS line
+     LEFT JOIN public.discovery_item_page_reader_pages AS container
        ON container.catalog_item_id = line.container_catalog_item_id
-     LEFT JOIN discovery_item_detail_pages AS contained
+     LEFT JOIN public.discovery_item_page_reader_pages AS contained
        ON contained.catalog_item_id = line.contained_catalog_item_id
      WHERE line.contained_catalog_item_id = $1
      ORDER BY line.content_type_id ASC, line.line_id ASC

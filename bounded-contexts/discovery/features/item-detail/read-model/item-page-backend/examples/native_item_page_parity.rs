@@ -7,15 +7,12 @@ use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use url::Url;
 
-/// Every table the fixed statements read. The reader must not write to any of them.
-const READ_TABLES: [&str; 7] = [
-    "discovery_item_detail_pages",
-    "discovery_slug_redirects",
-    "discovery_item_detail_product_contents",
-    "discovery_market_listings",
-    "discovery_market_accounts",
-    "discovery_offer_demand_matches",
-    "discovery_buyer_offer_standing",
+const READ_VIEWS: [&str; 5] = [
+    "discovery_item_page_reader_pages",
+    "discovery_item_page_reader_aliases",
+    "discovery_item_page_reader_listings",
+    "discovery_item_page_reader_offers",
+    "discovery_item_page_reader_content_lines",
 ];
 
 #[derive(Deserialize)]
@@ -62,28 +59,33 @@ async fn restricted(reader: &tokio_postgres::Client, fixture: &Fixture) -> Resul
     {
         return Err("not the disposable reader session");
     }
-    for table in READ_TABLES {
-        let row = reader
-            .query_one(
-                "SELECT has_table_privilege($1::text, 'SELECT') AS can_read,
-                        has_table_privilege($1::text, 'INSERT, UPDATE, DELETE, TRUNCATE') AS can_write,
-                        has_any_column_privilege($1::text, 'INSERT, UPDATE') AS can_write_column",
-                &[&format!("public.{table}")],
-            )
-            .await
-            .map_err(|_| "cannot inspect reader privileges")?;
-        let can = |name: &str| row.try_get::<_, bool>(name).map_err(|_| "cannot inspect reader privileges");
-        if !can("can_read")? || can("can_write")? || can("can_write_column")? {
-            return Err("reader privileges are not read-only");
-        }
-    }
-    let creates: bool = reader
-        .query_one("SELECT has_schema_privilege('public', 'CREATE')", &[])
+    let views = READ_VIEWS.to_vec();
+    let ok: bool = reader
+        .query_one(
+            "SELECT NOT has_schema_privilege('public', 'CREATE')
+             AND (SELECT count(*) = cardinality($1::text[]) FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'public' AND c.relkind = 'v' AND c.relname = ANY($1)
+                    AND c.reloptions @> ARRAY['security_invoker=false','security_barrier=true']
+                    AND pg_get_userbyid(c.relowner) <> current_user
+                    AND has_table_privilege(c.oid, 'SELECT'))
+             AND NOT EXISTS (
+               SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+                 AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(c.oid, 'USAGE,SELECT,UPDATE')
+                   WHEN c.relkind IN ('r','p','v','m','f') THEN
+                     has_table_privilege(c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                     OR has_any_column_privilege(c.oid, 'INSERT,UPDATE,REFERENCES')
+                     OR (NOT (n.nspname = 'public' AND c.relname = ANY($1))
+                         AND has_any_column_privilege(c.oid, 'SELECT'))
+                   ELSE false END)",
+            &[&views],
+        )
         .await
         .and_then(|row| row.try_get(0))
-        .map_err(|_| "cannot inspect reader schema privilege")?;
-    if creates {
-        return Err("reader can create objects");
+        .map_err(|_| "cannot inspect reader privileges")?;
+    if !ok {
+        return Err("reader privileges are not limited to the views");
     }
     // The privilege catalog is not the whole proof: a real write must fail.
     match reader

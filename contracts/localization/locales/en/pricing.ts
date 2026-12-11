@@ -429,6 +429,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.bucket.6": "+5% to below +10%",
   "pricing.features.repricingPolicies.ui.editor.bucket.7": "+10% to below +20%",
   "pricing.features.repricingPolicies.ui.editor.bucket.8": "+20% or more",
+  // BEGIN GENERATED BULK REPRICE INGESTION COMPATIBILITY
   "pricing.features.bulkRepriceIngestion.api.route.authentication.context.missing": "Authentication context missing.",
   "pricing.features.bulkRepriceIngestion.api.route.authentication.required": "Authentication required.",
   "pricing.features.bulkRepriceIngestion.api.route.forbidden": "Forbidden.",
@@ -458,6 +459,7 @@ export const pricingEnglishTranslations = {
     "Upload a CSV of seller SKUs or listing IDs with new prices. Unchanged rows are skipped automatically.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload.description":
     "Columns: sellerSku, listingId, newPrice. Provide either a sellerSku or a listingId per row.",
+  // END GENERATED BULK REPRICE INGESTION COMPATIBILITY
   "pricing.features.marketRollups.api.route.from.and.to.must.be.iso.calendar":
     "from and to must be ISO calendar dates (YYYY-MM-DD).",
   "pricing.features.marketRollups.api.route.invalid.granularity": "granularity must be daily, weekly, or monthly.",
@@ -767,11 +769,13 @@ export const pricingEnglishTranslations = {
   "pricing.routes.marketplace.accountRepricing.review.seller.pricing.recommendations":
     "Review seller pricing recommendations and marketplace signals.",
   "pricing.routes.marketplace.accountRepricing.unknown.action": "Unknown recommendation action.",
+  // BEGIN GENERATED BULK REPRICE ROUTE COMPATIBILITY
   "pricing.routes.marketplace.bulkReprice.action.failed": "Bulk reprice action failed.",
   "pricing.routes.marketplace.bulkReprice.bulk.reprice.marketplace": "Bulk Reprice | Marketplace",
   "pricing.routes.marketplace.bulkReprice.unknown.action": "Unknown bulk reprice action.",
   "pricing.routes.marketplace.bulkReprice.upload.a.csv.to.reprice":
     "Upload a CSV to reprice many listings at once. Unchanged prices are skipped automatically.",
+  // END GENERATED BULK REPRICE ROUTE COMPATIBILITY
   "pricing.routes.marketplace.accountDeskRepricing.meta.title": "Repricing | Seller Desk",
   "pricing.routes.marketplace.accountDeskRepricing.meta.description":
     "Manage repricing policies, the halt switch, and repricing activity.",
