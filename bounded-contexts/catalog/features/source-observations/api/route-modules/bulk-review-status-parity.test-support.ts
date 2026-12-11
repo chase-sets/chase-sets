@@ -40,6 +40,8 @@ export function mountBulkStatus(
     ...(bulkJobReader ? { bulkJobReader } : {}),
     getBulkReviewJob: observation.getBulkReviewJob,
     getBulkReviewPromotionOutcome: observation.getBulkReviewPromotionOutcome,
+    listBulkReviewJobEvents: observation.listBulkReviewJobEvents,
+    waitForBulkReviewJobEvents: observation.waitForBulkReviewJobEvents,
     getCatalogMergeCandidateBulkJob: candidate.getCatalogMergeCandidateBulkJob,
     listActiveBulkReviewJobs: observation.listActiveBulkReviewJobs,
     listActiveCatalogMergeCandidateBulkJobs: candidate.listActiveCatalogMergeCandidateBulkJobs,
@@ -50,6 +52,8 @@ export function mountBulkStatus(
     | "bulkJobReader"
     | "getBulkReviewJob"
     | "getBulkReviewPromotionOutcome"
+    | "listBulkReviewJobEvents"
+    | "waitForBulkReviewJobEvents"
     | "getCatalogMergeCandidateBulkJob"
     | "listActiveBulkReviewJobs"
     | "listActiveCatalogMergeCandidateBulkJobs"
