@@ -68,6 +68,7 @@
     "bounded-contexts/catalog/features/scope-sync-batches/api/held-set-resolution.ts",
     "bounded-contexts/catalog/features/scope-sync-batches/api/planner.ts",
     "bounded-contexts/catalog/features/scope-sync-batches/api/retained-count-quote-db-parity.test-support.ts",
+    "bounded-contexts/catalog/features/scope-sync-batches/read-model/count-capture-journal-parity.test-support.ts",
     "bounded-contexts/catalog/features/scope-sync-batches/read-model/count-capture-store.ts",
     "bounded-contexts/catalog/features/scope-sync-batches/read-model/count-store.ts",
     "bounded-contexts/catalog/features/scope-sync-batches/read-model/store.ts",
