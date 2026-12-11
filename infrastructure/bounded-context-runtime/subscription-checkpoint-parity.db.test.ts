@@ -118,7 +118,7 @@ describe.skipIf(binary === undefined)("native leased subscription checkpoint aga
         await client.query(composeModuleSchemaSql({ schemaSql: "" }));
         await saveSubscriptionCheckpoint(
           {
-            query: (statement, params) => client.query(statement, params),
+            query: client.query.bind(client),
             connect: async () => ({ query: client.query.bind(client), release: () => {} }),
           },
           subscription,
