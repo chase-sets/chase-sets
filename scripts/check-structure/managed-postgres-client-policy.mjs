@@ -319,7 +319,7 @@ const searchWriter = {
   },
   consumers: {
     "examples/search_projection_runner_parity.rs": "c7477c52e80ef8c5ccbbfc40eb98f0f20834d324ceec19d45413348d3fcb22ad",
-    "src/envelope.rs": "c05a58a7be6893ae3114801dd21d63b1ba83e71b01620ef6f9067a650cb0a070",
+    "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
     "src/postgres.rs": "7a96f030a05aa3c92658f04478bf6d4ab07e397a686446d491bbb80cdcb5c648",
     "src/postgres/statements.rs": "74a0d92a465ee1ec59080aa0dd6be81eae6c4080e0c696c5e8076c5c86332985",

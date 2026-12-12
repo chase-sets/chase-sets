@@ -1,6 +1,5 @@
 use super::*;
 use chase_sets_discovery_search_projection::Write;
-use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
 
 #[test]
@@ -45,7 +44,7 @@ fn binds_the_incumbent_subscription_and_generation() {
 
 #[test]
 fn retains_exact_positions_and_stream_derived_ids() {
-    let mut row = Fact {
+    let mut row = envelope::Fact {
         id: "fact".into(),
         stream: "catalog.category-series".into(),
         version: 2,
