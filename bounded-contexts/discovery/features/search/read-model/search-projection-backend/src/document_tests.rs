@@ -176,7 +176,10 @@ fn explicit_nulls_and_opaque_members_preserve_ordered_category_repair() {
     let mut row = fixture["item"].clone();
     for column in ["blueprint_id", "subtitle"] {
         row.as_object_mut().unwrap().remove(column);
-        assert!(serde_json::from_value::<ItemRow>(row.clone()).is_err(), "{column}");
+        assert!(
+            serde_json::from_value::<ItemRow>(row.clone()).is_err(),
+            "{column}"
+        );
         row[column] = Value::Null;
     }
     row["field_values"] = json!([{"fieldId":"text"}]);
@@ -184,7 +187,10 @@ fn explicit_nulls_and_opaque_members_preserve_ordered_category_repair() {
     row["product_asset_sets"] = json!([false, {"urls":[]}]);
     let item: ItemRow = serde_json::from_value(row).unwrap();
     let doc = mirrors.document(Some(&item), &[], true).unwrap().unwrap();
-    assert_eq!(doc.category_repair.as_deref(), Some(r#"["z","a","absent"]"#));
+    assert_eq!(
+        doc.category_repair.as_deref(),
+        Some(r#"["z","a","absent"]"#)
+    );
     assert_eq!(doc.display_badges, r#"[null,2,"badge"]"#);
     assert_eq!(doc.product_asset_sets, r#"[false,{"urls":[]}]"#);
     assert_eq!(doc.blueprint_name, None);

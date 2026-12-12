@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Text, aliases, embedding,
-    envelope::{Decoded, array},
+    envelope::Decoded,
     fields,
     localized::{stringify, translations},
     search_text::{fold, join, simple, terms, unique},
@@ -23,17 +23,20 @@ named_row! {
         pub title_i18n: Value,
         pub title: String,
         pub subtitle_i18n: Value,
+        // The column is required even when SQL returned null.
+        #[serde(deserialize_with = "serde::Deserialize::deserialize")]
         pub subtitle: Option<String>,
-        pub display_badges: Value,
+        pub display_badges: Vec<Value>,
         pub description_i18n: Value,
         pub description: String,
+        #[serde(deserialize_with = "serde::Deserialize::deserialize")]
         pub blueprint_id: Option<String>,
         pub status: String,
         pub field_values: Vec<FieldValue>,
-        pub category_ids: Value,
-        pub tags: Value,
-        pub image_urls: Value,
-        pub product_asset_sets: Value,
+        pub category_ids: Vec<String>,
+        pub tags: Vec<String>,
+        pub image_urls: Vec<String>,
+        pub product_asset_sets: Vec<Value>,
         pub image_fallback: Value,
         pub resolved_aliases: Value,
         pub updated_at: String,
@@ -138,10 +141,6 @@ fn translation(map: &Value, fallback: &str) -> String {
     }
 }
 
-fn strings(value: &Value) -> Vec<&str> {
-    array(value).iter().filter_map(Value::as_str).collect()
-}
-
 impl Mirrors {
     /// None means the caller must use the missing/archived deletion path.
     pub fn document<'a>(
@@ -153,10 +152,9 @@ impl Mirrors {
         let Some(i) = item.filter(|i| i.status != "archived") else {
             return Ok(None);
         };
-        let raw = strings(&i.category_ids);
-        let ids: IndexSet<_> = raw.iter().copied().collect();
-        let category_repair =
-            (raw.len() != ids.len()).then(|| stringify(&json!(ids.iter().collect::<Vec<_>>())));
+        let ids: IndexSet<_> = i.category_ids.iter().map(String::as_str).collect();
+        let category_repair = (i.category_ids.len() != ids.len())
+            .then(|| stringify(&json!(ids.iter().collect::<Vec<_>>())));
         let (names, slugs): (Vec<_>, Vec<_>) = ids
             .iter()
             .filter_map(|id| self.categories.iter().find(|c| c.category_id == *id))
@@ -175,14 +173,13 @@ impl Mirrors {
             vec![]
         };
         let fields = fields::build(&i.field_values, &self.fields, &self.references)?;
-        let tags = strings(&i.tags);
         let localized = localized(&i.title_i18n)?
             .chain(localized(&i.subtitle_i18n)?)
             .chain(localized(&i.description_i18n)?)
             .collect::<Vec<_>>()
             .join(" ");
         let body = std::iter::once(localized.as_str())
-            .chain(tags.iter().copied())
+            .chain(i.tags.iter().map(String::as_str))
             .chain([fields.text.as_str(), blueprint_name.unwrap_or_default()])
             .chain(names.iter().copied())
             .filter(|s| !s.is_empty())
@@ -218,20 +215,20 @@ impl Mirrors {
             item: i,
             title_i18n: translation(&i.title_i18n, &i.title),
             subtitle_i18n: (!i.subtitle_i18n.is_null()).then(|| stringify(&i.subtitle_i18n)),
-            display_badges: stringify(&json!(array(&i.display_badges))),
+            display_badges: stringify(&json!(i.display_badges)),
             description_i18n: translation(&i.description_i18n, &i.description),
             blueprint_name,
             category_repair,
             category_names: stringify(&json!(names)),
             category_slugs: stringify(&json!(slugs)),
-            tags: stringify(&json!(tags)),
+            tags: stringify(&json!(i.tags)),
             embedded_text_hash: embedding::hash(i, &names, &fields.text),
             field_values_text: fields.text,
             field_filter_values: stringify(&json!(fields.filters)),
             reference_filter_values: stringify(&json!(fields.references)),
             dimension_filter_values: stringify(&json!(dimensions)),
-            image_urls: stringify(&json!(strings(&i.image_urls))),
-            product_asset_sets: stringify(&json!(array(&i.product_asset_sets))),
+            image_urls: stringify(&json!(i.image_urls)),
+            product_asset_sets: stringify(&json!(i.product_asset_sets)),
             image_fallback: (!i.image_fallback.is_null()).then(|| stringify(&i.image_fallback)),
             set_code: fields.set_code,
             card_number: fields.card_number,

@@ -46,11 +46,13 @@ impl DimensionOption {
     pub(crate) fn filter(&self) -> Decoded<Value> {
         let numeric = match &self.numeric_value {
             Value::Null => None,
-            Value::Number(n) => n.as_f64(),
+            Value::Number(n) => Some(n.as_f64().ok_or(InvalidPayload("numeric_value"))?),
             Value::String(s) => Some(
                 trim(s)
                     .parse::<f64>()
-                    .map_err(|_| InvalidPayload("numeric_value"))?,
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .ok_or(InvalidPayload("numeric_value"))?,
             ),
             _ => return Err(InvalidPayload("numeric_value")),
         };
@@ -150,25 +152,44 @@ fn title(key: &str, reference_type: bool) -> String {
     .join(" ")
 }
 
-fn searchable(value: &Value) -> Decoded<Vec<String>> {
+fn searchable(value: &Value, definition: Option<&FieldRow>) -> Decoded<Vec<String>> {
     // An array inherits Array.prototype.values: Object.values(function) is empty.
     if value.is_null() || value.is_array() {
         return Ok(vec![]);
     }
     if let Some(map) = value.get("values") {
         let entries = translations(value)?;
-        if !map.is_array() && !map.is_object() {
+        let localized = definition.is_some_and(|d| d.value_type == "localized_text");
+        if map.is_null() || (localized && !map.is_array() && !map.is_object()) {
             return Err(InvalidPayload("field.values"));
         }
-        return entries
-            .into_iter()
-            .filter(|v| truthy(v))
-            .map(|v| {
-                v.as_str()
-                    .map(String::from)
-                    .ok_or(InvalidPayload("field.translation"))
-            })
-            .collect();
+        // Object.values on a string yields individual UTF-16 units.
+        if let Some(s) = map.as_str() {
+            return s
+                .encode_utf16()
+                .map(|unit| {
+                    char::from_u32(unit.into())
+                        .map(|c| c.to_string())
+                        .ok_or(InvalidPayload("field.values"))
+                })
+                .collect();
+        }
+        // The facet calls .trim() only until the first nonblank label.
+        // The document's join coerces every truthy entry, including later numbers.
+        let mut seeking_label =
+            definition.is_some_and(|d| d.filterable && d.value_type != "reference");
+        let mut text = Vec::new();
+        for entry in entries.into_iter().filter(|v| truthy(v)) {
+            if localized && !entry.is_string() {
+                return Err(InvalidPayload("field.translation"));
+            }
+            if seeking_label {
+                let label = entry.as_str().ok_or(InvalidPayload("field.label"))?;
+                seeking_label = trim(label).is_empty();
+            }
+            text.push(js_string(entry)?);
+        }
+        return Ok(text);
     }
     Ok(vec![js_string(value)?])
 }
@@ -189,7 +210,6 @@ pub fn build(
 ) -> Decoded<Fields> {
     let defs: HashMap<_, _> = definitions
         .iter()
-        .filter(|d| d.filterable)
         .map(|d| (d.field_id.as_str(), d))
         .collect();
     let rows: HashMap<_, _> = references
@@ -202,7 +222,8 @@ pub fn build(
     for field in fields {
         let value = &field.value;
         let id = &field.field_id;
-        let def = defs.get(id.as_str()).copied();
+        let definition = defs.get(id.as_str()).copied();
+        let def = definition.filter(|d| d.filterable);
         let root = reference_id(value).and_then(|key| rows.get(key).copied());
         let expansion = if let Some(root) = root {
             out.set_code = out.set_code.or_else(|| root.set_code());
@@ -210,7 +231,7 @@ pub fn build(
             text.extend(expansion.text);
             expansion.records
         } else {
-            text.extend(searchable(value)?);
+            text.extend(searchable(value, definition)?);
             vec![]
         };
         for (index, r) in expansion.iter().enumerate() {
@@ -255,7 +276,10 @@ pub fn build(
         if d.value_type == "reference" {
             continue;
         }
-        let label = match searchable(value)?.into_iter().find(|s| !trim(s).is_empty()) {
+        let label = match searchable(value, definition)?
+            .into_iter()
+            .find(|s| !trim(s).is_empty())
+        {
             Some(s) => s,
             None => js_string(value)?,
         };
@@ -277,6 +301,38 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_enumeration_distinguishes_facet_selection_from_localized_text() {
+        let mut def = FieldRow {
+            field_id: "f".into(),
+            key: "finish".into(),
+            name: "Finish".into(),
+            value_type: "json".into(),
+            filterable: true,
+        };
+        let value = json!({"values":{"10":2,"2":"Foil","a":false,"b":true,"c":[1,null],"d":{}}});
+        assert_eq!(
+            searchable(&value, Some(&def)).unwrap(),
+            ["Foil", "2", "true", "1,", "[object Object]"]
+        );
+        let before_label = json!({"values":[" ",2,"Foil"]});
+        assert_eq!(
+            searchable(&before_label, Some(&def)),
+            Err(InvalidPayload("field.label"))
+        );
+        assert_eq!(searchable(&before_label, None).unwrap(), [" ", "2", "Foil"]);
+        def.value_type = "localized_text".into();
+        assert_eq!(
+            searchable(&value, Some(&def)),
+            Err(InvalidPayload("field.translation"))
+        );
+        assert_eq!(
+            searchable(&json!({"values":"AB"}), Some(&def)),
+            Err(InvalidPayload("field.values"))
+        );
+    }
+
     #[test]
     fn numeric_facets_and_natural_keys_have_different_grammars() {
         assert_eq!(card_number(&json!("000")).unwrap().as_deref(), Some("0"));
