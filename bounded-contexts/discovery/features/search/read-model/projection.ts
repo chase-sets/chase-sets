@@ -35,8 +35,13 @@ import { createMarketplaceSlug, createSlugBase, rememberSlugRedirect } from "../
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { fieldFacetSortMetadata } from "./facet-ordering";
 import { extractStructuredCardNumber, extractStructuredSetCode } from "./natural-key-extraction";
-import { lockSimilarItemsReaderView, similarItemsReaderViewSql } from "./similar-items-reader-views";
-import { discoverySuggestionReaderViewSql, lockDiscoverySuggestionReaderView } from "./suggestion-reader-view";
+import { similarItemsReaderViewSql } from "./similar-items-reader-views";
+import {
+  discoverySearchReaderViewsInstalledSql,
+  discoverySuggestionReaderViewSql,
+  lockDiscoverySuggestionReaderViewLifecycle,
+  lockDiscoverySuggestionReaderViewSql,
+} from "./suggestion-reader-view";
 
 const ITEM_STREAM_PREFIX = "catalog.item-";
 const BLUEPRINT_STREAM_PREFIX = "catalog.blueprint-";
@@ -1272,6 +1277,20 @@ async function refreshItemsByReferenceRecord(
   await refreshDiscoverySearchItems(db, itemIds, throwIfCancelled);
 }
 
+async function lockSearchReaderViews(db: PgQueryable) {
+  // Probe in a fresh statement after any concurrent installer has committed.
+  await lockDiscoverySuggestionReaderViewLifecycle(db);
+  const { rows } = await db.query<{ suggestions: boolean; similar: boolean }>(discoverySearchReaderViewsInstalledSql);
+  const installed = rows[0];
+  if (!installed) throw new Error("Missing search reader view installation state");
+
+  // LOCK TABLE on the suggestion view also locks its base table exclusively.
+  // First lock just the similar view by replacing its unchanged definition.
+  if (installed.similar) await db.query(similarItemsReaderViewSql);
+  if (installed.suggestions) await db.query(lockDiscoverySuggestionReaderViewSql);
+  return installed;
+}
+
 export type DiscoverySearchIndexRebuildOptions = Readonly<{
   onShadowReady?: (db: PgQueryable) => Promise<void>;
 }>;
@@ -1309,8 +1328,7 @@ export async function rebuildDiscoverySearchIndex(
   // checkpoint changes in that same transaction.
   // Readers take the view lock before the table lock. Lock in that order too,
   // or they can deadlock with the later CREATE OR REPLACE VIEW.
-  const similarViewLocked = await lockSimilarItemsReaderView(db);
-  const suggestionViewLocked = await lockDiscoverySuggestionReaderView(db);
+  const readerViews = await lockSearchReaderViews(db);
   await db.query(`LOCK TABLE ${SEARCH_INDEX_TABLE}, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE`);
   await db.query(
     `UPDATE discovery_search_items_rebuild AS shadow
@@ -1340,8 +1358,8 @@ export async function rebuildDiscoverySearchIndex(
   );
   // Rename does not retarget a view's relation dependency. Bind it to the new
   // serving generation before this same transaction publishes either swap.
-  if (suggestionViewLocked) await db.query(discoverySuggestionReaderViewSql);
-  if (similarViewLocked) await db.query(similarItemsReaderViewSql);
+  if (readerViews.suggestions) await db.query(discoverySuggestionReaderViewSql);
+  if (readerViews.similar) await db.query(similarItemsReaderViewSql);
 }
 
 async function refreshItemsByBlueprint(

@@ -7,12 +7,9 @@ import {
   buildDiscoverySearchItemProjectionHandlers,
   rebuildDiscoverySearchIndex,
 } from "../features/search/read-model/projection";
+import { similarItemsReaderViewSql } from "../features/search/read-model/similar-items-reader-views";
 import {
-  similarItemsReaderViewExistsSql,
-  similarItemsReaderViewSql,
-} from "../features/search/read-model/similar-items-reader-views";
-import {
-  discoverySuggestionReaderViewExistsSql,
+  discoverySearchReaderViewsInstalledSql,
   discoverySuggestionReaderViewSql,
   lockDiscoverySuggestionReaderViewLifecycleSql,
   lockDiscoverySuggestionReaderViewSql,
@@ -48,11 +45,12 @@ class DiscoveryProjectionDb implements PgTransactionalPool {
   ): Promise<PgQueryResult<Row>> {
     this.queries.push(sql);
 
-    if (sql === discoverySuggestionReaderViewExistsSql) {
-      return { rows: [{ installed: this.suggestionReaderViewInstalled }] as Row[] };
-    }
-    if (sql === similarItemsReaderViewExistsSql) {
-      return { rows: [{ installed: this.similarItemsReaderViewInstalled }] as Row[] };
+    if (sql === discoverySearchReaderViewsInstalledSql) {
+      return {
+        rows: [
+          { suggestions: this.suggestionReaderViewInstalled, similar: this.similarItemsReaderViewInstalled },
+        ] as Row[],
+      };
     }
     if (
       sql === similarItemsReaderViewSql ||
@@ -375,12 +373,12 @@ describe("Discovery display identity projection", () => {
 
     await rebuildDiscoverySearchIndex(db);
 
+    expect(db.queries.filter((sql) => sql === lockDiscoverySuggestionReaderViewLifecycleSql)).toHaveLength(1);
+    expect(db.queries.filter((sql) => sql.includes("to_regclass("))).toEqual([discoverySearchReaderViewsInstalledSql]);
     const beforeSwap = [
       lockDiscoverySuggestionReaderViewLifecycleSql,
-      similarItemsReaderViewExistsSql,
+      discoverySearchReaderViewsInstalledSql,
       ...(similar ? [similarItemsReaderViewSql] : []),
-      lockDiscoverySuggestionReaderViewLifecycleSql,
-      discoverySuggestionReaderViewExistsSql,
       ...(suggestions ? [lockDiscoverySuggestionReaderViewSql] : []),
       "LOCK TABLE discovery_search_items, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE",
     ];

@@ -17,7 +17,7 @@ import {
   withNativeProbe,
 } from "./native-suggestion-probe.test-support";
 import {
-  discoverySuggestionReaderViewExistsSql,
+  discoverySearchReaderViewsInstalledSql,
   discoverySuggestionReaderViewLockKey,
   installDiscoverySuggestionReaderView,
   lockDiscoverySuggestionReaderViewLifecycle,
@@ -221,7 +221,9 @@ export async function proveNativeSuggestions(options: {
   expect((await owner.query("SELECT current_user AS owner, current_database() AS database")).rows).toEqual([
     { owner: database, database },
   ]);
-  expect((await owner.query(discoverySuggestionReaderViewExistsSql)).rows).toEqual([{ installed: false }]);
+  expect((await owner.query(discoverySearchReaderViewsInstalledSql)).rows).toEqual([
+    { suggestions: false, similar: false },
+  ]);
   await assertVocabularyReaderBoundary(setup, database);
   const role = `suggest_reader_${randomUUID().replaceAll("-", "")}`;
   const policyDocuments = [role + "_v1", role + "_v2"];
