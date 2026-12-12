@@ -129,6 +129,75 @@ test.describe("marketplace buyer purchase journey", () => {
     await expectNoHorizontalOverflow("Payment review");
   });
 
+  test("Corten cart steps write once per tap and stop at one @marketplace-checkout @mobile @browser-e2e-seed", async ({
+    page,
+  }, testInfo) => {
+    test.skip(!onCortenMarketplace, "Exercises the Corten NumberField and cart patch form.");
+    test.setTimeout(120_000);
+
+    await page.goto("/");
+    const origin = new URL(page.url()).origin;
+    await registerSyntheticAccount(page, origin, syntheticAccountFor(testInfo), { freshReadRoute: "/account" });
+    const line = page.locator("li[data-cart-line]");
+    if (testInfo.retry > 0) {
+      // Registration resumes this test's buyer on retry. Start from an empty cart again.
+      await page.goto("/account/cart");
+      if (await line.count()) {
+        await line.getByRole("button", { name: "Remove", exact: true }).tap();
+        await expect(page.getByText("Your buy cart is empty", { exact: true })).toBeVisible({ timeout: 35_000 });
+      }
+    }
+
+    await page.goto(marketplaceBrowserE2eSeedContract.itemDetail.selectedProductRoutePath);
+    // The rail also holds the Make an offer disclosure, whose description mentions the selected product.
+    const rail = page.locator('[aria-labelledby="rail-title"]');
+    await rail.locator("summary", { hasText: /^\s*Selected product/ }).tap();
+    await rail.getByRole("button", { name: "Add product to Buy Cart", exact: true }).tap();
+    await rail.getByRole("link", { name: "View buy cart", exact: true }).tap();
+    await expect(page).toHaveURL(/\/account\/cart(?:\?|$)/);
+    await expect(line).toHaveCount(1, { timeout: 35_000 });
+    await expect(line).toContainText("Charizard");
+    const cookieNames = (await page.context().cookies(origin)).map((cookie) => cookie.name);
+    expect(cookieNames).not.toContain("chase_sets_anonymous_cart");
+
+    const quantity = line.getByRole("spinbutton", { name: "Quantity", exact: true });
+    const decrease = line.getByRole("button", { name: "Decrease", exact: true });
+    const increase = line.getByRole("button", { name: "Increase", exact: true });
+    const items = page.locator("dd[data-items]");
+    await expect(quantity).toHaveValue("1");
+    await expect(items).toHaveText("1");
+
+    const writes: string[][] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/account/cart/quantity") {
+        writes.push(new URLSearchParams(request.postData() ?? "").getAll("quantity"));
+      }
+    });
+
+    // The field steps immediately. Only the receipt-backed cart redraw changes the item count.
+    await increase.tap();
+    await expect(items).toHaveText("2", { timeout: 35_000 });
+    await expect(quantity).toHaveValue("2");
+    // The value attribute only changes when the server-drawn line replaces the stepped field.
+    await expect(quantity).toHaveAttribute("value", "2");
+    expect(writes).toEqual([["2"]]);
+
+    await decrease.tap();
+    await expect(items).toHaveText("1", { timeout: 35_000 });
+    await expect(quantity).toHaveValue("1");
+    await expect(quantity).toHaveAttribute("value", "1");
+    expect(writes).toEqual([["2"], ["1"]]);
+
+    await expect(decrease).toBeDisabled();
+    // Force only bypasses Playwright's enabled check; the browser still receives a real tap.
+    await decrease.tap({ force: true });
+    await expect(quantity).toHaveValue("1");
+    await page.reload();
+    await expect(items).toHaveText("1", { timeout: 35_000 });
+    await expect(quantity).toHaveValue("1");
+    expect(writes).toEqual([["2"], ["1"]]);
+  });
+
   test("seeded buyer submits the marketplace sign-in form @marketplace-account @browser-e2e-seed", async ({ page }) => {
     test.skip(
       onCortenMarketplace,

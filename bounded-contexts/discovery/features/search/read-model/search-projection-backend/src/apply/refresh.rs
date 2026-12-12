@@ -96,10 +96,9 @@ impl<T: Transaction> Pass<'_, T> {
             Some(id) => self.rows(sql::OPTIONS, json!(id))?,
             None => vec![],
         };
-        let raw = array(&i.category_ids).iter().filter_map(Value::as_str);
-        let ids: IndexSet<_> = raw.clone().collect();
+        let ids: IndexSet<_> = i.category_ids.iter().map(String::as_str).collect();
         let unique = json!(ids.iter().collect::<Vec<_>>());
-        if raw.count() != ids.len() {
+        if i.category_ids.len() != ids.len() {
             self.query(
                 sql::REPAIR,
                 &[json!(id), json!(unique.to_string()), json!(i.updated_at)],
