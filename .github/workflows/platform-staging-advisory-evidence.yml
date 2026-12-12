@@ -537,7 +537,77 @@ jobs:
             exit 1
           fi
           cd ../../..
-          ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}" pnpm run test:e2e:deployed
+          export ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}"
+          # Corten serves all three staging hosts, so each host runs the same kept spec list as its Corten
+          # browser gate in platform-pr.yml, under that gate's system flag; marketplace-web and admin-web
+          # contracts are skipped or not run there. Every list runs even when an earlier one fails.
+          # The lists share one deadline inside the step's 10 minutes, so an overrun list is stopped with
+          # time left to print what failed instead of the step timing out silently.
+          lists_deadline=$(( $(date +%s) + 540 ))
+          failed_lists=()
+          run_kept_specs() {
+            local system="$1" project="$2" remaining
+            shift 2
+            echo "::group::Staging ${system} kept specs"
+            remaining=$(( lists_deadline - $(date +%s) ))
+            if [ "$remaining" -le 0 ]; then
+              echo "Staging ${system} kept specs did not start: the shared deadline had passed." >&2
+              failed_lists+=("$system")
+            elif ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" timeout --kill-after=10s "${remaining}s" \
+              pnpm exec playwright test "$@" --project="$project"; then
+              failed_lists+=("$system")
+              print_failed_page_snapshots "$system"
+            fi
+            echo "::endgroup::"
+          }
+          # The advisory uploads no Playwright artifacts, and each run clears the previous run's results, so
+          # a failed list prints its failed tests' page snapshots before the next list starts, as the Corten
+          # browser gates in platform-pr.yml do.
+          print_failed_page_snapshots() {
+            find artifacts/playwright/test-results -name error-context.md -print0 2>/dev/null | sort -z | head -z -n 60 |
+              while IFS= read -r -d '' file; do
+                echo "--- $1: ${file#artifacts/playwright/test-results/}"
+                head -c 16000 "$file"
+                echo
+              done
+          }
+          run_kept_specs corten-marketplace marketplace-chromium \
+            deployables/corten-pilot/e2e/critical-flows.spec.ts \
+            deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts \
+            deployables/corten-pilot/e2e/marketplace-navigation.spec.ts \
+            deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts \
+            deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts \
+            deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts
+          run_kept_specs corten-admin admin-web-chromium \
+            deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-invitations.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-sessions.spec.ts \
+            deployables/corten-pilot/e2e/admin/access-users-memberships.spec.ts \
+            deployables/corten-pilot/e2e/admin/admin-cross-cutting-topology.spec.ts \
+            deployables/corten-pilot/e2e/admin/admin-tablet-navigation.spec.ts \
+            deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-import-job-status-filter.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-provider-job-diagnostics.spec.ts \
+            deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-commercial-terms.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-postage-policies.spec.ts \
+            deployables/corten-pilot/e2e/admin/commerce-wallet-adjustments.spec.ts \
+            deployables/corten-pilot/e2e/admin/growth-google-shopping-waitlist.spec.ts \
+            deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \
+            deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts \
+            deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts \
+            deployables/corten-pilot/e2e/admin/support-requests.spec.ts
+          run_kept_specs corten-public public-web-chromium \
+            deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts \
+            deployables/corten-pilot/e2e/public/privacy-policy.spec.ts \
+            deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts
+          if [ "${#failed_lists[@]}" -gt 0 ]; then
+            echo "::error::Staging kept browser specs failed: ${failed_lists[*]}" >&2
+            exit 1
+          fi
 
       - name: Run post-window evaluator
         id: post_window

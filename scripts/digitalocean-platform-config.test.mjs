@@ -6718,7 +6718,8 @@ describe("DigitalOcean platform configuration", () => {
     expect(stagingCriticalFlowStep).toContain('admin_domain="$(terraform output -raw admin_domain)"');
     expect(stagingCriticalFlowStep).toContain('ADMIN_WEB_URL="https://${admin_domain}"');
     expect(stagingCriticalFlowStep).toContain('MARKETPLACE_WEB_URL="https://${marketplace_domain}"');
-    expect(stagingCriticalFlowStep).toContain("pnpm run test:e2e:deployed");
+    expect(stagingCriticalFlowStep).toContain('CHASE_SETS_BROWSER_E2E_SYSTEM="$system" timeout --kill-after=10s');
+    expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project"');
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_PASSWORD");
     expect(stagingCriticalFlowStep).toContain("PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}");
@@ -7382,8 +7383,40 @@ describe("DigitalOcean platform configuration", () => {
       "Staging marketplace critical flows",
     );
     expect(stagingCriticalFlowStep).toContain(
-      'ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}" pnpm run test:e2e:deployed',
+      'export ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}"',
     );
+  });
+
+  it("runs each staging host's kept Corten spec list under its Corten gate's system flag", () => {
+    const stagingCriticalFlowStep = workflowStep(
+      platformStagingAdvisoryEvidenceWorkflow,
+      "Staging marketplace critical flows",
+    );
+    const specPaths = (text) => [...text.matchAll(/deployables\/\S+\.spec\.ts/g)].map(([path]) => path);
+    const stagingLists = new Map(
+      [
+        ...stagingCriticalFlowStep.matchAll(
+          /run_kept_specs (corten-[a-z]+) ([a-z-]+) \\\n((?:\s+deployables\/\S+(?: \\)?\n)+)/g,
+        ),
+      ].map(([, system, project, paths]) => [system, { project, paths: specPaths(paths) }]),
+    );
+    const gates = [
+      ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
+      ["corten-admin", "admin-web-chromium", "Run the kept admin specs against the Corten admin"],
+      ["corten-public", "public-web-chromium", "Run the kept public specs against the Corten public app"],
+    ];
+
+    expect([...stagingLists.keys()]).toEqual(gates.map(([system]) => system));
+    for (const [system, project, gateStepName] of gates) {
+      const gateStep = workflowStep(platformPrWorkflow, gateStepName);
+      expect(gateStep).toContain(`CHASE_SETS_BROWSER_E2E_SYSTEM: ${system}`);
+      expect(gateStep).toContain(`--project=${project}`);
+      expect(stagingLists.get(system)).toEqual({ project, paths: specPaths(gateStep) });
+    }
+    expect(stagingCriticalFlowStep).not.toContain("test:e2e:deployed");
+    // A failed list prints its page snapshots before the next list's run clears them.
+    expect(stagingCriticalFlowStep).toMatch(/failed_lists\+=\("\$system"\)\n\s+print_failed_page_snapshots "\$system"/);
+    expect(stagingCriticalFlowStep).toContain("find artifacts/playwright/test-results -name error-context.md");
   });
 
   it("scopes every staging Buy Now convergence gate to checkout.session-projection and publishes its evidence", () => {
