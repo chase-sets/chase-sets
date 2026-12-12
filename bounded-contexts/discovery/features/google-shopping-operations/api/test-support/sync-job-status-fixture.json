@@ -1,0 +1,116 @@
+{
+  "cases": [
+    {
+      "jobId": "job_fixture+queued",
+      "jobKind": "full-sync",
+      "status": "queued",
+      "progress": {
+        "phase": "queued",
+        "completed": 0,
+        "total": 12,
+        "currentRowId": null,
+        "submitted": 0,
+        "skipped": 0,
+        "deleted": 0,
+        "failed": 0,
+        "excluded": 0,
+        "message": null
+      },
+      "result": null,
+      "errorMessage": null,
+      "createdAt": "2026-06-03T12:00:00.123Z",
+      "startedAt": null,
+      "completedAt": null,
+      "updatedAt": "2026-06-03T12:00:00.123Z"
+    },
+    {
+      "jobId": "job_fixture_running",
+      "jobKind": "full-sync",
+      "status": "running",
+      "progress": {
+        "phase": "processing",
+        "completed": 1,
+        "total": 12,
+        "currentRowId": "row_fixture",
+        "submitted": 0,
+        "skipped": 1,
+        "deleted": 0,
+        "failed": 0,
+        "excluded": 0,
+        "message": null
+      },
+      "result": null,
+      "errorMessage": null,
+      "createdAt": "2026-06-03T12:00:00.123Z",
+      "startedAt": "2026-06-03T12:01:00.001Z",
+      "completedAt": null,
+      "updatedAt": "2026-06-03T12:01:04.001Z"
+    },
+    {
+      "jobId": "job_fixture_completed",
+      "jobKind": "diagnostics-refresh",
+      "status": "completed",
+      "progress": {
+        "phase": "completed",
+        "completed": 2,
+        "total": 2,
+        "currentRowId": null,
+        "submitted": 0,
+        "skipped": 0,
+        "deleted": 0,
+        "failed": 0,
+        "excluded": 0,
+        "message": null
+      },
+      "result": {
+        "mode": "dry-run",
+        "submitted": 0,
+        "skipped": 0,
+        "deleted": 0,
+        "failed": 0,
+        "excluded": 0,
+        "total": 2,
+        "diagnostics": {
+          "mode": "dry-run",
+          "checked": 2,
+          "approved": 1,
+          "disapproved": 0,
+          "pending": 1,
+          "approvedWithIssues": 0,
+          "failed": 0,
+          "unknownIssueCodes": 0,
+          "resolvedIssues": 1,
+          "total": 2
+        }
+      },
+      "errorMessage": null,
+      "createdAt": "2026-06-03T12:00:00.123Z",
+      "startedAt": "2026-06-03T12:01:00.001Z",
+      "completedAt": "2026-06-03T12:02:00.002Z",
+      "updatedAt": "2026-06-03T12:02:00.002Z"
+    },
+    {
+      "jobId": "job_fixture_failed",
+      "jobKind": "full-sync",
+      "status": "failed",
+      "progress": {
+        "phase": "failed",
+        "completed": 1,
+        "total": 12,
+        "currentRowId": null,
+        "submitted": 0,
+        "skipped": 1,
+        "deleted": 0,
+        "failed": 0,
+        "excluded": 0,
+        "message": "Fixture job stopped"
+      },
+      "result": null,
+      "errorMessage": "Fixture job stopped",
+      "createdAt": "2026-06-03T12:00:00.123Z",
+      "startedAt": "2026-06-03T12:01:00.001Z",
+      "completedAt": "2026-06-03T12:02:00.002Z",
+      "updatedAt": "2026-06-03T12:02:00.002Z"
+    }
+  ]
+}

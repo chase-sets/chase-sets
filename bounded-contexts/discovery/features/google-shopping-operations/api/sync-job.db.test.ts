@@ -22,6 +22,7 @@ import {
   readRustDiagnosticsSnapshot,
   readRustFeedRows,
   readRustMaintenancePreview,
+  readRustShoppingJobStatus,
 } from "../read-model/feed-rows-parity.test-support";
 import diagnosticsFixture from "./diagnostics-snapshot-fixture.json";
 import maintenanceFixture from "./maintenance-preview-fixture.json";
@@ -31,19 +32,23 @@ import {
   type GoogleShoppingFeedRowFilter,
   type GoogleShoppingSyncServices,
 } from "./sync-job";
+import jobStatusFixture from "./test-support/sync-job-status-fixture.json";
 
 const now = "2026-06-03T12:00:00.000Z";
 const parityBinary = process.env.DISCOVERY_FEED_ROWS_PARITY_BINARY;
 const parityMarker = process.env.DISCOVERY_FEED_ROWS_PARITY_MARKER;
 const diagnosticsBinary = process.env.DISCOVERY_DIAGNOSTICS_SNAPSHOT_PARITY_BINARY;
 const maintenanceBinary = process.env.DISCOVERY_MAINTENANCE_PREVIEW_PARITY_BINARY;
+const jobStatusBinary = process.env.DISCOVERY_SHOPPING_JOB_STATUS_PARITY_BINARY;
 let pool: PgTransactionalPool;
 
 describe("Google Shopping feed row list database query", () => {
   beforeAll(async () => {
     const baseUrl = process.env.TEST_DATABASE_URL;
     if (!baseUrl) throw new Error("TEST_DATABASE_URL is required for the Google Shopping feed row DB tests.");
-    const binaries = [parityBinary, diagnosticsBinary, maintenanceBinary].filter((binary) => binary !== undefined);
+    const binaries = [parityBinary, diagnosticsBinary, maintenanceBinary, jobStatusBinary].filter(
+      (binary) => binary !== undefined,
+    );
     if (binaries.length !== 0 || parityMarker !== undefined) await requireFeedRowParityTarget(baseUrl, binaries);
     const urls = createMultiContextTestDatabaseUrls(baseUrl, ["discovery"], "google_shopping_list");
     await ensureMultiContextTestDatabases(baseUrl, urls);
@@ -317,7 +322,71 @@ describe("Google Shopping feed row list database query", () => {
       });
     },
   );
+
+  describe.skipIf(jobStatusBinary === undefined)("native job status parity through the mounted Hono route", () => {
+    it.each(jobStatusFixture.cases)("reads the same stored $status snapshot", async (snapshot) => {
+      await seedJobStatus(snapshot);
+      await expectJobStatusParity(snapshot.jobId, snapshot);
+    });
+
+    it("preserves the missing-job boundary", async () => {
+      await expectJobStatusParity("job_shopping_fixture_missing+preserved", null);
+    });
+  });
 });
+
+type JobStatusSnapshot = (typeof jobStatusFixture.cases)[number];
+
+async function seedJobStatus(snapshot: JobStatusSnapshot) {
+  await pool.query(
+    `INSERT INTO discovery_google_shopping_sync_jobs
+     (job_id, job_kind, status, progress, result, error_message, created_at, started_at, completed_at, updated_at,
+      payload, event_context, claim_owner_id, claimed_until, attempt_count, next_eligible_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10,
+             $11::jsonb, $12::jsonb, 'fixture-worker', '2026-06-03T13:00:00Z', 4, '2026-06-03T14:00:00Z')`,
+    [
+      snapshot.jobId,
+      snapshot.jobKind,
+      snapshot.status,
+      JSON.stringify(snapshot.progress),
+      snapshot.result === null ? null : JSON.stringify(snapshot.result),
+      snapshot.errorMessage,
+      snapshot.createdAt,
+      snapshot.startedAt,
+      snapshot.completedAt,
+      snapshot.updatedAt,
+      JSON.stringify({ requestedForAccountId: "acc_fixture_private" }),
+      JSON.stringify({ audit: { performedByUserId: "usr_fixture_private" } }),
+    ],
+  );
+}
+
+async function expectJobStatusParity(jobId: string, expected: JobStatusSnapshot | null) {
+  if (jobStatusBinary === undefined) throw new Error("Job status parity fixture was not activated.");
+  const executable = jobStatusBinary;
+  await withPgTransaction(
+    pool,
+    async (db) => {
+      await db.query("SET TRANSACTION READ ONLY");
+      await db.query("SET LOCAL statement_timeout = '2s'");
+      const app = mountShoppingFixture(createGoogleShoppingSyncRuntime({ db }));
+      const response = await app.request(mount + "/sync-jobs/" + encodeURIComponent(jobId));
+      const incumbent: unknown = await response.json();
+      expect(response.status).toBe(expected === null ? 404 : 200);
+      if (expected === null) {
+        expect(incumbent).toStrictEqual({ error: { code: "not_found", message: expect.any(String) } });
+      } else {
+        expect(incumbent).toStrictEqual(expected);
+      }
+      const rust = await readRustShoppingJobStatus(executable, jobId, incumbent, async (sql, binds) => {
+        const { rows } = await db.query(sql, binds);
+        return rows;
+      });
+      expect(rust).toBe("matched");
+    },
+    { isolationLevel: "repeatable read" },
+  );
+}
 
 async function seedRow(id: string, options: { eligibility?: string; sync?: string; diagnostics?: string } = {}) {
   await pool.query(

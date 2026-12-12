@@ -1,0 +1,14 @@
+[
+  { "query": "", "bindings": ["active"] },
+  { "query": "status=&status=archived", "bindings": ["active"] },
+  { "query": "status&status=archived", "bindings": ["active"] },
+  { "query": "%73tatus=archived&status=Active&status=last", "bindings": ["Active"] },
+  { "query": "%73tatus=archived&%73tatus=active", "bindings": ["archived"] },
+  { "query": "status=+&parentCategoryId=+root%20", "bindings": [" ", " root "] },
+  { "query": "parentCategoryId=&parentCategoryId=root", "bindings": ["active"] },
+  { "query": "parentCategory%49d=encoded&parentCategoryId=root", "bindings": ["active", "root"] },
+  { "query": "parentCategory%49d=%E2%98%83%2B", "bindings": ["active", "☃+"] },
+  { "query": "status=%31%FF+%32%GZ%33", "bindings": ["%31%FF 2%GZ3"] },
+  { "query": "status=%2526%3D%2B", "bindings": ["%26=+"] },
+  { "query": "statusHint=archived&unknown=parentCategoryId", "bindings": ["active"] }
+]

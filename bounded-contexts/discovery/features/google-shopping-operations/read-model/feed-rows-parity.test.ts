@@ -10,6 +10,7 @@ import {
   readRustDiagnosticsSnapshot,
   readRustFeedRows,
   readRustMaintenancePreview,
+  readRustShoppingJobStatus,
 } from "./feed-rows-parity.test-support";
 
 const sql = (name: string) => readFileSync(new URL("./feed-rows-backend/src/" + name, import.meta.url), "utf8");
@@ -153,6 +154,68 @@ function nodeWorker(script: string) {
   const launch = vi.fn<Launch>((file, options) => spawn(file, ["--input-type=module", "-e", script], options));
   return launch;
 }
+
+const jobStatusId = "job_fixture+queued";
+const jobStatusSql = readFileSync(new URL("./sync-job-status-backend/src/status.sql", import.meta.url), "utf8");
+const jobStatusQuery = { kind: "query", statement: "job-status", sql: jobStatusSql, params: [jobStatusId] };
+const jobStatusBody = { jobId: jobStatusId };
+const jobStatusPgRow = {
+  job_id: jobStatusId,
+  job_kind: "full-sync",
+  status: "queued",
+  progress: { phase: "queued" },
+  result: null,
+  error_message: null,
+  created_at: new Date("2026-06-03T12:00:00.123Z"),
+  started_at: null,
+  completed_at: null,
+  updated_at: new Date("2026-06-03T12:00:00.123Z"),
+};
+
+it("admits the exact status read and supplies only its projected row with UTC millisecond dates", async () => {
+  const launch = nodeWorker(
+    [
+      workerPreamble,
+      "emit(" + JSON.stringify(jobStatusQuery) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify([jobStatusPgRow]) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify(jobStatusBody) + ");",
+      "emit(" + JSON.stringify(result) + ");",
+    ].join("\n"),
+  );
+  const read = vi.fn().mockResolvedValue([jobStatusPgRow]);
+  expect(await readRustShoppingJobStatus(process.execPath, jobStatusId, jobStatusBody, read, { launch })).toBe(
+    "matched",
+  );
+  expect(read.mock.calls).toEqual([[jobStatusSql, [jobStatusId]]]);
+});
+
+it.each([
+  ["edited SQL", { ...jobStatusQuery, sql: jobStatusSql + " " }],
+  ["other ID", { ...jobStatusQuery, params: ["job_other"] }],
+])("refuses job status %s before calling the fixture reader", async (_name, query) => {
+  const launch = nodeWorker(workerPreamble + "\nemit(" + JSON.stringify(query) + ");");
+  const read = vi.fn();
+  await expect(
+    readRustShoppingJobStatus(process.execPath, jobStatusId, jobStatusBody, read, { launch }),
+  ).rejects.toThrow("bounded exchange");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("refuses a private queue field rather than forwarding it to the status worker", async () => {
+  const launch = nodeWorker(
+    [
+      workerPreamble,
+      "emit(" + JSON.stringify(jobStatusQuery) + ");",
+      "await receive();",
+      "emit(" + JSON.stringify(result) + ");",
+    ].join("\n"),
+  );
+  const read = vi.fn().mockResolvedValue([{ ...jobStatusPgRow, claim_owner_id: "must-not-cross" }]);
+  await expect(
+    readRustShoppingJobStatus(process.execPath, jobStatusId, jobStatusBody, read, { launch }),
+  ).rejects.toThrow("bounded exchange");
+  expect(read).toHaveBeenCalledTimes(1);
+});
 
 it("runs a bounded exchange with a real subprocess and no inherited environment or shell", async () => {
   // Split the receipt between writes, then wait for the parent's stdin EOF.

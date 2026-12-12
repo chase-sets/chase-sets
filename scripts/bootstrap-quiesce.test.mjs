@@ -263,6 +263,137 @@ describe("owner-fenced seed yield", () => {
   });
 });
 
+describe("Kubernetes replica wait diagnostics", () => {
+  it.each([
+    ["the worker is still desired", { generation: 12 }, { replicas: 1 }, { observedGeneration: 12 }],
+    ["the scale-down is unobserved", { generation: 12 }, { replicas: 0 }, { observedGeneration: 11 }],
+    ["the generation is missing", {}, { replicas: 0 }, {}],
+    ["the desired count is missing", { generation: 12 }, {}, { observedGeneration: 12 }],
+  ])("waits for current zero replicas when %s", async (_reason, metadata, spec, status) => {
+    vi.useFakeTimers();
+    try {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ metadata, spec, status })
+        .mockResolvedValue({ metadata: { generation: 13 }, spec: { replicas: 0 }, status: { observedGeneration: 13 } });
+      const client = createKubernetesClient({
+        mode: "scenario-seed",
+        request,
+        namespace: "test",
+        host: "synthetic.invalid",
+        token: "synthetic",
+        ca: "synthetic",
+      });
+
+      const result = client.waitForReplicas("worker", 0, { timeoutMs: 20, pollIntervalMs: 10 });
+      await vi.advanceTimersByTimeAsync(10);
+      await expect(result).resolves.toBeUndefined();
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [
+      "scenario-seed",
+      {
+        metadata: { generation: 12 },
+        spec: { replicas: 3 },
+        status: { replicas: 2, availableReplicas: 1, observedGeneration: 12 },
+      },
+      " Last Deployment observation: desired=3, reported=2, available=1, generation=12, observedGeneration=12.",
+    ],
+    [
+      "scenario-seed",
+      {
+        metadata: { generation: 12 },
+        spec: { replicas: 0 },
+        status: { replicas: 2, availableReplicas: 0, observedGeneration: 11 },
+      },
+      " Last Deployment observation: desired=0, reported=2, available=0, generation=12, observedGeneration=11.",
+    ],
+    [
+      "scenario-seed",
+      {
+        metadata: { generation: -1, privateAnnotation: "never-log-deployment-data" },
+        spec: { replicas: "never-log-deployment-data" },
+        status: { replicas: 2, observedGeneration: Number.MAX_SAFE_INTEGER + 1 },
+      },
+      " Last Deployment observation: desired=unknown, reported=2, available=unknown, generation=unknown, observedGeneration=unknown.",
+    ],
+    ["helm-hook", { spec: { replicas: 0 }, status: { replicas: 2 } }, ""],
+  ])("keeps %s replica timeout diagnostics bounded", async (mode, lastDeployment, suffix) => {
+    vi.useFakeTimers();
+    try {
+      const request = vi
+        .fn()
+        .mockResolvedValue({ spec: { replicas: 9 }, status: { replicas: 9, availableReplicas: 9 } })
+        .mockResolvedValueOnce({ spec: { replicas: 7 }, status: { replicas: 7, availableReplicas: 7 } })
+        .mockResolvedValueOnce(lastDeployment);
+      const client = createKubernetesClient({
+        mode,
+        request,
+        namespace: "test",
+        host: "synthetic.invalid",
+        token: "synthetic",
+        ca: "synthetic",
+      });
+      const result = client
+        .waitForReplicas("worker", 0, { timeoutMs: 15, pollIntervalMs: 10 })
+        .catch((error) => error.message);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await result).toBe(`Timed out waiting for worker to reach 0 replicas.${suffix}`);
+      expect(request.mock.calls).toEqual(
+        Array.from({ length: 2 }, () => ["GET", "/apis/apps/v1/namespaces/test/deployments/worker"]),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("scenario-seed drain deadline", () => {
+  it.each([
+    ["on time", 0, true],
+    ["after the deadline", 6, false],
+  ])("accepts a zero-replica observation that arrives %s only within the budget", async (_label, lateMs, accepted) => {
+    vi.useFakeTimers();
+    try {
+      const drained = { metadata: { generation: 3 }, spec: { replicas: 0 }, status: { observedGeneration: 3 } };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({
+          metadata: { generation: 3 },
+          spec: { replicas: 1 },
+          status: { replicas: 1, observedGeneration: 3 },
+        })
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(drained), lateMs)));
+      const client = createKubernetesClient({
+        mode: "scenario-seed",
+        request,
+        namespace: "test",
+        host: "synthetic.invalid",
+        token: "synthetic",
+        ca: "synthetic",
+      });
+      const result = client.waitForReplicas("worker", 0, { timeoutMs: 12, pollIntervalMs: 10 }).then(
+        () => "ready",
+        (error) => error.message,
+      );
+      await vi.advanceTimersByTimeAsync(30);
+      expect(await result).toBe(
+        accepted
+          ? "ready"
+          : "Timed out waiting for worker to reach 0 replicas. Last Deployment observation: desired=0, reported=unknown, available=unknown, generation=3, observedGeneration=3.",
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("synthetic mode-specific Kubernetes request deadlines", () => {
   async function requestHarness(mode, responseDelayMs) {
     const https = await import("node:https");
