@@ -20,28 +20,30 @@ pub const EVENT_TYPES: [&str; 11] = [
 #[cfg(any(feature = "native-postgres", test))]
 mod envelope;
 #[cfg(feature = "native-postgres")]
-mod pass;
-#[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-/// Classifies a statement the server confirmed it rejected (a SQLSTATE reply),
-/// using the incumbent worker's retry set: only its enumerated transient codes
-/// and connection messages retry; every other rejection quarantines the stream.
-/// Transport, binding, lease and commit-acknowledgement failures never reach this.
-#[cfg(any(feature = "native-postgres", test))]
-pub(crate) fn rejection_kind(
-    sqlstate: &str,
-    message: &str,
-) -> chase_sets_bounded_context_runtime::SubscriptionHandlerFailureKind {
-    chase_sets_bounded_context_runtime::SubscriptionHandlerFailureEvidence {
-        code: Some(sqlstate),
-        diagnostic_message: Some(message),
-        ..chase_sets_bounded_context_runtime::SubscriptionHandlerFailureEvidence::new(
-            "category mutation rejected",
-        )
-    }
-    .classify()
-    .kind
-}
+use chase_sets_projection_runner::{Cascades, Replay};
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::time::Duration;
+
+pub const REPLAY: Replay = Replay {
+    subscription: SUBSCRIPTION,
+    projection: PROJECTION,
+    source: "catalog",
+    target: "discovery",
+    version: 2,
+    revision: 1,
+    checkpoint: KEY,
+    lease: LEASE,
+    event_types: &EVENT_TYPES,
+    checkpoint_stride: NonZeroUsize::new(100).unwrap(),
+    cascades: Cascades::Disabled,
+    statement_seconds: NonZeroU32::new(5).unwrap(),
+    idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
+    transaction_seconds: None,
+    pass_timeout: Duration::from_secs(40),
+    rejected: "category mutation rejected",
+    interrupted: "category transaction interrupted",
+};

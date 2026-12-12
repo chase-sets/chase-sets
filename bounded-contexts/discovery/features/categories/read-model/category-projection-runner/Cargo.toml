@@ -5,13 +5,11 @@ edition = "2024"
 publish = false
 
 [features]
-native-postgres = ["dep:chase-sets-managed-postgres", "dep:tokio-postgres", "dep:tokio", "dep:chrono", "dep:url"]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:tokio", "dep:chrono", "dep:url"]
 
 [dependencies]
-chase-sets-managed-postgres = { path = "../../../../../../infrastructure/event-core-postgres/native", optional = true }
-chase-sets-event-core-postgres-read-model = { path = "../../../../../../infrastructure/event-core-postgres/native-read-model" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-bounded-context-runtime = { path = "../../../../../../infrastructure/bounded-context-runtime/native" }
-chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
 chase-sets-discovery-category-projection = { path = "../category-projection-backend" }
 serde_json = "1"
 tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }

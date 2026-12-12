@@ -1,5 +1,5 @@
 use super::{Error, Session};
-use crate::envelope::Fact;
+use crate::{Fact, Replay};
 use chase_sets_event_core_postgres_read_model::{EventPageParam, EventPageStatement};
 use chrono::{DateTime, SecondsFormat, Utc};
 use tokio_postgres::types::ToSql;
@@ -21,7 +21,11 @@ impl Source {
             .map_err(|_| Error::Source)?;
         row.try_get(0).map_err(|_| Error::Source)
     }
-    pub async fn page(&self, stmt: EventPageStatement<'_>) -> Result<Vec<Fact>, Error> {
+    pub async fn page(
+        &self,
+        stmt: EventPageStatement<'_>,
+        config: &Replay,
+    ) -> Result<Vec<Fact>, Error> {
         use EventPageParam::*;
         let [
             Position(after),
@@ -32,7 +36,7 @@ impl Source {
         else {
             return Err(Error::Source);
         };
-        if types.as_slice() != crate::EVENT_TYPES || *limit != 100 {
+        if types.as_slice() != config.event_types || *limit != 100 {
             return Err(Error::Source);
         }
         let params: [&(dyn ToSql + Sync); 4] = [after, through, types, limit];
