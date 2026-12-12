@@ -1,0 +1,18 @@
+[package]
+name = "chase-sets-discovery-search-projection"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-discovery-projection-slugs = { path = "../../../../support/runtime-support/slug-backend" }
+indexmap = "2"
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
+icu_properties = "2.4"
+sha2 = "0.10"
+unicode-normalization = "=0.1.25"
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+# The first translation is a fallback, and JS stringifies numbers as doubles.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
