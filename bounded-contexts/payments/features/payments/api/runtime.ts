@@ -28,6 +28,7 @@ import {
 import { createId, type AccountId, type OrderId, type PaymentId } from "@chase-sets/primitives/typed-ids";
 import { centsToMoneyAmount, moneyToCents, sumMoneyAmounts } from "@chase-sets/primitives/money";
 import {
+  addMoney,
   assert,
   compareMoney,
   normalizeCurrencyCode,
@@ -3399,7 +3400,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               });
               break;
             case "payment-refunded": {
-              const { amount, currencyCode, refundId } = webhookEvent;
+              const { amount, currencyCode, refundId, refundedAmount } = webhookEvent;
               const processorRefundReference =
                 webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference;
               if (
@@ -3408,6 +3409,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 state.issuedRefunds.some((issued) => issued.processorRefundReference === processorRefundReference)
               )
                 return { received: true, ignored: true };
+
+              // Reject before either stream advances so corrected evidence can retry the same inbox event.
+              if (refundedAmount != null) {
+                assert(
+                  compareMoney(refundedAmount, addMoney(state.refundedAmount, amount)) === 0,
+                  "Cumulative refunded amount must match the refund delta.",
+                );
+              }
 
               if (refundId) {
                 const request = state.refundRequests.find((entry) => entry.refundId === refundId);
@@ -3447,7 +3456,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   processorStatus: webhookEvent.processorStatus,
                   processorRefundReference,
                   amount,
-                  refundedAmount: webhookEvent.refundedAmount ?? null,
+                  refundedAmount: refundedAmount ?? null,
                   refundedAt: webhookEvent.occurredAt,
                 },
                 context,

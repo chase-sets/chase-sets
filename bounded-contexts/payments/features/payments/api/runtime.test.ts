@@ -880,7 +880,8 @@ function createReconciliationDb(options: {
   const succeededProviderOperations: readonly unknown[][] = [];
   const failedProviderOperations: readonly unknown[][] = [];
   const providerIdempotencyKeys: readonly unknown[][] = [];
-  const webhookEvents: readonly unknown[][] = [];
+  const webhookEvents: unknown[][] = [];
+  let pendingWebhook: unknown[] | null = null;
   const processedWebhookEventIds = new Set<string>();
   const orderInputDb = createOrderInputDb();
   const webhookOperationQuery = createWebhookOperationJournal();
@@ -922,10 +923,16 @@ function createReconciliationDb(options: {
 
       if (sql.includes("INSERT INTO payments_provider_webhook_events")) {
         if (processedWebhookEventIds.has(String(params?.[0]))) return { rows: [], rowCount: 0 };
-        (webhookEvents as unknown[][]).push([...(params ?? [])]);
-        processedWebhookEventIds.add(String(params?.[0] ?? ""));
+        pendingWebhook = [...(params ?? [])];
         return { rows: [], rowCount: 1 };
       }
+
+      if (sql === "COMMIT" && pendingWebhook) {
+        webhookEvents.push(pendingWebhook);
+        processedWebhookEventIds.add(String(pendingWebhook[0]));
+        pendingWebhook = null;
+      }
+      if (sql === "ROLLBACK") pendingWebhook = null;
 
       if (sql.includes("payment-provider-operation-reconciliation")) {
         return { rows: [...(options.providerOperationsNeedingReconciliation?.() ?? [])] };
@@ -1460,6 +1467,7 @@ describe("payment runtime", () => {
         return services.processWebhook({ rawBody: "{}", signatureHeader: "sig" }, context);
       },
       state: async () => (await paymentAggregate(eventStore).repository.load(streamId)).state,
+      refundState: async () => (await refundAggregate(eventStore).repository.load(`payments.refund-${refundId}`)).state,
       facts: () =>
         readAllEvents()
           .map(({ eventType }) => eventType)
@@ -1481,6 +1489,31 @@ describe("payment runtime", () => {
     expect((await state()).refundedAmount).toBe("3.00");
     expect(facts()).toEqual(["payments.payment-refunded"]);
   });
+
+  it.each(["3.00", "7.00"])(
+    "retries the same refund event after a conflicting cumulative total of %s",
+    async (refundedAmount) => {
+      const { deliver, state, refundState, facts } = await refundWebhookFixture(true);
+      await deliver({ refundId: null, processorRefundReference: "re_earlier", refundedAmount: "3.00" });
+      const eventId = "evt_refund_retry";
+      await expect(deliver({ eventId, refundedAmount })).rejects.toMatchObject({
+        failureClass: "handler-failure",
+        retryable: true,
+      });
+      expect(await refundState()).toMatchObject({ status: "requested" });
+      expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [{ amount: "3.00" }] });
+      expect(facts()).toEqual(["payments.payment-refunded"]);
+
+      await expect(deliver({ eventId, refundedAmount: "6.00" })).resolves.toMatchObject({ ignored: false });
+      await expect(deliver({ eventId, refundedAmount: "6.00" })).resolves.toMatchObject({
+        failure_class: "inbox-conflict",
+      });
+      await expect(deliver({ refundedAmount: "6.00" })).resolves.toMatchObject({ ignored: true });
+      expect(await refundState()).toMatchObject({ status: "issued" });
+      expect(await state()).toMatchObject({ refundedAmount: "6.00", refundRequests: [] });
+      expect(facts()).toEqual(["payments.payment-refunded", "payments.refund-issued", "payments.payment-refunded"]);
+    },
+  );
 
   it.each([
     ["pending", { processorStatus: "pending" }],
