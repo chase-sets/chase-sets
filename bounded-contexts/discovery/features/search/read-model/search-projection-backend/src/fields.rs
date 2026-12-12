@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -11,38 +10,36 @@ use crate::{
     references::{Expansion, ReferenceRow, reference_id},
 };
 
-named_rows!(FieldRow, FieldValue, DimensionOption);
-
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct FieldRow {
-    pub field_id: String,
-    pub key: String,
-    pub name: String,
-    pub value_type: String,
-    pub filterable: bool,
+named_row! {
+    pub struct FieldRow {
+        pub field_id: String,
+        pub key: String,
+        pub name: String,
+        pub value_type: String,
+        pub filterable: bool,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct FieldValue {
-    #[serde(rename = "fieldId")]
-    pub field_id: String,
-    #[serde(default)]
-    pub value: Value,
+named_row! {
+    pub struct FieldValue {
+        #[serde(rename = "fieldId")]
+        pub field_id: String,
+        #[serde(default)]
+        pub value: Value,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct DimensionOption {
-    pub dimension_id: String,
-    pub dimension_name: String,
-    pub value_kind: String,
-    pub option_id: String,
-    pub option_label: String,
-    pub blueprint_display_order: i32,
-    pub option_display_order: i32,
-    pub numeric_value: Value,
+named_row! {
+    pub struct DimensionOption {
+        pub dimension_id: String,
+        pub dimension_name: String,
+        pub value_kind: String,
+        pub option_id: String,
+        pub option_label: String,
+        pub blueprint_display_order: i32,
+        pub option_display_order: i32,
+        pub numeric_value: Value,
+    }
 }
 
 impl DimensionOption {

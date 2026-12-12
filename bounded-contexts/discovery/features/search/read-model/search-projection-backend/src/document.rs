@@ -1,7 +1,6 @@
 //! Inputs are rows from one refresh, not an event or a cross-item cache.
 
 use indexmap::IndexSet;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -16,64 +15,63 @@ pub use crate::{
     references::ReferenceRow,
 };
 
-named_rows!(ItemRow, Blueprint, ActiveCategory, Mirrors, ContentText);
-
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct ItemRow {
-    pub catalog_item_id: String,
-    pub slug: String,
-    pub language_code: String,
-    pub title_i18n: Value,
-    pub title: String,
-    pub subtitle_i18n: Value,
-    pub subtitle: Option<String>,
-    pub display_badges: Value,
-    pub description_i18n: Value,
-    pub description: String,
-    pub blueprint_id: Option<String>,
-    pub status: String,
-    pub field_values: Vec<FieldValue>,
-    pub category_ids: Value,
-    pub tags: Value,
-    pub image_urls: Value,
-    pub product_asset_sets: Value,
-    pub image_fallback: Value,
-    pub resolved_aliases: Value,
-    pub updated_at: String,
+named_row! {
+    pub struct ItemRow {
+        pub catalog_item_id: String,
+        pub slug: String,
+        pub language_code: String,
+        pub title_i18n: Value,
+        pub title: String,
+        pub subtitle_i18n: Value,
+        pub subtitle: Option<String>,
+        pub display_badges: Value,
+        pub description_i18n: Value,
+        pub description: String,
+        pub blueprint_id: Option<String>,
+        pub status: String,
+        pub field_values: Vec<FieldValue>,
+        pub category_ids: Value,
+        pub tags: Value,
+        pub image_urls: Value,
+        pub product_asset_sets: Value,
+        pub image_fallback: Value,
+        pub resolved_aliases: Value,
+        pub updated_at: String,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct Blueprint {
-    pub id: String,
-    pub name: String,
+named_row! {
+    pub struct Blueprint {
+        pub id: String,
+        pub name: String,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct ActiveCategory {
-    pub category_id: String,
-    pub name: String,
-    pub slug: String,
+named_row! {
+    pub struct ActiveCategory {
+        pub category_id: String,
+        pub name: String,
+        pub slug: String,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(remote = "Self")]
-pub struct Mirrors {
-    pub blueprints: Vec<Blueprint>,
-    pub categories: Vec<ActiveCategory>,
-    pub fields: Vec<FieldRow>,
-    pub references: Vec<ReferenceRow>,
-    /// Active options in the order returned by the blueprint rule join.
-    pub dimensions: Vec<DimensionOption>,
+named_row! {
+    /// Supply active dimension options in the order returned by the blueprint rule join.
+    pub struct Mirrors {
+        pub blueprints: Vec<Blueprint>,
+        pub categories: Vec<ActiveCategory>,
+        pub fields: Vec<FieldRow>,
+        pub references: Vec<ReferenceRow>,
+        pub dimensions: Vec<DimensionOption>,
+    }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(remote = "Self")]
-pub struct ContentText {
-    pub content_search_text: String,
-    pub content_search_text_simple: String,
+named_row! {
+    #[derive(Default)]
+    pub struct ContentText {
+        pub content_search_text: String,
+        pub content_search_text_simple: String,
+    }
 }
 
 fn localized(map: &Value) -> Decoded<impl Iterator<Item = &str>> {

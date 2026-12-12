@@ -1,4 +1,5 @@
 use super::*;
+use serde::Deserialize;
 
 const ORACLE: &str = include_str!("../document-binds.ndjson");
 

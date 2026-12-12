@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
@@ -8,17 +7,16 @@ use crate::{
     localized::{entries, js_string, trim_subtitle as trim},
 };
 
-named_rows!(ReferenceRow);
-
-#[derive(Debug, Deserialize)]
-#[serde(remote = "Self")]
-pub struct ReferenceRow {
-    pub reference_record_id: String,
-    pub type_key: String,
-    pub key: String,
-    pub name: String,
-    pub attributes: Value,
-    pub relationships: Value,
+named_row! {
+    #[derive(Debug)]
+    pub struct ReferenceRow {
+        pub reference_record_id: String,
+        pub type_key: String,
+        pub key: String,
+        pub name: String,
+        pub attributes: Value,
+        pub relationships: Value,
+    }
 }
 
 impl ReferenceRow {
