@@ -1,5 +1,5 @@
-use super::{Endpoints, Error, Receipt, Session, source::Source, target::Target};
-use crate::{LEASE, pass::pass};
+use super::{Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target};
+use crate::pass::pass;
 use chase_sets_platform_runtime::{
     WorkerLeaseRelease, WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStop,
     WorkerLeaseStore, WorkerLeaseWork, run_worker_lease_session,
@@ -59,26 +59,32 @@ impl WorkerLeaseStore for Control {
     }
 }
 
-pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
-    if endpoints.catalog.role == endpoints.discovery.role
-        || endpoints.catalog.role == endpoints.control.role
-        || endpoints.discovery.role == endpoints.control.role
+pub async fn run_once<P: Projection>(
+    projection: P,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Receipt, Error> {
+    let config = P::REPLAY;
+    if !config.valid()
+        || endpoints.source.role == endpoints.target.role
+        || endpoints.source.role == endpoints.control.role
+        || endpoints.target.role == endpoints.control.role
     {
         return Err(Error::Identity);
     }
-    let source = Source(Session::open(endpoints.catalog).await?);
-    let target = Session::open(endpoints.discovery).await?;
+    let source = Source(Session::open(endpoints.source).await?);
+    let target = Session::open(endpoints.target).await?;
     let ctrl = Control(Session::open(endpoints.control).await?);
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     // If a control operation stalls, drop all three sessions, without issuing
     // a release. A timed-out target operation never returns to a pool.
     let result = tokio::time::timeout(
-        Duration::from_secs(50),
+        config.pass_timeout.saturating_add(Duration::from_secs(10)),
         run_worker_lease_session(
             &ctrl,
             WorkerLeaseRequest {
-                lease_name: LEASE,
+                lease_name: config.lease,
                 owner_id: owner,
                 ttl_ms: 10_000,
                 metadata: None,
@@ -89,12 +95,12 @@ pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, 
             std::future::pending(),
             async move |held| {
                 let active = || held.is_active(now());
-                let mut target = match Target::new(target, &active).await {
+                let mut target = match Target::new(target, &active, projection).await {
                     Ok(t) => t,
                     Err(e) => return WorkerLeaseWork::Drained(Err(e)),
                 };
                 let r = tokio::time::timeout(
-                    Duration::from_secs(40),
+                    config.pass_timeout,
                     pass(
                         &source,
                         &mut target,

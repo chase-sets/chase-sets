@@ -122,9 +122,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-bounded-context-runtime",
  "chase-sets-discovery-category-projection",
- "chase-sets-event-core-postgres-read-model",
- "chase-sets-managed-postgres",
- "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
  "chrono",
  "serde_json",
  "tokio",
@@ -160,6 +158,20 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "chase-sets-projection-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-bounded-context-runtime",
+ "chase-sets-event-core-postgres-read-model",
+ "chase-sets-managed-postgres",
+ "chase-sets-platform-runtime",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

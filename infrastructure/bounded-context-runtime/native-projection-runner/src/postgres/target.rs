@@ -1,42 +1,48 @@
-use super::{Error, Session};
-use crate::{KEY, envelope::Fact};
+use super::{Error, Handler, Projection, Session};
+use crate::{Cascades, Fact};
 use chase_sets_bounded_context_runtime::*;
-use chase_sets_discovery_category_projection::apply::{Bind, apply};
-use chrono::{DateTime, Utc};
 use std::collections::HashSet;
-use tokio_postgres::{
-    Row,
-    types::{ToSql, Type},
-};
+use std::time::{Duration, Instant};
+use tokio_postgres::{Row, types::ToSql};
 
-// Take both row locks on the writer connection and retain them through commit.
-// Rebuild/settlement changes those same rows.
-const GENERATION: &str = "SELECT g.active_generation FROM event_projection_group_generations g JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE g.target_context_name='discovery' AND g.projection_name='discovery-category-projection' AND r.projection_revision=1 AND g.state='active' AND g.rebuilding_generation IS NULL FOR SHARE OF g,r";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Idle,
     Open,
     Uncertain,
 }
-pub(crate) struct Target<'a> {
+pub(crate) struct Target<'a, P> {
     session: Session,
+    projection: P,
+    generation_sql: String,
+    begin_sql: String,
+    deadline: Option<Instant>,
     state: State,
     generation: i64,
     active: &'a dyn Fn() -> bool,
 }
-impl<'a> Target<'a> {
-    pub(super) async fn new(session: Session, active: &'a dyn Fn() -> bool) -> Result<Self, Error> {
-        let generation = Self::generation(&session).await?;
+impl<'a, P: Projection> Target<'a, P> {
+    pub(super) async fn new(
+        session: Session,
+        active: &'a dyn Fn() -> bool,
+        projection: P,
+    ) -> Result<Self, Error> {
+        let generation_sql = P::REPLAY.generation_sql().ok_or(Error::Identity)?;
+        let generation = Self::generation(&session, &generation_sql).await?;
         Ok(Self {
             session,
+            projection,
+            generation_sql,
+            begin_sql: P::REPLAY.begin_sql(),
+            deadline: None,
             state: State::Idle,
             generation,
             active,
         })
     }
-    async fn generation(s: &Session) -> Result<i64, Error> {
+    async fn generation(s: &Session, sql: &str) -> Result<i64, Error> {
         s.db.client()
-            .query_opt(GENERATION, &[])
+            .query_opt(sql, &[])
             .await
             .map_err(|_| Error::Generation)?
             .and_then(|r| r.try_get(0).ok())
@@ -89,15 +95,25 @@ impl<'a> Target<'a> {
             return Err(Error::State);
         }
         self.state = State::Uncertain;
-        self.session.db.client().batch_execute("BEGIN; SET LOCAL statement_timeout='5s'; SET LOCAL idle_in_transaction_session_timeout='8s'").await.map_err(|_|Error::Drain)?;
+        self.deadline = P::REPLAY
+            .transaction_seconds
+            .map(|seconds| Instant::now() + Duration::from_secs(seconds.get().into()));
+        self.session
+            .db
+            .client()
+            .batch_execute(&self.begin_sql)
+            .await
+            .map_err(|_| Error::Drain)?;
         self.state = State::Open;
-        if Self::generation(&self.session).await? != self.generation {
+        if Self::generation(&self.session, &self.generation_sql).await? != self.generation {
             return Err(Error::Generation);
         }
-        if load_checkpoint_recovery_state(KEY, async |s, k| self.recovery(s, k).await)
-            .await
-            .map_err(|_| Error::Recovery)?
-            .recovery_required
+        if load_checkpoint_recovery_state(P::REPLAY.checkpoint, async |s, k| {
+            self.recovery(s, k).await
+        })
+        .await
+        .map_err(|_| Error::Recovery)?
+        .recovery_required
         {
             return Err(Error::Recovery);
         }
@@ -150,83 +166,29 @@ impl<'a> Target<'a> {
         }
         r
     }
-    async fn project(&mut self, row: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
+
+    async fn project(
+        &self,
+        row: &Fact,
+        bounded: bool,
+    ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
         self.guard()?;
         if self.state != State::Open {
             return Err(Error::State);
         }
-        let plan = row.plan().map_err(|_| Error::Handler)?;
-        enum Value {
-            Text(String),
-            Nullable(Option<String>),
-            Integer(i32),
-        }
-        let mut commands = Vec::new();
-        apply(&plan, |s, args| {
-            commands.push((
-                s,
-                args.iter()
-                    .map(|arg| match arg {
-                        Bind::Text(v) => Value::Text((*v).to_owned()),
-                        Bind::Nullable(v) => Value::Nullable(v.map(str::to_owned)),
-                        Bind::Integer(i) => Value::Integer(*i),
-                    })
-                    .collect::<Vec<_>>(),
-            ));
-            Ok::<_, Error>(())
-        })?;
-        for (sql, values) in commands {
-            self.guard()?;
-            let stmt = self
-                .session
-                .db
-                .client()
-                .prepare(sql)
-                .await
-                .map_err(|_| Error::Database)?;
-            if stmt.params().len() != values.len() {
-                return Err(Error::State);
-            }
-            let time: DateTime<Utc> = row.recorded_at.parse().map_err(|_| Error::State)?;
-            let params = values
-                .iter()
-                .zip(stmt.params())
-                .map(|(v, t)| -> Result<&(dyn ToSql + Sync), Error> {
-                    match (v, t) {
-                        (Value::Text(s), &Type::TIMESTAMPTZ) if s == &row.recorded_at => Ok(&time),
-                        (Value::Text(s), &Type::TEXT) => Ok(s),
-                        (Value::Nullable(s), &Type::TEXT) => Ok(s),
-                        (Value::Integer(i), &Type::INT4) => Ok(i),
-                        _ => Err(Error::State),
-                    }
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            self.guard()?;
-            self.session
-                .db
-                .client()
-                .execute(&stmt, &params)
-                .await
-                .map_err(|e| {
-                    // Only a server rejection in the handler can be poison. A
-                    // transport loss, failed bind, or missing acknowledgement cannot.
-                    match e.as_db_error() {
-                        Some(db)
-                            if crate::rejection_kind(db.code().code(), db.message())
-                                == SubscriptionHandlerFailureKind::Permanent =>
-                        {
-                            Error::Handler
-                        }
-                        _ => Error::Database,
-                    }
-                })?;
-        }
-        Ok(SubscriptionHandlerProgress::Complete {
-            output_global_positions: None,
-        })
+        let mut handler = Handler::new(
+            self.session.db.client(),
+            self.active,
+            self.deadline,
+            &row.id,
+            &P::REPLAY,
+            bounded,
+        );
+        self.projection.apply(&mut handler, row).await?;
+        handler.finish()
     }
 }
-impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
+impl<P: Projection> SubscriptionApplicationTransaction<Fact> for Target<'_, P> {
     type Error = Error;
     async fn begin(&mut self) -> Result<(), Error> {
         self.start().await
@@ -238,7 +200,7 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
         self.undo().await
     }
     async fn apply(&mut self, e: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
-        self.project(e).await
+        self.project(e, true).await.map(|(progress, _)| progress)
     }
     async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
         self.guard()?;
@@ -323,7 +285,7 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
         })
     }
 }
-impl SubscriptionStreamTarget<Fact> for Target<'_> {
+impl<P: Projection> SubscriptionStreamTarget<Fact> for Target<'_, P> {
     async fn read_blocked_stream(
         &mut self,
         s: &'static str,
@@ -362,7 +324,7 @@ impl SubscriptionStreamTarget<Fact> for Target<'_> {
         self.write(s, &[&k, &id, &pos, &version]).await
     }
 }
-impl SubscriptionBatchTarget<Fact> for Target<'_> {
+impl<P: Projection> SubscriptionBatchTarget<Fact> for Target<'_, P> {
     async fn blocked_streams(
         &mut self,
         s: &'static str,
@@ -398,12 +360,12 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
     async fn apply_in_page(
         &mut self,
         e: &Fact,
-        _: bool,
+        bounded: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
-        Ok((self.project(e).await?, false))
+        self.project(e, bounded).await
     }
 }
-impl SubscriptionPoisonTarget<Fact> for Target<'_> {
+impl<P: Projection> SubscriptionPoisonTarget<Fact> for Target<'_, P> {
     async fn upsert_poison_event(
         &mut self,
         s: &'static str,
@@ -440,7 +402,7 @@ impl SubscriptionPoisonTarget<Fact> for Target<'_> {
         self.write(s, &[&k, &id, &pos, &ver]).await
     }
 }
-impl SubscriptionPageTarget<Fact> for Target<'_> {
+impl<P: Projection> SubscriptionPageTarget<Fact> for Target<'_, P> {
     async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Error> {
         let s = op.statement();
         match op {
@@ -467,11 +429,25 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
     }
     async fn read_application_age_ms(
         &mut self,
-        _: &'static str,
-        _: &str,
-        _: &str,
+        sql: &'static str,
+        key: &str,
+        event: &str,
     ) -> Result<Option<f64>, Error> {
-        // Not admitted: only stride-one or bounded cascades use age escalation.
-        Err(Error::State)
+        self.guard()?;
+        if matches!(P::REPLAY.cascades, Cascades::Disabled)
+            && P::REPLAY.checkpoint_stride.get() != 1
+        {
+            return Err(Error::State);
+        }
+        // EXTRACT returns numeric; use the runtime's statement with a float8 projection.
+        let query = format!("SELECT age_ms::float8 FROM ({sql}) AS elapsed");
+        self.session
+            .db
+            .client()
+            .query_opt(&query, &[&key, &event])
+            .await
+            .map_err(|_| Error::Database)?
+            .map(|row| row.try_get(0).map_err(|_| Error::Database))
+            .transpose()
     }
 }

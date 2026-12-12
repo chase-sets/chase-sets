@@ -1,0 +1,153 @@
+use crate::{
+    Cascades, Fact, Replay,
+    postgres::{Error, Projection, Receipt, source::Source, target::Target},
+};
+use chase_sets_bounded_context_runtime::*;
+use chase_sets_event_core_postgres_read_model::EventPageStatement;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(test)]
+#[path = "pass_tests.rs"]
+mod tests;
+
+pub(crate) async fn pass<P: Projection>(
+    s: &Source,
+    t: &mut Target<'_, P>,
+    owner: &str,
+    token: i64,
+    active: &impl Fn() -> bool,
+) -> Result<Receipt, Error> {
+    let config = P::REPLAY;
+    let lease = SubscriptionCheckpointLease {
+        projection: config.projection,
+        source_context: config.source,
+        subscription_version: config.version,
+        owner,
+        fencing_token: token,
+    };
+    replay(
+        config,
+        t,
+        lease,
+        active,
+        async |target, sql, key| target.recovery(sql, key).await,
+        async |sql, k, table| s.head(sql, k, table).await,
+        async |stmt| s.page(stmt, &config).await,
+    )
+    .await
+}
+
+async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
+    config: Replay,
+    t: &mut T,
+    lease: SubscriptionCheckpointLease<'_>,
+    active: &impl Fn() -> bool,
+    recovery: impl AsyncFn(&T, &'static str, &str) -> Result<Option<CheckpointRecoveryRow>, Error>,
+    head: impl AsyncFn(&'static str, i64, &'static str) -> Result<Option<String>, Error>,
+    events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Vec<Fact>, Error>,
+) -> Result<Receipt, Error> {
+    let mut started_without_checkpoint = false;
+    let prep = prepare_subscription_replay(
+        config.checkpoint,
+        active,
+        async |sql, k| {
+            let row = recovery(t, sql, k).await?;
+            started_without_checkpoint = row.is_none();
+            Ok::<_, Error>(row)
+        },
+        &head,
+    )
+    .await
+    .map_err(|_| Error::Recovery)?;
+    let page = prep
+        .read_page(
+            SubscriptionPageSelection {
+                event_types: config.event_types,
+                stream_prefixes: &[],
+                limit: 100,
+            },
+            active,
+            head,
+            events,
+        )
+        .await
+        .map_err(|_| Error::Source)?;
+    let mut clock = IdleCheckpointClock::default();
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64
+    };
+    let (checkpoint, processed, first_chunk) = match page.into_idle() {
+        Ok(idle) => {
+            let r = idle
+                .settle(lease, &mut clock, now, true, active, async |op| {
+                    t.write_checkpoint(op).await
+                })
+                .await
+                .map_err(|_| Error::Cursor)?;
+            (r.last_global_position, 0, false)
+        }
+        Err(page) => {
+            let r = page
+                .apply_batched(
+                    t,
+                    ApplySubscriptionPageSettings {
+                        lease,
+                        policy: SubscriptionErrorPolicy::StrictPerStream,
+                        checkpoint_stride: config.checkpoint_stride,
+                        settle_idle_checkpoints: true,
+                        target_context: config.target,
+                        batch_bounded_cascades: matches!(config.cascades, Cascades::Bounded { .. }),
+                        budget_escalation_ms: 60_000.try_into().unwrap(),
+                    },
+                    &mut clock,
+                    now,
+                    active,
+                    |e| config.event_types.contains(&e.kind.as_str()),
+                    |err| SubscriptionHandlerFailure {
+                        kind: match err {
+                            Error::Handler => SubscriptionHandlerFailureKind::Permanent,
+                            Error::TransactionBudget => {
+                                SubscriptionHandlerFailureKind::TransactionBudgetExceeded
+                            }
+                            _ => SubscriptionHandlerFailureKind::Transient,
+                        },
+                        message: if matches!(err, Error::Handler) {
+                            config.rejected
+                        } else {
+                            config.interrupted
+                        },
+                        stack: None,
+                    },
+                )
+                .await
+                .map_err(|_| Error::Database)?;
+            // Replay starts at zero without a row. A committed partial cascade
+            // persists its site cursor, not a checkpoint past the pending event.
+            let first_chunk = started_without_checkpoint
+                && r.checkpoint_before_pass == 0
+                && r.cascade_in_progress
+                && r.last_checkpointed_global_position == 0;
+            (
+                r.last_checkpointed_global_position,
+                r.processed,
+                first_chunk,
+            )
+        }
+    };
+    let confirmed =
+        load_checkpoint_recovery_state(config.checkpoint, async |sql, k| recovery(t, sql, k).await)
+            .await
+            .map_err(|_| Error::Recovery)?;
+    let matches =
+        confirmed.checkpoint == Some(checkpoint) || (first_chunk && confirmed.checkpoint.is_none());
+    if !active() || confirmed.recovery_required || !matches {
+        return Err(Error::Cursor);
+    }
+    Ok(Receipt::Applied {
+        checkpoint,
+        processed,
+    })
+}
