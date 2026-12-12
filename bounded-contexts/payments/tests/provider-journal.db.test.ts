@@ -320,18 +320,23 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
           expect(new URLSearchParams(String(init.body)).get("return_url")).toBe(
             `${origin}/${route}/payments/${paymentId}`,
           );
-          return Response.json({ id: "cs_SYNTHETIC_PAYMENT", status: "open" });
+          return Response.json({ object: "checkout.session", id: "cs_SYNTHETIC_PAYMENT", status: "open" });
         }),
       );
-      await gateway().createPaymentSession({
-        paymentId,
-        buyerAccountId: accountId,
-        orderIds: [],
-        amount: "1.00",
-        currencyCode: "usd",
-        paymentMethodCategory: "card",
-        description: "Synthetic payment",
-        returnUrl: `${origin}/${route}/payments/${paymentId}`,
+      await expect(
+        gateway().createPaymentSession({
+          paymentId,
+          buyerAccountId: accountId,
+          orderIds: [],
+          amount: "1.00",
+          currencyCode: "usd",
+          paymentMethodCategory: "card",
+          description: "Synthetic payment",
+          returnUrl: `${origin}/${route}/payments/${paymentId}`,
+        }),
+      ).resolves.toMatchObject({
+        processorPaymentKind: "checkout-session",
+        processorPaymentReference: "cs_SYNTHETIC_PAYMENT",
       });
     },
   );
