@@ -224,7 +224,7 @@ impl Mirrors {
             tags: stringify(&json!(i.tags)),
             embedded_text_hash: embedding::hash(i, &names, &fields.text),
             field_values_text: fields.text,
-            field_filter_values: stringify(&json!(fields.filters)),
+            field_filter_values: format!("[{}]", fields.filters.join(",")),
             reference_filter_values: stringify(&json!(fields.references)),
             dimension_filter_values: stringify(&json!(dimensions)),
             image_urls: stringify(&json!(i.image_urls)),

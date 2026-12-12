@@ -152,7 +152,44 @@ fn title(key: &str, reference_type: bool) -> String {
     .join(" ")
 }
 
-fn searchable(value: &Value, definition: Option<&FieldRow>) -> Decoded<Vec<String>> {
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Text(String),
+    Surrogate(u16),
+}
+
+impl Entry {
+    fn nonblank(&self) -> bool {
+        match self {
+            Self::Text(s) => !trim(s).is_empty(),
+            Self::Surrogate(_) => true,
+        }
+    }
+
+    fn into_utf8(self) -> String {
+        match self {
+            Self::Text(s) => s,
+            Self::Surrogate(_) => char::REPLACEMENT_CHARACTER.to_string(),
+        }
+    }
+
+    // JSON.stringify escapes a lone surrogate instead of replacing it.
+    // Return complete JSON tokens for the normalized value and original label.
+    fn facet_tokens(&self) -> (String, String) {
+        match self {
+            Self::Text(s) => (
+                json!(trim(s).to_lowercase()).to_string(),
+                json!(s).to_string(),
+            ),
+            Self::Surrogate(unit) => {
+                let escaped = format!(r#""\u{unit:04x}""#);
+                (escaped.clone(), escaped)
+            }
+        }
+    }
+}
+
+fn searchable(value: &Value, definition: Option<&FieldRow>) -> Decoded<Vec<Entry>> {
     // An array inherits Array.prototype.values: Object.values(function) is empty.
     if value.is_null() || value.is_array() {
         return Ok(vec![]);
@@ -165,14 +202,13 @@ fn searchable(value: &Value, definition: Option<&FieldRow>) -> Decoded<Vec<Strin
         }
         // Object.values on a string yields individual UTF-16 units.
         if let Some(s) = map.as_str() {
-            return s
+            return Ok(s
                 .encode_utf16()
-                .map(|unit| {
-                    char::from_u32(unit.into())
-                        .map(|c| c.to_string())
-                        .ok_or(InvalidPayload("field.values"))
+                .map(|unit| match char::from_u32(unit.into()) {
+                    Some(c) => Entry::Text(c.to_string()),
+                    None => Entry::Surrogate(unit),
                 })
-                .collect();
+                .collect());
         }
         // The facet calls .trim() only until the first nonblank label.
         // The document's join coerces every truthy entry, including later numbers.
@@ -187,17 +223,41 @@ fn searchable(value: &Value, definition: Option<&FieldRow>) -> Decoded<Vec<Strin
                 let label = entry.as_str().ok_or(InvalidPayload("field.label"))?;
                 seeking_label = trim(label).is_empty();
             }
-            text.push(js_string(entry)?);
+            text.push(Entry::Text(js_string(entry)?));
         }
         return Ok(text);
     }
-    Ok(vec![js_string(value)?])
+    Ok(vec![Entry::Text(js_string(value)?)])
+}
+
+fn field_facet(d: &FieldRow, value: &Value, entries: &[Entry]) -> Decoded<Option<String>> {
+    let fallback;
+    let selected = match entries.iter().find(|entry| entry.nonblank()) {
+        Some(entry) => entry,
+        None => {
+            fallback = Entry::Text(js_string(value)?);
+            if !fallback.nonblank() {
+                return Ok(None);
+            }
+            &fallback
+        }
+    };
+    let (normalized, label) = selected.facet_tokens();
+    let (kind, order) = sort(&d.field_id, &d.name, &d.value_type, value, None);
+    Ok(Some(format!(
+        r#"{{"fieldId":{},"label":{},"value":{normalized},"valueLabel":{label},"valueType":{},"sortKind":{},"sortValue":{}}}"#,
+        json!(d.field_id),
+        json!(d.name),
+        json!(d.value_type),
+        json!(kind),
+        json!(order)
+    )))
 }
 
 #[derive(Default)]
 pub struct Fields {
     pub text: String,
-    pub filters: Vec<Value>,
+    pub filters: Vec<String>,
     pub references: Vec<Value>,
     pub card_number: Option<String>,
     pub set_code: Option<String>,
@@ -225,13 +285,22 @@ pub fn build(
         let definition = defs.get(id.as_str()).copied();
         let def = definition.filter(|d| d.filterable);
         let root = reference_id(value).and_then(|key| rows.get(key).copied());
+        let facet = def.filter(|d| d.value_type != "reference");
+        let entries = if root.is_none() || facet.is_some() {
+            searchable(value, definition)?
+        } else {
+            vec![]
+        };
+        if let Some(d) = facet {
+            out.filters.extend(field_facet(d, value, &entries)?);
+        }
         let expansion = if let Some(root) = root {
             out.set_code = out.set_code.or_else(|| root.set_code());
             let expansion = Expansion::new(root, &rows)?;
             text.extend(expansion.text);
             expansion.records
         } else {
-            text.extend(searchable(value, definition)?);
+            text.extend(entries.into_iter().map(Entry::into_utf8));
             vec![]
         };
         for (index, r) in expansion.iter().enumerate() {
@@ -265,7 +334,8 @@ pub fn build(
                 let (kind, order) = sort(&fid, &label, &d.value_type, &json!(rid), Some(r));
                 out.filters.push(
                     json!({"fieldId":fid,"label":label,"value":normalized,"valueLabel":r.name,
-                    "valueType":d.value_type,"sortKind":kind,"sortValue":order}),
+                    "valueType":d.value_type,"sortKind":kind,"sortValue":order})
+                    .to_string(),
                 );
             }
         }
@@ -273,25 +343,6 @@ pub fn build(
         if d.key == "card-number" && out.card_number.is_none() {
             out.card_number = card_number(value)?;
         }
-        if d.value_type == "reference" {
-            continue;
-        }
-        let label = match searchable(value, definition)?
-            .into_iter()
-            .find(|s| !trim(s).is_empty())
-        {
-            Some(s) => s,
-            None => js_string(value)?,
-        };
-        let normalized = trim(&label).to_lowercase();
-        if normalized.is_empty() {
-            continue;
-        }
-        let (kind, order) = sort(id, &d.name, &d.value_type, value, None);
-        out.filters.push(
-            json!({"fieldId":id,"label":d.name,"value":normalized,"valueLabel":label,
-            "valueType":d.value_type,"sortKind":kind,"sortValue":order}),
-        );
     }
     out.text = text.join(" ");
     out.references = unique.into_values().collect();
@@ -301,6 +352,19 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_enumerated_units_get_surrogate_escapes() {
+        let units = searchable(&json!({"values":"𐀀"}), None).unwrap();
+        assert_eq!(units, [Entry::Surrogate(0xd800), Entry::Surrogate(0xdc00)]);
+        assert_eq!(units[0].facet_tokens().0, r#""\ud800""#);
+        assert_eq!(units[1].facet_tokens().1, r#""\udc00""#);
+        assert_eq!(Entry::Text("\u{fffd}".into()).facet_tokens().0, r#""�""#);
+        assert_eq!(
+            Entry::Text(r"\ud800".into()).facet_tokens().1,
+            r#""\\ud800""#
+        );
+    }
 
     #[test]
     fn json_enumeration_distinguishes_facet_selection_from_localized_text() {
@@ -313,7 +377,11 @@ mod tests {
         };
         let value = json!({"values":{"10":2,"2":"Foil","a":false,"b":true,"c":[1,null],"d":{}}});
         assert_eq!(
-            searchable(&value, Some(&def)).unwrap(),
+            searchable(&value, Some(&def))
+                .unwrap()
+                .into_iter()
+                .map(Entry::into_utf8)
+                .collect::<Vec<_>>(),
             ["Foil", "2", "true", "1,", "[object Object]"]
         );
         let before_label = json!({"values":[" ",2,"Foil"]});
@@ -321,7 +389,14 @@ mod tests {
             searchable(&before_label, Some(&def)),
             Err(InvalidPayload("field.label"))
         );
-        assert_eq!(searchable(&before_label, None).unwrap(), [" ", "2", "Foil"]);
+        assert_eq!(
+            searchable(&before_label, None)
+                .unwrap()
+                .into_iter()
+                .map(Entry::into_utf8)
+                .collect::<Vec<_>>(),
+            [" ", "2", "Foil"]
+        );
         def.value_type = "localized_text".into();
         assert_eq!(
             searchable(&value, Some(&def)),
