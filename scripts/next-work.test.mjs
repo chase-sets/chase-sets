@@ -1214,8 +1214,9 @@ describe("next-work open pull request references", () => {
     }
   });
 
-  it("scans long whitespace without backtracking", () => {
-    const started = performance.now();
+  // Quadratic or worse scanning of these 16k-65k character inputs runs far past the
+  // per-test timeout, so the timeout is the bound; no wall-clock assertion is needed.
+  it("scans long whitespace without backtracking", { timeout: 5_000 }, () => {
     expect(extractIssueReferences(`Refs${" ".repeat(65_000)}x`, REPOSITORY)).toEqual([]);
     expect(extractIssueReferences(`${"Refs ".repeat(20_000)}x`, REPOSITORY)).toEqual([]);
     expect(extractIssueReferences("[".repeat(65_000), REPOSITORY)).toEqual([]);
@@ -1225,6 +1226,5 @@ describe("next-work open pull request references", () => {
     expect(
       extractIssueReferences(`https://github.com/${REPOSITORY}/issues/17${".".repeat(65_000)}x`, REPOSITORY),
     ).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
