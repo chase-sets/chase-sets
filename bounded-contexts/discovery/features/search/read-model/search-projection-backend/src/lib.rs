@@ -1,9 +1,15 @@
-//! Pure Catalog event planning for Discovery search. No target reads or writes.
+//! Pure Catalog event planning and document construction. No target reads or writes.
 
+mod aliases;
 mod contents;
+pub mod document;
+mod embedding;
 mod envelope;
+mod fields;
 mod items;
 mod localized;
+mod references;
+mod search_text;
 mod structures;
 
 pub use contents::ContentLine;

@@ -36,7 +36,7 @@ impl Text {
 }
 
 // ECMAScript String(value ?? ""), including Array.toString's recursive join.
-fn js_string(value: &Value) -> Decoded<String> {
+pub(crate) fn js_string(value: &Value) -> Decoded<String> {
     Ok(match value {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
@@ -58,6 +58,47 @@ fn index(key: &str) -> Option<u32> {
     key.parse::<u32>()
         .ok()
         .filter(|n| *n != u32::MAX && n.to_string() == key)
+}
+
+pub(crate) fn entries(value: &Value) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = value.as_object().into_iter().flatten().collect();
+    entries.sort_by_key(|(key, _)| index(key).unwrap_or(u32::MAX));
+    entries
+}
+
+pub(crate) fn values(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(a) => a.iter().collect(),
+        _ => entries(value).into_iter().map(|(_, v)| v).collect(),
+    }
+}
+
+// JSON.stringify at the SQL boundary: array-index keys precede the other
+// members even inside opaque JSONB values. serde_json's float spelling differs.
+pub(crate) fn stringify(value: &Value) -> String {
+    match value {
+        Value::Object(_) => {
+            let pairs = entries(value)
+                .into_iter()
+                .map(|(k, v)| format!("{}:{}", json!(k), stringify(v)))
+                .collect::<Vec<_>>();
+            format!("{{{}}}", pairs.join(","))
+        }
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(stringify).collect::<Vec<_>>().join(",")
+        ),
+        Value::Number(n) => ryu_js::Buffer::new()
+            .format(n.as_f64().expect("finite JSON number"))
+            .into(),
+        _ => value.to_string(),
+    }
+}
+
+#[test]
+fn nested_object_order_and_number_spelling() {
+    let v = json!({"z":[{"a":1.0, "9":1e-7, "2":-0.0}], "01":true});
+    assert_eq!(stringify(&v), r#"{"z":[{"2":0,"9":1e-7,"a":1}],"01":true}"#);
 }
 
 fn resolve(values: &Value, locale: &Value) -> Decoded<String> {
