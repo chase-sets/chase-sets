@@ -11,6 +11,10 @@ import { resolveVitestLaneProfile } from "./vitest.shared.mjs";
 export function defineScriptsTestConfig(env = process.env) {
   return defineConfig({
     test: {
+      // Same CI-sized budget as the canonical workspace shape and test:structure;
+      // script tests spawn real Git, compiler and CLI subprocesses.
+      hookTimeout: 120_000,
+      testTimeout: 120_000,
       ...resolveVitestLaneProfile(env),
       globalSetup: [heavySlotScriptBatteryGlobalSetupPath, scriptBatteryTempCensusGlobalSetupPath],
       setupFiles: ["./scripts/lib/tracked-checkout-write-guard.mjs"],
