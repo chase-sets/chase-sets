@@ -512,64 +512,78 @@ describe("digitalocean-registry-cleanup", () => {
     ["different operation at the cutoff", "wait-timeout", 120, "other"],
     ["missing identity at the cutoff", "wait-timeout", 120, "unknown"],
     ["identity lost during grace", "wait-timeout", 123, "unknown"],
-    ["still active at the extended cutoff", "wait-timeout", 130, "active"],
-  ])("observes only the already-started cleanup: %s", async (_name, status, expectedMinutes, finalObservation) => {
-    const uuid = "c5cf2bde-b606-4663-b6ec-7320b0f8b262";
-    const otherUuid = "00000000-0000-4000-8000-000000000000";
-    const mutations = [];
-    let terminalReads = 0;
-    let now = 0;
-    const result = await runDigitalOceanRegistryCleanup(
-      {
-        repository: "chase-sets-platform",
-        registry: "chase-sets",
-        retentionDays: 7,
-        dryRun: false,
-        requestedDryRun: false,
-        protectedTags: [],
-        checkedAt: "2026-05-15T12:00:00.000Z",
-      },
-      {
-        now: () => now,
-        sleep: async (ms) => {
-          now += ms;
-          if (now > 131 * 60_000) throw new Error("cleanup wait exceeded the test budget");
+    ["still active at the extended cutoff", "wait-timeout", 128, "active"],
+    [
+      "matching malformed identity at the cutoff",
+      "wait-timeout",
+      120,
+      "active",
+      { uuid: "------------------------------------" },
+    ],
+    ["slow deletes before the wait", "wait-timeout", 128, "active", { deleteMinutes: 6 }],
+    ["only another operation succeeded during grace", "failed", 125, "terminal", { listedOther: true }],
+  ])(
+    "observes only the already-started cleanup: %s",
+    async (_name, status, expectedMinutes, finalObservation, variant = {}) => {
+      const uuid = variant.uuid ?? "c5cf2bde-b606-4663-b6ec-7320b0f8b262";
+      const otherUuid = "00000000-0000-4000-8000-000000000000";
+      const mutations = [];
+      let terminalReads = 0;
+      let now = 0;
+      const result = await runDigitalOceanRegistryCleanup(
+        {
+          repository: "chase-sets-platform",
+          registry: "chase-sets",
+          retentionDays: 7,
+          dryRun: false,
+          requestedDryRun: false,
+          protectedTags: [],
+          checkedAt: "2026-05-15T12:00:00.000Z",
         },
-        commandOutput: async (_command, [_registry, resource, command]) => {
-          if (resource === "repository" && command === "list-tags") {
-            return JSON.stringify([{ tag: "old-main", updated_at: "2026-03-01T00:00:00.000Z" }]);
-          }
-          if (resource === "repository" && command === "delete-tag") {
-            mutations.push(command);
-            return "";
-          }
-          if (resource === "garbage-collection" && command === "start") {
-            mutations.push(command);
-            return JSON.stringify([{ uuid, registry_name: "chase-sets", status: "started" }]);
-          }
-          if (resource === "garbage-collection" && command === "get-active") {
-            const observation = now >= expectedMinutes * 60_000 ? finalObservation : "active";
-            if (observation === "terminal") {
-              throw Object.assign(new Error("none"), { stderr: `404 ${ACTIVE_GC_NOT_FOUND_PHRASE}` });
+        {
+          now: () => now,
+          sleep: async (ms) => {
+            now += ms;
+            if (now > 131 * 60_000) throw new Error("cleanup wait exceeded the test budget");
+          },
+          commandOutput: async (_command, [_registry, resource, command]) => {
+            if (resource === "repository" && command === "list-tags") {
+              return JSON.stringify([{ tag: "old-main", updated_at: "2026-03-01T00:00:00.000Z" }]);
             }
-            if (observation === "unknown") return "{}";
-            const activeUuid = observation === "other" ? otherUuid : uuid;
-            return JSON.stringify([{ uuid: activeUuid, registry_name: "chase-sets", status: "scanning" }]);
-          }
-          if (resource === "garbage-collection" && command === "list") {
-            terminalReads++;
-            return JSON.stringify([{ uuid, registry_name: "chase-sets", status: "succeeded" }]);
-          }
-          throw new Error(`Unexpected command ${resource}/${command}`);
+            if (resource === "repository" && command === "delete-tag") {
+              mutations.push(command);
+              now += (variant.deleteMinutes ?? 0) * 60_000;
+              return "";
+            }
+            if (resource === "garbage-collection" && command === "start") {
+              mutations.push(command);
+              return JSON.stringify([{ uuid, registry_name: "chase-sets", status: "started" }]);
+            }
+            if (resource === "garbage-collection" && command === "get-active") {
+              const observation = now >= expectedMinutes * 60_000 ? finalObservation : "active";
+              if (observation === "terminal") {
+                throw Object.assign(new Error("none"), { stderr: `404 ${ACTIVE_GC_NOT_FOUND_PHRASE}` });
+              }
+              if (observation === "unknown") return "{}";
+              const activeUuid = observation === "other" ? otherUuid : uuid;
+              return JSON.stringify([{ uuid: activeUuid, registry_name: "chase-sets", status: "scanning" }]);
+            }
+            if (resource === "garbage-collection" && command === "list") {
+              terminalReads++;
+              const listedUuid = variant.listedOther ? otherUuid : uuid;
+              return JSON.stringify([{ uuid: listedUuid, registry_name: "chase-sets", status: "succeeded" }]);
+            }
+            throw new Error(`Unexpected command ${resource}/${command}`);
+          },
         },
-      },
-    );
-    expect(now / 60_000).toBe(expectedMinutes);
-    expect(result.passesCleanupGate).toBe(status === "succeeded");
-    expect(result.record.garbageCollection).toMatchObject({ uuid, status });
-    expect(mutations).toEqual(["delete-tag", "start"]);
-    expect(terminalReads).toBe(status === "succeeded" ? 1 : 0);
-  });
+      );
+      expect(now / 60_000).toBe(expectedMinutes);
+      expect(result.passesCleanupGate).toBe(status === "succeeded");
+      expect(result.record.garbageCollection).toMatchObject({ uuid, status });
+      expect(mutations).toEqual(["delete-tag", "start"]);
+      expect(terminalReads).toBe(finalObservation === "terminal" ? 1 : 0);
+    },
+  );
 
   it("accepts the sanitized real-run godo 412 shape at the cleanup client seam and writes the canonical record", async () => {
     const calls = [];

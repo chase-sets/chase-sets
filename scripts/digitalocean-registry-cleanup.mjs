@@ -6,8 +6,10 @@ import { parseStartedGarbageCollection, waitForRegistryGarbageCollection } from 
 
 export const DIGITALOCEAN_REGISTRY_CLEANUP_VERSION = "digitalocean-registry-cleanup/v1";
 const DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS = 25;
-// Leave five minutes in the scheduled job for setup and evidence after the 130-minute observation ceiling.
-const MATCHED_ACTIVE_GC_GRACE_MS = 10 * 60_000;
+// A matching started operation may be watched up to eight minutes past the 120-minute baseline, but never later
+// than 128 minutes after cleanup began, so the 135-minute job keeps time for setup, a slow read and evidence.
+const MATCHED_ACTIVE_GC_GRACE_MS = 8 * 60_000;
+const MATCHED_ACTIVE_GC_CEILING_MS = 128 * 60_000;
 const SHA_TAG_PATTERN = /^[0-9a-f]{40}$/i;
 const TREE_TAG_PATTERN = /^tree-[0-9a-f]{40}$/i;
 const PROVIDER_MANAGED_GC_REFUSAL =
@@ -160,6 +162,7 @@ export async function runDigitalOceanRegistryCleanup(options, dependencies = {})
 }
 
 export async function cleanupDigitalOceanRegistry(options, dependencies = {}) {
+  const cleanupStartedAt = (dependencies.now ?? (() => Date.now()))();
   options = {
     ...options,
     retentionDays: options.retentionDays ?? 30,
@@ -271,7 +274,12 @@ export async function cleanupDigitalOceanRegistry(options, dependencies = {}) {
       uuid: garbageCollectionUuid,
     };
     const wait = await waitForRegistryGarbageCollection(
-      { registry: options.registry, uuid: garbageCollectionUuid, matchingActiveGraceMs: MATCHED_ACTIVE_GC_GRACE_MS },
+      {
+        registry: options.registry,
+        uuid: garbageCollectionUuid,
+        matchingActiveGraceMs: MATCHED_ACTIVE_GC_GRACE_MS,
+        deadlineAt: cleanupStartedAt + MATCHED_ACTIVE_GC_CEILING_MS,
+      },
       dependencies,
     );
     if (wait.result !== "succeeded") {
