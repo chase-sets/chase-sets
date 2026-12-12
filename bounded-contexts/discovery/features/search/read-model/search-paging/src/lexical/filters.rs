@@ -508,7 +508,11 @@ pub(super) fn market_summary(
     );
     let mut bindings = vec![Binding::TextArray(visible_ids)];
     bindings.extend(selected_option_bindings(&dimensions));
-    Statement { sql, bindings }
+    Statement {
+        kind: Some(super::StatementKind::MarketSummary),
+        sql,
+        bindings,
+    }
 }
 
 pub(super) fn facet_activity_source(dimensions: &Groups, first_parameter: usize) -> Statement {
@@ -543,6 +547,7 @@ pub(super) fn facet_activity_source(dimensions: &Groups, first_parameter: usize)
            {offer_options}"
     );
     Statement {
+        kind: None,
         sql,
         bindings: selected_option_bindings(dimensions).collect(),
     }

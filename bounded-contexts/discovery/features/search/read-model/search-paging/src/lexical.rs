@@ -124,13 +124,32 @@ pub struct SearchTerms {
     pub has_identity_text: bool,
 }
 
+/// The complete read shapes emitted for item search (not bulk cart or SQL fragments).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatementKind {
+    LexicalPage,
+    LexicalTotal,
+    CategoryCounts,
+    FacetSummary,
+    FieldFacetValues,
+    ReferenceFacetValues,
+    DimensionFacetValues,
+    MarketDimensionFacetValues,
+    StructuredPoint,
+    MarketSummary,
+    CorrectionTerms,
+    CatalogOptions,
+    ServedSetCodes,
+    SemanticCandidates,
+}
+
 /// A fixed Discovery read and its request values. Only the planner crate can
 /// construct or edit it; transports can read its SQL and bind its values.
 ///
 /// ```compile_fail,E0451
 /// use chase_sets_discovery_search_paging::lexical::Statement;
 ///
-/// let _ = Statement { sql: "SELECT 1".into(), bindings: vec![] };
+/// let _ = Statement { kind: None, sql: "SELECT 1".into(), bindings: vec![] };
 /// ```
 ///
 /// ```compile_fail,E0616
@@ -148,11 +167,17 @@ pub struct SearchTerms {
 /// ```
 #[derive(Debug, Serialize)]
 pub struct Statement {
+    #[serde(skip)]
+    pub(crate) kind: Option<StatementKind>,
     pub(crate) sql: String,
     pub(crate) bindings: Vec<Binding>,
 }
 
 impl Statement {
+    pub fn kind(&self) -> Option<StatementKind> {
+        self.kind
+    }
+
     pub fn sql(&self) -> &str {
         &self.sql
     }
@@ -255,6 +280,7 @@ impl LexicalPlan {
         let category_counts = page.load_facets.then(|| {
             let filter = filters::build(request, active_terms, None, filters::Scope::CategoryCounts);
             Statement {
+                kind: Some(StatementKind::CategoryCounts),
                 sql: format!(
                     "SELECT category_slug AS slug, COUNT(DISTINCT item.catalog_item_id)::integer AS count
                      FROM {}
@@ -269,6 +295,7 @@ impl LexicalPlan {
             }
         });
         let count = page.load_total.then(|| Statement {
+            kind: Some(StatementKind::LexicalTotal),
             sql: format!(
                 "SELECT COUNT(*) AS count FROM {} {where_base}",
                 filters.from
@@ -331,6 +358,7 @@ impl LexicalPlan {
         };
         bindings.extend_from_slice(&page.list_bindings);
         let list = Statement {
+            kind: Some(StatementKind::LexicalPage),
             sql: format!(
                 "{select}{predicate} ORDER BY {} {}",
                 page.order_by, page.pagination
@@ -414,6 +442,65 @@ mod tests {
 
     fn request(raw: &str) -> LexicalRequest {
         serde_json::from_str(raw).unwrap()
+    }
+
+    #[test]
+    fn item_search_kinds_identify_complete_reads_only() {
+        use StatementKind as K;
+        let plain = request(r#"{"includeTotal":true}"#);
+        let plan = LexicalPlan::compile(&plain, None, None, true).unwrap();
+        let summary = compile_facet_summary(&plain, None, &plan.page)
+            .unwrap()
+            .unwrap();
+        assert_eq!(plan.list.kind(), Some(K::LexicalPage));
+        assert_eq!(plan.count.unwrap().kind(), Some(K::LexicalTotal));
+        assert_eq!(
+            plan.category_counts.unwrap().kind(),
+            Some(K::CategoryCounts)
+        );
+        assert_eq!(summary.kind(), Some(K::FacetSummary));
+
+        let market = request(r#"{"inStock":true}"#);
+        for (input, facet, expected) in [
+            (&plain, FacetKind::Field, K::FieldFacetValues),
+            (&plain, FacetKind::Reference, K::ReferenceFacetValues),
+            (&plain, FacetKind::Dimension, K::DimensionFacetValues),
+            (&market, FacetKind::Dimension, K::MarketDimensionFacetValues),
+        ] {
+            let read = compile_facet_values(input, None, facet, "group").unwrap();
+            assert_eq!(read.statement.kind(), Some(expected));
+        }
+        let point = compile_structured_lookup(&request(r#"{"search":"OP01-001"}"#))
+            .unwrap()
+            .unwrap();
+        assert_eq!(point.kind(), Some(K::StructuredPoint));
+        assert_eq!(
+            market_summary_statement(&plain, vec!["id".into()])
+                .unwrap()
+                .kind(),
+            Some(K::MarketSummary)
+        );
+        assert_eq!(
+            correction::lookup_statement("term").kind(),
+            Some(K::CorrectionTerms)
+        );
+        assert_eq!(
+            interpretation::catalog_options_statement().kind(),
+            Some(K::CatalogOptions)
+        );
+        assert_eq!(
+            semantic::compile(&plain, &[1.0; 1024], 1).unwrap().kind(),
+            Some(K::SemanticCandidates)
+        );
+
+        assert_eq!(filters::facet_activity_source(&Vec::new(), 1).kind(), None);
+        let items = serde_json::from_value(serde_json::json!([{
+            "catalog_item_id":"id", "slug":"item", "title":"item", "blueprint_id":"blueprint",
+            "image_urls":[], "product_asset_sets":[]
+        }]))
+        .unwrap();
+        let preview = crate::bulk_cart::PreviewPage::new(items, None);
+        assert_eq!(preview.schema_statement().unwrap().kind(), None);
     }
 
     #[test]

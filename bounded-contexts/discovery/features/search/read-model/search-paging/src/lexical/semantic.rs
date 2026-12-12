@@ -166,6 +166,7 @@ pub fn compile(
         Binding::Bigint(candidate_limit.clamp(1, 200) as i64),
     ]);
     Ok(Statement {
+        kind: Some(super::StatementKind::SemanticCandidates),
         sql: format!(
             "SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
                     item.subtitle_i18n, item.subtitle, item.description_i18n, item.description,

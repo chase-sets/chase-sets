@@ -139,6 +139,7 @@ impl PreviewPage {
             .cloned()
             .collect::<Vec<_>>();
         (!ids.is_empty()).then(|| Statement {
+            kind: None,
             sql: SCHEMA_SQL.into(),
             bindings: vec![Binding::TextArray(ids)],
         })

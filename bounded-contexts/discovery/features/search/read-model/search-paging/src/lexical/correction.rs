@@ -52,6 +52,7 @@ pub struct CorrectedQueries {
 
 pub fn lookup_statement(token: &str) -> Statement {
     Statement {
+        kind: Some(super::StatementKind::CorrectionTerms),
         sql: "SELECT EXISTS (SELECT 1 FROM discovery_search_item_identity_terms WHERE term = $1) AS literal,
        EXISTS (SELECT 1 FROM discovery_search_item_identity_terms WHERE term LIKE $2) AS prefix,
        ARRAY(SELECT term FROM (SELECT DISTINCT term FROM discovery_search_item_identity_terms WHERE term % $1) AS distinct_terms

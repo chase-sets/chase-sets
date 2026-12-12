@@ -49,11 +49,20 @@ pub trait ServedSetCodes: Sync {
 
 fn served_set_codes_statement(candidates: Vec<String>) -> Statement {
     Statement {
+        kind: Some(super::StatementKind::ServedSetCodes),
         sql: "SELECT candidate.set_code FROM unnest($1::text[]) AS candidate(set_code)
              WHERE EXISTS (SELECT 1 FROM discovery_search_items AS item WHERE item.set_code = candidate.set_code)"
             .into(),
         bindings: vec![Binding::TextArray(candidates)],
     }
+}
+
+#[test]
+fn set_code_lookup_is_a_complete_search_read() {
+    assert_eq!(
+        served_set_codes_statement(vec!["sv4".into()]).kind(),
+        Some(super::StatementKind::ServedSetCodes)
+    );
 }
 
 pub struct TextPreparer<'a, P> {
