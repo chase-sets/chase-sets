@@ -12,14 +12,22 @@ struct Input {
 
 // Return fixed SQL and indices into the fixture-owned typed value dictionary,
 // never raw row data, slug, IDs, connection settings or transaction control.
-fn prepare() -> Option<Vec<Value>> {
+// Each refusal names its stage so a bind-dictionary miss cannot pass for a decode refusal.
+fn prepare() -> Result<Vec<Value>, &'static str> {
+    const INPUT: &str = "category fixture input refused";
     let mut bytes = Vec::new();
-    io::stdin().take(65_537).read_to_end(&mut bytes).ok()?;
+    io::stdin()
+        .take(65_537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| INPUT)?;
     if bytes.len() > 65_536 {
-        return None;
+        return Err(INPUT);
     }
-    let input: Input = serde_json::from_slice(&bytes).ok()?;
-    let plan = input.event.plan().ok()?;
+    let input: Input = serde_json::from_slice(&bytes).map_err(|_| INPUT)?;
+    let plan = input
+        .event
+        .plan()
+        .map_err(|_| "category fixture decode refused")?;
     let mut frames = Vec::new();
     apply(&plan, |sql, binds| {
         let indices = binds
@@ -33,12 +41,12 @@ fn prepare() -> Option<Vec<Value>> {
         frames.push(json!({"sql":sql, "slots":indices}));
         Ok::<(), ()>(())
     })
-    .ok()?;
-    Some(frames)
+    .map_err(|_| "category fixture bind refused")?;
+    Ok(frames)
 }
 
 fn main() -> Result<(), &'static str> {
-    let frames = prepare().ok_or("category fixture refused")?;
+    let frames = prepare()?;
     serde_json::to_writer(io::stdout().lock(), &frames)
         .map_err(|_| "category fixture output failed")
 }

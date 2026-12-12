@@ -106,6 +106,7 @@ describe("wallet-funding-card-cohort (synthetic responses only, not provider met
   const intent = { id: "pi_synthetic", client_secret: "synthetic-secret", status: "requires_confirmation" };
   const checkoutSession = {
     id: "cs_synthetic",
+    object: "checkout.session",
     client_secret: "cs_synthetic_secret",
     status: "open",
     payment_status: "unpaid",
