@@ -213,7 +213,7 @@ const nativeProof = {
 // projection. Each writer below must separately bind its handler and SQL.
 const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
-  manifest: "638a4ac43587ece000fd602352ce3eab858e9f8f52fa747a71c7a348cfbbcbf6",
+  manifest: "95636b7496a24c923b0947efb739bf787d051ab36a7238f594bc2e3ef9ebb15a",
   statements: {
     "src/lib.rs": "4c057cd6947a5f3a082c390ff19976dd1c2a6c99fdb883653306bcf1eaf2c1d5",
     "../../event-core-postgres/native-read-model/Cargo.toml":
