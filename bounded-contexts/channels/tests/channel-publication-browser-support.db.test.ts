@@ -45,8 +45,9 @@ describeDb("channel publication browser support", () => {
     await bootstrapContextDatabase(channelsModule, pool);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     delete process.env.PLAYWRIGHT_SKIP_WEB_SERVER;
+    await expectPooledSessionsUnchanged();
   });
 
   afterAll(async () => closeMultiContextTestPools({ channels: pool }));
@@ -129,8 +130,12 @@ describeDb("channel publication browser support", () => {
       await waitForBlockedMappingProjection();
 
       const reader = await pool.connect();
+      let readFailed = false;
       try {
-        await reader.query("SET statement_timeout = '500ms'");
+        // SET LOCAL keeps the 500 ms bound on this read. A session SET would ride the pooled
+        // client into later tests and cancel their event-store head reads and schema bootstrap.
+        await reader.query("BEGIN");
+        await reader.query("SET LOCAL statement_timeout = '500ms'");
         await expect(
           reader.query<{ source_key: string }>(
             `SELECT source_key FROM channels_channel_mappings
@@ -138,8 +143,21 @@ describeDb("channel publication browser support", () => {
             [manualSyncScenarioSeed.connectionId, controlSourceKey],
           ),
         ).resolves.toMatchObject({ rows: [{ source_key: controlSourceKey }] });
+      } catch (error) {
+        readFailed = true;
+        throw error;
       } finally {
-        reader.release();
+        // A session whose ROLLBACK failed may still hold the bound, so it is discarded, not
+        // pooled. The read's own failure, when there is one, stays the reported error.
+        let rollbackError: unknown;
+        try {
+          await reader.query("ROLLBACK");
+        } catch (error) {
+          rollbackError = error;
+        } finally {
+          reader.release(rollbackError);
+        }
+        if (rollbackError !== undefined && !readFailed) throw rollbackError;
       }
       expect(await mappingRow(support.candidate.sourceKey)).toMatchObject({ review_status: "proposed" });
 
@@ -335,6 +353,40 @@ async function authorPendingConnection(accountId: string) {
     },
   );
   await drainLocalProjectionHandlerSets("channels", pool, createRuntime().projectors);
+}
+
+/**
+ * Every idle pooled session must still carry its connection-default timeouts. Each one is
+ * inspected before asserting. Clean sessions go back in reverse checkout order, so pg-pool's
+ * most-recently-released-first order is unchanged; contaminated or unreadable sessions are
+ * discarded rather than handed to the next test.
+ */
+async function expectPooledSessionsUnchanged() {
+  const idle = (pool as unknown as { idleCount: number }).idleCount;
+  const clients: Awaited<ReturnType<typeof pool.connect>>[] = [];
+  const discarded = new Set<(typeof clients)[number]>();
+  const failures: string[] = [];
+  try {
+    for (let index = 0; index < idle; index += 1) clients.push(await pool.connect());
+    for (const [index, client] of clients.entries()) {
+      try {
+        const changed = await client.query<{ name: string; setting: string }>(
+          `SELECT name, setting FROM pg_settings
+           WHERE name IN ('statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout')
+             AND setting IS DISTINCT FROM reset_val`,
+        );
+        if (changed.rows.length === 0) continue;
+        discarded.add(client);
+        failures.push(`idle session ${index}: ${changed.rows.map((row) => `${row.name}=${row.setting}`).join(", ")}`);
+      } catch (error) {
+        discarded.add(client);
+        failures.push(`idle session ${index}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  } finally {
+    for (const client of [...clients].reverse()) client.release(discarded.has(client) || undefined);
+  }
+  expect(failures).toEqual([]);
 }
 
 async function mappingRow(sourceKey: string) {
