@@ -83,7 +83,7 @@ Scheduling and facilitation are TODD-owned per the calendar; this blueprint only
 - **Secret**: `CHASE_SETS_DISCORD_INVITE_URL`, a permanent non-expiring Discord invite URL.
 - **Stores**: the GitHub Actions secret store consumed by the platform workflows (staging + production), and the local env store via `pnpm run env:push`.
 - **Threading**: `infrastructure/helm/platform/values.yaml:94-96` / `runtime-values.json:134-136`, rendered by `scripts/render-platform-helm-values.mjs` into all six platform workflows (`.github/workflows/platform-pr.yml`, `.github/workflows/platform-production.yml`, `.github/workflows/platform-staging-reset.yml`, `.github/workflows/platform-ephemeral-verification.yml`, `.github/workflows/platform-preview-cleanup.yml`, `.github/workflows/platform-merge-gate-verification.yml`), and required by `scripts/marketplace-production-launch-readiness.mjs:29`.
-- **Render sites once set**: home page CTA (`deployables/corten-pilot/public/src/views/home_page.rs:521-533`), welcome page share button (`deployables/corten-pilot/public/src/views/welcome_page.rs:150-162`; the Corten welcome page has no separate Discord CTA), welcome email invite line (`deployables/platform-worker/src/email-template-renderer.ts:197`).
+- **Render sites once set**: home page CTA (`deployables/corten-pilot/public/src/views/home_page.rs:521-533`), welcome page share button (`deployables/corten-pilot/public/src/views/welcome_page.rs:150-162`; the Corten welcome page has no separate Discord CTA), welcome email invite line (`bounded-contexts/notifications/support/runtime-support/email-template-renderer.ts:197`).
 - Unset is a startup-config gap, not a feature flag — see the loud non-prod warning at `home.tsx:52-58`.
 
 ## Measurement

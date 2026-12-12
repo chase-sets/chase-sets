@@ -34,7 +34,7 @@ const hostBindings = {
     collections: ["createSavedListAnalyticsRecorder"],
   },
   "Commercial Terms resolver and fresh Identity account source": {
-    "commercial-terms": ["createCommercialTermsResolver", "createIdentityCommercialTermsAccountSource"],
+    "commercial-terms": ["createCommercialTermsHostResolver"],
     identity: ["readIdentityAccounts"],
   },
   "Four-owner Offer Economics and current offer acceptance terms": {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkerJobInput, WorkerJobRegistry } from "@chase-sets/platform-runtime/worker-jobs";
 import { composeWorkerJobs } from "@chase-sets/platform-runtime/worker-jobs";
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
+import type { GoogleShoppingSyncServices } from "@chase-sets/discovery/server";
 import type { PlatformWorkerConfig } from "../src/config";
 import { workerContextRegistry } from "../src/context-registry";
 import { createPlatformWorkerJobComposition } from "../src/worker-job-composition";
@@ -77,6 +78,12 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   );
 }
 
+function expectRetiredPricingRegistrationAbsent(groups: ReturnType<typeof createPlatformWorkerJobComposition>) {
+  expect(Object.values(groups).flatMap((runners) => runners.map((runner) => runner.name))).not.toContain(
+    "pricing.tcgplayer-market-capture",
+  );
+}
+
 describe("static worker job registry", () => {
   it("wires the Payments reconciler to the Ordering deadline runner and refuses to sweep without it", async () => {
     const input = censusInput("proof");
@@ -115,8 +122,13 @@ describe("static worker job registry", () => {
     expect(sweepBreachedPaymentDeadlines).toHaveBeenCalledTimes(1);
   });
 
-  it("registry preserves the historical runner census plus the deletion consumer and Pricing recovery", async () => {
+  it("worker factory and scheduled job ownership is complete", async () => {
     expect(baseline.head).toBe("7102e3d56ac12516cde7ee3ef8638c4afd38bfa5");
+    for (const { contextName, manifest, module } of registry) {
+      expect(Object.keys(module.workerJobFactories ?? {}).sort(), contextName).toEqual(
+        [...new Set(manifest.scheduledJobs?.map(({ runnerExport }) => runnerExport))].sort(),
+      );
+    }
     for (const profile of ["landing", "proof", "public"] as const)
       for (const enabled of [false, true]) {
         const input = censusInput(profile, enabled);
@@ -126,6 +138,218 @@ describe("static worker job registry", () => {
           expect.objectContaining({ runtimeProfile: profile, type: "worker.registry-jobs" }),
         );
       }
+
+    const discovery = registry.find(({ contextName }) => contextName === "discovery")!;
+    for (const [name, oldOwner] of Object.entries(baseline.classification)) {
+      if (oldOwner !== "Google deferred in worker") continue;
+      const durable = name.startsWith("job:");
+      const id = durable ? name.slice(4).replace(/\.lane-\d+$/, "") : name;
+      expect(discovery.manifest.scheduledJobs?.filter((job) => job.id === id)).toEqual([
+        expect.objectContaining({
+          group: durable ? "jobs" : "scheduled",
+          order: durable ? 20 : 126,
+          lockScope: durable ? `job:job:${id}.lane-{lane}` : `job:${id}`,
+          runtimeProfiles: ["proof", "public"],
+          schedule: durable
+            ? { kind: "durable", laneCount: 1 }
+            : {
+                kind: "configured-interval",
+                configKey: id.endsWith("-maintenance")
+                  ? "googleShoppingMaintenanceIntervalMs"
+                  : "googleShoppingDiagnosticsIntervalMs",
+              },
+        }),
+      ]);
+    }
+  });
+  it.each([true, false])("preserves scheduled and durable Google Shopping behavior (dryRun=%s)", async (dryRun) => {
+    const input = censusInput("public");
+    const maintenance = vi.fn<GoogleShoppingSyncServices["processScheduledMaintenanceSync"]>().mockResolvedValue(4);
+    const diagnostics = vi.fn<GoogleShoppingSyncServices["processScheduledDiagnosticsRefresh"]>().mockResolvedValue(5);
+    const full = vi.fn<GoogleShoppingSyncServices["processNextFullSyncJob"]>().mockResolvedValue(1);
+    const incremental = vi.fn<GoogleShoppingSyncServices["processNextIncrementalSyncJob"]>().mockResolvedValue(2);
+    const diagnosticJob = vi.fn<GoogleShoppingSyncServices["processNextDiagnosticsRefreshJob"]>().mockResolvedValue(3);
+    input.services.discovery = {
+      googleShoppingSync: {
+        processNextFullSyncJob: full,
+        processNextIncrementalSyncJob: incremental,
+        processNextDiagnosticsRefreshJob: diagnosticJob,
+        processScheduledMaintenanceSync: maintenance,
+        processScheduledDiagnosticsRefresh: diagnostics,
+      },
+    };
+    const groups = createPlatformWorkerJobComposition(
+      {
+        ...input,
+        config: { ...input.config, googleMerchant: { ...input.config.googleMerchant, dryRun } },
+      },
+      censusRetention,
+    );
+    const mode = dryRun ? "dry-run" : "live";
+    const maintenanceRunner = groups.scheduled.find(({ name }) => name === "discovery.google-shopping-maintenance")!;
+    const diagnosticsRunner = groups.scheduled.find(({ name }) => name === "discovery.google-shopping-diagnostics")!;
+    await expect(maintenanceRunner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(maintenance).not.toHaveBeenCalled();
+    expect(input.controlPlane.recordScheduledRunnerCompleted).not.toHaveBeenCalled();
+    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
+    await expect(maintenanceRunner.runOnce()).resolves.toMatchObject({ processed: 4 });
+    await expect(diagnosticsRunner.runOnce()).resolves.toMatchObject({ processed: 5 });
+    expect(maintenance).toHaveBeenCalledExactlyOnceWith({
+      mode,
+      limit: input.config.googleShoppingMaintenanceBatchSize,
+      refreshWindowDays: input.config.googleShoppingRefreshWindowDays,
+    });
+    expect(diagnostics).toHaveBeenCalledExactlyOnceWith({
+      mode,
+      batchSize: input.config.googleShoppingDiagnosticsBatchSize,
+    });
+    expect(input.controlPlane.recordScheduledRunnerCompleted).toHaveBeenNthCalledWith(1, {
+      runnerName: maintenanceRunner.name,
+    });
+    expect(input.controlPlane.recordScheduledRunnerCompleted).toHaveBeenNthCalledWith(2, {
+      runnerName: diagnosticsRunner.name,
+    });
+    const signal = new AbortController().signal;
+    const throwIfLeaseLost = vi.fn();
+    const runnerContext = { signal, throwIfLeaseLost };
+    const merchantClientForMode = input.ports.googleShoppingMerchantClientForMode;
+    const cases = [
+      ["full-sync", full, 1, {}],
+      ["incremental-sync", incremental, 2, { mode }],
+      [
+        "diagnostics",
+        diagnosticJob,
+        3,
+        { previousIssueChunkSize: input.config.googleShoppingDiagnosticsPreviousIssueChunkSize },
+      ],
+    ] as const;
+    for (const [workflow, process, processed, extra] of cases) {
+      const name = `job:discovery.google-shopping-${workflow}-jobs.lane-1`;
+      const runner = groups.jobs.find((runner) => runner.name === name)!;
+      await expect(runner.runOnce(runnerContext)).resolves.toEqual({ processed, lastGlobalPosition: "0" });
+      expect(process).toHaveBeenCalledExactlyOnceWith({
+        claimOwnerId: `${input.config.workerId}:${name}`,
+        claimTtlMs: input.config.leaseTtlMs * 4,
+        merchantClientForMode,
+        ...runnerContext,
+        ...extra,
+      });
+    }
+  });
+  it("collects all mounted durable retention contributions under the unchanged shared claim", async () => {
+    const input = censusInput("proof");
+    const work = (result: unknown) => vi.fn(async () => result);
+    const catalogAuthoring = work(1);
+    const catalogObservations = work({ bulkReviewJobs: 2, integrationJobs: 3 });
+    const inventory = work({
+      jobs: 4,
+      stagedInputs: 5,
+      commitJobsHeld: 1,
+      handoffs: { complete: false, pages: 1, counts: {}, findings: Array.from({ length: 12 }, (_, i) => i) },
+    });
+    const pricing = work(6);
+    const settlement = work(7);
+    const discovery = work(8);
+    const services = {
+      catalog: {
+        authoringBulkJobs: { pruneRetention: catalogAuthoring },
+        sourceObservations: { pruneSourceObservationJobRetention: catalogObservations },
+      },
+      inventory: { importBatches: { pruneImportBatchJobRetention: inventory } },
+      pricing: { recommendations: { pruneRecommendationJobRetention: pricing } },
+      settlement: { payouts: { prunePayoutReconciliationJobRetention: settlement } },
+      discovery: { googleShoppingSync: { pruneFullSyncJobRetention: discovery } },
+    };
+    const retentionRunner = (contributors: Record<string, unknown>) =>
+      createPlatformWorkerJobComposition({ ...input, services: contributors }, censusRetention).scheduled.find(
+        ({ name }) => name === "durable-jobs.retention",
+      );
+    expect(retentionRunner({})).toBeUndefined();
+    const runner = retentionRunner(services)!;
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(catalogAuthoring).not.toHaveBeenCalled();
+    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 36 });
+    expect(input.claims).toEqual([{ runnerName: runner.name, intervalMs: 3_600_000 }]);
+    expect(input.controlPlane.recordScheduledRunnerCompleted).toHaveBeenCalledExactlyOnceWith({
+      runnerName: runner.name,
+    });
+    for (const contributor of [catalogAuthoring, catalogObservations, pricing, settlement, discovery]) {
+      expect(contributor).toHaveBeenCalledExactlyOnceWith({ completedBefore: expect.any(Date), limit: 500 });
+    }
+    expect(inventory).toHaveBeenCalledExactlyOnceWith({
+      completedBefore: expect.any(Date),
+      stagedInputCreatedBefore: expect.any(Date),
+      limit: 500,
+    });
+    expect(input.logger.warn).toHaveBeenCalledWith(
+      "Inventory import draft handoff scan held commit-job retention or did not finish its window.",
+      { commitJobsHeld: 1, complete: false, pages: 1, counts: {}, findings: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+    );
+  });
+  it("rejects a missing or duplicate Google Shopping durable declaration", async () => {
+    const removeOrDuplicate = (duplicate: boolean): Registry =>
+      registry.map((entry) => {
+        if (entry.contextName !== "discovery") return entry;
+        const jobs = entry.manifest.scheduledJobs!;
+        const fullSync = jobs.find(({ id }) => id === "discovery.google-shopping-full-sync-jobs")!;
+        return {
+          ...entry,
+          manifest: {
+            ...entry.manifest,
+            scheduledJobs: duplicate ? [...jobs, fullSync] : jobs.filter((job) => job !== fullSync),
+          },
+        };
+      });
+    await expect(census(censusInput("proof"), removeOrDuplicate(false))).rejects.toThrow(
+      /discovery.*google-shopping-full-sync-jobs.*undeclared runner/,
+    );
+    await expect(census(censusInput("public"), removeOrDuplicate(true))).rejects.toThrow(
+      /discovery.*google-shopping-full-sync-jobs.*duplicate job declaration/,
+    );
+  });
+  it("rejects synthetic restoration of the retired Pricing registration", () => {
+    const input = censusInput("proof");
+    expectRetiredPricingRegistrationAbsent(createPlatformWorkerJobComposition(input, censusRetention));
+    const retired: WorkerRunner = {
+      name: "pricing.tcgplayer-market-capture",
+      kind: "job",
+      runOnce: async () => {
+        throw new Error("Synthetic registration must never run.");
+      },
+    };
+    const entries: Registry = registry.map((entry) =>
+      entry.contextName !== "pricing"
+        ? entry
+        : {
+            ...entry,
+            manifest: {
+              ...entry.manifest,
+              scheduledJobs: [
+                ...entry.manifest.scheduledJobs!,
+                {
+                  id: retired.name,
+                  schedule: { kind: "interval", intervalMs: 60_000 },
+                  runnerExport: "createSyntheticRetiredCapture",
+                  group: "scheduled",
+                  order: 300,
+                  runtimeProfiles: ["proof"],
+                  lockScope: `job:${retired.name}`,
+                },
+              ],
+            },
+            module: {
+              ...entry.module,
+              workerJobFactories: {
+                ...entry.module.workerJobFactories,
+                createSyntheticRetiredCapture: () => [retired],
+              },
+            },
+          },
+    );
+    expect(() =>
+      expectRetiredPricingRegistrationAbsent(createPlatformWorkerJobComposition(input, censusRetention, entries)),
+    ).toThrow(/pricing.tcgplayer-market-capture/);
   });
   it("does not schedule Pricing recovery without the evaluation authority port", async () => {
     for (const profile of ["proof", "public"] as const) {
