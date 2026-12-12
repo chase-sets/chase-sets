@@ -30,11 +30,14 @@ fn require_three_distinct_complete_identities() {
         ("SOCKET", "relative.sock"),
         ("MARKER", ""),
     ] {
-        assert!(config::Config::load(|s| if s == format!("DISCOVERY_CATEGORY_{field}") {
-            Some(value.into())
-        } else {
-            input(s)
-        }).is_none());
+        assert!(
+            config::Config::load(|s| if s == format!("DISCOVERY_CATEGORY_{field}") {
+                Some(value.into())
+            } else {
+                input(s)
+            })
+            .is_none()
+        );
     }
     assert!(config::Config::load(|s| input(&s.replace("CONTROL", "CATALOG"))).is_none());
 }
@@ -90,30 +93,43 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
     let release = Notify::new();
     let stop = Notify::new();
     let stopping = Notify::new();
-    let server = serve(listener, || async {
-        started.notify_one();
-        release.notified().await;
-        Ok(Some(Applied {
-            owner_id: "native-category-test".into(),
-            fencing_token: i64::MAX,
-            checkpoint: 42,
-            processed: 1,
-        }))
-    }, async {
-        stop.notified().await;
-        stopping.notify_one();
-    });
+    let server = serve(
+        listener,
+        || async {
+            started.notify_one();
+            release.notified().await;
+            Ok(Some(Applied {
+                owner_id: "native-category-test".into(),
+                fencing_token: i64::MAX,
+                checkpoint: 42,
+                processed: 1,
+            }))
+        },
+        async {
+            stop.notified().await;
+            stopping.notify_one();
+        },
+    );
     let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run\n").await };
     let terminate = async {
         started.notified().await;
-        assert_eq!(send(UnixStream::connect(&path).await.unwrap(), "live\n").await, "live\n");
+        assert_eq!(
+            send(UnixStream::connect(&path).await.unwrap(), "live\n").await,
+            "live\n"
+        );
         stop.notify_one();
         stopping.notified().await;
         release.notify_one();
     };
-    let result = timeout(Duration::from_secs(5), async { tokio::join!(server, client, terminate) }).await;
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client, terminate)
+    })
+    .await;
     std::fs::remove_file(path).unwrap();
     let (done, response, ()) = result.unwrap();
     assert_eq!(done, Ok(()));
-    assert_eq!(response, "applied native-category-test 9223372036854775807 42 1\n");
+    assert_eq!(
+        response,
+        "applied native-category-test 9223372036854775807 42 1\n"
+    );
 }

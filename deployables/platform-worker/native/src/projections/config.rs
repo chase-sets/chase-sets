@@ -30,7 +30,8 @@ pub struct Config {
 
 fn identifier(s: &str) -> bool {
     (1..=63).contains(&s.len())
-        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !s.starts_with("pg_")
 }
 
@@ -42,8 +43,9 @@ impl Config {
         }
         let comment = match get("DISCOVERY_CATEGORY_MARKER") {
             None => None,
-            Some(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                Some(format!("category-runner-parity:{s}")),
+            Some(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                Some(format!("category-runner-parity:{s}"))
+            }
             _ => return None,
         };
         let target = |name: &str| {
@@ -60,21 +62,34 @@ impl Config {
                 || parsed.username() != role
                 || parsed.path().strip_prefix('/')? != database
                 || parsed.password()?.is_empty()
-                || (comment.is_some() && (database != "category_runner_parity"
-                    || parsed.host_str() != Some("localhost")
-                    || !matches!(parsed.port(), Some(p) if p != 0 && p != 5432)))
+                || (comment.is_some()
+                    && (database != "category_runner_parity"
+                        || parsed.host_str() != Some("localhost")
+                        || !matches!(parsed.port(), Some(p) if p != 0 && p != 5432)))
             {
                 return None;
             }
-            Some(Target { url, role, database, schema })
+            Some(Target {
+                url,
+                role,
+                database,
+                schema,
+            })
         };
         let targets = [target("CATALOG")?, target("DISCOVERY")?, target("CONTROL")?];
         for (i, a) in targets.iter().enumerate() {
-            if targets[..i].iter().any(|b| a.role == b.role || (a.database == b.database && a.schema == b.schema)) {
+            if targets[..i]
+                .iter()
+                .any(|b| a.role == b.role || (a.database == b.database && a.schema == b.schema))
+            {
                 return None;
             }
         }
-        Some(Self { socket, targets, comment })
+        Some(Self {
+            socket,
+            targets,
+            comment,
+        })
     }
 
     pub fn endpoints(&self) -> Endpoints<'_> {

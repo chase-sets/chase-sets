@@ -1,7 +1,9 @@
 //! Private Unix socket. One exact ASCII line followed by EOF per connection.
 //! Readiness is local admission after startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{self, Applied, Error};
-use std::{future::Future, os::unix::fs::MetadataExt, path::Path, process::ExitCode, time::Duration};
+use std::{
+    future::Future, os::unix::fs::MetadataExt, path::Path, process::ExitCode, time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -132,12 +134,18 @@ async fn host() -> Result<(), ()> {
     let result = serve(
         listener,
         || async {
-            timeout(Duration::from_secs(75), postgres::run_fenced(config.endpoints(), &owner))
-                .await
-                .unwrap_or(Err(Error::Drain))
+            timeout(
+                Duration::from_secs(75),
+                postgres::run_fenced(config.endpoints(), &owner),
+            )
+            .await
+            .unwrap_or(Err(Error::Drain))
         },
-        async { term.recv().await; },
-    ).await;
+        async {
+            term.recv().await;
+        },
+    )
+    .await;
     let current = std::fs::symlink_metadata(path).map_err(|_| ())?;
     if (bound.dev(), bound.ino()) != (current.dev(), current.ino()) {
         return Err(());

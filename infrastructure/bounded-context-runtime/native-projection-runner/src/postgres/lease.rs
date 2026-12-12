@@ -1,4 +1,6 @@
-use super::{Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target};
+use super::{
+    Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target,
+};
 use crate::pass::pass;
 use chase_sets_platform_runtime::{
     WorkerLeaseRelease, WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStop,
@@ -127,17 +129,23 @@ pub async fn run_fenced<P: Projection>(
                 )
                 .await;
                 match r {
-                    Ok(out) if target.drained() => WorkerLeaseWork::Drained(out.and_then(|receipt| {
-                        let Receipt::Applied { checkpoint, processed } = receipt else {
-                            return Err(Error::State);
-                        };
-                        Ok(Some(Applied {
-                            owner_id: held.receipt().owner_id.clone(),
-                            fencing_token: held.receipt().fencing_token,
-                            checkpoint,
-                            processed,
+                    Ok(out) if target.drained() => {
+                        WorkerLeaseWork::Drained(out.and_then(|receipt| {
+                            let Receipt::Applied {
+                                checkpoint,
+                                processed,
+                            } = receipt
+                            else {
+                                return Err(Error::State);
+                            };
+                            Ok(Some(Applied {
+                                owner_id: held.receipt().owner_id.clone(),
+                                fencing_token: held.receipt().fencing_token,
+                                checkpoint,
+                                processed,
+                            }))
                         }))
-                    })),
+                    }
                     _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
                 }
             },
