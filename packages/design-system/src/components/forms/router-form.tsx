@@ -142,6 +142,9 @@ export const RouterForm = forwardRef<HTMLFormElement, RouterFormProps>(function 
   const [pendingSubmitter, setPendingSubmitter] = useState<HTMLButtonElement | HTMLInputElement | null>(null);
   const [ownedSubmissionToken, setOwnedSubmissionToken] = useState<number | null>(null);
   const startedTokenRef = useRef<number | null>(null);
+  // The token this form claimed most recently, set synchronously on submit. A passive effect from an
+  // earlier render can run after a new submit has already claimed a newer token; it must not clear it.
+  const claimedTokenRef = useRef<number | null>(null);
   const previousNavigationStateRef = useRef<RouterNavigation["state"]>("idle");
   const latestOwner = latestSubmission;
   const ownedSubmission = latestOwner?.token === ownedSubmissionToken && latestOwner.ownerId === ownerId;
@@ -196,24 +199,31 @@ export const RouterForm = forwardRef<HTMLFormElement, RouterFormProps>(function 
     </>
   );
   useEffect(() => {
-    if (ownedSubmissionToken !== null && !ownedSubmission) {
+    const isCurrentClaim = ownedSubmissionToken !== null && claimedTokenRef.current === ownedSubmissionToken;
+    const forgetClaim = () => {
+      claimedTokenRef.current = null;
       setOwnedSubmissionToken(null);
       setPendingSubmitter(null);
-      startedTokenRef.current = null;
+    };
+    if (ownedSubmissionToken !== null && !ownedSubmission) {
+      if (isCurrentClaim) {
+        forgetClaim();
+        startedTokenRef.current = null;
+      }
       return;
     }
     if (navigation) {
       if (navigationMatches && ownedSubmissionToken !== null) {
-        startedTokenRef.current = ownedSubmissionToken;
+        if (isCurrentClaim) startedTokenRef.current = ownedSubmissionToken;
       } else if (ownedSubmission && navigation.state !== "idle" && navigationHasIdentity && !navigationMatches) {
         releaseSubmission(ownedSubmissionToken!);
-        setOwnedSubmissionToken(null);
-        setPendingSubmitter(null);
+        if (isCurrentClaim) forgetClaim();
       } else if (ownedSubmission && navigation.state === "idle" && startedTokenRef.current === ownedSubmissionToken) {
         releaseSubmission(ownedSubmissionToken!);
-        setOwnedSubmissionToken(null);
-        setPendingSubmitter(null);
-        startedTokenRef.current = null;
+        if (isCurrentClaim) {
+          forgetClaim();
+          startedTokenRef.current = null;
+        }
       }
     }
     previousNavigationStateRef.current = navigation?.state ?? "idle";
@@ -241,6 +251,7 @@ export const RouterForm = forwardRef<HTMLFormElement, RouterFormProps>(function 
     const acceptedMethod = (method ?? "get").toLowerCase();
     if (acceptedMethod === "get") return;
     const token = claimSubmission(ownerId, acceptedMethod, formAction ?? event.currentTarget.action);
+    claimedTokenRef.current = token;
     setOwnedSubmissionToken(token);
     if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) {
       setPendingSubmitter(submitter);
