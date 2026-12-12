@@ -57,6 +57,17 @@ ownership and effective privileges: schema USAGE and SELECT only on these five
 views, no base-table or column access, writes or schema CREATE. No bootstrap,
 deployment or route installs the views or changes the incumbent reader.
 
+### Separate similar-items view
+
+The unwired similar-items reader can enumerate all active search rows, not just the
+eight neighbors returned by HTTP. In addition to the seven item display fields,
+the view exposes category names and slugs for filtering and the same-category
+bonus, and the halfvec embedding for ranking. Status filters rows inside the
+view and is not exposed. A privacy owner must approve that access before any
+grant. Only the disposable fixture installs the view. Unlike the item-page
+tables, the search table swaps generations: an owner-controlled rebind across
+rebuild and rollback must be proven before installation outside the fixture.
+
 ### Compatible writer receipt
 
 [Platform Deploy 46250443913](https://github.com/chase-sets/chase-sets/actions/runs/46250443913)

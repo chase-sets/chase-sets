@@ -186,9 +186,7 @@ export async function compareSimilarItems(db: PgQueryable, admin: string, discov
     await copyFile(certs.caA, fixtureCaPath(directory));
     await setup.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
     try {
-      await setup.query(
-        `GRANT SELECT(catalog_item_id,slug,title,subtitle,status,search_embedding,category_slugs,category_names,image_urls,product_asset_sets,image_fallback) ON discovery_search_items TO ${role}`,
-      );
+      await setup.query(`GRANT SELECT ON public.discovery_similar_items_reader TO ${role}`);
       const sentinel = await startSentinel();
       try {
         const proxy = await startTlsProxy(certs.serverA, { host: target.hostname, port: Number(target.port) });

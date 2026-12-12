@@ -58,7 +58,12 @@ impl<R: BufRead + Send, W: Write + Send> SimilarRead for FixtureRead<'_, R, W> {
         let mut pipe = self.0.lock().map_err(|_| ReadError::Invalid)?;
         pipe.send(&json!({
             "kind": "query",
-            "sql": statement.sql(),
+            // The protocol fixture replays the mounted incumbent's base-table reads.
+            "sql": match &statement {
+                Select::Source(_) => include_str!("incumbent/source.sql"),
+                Select::Semantic { .. } => include_str!("incumbent/semantic.sql"),
+                Select::Category { .. } => include_str!("incumbent/category.sql"),
+            },
             "params": statement.params(),
         }))
         .map_err(|_| ReadError::Invalid)?;

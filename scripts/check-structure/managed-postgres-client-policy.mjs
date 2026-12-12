@@ -114,13 +114,13 @@ const nativeProof = {
       manifest: "98ba34715ce1ea0ecfe1517cc3082c4ee04c502eafc6e64f9c8284339769fe74",
       statements: {
         "src/lib.rs": "dc51f7aa8593c56fb4363033f9f0370b0fb6abe972b0202c35f0b6fc62097bcf",
-        "src/sql/source.sql": "9b3619730a8e2c96c96ad39afa50418e0f370b02fc0b378f96190bf48195ffb0",
-        "src/sql/semantic.sql": "89880ab3ebe4be0bb591ec7ca5396be62f5c60dc2cf1fefce6c6413cafbe130f",
-        "src/sql/category.sql": "aabac1481dd38a8339bc5e0e3e17ff699da44088366cb4a1206e00f18068ea8a",
+        "src/sql/source.sql": "3a493ae8b84e6c363c50f26854ab4f40ff8a2a86740dcc66b1e31168a60179eb",
+        "src/sql/semantic.sql": "9fdc2a72f476fb431d38b66c09cb5329b03223bb4d17a00acc1b1e523b0bb2ca",
+        "src/sql/category.sql": "69d1a50ec31da02331ff0b2303d1104e8d5f498a757fe563e24ade856176aabc",
       },
       consumers: {
         "src/postgres.rs": "6924b09eba0d7245b7de90b78ad1e9d89d5fd4d323105a3f9b6b36eb8cd448ef",
-        "examples/native_similar_items_parity.rs": "19c1ae18b8eef626bdfd01ae28d0dfe3546726c3df57c5f9aafdfc7431a847cf",
+        "examples/native_similar_items_parity.rs": "f1c0dd9306ce6ed87cec1683cac9ddd44728d6b66471aef81c6e629869a5d622",
       },
     },
     {
