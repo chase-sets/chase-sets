@@ -1,4 +1,4 @@
-/* corten ui 0.1.0: card 630515bc1858e9b6 */
+/* corten ui 0.3.0: card b8e5443d0e2ea941 */
 /* The surface a card and a panel share. Its spaces are the kit's own properties (--kit-), set on
    each card from the theme's --card-padding, so a card inside a dense (Sm) one is roomy again, and an
    app's own properties neither reach a card nor are hidden inside one. */
@@ -8,6 +8,8 @@
   border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px);
   box-shadow: 0 1px 2px rgb(0 0 0 / .05);
 }
+.outline, .muted { box-shadow: none; }
+.muted { background: var(--muted); color: var(--muted-foreground); border: 0; }
 .card { display: flex; flex-direction: column; gap: var(--kit-card-inset); padding-block: var(--kit-card-inset); }
 /* A card around one block of content, on one element: the surface and its padding, no layout, so
    the element's own class (a row of filters) or a Stack lays its children out. */
