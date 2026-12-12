@@ -1,0 +1,253 @@
+use super::*;
+use crate::tests::fixture;
+use std::collections::HashSet;
+
+#[derive(Default)]
+struct Memory {
+    checkpoint: Option<i64>,
+    writes: Vec<i64>,
+    committed: Vec<i64>,
+    pending: Vec<i64>,
+    rollbacks: usize,
+    stale: bool,
+    lose_checkpoint: bool,
+}
+
+impl Memory {
+    async fn run(&mut self, size: i64) -> Result<Receipt, Error> {
+        let config = fixture();
+        let lease = SubscriptionCheckpointLease {
+            projection: config.projection,
+            source_context: config.source,
+            subscription_version: config.version,
+            owner: "worker",
+            fencing_token: 7,
+        };
+        replay(
+            config,
+            self,
+            lease,
+            &|| true,
+            async |db, _, key| {
+                assert_eq!(key, config.checkpoint);
+                if db.lose_checkpoint && !db.committed.is_empty() {
+                    return Ok(None);
+                }
+                Ok(db.checkpoint.map(|position| CheckpointRecoveryRow {
+                    last_global_position: position,
+                    recovery_global_position: Some(position),
+                }))
+            },
+            async |_, _, _| Ok(Some(size.to_string())),
+            async |_| {
+                Ok((1..=size)
+                    .map(|position| Fact {
+                        id: format!("evt-{position}"),
+                        stream: "stream".into(),
+                        version: position,
+                        position,
+                        kind: "sample".into(),
+                        payload: serde_json::Value::Null,
+                        recorded_at: "2026-01-01T00:00:00Z".into(),
+                    })
+                    .collect())
+            },
+        )
+        .await
+    }
+}
+
+impl SubscriptionApplicationTransaction<Fact> for Memory {
+    type Error = Error;
+    async fn begin(&mut self) -> Result<(), Error> {
+        assert!(self.pending.is_empty());
+        Ok(())
+    }
+    async fn commit(&mut self) -> Result<(), Error> {
+        self.committed.append(&mut self.pending);
+        Ok(())
+    }
+    async fn rollback(&mut self) -> Result<(), Error> {
+        self.pending.clear();
+        self.rollbacks += 1;
+        Ok(())
+    }
+    async fn apply(&mut self, row: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
+        self.pending.push(row.position);
+        Ok(if self.committed.is_empty() {
+            SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 4 }
+        } else {
+            SubscriptionHandlerProgress::Complete {
+                output_global_positions: None,
+            }
+        })
+    }
+    async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
+        use ApplicationOperation::*;
+        Ok(match op {
+            Insert { event, lease, .. } => {
+                assert_eq!((lease.owner_id, lease.fencing_token), ("worker", 7));
+                ApplicationReply::Status(
+                    (!self.committed.contains(&event.global_position)).then(|| "started".into()),
+                )
+            }
+            Lock { .. } => ApplicationReply::Status(Some("started".into())),
+            Reclaim { .. } => ApplicationReply::Affected(u64::from(!self.stale)),
+            Complete { .. } | ClearCascade { .. } => ApplicationReply::Affected(1),
+        })
+    }
+}
+
+impl SubscriptionBatchTarget<Fact> for Memory {
+    async fn blocked_streams(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &[&str],
+    ) -> Result<HashSet<String>, Error> {
+        Ok(HashSet::new())
+    }
+    async fn defer(&mut self, _: &'static str, _: &str, _: ApplicationEvent<'_>) -> Result<(), Error> {
+        unreachable!()
+    }
+    async fn apply_in_page(
+        &mut self,
+        row: &Fact,
+        bounded: bool,
+    ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
+        assert!(bounded);
+        Ok((self.apply(row).await?, true))
+    }
+}
+
+impl SubscriptionStreamTarget<Fact> for Memory {
+    async fn read_blocked_stream(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<BlockedStreamRow>, Error> {
+        Ok(None)
+    }
+    async fn record_deferred(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &str,
+        _: i64,
+        _: i64,
+    ) -> Result<(), Error> {
+        unreachable!()
+    }
+}
+
+impl SubscriptionPoisonTarget<Fact> for Memory {
+    async fn upsert_poison_event(
+        &mut self,
+        _: &'static str,
+        _: SubscriptionPoison<'_>,
+        _: ApplicationEvent<'_>,
+    ) -> Result<(), Error> {
+        unreachable!()
+    }
+    async fn upsert_poison_blocked_stream(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &str,
+        _: i64,
+        _: i64,
+    ) -> Result<(), Error> {
+        unreachable!()
+    }
+}
+
+impl SubscriptionPageTarget<Fact> for Memory {
+    async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Error> {
+        if let CheckpointOperation::Save(b) = op {
+            assert_eq!((b.owner, b.fencing_token), ("worker", 7));
+            self.writes.push(b.global_position);
+            self.checkpoint = Some(b.global_position);
+        }
+        Ok(1)
+    }
+    async fn read_application_age_ms(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<f64>, Error> {
+        unreachable!()
+    }
+}
+
+async fn partial_then_resume(checkpoint: Option<i64>, size: i64) {
+    let mut db = Memory {
+        checkpoint,
+        ..Memory::default()
+    };
+    let first = db.run(size).await;
+    assert_eq!(db.committed, [1]);
+    assert_eq!(db.rollbacks, usize::from(size == 2));
+    assert_eq!(db.checkpoint, checkpoint);
+    assert!(db.writes.is_empty());
+    assert_eq!(
+        first,
+        Ok(Receipt::Applied {
+            checkpoint: 0,
+            processed: 4,
+        })
+    );
+    assert_eq!(
+        db.run(size).await,
+        Ok(Receipt::Applied {
+            checkpoint: size,
+            processed: size as u64,
+        })
+    );
+    assert_eq!(db.writes, [size]);
+    assert_eq!(db.committed[1..], (1..=size).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn absent_single() {
+    partial_then_resume(None, 1).await;
+}
+
+#[tokio::test]
+async fn absent_batch() {
+    partial_then_resume(None, 2).await;
+}
+
+#[tokio::test]
+async fn zero_single() {
+    partial_then_resume(Some(0), 1).await;
+}
+
+#[tokio::test]
+async fn zero_batch() {
+    partial_then_resume(Some(0), 2).await;
+}
+
+#[tokio::test]
+async fn losing_an_existing_zero_or_a_completed_checkpoint_is_not_progress() {
+    let mut db = Memory {
+        checkpoint: Some(0),
+        lose_checkpoint: true,
+        ..Memory::default()
+    };
+    assert_eq!(db.run(1).await, Err(Error::Cursor));
+    db.checkpoint = None;
+    assert_eq!(db.run(1).await, Err(Error::Cursor));
+    assert_eq!(db.writes, [1]);
+}
+
+#[tokio::test]
+async fn stale_reclaim_cannot_resume_the_first_chunk() {
+    let mut db = Memory::default();
+    db.run(1).await.unwrap();
+    db.stale = true;
+    assert_eq!(db.run(1).await, Err(Error::Database));
+    assert_eq!(db.committed, [1]);
+    assert!(db.writes.is_empty());
+}

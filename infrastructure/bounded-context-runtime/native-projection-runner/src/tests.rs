@@ -45,9 +45,8 @@ fn quarantines_every_confirmed_rejection_the_incumbent_does_not_retry() {
     }
 }
 
-#[test]
-fn validates_derived_keys_and_compiles_only_typed_limits() {
-    let mut replay = Replay {
+pub(crate) fn fixture() -> Replay {
+    Replay {
         subscription: "fixture.sub",
         projection: "fixture-projection",
         source: "source",
@@ -67,7 +66,12 @@ fn validates_derived_keys_and_compiles_only_typed_limits() {
         pass_timeout: Duration::from_secs(160),
         rejected: "rejected",
         interrupted: "interrupted",
-    };
+    }
+}
+
+#[test]
+fn validates_derived_keys_and_compiles_only_typed_limits() {
+    let mut replay = fixture();
     assert!(
         replay
             .generation_sql()

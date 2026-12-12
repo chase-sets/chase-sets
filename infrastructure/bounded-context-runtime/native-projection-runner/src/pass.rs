@@ -1,9 +1,14 @@
 use crate::{
-    Cascades,
+    Cascades, Fact, Replay,
     postgres::{Error, Projection, Receipt, source::Source, target::Target},
 };
 use chase_sets_bounded_context_runtime::*;
+use chase_sets_event_core_postgres_read_model::EventPageStatement;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(test)]
+#[path = "pass_tests.rs"]
+mod tests;
 
 pub(crate) async fn pass<P: Projection>(
     s: &Source,
@@ -13,11 +18,39 @@ pub(crate) async fn pass<P: Projection>(
     active: &impl Fn() -> bool,
 ) -> Result<Receipt, Error> {
     let config = P::REPLAY;
+    let lease = SubscriptionCheckpointLease {
+        projection: config.projection,
+        source_context: config.source,
+        subscription_version: config.version,
+        owner,
+        fencing_token: token,
+    };
+    replay(
+        config,
+        t,
+        lease,
+        active,
+        async |target, sql, key| target.recovery(sql, key).await,
+        async |sql, k, table| s.head(sql, k, table).await,
+        async |stmt| s.page(stmt, &config).await,
+    )
+    .await
+}
+
+async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
+    config: Replay,
+    t: &mut T,
+    lease: SubscriptionCheckpointLease<'_>,
+    active: &impl Fn() -> bool,
+    recovery: impl AsyncFn(&T, &'static str, &str) -> Result<Option<CheckpointRecoveryRow>, Error>,
+    head: impl AsyncFn(&'static str, i64, &'static str) -> Result<Option<String>, Error>,
+    events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Vec<Fact>, Error>,
+) -> Result<Receipt, Error> {
     let prep = prepare_subscription_replay(
         config.checkpoint,
         active,
-        async |sql, k| t.recovery(sql, k).await,
-        async |sql, k, table| s.head(sql, k, table).await,
+        async |sql, k| recovery(t, sql, k).await,
+        &head,
     )
     .await
     .map_err(|_| Error::Recovery)?;
@@ -29,18 +62,11 @@ pub(crate) async fn pass<P: Projection>(
                 limit: 100,
             },
             active,
-            async |sql, k, table| s.head(sql, k, table).await,
-            async |stmt| s.page(stmt, &config).await,
+            head,
+            events,
         )
         .await
         .map_err(|_| Error::Source)?;
-    let lease = SubscriptionCheckpointLease {
-        projection: config.projection,
-        source_context: config.source,
-        subscription_version: config.version,
-        owner,
-        fencing_token: token,
-    };
     let mut clock = IdleCheckpointClock::default();
     let now = || {
         SystemTime::now()
@@ -97,7 +123,7 @@ pub(crate) async fn pass<P: Projection>(
         }
     };
     let confirmed =
-        load_checkpoint_recovery_state(config.checkpoint, async |sql, k| t.recovery(sql, k).await)
+        load_checkpoint_recovery_state(config.checkpoint, async |sql, k| recovery(t, sql, k).await)
             .await
             .map_err(|_| Error::Recovery)?;
     if !active() || confirmed.recovery_required || confirmed.checkpoint != Some(checkpoint) {
