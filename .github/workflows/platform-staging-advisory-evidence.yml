@@ -574,6 +574,25 @@ jobs:
           const activeJobStatuses = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
           const nonExecutingTerminalConclusions = new Set(["skipped"]);
           const productionStagingJobs = new Set(["Reconcile Managed Postgres CA (staging)", "Deploy Staging"]);
+          // A day-after CA run whose digest matched what staging already runs evaluates both writes and skips
+          // them; its job record proves it changed no pods and no KEDA mount, so it is not a staging mutation.
+          // Any other shape, including runs from before these steps were split, still counts.
+          const unchangedCaReconcileSteps = {
+            evaluated: ["Evaluate day-after staging KEDA managed Postgres CA", "Evaluate managed Postgres CA pod-template reconciliation"],
+            skipped: ["Reconcile day-after staging KEDA managed Postgres CA", "Reconcile managed Postgres CA pod templates"],
+          };
+          const isUnchangedCaReconcile = (workflow, job) => {
+            if (workflow !== "platform-production.yml" || job.name !== "Reconcile Managed Postgres CA (staging)") return false;
+            if (job.status !== "completed" || job.conclusion !== "success" || !Array.isArray(job.steps)) return false;
+            const only = (name) => {
+              const matches = job.steps.filter((step) => step?.name === name);
+              return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
+            };
+            return (
+              unchangedCaReconcileSteps.evaluated.every((name) => only(name)?.conclusion === "success") &&
+              unchangedCaReconcileSteps.skipped.every((name) => only(name)?.conclusion === "skipped")
+            );
+          };
           const members = [
             "platform-preview-wildcard-tls.yml",
             "platform-production.yml",
@@ -705,6 +724,10 @@ jobs:
                   if (!nonExecuting && (started === null || (completed !== null && completed < started))) throw new Error(`GitHub authority job census returned unsafe timestamps for ${workflow} run ${run.id}`);
                   const active = activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && completed === null && !job.conclusion);
                   const overlap = started < to && (completed === null || completed > from);
+                  if (overlap && isUnchangedCaReconcile(workflow, job)) {
+                    census.push({ workflow, runId: run.id, job: job.name, conclusion: job.conclusion, status: job.status, unchanged: true });
+                    continue;
+                  }
                   if (active && overlap) staleReason ||= `${workflow} run ${run.id} remained active at publication`;
                   if (overlap && (job.conclusion === "cancelled" || job.conclusion === "failure" || job.conclusion === "timed_out")) {
                     staleReason ||= `${workflow} run ${run.id} job ${job.name} ended ${job.conclusion} in the evidence window`;

@@ -297,7 +297,33 @@ function resolveAdvisoryEnvValue(value, { inputs, steps, needs = {}, token }) {
   });
 }
 
+const caReconcileStep = (name, conclusion = "success") => ({ name, status: "completed", conclusion });
+// The day-after staging CA job's write-relevant steps, as GitHub's job census reports them.
+function caReconcileJob({
+  keda = "skipped",
+  podTemplates = "skipped",
+  split = true,
+  conclusion = "success",
+  steps,
+} = {}) {
+  return {
+    name: "Reconcile Managed Postgres CA (staging)",
+    status: "completed",
+    conclusion,
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+    completed_at: new Date(Date.now() - 1_000).toISOString(),
+    steps: steps ?? [
+      caReconcileStep("Reconcile day-after managed Postgres CA trust"),
+      ...(split ? [caReconcileStep("Evaluate day-after staging KEDA managed Postgres CA")] : []),
+      caReconcileStep("Reconcile day-after staging KEDA managed Postgres CA", split ? keda : "success"),
+      caReconcileStep("Evaluate managed Postgres CA pod-template reconciliation"),
+      caReconcileStep("Reconcile managed Postgres CA pod templates", podTemplates),
+    ],
+  };
+}
+
 async function executeAdvisoryPostWindow({
+  caJob,
   token = true,
   overlap = false,
   superseded = false,
@@ -436,7 +462,9 @@ async function executeAdvisoryPostWindow({
         return send({ total_count: 0, workflow_runs: [] });
       if (skippedTimestampFixture && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
+      if (caJob && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
       if (
+        !caJob &&
         !overlap &&
         !cancelled &&
         !unsafeTimestamp &&
@@ -502,6 +530,7 @@ async function executeAdvisoryPostWindow({
       if (skippedTimestampFixture && jobs[1] === "40605810706") {
         return send(skippedTimestampJobsFixture);
       }
+      if (caJob) return send({ total_count: 1, jobs: [caJob] });
       return send({
         total_count: 1,
         jobs: [
@@ -7097,6 +7126,51 @@ describe("DigitalOcean platform configuration", () => {
     expect(completedOverlap.status).not.toBe(0);
     expect(completedOverlap.outputs.freshness_status).toBe("stale");
     expect(completedOverlap.outputs.freshness_reason).toContain("overlaps the evidence window");
+  });
+
+  it("treats only a day-after CA job that skipped every staging write as no staging mutation", async () => {
+    const caJobSteps = parse(platformProductionWorkflow).jobs["reconcile-managed-postgres-ca-staging"].steps.map(
+      (step) => step.name,
+    );
+    for (const step of caReconcileJob().steps) expect(caJobSteps).toContain(step.name);
+
+    const unchanged = await executeAdvisoryPostWindow({ caJob: caReconcileJob() });
+    expect(unchanged.status, unchanged.stderr).toBe(0);
+    expect(unchanged.outputs.freshness_status).toBe("fresh");
+    expect(JSON.parse(unchanged.outputs.window_census).overlaps).toEqual([
+      {
+        workflow: "platform-production.yml",
+        runId: 2001,
+        job: "Reconcile Managed Postgres CA (staging)",
+        conclusion: "success",
+        status: "completed",
+        unchanged: true,
+      },
+    ]);
+
+    const duplicated = caReconcileJob();
+    duplicated.steps.push(caReconcileStep("Reconcile managed Postgres CA pod templates"));
+    const missingEvaluation = caReconcileJob();
+    missingEvaluation.steps = missingEvaluation.steps.filter(
+      (step) => step.name !== "Evaluate day-after staging KEDA managed Postgres CA",
+    );
+    const inProgressWrite = caReconcileJob();
+    inProgressWrite.steps.at(-1).status = "in_progress";
+    for (const [label, caJob] of [
+      ["pod templates reconciled", caReconcileJob({ podTemplates: "success" })],
+      ["KEDA mount reconciled", caReconcileJob({ keda: "success" })],
+      ["recorded before the KEDA write was split out", caReconcileJob({ split: false })],
+      ["failed", caReconcileJob({ conclusion: "failure" })],
+      ["without a step record", { ...caReconcileJob(), steps: undefined }],
+      ["with a duplicated write step", duplicated],
+      ["without its KEDA evaluation", missingEvaluation],
+      ["with a write step still running", inProgressWrite],
+    ]) {
+      const result = await executeAdvisoryPostWindow({ caJob });
+      expect(result.status, label).not.toBe(0);
+      expect(result.outputs.freshness_status, label).toBe("stale");
+      expect(result.outputs.freshness_reason, label).toContain("Reconcile Managed Postgres CA (staging)");
+    }
   });
 
   it("publishes a parseable v2 summary for every post-window outcome", () => {

@@ -1205,7 +1205,11 @@ jobs:
 
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the rotated CA certificate (and nothing else).
-      - name: Reconcile day-after staging KEDA managed Postgres CA
+      # The read-only evaluation is separate from the write so that, when the operator already mounts this
+      # digest, the write step is skipped in the job record. The staging advisory evaluator relies on that
+      # record to treat an unchanged day-after run as no staging mutation.
+      - name: Evaluate day-after staging KEDA managed Postgres CA
+        id: keda_managed_postgres_ca
         env:
           MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
         run: |
@@ -1215,13 +1219,39 @@ jobs:
           scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
           if ! grep -qF "$scaler_contract" infrastructure/helm/platform/values.staging.yaml; then
             echo "The selected release's staging scaler does not read the KEDA-mounted CA; skipping KEDA CA reconciliation."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [[ ! "$MANAGED_POSTGRES_CA_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "The reconciled managed Postgres CA digest is missing or malformed." >&2
+            exit 1
           fi
           operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output name)"
           if [ -z "$operator" ]; then
             echo "Missing prerequisite: the selected release's staging scaler reads the managed Postgres CA from the KEDA operator, but deployment keda/keda-operator is not installed." >&2
             exit 1
           fi
+          config_map="chase-sets-managed-postgres-ca-${MANAGED_POSTGRES_CA_SHA256}"
+          mounted="$(
+            kubectl -n keda get deployment keda-operator \
+              --output 'jsonpath={.spec.template.metadata.annotations.chase-sets\.com/managed-postgres-ca-sha256}{" "}{.spec.template.spec.volumes[?(@.name=="chase-sets-managed-postgres-ca")].configMap.name}'
+          )"
+          published="$(kubectl -n keda get configmap "$config_map" --ignore-not-found --output name)"
+          if [ "$mounted" = "${MANAGED_POSTGRES_CA_SHA256} ${config_map}" ] && [ -n "$published" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The KEDA operator already mounts this managed Postgres CA digest; skipping KEDA CA reconciliation."
+            kubectl -n keda rollout status deployment/keda-operator --timeout=300s
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "The KEDA operator's managed Postgres CA differs from the reconciled digest; reconciling it."
+          fi
+
+      - name: Reconcile day-after staging KEDA managed Postgres CA
+        if: steps.keda_managed_postgres_ca.outputs.changed == 'true'
+        env:
+          MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
+        run: |
+          set -euo pipefail
           node ./scripts/platform-kubernetes-secret.mjs \
             --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
