@@ -25,3 +25,23 @@ mod pass;
 pub mod postgres;
 #[cfg(test)]
 mod tests;
+
+/// Classifies a statement the server confirmed it rejected (a SQLSTATE reply),
+/// using the incumbent worker's retry set: only its enumerated transient codes
+/// and connection messages retry; every other rejection quarantines the stream.
+/// Transport, binding, lease and commit-acknowledgement failures never reach this.
+#[cfg(any(feature = "native-postgres", test))]
+pub(crate) fn rejection_kind(
+    sqlstate: &str,
+    message: &str,
+) -> chase_sets_bounded_context_runtime::SubscriptionHandlerFailureKind {
+    chase_sets_bounded_context_runtime::SubscriptionHandlerFailureEvidence {
+        code: Some(sqlstate),
+        diagnostic_message: Some(message),
+        ..chase_sets_bounded_context_runtime::SubscriptionHandlerFailureEvidence::new(
+            "category mutation rejected",
+        )
+    }
+    .classify()
+    .kind
+}

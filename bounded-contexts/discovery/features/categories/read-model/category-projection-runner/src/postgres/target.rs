@@ -212,8 +212,8 @@ impl<'a> Target<'a> {
                     // transport loss, failed bind, or missing acknowledgement cannot.
                     match e.as_db_error() {
                         Some(db)
-                            if db.code().code().starts_with("23")
-                                || db.code().code() == "P0001" =>
+                            if crate::rejection_kind(db.code().code(), db.message())
+                                == SubscriptionHandlerFailureKind::Permanent =>
                         {
                             Error::Handler
                         }

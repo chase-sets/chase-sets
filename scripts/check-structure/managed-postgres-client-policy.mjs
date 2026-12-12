@@ -215,7 +215,7 @@ const categoryWriter = {
   dir: "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
   manifest: "008f40ae8f3d4a0c0ddd104b10a416d84638f5cfc7478749fa591bd19763fdc5",
   statements: {
-    "src/lib.rs": "577ce555c4cea0233488986746471d5cc5c1bd06449cd21cd47b09e079ffb02d",
+    "src/lib.rs": "8bd6b414a5f5008da695e391eb9f0c7c9c309f4ab8bb0e5d6e232608bac8f293",
     "src/envelope.rs": "72d35e25e17e5416bffc7f5409bee68081d4e1b386e4a0a422662419e068906c",
     "../category-projection-backend/Cargo.toml": "ca8b2300bb4774f9d38f41f5e776fe28464b61cc90d569d9f3f9cfc9b607ea1b",
     "../category-projection-backend/src/lib.rs": "2b3fafb4befde85a4ed1a8cb4c516a070ad0694de91c3de11ce6f04a827d16b7",
@@ -270,7 +270,7 @@ const categoryWriter = {
     "src/pass.rs": "2fdae278a7484853a6772e710210237d9742aa89c2576be1cedfddb6b7d7e5d9",
     "src/postgres.rs": "43928922d4d98a7b580f179275ea06b72c2f5d39564d1cc3ac1052053f3a622a",
     "src/postgres/source.rs": "2dbdf906ed96163c20028139c3a6cb06badb3b833e48087422c2905ade94b456",
-    "src/postgres/target.rs": "2e9e343f0949822c222283d02a400993b27497152788478b1564e7756c216c6c",
+    "src/postgres/target.rs": "3379eea74dcd08e5a73d859143ae7e927095cc3425a34288db526b8191769e91",
     "src/postgres/lease.rs": "d37b0b91855d09475728d382d3e4aa8574941ebb7a9efbd21c9bdd16cb012e6c",
     "examples/category_projection_runner_parity.rs": "d1c1abcb583bdfae057ba0e576c5b84fe2bb6c8564dc25476737487e74aba477",
   },
