@@ -149,9 +149,11 @@ test.describe("marketplace buyer purchase journey", () => {
     }
 
     await page.goto(marketplaceBrowserE2eSeedContract.itemDetail.selectedProductRoutePath);
-    await page.locator("summary").filter({ hasText: "Selected product" }).tap();
-    await page.getByRole("button", { name: "Add product to Buy Cart", exact: true }).tap();
-    await page.getByRole("link", { name: "View buy cart", exact: true }).tap();
+    // The rail also holds the Make an offer disclosure, whose description mentions the selected product.
+    const rail = page.locator('[aria-labelledby="rail-title"]');
+    await rail.locator("summary", { hasText: /^\s*Selected product/ }).tap();
+    await rail.getByRole("button", { name: "Add product to Buy Cart", exact: true }).tap();
+    await rail.getByRole("link", { name: "View buy cart", exact: true }).tap();
     await expect(page).toHaveURL(/\/account\/cart(?:\?|$)/);
     await expect(line).toHaveCount(1, { timeout: 35_000 });
     await expect(line).toContainText("Charizard");
@@ -176,11 +178,14 @@ test.describe("marketplace buyer purchase journey", () => {
     await increase.tap();
     await expect(items).toHaveText("2", { timeout: 35_000 });
     await expect(quantity).toHaveValue("2");
+    // The value attribute only changes when the server-drawn line replaces the stepped field.
+    await expect(quantity).toHaveAttribute("value", "2");
     expect(writes).toEqual([["2"]]);
 
     await decrease.tap();
     await expect(items).toHaveText("1", { timeout: 35_000 });
     await expect(quantity).toHaveValue("1");
+    await expect(quantity).toHaveAttribute("value", "1");
     expect(writes).toEqual([["2"], ["1"]]);
 
     await expect(decrease).toBeDisabled();
