@@ -36,7 +36,7 @@ impl Text {
 }
 
 // ECMAScript String(value ?? ""), including Array.toString's recursive join.
-fn js_string(value: &Value) -> Decoded<String> {
+pub(crate) fn js_string(value: &Value) -> Decoded<String> {
     Ok(match value {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
@@ -58,6 +58,55 @@ fn index(key: &str) -> Option<u32> {
     key.parse::<u32>()
         .ok()
         .filter(|n| *n != u32::MAX && n.to_string() == key)
+}
+
+pub(crate) fn entries(value: &Value) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = value.as_object().into_iter().flatten().collect();
+    entries.sort_by_key(|(key, _)| index(key).unwrap_or(u32::MAX));
+    entries
+}
+
+// Document builders enumerate all translations, but must not silently use
+// their first entry when the planner would refuse the designated default.
+pub(crate) fn translations(map: &Value) -> Decoded<Vec<&Value>> {
+    let values = &map["values"];
+    if let Some(locale) = map.get("defaultLocale")
+        && values["en"].is_null()
+    {
+        default_key(values, locale)?;
+    }
+    Ok(match values {
+        Value::Array(a) => a.iter().collect(),
+        _ => entries(values).into_iter().map(|(_, v)| v).collect(),
+    })
+}
+
+// JSON.stringify at the SQL boundary: array-index keys precede the other
+// members even inside opaque JSONB values. serde_json's float spelling differs.
+pub(crate) fn stringify(value: &Value) -> String {
+    match value {
+        Value::Object(_) => {
+            let pairs = entries(value)
+                .into_iter()
+                .map(|(k, v)| format!("{}:{}", json!(k), stringify(v)))
+                .collect::<Vec<_>>();
+            format!("{{{}}}", pairs.join(","))
+        }
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(stringify).collect::<Vec<_>>().join(",")
+        ),
+        Value::Number(n) => ryu_js::Buffer::new()
+            .format(n.as_f64().expect("finite JSON number"))
+            .into(),
+        _ => value.to_string(),
+    }
+}
+
+#[test]
+fn nested_object_order_and_number_spelling() {
+    let v = json!({"z":[{"a":1.0, "9":1e-7, "2":-0.0}], "01":true});
+    assert_eq!(stringify(&v), r#"{"z":[{"2":0,"9":1e-7,"a":1}],"01":true}"#);
 }
 
 // JS property lookup precedes Object.values fallback. Even malformed values
@@ -175,19 +224,24 @@ fn inherited(values: &Value, key: &str) -> bool {
     }
 }
 
+fn default_key(values: &Value, locale: &Value) -> Decoded<String> {
+    let key = if locale.is_null() {
+        "null".into()
+    } else {
+        js_string(locale)?
+    };
+    if !values.is_null() && values.get(&key).is_none() && inherited(values, &key) {
+        return Err(InvalidPayload("defaultLocale"));
+    }
+    Ok(key)
+}
+
 fn resolve(values: &Value, locale: &Value) -> Decoded<String> {
     let english = &values["en"];
     let selected = if !english.is_null() {
         english
     } else {
-        let key = if locale.is_null() {
-            "null".into()
-        } else {
-            js_string(locale)?
-        };
-        if !values.is_null() && values.get(&key).is_none() && inherited(values, &key) {
-            return Err(InvalidPayload("defaultLocale"));
-        }
+        let key = default_key(values, locale)?;
         // With an unchecked string in place of a map, indexed access and
         // Object.values both expose UTF-16 code units, not code points.
         if let Value::String(s) = values {

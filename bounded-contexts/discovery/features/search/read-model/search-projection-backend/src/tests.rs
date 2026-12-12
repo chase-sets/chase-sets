@@ -112,7 +112,7 @@ fn item_binds(id: &str, at: &str, item: &ItemWrite) -> Value {
     }
 }
 
-fn js_number(value: f64) -> Value {
+pub(crate) fn js_number(value: f64) -> Value {
     serde_json::from_str(ryu_js::Buffer::new().format(value)).unwrap()
 }
 

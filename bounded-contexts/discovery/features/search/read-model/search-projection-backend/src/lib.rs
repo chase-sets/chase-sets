@@ -1,9 +1,42 @@
-//! Pure Catalog event planning for Discovery search. No target reads or writes.
+//! Pure Catalog event planning and document construction. No target reads or writes.
 
+// The derived struct decoder accepts positional arrays. Keep it private
+// so every entry point (including Row::deserialize) requires a JSON object.
+macro_rules! named_row {
+    ($(#[$attr:meta])* pub struct $row:ident {
+        $($(#[$option:meta])* pub $field:ident: $ty:ty,)*
+    }) => {
+        $(#[$attr])*
+        pub struct $row {
+            $(pub $field: $ty,)*
+        }
+
+        impl<'de> serde::Deserialize<'de> for $row {
+            fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+                #[derive(serde::Deserialize)]
+                struct Fields {
+                    $($(#[$option])* $field: $ty,)*
+                }
+
+                let fields = serde_json::Map::<String, serde_json::Value>::deserialize(input)?;
+                let row = Fields::deserialize(serde_json::Value::Object(fields))
+                    .map_err(serde::de::Error::custom)?;
+                Ok(Self { $($field: row.$field,)* })
+            }
+        }
+    };
+}
+
+mod aliases;
 mod contents;
+pub mod document;
+mod embedding;
 mod envelope;
+mod fields;
 mod items;
 mod localized;
+mod references;
+mod search_text;
 mod structures;
 
 pub use contents::ContentLine;
