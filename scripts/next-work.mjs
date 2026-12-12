@@ -123,8 +123,9 @@ function readLinkTail(text, start, end) {
   while (i < end && (text[i] === " " || text[i] === "\t")) i += 1;
   let destination = "";
   if (text[i] === "<") {
-    const close = text.indexOf(">", i + 1);
-    if (close === -1 || close >= end) return null;
+    let close = i + 1;
+    while (close < end && text[close] !== ">") close += 1;
+    if (close >= end) return null;
     destination = text.slice(i + 1, close);
     if (/[<\s]/.test(destination)) return null;
     i = close + 1;
@@ -279,14 +280,10 @@ async function collectOpenPullRequestReferences(transport, repository) {
       ) {
         throw incomplete("open pull request node is malformed");
       }
-      const facts = JSON.stringify([pullRequest.title, pullRequest.body]);
       if (seen.has(pullRequest.number)) {
-        if (seen.get(pullRequest.number) !== facts) {
-          throw incomplete(`open pull request ${pullRequest.number} changed within one pass`);
-        }
-        continue;
+        throw incomplete(`open pull request ${pullRequest.number} repeated within one pass`);
       }
-      seen.set(pullRequest.number, facts);
+      seen.set(pullRequest.number, true);
       // Title and body are separate fields; a keyword in one never pairs with a number in the other.
       for (const field of [pullRequest.title, pullRequest.body]) {
         for (const issueNumber of extractIssueReferences(field, repository.nameWithOwner)) {
@@ -296,6 +293,9 @@ async function collectOpenPullRequestReferences(transport, repository) {
       }
     }
     if (page.pageInfo.hasNextPage) {
+      if (seen.size >= totalCount) {
+        throw incomplete(`open pull requests advertised another page after all ${totalCount} were collected`);
+      }
       const cursor = page.pageInfo.endCursor;
       if (page.nodes.length === 0 || typeof cursor !== "string" || cursor.length === 0 || cursors.has(cursor)) {
         throw incomplete("open pull requests advertised another page without progress or a new cursor");

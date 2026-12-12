@@ -1168,20 +1168,27 @@ describe("next-work open pull request references", () => {
     const node = (number, body = "") => ({ number, title: "", body });
     const brokenPaging = {
       "advertised another page without progress or a new cursor": () =>
-        pullRequestsPage([node(9105)], { totalCount: 1, endCursor: "" }),
-      "advertised another page without progress or a new cursor ": () =>
-        pullRequestsPage([node(9106)], { totalCount: 2, endCursor: "same" }),
+        pullRequestsPage([node(9105)], { totalCount: 2, endCursor: "" }),
+      "advertised another page without progress or a new cursor ": (after) =>
+        pullRequestsPage([node(after === null ? 9106 : 9114)], { totalCount: 3, endCursor: "same" }),
       "page is missing or malformed": () => ({
         data: { repository: { pullRequests: { totalCount: 1, nodes: [node(9109)] } } },
       }),
       "paging exceeded": (after) =>
-        pullRequestsPage([node(9110)], { totalCount: 2, endCursor: `c-${after ?? "start"}-next` }),
+        pullRequestsPage([node(9200 + Number(after ?? 0))], {
+          totalCount: 200,
+          endCursor: String(Number(after ?? 0) + 1),
+        }),
+      "after all 1 were collected": (after) =>
+        after === null
+          ? pullRequestsPage([node(9113)], { totalCount: 1, endCursor: "p-1" })
+          : pullRequestsPage([], { totalCount: 1 }),
       "node is malformed": () => pullRequestsPage([{ number: 0, title: "Synthetic PR", body: "Refs #17" }]),
       "node is malformed ": () => pullRequestsPage([{ number: 9112, title: "Synthetic PR" }]),
-      "changed within one pass": (after) =>
+      "repeated within one pass": (after) =>
         after === null
-          ? pullRequestsPage([node(9111, "Refs #1")], { totalCount: 1, endCursor: "p-1" })
-          : pullRequestsPage([node(9111, "Refs #2")], { totalCount: 1 }),
+          ? pullRequestsPage([node(9111, "Refs #1")], { totalCount: 2, endCursor: "p-1" })
+          : pullRequestsPage([node(9111, "Refs #1"), node(9115)], { totalCount: 2 }),
       "count changed from 3 to 2": (after) =>
         after === null
           ? pullRequestsPage(
@@ -1203,7 +1210,7 @@ describe("next-work open pull request references", () => {
       const error = await collectNextWorkFacts(failing.options).catch((caught) => caught);
       expect(error, shape).toMatchObject({ code: "NEXT_WORK_FACTS_INCOMPLETE" });
       expect(error.message, shape).toContain(shape.trim());
-      expect(failing.requests.length, shape).toBeLessThanOrEqual(10);
+      expect(failing.requests.length, shape).toBeLessThanOrEqual(16);
     }
   });
 
@@ -1214,6 +1221,7 @@ describe("next-work open pull request references", () => {
     expect(extractIssueReferences("[".repeat(65_000), REPOSITORY)).toEqual([]);
     expect(extractIssueReferences("[a](".repeat(20_000), REPOSITORY)).toEqual([]);
     expect(extractIssueReferences("[]".repeat(64_000), REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[a](<\n".repeat(16_000), REPOSITORY)).toEqual([]);
     expect(
       extractIssueReferences(`https://github.com/${REPOSITORY}/issues/17${".".repeat(65_000)}x`, REPOSITORY),
     ).toEqual([]);
