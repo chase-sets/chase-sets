@@ -39,7 +39,7 @@ const category = (id: string) => "catalog.category-" + id;
 const itemStream = "catalog.item-" + item;
 const fields = (name: string, parentCategoryId: string | null) => ({
   key: name,
-  name: { en: name },
+  name: { defaultLocale: "en", values: { en: name } },
   description: "fixture-description",
   parentCategoryId,
   displayOrder: 3,
