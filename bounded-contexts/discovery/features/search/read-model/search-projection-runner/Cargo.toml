@@ -1,0 +1,23 @@
+[package]
+name = "chase-sets-discovery-search-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:tokio", "dep:chrono", "dep:url", "dep:bytes"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-bounded-context-runtime = { path = "../../../../../../infrastructure/bounded-context-runtime/native" }
+chase-sets-discovery-search-projection = { path = "../search-projection-backend" }
+serde_json = "1"
+bytes = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "search_projection_runner_parity"
+required-features = ["native-postgres"]

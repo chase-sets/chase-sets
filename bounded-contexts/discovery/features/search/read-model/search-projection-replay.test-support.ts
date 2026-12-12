@@ -42,7 +42,7 @@ export function configure(url?: string, marker?: string, binary?: string) {
 
 export function schemaPool(
   raw: PgTransactionalPool,
-  schema: "search_events" | "search_incumbent" | "search_native" | "public",
+  schema: "search_events" | "search_incumbent" | "search_native" | "search_control" | "incumbent_control" | "public",
 ): PgTransactionalPool {
   const connect = async () => {
     const client: PgPoolClient = await raw.connect();
