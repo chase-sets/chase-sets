@@ -1,0 +1,11 @@
+[package]
+name = "chase-sets-discovery-category-projection"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-discovery-projection-slugs = { path = "../../../../support/runtime-support/slug-backend" }
+serde = { version = "1", features = ["derive"] }
+# Coerced translation tags that normalize to the same key use payload order.
+serde_json = { version = "1", features = ["preserve_order"] }

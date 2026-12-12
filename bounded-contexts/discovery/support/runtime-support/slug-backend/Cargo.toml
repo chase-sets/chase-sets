@@ -1,0 +1,9 @@
+[package]
+name = "chase-sets-discovery-projection-slugs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The incumbent Node runtime normalizes with Unicode 17.
+unicode-normalization = "=0.1.25"
