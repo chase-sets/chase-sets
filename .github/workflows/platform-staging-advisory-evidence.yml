@@ -543,10 +543,11 @@ jobs:
           # contracts are skipped or not run there. Every list runs even when an earlier one fails.
           # The lists share one deadline inside the step's 10 minutes, so an overrun list is stopped with
           # time left to report what failed instead of the step timing out silently.
-          # Staging pages show live values (an admin spec shows a freshly created API key before revoking it),
-          # so this step prints no page text, snapshots or error bodies. Each list writes a JSON report to its
-          # own file, and the step prints only allowlisted metadata from it: counts, and for each failed test
-          # its spec line, project, title, status, and the assertion or timeout kind and where it was raised.
+          # Staging pages show live values (an admin spec shows a freshly created API key before revoking it, and
+          # builds locators from it), so nothing Playwright prints reaches this log: its output streams are
+          # discarded and each list writes a JSON report to its own file. A reader then prints only repo-derived
+          # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
+          # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
           lists_deadline=$(( $(date +%s) + 540 ))
           reports_dir="${RUNNER_TEMP}/staging-kept-specs"
           rm -rf "$reports_dir"
@@ -564,69 +565,78 @@ jobs:
             else
               if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
                 timeout --kill-after=10s "${remaining}s" \
-                pnpm exec playwright test "$@" --project="$project" --reporter=json; then
+                pnpm exec playwright test "$@" --project="$project" --reporter=json >/dev/null 2>&1; then
                 failed_lists+=("$system")
               fi
-              print_kept_spec_report "$system" "$report" || echo "Staging ${system} kept spec report could not be read." >&2
+              print_kept_spec_report "$system" "$report" "$@" 2>/dev/null ||
+                echo "${system}: the Playwright report was unreadable; details withheld."
             fi
             echo "::endgroup::"
           }
           print_kept_spec_report() {
-            node --input-type=module - "$1" "$2" <<'NODE'
+            node --input-type=module - "$@" <<'NODE'
           import { existsSync, readFileSync } from "node:fs";
           import { relative } from "node:path";
 
-          const [system, reportPath] = process.argv.slice(2);
-          if (!existsSync(reportPath)) {
-            console.log(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
-            process.exit(0);
+          const [system, reportPath, ...specs] = process.argv.slice(2);
+          const lines = [];
+          try {
+            if (!existsSync(reportPath)) {
+              lines.push(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
+            } else {
+              const report = JSON.parse(readFileSync(reportPath, "utf8"));
+              const knownSpecs = new Set(specs);
+              const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : "?");
+              const stats = report.stats ?? {};
+              const seconds = Number.isFinite(stats.duration) ? Math.round(stats.duration / 1000) : "?";
+              lines.push(
+                `${system}: ${count(stats.expected)} passed, ${count(stats.unexpected)} failed, ${count(stats.flaky)} flaky, ${count(stats.skipped)} skipped in ${seconds}s`,
+              );
+              // Fixed categories only: the matched text is never printed.
+              const category = (error) => {
+                const first = String(error?.message ?? "")
+                  .replace(/\u001b\[[0-9;]*m/gu, "")
+                  .split("\n")[0]
+                  .replace(/^\w*Error: /u, "")
+                  .trim();
+                if (/^Test timeout of \d+ms exceeded/u.test(first)) return "test-timeout";
+                if (/^expect\(/u.test(first)) return "assertion";
+                if (/: Timeout \d+ms exceeded/u.test(first)) return "action-timeout";
+                if (/net::ERR_/u.test(first)) return "network-error";
+                return "other";
+              };
+              // Only the list's own spec files are printed; any other path (support files, stack-derived names) is withheld.
+              const where = (location) => {
+                const file = relative(process.cwd(), String(location?.file ?? "")).replaceAll("\\", "/");
+                return knownSpecs.has(file) && Number.isSafeInteger(location?.line) ? `${file}:${location.line}` : "location withheld";
+              };
+              const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
+              const walk = (suite, titles) => {
+                const path = suite.title && suite.title !== suite.file ? [...titles, String(suite.title)] : titles;
+                for (const spec of suite.specs ?? []) {
+                  for (const test of spec.tests ?? []) {
+                    if (test.status !== "unexpected") continue;
+                    const results = Array.isArray(test.results) ? test.results : [];
+                    const last = results.at(-1);
+                    const error = last?.errors?.[0] ?? last?.error;
+                    const specLine = knownSpecs.has(spec.file) && Number.isSafeInteger(spec.line) ? `${spec.file}:${spec.line}` : "unlisted spec";
+                    const project = /^[a-z][a-z-]*$/u.test(String(test.projectName)) ? test.projectName : "unknown project";
+                    const status = statuses.has(last?.status) ? last.status : "unknown";
+                    lines.push(
+                      `  failed ${specLine} [${project}] ${[...path, String(spec.title)].join(" > ")}: ${status} after ${results.length} attempt(s); ${category(error)} at ${where(error?.location)}`,
+                    );
+                  }
+                }
+                for (const child of suite.suites ?? []) walk(child, path);
+              };
+              for (const suite of report.suites ?? []) walk(suite, []);
+              for (const error of report.errors ?? []) lines.push(`  run error: ${category(error)} at ${where(error?.location)}`);
+            }
+          } catch {
+            lines.length = 0;
+            lines.push(`${system}: the Playwright report was unreadable; details withheld.`);
           }
-          const report = JSON.parse(readFileSync(reportPath, "utf8"));
-          const stats = report.stats ?? {};
-          const seconds = Math.round(Number(stats.duration ?? 0) / 1000);
-          console.log(
-            `${system}: ${stats.expected ?? 0} passed, ${stats.unexpected ?? 0} failed, ${stats.flaky ?? 0} flaky, ${stats.skipped ?? 0} skipped in ${seconds}s`,
-          );
-          // Only these message prefixes are printed; anything else, including the rest of a matching line, is withheld.
-          const safeKinds = [
-            /^expect\((?:locator|page|received)\)(?:\.not)?\.\w+\((?:expected)?\)/u,
-            /^Test timeout of \d+ms exceeded/u,
-            /^(?:locator|page|frame|apiRequestContext)\.\w+: Timeout \d+ms exceeded/u,
-            /^(?:locator|page|frame|apiRequestContext)\.\w+: net::ERR_[A-Z_]+/u,
-          ];
-          const kind = (error) => {
-            const first = String(error?.message ?? "")
-              .replace(/\u001b\[[0-9;]*m/gu, "")
-              .split("\n")[0]
-              .replace(/^\w*Error: /u, "")
-              .trim();
-            for (const pattern of safeKinds) {
-              const match = first.match(pattern);
-              if (match) return match[0];
-            }
-            return "message withheld";
-          };
-          const where = (location) =>
-            location?.file && Number.isInteger(location.line)
-              ? `${relative(process.cwd(), location.file).replaceAll("\\", "/")}:${location.line}`
-              : "unknown location";
-          const walk = (suite, titles) => {
-            const path = suite.title && suite.title !== suite.file ? [...titles, suite.title] : titles;
-            for (const spec of suite.specs ?? []) {
-              for (const test of spec.tests ?? []) {
-                if (test.status !== "unexpected") continue;
-                const results = test.results ?? [];
-                const last = results.at(-1);
-                const error = last?.errors?.[0] ?? last?.error;
-                console.log(
-                  `  failed ${spec.file}:${spec.line} [${test.projectName}] ${[...path, spec.title].join(" > ")}: ${last?.status ?? "unknown"} after ${results.length} attempt(s); ${kind(error)} at ${where(error?.location)}`,
-                );
-              }
-            }
-            for (const child of suite.suites ?? []) walk(child, path);
-          };
-          for (const suite of report.suites ?? []) walk(suite, []);
-          for (const error of report.errors ?? []) console.log(`  run error: ${kind(error)} at ${where(error?.location)}`);
+          console.log(lines.join("\n"));
           NODE
           }
           run_kept_specs corten-marketplace marketplace-chromium \

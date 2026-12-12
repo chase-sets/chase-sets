@@ -286,26 +286,47 @@ import { join } from "node:path";
 const args = process.argv.slice(2);
 const system = process.env.CHASE_SETS_BROWSER_E2E_SYSTEM;
 appendFileSync(process.env.STUB_CALLS, JSON.stringify([system, ...args.slice(3)]) + "\n");
+const marker = process.env.STUB_MARKER;
+// Playwright's own console reporter (added automatically under CI) prints failure details on both streams.
+process.stdout.write("Received: " + marker + "\n  getByText('" + marker + "')\n");
+process.stderr.write("Error: " + marker + "\n");
 const mode = JSON.parse(process.env.STUB_MODES)[system] ?? "pass";
 if (mode === "early") process.exit(42);
-const marker = process.env.STUB_MARKER;
 const project = (args.find((arg) => arg.startsWith("--project=")) ?? "").slice("--project=".length);
 const spec = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
-const failed = mode === "fail";
 mkdirSync("artifacts/playwright/test-results/api-keys", { recursive: true });
 writeFileSync("artifacts/playwright/test-results/api-keys/error-context.md", "# Page snapshot\n- text: " + marker + "\n");
-const error = {
-  message: "Error: expect(locator).toHaveText(expected) failed " + marker + "\n\nExpected: anything\nReceived: " + marker,
-  stack: "Error: " + marker,
-  snippet: "  39 | await expect(page).toHaveText('" + marker + "')",
-  location: { file: join(process.cwd(), spec), line: 39, column: 5 },
+if (mode === "truncated") {
+  writeFileSync(
+    process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,
+    '{"stats":{"expected":0},"suites":[{"title":"' + spec + '","specs":[{"tests":[{"results":[{"errors":[{"message":"Received: ' + marker,
+  );
+  process.exit(1);
+}
+const failure = (message, file = join(process.cwd(), spec), line = 39) => {
+  const error = {
+    message,
+    stack: "Error: " + marker,
+    snippet: "  39 | await expect(page).toHaveText('" + marker + "')",
+    location: { file, line, column: 5 },
+  };
+  const attempt = { status: "failed", errors: [error], error, stdout: [{ text: marker }] };
+  return [attempt, attempt, attempt];
 };
-const attempt = { status: "failed", errors: [error], error, stdout: [{ text: marker }] };
+const failures = {
+  fail: [failure("Error: expect(locator).toHaveText(expected) failed " + marker + "\n\nExpected: anything\nReceived: " + marker)],
+  probes: [
+    failure("Error: page.goto: net::ERR_" + marker),
+    failure("Error: page." + marker + ": Timeout 10ms exceeded"),
+    failure("Error: expect(locator)." + marker + "(expected)"),
+    failure("Error: " + marker, join(process.cwd(), marker + ".ts"), 7),
+  ],
+}[mode] ?? [];
 writeFileSync(
   process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,
   JSON.stringify({
-    stats: { expected: failed ? 0 : 1, unexpected: failed ? 1 : 0, flaky: 0, skipped: 0, duration: 4000 },
-    errors: failed ? [{ message: marker }] : [],
+    stats: { expected: failures.length ? 0 : 1, unexpected: failures.length, flaky: 0, skipped: 0, duration: 4000 },
+    errors: failures.length ? [{ message: marker, location: { file: join(process.cwd(), marker + ".ts"), line: 1 } }] : [],
     suites: [
       {
         title: spec,
@@ -314,27 +335,25 @@ writeFileSync(
           {
             title: "API keys",
             file: spec,
-            specs: [
-              {
-                title: "shows a created key once",
-                file: spec,
-                line: 20,
-                tests: [
-                  {
-                    projectName: project,
-                    status: failed ? "unexpected" : "expected",
-                    results: failed ? [attempt, attempt, attempt] : [{ status: "passed", errors: [] }],
-                  },
-                ],
-              },
-            ],
+            specs: (failures.length ? failures : [null]).map((results, index) => ({
+              title: "shows a created key once " + index,
+              file: spec,
+              line: 20 + index,
+              tests: [
+                {
+                  projectName: project,
+                  status: results ? "unexpected" : "expected",
+                  results: results ?? [{ status: "passed", errors: [] }],
+                },
+              ],
+            })),
           },
         ],
       },
     ],
   }),
 );
-process.exit(failed ? 1 : 0);
+process.exit(failures.length ? 1 : 0);
 `,
     );
     writeFileSync(join(bin, "pnpm"), '#!/usr/bin/env bash\nexec node "$(dirname "$0")/stub-playwright.mjs" "$@"\n', {
@@ -7531,6 +7550,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(expected.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
     const result = executeKeptSpecsStep(stagingRun);
     expect(result.status, result.output).toBe(0);
+    expect(result.output).not.toContain("SYNTHETIC_MARKER");
     expect(result.calls).toEqual(expected);
     expect(stagingRun).not.toContain("test:e2e:deployed");
 
@@ -7572,20 +7592,46 @@ describe("DigitalOcean platform configuration", () => {
     });
     expect(result.status).toBe(1);
     expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    // The stub prints the marker on both Playwright streams in every list, as its console reporter would.
     expect(result.output).not.toContain(marker);
     expect(result.output).toContain("corten-admin: 0 passed, 1 failed, 0 flaky, 0 skipped in 4s");
     expect(result.output).toContain(
-      "failed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:20 [admin-web-chromium] API keys > shows a created key once: failed after 3 attempt(s); expect(locator).toHaveText(expected) at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "failed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:20 [admin-web-chromium] API keys > shows a created key once 0: failed after 3 attempt(s); assertion at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
     );
-    expect(result.output).toContain("  run error: message withheld at unknown location");
+    expect(result.output).toContain("  run error: other at location withheld");
     expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
   });
 
+  it("prints fixed error categories and withholds error text and untrusted locations", () => {
+    const marker = "SYNTHETIC_TOKEN_NOT_A_KEY";
+    const result = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-admin": "probes" }, marker });
+    expect(result.status).toBe(1);
+    expect(result.output).not.toContain(marker);
+    const failed = result.output.split("\n").filter((line) => line.startsWith("  failed "));
+    expect(failed.map((line) => line.slice(line.indexOf("; ") + 2))).toEqual([
+      "network-error at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "action-timeout at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "assertion at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+      "other at location withheld",
+    ]);
+  });
+
+  it("prints a fixed line for a truncated report and keeps running the remaining lists", () => {
+    const marker = "SYNTHETIC_TOKEN_NOT_A_KEY";
+    const result = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-admin": "truncated" }, marker });
+    expect(result.status).toBe(1);
+    expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(result.output).not.toContain(marker);
+    expect(result.output).toContain("corten-admin: the Playwright report was unreadable; details withheld.");
+    expect(result.output).toContain("corten-public: 1 passed, 0 failed, 0 flaky, 0 skipped in 4s");
+    expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
+  });
   it("keeps running the remaining staging lists when a list ends before writing its report", () => {
     const early = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-marketplace": "early" } });
     expect(early.status).toBe(1);
     expect(early.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
     expect(early.output).toContain("corten-marketplace: no Playwright report");
+    expect(early.output).not.toContain("SYNTHETIC_MARKER");
     expect(early.output.match(/::error::Staging kept browser specs failed: corten-marketplace\n/g)).toHaveLength(1);
 
     // A failed list's report and results stay with it; a later list that ends early reports only itself.
