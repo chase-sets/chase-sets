@@ -694,10 +694,10 @@ describe("google shopping diagnostics", () => {
     }
     const calls: unknown[][] = [];
     const db: PgQueryable = {
-      query: async (sql, params = []) => {
+      query: async <Row>(sql: string, params: readonly unknown[] = []) => {
         calls.push([...params]);
         const isSummary = sql.includes("COUNT(*)::integer AS total_rows");
-        return { rows: [isSummary ? fixture.summary : row], rowCount: 1 };
+        return { rows: [(isSummary ? fixture.summary : row) as Row], rowCount: 1 };
       },
     };
     const { nowMs, ...input } = fixture.request;
