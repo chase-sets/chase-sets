@@ -46,7 +46,8 @@ pub(super) const REMOVE: &str = "UPDATE discovery_search_catalog_items SET categ
     WHERE NOT (candidate.value = $1::jsonb)) AS projected(value, ordinal)),
  updated_at = $2 WHERE catalog_item_id = $3";
 
-pub(super) const BLUEPRINT: &str = "INSERT INTO discovery_search_catalog_blueprints (blueprint_id, name, updated_at)
+pub(super) const BLUEPRINT: &str =
+    "INSERT INTO discovery_search_catalog_blueprints (blueprint_id, name, updated_at)
  VALUES ($1, $2, $3)
  ON CONFLICT (blueprint_id) DO UPDATE SET
    name = EXCLUDED.name,
@@ -94,7 +95,8 @@ pub(super) const REVISE_REFERENCE: &str = "INSERT INTO discovery_search_catalog_
    relationships = EXCLUDED.relationships,
    updated_at = EXCLUDED.updated_at";
 
-pub(super) const DIMENSION: &str = "INSERT INTO discovery_search_catalog_dimensions (dimension_id, name, value_kind, updated_at)
+pub(super) const DIMENSION: &str =
+    "INSERT INTO discovery_search_catalog_dimensions (dimension_id, name, value_kind, updated_at)
  VALUES ($1, $2, $3, $4)
  ON CONFLICT (dimension_id) DO UPDATE SET
    name = EXCLUDED.name,
@@ -235,12 +237,15 @@ pub(super) const UPDATE_LINES: &str = "UPDATE discovery_search_product_contents
      WHERE contained_catalog_item_id = $1
      RETURNING container_catalog_item_id";
 
-pub(super) const ITEM: &str = "SELECT * FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
+pub(super) const ITEM: &str =
+    "SELECT * FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
 
-pub(super) const MISSING_TERMS: &str = "DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1
+pub(super) const MISSING_TERMS: &str =
+    "DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1
        AND NOT EXISTS (SELECT 1 FROM discovery_search_catalog_items WHERE catalog_item_id = $1)";
 
-pub(super) const ARCHIVED_TERMS: &str = "DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1
+pub(super) const ARCHIVED_TERMS: &str =
+    "DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1
        AND EXISTS (SELECT 1 FROM discovery_search_catalog_items
          WHERE catalog_item_id = $1 AND status = 'archived' AND updated_at = $2)";
 
@@ -350,7 +355,8 @@ pub(super) const TERMS: &str = "WITH removed AS (
        SELECT $1, unnest($2::text[])
        ON CONFLICT (catalog_item_id, term) DO NOTHING";
 
-pub(super) const ITEM_SLUG: &str = "SELECT slug FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
+pub(super) const ITEM_SLUG: &str =
+    "SELECT slug FROM discovery_search_catalog_items WHERE catalog_item_id = $1";
 
 pub(super) const DISPLAY: &str = "UPDATE discovery_search_catalog_items
      SET slug = $2,
@@ -373,7 +379,8 @@ pub(super) const ALIASES: &str = "UPDATE discovery_search_catalog_items
            updated_at = $4
        WHERE catalog_item_id = $1";
 
-pub(super) const CATEGORY_SLUG: &str = "SELECT slug FROM discovery_search_catalog_categories WHERE category_id = $1";
+pub(super) const CATEGORY_SLUG: &str =
+    "SELECT slug FROM discovery_search_catalog_categories WHERE category_id = $1";
 
 pub(super) const DESCRIPTION: &str = "UPDATE discovery_search_catalog_items
     SET description_i18n = $1::jsonb, description = $2, updated_at = $3
@@ -444,7 +451,8 @@ pub(super) const BY_CATEGORY: &str = "SELECT catalog_item_id AS catalog_item_id
     FROM discovery_search_catalog_items
     WHERE category_ids @> $1::jsonb";
 
-pub(super) const REFERENCES: &str = "SELECT reference_record_id, type_key, key, name, attributes, relationships, status
+pub(super) const REFERENCES: &str =
+    "SELECT reference_record_id, type_key, key, name, attributes, relationships, status
     FROM discovery_search_catalog_reference_records
     WHERE reference_record_id = ANY($1)";
 

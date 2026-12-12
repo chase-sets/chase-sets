@@ -52,7 +52,12 @@ impl Transaction for Replay {
         let dictionary = self.slots.get(self.next).ok_or("bind count")?;
         let indices = binds
             .iter()
-            .map(|value| dictionary.iter().position(|v| v == value))
+            .map(|value| {
+                dictionary.iter().position(|v| {
+                    // JS serializes integral doubles without a decimal point.
+                    v == value || (v.is_number() && v.as_f64() == value.as_f64())
+                })
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or("bind")?;
         self.next += 1;
