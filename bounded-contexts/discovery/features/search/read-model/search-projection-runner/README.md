@@ -1,0 +1,50 @@
+# Discovery search-item projection runner
+
+Unwired. The opt-in `native-postgres` feature runs one leased pass of
+`discovery.catalog-search-projection` (Catalog to Discovery, revision 2,
+checkpoint `discovery-search-item-projection:catalog:v9`). The caller supplies
+the current alias contribution setting. There is no worker selection, reset,
+grant, readiness, wake, enrichment or serving change.
+
+The shared runner owns the sessions, lease, transaction and application
+ledger. Only the active generation is eligible. A rebuilding generation is a
+refusal, not a request to reset. The backend's synchronous planner can request
+one statement at a time from the borrowed handler. It has no connection of
+its own. Each fan-out uses the handler's site cursor and 500-item budget;
+a partial chunk commits without completing the claim or advancing past the
+event. The 5-second statement and 40-second pass limits match the category
+runner, not the incumbent's longer projection limits.
+
+## Evidence boundary
+
+Unit tests check the manifest, stream and bigint identity, and driver codecs.
+They do not establish database parity. The opt-in
+[`search-native-runner-parity.db.test.ts`](../search-native-runner-parity.db.test.ts)
+compares stored facts, search rows, claims and durable progress with the real
+TypeScript subscription. It exercises both handbacks, contention and takeover,
+a 501-item cascade, two quarantine classes, idle settlement and rebuilding
+refusal. A skipped test is not a handback receipt.
+
+Use only a fresh disposable PG18 cluster with `vector` and `pg_trgm` in
+`public`. Set `DISCOVERY_SEARCH_RUNNER_URL` to a literal 127.0.0.1 nondefault
+port, with database and disposable superuser owner both `search_runner_parity`
+and an independent 64-hex password. Set the database comment externally to
+`search-runner-parity:` followed by the fresh 64-hex
+`DISCOVERY_SEARCH_RUNNER_MARKER`. Set `DISCOVERY_SEARCH_RUNNER_BINARY` to the
+absolute path of the `search_projection_runner_parity` example built with
+`native-postgres`. The admin creates separate limited source, target and
+lease roles for the TLS probe. Destroy the entire disposable cluster afterward.
+This does not prove managed authority, live cutover, or generation rebuild.
+
+## Before cutover
+
+- Check ICU ordering against the actual target Node runtime.
+- Review the [backend decode and binding inventory](../search-projection-backend/README.md#decode-and-binding-differences)
+  against stored history. A stricter refusal can quarantine a stream the
+  incumbent would have accepted.
+- Resolve the incumbent emoji defect: enumerating a string-valued JSON
+  `values` property splits supplementary characters into UTF-16 units.
+  Replacement text in the hash and escaped surrogate facets are parity
+  targets, not approved behavior.
+- Resolve [#12467 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/issues/12467)
+  before handing over reset ownership.
