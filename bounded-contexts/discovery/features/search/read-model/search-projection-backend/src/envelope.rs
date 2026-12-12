@@ -4,20 +4,40 @@ use serde_json::Value;
 use crate::{Plan, Write, contents, items, structures};
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(try_from = "Value")]
 pub struct CatalogTransportEvent {
-    #[serde(rename = "type")]
     pub(crate) event_type: String,
     stream_id: Option<String>,
     pub(crate) data: Value,
     global_position: Option<String>,
-    timing: Timing,
+    recorded_at: String,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Timing {
-    recorded_at: String,
+// Derived struct deserialization also accepts positional sequences. The
+// incumbent only reads named properties, including on the nested timing.
+impl TryFrom<Value> for CatalogTransportEvent {
+    type Error = &'static str;
+
+    fn try_from(mut event: Value) -> Result<Self, Self::Error> {
+        let fields = event.as_object_mut().ok_or("expected event object")?;
+        let timing = fields
+            .get("timing")
+            .and_then(Value::as_object)
+            .ok_or("expected timing object")?;
+        let recorded_at = timing
+            .get("recordedAt")
+            .and_then(Value::as_str)
+            .ok_or("expected recordedAt string")?
+            .to_owned();
+        let string = |key: &str| fields.get(key).and_then(Value::as_str).map(str::to_owned);
+        Ok(Self {
+            event_type: string("type").ok_or("expected event type string")?,
+            stream_id: string("streamId"),
+            global_position: string("globalPosition"),
+            data: fields.remove("data").ok_or("missing event data")?,
+            recorded_at,
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,7 +64,7 @@ impl CatalogTransportEvent {
         };
         Ok(Plan {
             id: id.into(),
-            recorded_at: self.timing.recorded_at.clone(),
+            recorded_at: self.recorded_at.clone(),
             write,
         })
     }
