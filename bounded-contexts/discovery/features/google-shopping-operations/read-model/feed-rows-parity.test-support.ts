@@ -7,6 +7,8 @@ import type { Readable, Writable } from "node:stream";
 // Do not derive these from the worker at runtime: changing the emitted SQL must refuse.
 const summaryDigest = "112ce8bf1f89c3a92c203c5b83f38fc1cbb20171223b74c7550018e63d09487f";
 const diagnosticsDigest = "cc2a3b0cef83d447f8dd34b3095a0afee00be1ae60d545a238fb4b29ddb92e7d";
+const cleanupDigest = "d499bead66cfc76d9cb73843458c64a2dabc9f618d03355f7a2f19cfffe4c872";
+const refreshDigest = "cd06a1a9cce50d8ab8f7fd7851456b39f4c3e22c73f1a8a684c3fde588d2010c";
 const pageDigests = {
   all: [
     "da3213933fda38de5bae28891d93ff49aeac7d74c0d027e1a1d5b172aa69dea6",
@@ -73,6 +75,7 @@ type ReadStage = Readonly<{
   digest: string;
   bindings: readonly (string | number)[];
   maxRows: number;
+  minRows?: number;
   map?: (row: PgRow) => PgRow;
 }>;
 
@@ -138,6 +141,17 @@ function diagnosticsRow(row: PgRow): PgRow {
   return { ...row, last_diagnostic_at: timestamp.getTime() };
 }
 
+function maintenanceRow(row: PgRow): PgRow {
+  const frame = { ...row };
+  for (const key of ["last_submitted_at", "last_accepted_at", "delete_submitted_at"]) {
+    const value = row[key];
+    if (value === null) continue;
+    if (!(value instanceof Date) || !Number.isFinite(value.getTime())) refuse();
+    frame[key] = value.getTime();
+  }
+  return frame;
+}
+
 function fixedParityExchange(stages: readonly ReadStage[], read: ReadFixture) {
   let next = 0;
   let failed = false;
@@ -178,7 +192,7 @@ function fixedParityExchange(stages: readonly ReadStage[], read: ReadFixture) {
 
         // Execute the actual worker bytes; never substitute an incumbent query.
         const rows = await read(sql, params as (string | number)[]);
-        if (failed || rows.length > stage.maxRows) refuse();
+        if (failed || rows.length > stage.maxRows || rows.length < (stage.minRows ?? 0)) refuse();
         next += 1;
         return stage.map ? rows.map(stage.map) : rows;
       } catch (error) {
@@ -276,6 +290,45 @@ export async function readRustDiagnosticsSnapshot(
     read,
   );
   return runWorker(executable, request, exchange, expectedBody, options);
+}
+
+export async function readRustMaintenancePreview(
+  executable: string,
+  request: Readonly<{ mode?: string; limit?: number; refreshWindowDays?: number; nowMs: number }>,
+  expectation: Readonly<{ limit: number; cleanupCount: number; refreshCutoff: string; expectedBody: unknown }>,
+  read: ReadFixture,
+  options?: WorkerRunOptions,
+) {
+  const { limit, cleanupCount, refreshCutoff } = expectation;
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 500 ||
+    !Number.isInteger(cleanupCount) ||
+    cleanupCount < 0 ||
+    cleanupCount > limit
+  )
+    refuse();
+  const remaining = limit - cleanupCount;
+  const stages: ReadStage[] = [
+    {
+      statement: "cleanup",
+      digest: cleanupDigest,
+      bindings: [limit],
+      minRows: cleanupCount,
+      maxRows: cleanupCount,
+      map: maintenanceRow,
+    },
+  ];
+  if (remaining > 0)
+    stages.push({
+      statement: "refresh",
+      digest: refreshDigest,
+      bindings: [refreshCutoff, remaining],
+      maxRows: remaining,
+      map: maintenanceRow,
+    });
+  return runWorker(executable, request, fixedParityExchange(stages, read), expectation.expectedBody, options);
 }
 
 async function runWorker(

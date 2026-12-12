@@ -3,8 +3,14 @@ import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 import { expect, it, vi } from "vitest";
 import diagnosticsWire from "../api/diagnostics-snapshot-fixture.json";
+import maintenanceWire from "../api/maintenance-preview-fixture.json";
 import wire from "./feed-rows-backend/tests/feed-rows-wire-fixture.json";
-import { feedRowsParityExchange, readRustDiagnosticsSnapshot, readRustFeedRows } from "./feed-rows-parity.test-support";
+import {
+  feedRowsParityExchange,
+  readRustDiagnosticsSnapshot,
+  readRustFeedRows,
+  readRustMaintenancePreview,
+} from "./feed-rows-parity.test-support";
 
 const sql = (name: string) => readFileSync(new URL("./feed-rows-backend/src/" + name, import.meta.url), "utf8");
 const summary = sql("summary.sql");
@@ -396,5 +402,110 @@ it.skipIf(diagnosticsBinary === undefined)(
       await readRustDiagnosticsSnapshot(diagnosticsBinary, diagnosticsRequest, 50, diagnosticsWire.expected, read),
     ).toBe("matched");
     expect(read.mock.calls).toEqual([[diagnosticsFrame.sql, [50]]]);
+  },
+);
+
+const cleanupSql = sql("maintenance_cleanup.sql");
+const refreshSql = sql("maintenance_refresh.sql");
+const mixed = maintenanceWire.cases[0]!;
+const maintenanceRequest = { ...mixed.request, nowMs: maintenanceWire.nowMs };
+const maintenanceExpectation = {
+  limit: mixed.expected.limit,
+  cleanupCount: mixed.expected.cleanup.length,
+  refreshCutoff: mixed.expected.refreshCutoff,
+  expectedBody: mixed.expected,
+};
+const cleanupFrame = { kind: "query", statement: "cleanup", sql: cleanupSql, params: [maintenanceExpectation.limit] };
+const refreshFrame = {
+  kind: "query",
+  statement: "refresh",
+  sql: refreshSql,
+  params: [maintenanceExpectation.refreshCutoff, 1],
+};
+const maintenancePgRows = maintenanceWire.rows.map((row) => ({
+  ...row,
+  last_accepted_at: row.last_accepted_at === null ? null : new Date(row.last_accepted_at),
+}));
+
+it("allows only the pinned cleanup and remaining-budget refresh, then accepts the match receipt", async () => {
+  const launch = nodeWorker(
+    [
+      workerPreamble,
+      "emit(" + JSON.stringify(cleanupFrame) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify([maintenanceWire.rows[0]]) + ");",
+      "emit(" + JSON.stringify(refreshFrame) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify([maintenanceWire.rows[1]]) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify(mixed.expected) + ");",
+      'emit({kind:"matched"});',
+      "assert.equal((await lines.next()).done, true);",
+    ].join("\n"),
+  );
+  const read = vi.fn().mockResolvedValueOnce([maintenancePgRows[0]]).mockResolvedValueOnce([maintenancePgRows[1]]);
+  expect(
+    await readRustMaintenancePreview(process.execPath, maintenanceRequest, maintenanceExpectation, read, { launch }),
+  ).toBe("matched");
+  expect(read.mock.calls).toEqual([
+    [cleanupSql, cleanupFrame.params],
+    [refreshSql, refreshFrame.params],
+  ]);
+});
+
+it.each([
+  ["refresh before cleanup", refreshFrame],
+  ["different cleanup SQL", { ...cleanupFrame, sql: cleanupSql.replace("LIMIT $1", "LIMIT ($1 + 1)") }],
+  ["different cleanup budget", { ...cleanupFrame, params: [1] }],
+])("refuses maintenance %s before a read", async (_name, frame) => {
+  const launch = nodeWorker(workerPreamble + "\nemit(" + JSON.stringify(frame) + ");\nawait receive();");
+  const read = vi.fn();
+  await expect(
+    readRustMaintenancePreview(process.execPath, maintenanceRequest, maintenanceExpectation, read, { launch }),
+  ).rejects.toThrow("bounded exchange");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["refresh above the remainder", { ...refreshFrame, params: [maintenanceExpectation.refreshCutoff, 2] }, 2, [0]],
+  ["refresh with a different cutoff", { ...refreshFrame, params: ["2026-05-10T12:00:00.000Z", 1] }, 2, [0]],
+  ["changed refresh SQL", { ...refreshFrame, sql: refreshSql.replace("LIMIT $2", "LIMIT ($2 + 1)") }, 2, [0]],
+  ["refresh after cleanup filled the budget", refreshFrame, 1, [0]],
+  ["a cleanup count that differs from the independently expected count", refreshFrame, 2, []],
+] as const)("refuses %s without a second read", async (_name, second, limit, indices) => {
+  const launch = nodeWorker(
+    [
+      workerPreamble,
+      "emit(" + JSON.stringify({ ...cleanupFrame, params: [limit] }) + ");",
+      "await receive();",
+      "emit(" + JSON.stringify(second) + ");",
+      "await receive();",
+    ].join("\n"),
+  );
+  const read = vi.fn().mockResolvedValue(indices.map((index) => maintenancePgRows[index]));
+  await expect(
+    readRustMaintenancePreview(process.execPath, maintenanceRequest, { ...maintenanceExpectation, limit }, read, {
+      launch,
+    }),
+  ).rejects.toThrow("bounded exchange");
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+const maintenanceBinary = process.env.DISCOVERY_MAINTENANCE_PREVIEW_PARITY_BINARY;
+it.skipIf(maintenanceBinary === undefined).each(maintenanceWire.cases)(
+  "matches the exact $name response inside the compiled maintenance worker",
+  async (fixture) => {
+    if (maintenanceBinary === undefined) throw new Error("Compiled maintenance worker was not configured.");
+    const read = vi.fn().mockResolvedValueOnce([maintenancePgRows[0]]).mockResolvedValueOnce([maintenancePgRows[1]]);
+    const receipt = await readRustMaintenancePreview(
+      maintenanceBinary,
+      { ...fixture.request, nowMs: maintenanceWire.nowMs },
+      {
+        limit: fixture.expected.limit,
+        cleanupCount: fixture.expected.cleanup.length,
+        refreshCutoff: fixture.expected.refreshCutoff,
+        expectedBody: fixture.expected,
+      },
+      read,
+    );
+    expect(receipt).toBe("matched");
+    expect(read.mock.calls.map(([, binds]) => binds)).toStrictEqual(fixture.binds);
   },
 );
