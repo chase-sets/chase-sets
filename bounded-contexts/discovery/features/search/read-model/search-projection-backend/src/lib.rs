@@ -1,0 +1,151 @@
+//! Pure Catalog event planning for Discovery search. No target reads or writes.
+
+mod contents;
+mod envelope;
+mod items;
+mod localized;
+mod structures;
+
+pub use contents::ContentLine;
+pub use envelope::{CatalogTransportEvent, DecodeError};
+pub use items::ItemWrite;
+pub use localized::Text;
+pub use structures::{DimensionRule, OptionOrder, Reference};
+
+#[derive(Debug, PartialEq)]
+pub struct Plan {
+    /// Mirror identity, or the container item for a contents replacement.
+    pub id: String,
+    pub recorded_at: String,
+    pub write: Write,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Status {
+    Active,
+    Deprecated,
+    Archived,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Write {
+    Item(ItemWrite),
+    ReplaceContents {
+        product_id: Option<String>,
+        lines: Vec<ContentLine>,
+    },
+    CreateBlueprint(String),
+    ReviseBlueprint(String),
+    ReplaceDimensions(Vec<DimensionRule>),
+    UpsertField {
+        key: String,
+        name: String,
+        value_type: String,
+        filterable: bool,
+        searchable: bool,
+        sortable: bool,
+    },
+    CreateReference(Reference),
+    ReviseReference(Reference),
+    ReferenceStatus(Status),
+    UpsertDimension {
+        name: String,
+        value_kind: String,
+    },
+    UpsertOption {
+        option_id: String,
+        code: String,
+        label: String,
+        display_order: i32,
+        numeric_value: Option<f64>,
+        status: String,
+    },
+    ReorderOptions(Vec<OptionOrder>),
+    /// Both upserts insert draft and preserve existing status on conflict.
+    /// All category mutations require last_global_position <= position.
+    UpsertCategory {
+        name: String,
+        slug: String,
+        position: i64,
+        revision: bool,
+    },
+    CategoryStatus {
+        status: Status,
+        position: i64,
+    },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Refresh {
+    None,
+    Item,
+    ItemAndContainingProducts,
+    Blueprint,
+    Field,
+    ReferenceGraph,
+    Dimension,
+    Category,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Redirect<'a> {
+    pub entity_kind: &'static str,
+    pub entity_id: &'a str,
+    pub previous_slug: &'a str,
+    pub next_slug: &'a str,
+    pub updated_at: &'a str,
+}
+
+impl Plan {
+    /// Scope of the subsequent refresh anchored at self.id, even if a
+    /// category write was stale. Resolving actual fan-out belongs to apply.
+    pub fn refresh(&self) -> Refresh {
+        match &self.write {
+            Write::Item(
+                ItemWrite::Create { .. } | ItemWrite::Display { .. } | ItemWrite::Status(_),
+            ) => Refresh::ItemAndContainingProducts,
+            Write::Item(_) | Write::ReplaceContents { .. } => Refresh::Item,
+            Write::CreateBlueprint(_)
+            | Write::UpsertCategory {
+                revision: false, ..
+            } => Refresh::None,
+            Write::ReviseBlueprint(_) | Write::ReplaceDimensions(_) => Refresh::Blueprint,
+            Write::UpsertField { .. } => Refresh::Field,
+            Write::CreateReference(_) | Write::ReviseReference(_) | Write::ReferenceStatus(_) => {
+                Refresh::ReferenceGraph
+            }
+            Write::UpsertDimension { .. }
+            | Write::UpsertOption { .. }
+            | Write::ReorderOptions(_) => Refresh::Dimension,
+            Write::UpsertCategory { .. } | Write::CategoryStatus { .. } => Refresh::Category,
+        }
+    }
+
+    /// Compare the pre-write slug; only the category handler gates on row count.
+    pub fn redirect<'a>(
+        &'a self,
+        previous: Option<&'a str>,
+        applied: bool,
+    ) -> Option<Redirect<'a>> {
+        let (entity_kind, next) = match &self.write {
+            Write::Item(ItemWrite::Display { slug, .. }) => ("item", slug),
+            Write::ReviseReference(reference) => ("reference-record", &reference.slug),
+            Write::UpsertCategory {
+                revision: true,
+                slug,
+                ..
+            } if applied => ("category", slug),
+            _ => return None,
+        };
+        Some(Redirect {
+            entity_kind,
+            entity_id: &self.id,
+            previous_slug: previous.filter(|s| !s.is_empty() && *s != next)?,
+            next_slug: next,
+            updated_at: &self.recorded_at,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
