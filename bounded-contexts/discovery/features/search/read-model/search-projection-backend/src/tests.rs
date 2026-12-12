@@ -329,6 +329,65 @@ fn plan(kind: &str, stream: &str, data: Value) -> Result<Plan, DecodeError> {
 }
 
 #[test]
+fn only_named_event_and_timing_objects_can_plan() {
+    let kind = "catalog.blueprint.created";
+    let data = json!({"blueprintId":"bp","name":"named"});
+    let timing = json!({"recordedAt":"now"});
+    let mut event = json!({"type":kind,"data":data,"timing":timing});
+    let decode = serde_json::from_value::<CatalogTransportEvent>;
+    let named = decode(event.clone()).unwrap().plan().unwrap();
+    assert_eq!(named.recorded_at, "now");
+    assert_eq!(named.write, Write::CreateBlueprint("named".into()));
+    event["timing"] = json!(["now"]);
+    assert!(decode(event.clone()).is_err());
+    assert!(decode(json!([kind, null, data, null, timing])).is_err());
+    event["timing"] = timing;
+    event["streamId"] = json!(7);
+    event["globalPosition"] = json!(42);
+    assert_eq!(decode(event).unwrap().plan(), Ok(named));
+}
+
+#[test]
+fn localized_defaults_refuse_inherited_but_not_own_translations() {
+    let blueprint = |key: &str, values: Value| {
+        plan(
+            "blueprint.created",
+            "blueprint",
+            json!({"blueprintId":"bp","name":{"defaultLocale":key,"values":values}}),
+        )
+        .map(|p| p.write)
+    };
+    for (key, values) in [
+        ("constructor", json!("abc")),
+        ("charAt", json!("abc")),
+        ("map", json!(["first"])),
+        ("hasOwnProperty", json!(["first"])),
+        ("toFixed", json!(1)),
+    ] {
+        assert_eq!(
+            blueprint(key, values),
+            Err(DecodeError::InvalidPayload("defaultLocale")),
+            "{key}"
+        );
+    }
+    for (key, values, expected) in [
+        (
+            "constructor",
+            json!({"fr":"first","constructor":"own"}),
+            "own",
+        ),
+        ("constructor", json!({"en":"English"}), "English"),
+        ("map", json!("abc"), "a"),
+        ("charAt", json!(["first"]), "first"),
+    ] {
+        assert_eq!(
+            blueprint(key, values),
+            Ok(Write::CreateBlueprint(expected.into()))
+        );
+    }
+}
+
+#[test]
 fn redirect_needs_a_real_change_and_category_must_have_applied() {
     for (kind, stream, data, guarded) in [
         ("category.revised", "category", json!({"name":"new"}), true),
