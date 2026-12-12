@@ -176,6 +176,7 @@ describe("managed Postgres Rust client recognition", () => {
         ...itemPageStatements,
         itemPageSource,
         itemPageExample,
+        ...similarPaths.map((name) => similarDir + "/" + name),
       );
     return Object.fromEntries(paths.map((path) => [path, readFileSync(new URL(path, repo), "utf8")]));
   }
@@ -202,12 +203,13 @@ describe("managed Postgres Rust client recognition", () => {
     expect(member(report, consumerExample)?.class).toBe("rust-validated-seam-consumer");
   });
 
-  it("recognizes the exact composed Corten adapter through both bound Discovery readers", () => {
+  it("recognizes the exact composed Corten adapter through all three bound Discovery readers", () => {
     const report = scanNativeFixture(nativeFiles(true));
 
     expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
     expect(member(report, adapterManifest)?.class).toBe("rust-bound-manifest");
     expect(member(report, itemPageManifest)?.class).toBe("rust-bound-manifest");
+    expect(member(report, similarDir + "/Cargo.toml")?.class).toBe("rust-bound-manifest");
     for (const path of [adapterLibrary, adapterMain, adapterExample]) {
       expect(member(report, path)?.class).toBe("rust-validated-seam-consumer");
     }
@@ -360,7 +362,7 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(extra, raw);
   });
   it.each(["changed", "missing"])("refuses similar items when only semantic SQL is %s", (mode) => {
-    const files = similarFiles();
+    const files = nativeFiles(true);
     const sql = similarDir + "/src/sql/semantic.sql";
     if (mode === "missing") delete files[sql];
     else files[sql] = files[sql].replace("LIMIT $5", "LIMIT ($5 + 1)");
@@ -368,6 +370,7 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
     for (const name of ["Cargo.toml", ...similarPaths.slice(-2)])
       expectUnrecognizedRust(report, similarDir + "/" + name);
+    expectUnrecognizedRust(report, adapterManifest);
   });
 
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";

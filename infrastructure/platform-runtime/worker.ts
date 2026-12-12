@@ -318,7 +318,7 @@ export function getWorkerHostEntries<TRegistry extends WorkerContextRegistry>(
   registry: TRegistry,
   hostName: WorkerHostName,
   runtimeProfile?: WorkerHostRuntimeProfile,
-): readonly WorkerContextRegistryEntry[] {
+): readonly TRegistry[number][] {
   return registry.filter(
     (entry) =>
       isWorkerHostActive(entry.manifest, hostName, runtimeProfile) ||
@@ -331,9 +331,7 @@ export function getWorkerHostContextNames<TRegistry extends WorkerContextRegistr
   hostName: WorkerHostName,
   runtimeProfile?: WorkerHostRuntimeProfile,
 ): readonly WorkerHostContextName<TRegistry>[] {
-  return getWorkerHostEntries(registry, hostName, runtimeProfile).map(
-    (entry) => entry.contextName as WorkerHostContextName<TRegistry>,
-  );
+  return getWorkerHostEntries(registry, hostName, runtimeProfile).map((entry) => entry.contextName);
 }
 
 export function createWorkerHost(

@@ -1,4 +1,8 @@
 import { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
+import {
+  createGoogleShoppingJobRunners,
+  createGoogleShoppingScheduledRunners,
+} from "./support/runtime-support/google-shopping-worker-jobs";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { resetProductMeasurePublicationParts, type PgQueryable } from "@chase-sets/event-core-postgres";
 export { default as contextManifest } from "./context.json" with { type: "json" };
@@ -129,5 +133,9 @@ export const module = {
     wakeAndMaintenance: true,
     topicPolicy: discoveryRealtimeTopicPolicyManifest,
   } satisfies RealtimeContextOwner,
-  workerJobFactories: { createDiscoverySearchEmbeddingEnrichmentRunners },
+  workerJobFactories: {
+    createDiscoverySearchEmbeddingEnrichmentRunners,
+    createGoogleShoppingJobRunners,
+    createGoogleShoppingScheduledRunners,
+  },
 };

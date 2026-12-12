@@ -7,8 +7,8 @@ import { module as orderingModule } from "@chase-sets/ordering";
 import type { IdentityServices } from "@chase-sets/identity/server";
 import type { PricingHostPorts } from "@chase-sets/pricing/server";
 import { workerContextRegistry } from "../src/context-registry";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
-import { createSupportEvidenceCleanupHostPort } from "../src/scheduled-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
+import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { createRegisteredScheduledRunners } from "./scheduled-job-test-support";
 import { livenessConfig } from "./channels-liveness-config";
 import {
@@ -63,7 +63,7 @@ function workerHostPorts(overrides: Readonly<Record<string, unknown>> = {}) {
       resolveShipmentOrderId: async () => null,
       resolveWebhookTargets: async () => [],
     },
-    channelSaleRecorder: createPlatformChannelSaleRecorder(pool),
+    channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pool),
     ...syntheticPricingHostPorts,
     ...overrides,
   };
@@ -113,7 +113,9 @@ describe("cleanup-authority-inventory-host-capability", () => {
       ),
     ).toThrow(/capabilityAdministrationAuthority host capability/);
     expect(readWorkerSource("main.ts")).toContain("...identityHostPorts");
-    expect(readWorkerSource("main.ts")).toContain('kind: "deny-all"');
+    expect(readWorkerSource("main.ts")).toContain(
+      "capabilityAdministrationAuthority: DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY",
+    );
   });
   it("constructs Ordering with an explicit not-mounted capability from the real worker registry", () => {
     const runtime = createHost(workerHostPorts({ inventoryCleanupAuthority: { kind: "not-mounted" } }));
