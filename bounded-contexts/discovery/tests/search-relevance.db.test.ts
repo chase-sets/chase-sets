@@ -21,6 +21,7 @@ import {
   relevanceEmbeddingInputKey,
 } from "../features/search/read-model/relevance-evaluation";
 import { findSimilarDiscoveryItems } from "../features/search/read-model/similar-items";
+import { installSimilarItemsReaderView } from "../features/search/read-model/similar-items-reader-views";
 import { createQueryEmbeddingCache, normalizeQueryForEmbedding } from "../features/search/domain/query-embedding-cache";
 import { retrieveDiscoveryItems } from "../features/search/read-model/hybrid-retrieval";
 import type { DiscoveryEmbeddingProvider } from "../features/search/integrations/voyage-embedding-provider";
@@ -28,6 +29,7 @@ import { queryVocabularyPolicy } from "../features/search/domain/query-vocabular
 
 import {
   compareSimilarItems,
+  native,
   optedIn,
   requireSimilarFixture,
 } from "../features/search/read-model/similar-items-parity.test-support";
@@ -375,8 +377,9 @@ describe("Discovery search golden-query relevance gate", () => {
   });
 
   it.skipIf(!optedIn)(
-    "matches mounted similar items through the fixed protocol and restricted native login",
+    "matches mounted similar items through the fixed protocol and view-only native login",
     async () => {
+      if (native) await withPgTransaction(pool, installSimilarItemsReaderView);
       await compareSimilarItems(pool, databaseBaseUrl!, discoveryUrl);
     },
     90_000,

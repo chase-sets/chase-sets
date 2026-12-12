@@ -7,9 +7,6 @@ use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use url::Url;
 
-/// Every table the fixed statements read. The reader must not write to any of them.
-const READ_TABLES: [&str; 1] = ["discovery_search_items"];
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fixture {
@@ -51,28 +48,33 @@ async fn restricted(
     {
         return Err("not the disposable reader session");
     }
-    for table in READ_TABLES {
+    for (relation, readable) in [
+        ("public.discovery_similar_items_reader", true),
+        ("public.discovery_search_items", false),
+    ] {
         let row = reader
             .query_one(
-                "SELECT NOT has_table_privilege($1::text, 'SELECT') AND NOT EXISTS (
-                        SELECT 1 FROM pg_attribute WHERE attrelid = $1::text::regclass
-                        AND attnum > 0 AND NOT attisdropped
-                        AND has_column_privilege($1::text, attname, 'SELECT') <> (attname IN
-                          ('catalog_item_id','slug','title','subtitle','status','search_embedding','category_slugs',
-                           'category_names','image_urls','product_asset_sets','image_fallback'))) AS can_read,
-                        has_table_privilege($1::text, 'INSERT, UPDATE, DELETE, TRUNCATE') AS can_write,
-                        has_any_column_privilege($1::text, 'INSERT, UPDATE') AS can_write_column",
-                &[&format!("public.{table}")],
+                "SELECT has_table_privilege($1::text, 'SELECT'),
+                        has_any_column_privilege($1::text, 'SELECT'),
+                        has_table_privilege($1::text, 'INSERT, UPDATE, DELETE, TRUNCATE'),
+                        has_any_column_privilege($1::text, 'INSERT, UPDATE')",
+                &[&relation],
             )
             .await
             .map_err(|_| "cannot inspect reader privileges")?;
-        let can = |name: &str| {
-            row.try_get::<_, bool>(name)
-                .map_err(|_| "cannot inspect reader privileges")
-        };
-        if !can("can_read")? || can("can_write")? || can("can_write_column")? {
-            return Err("reader privileges are not read-only");
+        for (i, expected) in [readable, readable, false, false].into_iter().enumerate() {
+            if row.try_get::<_, bool>(i).ok() != Some(expected) {
+                return Err("reader privileges are not view-only");
+            }
         }
+    }
+    match reader
+        .query("SELECT catalog_item_id FROM public.discovery_search_items LIMIT 0", &[])
+        .await
+    {
+        Err(error)
+            if error.code() == Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE) => {}
+        _ => return Err("base-table read was not refused"),
     }
     let creates: bool = reader
         .query_one("SELECT has_schema_privilege('public', 'CREATE')", &[])
