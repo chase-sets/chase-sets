@@ -13,8 +13,13 @@ pub(crate) struct Fact {
 }
 impl SubscriptionEvent for Fact {
     fn application_identity(&self) -> ApplicationEvent<'_> {
-        ApplicationEvent { id:&self.id, stream_id:&self.stream, stream_version:self.version,
-            global_position:self.position, event_type:&self.kind }
+        ApplicationEvent {
+            id: &self.id,
+            stream_id: &self.stream,
+            stream_version: self.version,
+            global_position: self.position,
+            event_type: &self.kind,
+        }
     }
 }
 impl Fact {

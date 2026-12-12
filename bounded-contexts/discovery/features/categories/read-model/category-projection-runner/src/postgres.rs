@@ -8,7 +8,19 @@ pub(crate) mod target;
 pub use lease::run_once;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error { Identity, Session, Lease, Source, Generation, Recovery, State, Handler, Database, Cursor, Drain }
+pub enum Error {
+    Identity,
+    Session,
+    Lease,
+    Source,
+    Generation,
+    Recovery,
+    State,
+    Handler,
+    Database,
+    Cursor,
+    Drain,
+}
 
 pub struct Endpoint<'a> {
     pub url: &'a str,
@@ -17,20 +29,50 @@ pub struct Endpoint<'a> {
     pub schema: &'a str,
     pub database_comment: Option<&'a str>,
 }
-pub struct Endpoints<'a> { pub catalog:Endpoint<'a>, pub discovery:Endpoint<'a>, pub control:Endpoint<'a> }
-#[derive(Debug,PartialEq,Eq)]
-pub enum Receipt { Contended, Applied { checkpoint:i64, processed:u64 } }
+pub struct Endpoints<'a> {
+    pub catalog: Endpoint<'a>,
+    pub discovery: Endpoint<'a>,
+    pub control: Endpoint<'a>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Receipt {
+    Contended,
+    Applied { checkpoint: i64, processed: u64 },
+}
 
-struct Session { db:ManagedClient, driver:JoinHandle<()> }
-impl Drop for Session { fn drop(&mut self) { self.driver.abort(); } }
+struct Session {
+    db: ManagedClient,
+    driver: JoinHandle<()>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
 impl Session {
-    async fn open(e:Endpoint<'_>) -> Result<Self,Error> {
-        let (db, driver)=tokio::time::timeout(Duration::from_secs(5),connect(e.url)).await.map_err(|_|Error::Session)?.map_err(|_|Error::Session)?;
-        let s=Self{db,driver:tokio::spawn(async move {let _=driver.await;})};
+    async fn open(e: Endpoint<'_>) -> Result<Self, Error> {
+        let (db, driver) = tokio::time::timeout(Duration::from_secs(5), connect(e.url))
+            .await
+            .map_err(|_| Error::Session)?
+            .map_err(|_| Error::Session)?;
+        let s = Self {
+            db,
+            driver: tokio::spawn(async move {
+                let _ = driver.await;
+            }),
+        };
         let row=s.db.client().query_one("SELECT current_database()::text=$1 AND current_user::text=$2 AND session_user=current_user AND current_schema()::text=$3 AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) AND ($4::text IS NULL OR shobj_description(d.oid,'pg_database')=$4) FROM pg_catalog.pg_roles JOIN pg_catalog.pg_database d ON d.datname=current_database() WHERE rolname=current_user",
             &[&e.database,&e.role,&e.schema,&e.database_comment]).await.map_err(|_|Error::Identity)?;
-        if row.try_get::<_,bool>(0).ok()!=Some(true) { return Err(Error::Identity); }
-        s.db.client().query_one("SELECT set_config('search_path',format('pg_catalog,%I',$1::text),false)",&[&e.schema]).await.map_err(|_|Error::Identity)?;
+        if row.try_get::<_, bool>(0).ok() != Some(true) {
+            return Err(Error::Identity);
+        }
+        s.db.client()
+            .query_one(
+                "SELECT set_config('search_path',format('pg_catalog,%I',$1::text),false)",
+                &[&e.schema],
+            )
+            .await
+            .map_err(|_| Error::Identity)?;
         Ok(s)
     }
 }
