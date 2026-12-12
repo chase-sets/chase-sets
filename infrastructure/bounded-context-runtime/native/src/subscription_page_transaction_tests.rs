@@ -171,9 +171,13 @@ impl SubscriptionStreamTarget<Row> for Target {
 impl SubscriptionBatchTarget<Row> for Target {
     async fn blocked_streams(
         &mut self,
+        statement: &'static str,
         _: &str,
         streams: &[&str],
     ) -> Result<HashSet<String>, Self::Error> {
+        assert_eq!(statement, SELECT_BLOCKED_STREAMS);
+        let unique: HashSet<_> = streams.iter().collect();
+        assert_eq!(unique.len(), streams.len(), "stream IDs are deduplicated");
         self.log("blocked?");
         Ok(streams
             .iter()
@@ -181,7 +185,13 @@ impl SubscriptionBatchTarget<Row> for Target {
             .map(|s| s.to_string())
             .collect())
     }
-    async fn defer(&mut self, _: &str, event: ApplicationEvent<'_>) -> Result<(), Self::Error> {
+    async fn defer(
+        &mut self,
+        statement: &'static str,
+        _: &str,
+        event: ApplicationEvent<'_>,
+    ) -> Result<(), Self::Error> {
+        assert_eq!(statement, crate::subscription_stream::DEFER);
         self.log(format!("defer {}", event.id));
         self.tx
             .as_mut()

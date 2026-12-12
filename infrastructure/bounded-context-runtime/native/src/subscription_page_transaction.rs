@@ -5,20 +5,32 @@ use crate::{
     ApplicationReply, ApplySubscriptionPageError, ApplySubscriptionPageSettings,
     MatchedSubscriptionEventError, SubscriptionErrorPolicy, SubscriptionEvent,
     SubscriptionHandlerFailure, SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
-    SubscriptionPageTarget, claim_subscription_application,
+    SubscriptionPageTarget, claim_subscription_application, subscription_stream::DEFER,
 };
+
+/// Same statement as the incumbent `loadProjectionBlockedStreamsForBatch`.
+/// `$2` is a deduplicated `text[]` of stream IDs.
+pub(crate) const SELECT_BLOCKED_STREAMS: &str = r#"SELECT stream_id
+FROM event_projection_blocked_streams
+WHERE projection_key = $1
+  AND stream_id = ANY($2::text[])
+  AND state IN ('blocked', 'retrying')"#;
 
 /// Page-specific operations use the same target session as begin, ledger and
 /// commit. The blocked-stream snapshot includes both blocked and retrying rows.
 /// During individual fallback the stream operations are independently durable.
+/// The runtime owns both stream statements; targets execute them as given
+/// (`defer` binds `$1` key, `$2` stream, `$3` position, `$4` version).
 pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
     fn blocked_streams(
         &mut self,
+        statement: &'static str,
         key: &str,
         streams: &[&str],
     ) -> impl Future<Output = Result<HashSet<String>, Self::Error>>;
     fn defer(
         &mut self,
+        statement: &'static str,
         key: &str,
         event: ApplicationEvent<'_>,
     ) -> impl Future<Output = Result<(), Self::Error>>;
@@ -61,7 +73,7 @@ pub(crate) async fn defer_known_if_blocked<T: SubscriptionEvent, D: Subscription
     use MatchedSubscriptionEventError::{LeaseLost, ReadBlockedStream, RecordDeferred};
     let event = row.application_identity();
     let blocked = db
-        .blocked_streams(key, &[event.stream_id])
+        .blocked_streams(SELECT_BLOCKED_STREAMS, key, &[event.stream_id])
         .await
         .map_err(ReadBlockedStream)?;
     if !active() {
@@ -70,7 +82,7 @@ pub(crate) async fn defer_known_if_blocked<T: SubscriptionEvent, D: Subscription
     if !blocked.contains(event.stream_id) {
         return Ok(false);
     }
-    db.defer(key, event).await.map_err(RecordDeferred)?;
+    db.defer(DEFER, key, event).await.map_err(RecordDeferred)?;
     if !active() {
         return Err(LeaseLost);
     }
@@ -112,11 +124,15 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         }
         let blocked =
             if settings.policy == SubscriptionErrorPolicy::StrictPerStream && !rows.is_empty() {
+                let mut seen = HashSet::new();
                 let streams: Vec<_> = rows
                     .iter()
                     .map(|(_, r)| r.application_identity().stream_id)
+                    .filter(|stream| seen.insert(*stream))
                     .collect();
-                db.blocked_streams(key, &streams).await.map_err(Streams)?
+                db.blocked_streams(SELECT_BLOCKED_STREAMS, key, &streams)
+                    .await
+                    .map_err(Streams)?
             } else {
                 HashSet::new()
             };
@@ -125,7 +141,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             check(active)?;
             let event = row.application_identity();
             if blocked.contains(event.stream_id) {
-                db.defer(key, event).await.map_err(Defer)?;
+                db.defer(DEFER, key, event).await.map_err(Defer)?;
             } else {
                 eligible.push((index, row));
             }

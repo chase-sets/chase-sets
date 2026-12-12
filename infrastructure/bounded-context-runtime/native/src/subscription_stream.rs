@@ -18,7 +18,7 @@ WHERE projection_key = $1
   AND stream_id = $2
   AND state IN ('blocked', 'retrying')"#;
 
-const DEFER: &str = r#"INSERT INTO event_projection_blocked_streams (
+pub(crate) const DEFER: &str = r#"INSERT INTO event_projection_blocked_streams (
     projection_key,
     stream_id,
     first_blocked_global_position,
