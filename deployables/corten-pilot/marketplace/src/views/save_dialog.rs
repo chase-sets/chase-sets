@@ -55,7 +55,7 @@ pub fn SaveDialog<'a>(
                     id={SaveToListId}
                     aria-labelledby={TITLE}
                     open={input.is_some()}
-                    on:connect={corten_ui::dialog::modal(target)}
+                    on:connect={corten_ui::dialog::modal(target, signal)}
                 >
                     <div class={Head}>
                         <h2 class={Title} id={TITLE}>{t.saved_sheet_title()}</h2>

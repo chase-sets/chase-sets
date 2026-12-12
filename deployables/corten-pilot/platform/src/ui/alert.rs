@@ -1,4 +1,4 @@
-// corten ui 0.1.0: alert 2b28dbc9d44739bc
+// corten ui 0.3.0: alert cbd91e49d025b838
 //! A message the page calls out. Its heading and text are yours (`<h2>` to `<h6>` or `<strong>`,
 //! then `<p>`, or an `<ol>` or `<ul>` for reasons or steps, spaced and colored as a paragraph
 //! is). Its role follows its variant, so a screen reader interrupts the user only for what needs
@@ -36,7 +36,7 @@
 //!
 //! ```rust,ignore
 //! let said = refs();
-//! <dialog on:connect={dialog::modal(target)} on:corten:error={dialog::failed(event, target, said)}>
+//! <dialog on:connect={dialog::modal(target, signal)} on:corten:error={dialog::failed(event, target, said)}>
 //!     <FailedAlert said={said} emphasis={AlertEmphasis::Soft}>
 //!         <p>{t.not_saved()}</p>
 //!     </FailedAlert>

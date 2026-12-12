@@ -473,7 +473,7 @@ fn ReportAction<'a>(
                     class={Dialog}
                     aria-labelledby={&heading}
                     open={refused.is_some() || locked.is_some()}
-                    on:connect={corten_ui::dialog::modal(target)}
+                    on:connect={corten_ui::dialog::modal(target, signal)}
                 >
                     <div class={DialogHead}>
                         <h3 id={&heading} class={CardTitle}>{t.report_title()}</h3>

@@ -396,7 +396,7 @@ fn AddressCard<'a>(
                 class={Dialog}
                 aria-labelledby={&update_title}
                 open={open}
-                on:connect={corten_ui::dialog::modal(target)}
+                on:connect={corten_ui::dialog::modal(target, signal)}
             >
                 <div class={DialogHead}>
                     <h3 id={&update_title} class={PartTitle}>{t.page_update_address()}</h3>
