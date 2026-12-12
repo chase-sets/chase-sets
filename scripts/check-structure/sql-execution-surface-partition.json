@@ -229,6 +229,7 @@
     "bounded-contexts/discovery/features/item-detail/read-model/item-page-reader-views.ts",
     "bounded-contexts/discovery/features/item-detail/read-model/projection.ts",
     "bounded-contexts/discovery/features/item-detail/read-model/queries.ts",
+    "bounded-contexts/discovery/features/item-detail/read-model/seller-overlay-parity.test-support.ts",
     "bounded-contexts/discovery/features/product-alerts/api/runtime.ts",
     "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-projector.ts",
     "bounded-contexts/discovery/features/product-alerts/read-model/product-alert-list-parity.test-support.ts",
