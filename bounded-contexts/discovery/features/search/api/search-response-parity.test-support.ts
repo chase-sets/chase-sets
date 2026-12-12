@@ -34,7 +34,9 @@ export function phaseOf(sql: string): Phase {
   if (sql.startsWith("SELECT COUNT(*) AS count")) return "count";
   if (sql.startsWith("WITH startable_listing AS")) return "market";
   if (sql.startsWith("SELECT * FROM ( SELECT 'field'::text AS kind,")) return "facet-summary";
-  if (sql.startsWith("WITH facet_values AS")) return "facet-value";
+  if (sql.startsWith("WITH facet_values AS") || sql.startsWith("WITH catalog_options AS MATERIALIZED (")) {
+    return "facet-value";
+  }
   if (sql.startsWith("SELECT category_slug AS slug,")) return "categories";
   assert(sql.startsWith("SELECT ") && sql.includes(" ORDER BY ") && sql.includes(" LIMIT "), sql);
   if (sql.includes(" AND card_number = $")) return "point";

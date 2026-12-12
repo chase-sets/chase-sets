@@ -178,7 +178,8 @@ export function verifySearchReplay(
           : original;
     assert.equal(sql, expected);
     assert.deepEqual(statement.bindings, read.statement.bindings);
-    assert(/^(?:SELECT |WITH (?:startable_listing|facet_values) AS )/.test(sql) && !/[;]|--|\/\*/.test(sql));
+    assert(/^(?:SELECT |WITH (?:startable_listing AS |facet_values AS |catalog_options AS MATERIALIZED \())/.test(sql));
+    assert(!/[;]|--|\/\*/.test(sql));
     // Only release statements when the entire trace has been checked.
     return { ...read, statement };
   });

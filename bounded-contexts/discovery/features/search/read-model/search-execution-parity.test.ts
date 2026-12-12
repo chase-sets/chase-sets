@@ -1219,6 +1219,31 @@ it.skipIf(!binary)("replays Rust search reads and rejects rows that changed", as
   expect(compared.response).toMatchObject({ count: 0, total: 0, retrievalMode: "lexical" });
   assert.deepEqual(same.calls.slice(phases.length), same.calls.slice(0, phases.length));
 
+  const constrained = fixture(
+    "market-constrained dimension replay",
+    {},
+    {
+      rows: {
+        ...data,
+        list: [],
+        count: "0",
+        facetSummaries: [facet("dimension", "form", "Form")],
+        facetValues: [{ kind: "dimension", id: "form", rows: [{ id: "raw", label: "Raw", count: 0 }] }],
+      },
+    },
+  );
+  const constrainedCalls: Trace[] = [];
+  const constrainedResult = await compareDatabaseSearchResponse(
+    executable,
+    "marketActivity=any&dimension.form=raw&sort=price_asc&limit=1&includeTotal=true",
+    recordingDb(constrained, constrainedCalls, [], new Error("unexpected dimension error")),
+  );
+  assert.deepEqual(constrainedResult.phases, ["count", "list", "facet-summary", "facet-value", "categories"]);
+  assert.deepEqual(
+    constrainedCalls.slice(constrainedResult.phases.length),
+    constrainedCalls.slice(0, constrainedResult.phases.length),
+  );
+
   const changed = fixtureReader(true);
   await assert.rejects(compareDatabaseSearchResponse(executable, rawQuery, changed.reader), (error: unknown) => {
     assert(error instanceof assert.AssertionError);
