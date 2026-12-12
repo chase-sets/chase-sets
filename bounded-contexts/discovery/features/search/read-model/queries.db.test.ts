@@ -19,8 +19,10 @@ import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
 import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
+import { installSimilarItemsReaderView } from "./similar-items-reader-views";
 import suggestionParity from "./suggestion-parity.fixture.json";
 import { readRustSuggestions } from "./suggestion-parity.test-support";
+import { installDiscoverySuggestionReaderView } from "./suggestion-reader-view";
 import { suggestDiscoveryItems } from "./suggestions";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
@@ -305,6 +307,46 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
     },
     nativeParityExecutable ? 120_000 : undefined,
   );
+
+  it("keeps both reader views on the live search generation across two consecutive rebuilds", async () => {
+    const { id, title } = SEED_ITEMS[0];
+    await withPgTransaction(pool, async (db) => {
+      await installDiscoverySuggestionReaderView(db);
+      await installSimilarItemsReaderView(db);
+      await db.query(
+        `INSERT INTO discovery_search_catalog_items (catalog_item_id, title, status, updated_at)
+         VALUES ($1, $2, 'active', '2026-07-23T01:00:00.000Z')`,
+        [id, title],
+      );
+    });
+    try {
+      for (const [previous, current] of [
+        [title, "First Card"],
+        ["First Card", "Second Card"],
+      ] as const) {
+        await pool.query("UPDATE discovery_search_catalog_items SET title = $1 WHERE catalog_item_id = $2", [
+          current,
+          id,
+        ]);
+        await withPgTransaction(pool, (db) => rebuildDiscoverySearchIndex(db));
+        const { rows } = await pool.query(
+          `SELECT live.title, retired.title AS retired, related.title AS similar, suggestion.title AS suggestion
+           FROM public.discovery_search_items AS live
+           JOIN public.discovery_search_items_rebuild AS retired USING (catalog_item_id)
+           JOIN public.discovery_similar_items_reader AS related USING (catalog_item_id)
+           JOIN public.discovery_suggestion_items AS suggestion USING (catalog_item_id)
+           WHERE catalog_item_id = $1`,
+          [id],
+        );
+        expect(rows).toEqual([{ title: current, retired: previous, similar: current, suggestion: current }]);
+      }
+    } finally {
+      await pool.query("DROP VIEW public.discovery_similar_items_reader, public.discovery_suggestion_items");
+      await pool.query("DELETE FROM discovery_search_catalog_items WHERE catalog_item_id = $1", [id]);
+      await pool.query("DELETE FROM discovery_search_item_identity_terms WHERE catalog_item_id = $1", [id]);
+      await seedItems();
+    }
+  });
 
   async function exerciseRebuild(
     assertRead: (samples: readonly { path: string; response: unknown }[]) => Promise<void>,
