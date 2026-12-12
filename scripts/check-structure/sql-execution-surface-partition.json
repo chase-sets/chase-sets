@@ -243,6 +243,7 @@
     "bounded-contexts/discovery/features/search/read-model/queries.ts",
     "bounded-contexts/discovery/features/search/read-model/relevance-evaluation.ts",
     "bounded-contexts/discovery/features/search/read-model/search-lexical-parity.test-support.ts",
+    "bounded-contexts/discovery/features/search/read-model/search-response-postgres.test-support.ts",
     "bounded-contexts/discovery/features/search/read-model/similar-items-parity.test-support.ts",
     "bounded-contexts/discovery/features/search/read-model/similar-items-reader-views.ts",
     "bounded-contexts/discovery/features/search/read-model/similar-items.ts",
