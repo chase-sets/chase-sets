@@ -57,6 +57,10 @@ export const managedPostgresCaSecretKey = "managed-postgres-ca.crt";
 export const managedPostgresCaItemPath = "ca.crt";
 export const managedPostgresCaMountPath = "/var/run/secrets/chase-sets/managed-postgres";
 export const managedPostgresCaDigestAnnotation = "chase-sets.com/managed-postgres-ca-sha256";
+// The staging worker ScaledObject's own connection value. KEDA's pgx client opens it from the
+// KEDA operator, so it names the CA path mounted there and omits the Node-only uselibpqcompat
+// parameter; the application keeps reading PLATFORM_WORK_SIGNAL_DATABASE_URL.
+export const platformWorkSignalScalerDatabaseUrlKey = "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL";
 
 // Exported so scripts/platform-compose-ingress.mjs (the CI compose
 // boot+smoke job's ingress stand-in) routes requests by the exact same path
@@ -175,6 +179,25 @@ export const doksStagingWorkerAutoscaling = {
       },
     },
   ],
+};
+
+// Staging enables the ScaledObject, so only staging renders the scaler's connection value onto the
+// worker, where KEDA resolves connectionFromEnv. Previews and production never carry it.
+export const doksStagingWorkerScalerEnv = [
+  {
+    name: platformWorkSignalScalerDatabaseUrlKey,
+    secret: true,
+    secretKey: platformWorkSignalScalerDatabaseUrlKey,
+  },
+];
+
+export const doksStagingWorkerScalerAutoscaling = {
+  ...doksStagingWorkerAutoscaling,
+  enabled: true,
+  triggers: doksStagingWorkerAutoscaling.triggers.map((trigger) => ({
+    ...trigger,
+    metadata: { ...trigger.metadata, connectionFromEnv: platformWorkSignalScalerDatabaseUrlKey },
+  })),
 };
 
 const rolloutEligibleComponents = new Set(["platform-api"]);
@@ -378,6 +401,15 @@ export function buildPlatformHelmValues(options = {}) {
         ...stagingApiEnv,
       ],
     };
+    components["platform-worker"] = {
+      ...components["platform-worker"],
+      env: [
+        ...(components["platform-worker"].env ?? []).filter(
+          (entry) => !doksStagingWorkerScalerEnv.some((scalerEntry) => scalerEntry.name === entry.name),
+        ),
+        ...doksStagingWorkerScalerEnv,
+      ],
+    };
   }
   const digest = options.managedPostgresCaSha256 ?? "";
   if (digest && !/^[0-9a-f]{64}$/.test(digest)) {
@@ -408,6 +440,7 @@ export function isDatabaseSecretKey(value) {
     value === "PLATFORM_CONTROL_DATABASE_URL" ||
     value === "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL" ||
     value === "PLATFORM_WORK_SIGNAL_DATABASE_URL" ||
+    value === platformWorkSignalScalerDatabaseUrlKey ||
     /^(?:BOOTSTRAP_)?DATABASE_URL_[A-Z0-9_]+(?:_WAITER)?$/.test(value) ||
     /^WORKER_LISTENER_DATABASE_URL_[A-Z0-9_]+$/.test(value)
   );
@@ -469,10 +502,9 @@ export function buildPlatformHelmStagingValues(options = {}) {
         env: stagingApiValues.components["platform-api"].env,
       },
       "platform-worker": {
-        autoscaling: {
-          ...doksStagingWorkerAutoscaling,
-          enabled: true,
-        },
+        autoscaling: doksStagingWorkerScalerAutoscaling,
+        // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
+        env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,
       },
     },

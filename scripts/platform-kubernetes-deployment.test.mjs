@@ -2159,7 +2159,11 @@ describe("platform Kubernetes deployment", () => {
     expect(stagingValues).toContain("  platform-worker:");
     expect(stagingValues).toContain("    autoscaling:");
     expect(stagingValues).toContain("      enabled: true");
-    expect(stagingValues).toContain('connectionFromEnv: "PLATFORM_WORK_SIGNAL_DATABASE_URL"');
+    // KEDA reads its own verify-full value (KEDA-mounted CA, no Node-only parameter); the base keeps the app value.
+    expect(stagingValues).toContain('connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"');
+    expect(stagingValues).not.toContain('connectionFromEnv: "PLATFORM_WORK_SIGNAL_DATABASE_URL"');
+    expect(baseWorker).toContain('connectionFromEnv: "PLATFORM_WORK_SIGNAL_DATABASE_URL"');
+    expect(chartValues).not.toContain("PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL");
     expect(stagingValues).toContain("platform_projection_wake_intents");
     expect(stagingValues).toContain("state IN ('queued', 'failed')");
 
