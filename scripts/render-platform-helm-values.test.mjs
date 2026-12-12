@@ -17,7 +17,9 @@ import {
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
   doksStagingWorkerEnvOverrides,
+  doksStagingWorkerScalerAutoscaling,
   platformHelmComponentName,
+  platformWorkSignalScalerDatabaseUrlKey,
   platformHelmFullname,
   previewWildcardTlsSecretName,
   syncPlatformHelmValues,
@@ -439,9 +441,10 @@ describe("render platform Helm values", () => {
     for (const [name, value] of catalogOverrides) {
       expect(productionValuesFile).toContain(`    ${name}: "${value}"\n`);
     }
-    const stagingWithoutInheritedApiEnv = structuredClone(staging);
-    delete stagingWithoutInheritedApiEnv.components["platform-api"].env;
-    expect(JSON.stringify(stagingWithoutInheritedApiEnv)).not.toContain("CATALOG_INTEGRATION_");
+    const stagingWithoutInheritedEnv = structuredClone(staging);
+    delete stagingWithoutInheritedEnv.components["platform-api"].env;
+    delete stagingWithoutInheritedEnv.components["platform-worker"].env;
+    expect(JSON.stringify(stagingWithoutInheritedEnv)).not.toContain("CATALOG_INTEGRATION_");
   });
 
   it("keeps schema bootstrap on dedicated direct database secret keys", () => {
@@ -620,7 +623,21 @@ describe("render platform Helm values", () => {
 
     expect(baselineAutoscaling).toEqual(doksStagingWorkerAutoscaling);
     expect(baselineAutoscaling.enabled).toBe(false);
-    expect(stagingAutoscaling).toEqual({ ...doksStagingWorkerAutoscaling, enabled: true });
+    expect(baselineAutoscaling.triggers[0].metadata.connectionFromEnv).toBe("PLATFORM_WORK_SIGNAL_DATABASE_URL");
+    expect(stagingAutoscaling).toEqual(doksStagingWorkerScalerAutoscaling);
+    expect(stagingAutoscaling).toEqual({
+      ...doksStagingWorkerAutoscaling,
+      enabled: true,
+      triggers: [
+        {
+          ...doksStagingWorkerAutoscaling.triggers[0],
+          metadata: {
+            ...doksStagingWorkerAutoscaling.triggers[0].metadata,
+            connectionFromEnv: platformWorkSignalScalerDatabaseUrlKey,
+          },
+        },
+      ],
+    });
     expect(stagingAutoscaling.minReplicaCount).toBe(1);
     expect(stagingAutoscaling.maxReplicaCount).toBe(4);
     expect(stagingAutoscaling.pollingInterval).toBe(15);
@@ -628,7 +645,7 @@ describe("render platform Helm values", () => {
     expect(stagingAutoscaling.triggers[0]).toEqual({
       type: "postgresql",
       metadata: {
-        connectionFromEnv: "PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL",
         query: expect.stringContaining("platform_projection_wake_intents"),
         targetQueryValue: "1",
         activationTargetQueryValue: "0",
@@ -642,6 +659,24 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("kind: ScaledObject");
     expect(scaledObjectTemplate).toContain("scaleTargetRef:");
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
+  });
+
+  it("renders the scaler connection value onto the staging worker only", () => {
+    const baselineWorker = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
+    const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
+    const scalerEntry = {
+      name: platformWorkSignalScalerDatabaseUrlKey,
+      secret: true,
+      secretKey: platformWorkSignalScalerDatabaseUrlKey,
+    };
+
+    // The overlay replaces the worker env list, so it keeps every base entry and adds the scaler value.
+    expect(stagingWorker.env).toEqual([...baselineWorker.env, scalerEntry]);
+    expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
+    expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
+    expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
+    expect(readChartFiles(["values.production.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
+    expect(componentUsesDatabaseSecret({ ...baselineWorker, env: stagingWorker.env })).toBe(true);
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {

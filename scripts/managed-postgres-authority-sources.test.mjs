@@ -903,6 +903,16 @@ function applyTerraformProviderCacheStepInsertions(record) {
   return applyStepInsertions(record, reviewedTerraformProviderCacheStepInsertions);
 }
 
+// #11747: KEDA CA reconciliation follows each staging CA trust step; no grant moves to the new steps.
+const reviewedKedaManagedPostgresCaStepInsertions = [
+  { file: workflowPath, jobId: "reconcile-managed-postgres-ca-staging", position: 9 },
+  { file: workflowPath, jobId: "deploy-staging", position: 37 },
+];
+
+function applyKedaManagedPostgresCaStepInsertions(record) {
+  return applyStepInsertions(record, reviewedKedaManagedPostgresCaStepInsertions);
+}
+
 function applyStepInsertions(record, insertions) {
   return insertions.reduce((current, insertion) => {
     if (current.file !== insertion.file || current.jobId !== insertion.jobId) return current;
@@ -1360,7 +1370,8 @@ describe("managed Postgres authority source generator", () => {
         )
         .concat(cortenPilotImagesJobDelta)
         .concat(postgresConvergencePreflightDelta)
-        .concat(discoveryImagePublisherDelta),
+        .concat(discoveryImagePublisherDelta)
+        .map(applyKedaManagedPostgresCaStepInsertions),
     };
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
