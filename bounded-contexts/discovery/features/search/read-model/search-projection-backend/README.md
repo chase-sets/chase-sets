@@ -24,6 +24,13 @@ These are refusals, not repairs of history. The TypeScript handler may throw, se
 - An expanded relationship needs string `referenceId` and `relationshipType`. A dangling string ID still contributes its edge label. For a known `localized_text` definition, a `values` container must be an object or array with string truthy translations. Other fields enumerate truthy entries in JavaScript order and stringify them for text. A null container or a non-string reached by the facet's search for its first nonblank label is refused. Later non-string JSON entries can still contribute text. The planner's inherited-member and string-conversion refusals also apply here.
 - Weighted aliases with non-null, non-string hashes or unknown base weights are refused rather than relying on JS object identity or an undefined bucket. Missing and null hashes are separate keys. Text-only entries still contribute to embedding; disabled aliases bypass weighting and term collection, not embedding.
 
+### Adversarial JSON shapes refused; settle by stored-data census before cutover
+
+The raw Catalog field-value API accepts these shapes, but no known producer (UI, MCP, seeds, provider syncs) sends them. This unwired crate refuses them on purpose rather than reproduce the incumbent's coercion. The incumbent outputs below were recorded by review through the real Catalog PUT route, aggregate decision and Discovery handler.
+
+- An object-valued `defaultLocale` beside a `values` container, for example `{"defaultLocale":{"toString":"x"},"values":["Foil"]}` on a filterable or unfiltered JSON field. TypeScript never reads the default key during ordinary enumeration. It emits text `Foil`, facet `foil` and an embedding hash with prefix `f7315dbb`. Rust refuses with `InvalidPayload("toString")`.
+- An object member inside `values` after the selected label, on a field whose reference resolves, for example `{"referenceId":"SÉT","values":["Foil",{"toString":"literal"}]}`. TypeScript stops label selection at `Foil` and takes text from the reference expansion. It emits the reference text, facet `foil` and an embedding hash with prefix `fe31e248`. Rust refuses with `InvalidPayload("toString")`. Without a resolved reference, TypeScript throws too.
+
 ## Document boundary
 
 Give `Mirrors::document` the item, the matching blueprint, active category rows, filterable definitions, the reference graph (roots plus four hops), the ordered active dimension-option join for that blueprint, container text rows in return order and the current alias switch. Preserve JSONB driver member order, not the event's original insertion order. Category deduplication can produce a separate guarded repair. Missing or archived items produce no upsert. Draft items have no identity terms.
@@ -31,6 +38,8 @@ Give `Mirrors::document` the item, the matching blueprint, active category rows,
 The document borrows scalar display/media identity and timestamp from the source and supplies serialized JSON binds, natural keys, facet sort metadata, eight English/simple A-D text inputs, the SHA-256 of the normalized embedding text, and active-item identity terms. Reference text visits each acyclic path; facets visit each ID once per root. The embedding uses English collation, NFKC and a shared 4,000-code-point description budget. Check ICU data against the target Node runtime before cutover.
 
 Before cutover, decide how to address an incumbent defect matched here for parity: a JSON field with `{"values":"😀"}` enumerates two UTF-16 units, not one character. Joining them with a space yields two replacement characters separated by a space in UTF-8 text and the embedding hash input. The facet selects the first nonblank unit and JSON escapes it as `\ud83d`. An emoji inside a values array stays intact.
+
+Before enabling the runner, census stored Catalog events for field values with an object-valued `defaultLocale` or object members inside `values`. Any hits must be matched or handled explicitly before cutover; see the adversarial shapes above.
 
 `content_text` supplies both product-content string binds for inserts and refreshes. The planner clamps each stored line weight; the container folds distinct nonblank strings into D regardless of that weight. There is no SQL ORDER BY on the contents read. Do not sort it or re-tokenize its already prepared simple text.
 

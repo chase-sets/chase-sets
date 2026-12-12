@@ -10,6 +10,8 @@ Payments' server-only `readGuestPaymentClaimability` reader supplies eligibility
 
 A **Payment** is the external charge workflow associated with one or more orders.
 
+**Provider-pending** means Payment creation was recorded before the provider request and no correlated outcome has been attached. The original Payment and wallet hold remain in place while recovery determines the outcome. A provider-session attachment publishes the Payment created fact; a proven rejection records failure without publishing that fact.
+
 ## Wallet Funding
 
 **Wallet Funding** is the card-to-prepaid funding capability, separate from order Payments and Settlement's internal balance accounting.
