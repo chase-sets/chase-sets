@@ -1,6 +1,6 @@
-# Discovery search projection planner
+# Discovery search projection backend
 
-Unwired. Decode the Catalog transport envelope into a `Plan` with a mirror identity, recorded time, typed write and refresh scope. The caller must supply the previous slug and category write outcome to resolve redirects. Build search documents separately from post-mutation mirror snapshots. This crate does not execute SQL, walk cascades, reset tables, run subscriptions or own checkpoints.
+Unwired. Decode the Catalog transport envelope into a `Plan` with a mirror identity, recorded time, typed write and refresh scope. Apply it on a caller-owned transaction. This crate does not open sessions, own leases, advance checkpoints, reset tables or select a worker.
 
 Created facts use their payload IDs. Display identity and aliases use `catalogItemId`; contents use the outer container pair for replacement and each eligible line's own identities for insertion. Other facts strip the exact stream prefix, including when the payload contains a competing ID. A category position is a signed bigint, not a JavaScript number.
 
@@ -43,10 +43,22 @@ Before enabling the runner, census stored Catalog events for field values with a
 
 `content_text` supplies both product-content string binds for inserts and refreshes. The planner clamps each stored line weight; the container folds distinct nonblank strings into D regardless of that weight. There is no SQL ORDER BY on the contents read. Do not sort it or re-tokenize its already prepared simple text.
 
-Cut C owns the actual reads (including option ordinality, active filtering and join order), mirror mutations, guarded deletion/repair/upsert, PostgreSQL `to_tsvector` and `setweight`, embedding retention on equal hashes, and identity-term replacement only after an applied upsert. SQL facet aggregation and tie-breaking are not projection-side sorts. Market signals and embedding generation are not document inputs.
+## Transaction boundary
+
+`apply::apply` issues fixed live-table queries on one transaction, including the pre-write slug lookup, guarded category mutation and post-mutation document reads. Reference expansion follows four edges in both directions. PostgreSQL weights the English and simple vectors, preserves embeddings only for equal hashes and owns the millisecond source guard. Only a successful document upsert replaces terms. Market columns are never overwritten. As in the incumbent, a missing contained item uses the caller's clock for its content refresh; present items use the source row timestamp.
+
+A structural fan-out visits one bounded site. Load and save its cursor via the caller's transaction under the checkpoint key, event ID and site ordinal in `event_projection_cascade_progress`. Each pass re-reads affected IDs, deduplicates and orders them as UTF-16, and refreshes at most 500 strictly after the saved ID. On `Partial`, commit the chunk and cursor together but leave the claim started and checkpoint pinned. On completion, the caller clears progress and completes the claim in the same transaction. Direct containing-product refreshes are one hop in return order, not a second bounded site.
+
+- Query replies, cursor records and target rows require named objects, never positional arrays. This includes affected item IDs, related reference IDs, returned container IDs and pre-write slug rows. A missing slug row means no redirect; a present row must have a string slug.
+- Option numbers and content weights bind as JavaScript numbers, including integral doubles and negative zero. A manually constructed plan with a non-finite bind is refused, not written as null. Contained-item text refusals propagate on insertion and refresh, separately from document refusals. Any error, including cursor persistence, must roll back the transaction. No retry, quarantine or ambiguous-commit decision belongs to this layer.
+- The disposable example additionally refuses malformed or oversized frames (8 MiB including newline), positional input, invalid plans, missing bind slots, missing cursor slots and mismatched statement counts. It distinguishes input, event decode, bind dictionary, row, cursor, clock, number, content, document and output errors. These protocol checks are not event policy.
 
 ## Differential checks
 
 The adjacent Vitest test invokes the real TypeScript handlers with a recording query port and checks the full handler roster. Its `handler-binds.ndjson` snapshot contains synthetic inputs and ordered mirror/redirect arguments. Rust unit tests consume that same file, project the typed plans into bind order and compare them. Refresh scopes and stale redirect decisions have separate controls. Regenerate with the focused Vitest test's snapshot update only after inspecting incumbent changes.
 
 The planner fixture returns an old slug, successful writes and no dependent rows. The companion `search-projection-document.test.ts` drives the real product-contents handler through a recording query port, supplies synthetic mirror rows and records `document-binds.ndjson`. Rust builds the content rows and compares all 35 item binds (including JSON bytes), category repair and term arguments. These are not database, cascade or replay proofs.
+
+The opt-in `search-projection-transaction.db.test.ts` requires all of `DISCOVERY_SEARCH_TX_PARITY_URL`, `DISCOVERY_SEARCH_TX_PARITY_MARKER` and `DISCOVERY_SEARCH_TX_PARITY_BINARY` (absolute `search_projection_replay` example). Use only a fresh disposable PG18 database and non-superuser owner both named `search_projection_parity`, on literal IPv4 loopback and a non-default port. Preinstall vector and pg_trgm and set the database comment externally to `search-projection-parity:` plus the fresh 64-hex marker. The URL uses `postgresql` and an independent 64-hex password.
+
+The TypeScript subscription records statement dictionaries. The example has no database credentials and emits fixed SQL and indices, never row values. The fixture checks SQL and bind order before executing each query in the other schema, returning only that schema's results to Rust. Both sides use the real subscription controller, ledger and checkpoints. This covers replay and incumbent handback, not generation reset, connector authority, production grants or cutover.
