@@ -1,0 +1,526 @@
+use super::*;
+use crate::*;
+use std::{
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
+struct Row {
+    id: String,
+    position: i64,
+    stream: &'static str,
+}
+impl SubscriptionEvent for Row {
+    fn application_identity(&self) -> ApplicationEvent<'_> {
+        ApplicationEvent {
+            id: &self.id,
+            global_position: self.position,
+            stream_id: self.stream,
+            stream_version: self.position,
+            event_type: "Assigned",
+        }
+    }
+}
+fn rows(start: i64, streams: &[&'static str]) -> Vec<Row> {
+    streams
+        .iter()
+        .enumerate()
+        .map(|(i, stream)| {
+            let position = start + i as i64;
+            Row {
+                id: position.to_string(),
+                position,
+                stream,
+            }
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Store {
+    writes: Vec<i64>,
+    applied: HashSet<String>,
+    deferred: Vec<i64>,
+}
+#[derive(Default)]
+struct Target {
+    store: Store,
+    tx: Option<Store>,
+    blocked: HashSet<String>,
+    log: Vec<String>,
+    cursors: Vec<i64>,
+    page_error: Option<&'static str>,
+    individual_error: Option<&'static str>,
+    incomplete: Option<i64>,
+    ambiguous: bool,
+    rollback_fails: bool,
+}
+impl Target {
+    fn log(&mut self, msg: impl Into<String>) {
+        self.log.push(msg.into());
+    }
+    fn project(&mut self, row: &Row) -> SubscriptionHandlerProgress {
+        self.tx.as_mut().unwrap().writes.push(row.position);
+        if self.incomplete == Some(row.position) {
+            return SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 4 };
+        }
+        SubscriptionHandlerProgress::Complete {
+            output_global_positions: None,
+        }
+    }
+}
+impl SubscriptionApplicationTransaction<Row> for Target {
+    type Error = &'static str;
+    async fn begin(&mut self) -> Result<(), Self::Error> {
+        self.log("begin");
+        assert!(self.tx.replace(self.store.clone()).is_none());
+        Ok(())
+    }
+    async fn commit(&mut self) -> Result<(), Self::Error> {
+        self.log("commit");
+        self.store = self.tx.take().unwrap();
+        if self.ambiguous {
+            Err("lost commit reply")
+        } else {
+            Ok(())
+        }
+    }
+    async fn rollback(&mut self) -> Result<(), Self::Error> {
+        self.log("rollback");
+        if self.rollback_fails {
+            return Err("lost rollback reply");
+        }
+        self.tx.take();
+        Ok(())
+    }
+    async fn ledger(
+        &mut self,
+        op: ApplicationOperation<'_>,
+    ) -> Result<ApplicationReply, Self::Error> {
+        assert!(self.tx.is_some());
+        match op {
+            ApplicationOperation::Insert { event, .. } => {
+                self.log(format!("claim {}", event.id));
+                let new = !self.tx.as_ref().unwrap().applied.contains(event.id);
+                Ok(ApplicationReply::Status(new.then(|| "started".into())))
+            }
+            ApplicationOperation::Lock { event_id, .. } => {
+                self.log(format!("lock {event_id}"));
+                Ok(ApplicationReply::Status(Some("applied".into())))
+            }
+            ApplicationOperation::Complete {
+                event_id,
+                completion,
+                ..
+            } => {
+                self.log(format!("{} {event_id}", completion.status()));
+                if completion.status() == "applied" {
+                    self.tx.as_mut().unwrap().applied.insert(event_id.into());
+                }
+                Ok(ApplicationReply::Affected(1))
+            }
+            ApplicationOperation::ClearCascade { event_id, .. } => {
+                self.log(format!("clear {event_id}"));
+                Ok(ApplicationReply::Affected(0))
+            }
+            ApplicationOperation::Reclaim { .. } => unreachable!(),
+        }
+    }
+    async fn apply(&mut self, row: &Row) -> Result<SubscriptionHandlerProgress, Self::Error> {
+        self.log(format!("individual {}", row.id));
+        if row.position == 2
+            && let Some(e) = self.individual_error
+        {
+            return Err(e);
+        }
+        Ok(self.project(row))
+    }
+}
+impl SubscriptionStreamTarget<Row> for Target {
+    async fn read_blocked_stream(
+        &mut self,
+        _: &'static str,
+        key: &str,
+        stream: &str,
+    ) -> Result<Option<BlockedStreamRow>, Self::Error> {
+        assert!(self.tx.is_none());
+        Ok(self.blocked.contains(stream).then(|| BlockedStreamRow {
+            projection_key: key.into(),
+            stream_id: stream.into(),
+            first_blocked_global_position: 1,
+            first_blocked_stream_version: 1,
+            last_seen_global_position: 1,
+            deferred_event_count: 0,
+            state: "blocked".into(),
+        }))
+    }
+    async fn record_deferred(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &str,
+        pos: i64,
+        _: i64,
+    ) -> Result<(), Self::Error> {
+        assert!(self.tx.is_none());
+        self.log(format!("defer {pos}"));
+        self.store.deferred.push(pos);
+        Ok(())
+    }
+}
+impl SubscriptionBatchTarget<Row> for Target {
+    async fn blocked_streams(
+        &mut self,
+        _: &str,
+        streams: &[&str],
+    ) -> Result<HashSet<String>, Self::Error> {
+        self.log("blocked?");
+        Ok(streams
+            .iter()
+            .filter(|s| self.blocked.contains(**s))
+            .map(|s| s.to_string())
+            .collect())
+    }
+    async fn defer(&mut self, _: &str, event: ApplicationEvent<'_>) -> Result<(), Self::Error> {
+        self.log(format!("defer {}", event.id));
+        self.tx
+            .as_mut()
+            .unwrap_or(&mut self.store)
+            .deferred
+            .push(event.global_position);
+        Ok(())
+    }
+    async fn apply_in_page(
+        &mut self,
+        row: &Row,
+        _: bool,
+    ) -> Result<(SubscriptionHandlerProgress, bool), Self::Error> {
+        self.log(format!("page {}", row.id));
+        if row.position == 2
+            && let Some(e) = self.page_error
+        {
+            return Err(e);
+        }
+        Ok((self.project(row), false))
+    }
+}
+impl SubscriptionPoisonTarget<Row> for Target {
+    async fn upsert_poison_event(
+        &mut self,
+        _: &'static str,
+        _: SubscriptionPoison<'_>,
+        event: ApplicationEvent<'_>,
+    ) -> Result<(), Self::Error> {
+        assert!(self.tx.is_none());
+        self.log(format!("quarantine {}", event.id));
+        Ok(())
+    }
+    async fn upsert_poison_blocked_stream(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        stream: &str,
+        _: i64,
+        _: i64,
+    ) -> Result<(), Self::Error> {
+        self.log(format!("block {stream}"));
+        self.blocked.insert(stream.into());
+        Ok(())
+    }
+}
+impl SubscriptionPageTarget<Row> for Target {
+    async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Self::Error> {
+        assert!(self.tx.is_none(), "cursor used the projection transaction");
+        if let CheckpointOperation::Save(bind) = op {
+            self.log(format!("checkpoint {}", bind.global_position));
+            self.cursors.push(bind.global_position);
+        }
+        Ok(1)
+    }
+    async fn read_application_age_ms(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<f64>, Self::Error> {
+        unreachable!()
+    }
+}
+async fn run(
+    db: &mut Target,
+    start: i64,
+    events: Vec<Row>,
+    head: i64,
+) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<&'static str>> {
+    let page = prepare_subscription_replay(
+        "items:catalog:v3",
+        || true,
+        async |_, _| {
+            Ok::<_, ()>(Some(CheckpointRecoveryRow {
+                last_global_position: start,
+                recovery_global_position: Some(start),
+            }))
+        },
+        async |_, _, _| Ok(Some(head.to_string())),
+    )
+    .await
+    .unwrap()
+    .read_page(
+        SubscriptionPageSelection {
+            event_types: &["Assigned"],
+            stream_prefixes: &[],
+            limit: 100,
+        },
+        || true,
+        async |_, _, _| Ok::<_, ()>(Some(head.to_string())),
+        async |_| Ok(events),
+    )
+    .await
+    .unwrap();
+    page.apply_batched(
+        db,
+        ApplySubscriptionPageSettings {
+            lease: SubscriptionCheckpointLease {
+                projection: "items",
+                source_context: "catalog",
+                subscription_version: 3,
+                owner: "worker",
+                fencing_token: 1,
+            },
+            policy: SubscriptionErrorPolicy::StrictPerStream,
+            checkpoint_stride: 100.try_into().unwrap(),
+            settle_idle_checkpoints: true,
+            target_context: "discovery",
+            batch_bounded_cascades: false,
+            budget_escalation_ms: 1000.try_into().unwrap(),
+        },
+        &mut IdleCheckpointClock::default(),
+        || 0,
+        || true,
+        |r| r.stream != "unmatched",
+        |e| SubscriptionHandlerFailure {
+            kind: if *e == "bad" {
+                SubscriptionHandlerFailureKind::Permanent
+            } else {
+                SubscriptionHandlerFailureKind::Transient
+            },
+            message: e,
+            stack: None,
+        },
+    )
+    .await
+}
+fn ready<T>(future: impl Future<Output = T>) -> T {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        Poll::Pending => panic!("fake port unexpectedly pending"),
+    }
+}
+
+#[test]
+fn defers_then_claims_then_applies_and_completes_before_a_separate_cursor() {
+    let mut db = Target::default();
+    db.blocked.insert("blocked".into());
+    db.store.applied.insert("3".into());
+    let result = ready(run(
+        &mut db,
+        0,
+        rows(1, &["ok", "blocked", "ok", "unmatched", "ok"]),
+        5,
+    ))
+    .unwrap();
+    assert_eq!(
+        db.log,
+        [
+            "begin",
+            "blocked?",
+            "defer 2",
+            "claim 1",
+            "claim 3",
+            "lock 3",
+            "claim 5",
+            "page 1",
+            "page 5",
+            "applied 1",
+            "applied 5",
+            "commit",
+            "checkpoint 5"
+        ]
+    );
+    assert_eq!(
+        (result.processed, db.store.writes, db.store.deferred),
+        (5, vec![1, 5], vec![2])
+    );
+}
+
+#[test]
+fn transient_page_error_rolls_back_every_effect_before_fresh_individual_transactions() {
+    let mut db = Target {
+        page_error: Some("budget"),
+        ..Target::default()
+    };
+    db.blocked.insert("blocked".into());
+    let result = ready(run(&mut db, 0, rows(1, &["a", "b", "blocked"]), 3)).unwrap();
+    assert_eq!(
+        db.log,
+        [
+            "begin",
+            "blocked?",
+            "defer 3",
+            "claim 1",
+            "claim 2",
+            "page 1",
+            "page 2",
+            "rollback",
+            "begin",
+            "claim 1",
+            "individual 1",
+            "clear 1",
+            "applied 1",
+            "commit",
+            "begin",
+            "claim 2",
+            "individual 2",
+            "clear 2",
+            "applied 2",
+            "commit",
+            "defer 3",
+            "checkpoint 3"
+        ]
+    );
+    assert_eq!(
+        (db.store.writes, db.store.deferred, result.processed),
+        (vec![1, 2], vec![3], 3)
+    );
+}
+
+#[test]
+fn permanent_error_is_not_reexecuted_and_quarantines_before_later_stream_facts() {
+    let mut db = Target {
+        page_error: Some("bad"),
+        ..Target::default()
+    };
+    let result = ready(run(&mut db, 0, rows(1, &["a", "b", "b", "c"]), 4)).unwrap();
+    assert_eq!(
+        db.log,
+        [
+            "begin",
+            "blocked?",
+            "claim 1",
+            "claim 2",
+            "claim 3",
+            "claim 4",
+            "page 1",
+            "page 2",
+            "rollback",
+            "begin",
+            "claim 1",
+            "individual 1",
+            "clear 1",
+            "applied 1",
+            "commit",
+            "blocked?",
+            "begin",
+            "claim 2",
+            "poison 2",
+            "commit",
+            "quarantine 2",
+            "block b",
+            "defer 3",
+            "begin",
+            "claim 4",
+            "individual 4",
+            "clear 4",
+            "applied 4",
+            "commit",
+            "checkpoint 4"
+        ]
+    );
+    assert_eq!(
+        (db.store.writes, db.store.deferred, result.processed),
+        (vec![1, 4], vec![3], 4)
+    );
+}
+
+#[test]
+fn unresolved_individual_failure_can_checkpoint_only_the_prior_event() {
+    let mut db = Target {
+        page_error: Some("budget"),
+        individual_error: Some("retry"),
+        ..Target::default()
+    };
+    assert!(matches!(
+        ready(run(&mut db, 0, rows(1, &["a", "b", "c"]), 8)),
+        Err(ApplySubscriptionPageError::Event(_))
+    ));
+    assert_eq!(db.store.writes, [1]);
+    assert_eq!(db.cursors, [1]);
+    assert!(db.log.iter().any(|s| s == "transient 2"));
+}
+
+#[test]
+fn ambiguous_commit_and_unconfirmed_rollback_neither_count_nor_retry() {
+    let mut db = Target {
+        ambiguous: true,
+        ..Target::default()
+    };
+    assert_eq!(
+        ready(run(&mut db, 0, rows(1, &["a", "b"]), 2)),
+        Err(ApplySubscriptionPageError::PageTransaction(
+            PageTransactionError::CommitUnconfirmed("lost commit reply")
+        ))
+    );
+    assert_eq!(db.store.writes, [1, 2]);
+    assert!(db.cursors.is_empty());
+    assert_eq!(db.log.iter().filter(|s| *s == "begin").count(), 1);
+    let mut db = Target {
+        page_error: Some("bad"),
+        rollback_fails: true,
+        ..Target::default()
+    };
+    assert!(matches!(
+        ready(run(&mut db, 0, rows(1, &["a", "b"]), 2)),
+        Err(ApplySubscriptionPageError::PageTransaction(
+            PageTransactionError::Rollback { .. }
+        ))
+    ));
+    assert!(db.cursors.is_empty());
+    assert_eq!(db.log.last().unwrap(), "rollback");
+}
+
+#[test]
+fn partial_cascade_pins_cursor_and_suppresses_idle_tail() {
+    let mut db = Target {
+        incomplete: Some(2),
+        ..Target::default()
+    };
+    let r = ready(run(&mut db, 0, rows(1, &["a", "b"]), 8)).unwrap();
+    assert!(r.cascade_in_progress);
+    assert_eq!((r.processed, r.last_checkpointed_global_position), (5, 1));
+    assert_eq!(db.store.writes, [1, 2]);
+    assert_eq!(db.cursors, [1]);
+    let r = ready(run(&mut db, 1, rows(2, &["b"]), 8)).unwrap();
+    assert!(r.cascade_in_progress);
+    assert_eq!((r.processed, r.last_checkpointed_global_position), (4, 1));
+    assert_eq!(db.cursors, [1]);
+}
+
+#[test]
+fn full_page_does_not_advance_over_event_101() {
+    let mut db = Target::default();
+    assert_eq!(
+        ready(run(&mut db, 0, rows(1, &["a"; 101]), 101)),
+        Err(ApplySubscriptionPageError::InvalidPage)
+    );
+    assert!(db.log.is_empty());
+    let first = ready(run(&mut db, 0, rows(1, &["a"; 100]), 101)).unwrap();
+    assert_eq!(
+        (first.processed, first.last_checkpointed_global_position),
+        (100, 100)
+    );
+    assert_eq!(db.store.writes, (1..=100).collect::<Vec<_>>());
+    let second = ready(run(&mut db, 100, rows(101, &["a"]), 101)).unwrap();
+    assert_eq!(second.processed, 1);
+    assert_eq!(db.cursors, [100, 101]);
+    assert_eq!(db.log.iter().filter(|s| *s == "begin").count(), 2);
+}

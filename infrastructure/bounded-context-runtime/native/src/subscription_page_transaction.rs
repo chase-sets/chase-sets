@@ -1,0 +1,225 @@
+use std::{collections::HashSet, future::Future};
+
+use crate::{
+    ApplicationClaim, ApplicationError, ApplicationEvent, ApplicationLease, ApplicationOperation,
+    ApplicationReply, ApplySubscriptionPageError, ApplySubscriptionPageSettings,
+    MatchedSubscriptionEventError, SubscriptionErrorPolicy, SubscriptionEvent,
+    SubscriptionHandlerFailure, SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
+    SubscriptionPageTarget, claim_subscription_application,
+};
+
+/// Page-specific operations use the same target session as begin, ledger and
+/// commit. The blocked-stream snapshot includes both blocked and retrying rows.
+/// During individual fallback the stream operations are independently durable.
+pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
+    fn blocked_streams(
+        &mut self,
+        key: &str,
+        streams: &[&str],
+    ) -> impl Future<Output = Result<HashSet<String>, Self::Error>>;
+    fn defer(
+        &mut self,
+        key: &str,
+        event: ApplicationEvent<'_>,
+    ) -> impl Future<Output = Result<(), Self::Error>>;
+    /// Run only the handler. With a cascade controller, also report whether
+    /// it visited a site. Cleanup/ledger errors are not handler failures.
+    fn apply_in_page(
+        &mut self,
+        row: &T,
+        bounded_cascade: bool,
+    ) -> impl Future<Output = Result<(SubscriptionHandlerProgress, bool), Self::Error>>;
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum PageTransactionError<E> {
+    LeaseLost,
+    InvalidEvent,
+    Begin(E),
+    Streams(E),
+    Defer(E),
+    Ledger(ApplicationError<E>),
+    Handler { index: usize, error: E },
+    CascadeNeedsOwnTransaction,
+    CommitUnconfirmed(E),
+    Rollback { cause: Box<Self>, error: E },
+}
+
+pub(crate) enum PageOutcome<E> {
+    Committed { incomplete: Option<u64> },
+    Individual { known: Option<(usize, E)> },
+}
+
+/// The retained permanent failure does not bypass stream ordering: an
+/// earlier individual fallback may have just quarantined the same stream.
+pub(crate) async fn defer_known_if_blocked<T: SubscriptionEvent, D: SubscriptionBatchTarget<T>>(
+    db: &mut D,
+    key: &str,
+    row: &T,
+    active: &mut impl FnMut() -> bool,
+) -> Result<bool, MatchedSubscriptionEventError<D::Error>> {
+    use MatchedSubscriptionEventError::{LeaseLost, ReadBlockedStream, RecordDeferred};
+    let event = row.application_identity();
+    let blocked = db
+        .blocked_streams(key, &[event.stream_id])
+        .await
+        .map_err(ReadBlockedStream)?;
+    if !active() {
+        return Err(LeaseLost);
+    }
+    if !blocked.contains(event.stream_id) {
+        return Ok(false);
+    }
+    db.defer(key, event).await.map_err(RecordDeferred)?;
+    if !active() {
+        return Err(LeaseLost);
+    }
+    Ok(true)
+}
+
+pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarget<T>>(
+    db: &mut D,
+    key: &str,
+    events: &[T],
+    settings: ApplySubscriptionPageSettings<'_>,
+    active: &mut impl FnMut() -> bool,
+    matches: &mut impl FnMut(&T) -> bool,
+    classify: &mut impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
+) -> Result<PageOutcome<D::Error>, ApplySubscriptionPageError<D::Error>> {
+    use PageTransactionError::*;
+    let lease = ApplicationLease {
+        owner_id: settings.lease.owner,
+        fencing_token: settings.lease.fencing_token,
+    };
+    let single = events.len() == 1;
+    let bounded = single || settings.batch_bounded_cascades;
+    let check = |active: &mut dyn FnMut() -> bool| if active() { Ok(()) } else { Err(LeaseLost) };
+    check(active).map_err(ApplySubscriptionPageError::PageTransaction)?;
+    let result = async {
+        db.begin().await.map_err(Begin)?;
+        check(active)?;
+        let rows: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches(r))
+            .collect();
+        let mut ids = HashSet::new();
+        for (_, row) in &rows {
+            let event = row.application_identity();
+            if !event.valid_for_lease(key, lease) || !ids.insert(event.id) {
+                return Err(InvalidEvent);
+            }
+        }
+        let blocked =
+            if settings.policy == SubscriptionErrorPolicy::StrictPerStream && !rows.is_empty() {
+                let streams: Vec<_> = rows
+                    .iter()
+                    .map(|(_, r)| r.application_identity().stream_id)
+                    .collect();
+                db.blocked_streams(key, &streams).await.map_err(Streams)?
+            } else {
+                HashSet::new()
+            };
+        let mut eligible = Vec::new();
+        for (index, row) in rows {
+            check(active)?;
+            let event = row.application_identity();
+            if blocked.contains(event.stream_id) {
+                db.defer(key, event).await.map_err(Defer)?;
+            } else {
+                eligible.push((index, row));
+            }
+        }
+        let mut claimed = Vec::new();
+        for (index, row) in eligible {
+            if let ApplicationClaim::Claimed(claim) = claim_subscription_application(
+                key,
+                row.application_identity(),
+                lease,
+                &mut *active,
+                async |op| db.ledger(op).await,
+            )
+            .await
+            .map_err(Ledger)?
+            {
+                claimed.push((index, row, claim));
+            }
+        }
+        let mut complete = Vec::new();
+        let mut incomplete = None;
+        for (index, row, claim) in claimed {
+            check(active)?;
+            let (progress, visited) = db
+                .apply_in_page(row, bounded)
+                .await
+                .map_err(|error| Handler { index, error })?;
+            check(active)?;
+            match progress {
+                SubscriptionHandlerProgress::CascadeIncomplete { refreshed } if single => {
+                    incomplete = Some(refreshed)
+                }
+                SubscriptionHandlerProgress::CascadeIncomplete { .. } => {
+                    return Err(CascadeNeedsOwnTransaction);
+                }
+                SubscriptionHandlerProgress::Complete {
+                    output_global_positions,
+                } => {
+                    if bounded && (!settings.batch_bounded_cascades || visited) {
+                        let reply = db
+                            .ledger(ApplicationOperation::ClearCascade {
+                                key,
+                                event_id: row.application_identity().id,
+                            })
+                            .await
+                            .map_err(|e| Ledger(ApplicationError::Query(e)))?;
+                        if !matches!(reply, ApplicationReply::Affected(_)) {
+                            return Err(Ledger(ApplicationError::InvalidReply));
+                        }
+                    }
+                    complete.push((claim, output_global_positions));
+                }
+            }
+        }
+        for (claim, positions) in complete {
+            claim
+                .complete(positions.as_deref(), &mut *active, async |op| {
+                    db.ledger(op).await
+                })
+                .await
+                .map_err(Ledger)?;
+        }
+        check(active)?;
+        db.commit().await.map_err(CommitUnconfirmed)?;
+        Ok(PageOutcome::Committed { incomplete })
+    }
+    .await;
+    let cause = match result {
+        Ok(done) => return Ok(done),
+        Err(cause) => cause,
+    };
+    if let Err(error) = db.rollback().await {
+        return Err(ApplySubscriptionPageError::PageTransaction(Rollback {
+            cause: Box::new(cause),
+            error,
+        }));
+    }
+    let known = match cause {
+        Handler { index, error } => (settings.policy != SubscriptionErrorPolicy::GlobalStrict
+            && classify(&error).kind == SubscriptionHandlerFailureKind::Permanent)
+            .then_some((index, error)),
+        CascadeNeedsOwnTransaction => None,
+        Begin(ref e) | Streams(ref e) | Defer(ref e) | Ledger(ApplicationError::Query(ref e))
+            if settings.batch_bounded_cascades
+                && classify(e).kind
+                    == SubscriptionHandlerFailureKind::TransactionBudgetExceeded =>
+        {
+            None
+        }
+        other => return Err(ApplySubscriptionPageError::PageTransaction(other)),
+    };
+    Ok(PageOutcome::Individual { known })
+}
+
+#[cfg(test)]
+#[path = "subscription_page_transaction_tests.rs"]
+mod tests;

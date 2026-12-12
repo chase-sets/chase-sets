@@ -165,6 +165,7 @@ pub struct AppliedSubscriptionPage {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum ApplySubscriptionPageError<E> {
+    PageTransaction(crate::PageTransactionError<E>),
     LeaseLost,
     InvalidPage,
     InvalidCheckpointIdentity,
@@ -187,17 +188,140 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         clock: &mut IdleCheckpointClock,
         now_ms: impl FnMut() -> i64,
         mut lease_active: impl FnMut() -> bool,
+        should_apply: impl FnMut(&T) -> bool,
+        classify: impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
+    ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
+        self.validate(settings, lease_active())?;
+        self.individual_rows(
+            db,
+            settings,
+            clock,
+            now_ms,
+            lease_active,
+            should_apply,
+            classify,
+            async |_, db, row, lease, active| {
+                apply_matched_subscription_event(
+                    db,
+                    self.replay.key,
+                    row,
+                    settings.policy,
+                    lease,
+                    active,
+                )
+                .await
+            },
+        )
+        .await
+    }
+
+    /// Opt-in for projections, not reactions. A page larger than the checkpoint
+    /// stride still takes the ordinary individual path.
+    pub async fn apply_batched<D: crate::SubscriptionBatchTarget<T>>(
+        self,
+        db: &mut D,
+        settings: ApplySubscriptionPageSettings<'_>,
+        clock: &mut IdleCheckpointClock,
+        now_ms: impl FnMut() -> i64,
+        mut lease_active: impl FnMut() -> bool,
         mut should_apply: impl FnMut(&T) -> bool,
         mut classify: impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
     ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
-        use ApplySubscriptionPageError::{
-            Checkpoint, Event, InvalidCheckpointIdentity, InvalidPage, LeaseLost, Tail,
+        use crate::subscription_page_transaction::{
+            PageOutcome, attempt_page, defer_known_if_blocked,
         };
+        if self.events.len() > settings.checkpoint_stride.get() {
+            return self
+                .apply_individually(
+                    db,
+                    settings,
+                    clock,
+                    now_ms,
+                    lease_active,
+                    should_apply,
+                    classify,
+                )
+                .await;
+        }
+        self.validate(settings, lease_active())?;
+        let key = self.replay.key;
+        let start = self.replay.after_global_position();
+        let mut known = match attempt_page(
+            db,
+            key,
+            &self.events,
+            settings,
+            &mut lease_active,
+            &mut should_apply,
+            &mut classify,
+        )
+        .await?
+        {
+            PageOutcome::Committed { incomplete } => {
+                let (position, processed) = match incomplete {
+                    Some(refreshed) => (start, refreshed.max(1)),
+                    None => (
+                        self.events
+                            .last()
+                            .unwrap()
+                            .application_identity()
+                            .global_position,
+                        self.events.len() as u64,
+                    ),
+                };
+                return self
+                    .finish(
+                        db,
+                        settings,
+                        clock,
+                        now_ms,
+                        lease_active,
+                        position,
+                        start,
+                        processed,
+                        incomplete.is_some(),
+                    )
+                    .await;
+            }
+            PageOutcome::Individual { known } => known,
+        };
+        self.individual_rows(
+            db,
+            settings,
+            clock,
+            now_ms,
+            lease_active,
+            should_apply,
+            classify,
+            async |index, db, row, lease, mut active| {
+                if known.as_ref().is_some_and(|(i, _)| *i == index) {
+                    if defer_known_if_blocked(db, key, row, &mut active).await? {
+                        return Ok(MatchedSubscriptionEvent::Deferred);
+                    }
+                    let (_, err) = known.take().unwrap();
+                    return Err(MatchedSubscriptionEventError::Application(
+                        ApplySubscriptionEventError {
+                            cause: ApplySubscriptionEventCause::Handler(err),
+                            rollback_failure: None,
+                        },
+                    ));
+                }
+                apply_matched_subscription_event(db, key, row, settings.policy, lease, active).await
+            },
+        )
+        .await
+    }
 
+    fn validate<E>(
+        &self,
+        settings: ApplySubscriptionPageSettings<'_>,
+        active: bool,
+    ) -> Result<(), ApplySubscriptionPageError<E>> {
+        use ApplySubscriptionPageError::{InvalidCheckpointIdentity, InvalidPage, LeaseLost};
         let lease = settings.lease;
         let key = self.replay.key;
         let start = self.replay.after_global_position();
-        if !lease_active() {
+        if !active {
             return Err(LeaseLost);
         }
         if lease.writer(key, start).is_none() || settings.target_context.is_empty() {
@@ -215,23 +339,47 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             }
             preceding = position;
         }
+        Ok(())
+    }
 
-        let page_is_short = self.events.len() < limit;
+    async fn individual_rows<D: SubscriptionPageTarget<T>, A: FnMut() -> bool>(
+        &self,
+        db: &mut D,
+        settings: ApplySubscriptionPageSettings<'_>,
+        clock: &mut IdleCheckpointClock,
+        now_ms: impl FnMut() -> i64,
+        mut lease_active: A,
+        mut should_apply: impl FnMut(&T) -> bool,
+        mut classify: impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
+        mut apply: impl AsyncFnMut(
+            usize,
+            &mut D,
+            &T,
+            ApplicationLease<'_>,
+            &mut A,
+        ) -> Result<
+            MatchedSubscriptionEvent,
+            MatchedSubscriptionEventError<D::Error>,
+        >,
+    ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
+        use ApplySubscriptionPageError::{Checkpoint, Event, InvalidCheckpointIdentity, LeaseLost};
+        let start = self.replay.after_global_position();
+        let key = self.replay.key;
+        let lease = settings.lease;
         let mut position = start;
         let mut checkpointed = start;
         let mut processed = 0u64;
         let mut since_checkpoint = 0;
         let mut cascade_in_progress = false;
-        for row in &self.events {
+        for (index, row) in self.events.iter().enumerate() {
             if !lease_active() {
                 return Err(LeaseLost);
             }
             if should_apply(row) {
-                let result = apply_matched_subscription_event(
+                let result = apply(
+                    index,
                     db,
-                    key,
                     row,
-                    settings.policy,
                     ApplicationLease {
                         owner_id: lease.owner,
                         fencing_token: lease.fencing_token,
@@ -297,6 +445,37 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                 since_checkpoint = 0;
             }
         }
+        self.finish(
+            db,
+            settings,
+            clock,
+            now_ms,
+            lease_active,
+            position,
+            checkpointed,
+            processed,
+            cascade_in_progress,
+        )
+        .await
+    }
+
+    async fn finish<D: SubscriptionPageTarget<T>>(
+        &self,
+        db: &mut D,
+        settings: ApplySubscriptionPageSettings<'_>,
+        clock: &mut IdleCheckpointClock,
+        now_ms: impl FnMut() -> i64,
+        mut lease_active: impl FnMut() -> bool,
+        mut position: i64,
+        mut checkpointed: i64,
+        processed: u64,
+        cascade_in_progress: bool,
+    ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
+        use ApplySubscriptionPageError::{Checkpoint, InvalidCheckpointIdentity, LeaseLost, Tail};
+        let lease = settings.lease;
+        let key = self.replay.key;
+        let start = self.replay.after_global_position();
+        let page_is_short = self.events.len() < usize::from(self.limit);
         if !lease_active() {
             return Err(LeaseLost);
         }
