@@ -213,9 +213,9 @@ export {
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,
+  createChannelsWorkerExternalChannelSaleRecorder,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
-export { createChannelsWorkerExternalChannelSaleRecorder } from "./support/runtime-support/reconciliation-sale-recorder";
 export {
   materialFingerprint,
   parsePolicyItem,

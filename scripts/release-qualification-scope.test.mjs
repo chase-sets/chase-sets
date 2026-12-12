@@ -1039,9 +1039,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect({ discovered: discovered.length, persistentCount, ruledCount }).toEqual({
       // The Corten marketplace's browser specs carry their own copy of the e2e seed contract, which the
       // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
-      // browser seed left with that deployable.
-      discovered: 171,
-      persistentCount: 166,
+      // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
+      // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names.
+      discovered: 170,
+      persistentCount: 165,
       ruledCount: 5,
     });
   });
