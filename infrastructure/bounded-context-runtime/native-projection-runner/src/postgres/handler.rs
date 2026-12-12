@@ -1,0 +1,320 @@
+use super::Error;
+use crate::{Cascades, Replay, rejection_kind};
+use chase_sets_bounded_context_runtime::{
+    SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
+};
+use tokio_postgres::{Client, Row, Statement, types::ToSql};
+
+// Same cursor protocol as bounded-context-runtime/subscription-store.ts.
+// Runtime ledger completion clears all sites on this same transaction.
+const LOAD: &str = "SELECT cursor_id, completed
+     FROM event_projection_cascade_progress
+     WHERE projection_key = $1 AND event_id = $2 AND cascade_ordinal = $3";
+const SAVE: &str = "INSERT INTO event_projection_cascade_progress (projection_key, event_id, cascade_ordinal, cursor_id, completed, updated_at)
+     VALUES ($1, $2, $3, $4, $5, now())
+     ON CONFLICT (projection_key, event_id, cascade_ordinal)
+     DO UPDATE SET cursor_id = EXCLUDED.cursor_id, completed = EXCLUDED.completed, updated_at = now()";
+
+pub struct Cursor {
+    pub id: Option<String>,
+    pub completed: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Progress {
+    remaining: u32,
+    refreshed: u32,
+    sites: i32,
+    pending: bool,
+    incomplete: bool,
+}
+
+impl Progress {
+    fn visit(&mut self) -> Result<i32, Error> {
+        if self.incomplete || self.pending {
+            return Err(Error::State);
+        }
+        let ordinal = self.sites;
+        self.sites = ordinal.checked_add(1).ok_or(Error::State)?;
+        self.pending = true;
+        Ok(ordinal)
+    }
+
+    fn record(&mut self, count: u32, complete: bool) -> Result<i32, Error> {
+        if !self.pending {
+            return Err(Error::State);
+        }
+        self.remaining = self.remaining.checked_sub(count).ok_or(Error::State)?;
+        self.refreshed += count;
+        self.pending = false;
+        self.incomplete = !complete;
+        Ok(self.sites - 1)
+    }
+
+    fn result(self) -> (SubscriptionHandlerProgress, bool) {
+        let progress = if self.incomplete {
+            SubscriptionHandlerProgress::CascadeIncomplete {
+                refreshed: self.refreshed.into(),
+            }
+        } else {
+            SubscriptionHandlerProgress::Complete {
+                output_global_positions: None,
+            }
+        };
+        (progress, self.sites > 0)
+    }
+}
+
+enum Store<'a> {
+    Postgres(&'a Client),
+    #[cfg(test)]
+    Recording(&'a mut cursor_tests::Recorder),
+}
+
+impl Store<'_> {
+    fn client(&self) -> Result<&Client, Error> {
+        match self {
+            Self::Postgres(client) => Ok(client),
+            #[cfg(test)]
+            Self::Recording(_) => Err(Error::State),
+        }
+    }
+
+    async fn load(&self, key: &str, event: &str, ordinal: i32) -> Result<Option<Cursor>, Error> {
+        #[cfg(test)]
+        if let Self::Recording(store) = self {
+            return Ok(store.load(key, event, ordinal));
+        }
+        self.client()?
+            .query_opt(LOAD, &[&key, &event, &ordinal])
+            .await
+            .map_err(|_| Error::Database)?
+            .map(|row| {
+                Ok(Cursor {
+                    id: row.try_get(0).map_err(|_| Error::State)?,
+                    completed: row.try_get(1).map_err(|_| Error::State)?,
+                })
+            })
+            .transpose()
+    }
+
+    async fn save(
+        &mut self,
+        key: &str,
+        event: &str,
+        ordinal: i32,
+        cursor: Cursor,
+    ) -> Result<(), Error> {
+        #[cfg(test)]
+        if let Self::Recording(store) = self {
+            return store.save(key, event, ordinal, cursor);
+        }
+        self.client()?
+            .execute(
+                SAVE,
+                &[&key, &event, &ordinal, &cursor.id, &cursor.completed],
+            )
+            .await
+            .map_err(|_| Error::Database)?;
+        Ok(())
+    }
+}
+
+/// A borrowed handler scope. The session and transaction lifecycle are private.
+pub struct Handler<'a> {
+    db: Store<'a>,
+    active: &'a dyn Fn() -> bool,
+    deadline: Option<std::time::Instant>,
+    key: &'static str,
+    event: &'a str,
+    progress: Option<Progress>,
+}
+
+fn rejection(error: tokio_postgres::Error) -> Error {
+    // Neither a bind error nor a lost acknowledgement is a confirmed rejection.
+    match error.as_db_error() {
+        Some(db)
+            if rejection_kind(db.code().code(), db.message())
+                == SubscriptionHandlerFailureKind::Permanent =>
+        {
+            Error::Handler
+        }
+        _ => Error::Database,
+    }
+}
+
+impl<'a> Handler<'a> {
+    pub(super) fn new(
+        db: &'a Client,
+        active: &'a dyn Fn() -> bool,
+        deadline: Option<std::time::Instant>,
+        event: &'a str,
+        replay: &Replay,
+        bounded: bool,
+    ) -> Self {
+        Self::with_store(
+            Store::Postgres(db),
+            active,
+            deadline,
+            event,
+            replay,
+            bounded,
+        )
+    }
+
+    fn with_store(
+        db: Store<'a>,
+        active: &'a dyn Fn() -> bool,
+        deadline: Option<std::time::Instant>,
+        event: &'a str,
+        replay: &Replay,
+        bounded: bool,
+    ) -> Self {
+        let progress = match replay.cascades {
+            Cascades::Bounded { budget } if bounded => Some(Progress {
+                remaining: budget.get(),
+                ..Progress::default()
+            }),
+            _ => None,
+        };
+        Self {
+            db,
+            active,
+            deadline,
+            key: replay.checkpoint,
+            event,
+            progress,
+        }
+    }
+
+    fn guard(&self) -> Result<(), Error> {
+        if !(self.active)() {
+            return Err(Error::Lease);
+        }
+        if self
+            .deadline
+            .is_some_and(|end| std::time::Instant::now() >= end)
+        {
+            return Err(Error::TransactionBudget);
+        }
+        Ok(())
+    }
+
+    pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .prepare(sql)
+            .await
+            .map_err(|_| Error::Database)
+    }
+
+    pub async fn execute(
+        &self,
+        stmt: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .execute(stmt, params)
+            .await
+            .map_err(rejection)
+    }
+
+    pub async fn query(
+        &self,
+        stmt: &Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .query(stmt, params)
+            .await
+            .map_err(rejection)
+    }
+
+    pub fn remaining(&self) -> Option<u32> {
+        self.progress.as_ref().map(|p| p.remaining)
+    }
+
+    pub async fn next_cursor(&mut self) -> Result<Cursor, Error> {
+        self.guard()?;
+        let ordinal = self.progress.as_mut().ok_or(Error::State)?.visit()?;
+        let cursor = self
+            .db
+            .load(self.key, self.event, ordinal)
+            .await?
+            .unwrap_or(Cursor {
+                id: None,
+                completed: false,
+            });
+        if cursor.completed {
+            self.progress
+                .as_mut()
+                .ok_or(Error::State)?
+                .record(0, true)?;
+        }
+        Ok(cursor)
+    }
+
+    pub async fn save_cursor(&mut self, cursor: Cursor, refreshed: u32) -> Result<(), Error> {
+        self.guard()?;
+        // Keep the site pending until its write succeeds on the handler transaction.
+        let mut progress = self.progress.ok_or(Error::State)?;
+        let ordinal = progress.record(refreshed, cursor.completed)?;
+        self.db.save(self.key, self.event, ordinal, cursor).await?;
+        self.progress = Some(progress);
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> Result<(SubscriptionHandlerProgress, bool), Error> {
+        self.guard()?;
+        if self.progress.as_ref().is_some_and(|p| p.pending) {
+            return Err(Error::State);
+        }
+        Ok(self.progress.unwrap_or_default().result())
+    }
+}
+
+#[cfg(test)]
+#[path = "cursor_tests.rs"]
+mod cursor_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tracks_sites_and_pins_an_incomplete_chunk_without_overrunning_the_budget() {
+        let mut p = Progress {
+            remaining: 500,
+            ..Progress::default()
+        };
+        assert_eq!(p.record(1, true), Err(Error::State));
+        assert_eq!(p.visit(), Ok(0));
+        assert_eq!(p.visit(), Err(Error::State));
+        assert_eq!(p.record(100, true), Ok(0));
+        assert_eq!(p.record(100, true), Err(Error::State));
+        assert_eq!(p.visit(), Ok(1));
+        assert_eq!(p.record(401, false), Err(Error::State));
+        assert_eq!(p.record(400, false), Ok(1));
+        assert_eq!(p.visit(), Err(Error::State));
+        assert_eq!(
+            p.result(),
+            (
+                SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 500 },
+                true
+            )
+        );
+        assert_eq!(
+            Progress::default().result(),
+            (
+                SubscriptionHandlerProgress::Complete {
+                    output_global_positions: None
+                },
+                false
+            )
+        );
+    }
+}
