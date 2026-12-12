@@ -113,17 +113,9 @@ pub async fn read_feed_rows<R: FeedRowsReader>(
     request: FeedRowsRequest<'_>,
 ) -> Result<Value, FeedRowsError<R::Error>> {
     let generated_at = timestamp(request.now_ms).ok_or(FeedRowsError::InvalidTimestamp)?;
-    let refresh_window_days = request
-        .refresh_window_days
-        .map(f64::floor)
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or(DEFAULT_REFRESH_WINDOW_DAYS);
-    let cutoff = request.now_ms as f64 - refresh_window_days * MILLIS_PER_DAY;
-    if !(-(MAX_DATE_MS as f64)..=MAX_DATE_MS as f64).contains(&cutoff) {
-        return Err(FeedRowsError::InvalidTimestamp);
-    }
-    let cutoff_ms = cutoff as i64;
-    let refresh_cutoff = timestamp(cutoff_ms).ok_or(FeedRowsError::InvalidTimestamp)?;
+    let (refresh_window_days, cutoff_ms, refresh_cutoff) =
+        refresh_window(request.now_ms, request.refresh_window_days)
+            .ok_or(FeedRowsError::InvalidTimestamp)?;
     let search = request.search.trim_matches(ecmascript_whitespace);
     let plan = feed_rows_plan(request.filter, search, request.limit, &refresh_cutoff);
     let summary = reader
@@ -144,7 +136,7 @@ pub async fn read_feed_rows<R: FeedRowsReader>(
         "filter": request.filter.as_wire(),
         "search": search,
         "limit": normalize_limit(request.limit),
-        "refreshWindowDays": refresh_window_days as u64,
+        "refreshWindowDays": refresh_window_days,
         "refreshCutoff": refresh_cutoff,
         "summary": summary,
         "rows": rows,
@@ -230,7 +222,23 @@ fn project(row: &FeedRowsProjection, refresh_cutoff_ms: i64) -> Option<Value> {
     }))
 }
 
-fn optional_timestamp(epoch_ms: Option<i64>) -> Option<Option<String>> {
+pub(crate) fn refresh_window(now_ms: i64, days: Option<f64>) -> Option<(u64, i64, String)> {
+    if !(-MAX_DATE_MS..=MAX_DATE_MS).contains(&now_ms) {
+        return None;
+    }
+    let days = days
+        .map(f64::floor)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(DEFAULT_REFRESH_WINDOW_DAYS);
+    let cutoff = now_ms as f64 - days * MILLIS_PER_DAY;
+    if !(-(MAX_DATE_MS as f64)..=MAX_DATE_MS as f64).contains(&cutoff) {
+        return None;
+    }
+    let cutoff_ms = cutoff as i64;
+    Some((days as u64, cutoff_ms, timestamp(cutoff_ms)?))
+}
+
+pub(crate) fn optional_timestamp(epoch_ms: Option<i64>) -> Option<Option<String>> {
     match epoch_ms {
         None => Some(None),
         Some(epoch_ms) => timestamp(epoch_ms).map(Some),

@@ -18,8 +18,13 @@ import {
 } from "@chase-sets/event-core-postgres";
 import type { DiscoveryApiEnv } from "../../../api";
 import { module as discoveryModule } from "../../../index";
-import { readRustDiagnosticsSnapshot, readRustFeedRows } from "../read-model/feed-rows-parity.test-support";
+import {
+  readRustDiagnosticsSnapshot,
+  readRustFeedRows,
+  readRustMaintenancePreview,
+} from "../read-model/feed-rows-parity.test-support";
 import diagnosticsFixture from "./diagnostics-snapshot-fixture.json";
+import maintenanceFixture from "./maintenance-preview-fixture.json";
 import { createGoogleShoppingSyncRoutes } from "./route";
 import {
   createGoogleShoppingSyncRuntime,
@@ -31,13 +36,14 @@ const now = "2026-06-03T12:00:00.000Z";
 const parityBinary = process.env.DISCOVERY_FEED_ROWS_PARITY_BINARY;
 const parityMarker = process.env.DISCOVERY_FEED_ROWS_PARITY_MARKER;
 const diagnosticsBinary = process.env.DISCOVERY_DIAGNOSTICS_SNAPSHOT_PARITY_BINARY;
+const maintenanceBinary = process.env.DISCOVERY_MAINTENANCE_PREVIEW_PARITY_BINARY;
 let pool: PgTransactionalPool;
 
 describe("Google Shopping feed row list database query", () => {
   beforeAll(async () => {
     const baseUrl = process.env.TEST_DATABASE_URL;
     if (!baseUrl) throw new Error("TEST_DATABASE_URL is required for the Google Shopping feed row DB tests.");
-    const binaries = [parityBinary, diagnosticsBinary].filter((binary) => binary !== undefined);
+    const binaries = [parityBinary, diagnosticsBinary, maintenanceBinary].filter((binary) => binary !== undefined);
     if (binaries.length !== 0 || parityMarker !== undefined) await requireFeedRowParityTarget(baseUrl, binaries);
     const urls = createMultiContextTestDatabaseUrls(baseUrl, ["discovery"], "google_shopping_list");
     await ensureMultiContextTestDatabases(baseUrl, urls);
@@ -264,6 +270,53 @@ describe("Google Shopping feed row list database query", () => {
       });
     });
   });
+
+  describe.skipIf(maintenanceBinary === undefined)(
+    "native maintenance preview parity through the mounted Hono route",
+    () => {
+      it.each(maintenanceFixture.cases)("$name", async (fixture) => {
+        if (maintenanceBinary === undefined) throw new Error("Maintenance preview parity fixture was not activated.");
+        const executable = maintenanceBinary;
+        await seedMaintenancePreview();
+        await withPgTransaction(
+          pool,
+          async (db) => {
+            await db.query("SET TRANSACTION READ ONLY");
+            await db.query("SET LOCAL statement_timeout = '2s'");
+            const runtime = createGoogleShoppingSyncRuntime({ db });
+            const app = mountShoppingFixture({
+              ...runtime,
+              previewMaintenanceSync: (input) =>
+                runtime.previewMaintenanceSync({ ...input, now: maintenanceFixture.now }),
+            });
+            const response = await app.request(mount + "/maintenance/preview" + fixture.query);
+            expect(response.status).toBe(200);
+            const incumbent: unknown = await response.json();
+            expect(incumbent).toStrictEqual(fixture.expected);
+            const observedBinds: (number | string)[][] = [];
+            const rust = await readRustMaintenancePreview(
+              executable,
+              { ...fixture.request, nowMs: maintenanceFixture.nowMs },
+              {
+                limit: fixture.expected.limit,
+                cleanupCount: fixture.expected.cleanup.length,
+                refreshCutoff: fixture.expected.refreshCutoff,
+                expectedBody: incumbent,
+              },
+              async (sql, binds) => {
+                const { rows } = await db.query(sql, binds);
+                observedBinds.push(binds);
+                return rows;
+              },
+            );
+            expect(observedBinds).toStrictEqual(fixture.binds);
+            expect(rust).toBe("matched");
+          },
+          { isolationLevel: "repeatable read" },
+        );
+      });
+    },
+  );
 });
 
 async function seedRow(id: string, options: { eligibility?: string; sync?: string; diagnostics?: string } = {}) {
@@ -442,6 +495,44 @@ async function seedDiagnosticsSnapshot() {
     "UPDATE discovery_google_shopping_feed_rows SET last_submitted_payload_hash = 'old', delete_submitted_at = $1 WHERE listing_id = 'deleted'",
     [now],
   );
+}
+
+async function seedMaintenancePreview() {
+  const [cleanup, refresh] = maintenanceFixture.rows;
+  if (!cleanup || !refresh) throw new Error("Maintenance fixture rows are missing.");
+  const controls = [
+    { ...cleanup, row_id: "not-submitted", last_submitted_payload_hash: null },
+    { ...cleanup, row_id: "already-deleted", delete_submitted_at: maintenanceFixture.now },
+    {
+      ...refresh,
+      row_id: "accepted-after-cutoff",
+      last_submitted_at: "2026-05-01T12:00:00.000Z",
+      last_accepted_at: Date.parse("2026-05-09T12:00:00.001Z"),
+    },
+  ].map((row) => ({ ...row, listing_id: `lst_${row.row_id}`, merchant_offer_id: `offer_${row.row_id}` }));
+  for (const row of [...maintenanceFixture.rows, ...controls]) {
+    await pool.query(
+      "INSERT INTO discovery_google_shopping_feed_rows " +
+        "(row_id, listing_id, account_id, catalog_catalog_item_id, product_id, merchant_offer_id, external_seller_id, canonical_url, " +
+        "target_country, content_language, eligibility_status, tombstone_status, sync_status, payload_hash, " +
+        "last_submitted_payload_hash, last_submitted_at, last_accepted_at, delete_submitted_at, updated_at) " +
+        "VALUES ($1,$2,'acc_ops',$2,'product',$3,'seller','https://marketplace.chasesets.test/listings/maintenance','US','en',$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+      [
+        row.row_id,
+        row.listing_id,
+        row.merchant_offer_id,
+        row.eligibility_status,
+        row.tombstone_status,
+        row.sync_status,
+        row.payload_hash,
+        row.last_submitted_payload_hash,
+        row.last_submitted_at,
+        row.last_accepted_at === null ? null : new Date(row.last_accepted_at),
+        row.delete_submitted_at,
+        maintenanceFixture.now,
+      ],
+    );
+  }
 }
 
 async function expectDiagnosticsParity(query: string, expectedLimit: number): Promise<unknown> {

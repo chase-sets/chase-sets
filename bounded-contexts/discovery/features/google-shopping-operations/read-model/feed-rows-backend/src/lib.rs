@@ -2,6 +2,7 @@
 //! the refresh cutoff; no database connection or Merchant capability lives here.
 
 pub mod diagnostics_snapshot;
+pub mod maintenance_preview;
 pub mod presentation;
 mod projection_json;
 pub mod response;
