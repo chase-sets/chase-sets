@@ -1,7 +1,7 @@
 //! Apply a single handler pass. The caller owns the transaction, claim and
 //! cursor store; a partial pass commits progress but must not mark the event
 //! applied. Any error requires rollback, including malformed target rows.
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{DecodeError, Plan, Refresh, document::ItemRow};
@@ -17,20 +17,25 @@ mod tests;
 pub enum Error<E> {
     Port(E),
     InvalidRow,
+    InvalidNumber,
+    Content(DecodeError),
     Document(DecodeError),
 }
 
-#[derive(Deserialize)]
-pub struct Reply {
-    pub rows: Vec<Value>,
-    pub count: usize,
+named_row! {
+    pub struct Reply {
+        pub rows: Vec<Value>,
+        pub count: usize,
+    }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct Cursor {
-    pub cursor_id: Option<String>,
-    pub completed: bool,
+named_row! {
+    #[derive(Default)]
+    pub struct Cursor {
+        #[serde(rename = "cursorId")]
+        pub cursor_id: Option<String>,
+        pub completed: bool,
+    }
 }
 
 pub const BUDGET: usize = 500;

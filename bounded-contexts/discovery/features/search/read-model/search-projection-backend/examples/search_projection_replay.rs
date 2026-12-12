@@ -5,13 +5,13 @@ use chase_sets_discovery_search_projection::{
     apply::{Cursor, Error, Outcome, Reply, Transaction, apply},
 };
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::io::{self, BufRead, Read, Write};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    event: CatalogTransportEvent,
+    event: Value,
     aliases: bool,
     slots: Vec<Vec<Value>>,
 }
@@ -52,21 +52,16 @@ impl Transaction for Replay {
         let dictionary = self.slots.get(self.next).ok_or("bind count")?;
         let indices = binds
             .iter()
-            .map(|value| {
-                dictionary.iter().position(|v| {
-                    // JS serializes integral doubles without a decimal point.
-                    v == value || (v.is_number() && v.as_f64() == value.as_f64())
-                })
-            })
+            .map(|value| dictionary.iter().position(|v| v == value))
             .collect::<Option<Vec<_>>>()
             .ok_or("bind")?;
         self.next += 1;
         send(json!({"sql":sql,"slots":indices}))?;
-        read()
+        read().map_err(|_| "row")
     }
     fn load_cursor(&mut self) -> Result<Cursor> {
         send(json!({"load":true}))?;
-        let cursor: Cursor = read()?;
+        let cursor: Cursor = read().map_err(|_| "cursor")?;
         self.previous = cursor.cursor_id.clone();
         Ok(cursor)
     }
@@ -87,13 +82,15 @@ impl Transaction for Replay {
     }
     fn now(&mut self) -> Result<String> {
         send(json!({"clock":true}))?;
-        read()
+        read().map_err(|_| "clock")
     }
 }
 
 fn main() -> Result<()> {
-    let input: Input = read()?;
-    let plan = input.event.plan().map_err(|_| "decode")?;
+    let fields: Map<String, Value> = read()?;
+    let input: Input = serde_json::from_value(Value::Object(fields)).map_err(|_| "input")?;
+    let event = CatalogTransportEvent::try_from(input.event).map_err(|_| "decode")?;
+    let plan = event.plan().map_err(|_| "decode")?;
     let mut replay = Replay {
         slots: input.slots,
         next: 0,
@@ -102,6 +99,8 @@ fn main() -> Result<()> {
     let result = apply(&mut replay, &plan, input.aliases).map_err(|e| match e {
         Error::Port(stage) => stage,
         Error::InvalidRow => "row",
+        Error::InvalidNumber => "number",
+        Error::Content(_) => "content",
         Error::Document(_) => "document",
     })?;
     if replay.next != replay.slots.len() {

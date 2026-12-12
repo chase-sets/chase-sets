@@ -1,6 +1,18 @@
-use super::{Applied, Pass, Transaction, sql};
+use super::{Applied, Error, Pass, Transaction, sql};
 use crate::{ItemWrite, Plan, Status, Write, document::content_text, localized::stringify};
 use serde_json::{Value, json};
+
+named_row! {
+    pub struct Previous {
+        pub slug: String,
+    }
+}
+
+// Use the same JSON number as a JavaScript bind dictionary, including -0 and
+// integral doubles. A manually constructed non-finite plan must not bind null.
+fn js_number<E>(value: f64) -> Result<Value, Error<E>> {
+    serde_json::from_str(ryu_js::Buffer::new().format(value)).map_err(|_| Error::InvalidNumber)
+}
 
 fn status(s: &Status) -> &'static str {
     match s {
@@ -101,14 +113,16 @@ impl<T: Transaction> Pass<'_, T> {
             Write::UpsertCategory { revision: true, .. } => Some(sql::CATEGORY_SLUG),
             _ => None,
         }
-        .map(|sql| self.query(sql, &[json!(id)]))
-        .transpose()?;
+        .map(|sql| self.rows::<Previous>(sql, json!(id)))
+        .transpose()?
+        .and_then(|rows| rows.into_iter().next());
         let (sql, values) = match &p.write {
             Write::Item(w) => item_write(id, at, w),
             Write::ReplaceContents { product_id, lines } => {
                 self.query(sql::DELETE_LINES, &[json!(id), json!(product_id)])?;
                 for line in lines {
-                    let text = content_text(self.item(&line.contained_item)?.as_ref());
+                    let text = content_text(self.item(&line.contained_item)?.as_ref())
+                        .map_err(Error::Content)?;
                     self.query(
                         sql::LINE,
                         &[
@@ -118,7 +132,7 @@ impl<T: Transaction> Pass<'_, T> {
                             json!(line.contained_item),
                             json!(line.contained_product),
                             json!(line.content_type),
-                            json!(line.weight),
+                            js_number(line.weight)?,
                             json!(text.content_search_text),
                             json!(text.content_search_text_simple),
                             json!(at),
@@ -199,7 +213,7 @@ impl<T: Transaction> Pass<'_, T> {
                     code,
                     label,
                     display_order,
-                    numeric_value,
+                    numeric_value.map(js_number).transpose()?,
                     status,
                     at
                 ],
@@ -236,10 +250,7 @@ impl<T: Transaction> Pass<'_, T> {
             ),
         };
         let result = self.query(sql, &values)?;
-        let slug = previous
-            .as_ref()
-            .and_then(|r| r.rows.first())
-            .and_then(|row| row["slug"].as_str());
+        let slug = previous.as_ref().map(|row| row.slug.as_str());
         if let Some(r) = p.redirect(slug, result.count > 0) {
             self.query(
                 sql::REDIRECT,

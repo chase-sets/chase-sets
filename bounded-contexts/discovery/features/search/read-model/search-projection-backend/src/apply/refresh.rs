@@ -5,12 +5,12 @@ use crate::{
     references::reference_id,
 };
 use indexmap::IndexSet;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Deserialize)]
-struct Container {
-    container_catalog_item_id: String,
+named_row! {
+    pub struct Container {
+        pub container_catalog_item_id: String,
+    }
 }
 
 fn document_binds(d: &Document<'_>) -> Vec<Value> {
@@ -147,7 +147,7 @@ impl<T: Transaction> Pass<'_, T> {
             Some(i) => self.upsert(i)?,
         }
         if propagate {
-            let t = content_text(item.as_ref());
+            let t = content_text(item.as_ref()).map_err(Error::Content)?;
             let at = match item {
                 Some(i) => i.updated_at,
                 None => self.tx.now().map_err(Error::Port)?,

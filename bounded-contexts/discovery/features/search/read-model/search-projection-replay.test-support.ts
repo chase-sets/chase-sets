@@ -188,8 +188,9 @@ export function replay(binary: string) {
       }
       if ((await closed) !== 0 || !done) {
         const stage =
-          /^Error: "(input|decode|bind|bind count|bind cursor|row|document|output)"\s*$/u.exec(stderr)?.[1] ??
-          "protocol";
+          /^Error: "(input|decode|bind|bind count|bind cursor|row|cursor|clock|number|content|document|output)"\s*$/u.exec(
+            stderr,
+          )?.[1] ?? "protocol";
         throw new Error("Search replay refused " + event.type + " at " + stage + " after " + index + " statements");
       }
     } finally {

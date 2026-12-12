@@ -1,16 +1,17 @@
 use super::{Applied, BUDGET, Cursor, Error, Outcome, Pass, Transaction, sql};
 use crate::Refresh;
 use indexmap::IndexSet;
-use serde::Deserialize;
 use serde_json::json;
 
-#[derive(Deserialize)]
-struct Item {
-    catalog_item_id: String,
+named_row! {
+    pub struct Item {
+        pub catalog_item_id: String,
+    }
 }
-#[derive(Deserialize)]
-struct Related {
-    reference_record_id: String,
+named_row! {
+    pub struct Related {
+        pub reference_record_id: String,
+    }
 }
 
 impl<T: Transaction> Pass<'_, T> {

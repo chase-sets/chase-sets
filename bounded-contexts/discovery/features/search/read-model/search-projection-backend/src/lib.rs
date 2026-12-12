@@ -1,7 +1,5 @@
 //! Catalog planning, documents and search writes on a caller-owned transaction.
 
-pub mod apply;
-
 // The derived struct decoder accepts positional arrays. Keep it private
 // so every entry point (including Row::deserialize) requires a JSON object.
 macro_rules! named_row {
@@ -30,6 +28,7 @@ macro_rules! named_row {
 }
 
 mod aliases;
+pub mod apply;
 mod contents;
 pub mod document;
 mod embedding;
