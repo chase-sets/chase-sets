@@ -101,17 +101,19 @@ impl SimilarRead for SimilarFixture {
 
 #[tokio::test]
 async fn similar_mount_preserves_sibling_routes_and_the_public_http_contract() {
-    let app = |page: bool, semantic: Option<bool>| compose(
-        |_| async { Ok(Suggestions { items: vec![], count: 0 }) },
-        page.then(PageRead::default),
-        semantic.map(|enabled| (SimilarFixture(enabled), enabled)),
-    );
+    let app = |page: bool, semantic: Option<bool>| {
+        compose(
+            |_| async { Ok(Suggestions { items: vec![], count: 0 }) },
+            page.then(PageRead::default),
+            semantic.map(|enabled| (SimilarFixture(enabled), enabled)),
+        )
+    };
     let path = "/api/marketplace/items/suggest/similar";
     for page in [false, true] {
         assert_eq!(send(app(page, None), "GET", path).await.status(), StatusCode::NOT_FOUND);
         if page {
-            let body = send(app(true, None), "GET", "/api/marketplace/items/hit").await
-                .into_body().collect().await.unwrap().to_bytes();
+            let body =
+                send(app(true, None), "GET", "/api/marketplace/items/hit").await.into_body().collect().await.unwrap().to_bytes();
             let mut sorted: Value = serde_json::from_slice(&body).unwrap();
             sorted.sort_all_objects();
             assert_eq!(body.as_ref(), serde_json::to_vec(&sorted).unwrap());

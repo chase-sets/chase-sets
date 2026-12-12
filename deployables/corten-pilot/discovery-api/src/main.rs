@@ -144,8 +144,7 @@ mod tests {
     #[tokio::test]
     async fn driver_exit_is_fatal_but_graceful_http_shutdown_is_not() {
         for completed in 0..3 {
-            let mut drivers: Vec<BoxFuture<'static, _>> = (0..3)
-                .map(|_| Box::pin(pending()) as BoxFuture<'static, _>).collect();
+            let mut drivers: Vec<BoxFuture<'static, _>> = (0..3).map(|_| Box::pin(pending()) as BoxFuture<'static, _>).collect();
             drivers[completed] = Box::pin(ready(Ok(())));
             assert_eq!(serve_with_drivers(pending(), drivers).await, Err(Stop::ConnectionClosed));
         }

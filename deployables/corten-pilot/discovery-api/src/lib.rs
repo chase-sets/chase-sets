@@ -71,9 +71,13 @@ pub fn native_app(
     now_ms: impl Fn() -> Result<i64, NativeReadError> + Clone + Send + Sync + 'static,
     on_stale: impl Fn(Duration) + Send + Sync + 'static,
 ) -> App {
-    native_app_with_readers(reader, now_ms, on_stale,
+    native_app_with_readers(
+        reader,
+        now_ms,
+        on_stale,
         None::<chase_sets_discovery_item_page::postgres::NativeItemPageReader>,
-        None::<(chase_sets_discovery_similar_items::postgres::NativeSimilarReader, bool)>)
+        None::<(chase_sets_discovery_similar_items::postgres::NativeSimilarReader, bool)>,
+    )
 }
 
 pub fn native_app_with_readers(
@@ -86,11 +90,15 @@ pub fn native_app_with_readers(
     let reader = Arc::new(reader);
     let ready = reader.clone();
     let on_stale = Arc::new(on_stale);
-    compose(move |uri: Uri| {
-        let (reader, on_stale) = (reader.clone(), on_stale.clone());
-        let at_ms = now_ms();
-        async move { reader.read(&uri, at_ms?, |age| on_stale(age)).await }
-    }, page, similar)
+    compose(
+        move |uri: Uri| {
+            let (reader, on_stale) = (reader.clone(), on_stale.clone());
+            let at_ms = now_ms();
+            async move { reader.read(&uri, at_ms?, |age| on_stale(age)).await }
+        },
+        page,
+        similar,
+    )
     .ready(move || {
         let reader = ready.clone();
         async move { reader.ready().await }
