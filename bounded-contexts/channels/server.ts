@@ -213,6 +213,7 @@ export {
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,
+  createChannelsWorkerExternalChannelSaleRecorder,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
 export {

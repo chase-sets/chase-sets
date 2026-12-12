@@ -36,6 +36,8 @@
     "@chase-sets/identity-seed": "workspace:*",
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/money-movement": "workspace:*",
+    "@chase-sets/observability": "workspace:*",
+    "@chase-sets/stripe-connect": "workspace:*",
     "@chase-sets/notification-outbox": "workspace:*",
     "@chase-sets/outbound-messaging": "workspace:*",
     "@chase-sets/payments": "workspace:*",

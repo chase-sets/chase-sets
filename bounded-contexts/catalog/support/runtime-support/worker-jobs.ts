@@ -3,6 +3,44 @@ import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import type { CatalogServices } from "../authoring-support/services";
 
+export function createCatalogDurableJobRetentionTasks(
+  services: unknown,
+  window: () => { completedBefore: Date; limit: number },
+): readonly (() => Promise<number>)[] {
+  const catalog = services as CatalogServices | undefined;
+  const tasks: Array<() => Promise<number>> = [];
+  if (catalog?.authoringBulkJobs?.pruneRetention) {
+    tasks.push(() => catalog.authoringBulkJobs!.pruneRetention!(window()));
+  }
+  if (catalog?.sourceObservations?.pruneSourceObservationJobRetention) {
+    tasks.push(async () => {
+      const result = await catalog.sourceObservations!.pruneSourceObservationJobRetention!({
+        ...window(),
+      });
+      return result.bulkReviewJobs + result.integrationJobs;
+    });
+  }
+  return tasks;
+}
+
+export function readCatalogDurableWorkflowStatuses(services: unknown) {
+  const catalog = services as CatalogServices | undefined;
+  return [
+    catalog?.sourceObservations?.getBulkReviewWorkUnitSummary?.().then((summary) => ({
+      workflowName: "catalog.source-observation-bulk-review",
+      summary,
+    })),
+    catalog?.sourceObservations?.getIntegrationWorkUnitSummary?.().then((summary) => ({
+      workflowName: "catalog.source-observation-integration",
+      summary,
+    })),
+    catalog?.authoringBulkJobs?.getWorkUnitSummary?.().then((summary) => ({
+      workflowName: "catalog.authoring-bulk",
+      summary,
+    })),
+  ];
+}
+
 const SYSTEM_CONTEXT = {
   tenantId: "tnt_identity" as never,
   audit: {
