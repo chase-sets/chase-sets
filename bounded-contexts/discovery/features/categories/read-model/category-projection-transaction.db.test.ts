@@ -202,6 +202,7 @@ it.skipIf(!settings)(
       ]);
 
       const before = await data(native);
+      expect(before.output.map((row) => row.updated_at)).toEqual(before.categories.map((row) => row.updated_at));
       const oldCursor = await loadSubscriptionCheckpoint(native, key);
       const rename = await append(category(parent), "category.revised", fields("parent-after", null));
       const injected = fixtureRunner(native, source, async (event, ctx) => {
@@ -251,6 +252,8 @@ it.skipIf(!settings)(
       await compare();
       console.info("control c: committed assignment and claim, old cursor, fresh runner advanced without duplicate");
 
+      await step(itemStream, "catalog-item.category-assigned", { categoryId: child });
+      expect((await data(native)).items).toMatchObject([{ category_ids: [parent, child, parent, child] }]);
       await step(itemStream, "catalog-item.category-removed", { categoryId: child });
       expect((await data(native)).items).toMatchObject([{ category_ids: [parent, parent] }]);
       await step(itemStream, "catalog-item.retired");
@@ -259,7 +262,13 @@ it.skipIf(!settings)(
       await step(itemStream, "catalog-item.archived");
       await step(category(parent), "category.deprecated");
       await step(category(parent), "category.archived");
+      for (const pool of [incumbent, native]) {
+        await pool.query(
+          "INSERT INTO discovery_categories (category_id,key,name) VALUES ('missing','orphan','orphan')",
+        );
+      }
       await step(category("missing"), "category.revised", fields("missing", null));
+      expect((await data(native)).output.map((row) => row.category_id)).toEqual([child, parent]);
       await step("catalog.item-missing", "catalog-item.category-removed", { categoryId: "missing" });
       await step("catalog.unrelated-ignore", "unrelated.fact");
       const populated = await data(native);

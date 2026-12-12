@@ -31,7 +31,7 @@ fn prepare() -> Option<Vec<Value>> {
             .collect::<Option<Vec<_>>>()
             .ok_or(())?;
         frames.push(json!({"sql":sql, "slots":indices}));
-        Ok(())
+        Ok::<(), ()>(())
     })
     .ok()?;
     Some(frames)
