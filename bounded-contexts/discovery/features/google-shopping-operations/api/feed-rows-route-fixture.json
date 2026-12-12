@@ -1,0 +1,79 @@
+{
+  "mountPath": "/api/marketplace/google-shopping",
+  "queries": [
+    { "name": "omitted values", "query": "", "input": { "filter": "all" } },
+    {
+      "name": "explicitly blank values",
+      "query": "?filter=&search=+%20&limit=&refreshWindowDays=0",
+      "input": { "filter": "all", "search": "" }
+    },
+    {
+      "name": "first value and form-style spaces only",
+      "query": "?filter=disapproved&filter=failed&search=+A%2BB+C+&search=ignored&limit=2.9&limit=12&refreshWindowDays=1e1&refreshWindowDays=2",
+      "input": { "filter": "disapproved", "search": "A+B C", "limit": 2, "refreshWindowDays": 10 }
+    },
+    {
+      "name": "positive values floor before the reader sees them",
+      "query": "?filter=nearing-refresh&limit=0.5&refreshWindowDays=+0x10+",
+      "input": { "filter": "nearing-refresh", "limit": 0, "refreshWindowDays": 16 }
+    },
+    {
+      "name": "reject non-finite and negative inputs and keep filters exact",
+      "query": "?filter=ELIGIBLE&limit=Infinity&refreshWindowDays=-1",
+      "input": { "filter": "all" }
+    },
+    {
+      "name": "invalid first occurrence does not fall through",
+      "query": "?filter=unknown&filter=eligible&search=&search=ignored&limit=foo&limit=3&refreshWindowDays=1day",
+      "input": { "filter": "all", "search": "" }
+    },
+    { "name": "eligible", "query": "?filter=eligible", "input": { "filter": "eligible" } },
+    { "name": "excluded", "query": "?filter=excluded", "input": { "filter": "excluded" } },
+    { "name": "failed", "query": "?filter=failed", "input": { "filter": "failed" } },
+    {
+      "name": "pending delete",
+      "query": "?filter=pending-delete",
+      "input": { "filter": "pending-delete" }
+    },
+    { "name": "stale", "query": "?filter=stale", "input": { "filter": "stale" } },
+    {
+      "name": "pending diagnostics",
+      "query": "?filter=pending-diagnostics",
+      "input": { "filter": "pending-diagnostics" }
+    }
+  ],
+  "denials": [
+    {
+      "name": "a context without a resolved actor",
+      "permissions": null,
+      "hasContext": true,
+      "status": 401,
+      "code": "authentication_required",
+      "messageKey": "discovery.googleShoppingOperations.api.authRequired"
+    },
+    {
+      "name": "a context and a platform actor without feed access",
+      "permissions": ["pricing.manage"],
+      "hasContext": true,
+      "status": 403,
+      "code": "authorization_forbidden",
+      "messageKey": "discovery.googleShoppingOperations.api.accessRequired"
+    },
+    {
+      "name": "an actor with an unrelated permission and no context",
+      "permissions": ["pricing.manage"],
+      "hasContext": false,
+      "status": 403,
+      "code": "authorization_forbidden",
+      "messageKey": "discovery.googleShoppingOperations.api.accessRequired"
+    },
+    {
+      "name": "the right permission without a request context",
+      "permissions": ["google-shopping.manage"],
+      "hasContext": false,
+      "status": 401,
+      "code": "authentication_required",
+      "messageKey": "discovery.googleShoppingOperations.api.authContextRequired"
+    }
+  ]
+}

@@ -1,3 +1,6 @@
+import { stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -7,17 +10,28 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  admitPostgresClientConnection,
+  createPgPool,
+  withPgTransaction,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import type { DiscoveryApiEnv } from "../../../api";
 import { module as discoveryModule } from "../../../index";
+import { readRustFeedRows } from "../read-model/feed-rows-parity.test-support";
+import { createGoogleShoppingSyncRoutes } from "./route";
 import { createGoogleShoppingSyncRuntime, type GoogleShoppingFeedRowFilter } from "./sync-job";
 
 const now = "2026-06-03T12:00:00.000Z";
+const parityBinary = process.env.DISCOVERY_FEED_ROWS_PARITY_BINARY;
+const parityMarker = process.env.DISCOVERY_FEED_ROWS_PARITY_MARKER;
 let pool: PgTransactionalPool;
 
 describe("Google Shopping feed row list database query", () => {
   beforeAll(async () => {
     const baseUrl = process.env.TEST_DATABASE_URL;
     if (!baseUrl) throw new Error("TEST_DATABASE_URL is required for the Google Shopping feed row DB tests.");
+    if (parityBinary !== undefined || parityMarker !== undefined) await requireFeedRowParityTarget(baseUrl);
     const urls = createMultiContextTestDatabaseUrls(baseUrl, ["discovery"], "google_shopping_list");
     await ensureMultiContextTestDatabases(baseUrl, urls);
     const pools = createMultiContextTestPools(urls);
@@ -152,6 +166,38 @@ describe("Google Shopping feed row list database query", () => {
       expect(list.rows.map((row) => row.listingId)).toEqual(expected.slice(0, 2));
     },
   );
+
+  describe.skipIf(parityBinary === undefined)("native feed-row parity through the mounted Hono route", () => {
+    const filters = [
+      "all",
+      "eligible",
+      "excluded",
+      "failed",
+      "disapproved",
+      "pending-delete",
+      "nearing-refresh",
+      "stale",
+      "pending-diagnostics",
+    ] as const satisfies readonly GoogleShoppingFeedRowFilter[];
+    const mixedCases = filters.flatMap((filter) => [
+      { name: filter + " without search", filter, search: "", nonempty: true },
+      { name: filter + " with literal search", filter, search: "LST_%", nonempty: true },
+    ]);
+
+    it.each(mixedCases)("$name", async ({ filter, search, nonempty }) => {
+      await seedParityRows();
+      await expectMountedParity(filter, search, nonempty);
+    });
+
+    it("preserves global counts when the matching page is empty", async () => {
+      await seedParityRows();
+      await expectMountedParity("all", "MISSING_%", false);
+    });
+
+    it("preserves the zero summary and empty page for an empty projection", async () => {
+      await expectMountedParity("all", "", false, 0);
+    });
+  });
 });
 
 async function seedRow(id: string, options: { eligibility?: string; sync?: string; diagnostics?: string } = {}) {
@@ -187,5 +233,166 @@ async function seedCatalog(id: string, title: string) {
     `INSERT INTO discovery_item_detail_pages (catalog_item_id, title, updated_at)
     VALUES ($1, $2, '2026-01-02')`,
     [id, title],
+  );
+}
+
+function requireMarker(token: string | undefined, observed: string | null | undefined) {
+  if (!token || !/^[0-9a-f]{64}$/u.test(token) || observed !== "discovery-feed-rows:" + token) {
+    throw new Error("Feed-row parity database identity did not match.");
+  }
+}
+
+it("rejects a missing or wrong external feed-row fixture marker", () => {
+  const token = "a".repeat(64);
+  expect(() => requireMarker(undefined, null)).toThrow("identity");
+  expect(() => requireMarker(token, null)).toThrow("identity");
+  expect(() => requireMarker(token, "discovery-feed-rows:" + "b".repeat(64))).toThrow("identity");
+  expect(() => requireMarker(token, "discovery-feed-rows:" + token)).not.toThrow();
+});
+
+async function requireFeedRowParityTarget(baseUrl: string) {
+  if (!parityBinary || !isAbsolute(parityBinary) || !(await stat(parityBinary).catch(() => undefined))?.isFile()) {
+    throw new Error("Feed-row parity requires an absolute path to the compiled fixture.");
+  }
+  const admission = admitPostgresClientConnection(baseUrl, {});
+  const target = new URL(baseUrl);
+  if (
+    admission.transport !== "plaintext-local" ||
+    target.hostname !== "127.0.0.1" ||
+    !target.port ||
+    target.port === "5432" ||
+    target.pathname !== "/discovery_feed_rows_fixture" ||
+    target.username !== "discovery_feed_rows_fixture" ||
+    !target.password ||
+    target.search ||
+    target.hash
+  ) {
+    throw new Error("Feed-row parity requires its explicit disposable loopback fixture.");
+  }
+  const probe = createPgPool(admission.connectionString, {
+    connectionTimeoutMillis: 3_000,
+    statementTimeoutMillis: 2_000,
+  });
+  try {
+    const identity = await probe.query<{ marker: string | null }>(
+      "SELECT pg_catalog.shobj_description(db.oid, 'pg_database') AS marker " +
+        "FROM pg_catalog.pg_database AS db WHERE db.datname = pg_catalog.current_database() " +
+        "AND db.datname = current_user AND db.datdba = current_user::regrole " +
+        "AND current_setting('server_version_num')::integer / 10000 = 18",
+    );
+    requireMarker(parityMarker, identity.rows[0]?.marker);
+  } finally {
+    await closeMultiContextTestPools({ probe });
+  }
+}
+
+async function seedParityRows() {
+  const rejected = "lst_%failed";
+  const refresh = "lst_%refresh";
+  await seedRow(rejected, { eligibility: "excluded", sync: "failed", diagnostics: "disapproved" });
+  await seedRow(refresh, { diagnostics: "pending" });
+  await seedRow("lstXdecoy");
+  await seedListing(rejected, "Fallback listing title");
+  await seedCatalog(rejected, "catalog-fixture");
+  await seedListing(refresh, "listing-fixture");
+  await pool.query(
+    "UPDATE discovery_google_shopping_feed_rows " +
+      "SET last_submitted_at = '2026-06-01T12:00:00.000Z', last_submitted_payload_hash = 'old', payload_hash = 'new' " +
+      "WHERE listing_id IN ($1, $2)",
+    [rejected, refresh],
+  );
+  await pool.query(
+    "UPDATE discovery_google_shopping_feed_rows SET diagnostic_issues = $2::jsonb, last_sync_attempted_at = updated_at " +
+      "WHERE listing_id = $1",
+    [
+      rejected,
+      JSON.stringify([
+        { code: "INVALID_PRICE", known: true },
+        { code: "unrecognized", known: false },
+        { code: "old", known: false, resolvedAt: "2026-05-01" },
+      ]),
+    ],
+  );
+}
+
+async function expectMountedParity(filter: GoogleShoppingFeedRowFilter, search: string, nonempty: boolean, total = 3) {
+  if (parityBinary === undefined) throw new Error("Feed-row parity fixture was not activated.");
+  const executable = parityBinary;
+  await withPgTransaction(
+    pool,
+    async (db) => {
+      await db.query("SET TRANSACTION READ ONLY");
+      await db.query("SET LOCAL statement_timeout = '2s'");
+      const runtime = createGoogleShoppingSyncRuntime({ db });
+      const app = new Hono<DiscoveryApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", {
+          sessionId: "ses_test",
+          tenantId: "tnt_test",
+          userId: "usr_test",
+          accountId: "acc_ops",
+          membershipId: "mem_test",
+          roleKey: "platform-admin",
+          permissions: ["google-shopping.manage"],
+        });
+        c.set("context", {
+          tenantId: "tnt_test" as never,
+          audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_ops" as never },
+        });
+        await next();
+      });
+
+      const mount = "/api/marketplace/google-shopping";
+      app.route(
+        mount,
+        createGoogleShoppingSyncRoutes({
+          ...runtime,
+          listFeedRows: (input) => runtime.listFeedRows({ ...input, now }),
+        }),
+      );
+      const query = new URLSearchParams({ filter, search, limit: "2.9", refreshWindowDays: "2.9" });
+      const response = await app.request(mount + "/feed-rows?" + query);
+      expect(response.status).toBe(200);
+      const body: unknown = await response.json();
+      expect(body).toMatchObject({
+        filter,
+        search,
+        limit: 2,
+        refreshWindowDays: 2,
+        refreshCutoff: "2026-06-01T12:00:00.000Z",
+        summary: { totalRows: total },
+        rows: nonempty ? expect.arrayContaining([expect.objectContaining({ listingId: expect.any(String) })]) : [],
+      });
+      if (filter === "all" && search === "LST_%") {
+        expect(body).toMatchObject({
+          rows: [
+            { listingId: "lst_%failed", title: "catalog-fixture" },
+            { listingId: "lst_%refresh", title: "listing-fixture" },
+          ],
+        });
+      }
+
+      let executed = 0;
+      const rust = await readRustFeedRows(
+        executable,
+        { filter, search, limit: 2, refreshWindowDays: 2, nowMs: Date.parse(now) },
+        {
+          filter,
+          limit: 2,
+          refreshCutoff: "2026-06-01T12:00:00.000Z",
+          expectedBody: body,
+          // The only nonempty fixture searches contain a literal underscore and percent.
+          searchPattern: search === "LST_%" ? "%lst\\_\\%%" : search === "MISSING_%" ? "%missing\\_\\%%" : undefined,
+        },
+        async (sql, params) => {
+          const { rows } = await db.query(sql, params);
+          executed += 1;
+          return rows;
+        },
+      );
+      expect(executed).toBe(2);
+      expect(rust).toBe("matched");
+    },
+    { isolationLevel: "repeatable read" },
   );
 }
