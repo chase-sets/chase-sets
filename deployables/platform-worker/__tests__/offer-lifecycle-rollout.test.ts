@@ -17,7 +17,7 @@ import {
   WORKER_CONSUMED_EVENT_TYPES_METADATA_KEY,
 } from "@chase-sets/platform-runtime/worker-event-capability";
 import { describe, expect, it, vi } from "vitest";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import { workerContextRegistry } from "../src/context-registry";
 import {
   createFakeMoneyMovementGateway,
@@ -122,7 +122,7 @@ describe("Offer lifecycle mixed-version rollout", () => {
         operationsRecorder: { record: () => undefined },
         postageLabelProvider: createSandboxPostageLabelProvider(),
         inventoryCleanupAuthority: { kind: "not-mounted" },
-        channelSaleRecorder: createPlatformChannelSaleRecorder(unusedPool()),
+        channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(unusedPool()),
         notificationAdapter: { send: async () => undefined },
         agentWebhookOrderResolvers: {
           resolveOrderRecipient: async () => null,
