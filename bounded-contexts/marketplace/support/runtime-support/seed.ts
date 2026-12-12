@@ -790,8 +790,58 @@ const marketplaceReviewStreamId = (reviewId: string) => `marketplace.review-${re
  * review is now decided on its own committed events.
  */
 async function loadSeedListingState(db: PgQueryable, listingId: string) {
-  const committed = await loadSeedStreamEvents<MarketplaceListingEvent>(db, marketplaceListingStreamId(listingId));
-  return { committed, state: committed.reduce(evolveMarketplaceListing, initialMarketplaceListingState) };
+  // One read: the pause actor must come from the same snapshot the state is folded from.
+  const stored = await db.query<{
+    stream_version: string;
+    event_type: string;
+    payload: unknown;
+    performed_by_user_id: string | null;
+  }>(
+    `SELECT stream_version, event_type, payload, performed_by_user_id
+     FROM event_store_events
+     WHERE stream_id = $1
+     ORDER BY stream_version`,
+    [marketplaceListingStreamId(listingId)],
+  );
+  const committed = stored.rows.map((row) => ({ type: row.event_type, data: row.payload }) as MarketplaceListingEvent);
+  const state = committed.reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+  return { committed, state, capacityPause: seedListingCapacityPause(stored.rows, committed, state) };
+}
+
+const MARKETPLACE_SYSTEM_USER_ID = "usr_marketplace_system";
+
+const seedListingStatusEventTypes: ReadonlySet<MarketplaceListingEvent["type"]> = new Set([
+  "marketplace.listing.published",
+  "marketplace.listing.paused",
+  "marketplace.listing.auto-unlisted",
+  "marketplace.listing.operator-unlisted",
+  "marketplace.listing.withdrawn",
+]);
+
+type SeedListingCapacityPause = Readonly<{ version: number; reason: "inventory-capacity" | "seller" }>;
+
+/**
+ * A seeded Listing's stock is real staging inventory, so buyer holds can leave it short and the
+ * inventory capacity clamp pauses the Listing as the Marketplace system actor. That pause is a
+ * legitimate transition the seed must not undo or refuse. Historically the clamp recorded no
+ * reason, so those pauses carry the domain default "seller"; no other system writer has ever
+ * paused with that reason. Anything else (an owner pause, another system reason, a later
+ * status change) is not a capacity pause and stays refused.
+ */
+function seedListingCapacityPause(
+  rows: readonly Readonly<{ stream_version: string; performed_by_user_id: string | null }>[],
+  committed: readonly MarketplaceListingEvent[],
+  state: ReturnType<typeof evolveMarketplaceListing>,
+): SeedListingCapacityPause | null {
+  if (state.status !== "paused") return null;
+  let index = committed.length - 1;
+  while (index >= 0 && !seedListingStatusEventTypes.has(committed[index]!.type)) index -= 1;
+  const event = committed[index];
+  if (!event || event.type !== "marketplace.listing.paused") return null;
+  if (rows[index]?.performed_by_user_id !== MARKETPLACE_SYSTEM_USER_ID) return null;
+  const reason = event.data.reason ?? "seller";
+  if (reason !== state.pauseReason || (reason !== "inventory-capacity" && reason !== "seller")) return null;
+  return { version: Number(rows[index]!.stream_version), reason };
 }
 
 /**
@@ -846,7 +896,8 @@ type SeedListingClassification = Readonly<{
   context: ReturnType<typeof createSeedContextFor>;
   committed: readonly MarketplaceListingEvent[];
   state: ReturnType<typeof evolveMarketplaceListing>;
-  kind: "absent" | "exact" | "author" | "reconcile" | "refused";
+  capacityPause: SeedListingCapacityPause | null;
+  kind: "absent" | "exact" | "yielded" | "author" | "reconcile" | "refused";
   mismatches: readonly string[];
 }>;
 
@@ -873,11 +924,13 @@ function classifySeedListing(
   listing: ListingSeed,
   committed: readonly MarketplaceListingEvent[],
   state: ReturnType<typeof evolveMarketplaceListing>,
+  capacityPause: SeedListingCapacityPause | null,
   accountId: AccountId,
   context: ReturnType<typeof createSeedContextFor>,
 ): SeedListingClassification {
+  const base = { listing, accountId, context, committed, state, capacityPause };
   if (state.listingId === null) {
-    return { listing, accountId, context, committed, state, kind: "absent", mismatches: [] };
+    return { ...base, kind: "absent", mismatches: [] };
   }
 
   const mismatches: string[] = [];
@@ -892,23 +945,22 @@ function classifySeedListing(
   const currencyReconcile = currencyRequired && state.priceCurrencyCode === null;
   if (currencyRequired && !currencyMatches && !currencyReconcile) mismatches.push("price currency");
 
-  if (!seedListingStatusIsOnPath(listing.finalStatus, state.status)) mismatches.push("status");
+  const yieldsToCapacityPause = listing.finalStatus === "active" && state.status === "paused" && capacityPause !== null;
+  if (!yieldsToCapacityPause && !seedListingStatusIsOnPath(listing.finalStatus, state.status))
+    mismatches.push("status");
   if (mismatches.length > 0) {
-    return { listing, accountId, context, committed, state, kind: "refused", mismatches };
+    return { ...base, kind: "refused", mismatches };
   }
 
-  if (state.status === listing.finalStatus && !currencyReconcile) {
-    return { listing, accountId, context, committed, state, kind: "exact", mismatches: [] };
-  }
-  return {
-    listing,
-    accountId,
-    context,
-    committed,
-    state,
-    kind: currencyReconcile ? "reconcile" : "author",
-    mismatches: [],
-  };
+  if (currencyReconcile) return { ...base, kind: "reconcile", mismatches: [] };
+  if (yieldsToCapacityPause) return { ...base, kind: "yielded", mismatches: [] };
+  if (state.status === listing.finalStatus) return { ...base, kind: "exact", mismatches: [] };
+  return { ...base, kind: "author", mismatches: [] };
+}
+
+/** The seed leaves a capacity-paused Listing paused: the clamp owns resuming it once stock frees. */
+function seedListingIsSettled(kind: SeedListingClassification["kind"]): boolean {
+  return kind === "exact" || kind === "yielded";
 }
 
 function assertSeedListingClassification(classification: SeedListingClassification): void {
@@ -927,9 +979,16 @@ async function classifyAllSeedListings(services: MarketplaceServices): Promise<r
   for (const listing of listings) {
     const accountId = listing.accountId ?? identitySeedIds.demo.accountId;
     const context = createSeedContextFor(accountId, listing.userId ?? identitySeedIds.demo.userId);
-    const { committed, state } = await loadSeedListingState(services.db, listing.listingId);
-    const classification = classifySeedListing(listing, committed, state, accountId, context);
+    const { committed, state, capacityPause } = await loadSeedListingState(services.db, listing.listingId);
+    const classification = classifySeedListing(listing, committed, state, capacityPause, accountId, context);
     assertSeedListingClassification(classification);
+    if (classification.kind === "yielded" && capacityPause) {
+      console.log(
+        `[marketplace-seed] Listing '${listing.listingId}' yielded to an inventory capacity pause; ` +
+          `stream '${marketplaceListingStreamId(listing.listingId)}', version ${committed.length}; ` +
+          `paused by ${MARKETPLACE_SYSTEM_USER_ID} at version ${capacityPause.version} with reason '${capacityPause.reason}'; left paused.`,
+      );
+    }
     await readSeedListing(services, accountId, listing.listingId);
     classifications.push(classification);
   }
@@ -1086,12 +1145,13 @@ async function reconcileSeedListings(
         entry.listing,
         refolded.committed,
         refolded.state,
+        refolded.capacityPause,
         entry.accountId,
         entry.context,
       );
       if (
         checked.mismatches.length > 0 ||
-        (checked.kind !== "exact" && checked.kind !== "author") ||
+        (!seedListingIsSettled(checked.kind) && checked.kind !== "author") ||
         refolded.state.priceCurrencyCode !== entry.listing.priceCurrencyCode
       ) {
         const laterEntries = accountOrder
@@ -1152,17 +1212,21 @@ export async function inspectMarketplaceSeedState(
   const reports: BcSeedAggregateStateReport[] = [];
 
   for (const listing of listings) {
-    const { committed, state } = await loadSeedListingState(pool, listing.listingId);
+    const { committed, state, capacityPause } = await loadSeedListingState(pool, listing.listingId);
     const accountId = listing.accountId ?? identitySeedIds.demo.accountId;
     const context = createSeedContextFor(accountId, listing.userId ?? identitySeedIds.demo.userId);
-    const classification = classifySeedListing(listing, committed, state, accountId, context);
+    const classification = classifySeedListing(listing, committed, state, capacityPause, accountId, context);
     reports.push({
       contextName: "marketplace",
       aggregateName: "Listing",
       id: listing.listingId,
       key: listing.inventoryItemId,
       streamId: marketplaceListingStreamId(listing.listingId),
-      kind: classification.kind === "exact" ? "active" : classification.kind === "absent" ? "absent" : "draft",
+      kind: seedListingIsSettled(classification.kind)
+        ? "active"
+        : classification.kind === "absent"
+          ? "absent"
+          : "draft",
       status: state.listingId === null ? null : String(state.status),
       eventCount: committed.length,
     });
@@ -1211,7 +1275,7 @@ export async function seedMarketplaceDatabase(
   const classificationByListingId = new Map(
     classifications.map((classification) => [classification.listing.listingId, classification]),
   );
-  const authoredOrReconciled = classifications.filter((classification) => classification.kind !== "exact");
+  const authoredOrReconciled = classifications.filter((classification) => !seedListingIsSettled(classification.kind));
   const context = createSeedContext();
 
   for (const listing of listings) {
@@ -1222,7 +1286,7 @@ export async function seedMarketplaceDatabase(
     if (!classification) {
       throw new Error(`${MARKETPLACE_BOOTSTRAP_LABEL} Listing '${seededListingId}' was not classified.`);
     }
-    if (classification.kind === "exact") {
+    if (seedListingIsSettled(classification.kind)) {
       continue;
     }
     let current = await readSeedListing(services, accountId, seededListingId);
@@ -1314,10 +1378,11 @@ export async function seedMarketplaceDatabase(
       classification.listing,
       refolded.committed,
       refolded.state,
+      refolded.capacityPause,
       classification.accountId,
       classification.context,
     );
-    if (checked.kind !== "exact" || checked.mismatches.length > 0) {
+    if (!seedListingIsSettled(checked.kind) || checked.mismatches.length > 0) {
       throw new Error(
         `${MARKETPLACE_BOOTSTRAP_LABEL} Listing '${classification.listing.listingId}' authoring failed; ` +
           `stream '${marketplaceListingStreamId(classification.listing.listingId)}', version ${refolded.committed.length}; ` +

@@ -706,6 +706,154 @@ describeWithMarketplaceSeedDatabase("marketplace development seed", () => {
     expect(Number(allUpdates.rows[0]?.count ?? 0)).toBe(22);
   }, 300_000);
 
+  it("yields a final-active listing to a system inventory capacity pause and refuses every other pause", async () => {
+    const { pools } = seedRuntime;
+    await runMarketplaceSeed(pools);
+    const listingId = marketplaceReservedSeedIds.listings.cardVaultCharizardPsa8;
+    const streamId = listingStream(listingId);
+    const { accountId } = (await readCreatedPayload(pools.marketplace, streamId)) as { accountId: string };
+    const services = createMarketplaceSeedRuntime(pools).services.marketplace as MarketplaceSeedServices;
+    const systemContext = {
+      tenantId: "tnt_marketplace_system",
+      audit: { performedByUserId: "usr_marketplace_system", forAccountId: accountId },
+    } as unknown as Parameters<MarketplaceSeedServices["listings"]["pauseListing"]>[1];
+    const setPause = (reason: string, performer: "system" | "owner") =>
+      pools.marketplace.query(
+        `UPDATE event_store_events
+         SET payload = jsonb_set(payload, '{reason}', to_jsonb($2::text)),
+             performed_by_user_id = CASE WHEN $3 = 'system' THEN 'usr_marketplace_system'
+               ELSE (SELECT performed_by_user_id FROM event_store_events
+                     WHERE stream_id = $1 AND event_type = 'marketplace.listing.created') END
+         WHERE stream_id = $1 AND event_type = 'marketplace.listing.paused'`,
+        [streamId, reason, performer],
+      );
+    const refusal = new RegExp(`Listing '${listingId}' rejected; .*mismatched fields: status; found status 'paused'`);
+
+    try {
+      // The clamp before #10720 paused as the system actor with the domain default reason "seller".
+      await services.listings.pauseListing(
+        { accountId, listingId, idempotencyKey: "seed_test_legacy_capacity_pause" },
+        systemContext,
+      );
+      const eventsBefore = await countStreamEvents(pools.marketplace, "marketplace.%");
+      await runMarketplaceSeed(pools);
+      await expect(countStreamEvents(pools.marketplace, "marketplace.%")).resolves.toBe(eventsBefore);
+      const reports = await marketplaceModule.inspectSeedState!(pools.marketplace);
+      expect(reports.find((report) => report.id === listingId)).toMatchObject({ kind: "active", status: "paused" });
+
+      await setPause("inventory-capacity", "system");
+      await runMarketplaceSeed(pools);
+      await expect(countStreamEvents(pools.marketplace, "marketplace.%")).resolves.toBe(eventsBefore);
+
+      for (const [reason, performer] of [
+        ["channel-inbound-dark", "system"],
+        ["policy-input-missing", "system"],
+        ["seller", "owner"],
+        ["inventory-capacity", "owner"],
+      ] as const) {
+        await setPause(reason, performer);
+        await expect(runMarketplaceSeed(pools)).rejects.toThrow(refusal);
+        await expect(countStreamEvents(pools.marketplace, "marketplace.%")).resolves.toBe(eventsBefore);
+      }
+    } finally {
+      await resetListingStream(pools, streamId);
+    }
+  }, 300_000);
+
+  it("refuses an owner pause it read even when a system pause lands right after the read", async () => {
+    const { pools } = seedRuntime;
+    await runMarketplaceSeed(pools);
+    const listingId = marketplaceReservedSeedIds.listings.cardVaultCharizardPsa8;
+    const streamId = listingStream(listingId);
+    const created = await pools.marketplace.query<{
+      tenant_id: string;
+      performed_by_user_id: string;
+      account_id: string;
+    }>(
+      `SELECT tenant_id, performed_by_user_id, payload->>'accountId' AS account_id
+       FROM event_store_events WHERE stream_id = $1 AND event_type = 'marketplace.listing.created'`,
+      [streamId],
+    );
+    const { tenant_id, performed_by_user_id, account_id: accountId } = created.rows[0]!;
+    type ListingContext = Parameters<MarketplaceSeedServices["listings"]["pauseListing"]>[1];
+    const ownerContext = {
+      tenantId: tenant_id,
+      audit: { performedByUserId: performed_by_user_id, forAccountId: accountId },
+    } as unknown as ListingContext;
+    const systemContext = {
+      tenantId: "tnt_marketplace_system",
+      audit: { performedByUserId: "usr_marketplace_system", forAccountId: accountId },
+    } as unknown as ListingContext;
+    const services = createMarketplaceSeedRuntime(pools).services.marketplace as MarketplaceSeedServices;
+
+    try {
+      const ownerPause = await services.listings.pauseListing(
+        { accountId, listingId, idempotencyKey: "seed_test_owner_pause_before_read" },
+        ownerContext,
+      );
+      let headAfterInterleave: string | null = null;
+      // The seed reads the owner pause; the owner then republishes and the clamp pauses before
+      // any further read. Evidence from two reads would pair that later system pause with the
+      // owner-paused fold and yield.
+      const interleavingDb = new Proxy(services.db, {
+        get(target, property, receiver) {
+          const value = Reflect.get(target, property, receiver) as unknown;
+          if (property !== "query") return typeof value === "function" ? value.bind(target) : value;
+          return async (...args: Parameters<typeof target.query>) => {
+            const result = await target.query(...args);
+            const [sql, params] = args as unknown as [unknown, unknown];
+            if (
+              headAfterInterleave === null &&
+              typeof sql === "string" &&
+              sql.includes("FROM event_store_events") &&
+              Array.isArray(params) &&
+              params[0] === streamId
+            ) {
+              headAfterInterleave = "pending";
+              const current = await services.listings.readAuthoritativeListing({ accountId, listingId });
+              if (current.kind !== "present") throw new Error("interleave listing is absent");
+              await services.listings.publishListing(
+                {
+                  accountId,
+                  listingId,
+                  feeQuoteFingerprint: current.state.feeQuoteFingerprint,
+                  idempotencyKey: "seed_test_interleaved_republish",
+                },
+                ownerContext,
+              );
+              await services.listings.pauseListing(
+                { accountId, listingId, idempotencyKey: "seed_test_interleaved_system_pause" },
+                systemContext,
+              );
+              const head = await target.query<{ head: string }>(
+                "SELECT MAX(global_position)::text AS head FROM event_store_events",
+              );
+              headAfterInterleave = head.rows[0]!.head;
+            }
+            return result;
+          };
+        },
+      });
+
+      await expect(
+        marketplaceModule.seed!(pools.marketplace, { ...services, db: interleavingDb } as MarketplaceSeedServices),
+      ).rejects.toThrow(
+        new RegExp(
+          `Listing '${listingId}' rejected; stream '${streamId}', version ${ownerPause.version}; ` +
+            "mismatched fields: status; found status 'paused'",
+        ),
+      );
+      expect(headAfterInterleave).toMatch(/^\d+$/);
+      const later = await pools.marketplace.query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM event_store_events WHERE global_position > $1::bigint",
+        [headAfterInterleave],
+      );
+      expect(later.rows[0]?.count).toBe("0");
+    } finally {
+      await resetListingStream(pools, streamId);
+    }
+  }, 300_000);
+
   it("creates an absent exact listing among unrelated rows", async () => {
     const { pools } = seedRuntime;
     const listingId = marketplaceReservedSeedIds.listings.mewtwoBlackStarPromoActive;
