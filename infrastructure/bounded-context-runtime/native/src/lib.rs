@@ -2,6 +2,7 @@ mod subscription_application;
 mod subscription_application_transaction;
 mod subscription_checkpoint;
 mod subscription_failure;
+mod subscription_page_transaction;
 mod subscription_poison;
 mod subscription_replay;
 mod subscription_stream;
@@ -22,6 +23,7 @@ pub use subscription_checkpoint::{
     FencedCheckpointBindings, load_checkpoint_recovery_state,
 };
 pub use subscription_failure::{SubscriptionFailureMarker, SubscriptionHandlerFailureEvidence};
+pub use subscription_page_transaction::{PageTransactionError, SubscriptionBatchTarget};
 pub use subscription_poison::{
     QuarantineSubscriptionEventError, QuarantinedSubscriptionEvent, SubscriptionPoison,
     SubscriptionPoisonTarget, quarantine_failed_subscription_event,
