@@ -605,6 +605,53 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(report, manifest);
     expectUnrecognizedRust(report, sibling);
   });
+  const hostDir = "deployables/platform-worker/native";
+  const hostManifest = hostDir + "/Cargo.toml";
+  const hostMain = hostDir + "/src/bin/discovery-projections.rs";
+  const hostConfig = hostDir + "/src/projections/config.rs";
+  function hostFiles() {
+    const files = writerFiles();
+    for (const path of [hostManifest, hostMain, hostConfig])
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    return files;
+  }
+
+  it("binds the exact worker host through the category writer, not another executable", () => {
+    const files = hostFiles();
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
+    for (const path of [hostMain, hostConfig]) expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
+    const other = hostDir + "/src/bin/other.rs";
+    const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
+    expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(extra, other);
+  });
+
+  it.each(["relocated connector", "second connector", "writer SQL", "wrong Cargo path", "main", "config"])(
+    "denies the worker host with %s drift",
+    (change) => {
+      const files = hostFiles();
+      if (change === "relocated connector" || change === "second connector") {
+        files["moved/Cargo.toml"] = files[ownerManifest];
+        files["moved/src/lib.rs"] = files[ownerSource];
+        if (change === "relocated connector") {
+          delete files[ownerManifest];
+          delete files[ownerSource];
+        }
+      } else if (change === "writer SQL") {
+        const sql = posix.join(writerDir, "../category-projection-backend/src/items.rs");
+        files[sql] = files[sql].replace("UPDATE ", "UPDATE /* drift */ ");
+      } else if (change === "wrong Cargo path") {
+        files[hostManifest] = files[hostManifest].replace('/category-projection-runner"', '/other-runner"');
+      } else {
+        files[change === "main" ? hostMain : hostConfig] += "\n// drift";
+      }
+      const bad = scanNativeFixture(files);
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      for (const path of [hostManifest, hostMain, hostConfig]) expectUnrecognizedRust(bad, path);
+    },
+  );
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;

@@ -253,10 +253,10 @@ const projectionRunner = {
   },
   consumers: {
     "src/pass.rs": "c9030dab5280738aea67fec9263c0820c05b8917e1d4276a6d5c68ead5166531",
-    "src/postgres.rs": "0088147106c03cdc06f3913dbca60e5193e909fabf8aec6cdd95aed3347bdc9d",
+    "src/postgres.rs": "45fe2c8325e524aca7601d2cfe60822eea7aebe46048aa6c368dc1e802fbde0c",
     "src/postgres/source.rs": "89ff778b1734c25c848ff12b36986100f2a935bceb4b90285586c01c20313f2f",
     "src/postgres/target.rs": "ae3c14f26f375e41d1ac8ba148499c5f79422cfc45f6a364f335cc671a4ff5d2",
-    "src/postgres/lease.rs": "76c888ff2617e261b28cf75ea1e07f2af224766b845d339fe5eb4568cf8d7bd3",
+    "src/postgres/lease.rs": "89d5068c11225418d8eb7febb0bcb93d1488ee3b0e0b56735e3b1b436874187a",
     "src/postgres/handler.rs": "0ccff9da392a31718cf516b5570397fcc6580a78e8ea265332ae28ed4c302799",
   },
 };
@@ -280,8 +280,16 @@ const categoryWriter = {
   consumers: {
     "src/lib.rs": "5fe45ba0398ecdf0697cf658b6cc1296d8ddeb865464e33cd0a727b5a51e924b",
     "src/envelope.rs": "788d52d9f10cd77562e4001a172e890372dc2c6ce16d733841311f4fc1454323",
-    "src/postgres.rs": "a400c0718f67520bd42cc9b8d58abb4f2f11abf07c34433a02af9348fea707a5",
+    "src/postgres.rs": "b8f7a6897a0b0ded2ee59f718af506e88f62426135e306f0565d24be129202c5",
     "examples/category_projection_runner_parity.rs": "d1c1abcb583bdfae057ba0e576c5b84fe2bb6c8564dc25476737487e74aba477",
+  },
+};
+const categoryHost = {
+  dir: "deployables/platform-worker/native",
+  manifest: "8ac54a763a61b7d7554fd05133eb940495bb73ae599bfc778ea284f8fc4c3e5b",
+  consumers: {
+    "src/bin/discovery-projections.rs": "ef5e02ea47f7d159f092b1730ea3c82c941f5219f0818d75fdb5a4f69d8c3a53",
+    "src/projections/config.rs": "7c3614502e4d34f23a108117ae5de82eb06b5b70e71fbb683046264754cc92f9",
   },
 };
 const rustDriver =
@@ -330,7 +338,10 @@ function markRustBindings(files) {
     boundWriter(projectionRunner, /^chase-sets-managed-postgres = \{ path = "([^"]+)"/mu, owner.dir) &&
     boundWriter(categoryWriter, /^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir)
   ) {
-    for (const binding of [projectionRunner, categoryWriter]) {
+    const writers = [projectionRunner, categoryWriter];
+    if (boundWriter(categoryHost, /^chase-sets-discovery-category-runner = \{ path = "([^"]+)"/mu, categoryWriter.dir))
+      writers.push(categoryHost);
+    for (const binding of writers) {
       files.get(binding.dir + "/Cargo.toml").rustClass = "rust-bound-writer-manifest";
       for (const target of Object.keys(binding.consumers))
         files.get(path.posix.join(binding.dir, target)).rustClass = "rust-validated-seam-writer";
