@@ -13,12 +13,20 @@ import {
   createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
-  type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { discoverySlugSchemaSql } from "../../../support/runtime-support/slug-schema";
 import { discoveryCategorySchemaSql } from "./schema";
 import {
   configure,
+  parent,
+  child,
+  item,
+  category,
+  itemStream,
+  fields,
+  schemaPool,
+  data,
+  untouched,
   fixtureRunner,
   identity,
   key,
@@ -32,52 +40,7 @@ const settings = configure(
   process.env.DISCOVERY_CATEGORY_TX_PARITY_MARKER,
   process.env.DISCOVERY_CATEGORY_TX_PARITY_BINARY,
 );
-const parent = "category_parent",
-  child = "category_child",
-  item = "item_fixture";
-const category = (id: string) => "catalog.category-" + id;
-const itemStream = "catalog.item-" + item;
-const fields = (name: string, parentCategoryId: string | null) => ({
-  key: name,
-  name: { defaultLocale: "en", values: { en: name } },
-  description: "fixture-description",
-  parentCategoryId,
-  displayOrder: 3,
-});
 
-function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
-  const connect = async () => {
-    const client = await raw.connect();
-    try {
-      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
-      return client;
-    } catch (error) {
-      client.release(error);
-      throw error;
-    }
-  };
-  return {
-    connect,
-    async query<Row>(sql: string, values?: readonly unknown[]) {
-      const client = await connect();
-      try {
-        return await client.query<Row>(sql, values);
-      } finally {
-        client.release();
-      }
-    },
-  };
-}
-
-async function data(db: NonNullable<NonNullable<Parameters<ProjectorHandler>[1]>["db"]>) {
-  return {
-    categories: (await db.query("SELECT * FROM discovery_category_catalog_categories ORDER BY category_id")).rows,
-    items: (await db.query("SELECT * FROM discovery_category_catalog_items ORDER BY catalog_item_id")).rows,
-    output: (await db.query("SELECT * FROM discovery_categories ORDER BY category_id")).rows,
-    redirects: (await db.query("SELECT * FROM discovery_slug_redirects WHERE entity_kind='category' ORDER BY slug"))
-      .rows,
-  };
-}
 // Runner execution timestamps differ by design; compare every durable identity,
 // version, cursor, status, output, error and lease field, not those wall clocks.
 async function progress(db: PgQueryable) {
@@ -98,17 +61,6 @@ async function progress(db: PgQueryable) {
       )
     ).rows,
   };
-}
-async function untouched(db: PgQueryable) {
-  expect((await db.query("SELECT * FROM discovery_slug_redirects WHERE entity_kind <> 'category'")).rows).toEqual([
-    {
-      entity_kind: "item",
-      slug: "retained",
-      entity_id: item,
-      target_slug: "original",
-      updated_at: new Date("2020-01-01T00:00:00Z"),
-    },
-  ]);
 }
 
 it.skipIf(!settings)(
