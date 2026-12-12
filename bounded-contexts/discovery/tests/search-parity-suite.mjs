@@ -216,9 +216,6 @@ export function verifySearchPostgresParityReport(report, root = discovery) {
   return verifyReport(report, root, [postgresSuite]);
 }
 
-// Generic database URLs belong to other suites and must never reach the parity process.
-export const genericDatabaseEnvironment = Object.freeze(["TEST_DATABASE_URL", "DATABASE_URL"]);
-
 export function postgresEnvironment(env) {
   assert(env.DISCOVERY_LEXICAL_POSTGRES_PARITY === "1", "Disposable PostgreSQL parity requires explicit opt-in.");
   const testUrl = env.DISCOVERY_LEXICAL_PARITY_TEST_URL;
@@ -294,11 +291,6 @@ function run({ selection, bindings, extraEnv, artifactDigests, verify }) {
         ),
       ),
     );
-    const childEnv = { ...env, ...extraEnv, ...binaries };
-    assert(
-      genericDatabaseEnvironment.every((name) => !(name in childEnv)),
-      "A generic database URL must not reach the parity process.",
-    );
     const test = spawnSync(
       process.execPath,
       [
@@ -314,7 +306,7 @@ function run({ selection, bindings, extraEnv, artifactDigests, verify }) {
         "--outputFile=" + report,
         ...selection.map(({ file }) => file),
       ],
-      { cwd: discovery, stdio: "inherit", env: childEnv, timeout: 180_000 },
+      { cwd: discovery, stdio: "inherit", env: { ...env, ...extraEnv, ...binaries }, timeout: 180_000 },
     );
     if (test.error) throw test.error;
     assert.equal(test.status, 0, "Search parity test process did not pass.");

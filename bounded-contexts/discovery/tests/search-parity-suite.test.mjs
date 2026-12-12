@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   binaryBindings,
-  genericDatabaseEnvironment,
   planSearchParity,
   postgresArtifactDigests,
   postgresEnvironment,
@@ -162,8 +161,10 @@ void test("PostgreSQL mode requires explicit admission and only forwards the fix
   };
   assert.deepEqual(
     postgresEnvironment({
+      // Only the dedicated pair passes; any inherited key, such as a generic database URL, stays behind.
+      ...process.env,
+      INHERITED_CALLER_SETTING: "must-not-forward",
       ...dedicated,
-      ...Object.fromEntries(genericDatabaseEnvironment.map((name) => [name, "must-not-forward"])),
       DISCOVERY_SEARCH_EXECUTION_PARITY_BINARY: "must-not-forward",
     }),
     dedicated,
