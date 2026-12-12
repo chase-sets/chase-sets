@@ -46,10 +46,15 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
     head: impl AsyncFn(&'static str, i64, &'static str) -> Result<Option<String>, Error>,
     events: impl AsyncFnOnce(EventPageStatement<'_>) -> Result<Vec<Fact>, Error>,
 ) -> Result<Receipt, Error> {
+    let mut started_without_checkpoint = false;
     let prep = prepare_subscription_replay(
         config.checkpoint,
         active,
-        async |sql, k| recovery(t, sql, k).await,
+        async |sql, k| {
+            let row = recovery(t, sql, k).await?;
+            started_without_checkpoint = row.is_none();
+            Ok::<_, Error>(row)
+        },
         &head,
     )
     .await
@@ -74,7 +79,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
             .unwrap_or_default()
             .as_millis() as i64
     };
-    let (checkpoint, processed) = match page.into_idle() {
+    let (checkpoint, processed, first_chunk) = match page.into_idle() {
         Ok(idle) => {
             let r = idle
                 .settle(lease, &mut clock, now, true, active, async |op| {
@@ -82,7 +87,7 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 })
                 .await
                 .map_err(|_| Error::Cursor)?;
-            (r.last_global_position, 0)
+            (r.last_global_position, 0, false)
         }
         Err(page) => {
             let r = page
@@ -119,14 +124,22 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 )
                 .await
                 .map_err(|_| Error::Database)?;
-            (r.last_checkpointed_global_position, r.processed)
+            // Replay starts at zero without a row. A committed partial cascade
+            // persists its site cursor, not a checkpoint past the pending event.
+            let first_chunk = started_without_checkpoint
+                && r.checkpoint_before_pass == 0
+                && r.cascade_in_progress
+                && r.last_checkpointed_global_position == 0;
+            (r.last_checkpointed_global_position, r.processed, first_chunk)
         }
     };
     let confirmed =
         load_checkpoint_recovery_state(config.checkpoint, async |sql, k| recovery(t, sql, k).await)
             .await
             .map_err(|_| Error::Recovery)?;
-    if !active() || confirmed.recovery_required || confirmed.checkpoint != Some(checkpoint) {
+    let matches = confirmed.checkpoint == Some(checkpoint)
+        || (first_chunk && confirmed.checkpoint.is_none());
+    if !active() || confirmed.recovery_required || !matches {
         return Err(Error::Cursor);
     }
     Ok(Receipt::Applied {

@@ -20,7 +20,7 @@ pub struct Cursor {
     pub completed: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Progress {
     remaining: u32,
     refreshed: u32,
@@ -65,9 +65,61 @@ impl Progress {
     }
 }
 
+enum Store<'a> {
+    Postgres(&'a Client),
+    #[cfg(test)]
+    Recording(&'a mut cursor_tests::Recorder),
+}
+
+impl Store<'_> {
+    fn client(&self) -> Result<&Client, Error> {
+        match self {
+            Self::Postgres(client) => Ok(client),
+            #[cfg(test)]
+            Self::Recording(_) => Err(Error::State),
+        }
+    }
+
+    async fn load(&self, key: &str, event: &str, ordinal: i32) -> Result<Option<Cursor>, Error> {
+        #[cfg(test)]
+        if let Self::Recording(store) = self {
+            return Ok(store.load(key, event, ordinal));
+        }
+        self.client()?
+            .query_opt(LOAD, &[&key, &event, &ordinal])
+            .await
+            .map_err(|_| Error::Database)?
+            .map(|row| {
+                Ok(Cursor {
+                    id: row.try_get(0).map_err(|_| Error::State)?,
+                    completed: row.try_get(1).map_err(|_| Error::State)?,
+                })
+            })
+            .transpose()
+    }
+
+    async fn save(
+        &mut self,
+        key: &str,
+        event: &str,
+        ordinal: i32,
+        cursor: Cursor,
+    ) -> Result<(), Error> {
+        #[cfg(test)]
+        if let Self::Recording(store) = self {
+            return store.save(key, event, ordinal, cursor);
+        }
+        self.client()?
+            .execute(SAVE, &[&key, &event, &ordinal, &cursor.id, &cursor.completed])
+            .await
+            .map_err(|_| Error::Database)?;
+        Ok(())
+    }
+}
+
 /// A borrowed handler scope. The session and transaction lifecycle are private.
 pub struct Handler<'a> {
-    db: &'a Client,
+    db: Store<'a>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
     key: &'static str,
@@ -91,6 +143,17 @@ fn rejection(error: tokio_postgres::Error) -> Error {
 impl<'a> Handler<'a> {
     pub(super) fn new(
         db: &'a Client,
+        active: &'a dyn Fn() -> bool,
+        deadline: Option<std::time::Instant>,
+        event: &'a str,
+        replay: &Replay,
+        bounded: bool,
+    ) -> Self {
+        Self::with_store(Store::Postgres(db), active, deadline, event, replay, bounded)
+    }
+
+    fn with_store(
+        db: Store<'a>,
         active: &'a dyn Fn() -> bool,
         deadline: Option<std::time::Instant>,
         event: &'a str,
@@ -129,7 +192,7 @@ impl<'a> Handler<'a> {
 
     pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
         self.guard()?;
-        self.db.prepare(sql).await.map_err(|_| Error::Database)
+        self.db.client()?.prepare(sql).await.map_err(|_| Error::Database)
     }
 
     pub async fn execute(
@@ -138,7 +201,7 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
         self.guard()?;
-        self.db.execute(stmt, params).await.map_err(rejection)
+        self.db.client()?.execute(stmt, params).await.map_err(rejection)
     }
 
     pub async fn query(
@@ -147,7 +210,7 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
         self.guard()?;
-        self.db.query(stmt, params).await.map_err(rejection)
+        self.db.client()?.query(stmt, params).await.map_err(rejection)
     }
 
     pub fn remaining(&self) -> Option<u32> {
@@ -157,21 +220,14 @@ impl<'a> Handler<'a> {
     pub async fn next_cursor(&mut self) -> Result<Cursor, Error> {
         self.guard()?;
         let ordinal = self.progress.as_mut().ok_or(Error::State)?.visit()?;
-        let cursor = match self
+        let cursor = self
             .db
-            .query_opt(LOAD, &[&self.key, &self.event, &ordinal])
-            .await
-            .map_err(|_| Error::Database)?
-        {
-            Some(row) => Cursor {
-                id: row.try_get(0).map_err(|_| Error::State)?,
-                completed: row.try_get(1).map_err(|_| Error::State)?,
-            },
-            None => Cursor {
+            .load(self.key, self.event, ordinal)
+            .await?
+            .unwrap_or(Cursor {
                 id: None,
                 completed: false,
-            },
-        };
+            });
         if cursor.completed {
             self.progress
                 .as_mut()
@@ -183,24 +239,11 @@ impl<'a> Handler<'a> {
 
     pub async fn save_cursor(&mut self, cursor: Cursor, refreshed: u32) -> Result<(), Error> {
         self.guard()?;
-        let ordinal = self
-            .progress
-            .as_mut()
-            .ok_or(Error::State)?
-            .record(refreshed, cursor.completed)?;
-        self.db
-            .execute(
-                SAVE,
-                &[
-                    &self.key,
-                    &self.event,
-                    &ordinal,
-                    &cursor.id,
-                    &cursor.completed,
-                ],
-            )
-            .await
-            .map_err(|_| Error::Database)?;
+        // Keep the site pending until its write succeeds on the handler transaction.
+        let mut progress = self.progress.ok_or(Error::State)?;
+        let ordinal = progress.record(refreshed, cursor.completed)?;
+        self.db.save(self.key, self.event, ordinal, cursor).await?;
+        self.progress = Some(progress);
         Ok(())
     }
 
@@ -212,6 +255,10 @@ impl<'a> Handler<'a> {
         Ok(self.progress.unwrap_or_default().result())
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_tests.rs"]
+mod cursor_tests;
 
 #[cfg(test)]
 mod tests {
