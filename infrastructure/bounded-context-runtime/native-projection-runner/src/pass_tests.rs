@@ -107,7 +107,12 @@ impl SubscriptionBatchTarget<Fact> for Memory {
     ) -> Result<HashSet<String>, Error> {
         Ok(HashSet::new())
     }
-    async fn defer(&mut self, _: &'static str, _: &str, _: ApplicationEvent<'_>) -> Result<(), Error> {
+    async fn defer(
+        &mut self,
+        _: &'static str,
+        _: &str,
+        _: ApplicationEvent<'_>,
+    ) -> Result<(), Error> {
         unreachable!()
     }
     async fn apply_in_page(

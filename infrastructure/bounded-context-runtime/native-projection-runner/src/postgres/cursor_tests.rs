@@ -28,7 +28,8 @@ impl Recorder {
         if self.reject_save {
             return Err(Error::Database);
         }
-        self.rows.insert((key.into(), event.into(), ordinal), cursor);
+        self.rows
+            .insert((key.into(), event.into(), ordinal), cursor);
         Ok(())
     }
 
@@ -62,10 +63,19 @@ async fn resumes_partial_site_after_completed_site_without_charging_it_twice() {
     assert!(matches!(first.next_cursor().await, Err(Error::State)));
     assert_eq!(
         first.finish(),
-        Ok((SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 500 }, true))
+        Ok((
+            SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 500 },
+            true
+        ))
     );
-    assert_eq!(store.load(key, "event", 0).unwrap().id.as_deref(), Some("a"));
-    assert_eq!(store.load(key, "event", 1).unwrap().id.as_deref(), Some("b"));
+    assert_eq!(
+        store.load(key, "event", 0).unwrap().id.as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        store.load(key, "event", 1).unwrap().id.as_deref(),
+        Some("b")
+    );
 
     let mut resumed = store.handler(key, "event");
     let done = resumed.next_cursor().await.unwrap();
@@ -81,7 +91,12 @@ async fn resumes_partial_site_after_completed_site_without_charging_it_twice() {
     assert_eq!(resumed.remaining(), Some(499));
     assert_eq!(
         resumed.finish(),
-        Ok((SubscriptionHandlerProgress::Complete { output_global_positions: None }, true))
+        Ok((
+            SubscriptionHandlerProgress::Complete {
+                output_global_positions: None
+            },
+            true
+        ))
     );
     assert_eq!(store.rows.len(), 2);
     let last = store.load(key, "event", 1).unwrap();
@@ -97,7 +112,10 @@ async fn refuses_over_budget_before_persisting_or_finishing_the_site() {
     handler.save_cursor(cursor("a", true), 500).await.unwrap();
     assert_eq!(handler.remaining(), Some(0));
     handler.next_cursor().await.unwrap();
-    assert_eq!(handler.save_cursor(cursor("b", true), 1).await, Err(Error::State));
+    assert_eq!(
+        handler.save_cursor(cursor("b", true), 1).await,
+        Err(Error::State)
+    );
     assert_eq!(handler.finish(), Err(Error::State));
     assert_eq!(store.rows.len(), 1);
 }
@@ -110,7 +128,10 @@ async fn rejected_save_cannot_consume_budget_or_finish_a_pending_site() {
     };
     let mut handler = store.handler(fixture().checkpoint, "event");
     handler.next_cursor().await.unwrap();
-    assert_eq!(handler.save_cursor(cursor("a", true), 40).await, Err(Error::Database));
+    assert_eq!(
+        handler.save_cursor(cursor("a", true), 40).await,
+        Err(Error::Database)
+    );
     assert_eq!(handler.remaining(), Some(500));
     assert!(matches!(handler.next_cursor().await, Err(Error::State)));
     assert_eq!(handler.finish(), Err(Error::State));
@@ -122,7 +143,11 @@ async fn isolates_the_same_ordinal_by_both_checkpoint_and_event() {
     let mut store = Recorder::default();
     let key = fixture().checkpoint;
     let other = "other:source:v9";
-    let sites = [(key, "event", "a"), (other, "event", "b"), (key, "next", "c")];
+    let sites = [
+        (key, "event", "a"),
+        (other, "event", "b"),
+        (key, "next", "c"),
+    ];
     for (key, event, id) in sites {
         let mut handler = store.handler(key, event);
         assert!(handler.next_cursor().await.unwrap().id.is_none());
@@ -142,20 +167,36 @@ async fn disabled_and_lost_lease_scopes_cannot_touch_cursors() {
     let mut store = Recorder::default();
     let replay = fixture();
     let mut disabled = Handler::with_store(
-        Store::Recording(&mut store), &|| true, None, "event", &replay, false,
+        Store::Recording(&mut store),
+        &|| true,
+        None,
+        "event",
+        &replay,
+        false,
     );
     assert_eq!(disabled.remaining(), None);
     assert!(matches!(disabled.next_cursor().await, Err(Error::State)));
-    assert_eq!(disabled.save_cursor(cursor("a", false), 1).await, Err(Error::State));
+    assert_eq!(
+        disabled.save_cursor(cursor("a", false), 1).await,
+        Err(Error::State)
+    );
 
     let active = std::cell::Cell::new(true);
     let held = || active.get();
     let mut handler = Handler::with_store(
-        Store::Recording(&mut store), &held, None, "event", &replay, true,
+        Store::Recording(&mut store),
+        &held,
+        None,
+        "event",
+        &replay,
+        true,
     );
     handler.next_cursor().await.unwrap();
     active.set(false);
-    assert_eq!(handler.save_cursor(cursor("a", false), 1).await, Err(Error::Lease));
+    assert_eq!(
+        handler.save_cursor(cursor("a", false), 1).await,
+        Err(Error::Lease)
+    );
     assert!(matches!(handler.next_cursor().await, Err(Error::Lease)));
     assert_eq!(handler.finish(), Err(Error::Lease));
     assert!(store.rows.is_empty());

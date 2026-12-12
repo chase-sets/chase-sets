@@ -110,7 +110,10 @@ impl Store<'_> {
             return store.save(key, event, ordinal, cursor);
         }
         self.client()?
-            .execute(SAVE, &[&key, &event, &ordinal, &cursor.id, &cursor.completed])
+            .execute(
+                SAVE,
+                &[&key, &event, &ordinal, &cursor.id, &cursor.completed],
+            )
             .await
             .map_err(|_| Error::Database)?;
         Ok(())
@@ -149,7 +152,14 @@ impl<'a> Handler<'a> {
         replay: &Replay,
         bounded: bool,
     ) -> Self {
-        Self::with_store(Store::Postgres(db), active, deadline, event, replay, bounded)
+        Self::with_store(
+            Store::Postgres(db),
+            active,
+            deadline,
+            event,
+            replay,
+            bounded,
+        )
     }
 
     fn with_store(
@@ -192,7 +202,11 @@ impl<'a> Handler<'a> {
 
     pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
         self.guard()?;
-        self.db.client()?.prepare(sql).await.map_err(|_| Error::Database)
+        self.db
+            .client()?
+            .prepare(sql)
+            .await
+            .map_err(|_| Error::Database)
     }
 
     pub async fn execute(
@@ -201,7 +215,11 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
         self.guard()?;
-        self.db.client()?.execute(stmt, params).await.map_err(rejection)
+        self.db
+            .client()?
+            .execute(stmt, params)
+            .await
+            .map_err(rejection)
     }
 
     pub async fn query(
@@ -210,7 +228,11 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
         self.guard()?;
-        self.db.client()?.query(stmt, params).await.map_err(rejection)
+        self.db
+            .client()?
+            .query(stmt, params)
+            .await
+            .map_err(rejection)
     }
 
     pub fn remaining(&self) -> Option<u32> {

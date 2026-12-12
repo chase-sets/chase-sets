@@ -130,15 +130,19 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 && r.checkpoint_before_pass == 0
                 && r.cascade_in_progress
                 && r.last_checkpointed_global_position == 0;
-            (r.last_checkpointed_global_position, r.processed, first_chunk)
+            (
+                r.last_checkpointed_global_position,
+                r.processed,
+                first_chunk,
+            )
         }
     };
     let confirmed =
         load_checkpoint_recovery_state(config.checkpoint, async |sql, k| recovery(t, sql, k).await)
             .await
             .map_err(|_| Error::Recovery)?;
-    let matches = confirmed.checkpoint == Some(checkpoint)
-        || (first_chunk && confirmed.checkpoint.is_none());
+    let matches =
+        confirmed.checkpoint == Some(checkpoint) || (first_chunk && confirmed.checkpoint.is_none());
     if !active() || confirmed.recovery_required || !matches {
         return Err(Error::Cursor);
     }
