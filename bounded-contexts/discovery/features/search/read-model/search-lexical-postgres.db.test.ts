@@ -6,6 +6,7 @@ import { discoveryMarketSchemaSql } from "../../../support/market-support/schema
 import { discoverySearchSchemaSql } from "./schema";
 import { compareLexicalDatabase, sample, type LexicalProbe } from "./search-lexical-parity.test-support";
 import { compareDatabaseSearchPages, compareDatabaseSearchResponse } from "./search-response-postgres.test-support";
+import { compareNativeSearch } from "./tests/native-search-postgres.test-support";
 
 const enabled = process.env.DISCOVERY_LEXICAL_POSTGRES_PARITY === "1";
 const identity = "discovery_lexical_native_parity";
@@ -52,6 +53,10 @@ async function initialize(db: PgQueryable) {
     ).rows,
   ).toEqual([{ name: "pg_trgm" }, { name: "vector" }]);
   // A second execution on the same database must refuse, not overwrite a fixture.
+  await seedLexicalFixture(db);
+}
+
+async function seedLexicalFixture(db: PgQueryable) {
   await db.query("CREATE SCHEMA discovery_lexical_parity");
   await db.query("SET LOCAL search_path TO discovery_lexical_parity, public, pg_catalog");
   await db.query(discoverySearchSchemaSql);
@@ -255,6 +260,15 @@ const probes: readonly LexicalProbe[] = [
     ],
   },
 ];
+
+it.skipIf(process.env.DISCOVERY_SEARCH_NATIVE_PARITY_BINARY === undefined)(
+  "matches mounted item search through the restricted native PostgreSQL reader",
+  async () => {
+    const url = fixtureUrl(process.env.DISCOVERY_LEXICAL_PARITY_TEST_URL);
+    await compareNativeSearch(url, seedLexicalFixture);
+  },
+  90_000,
+);
 
 it.skipIf(!enabled)(
   "matches Rust lexical statements and item-search responses to real seeded Discovery rows in a read-only snapshot",

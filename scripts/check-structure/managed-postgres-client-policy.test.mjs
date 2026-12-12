@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
@@ -370,6 +370,105 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
     for (const name of ["Cargo.toml", ...similarPaths.slice(-2)])
       expectUnrecognizedRust(report, similarDir + "/" + name);
+    expectUnrecognizedRust(report, adapterManifest);
+  });
+
+  const searchDir = similarDir.replace("similar-items-backend", "search-native-reader");
+  const searchConsumers = ["src/postgres.rs", "examples/native_search_parity.rs"];
+  function searchFiles(adapter = false) {
+    const files = nativeFiles(adapter);
+    for (const name of [
+      "Cargo.toml",
+      ...searchConsumers,
+      "src/lib.rs",
+      "src/admission.rs",
+      "../search-paging/Cargo.toml",
+      ...[
+        "lib",
+        "cursor",
+        "bulk_cart",
+        "lexical",
+        ...[
+          "correction",
+          "execute",
+          "facet_groups",
+          "facets",
+          "filters",
+          "interpretation",
+          "page",
+          "recovery",
+          "retrieve",
+          "semantic",
+          "structured",
+          "text",
+          "text_unicode17",
+        ].map((n) => "lexical/" + n),
+      ].map((n) => "../search-paging/src/" + n + ".rs"),
+      "../search-postgres-parameters/Cargo.toml",
+      ...["lib", "read_port", "hydration", "items", "rows"].map(
+        (n) => "../search-postgres-parameters/src/" + n + ".rs",
+      ),
+      "../../api/search-request/Cargo.toml",
+      ...["lib", "http", "read"].map((n) => "../../api/search-request/src/" + n + ".rs"),
+    ]) {
+      const path = posix.join(searchDir, name);
+      files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    }
+    return files;
+  }
+  it("binds the exact unwired item-search reader and not a raw sibling", () => {
+    const files = searchFiles();
+    const ok = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
+    expect(member(ok, searchDir + "/Cargo.toml")?.class).toBe("rust-bound-manifest");
+    for (const name of searchConsumers)
+      expect(member(ok, searchDir + "/" + name)?.class).toBe("rust-validated-seam-consumer");
+    const raw = searchDir + "/examples/raw.rs";
+    const extra = scanNativeFixture({ ...files, [raw]: rawRustClient });
+    expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(extra, raw);
+  });
+  it.each([
+    ["correction SQL limit", "correction.rs", "term ASC LIMIT 20", "term ASC LIMIT 21"],
+    ["semantic SQL order", "semantic.rs", "ORDER BY {distance} ASC", "ORDER BY {distance} DESC"],
+    [
+      "compiled parameter order",
+      "structured.rs",
+      "Binding::Text(set_code),\n        Binding::Text(card_number)",
+      "Binding::Text(card_number),\n        Binding::Text(set_code)",
+    ],
+    [
+      "shared selected-market predicate",
+      "filters.rs",
+      "listing.listing_stream_version > 0",
+      "listing.listing_stream_version >= 0",
+    ],
+    ["missing pinned SQL source", "facets.rs", null, null],
+  ])("refuses item search on %s", (_reason, name, before, after) => {
+    const files = searchFiles();
+    const path = posix.join(searchDir, "../search-paging/src/lexical", name);
+    const original = files[path].replaceAll("\r\n", "\n");
+    if (before === null) delete files[path];
+    else {
+      expect(original.split(before)).toHaveLength(2);
+      files[path] = original.replace(before, after);
+    }
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, ownerSource)?.class).toBe("rust-validated-seam-owner");
+    for (const file of ["Cargo.toml", ...searchConsumers]) expectUnrecognizedRust(report, searchDir + "/" + file);
+  });
+  it("refuses an item-search reader at another adapter's dependency path", () => {
+    const files = searchFiles(true);
+    for (const path of [consumerManifest, consumerSql, consumerSource, consumerExample]) delete files[path];
+    for (const [path, content] of Object.entries(files))
+      if (path.startsWith(searchDir + "/")) {
+        files[path.replace(searchDir, consumerDir)] = content;
+        delete files[path];
+      }
+    const report = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expect(member(report, consumerManifest)?.class).toBe("rust-bound-manifest");
     expectUnrecognizedRust(report, adapterManifest);
   });
 
