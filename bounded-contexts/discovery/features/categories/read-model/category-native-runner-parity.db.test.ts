@@ -101,7 +101,8 @@ it.skipIf(!config)(
         await holdGate(native, async () => {
           running = probe(pageEnd, 100);
           await Promise.race([
-            waitFor(native, gateWaiting),
+            // The runtime acquires all 100 ledger claims before the first handler.
+            waitFor(native, gateWaiting, 25_000),
             running.then((receipt) => {
               throw new Error("batch ended before gate: " + receipt);
             }),

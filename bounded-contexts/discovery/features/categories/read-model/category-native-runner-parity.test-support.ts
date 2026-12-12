@@ -227,8 +227,8 @@ export async function holdGate(db: PgTransactionalPool, work: () => Promise<void
     }
   }
 }
-export async function waitFor(db: PgQueryable, sql: string) {
-  const end = Date.now() + 4000;
+export async function waitFor(db: PgQueryable, sql: string, observationMs = 4000) {
+  const end = Date.now() + observationMs;
   while (Date.now() < end) {
     if ((await db.query(sql)).rows.length) return;
     await delay(20);
