@@ -110,25 +110,61 @@ function issueUrlToken(raw, nameWithOwner) {
   return number === null ? "" : `#${number}`;
 }
 
-function lineEnd(text, index) {
-  const end = text.indexOf("\n", index);
-  return end === -1 ? text.length : end;
+// A rejected link or URL becomes this mark, never whitespace, so a keyword
+// before it cannot reach a later bare "#N".
+const REJECTED = "\u0001";
+const URL_PROSE_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?", "'", '"']);
+
+// Reads a Markdown inline link destination and optional title starting just
+// after "](", within [start, end). Returns the destination and the index
+// after ")", or null when the syntax is not a plain inline link.
+function readLinkTail(text, start, end) {
+  let i = start;
+  while (i < end && (text[i] === " " || text[i] === "\t")) i += 1;
+  let destination = "";
+  if (text[i] === "<") {
+    const close = text.indexOf(">", i + 1);
+    if (close === -1 || close >= end) return null;
+    destination = text.slice(i + 1, close);
+    if (/[<\s]/.test(destination)) return null;
+    i = close + 1;
+  } else {
+    const from = i;
+    while (i < end && !/[\s()<>]/.test(text[i])) i += 1;
+    destination = text.slice(from, i);
+    if (text[i] === "(" || text[i] === "<" || text[i] === ">") return null;
+  }
+  while (i < end && (text[i] === " " || text[i] === "\t")) i += 1;
+  const quote = text[i];
+  if (quote === '"' || quote === "'" || quote === "(") {
+    const closing = quote === "(" ? ")" : quote;
+    let j = i + 1;
+    while (j < end && text[j] !== closing) j += text[j] === "\\" ? 2 : 1;
+    if (j >= end) return null;
+    i = j + 1;
+    while (i < end && (text[i] === " " || text[i] === "\t")) i += 1;
+  }
+  return text[i] === ")" ? { destination, next: i + 1 } : null;
 }
 
 // One forward pass. Markdown link labels are dropped and each link or bare
-// GitHub URL becomes "#N" when it names an issue in this repository, or
-// nothing otherwise. An unterminated bracket or link blanks the rest of its
-// line, so no position is scanned more than a bounded number of times.
+// GitHub URL becomes "#N" when it names an issue in this repository, or the
+// rejected mark otherwise. Any malformed construct rejects the rest of its
+// line, so every scan is consumed and the pass stays linear.
 function resolveLinks(text, nameWithOwner) {
   const out = [];
+  let lineEnd = -1;
   let i = 0;
   while (i < text.length) {
+    if (i > lineEnd) {
+      lineEnd = text.indexOf("\n", i);
+      if (lineEnd === -1) lineEnd = text.length;
+    }
     const ch = text[i];
     if (ch === "[") {
-      const end = lineEnd(text, i);
       let depth = 0;
       let close = -1;
-      for (let j = i; j < end; j += 1) {
+      for (let j = i; j < lineEnd; j += 1) {
         if (text[j] === "\\") j += 1;
         else if (text[j] === "[") depth += 1;
         else if (text[j] === "]" && --depth === 0) {
@@ -137,8 +173,8 @@ function resolveLinks(text, nameWithOwner) {
         }
       }
       if (close === -1) {
-        out.push(" ");
-        i = end;
+        out.push(` ${REJECTED} `);
+        i = lineEnd;
         continue;
       }
       if (text[close + 1] !== "(") {
@@ -146,28 +182,33 @@ function resolveLinks(text, nameWithOwner) {
         i = close + 1;
         continue;
       }
-      const paren = text.indexOf(")", close + 2);
-      if (paren === -1 || paren > end) {
-        out.push(" ");
-        i = end;
+      const tail = readLinkTail(text, close + 2, lineEnd);
+      if (tail === null) {
+        out.push(` ${REJECTED} `);
+        i = lineEnd;
         continue;
       }
-      const inside = text.slice(close + 2, paren).trim();
-      const angled = /^<([^<>\s]*)>(?:\s+(?:"[^"]*"|'[^']*'))?$/.exec(inside);
-      const plain = /^([^<>\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?$/.exec(inside);
-      const destination = angled?.[1] ?? plain?.[1] ?? "";
-      out.push(` ${issueUrlToken(destination, nameWithOwner)} `);
-      i = paren + 1;
+      out.push(` ${issueUrlToken(tail.destination, nameWithOwner) || REJECTED} `);
+      i = tail.next;
       continue;
     }
     if ((ch === "h" || ch === "H") && !/[\p{L}\p{M}\p{N}_]/u.test(text[i - 1] ?? "")) {
       GITHUB_URL.lastIndex = i;
       const url = GITHUB_URL.exec(text);
       if (url) {
+        let tokenEnd = i + url[0].length;
+        // Path text attached by a bracket or angle belongs to a different target.
+        if (/[([<]/.test(text[tokenEnd] ?? "")) {
+          while (tokenEnd < lineEnd && !/\s/.test(text[tokenEnd])) tokenEnd += 1;
+          out.push(` ${REJECTED} `);
+          i = tokenEnd;
+          continue;
+        }
         // Sentence punctuation after a URL belongs to the prose.
-        const raw = url[0].replace(/[.,;:!?'"]+$/, "");
-        out.push(` ${issueUrlToken(raw, nameWithOwner)} `);
-        i += raw.length;
+        let rawEnd = tokenEnd;
+        while (rawEnd > i && URL_PROSE_PUNCTUATION.has(text[rawEnd - 1])) rawEnd -= 1;
+        out.push(` ${issueUrlToken(text.slice(i, rawEnd), nameWithOwner) || REJECTED} `);
+        i = rawEnd;
         continue;
       }
     }
@@ -176,7 +217,6 @@ function resolveLinks(text, nameWithOwner) {
   }
   return out.join("");
 }
-
 /**
  * Returns the issue numbers one pull request field (title or body) names
  * through a closing keyword, "Part of" or "Refs", as `#N`, `owner/name#N`, an
@@ -231,8 +271,15 @@ async function collectOpenPullRequestReferences(transport, repository) {
       throw incomplete(`open pull request paging exceeded ${pages - 1} pages for ${totalCount} pull requests`);
     }
     for (const pullRequest of page.nodes) {
-      if (!Number.isSafeInteger(pullRequest?.number)) throw incomplete("open pull request has no number");
-      const facts = JSON.stringify([pullRequest.title ?? "", pullRequest.body ?? ""]);
+      if (
+        !Number.isSafeInteger(pullRequest?.number) ||
+        pullRequest.number < 1 ||
+        typeof pullRequest.title !== "string" ||
+        typeof pullRequest.body !== "string"
+      ) {
+        throw incomplete("open pull request node is malformed");
+      }
+      const facts = JSON.stringify([pullRequest.title, pullRequest.body]);
       if (seen.has(pullRequest.number)) {
         if (seen.get(pullRequest.number) !== facts) {
           throw incomplete(`open pull request ${pullRequest.number} changed within one pass`);
@@ -242,7 +289,7 @@ async function collectOpenPullRequestReferences(transport, repository) {
       seen.set(pullRequest.number, facts);
       // Title and body are separate fields; a keyword in one never pairs with a number in the other.
       for (const field of [pullRequest.title, pullRequest.body]) {
-        for (const issueNumber of extractIssueReferences(field ?? "", repository.nameWithOwner)) {
+        for (const issueNumber of extractIssueReferences(field, repository.nameWithOwner)) {
           if (!references.has(issueNumber)) references.set(issueNumber, new Set());
           references.get(issueNumber).add(pullRequest.number);
         }

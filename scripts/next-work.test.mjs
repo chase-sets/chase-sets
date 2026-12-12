@@ -1095,6 +1095,13 @@ describe("next-work open pull request references", () => {
       ["e\u0301refs #17", []],
       ["prefs #17", []],
       ["Update generated refs\n#17 is mentioned here.", []],
+      // A rejected target stops the keyword; it never reaches a later mention.
+      [`Refs ${foreign}/99 #17 is only background`, []],
+      [`Refs [other](${foreign}/99) #17 is only background`, []],
+      // Titles and attached path text are consumed with their link or URL.
+      [`Refs [other](${foreign}/99 "Trailing ) fixes #17")`, []],
+      [`Refs [#17](${link}/17 "Synthetic (title)")`, [17]],
+      [`Refs ${link}/17(extra)`, []],
     ];
     for (const [text, expected] of cases) {
       expect(extractIssueReferences(text, repo), text).toEqual(expected);
@@ -1169,6 +1176,8 @@ describe("next-work open pull request references", () => {
       }),
       "paging exceeded": (after) =>
         pullRequestsPage([node(9110)], { totalCount: 2, endCursor: `c-${after ?? "start"}-next` }),
+      "node is malformed": () => pullRequestsPage([{ number: 0, title: "Synthetic PR", body: "Refs #17" }]),
+      "node is malformed ": () => pullRequestsPage([{ number: 9112, title: "Synthetic PR" }]),
       "changed within one pass": (after) =>
         after === null
           ? pullRequestsPage([node(9111, "Refs #1")], { totalCount: 1, endCursor: "p-1" })
@@ -1204,6 +1213,10 @@ describe("next-work open pull request references", () => {
     expect(extractIssueReferences(`${"Refs ".repeat(20_000)}x`, REPOSITORY)).toEqual([]);
     expect(extractIssueReferences("[".repeat(65_000), REPOSITORY)).toEqual([]);
     expect(extractIssueReferences("[a](".repeat(20_000), REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[]".repeat(64_000), REPOSITORY)).toEqual([]);
+    expect(
+      extractIssueReferences(`https://github.com/${REPOSITORY}/issues/17${".".repeat(65_000)}x`, REPOSITORY),
+    ).toEqual([]);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
