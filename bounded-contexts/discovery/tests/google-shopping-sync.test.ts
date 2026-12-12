@@ -6,6 +6,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { t } from "@chase-sets/localization";
 import type { DiscoveryApiEnv } from "../api";
 import diagnosticsSnapshotFixture from "../features/google-shopping-operations/api/diagnostics-snapshot-fixture.json";
+import maintenancePreviewFixture from "../features/google-shopping-operations/api/maintenance-preview-fixture.json";
 import { createGoogleShoppingSyncRoutes } from "../features/google-shopping-operations/api/route";
 import {
   classifyGoogleShoppingSyncRow,
@@ -772,6 +773,31 @@ describe("google shopping sync routes", () => {
     });
   });
 
+  it.each(maintenancePreviewFixture.cases)("matches the maintenance preview contract: $name", async (fixture) => {
+    const { app, reads } = mountMaintenancePreview(["google-shopping.manage"]);
+    const response = await app.request("/api/marketplace/google-shopping/maintenance/preview" + fixture.query);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual(fixture.expected);
+    expect(reads.map(({ values }) => values)).toStrictEqual(fixture.binds);
+    expect(reads[0]?.sql).toContain("ORDER BY updated_at ASC, row_id ASC");
+    if (fixture.binds.length === 2) {
+      expect(reads[1]?.sql).toContain("ORDER BY COALESCE(last_accepted_at, last_submitted_at) ASC, row_id ASC");
+    }
+  });
+
+  it("refuses maintenance access and an invalid cutoff before either read", async () => {
+    for (const [permissions, query, status] of [
+      [null, "", 401],
+      [["pricing.manage"], "", 403],
+      [["google-shopping.manage"], "?refreshWindowDays=101000000", 400],
+    ] as const) {
+      const { app, reads } = mountMaintenancePreview(permissions);
+      const response = await app.request("/api/marketplace/google-shopping/maintenance/preview" + query);
+      expect(response.status).toBe(status);
+      expect(reads).toEqual([]);
+    }
+  });
+
   it("enqueues maintenance sync jobs with exact dry-run summary", async () => {
     const summary = maintenanceSummary();
     const enqueueMaintenanceSyncJob = vi.fn(async () => ({
@@ -1109,6 +1135,39 @@ function recordingDb(): PgQueryable & { queries: Array<{ sql: string; values: re
       return { rows: [], rowCount: 1 };
     },
   };
+}
+
+function mountMaintenancePreview(permissions: readonly string[] | null) {
+  const reads: Array<{ sql: string; values: readonly unknown[] }> = [];
+  const db: PgQueryable = {
+    async query<Row = Record<string, unknown>>(sql: string, values: readonly unknown[] = []) {
+      reads.push({ sql, values });
+      const action = sql.includes("SELECT 'cleanup' AS action")
+        ? "cleanup"
+        : sql.includes("SELECT 'refresh' AS action")
+          ? "refresh"
+          : null;
+      if (action === null) throw new Error("Unexpected maintenance query.");
+      const rows = maintenancePreviewFixture.rows
+        .filter((row) => row.action === action)
+        .map((row) => ({
+          ...row,
+          last_accepted_at: row.last_accepted_at === null ? null : new Date(row.last_accepted_at),
+        }));
+      return { rows: rows as unknown as Row[], rowCount: rows.length };
+    },
+  };
+  const runtime = createGoogleShoppingSyncRuntime({ db });
+  const app = createAuthenticatedApp(
+    {
+      previewMaintenanceSync: (input: Parameters<typeof runtime.previewMaintenanceSync>[0]) =>
+        runtime.previewMaintenanceSync({ ...input, now: maintenancePreviewFixture.now }),
+    },
+    permissions,
+    permissions === null ? null : context,
+    "/api/marketplace/google-shopping",
+  );
+  return { app, reads };
 }
 
 function maintenanceDb(): PgQueryable & { queries: Array<{ sql: string; values: readonly unknown[] }> } {
