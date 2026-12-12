@@ -1060,35 +1060,46 @@ describe("next-work collection", () => {
 
 describe("next-work open pull request references", () => {
   it("reads closing, Part of and Refs references to this repository only", () => {
-    const link = "https://github.com/chase-sets/chase-sets/issues";
+    const repo = "synthetic-owner/synthetic-repo";
+    const link = `https://github.com/${repo}/issues`;
+    const foreign = "https://github.com/synthetic-external/synthetic-other/issues";
     const cases = [
-      ["Part of #8317", [8317]],
-      ["part of: #8317", [8317]],
+      ["Part of #31", [31]],
+      ["part of: #31", [31]],
       ["Refs #1. Fixes #2 and resolves #3", [1, 2, 3]],
-      ["Closes chase-sets/chase-sets#9", [9]],
-      [`Part of [#8317 Finish worker provider migration](${link}/8317)`, [8317]],
+      [`Closes ${repo}#9`, [9]],
+      [`Part of [#31 Synthetic title](${link}/31)`, [31]],
+      [`Part of [#31](<${link}/31> "title")`, [31]],
+      [`Refs [See [issue]](<${link}/17>)`, [17]],
       [`Refs ${link}/12#issuecomment-5`, [12]],
-      ["Part of chase-sets/chase-sets-controller#5", []],
-      ["Part of [#5 Other repo](https://github.com/chase-sets/chase-sets-controller/issues/5)", []],
+      [`Refs ${link}/17.`, [17]],
+      [`Refs ${link}/17, then more`, [17]],
+      [`Refs ${link.toUpperCase().replace("SYNTHETIC-OWNER/SYNTHETIC-REPO", repo)}/17`, [17]],
+      ["Part of synthetic-external/synthetic-other#5", []],
+      [`Part of [#5 Other repo](${foreign}/5)`, []],
       ["Related to #4, see #77", []],
-      ["Part of #8317 and Part of #8317", [8317]],
+      ["Part of #31 and Part of #31", [31]],
       ["", []],
       // Invalid destinations and link labels never count.
       [`Refs ${link}/17abc`, []],
       [`Part of [x](${link}/17%2Fcomments)`, []],
-      ["Refs [Refs #17](https://github.com/synthetic-external/synthetic-other/issues/99)", []],
+      [`Refs [Refs #17](${foreign}/99)`, []],
+      [`Refs [See [Refs #17]](<${foreign}/99>)`, []],
+      [`Refs [x](${foreign}/99 "Refs #17")`, []],
+      [`Refs [x](<${link}/17)`, []],
       [`Part of ${link.replace("/issues", "/pull")}/17`, []],
       [`Part of ${link}/17/comments`, []],
+      [`Part of ${link}/40/comments/../../17`, []],
       // A keyword must be a whole word and pair with the reference that follows it.
       ["érefs #17", []],
+      ["e\u0301refs #17", []],
       ["prefs #17", []],
       ["Update generated refs\n#17 is mentioned here.", []],
     ];
     for (const [text, expected] of cases) {
-      expect(extractIssueReferences(text, REPOSITORY), text).toEqual(expected);
+      expect(extractIssueReferences(text, repo), text).toEqual(expected);
     }
   });
-
   it("counts referencing open pull requests, drafts included, as open work", async () => {
     const partOf = rawIssue(1);
     const closing = rawIssue(2, { closedByPullRequestsReferences: connection([{ number: 801, state: "OPEN" }]) });
@@ -1147,12 +1158,22 @@ describe("next-work open pull request references", () => {
 
     // Broken paging fails closed after one retry instead of looping or
     // accepting a partial listing.
+    const node = (number, body = "") => ({ number, title: "", body });
     const brokenPaging = {
-      "next page without a cursor": () =>
-        pullRequestsPage([{ number: 9105, title: "", body: "" }], { totalCount: 1, endCursor: "" }),
-      "repeated cursor": () =>
-        pullRequestsPage([{ number: 9106, title: "", body: "" }], { totalCount: 2, endCursor: "same" }),
-      "count changes within a pass": (after) =>
+      "advertised another page without progress or a new cursor": () =>
+        pullRequestsPage([node(9105)], { totalCount: 1, endCursor: "" }),
+      "advertised another page without progress or a new cursor ": () =>
+        pullRequestsPage([node(9106)], { totalCount: 2, endCursor: "same" }),
+      "page is missing or malformed": () => ({
+        data: { repository: { pullRequests: { totalCount: 1, nodes: [node(9109)] } } },
+      }),
+      "paging exceeded": (after) =>
+        pullRequestsPage([node(9110)], { totalCount: 2, endCursor: `c-${after ?? "start"}-next` }),
+      "changed within one pass": (after) =>
+        after === null
+          ? pullRequestsPage([node(9111, "Refs #1")], { totalCount: 1, endCursor: "p-1" })
+          : pullRequestsPage([node(9111, "Refs #2")], { totalCount: 1 }),
+      "count changed from 3 to 2": (after) =>
         after === null
           ? pullRequestsPage(
               [
@@ -1170,10 +1191,10 @@ describe("next-work open pull request references", () => {
           ({ body }) => (body.query === OPEN_PULL_REQUESTS_QUERY ? { json: page(body.variables.after) } : undefined),
         ),
       );
-      await expect(collectNextWorkFacts(failing.options), shape).rejects.toMatchObject({
-        code: "NEXT_WORK_FACTS_INCOMPLETE",
-      });
-      expect(failing.requests.length, shape).toBeLessThanOrEqual(8);
+      const error = await collectNextWorkFacts(failing.options).catch((caught) => caught);
+      expect(error, shape).toMatchObject({ code: "NEXT_WORK_FACTS_INCOMPLETE" });
+      expect(error.message, shape).toContain(shape.trim());
+      expect(failing.requests.length, shape).toBeLessThanOrEqual(10);
     }
   });
 
@@ -1181,6 +1202,8 @@ describe("next-work open pull request references", () => {
     const started = performance.now();
     expect(extractIssueReferences(`Refs${" ".repeat(65_000)}x`, REPOSITORY)).toEqual([]);
     expect(extractIssueReferences(`${"Refs ".repeat(20_000)}x`, REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[".repeat(65_000), REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[a](".repeat(20_000), REPOSITORY)).toEqual([]);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

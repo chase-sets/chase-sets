@@ -87,87 +87,126 @@ query NextWorkOpenPullRequests($owner:String!, $repository:String!, $after:Strin
   }
 }`;
 
-// Unicode-aware boundaries so "érefs" or "prefs" never read as a keyword.
+// Unicode-aware boundaries (letters, combining marks, digits) so "érefs",
+// "e\u0301refs" or "prefs" never read as a keyword.
 const REFERENCE_KEYWORD =
-  /(?<![\p{L}\p{N}_-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part[ \t]+of|refs?|references?)(?![\p{L}\p{N}_])/giu;
-const REFERENCE_SEPARATOR = /[ \t]*(?::[ \t]*)?/y;
-const MARKDOWN_LINK_LABEL = /\[([^\]\n]*)\]\(/g;
-const MARKDOWN_LINK = /\[[^\]\n]*\]\([ \t]*<?([^\s)>]*)>?[^)\n]*\)/y;
-const BARE_URL = /https:\/\/github\.com\/[^\s)\]>]*/y;
-const QUALIFIED_REFERENCE = /([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#(\d+)(?![\p{L}\p{N}_])/uy;
-const SHORT_REFERENCE = /#(\d+)(?![\p{L}\p{N}_])/uy;
-
-function stickyMatch(pattern, text, index) {
-  pattern.lastIndex = index;
-  return pattern.exec(text);
-}
+  /(?<![\p{L}\p{M}\p{N}_-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part[ \t]+of|refs?|references?)(?![\p{L}\p{M}\p{N}_])/giu;
+const REFERENCE_TARGET = /(?:[ \t]+|[ \t]*:[ \t]*)(?:([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#|#)(\d+)(?![\p{L}\p{M}\p{N}_])/uy;
+const GITHUB_URL = /https?:\/\/github\.com\/[^\s<>()[\]]*/iy;
+const ISSUE_URL = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/issues\/([1-9]\d*)(?:[?#]\S*)?$/i;
 
 function positiveIssueNumber(value) {
   const number = Number(value);
   return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(number) ? number : null;
 }
 
-// Only an exact https://github.com/<owner>/<name>/issues/<N> path counts;
-// query strings and fragments (issue comments) are allowed.
-function issueNumberFromUrl(value, nameWithOwner) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" || url.host !== "github.com") return null;
-  const match = /^\/([^/]+)\/([^/]+)\/issues\/([^/]+)$/.exec(url.pathname);
-  if (!match || `${match[1]}/${match[2]}`.toLowerCase() !== nameWithOwner.toLowerCase()) return null;
-  return positiveIssueNumber(match[3]);
+// Validates the raw text, never a normalized URL, so "../" segments, encoded
+// slashes and sub-paths are refused. Queries and fragments (issue comments)
+// are allowed.
+function issueUrlToken(raw, nameWithOwner) {
+  const match = ISSUE_URL.exec(raw);
+  if (!match || `${match[1]}/${match[2]}`.toLowerCase() !== nameWithOwner.toLowerCase()) return "";
+  const number = positiveIssueNumber(match[3]);
+  return number === null ? "" : `#${number}`;
 }
 
-function referenceAt(text, index, nameWithOwner) {
-  const link = stickyMatch(MARKDOWN_LINK, text, index);
-  if (link) return { number: issueNumberFromUrl(link[1], nameWithOwner), end: link.index + link[0].length };
-  const bare = stickyMatch(BARE_URL, text, index);
-  if (bare) return { number: issueNumberFromUrl(bare[0], nameWithOwner), end: bare.index + bare[0].length };
-  const qualified = stickyMatch(QUALIFIED_REFERENCE, text, index);
-  if (qualified) {
-    const same = qualified[1].toLowerCase() === nameWithOwner.toLowerCase();
-    return { number: same ? positiveIssueNumber(qualified[2]) : null, end: qualified.index + qualified[0].length };
+function lineEnd(text, index) {
+  const end = text.indexOf("\n", index);
+  return end === -1 ? text.length : end;
+}
+
+// One forward pass. Markdown link labels are dropped and each link or bare
+// GitHub URL becomes "#N" when it names an issue in this repository, or
+// nothing otherwise. An unterminated bracket or link blanks the rest of its
+// line, so no position is scanned more than a bounded number of times.
+function resolveLinks(text, nameWithOwner) {
+  const out = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "[") {
+      const end = lineEnd(text, i);
+      let depth = 0;
+      let close = -1;
+      for (let j = i; j < end; j += 1) {
+        if (text[j] === "\\") j += 1;
+        else if (text[j] === "[") depth += 1;
+        else if (text[j] === "]" && --depth === 0) {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        out.push(" ");
+        i = end;
+        continue;
+      }
+      if (text[close + 1] !== "(") {
+        out.push(" ");
+        i = close + 1;
+        continue;
+      }
+      const paren = text.indexOf(")", close + 2);
+      if (paren === -1 || paren > end) {
+        out.push(" ");
+        i = end;
+        continue;
+      }
+      const inside = text.slice(close + 2, paren).trim();
+      const angled = /^<([^<>\s]*)>(?:\s+(?:"[^"]*"|'[^']*'))?$/.exec(inside);
+      const plain = /^([^<>\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?$/.exec(inside);
+      const destination = angled?.[1] ?? plain?.[1] ?? "";
+      out.push(` ${issueUrlToken(destination, nameWithOwner)} `);
+      i = paren + 1;
+      continue;
+    }
+    if ((ch === "h" || ch === "H") && !/[\p{L}\p{M}\p{N}_]/u.test(text[i - 1] ?? "")) {
+      GITHUB_URL.lastIndex = i;
+      const url = GITHUB_URL.exec(text);
+      if (url) {
+        // Sentence punctuation after a URL belongs to the prose.
+        const raw = url[0].replace(/[.,;:!?'"]+$/, "");
+        out.push(` ${issueUrlToken(raw, nameWithOwner)} `);
+        i += raw.length;
+        continue;
+      }
+    }
+    out.push(ch);
+    i += 1;
   }
-  const short = stickyMatch(SHORT_REFERENCE, text, index);
-  if (short) return { number: positiveIssueNumber(short[1]), end: short.index + short[0].length };
-  return null;
+  return out.join("");
 }
 
 /**
  * Returns the issue numbers one pull request field (title or body) names
  * through a closing keyword, "Part of" or "Refs", as `#N`, `owner/name#N`, an
- * issue URL or a Markdown link to one, all in the same repository. Markdown
- * link labels are never read as references themselves.
+ * issue URL or a Markdown link to one, all in the same repository. Link
+ * labels are never read as references.
  */
 export function extractIssueReferences(text, nameWithOwner) {
   if (typeof text !== "string" || text.length === 0) return [];
-  // Blank link labels so text inside them cannot pose as a reference; the
-  // destination is what a link reference points at.
-  const masked = text.replace(MARKDOWN_LINK_LABEL, (whole, label) => `[${" ".repeat(label.length)}](`);
+  const resolved = resolveLinks(text, nameWithOwner);
   const numbers = new Set();
   REFERENCE_KEYWORD.lastIndex = 0;
-  for (let keyword = REFERENCE_KEYWORD.exec(masked); keyword !== null; keyword = REFERENCE_KEYWORD.exec(masked)) {
-    const keywordEnd = keyword.index + keyword[0].length;
-    const separator = stickyMatch(REFERENCE_SEPARATOR, masked, keywordEnd);
-    if (!separator || separator[0].length === 0) continue;
-    const reference = referenceAt(masked, keywordEnd + separator[0].length, nameWithOwner);
-    if (reference === null) continue;
-    if (reference.number !== null) numbers.add(reference.number);
-    REFERENCE_KEYWORD.lastIndex = Math.max(REFERENCE_KEYWORD.lastIndex, reference.end);
+  for (let keyword = REFERENCE_KEYWORD.exec(resolved); keyword !== null; keyword = REFERENCE_KEYWORD.exec(resolved)) {
+    REFERENCE_TARGET.lastIndex = keyword.index + keyword[0].length;
+    const target = REFERENCE_TARGET.exec(resolved);
+    if (target === null) continue;
+    const sameRepository = target[1] === undefined || target[1].toLowerCase() === nameWithOwner.toLowerCase();
+    const number = positiveIssueNumber(target[2]);
+    if (sameRepository && number !== null) numbers.add(number);
+    REFERENCE_KEYWORD.lastIndex = REFERENCE_TARGET.lastIndex;
   }
   return [...numbers];
 }
 
 async function collectOpenPullRequestReferences(transport, repository) {
   const references = new Map();
-  const seen = new Set();
+  const seen = new Map();
   const cursors = new Set();
   let after = null;
   let totalCount = null;
+  let pages = 0;
   do {
     const data = await transport.graphql(OPEN_PULL_REQUESTS_QUERY, {
       owner: repository.owner,
@@ -175,16 +214,32 @@ async function collectOpenPullRequestReferences(transport, repository) {
       after,
     });
     const page = data?.repository?.pullRequests;
-    if (!page || !Array.isArray(page.nodes) || !Number.isSafeInteger(page.totalCount)) {
-      throw incomplete("open pull requests page is missing");
+    if (
+      !page ||
+      !Array.isArray(page.nodes) ||
+      !Number.isSafeInteger(page.totalCount) ||
+      typeof page.pageInfo?.hasNextPage !== "boolean"
+    ) {
+      throw incomplete("open pull requests page is missing or malformed");
     }
     if (totalCount !== null && page.totalCount !== totalCount) {
       throw incomplete(`open pull request count changed from ${totalCount} to ${page.totalCount} within one pass`);
     }
     totalCount = page.totalCount;
+    pages += 1;
+    if (pages > Math.ceil(totalCount / PAGE_SIZE) + 1) {
+      throw incomplete(`open pull request paging exceeded ${pages - 1} pages for ${totalCount} pull requests`);
+    }
     for (const pullRequest of page.nodes) {
       if (!Number.isSafeInteger(pullRequest?.number)) throw incomplete("open pull request has no number");
-      seen.add(pullRequest.number);
+      const facts = JSON.stringify([pullRequest.title ?? "", pullRequest.body ?? ""]);
+      if (seen.has(pullRequest.number)) {
+        if (seen.get(pullRequest.number) !== facts) {
+          throw incomplete(`open pull request ${pullRequest.number} changed within one pass`);
+        }
+        continue;
+      }
+      seen.set(pullRequest.number, facts);
       // Title and body are separate fields; a keyword in one never pairs with a number in the other.
       for (const field of [pullRequest.title, pullRequest.body]) {
         for (const issueNumber of extractIssueReferences(field ?? "", repository.nameWithOwner)) {
@@ -193,10 +248,10 @@ async function collectOpenPullRequestReferences(transport, repository) {
         }
       }
     }
-    if (page.pageInfo?.hasNextPage === true) {
+    if (page.pageInfo.hasNextPage) {
       const cursor = page.pageInfo.endCursor;
-      if (typeof cursor !== "string" || cursor.length === 0 || cursors.has(cursor)) {
-        throw incomplete("open pull requests advertised another page without a new cursor");
+      if (page.nodes.length === 0 || typeof cursor !== "string" || cursor.length === 0 || cursors.has(cursor)) {
+        throw incomplete("open pull requests advertised another page without progress or a new cursor");
       }
       cursors.add(cursor);
       after = cursor;
