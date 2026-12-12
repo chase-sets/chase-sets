@@ -563,6 +563,31 @@ describe("managed Postgres Rust client recognition", () => {
     expectUnrecognizedRust(bad, writerDir + "/Cargo.toml");
     expectUnrecognizedRust(bad, writerDir + "/src/postgres.rs");
   });
+  it.each(["missing", "unvalidated"])(
+    "refuses the unchanged category writer when its Cargo path owner is %s",
+    (target) => {
+      const files = writerFiles(),
+        manifest = files[writerDir + "/Cargo.toml"];
+      const writerClasses = (report) =>
+        report.members.filter((m) => m.path.startsWith(writerDir + "/") && /writer/u.test(m.class)).map((m) => m.path);
+      expect(writerClasses(scanNativeFixture(files))).toContain(writerDir + "/src/postgres.rs");
+      // Every writer byte stays bound; only the owner moves away from the Cargo path.
+      const movedOwner = "relocated/native/src/lib.rs";
+      files["relocated/native/Cargo.toml"] = files[ownerManifest];
+      files[movedOwner] = files[ownerSource];
+      files[ownerSource] = rawRustClient;
+      const removals = target === "missing" ? [ownerManifest, ownerSource] : [];
+
+      const bad = scanNativeFixture(files, { removals });
+
+      expect(files[writerDir + "/Cargo.toml"]).toBe(manifest);
+      expect(member(bad, movedOwner)?.class).toBe("rust-validated-seam-owner");
+      expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+      expect(writerClasses(bad)).toEqual([]);
+      for (const path of ["Cargo.toml", "src/postgres.rs", "src/postgres/target.rs"])
+        expectUnrecognizedRust(bad, writerDir + "/" + path);
+    },
+  );
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;
