@@ -117,48 +117,48 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
-  "scripts/catalog-staging-count-lifecycle.mjs": "743f308bf2b21cff783674ab9f69601a0ec04959d034253a3fe1d269257663bd",
-  "scripts/catalog-staging-count-preparation.mjs": "441a612dbf19637932fb8436258593d7b521ab1da6c2606b557e3c240cd46f0a",
+  "scripts/catalog-staging-count-lifecycle.mjs": "e907595d2051ec5f6c9501b2982ec1c6a49160bc0d70f552e18b3884b69702b8",
+  "scripts/catalog-staging-count-preparation.mjs": "477f6bc71a857bc6e6e724c8eeeae45fbd7ed70d5f5bf8888ead78514a1f2774",
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs":
-    "9074c190b4a94e3e32314b3e4e4322075ffa9440cc637dd196c6c6242b7945b2",
+    "88bf8951053cb10e58344cec26324b4f9ae12f85113d9bb24c47ee6ca7f482cc",
   "scripts/connector-pairing-drill-deploy-binding.mjs":
-    "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
-  "scripts/dispatch-unlock-count.mjs": "cdc5e770ee4b7f91eac40f91118bfad992a4a01dd15d85bd5dba574910d30872",
-  "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
-  "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
-  "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
-  "scripts/issue-readiness.mjs": "e4fb71671a3abf36f950490ed03fa845a556cd27d45e449297bfe54110971472",
-  "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
-  "scripts/lib/synthetic-account-invitations.mjs": "39497c2c3996892252430b8a4eafd95bb35a48cb7a172fc1247c06e7def35069",
+    "c2b6c684c2607611f4a900c0e6745afc688f2ff98c1844e014a96944b2d717ad",
+  "scripts/dispatch-unlock-count.mjs": "9644204da02c0fc73905850ec49ed319e3d5499178968e7b4770fc38230d5450",
+  "scripts/easypost-refund-event-replay.mjs": "83193af98438c15ebfd9a94f9647dea521c958e79a64ddf9e21260fece10a207",
+  "scripts/guest-buy-now-freshness-probe.mjs": "3932927e8825f2a3cdaae06d4928934ccc43fb1cc3c5797f4b04eb2d0a1e51e3",
+  "scripts/issue-form-labels.mjs": "1d966a02e13a7546b8504577bb0b59e0099e91b53975c578958ab6a45a05ef4b",
+  "scripts/issue-readiness.mjs": "a46f116051d65c9cd19d25e7303fc2accb5d3133d021394423ae6b0294262cce",
+  "scripts/label-registry.mjs": "86b714be909e03987a7e3a89f50311044efd34ac45777504b4e026fde89d4915",
+  "scripts/lib/synthetic-account-invitations.mjs": "33543d1f9e9d86f27616cc24a7310b680aba21b3b8976901835096f14d8b4129",
   "scripts/marketplace-production-proof-topology-evidence.mjs":
-    "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
-  "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
-  "scripts/next-work.mjs": "0e5faa744dfcfe74d72930ca37f06a1842072c6cf7a9c234f54870f45b2b2174",
-  "scripts/platform-pr-scope.mjs": "9d3522578401d01f7bbb9f98b07a33c82620665aaa2e2a21913e7502a85be3b1",
-  "scripts/platform-risk-review.mjs": "629eb54a9b60db5d97b3c3026c494cd1a9483cf6601fa73289eef97fa55577c2",
-  "scripts/platform-smoke.mjs": "689ca0421b5f5492427c5e9bba9b5e1393fc506e39e3556c5a30d9ad5a3abe8c",
-  "scripts/project-status-sync.mjs": "df628a68ae1d87a4c1def0a0e4525cf4ca5a980d2f2d574bfd3bb4e0aebacf66",
+    "6b3c532d1459e78acd43396ff23048a4dfd78660c40690b95b54823672b22f21",
+  "scripts/merge-qualification.mjs": "68833ff65d992c7b85a194787c4c778fe579bcb2fec43111f165df862c9b2c1d",
+  "scripts/next-work.mjs": "f5e621b77918d5bd8bff28f441fbe119ccf6ea28314de51d0b38ddc89657073c",
+  "scripts/platform-pr-scope.mjs": "9d434673468415fd41dd3d34da5a9065ebb46d334fcda4aabff253ea2a0bbb17",
+  "scripts/platform-risk-review.mjs": "85e31d566fa46ca8a97e1d5190134f91cc1b20fe079277ade7075bf40f4e10e8",
+  "scripts/platform-smoke.mjs": "54a25d1136a2c06bca5d9f06f2a2dceff43b90c9bcebba9e36c99282e4e11391",
+  "scripts/project-status-sync.mjs": "6b5662c12375311e7f4b95a7172a815b854f200cde036261e25d0fe6f6880923",
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
-    "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
-  "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
-  "scripts/release-health-db-duration-drift.mjs": "a524656ee72215a24e9ab85540488ebd1da93effa2fa90c0d5fe971772c8bd34",
-  "scripts/release-health-delivery-health.mjs": "c549b948264f4cfa44cb9ff4151a0ffb7e44efd265c1af76f5be87ffd997c14f",
-  "scripts/release-health-flake-digest.mjs": "99235fd1ce76c30d53b29a54f5e5ee038fa8cf22ae60ff6907b06a7835dd51e8",
+    "59360f5b250504b445af3467536ef1bf47de2fbb7db2c32437a7da1403e94724",
+  "scripts/provider-webhook-lifecycle.mjs": "b7d39c99076159f35aea1c3b2d5f5131e28ef38e5189f075c13dae6b8e69c2af",
+  "scripts/release-health-db-duration-drift.mjs": "ea3d4d2253b1202e8411a95828decf30297dc5af20d31e73d631af54ebab1dd9",
+  "scripts/release-health-delivery-health.mjs": "d52faf216406ddcf6b018379caa3663522704251d080ea59de75d936520c485b",
+  "scripts/release-health-flake-digest.mjs": "83f76fb82f6ce43c6973690f4caac5283b2af82034e5471462d6772e7ee0a10d",
   "scripts/release-health-merge-group-failure-signatures.mjs":
-    "d0645a144ff25e89bf0236f25ad6d1482acad28292a9d4f7de2f96648bb86b59",
-  "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
-  "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
-  "scripts/roadmap-authority-probe.mjs": "0788fe241a83e2fde60540d0d6727d95d3fcf9cf72cb125aba7083182844412c",
-  "scripts/roadmap-status.mjs": "f70dd7c246a7b14c5887302b1a6d0718be522a7568f934951dcf89e940ecc3f8",
-  "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",
-  "scripts/staging-evidence-window.mjs": "7dce45794b45e8378c1b25e2f5165d061e0777f10fd7b3c11185e53d7a5df816",
-  "scripts/staging-projection-operations.mjs": "ab2d69296083f225b19579adce4156c0155bbd77d8959222321fb77cc6074d74",
-  "scripts/staging-refresh-preflight.mjs": "8327da03d2d0ea8d486d3f456f9daf2fd5301ba15068a034ddf30f28b41267e3",
-  "scripts/staging-wake-drills.mjs": "3c5544f6031c2473f2e69b9bf20f4c2c64f55afb08bb0be1e93a481a51c50937",
-  "scripts/stripe-money-smoke-test.mjs": "1de94d351b5734fd972266bcfaa99486748e56ddbe2c93e29d25e72754a5810c",
+    "6b69e0b8ee9d84bd3fc65101b155f8874c1ed3457b4e45cbbeaeeb627ec0ee80",
+  "scripts/release-lock-monitor.mjs": "bcfd677079a827f9e6e62809e63a76557ec561e9b8fd271e33ff630d13c47a77",
+  "scripts/review-cadence-digest.mjs": "e155a460dc5ce6faca7d702fa4a6220f7281c210bce84b35a1df7492b108e2a3",
+  "scripts/roadmap-authority-probe.mjs": "b912f8c670ba9eff3c55bc45b9454ccac1d142e3d6836de7a035f8cdcaf1adf0",
+  "scripts/roadmap-status.mjs": "652d8bfadafe779ca97f8238c6449207a9fe74d6ca0be59bdaec0f3c3caca2ba",
+  "scripts/staging-evidence-authority.mjs": "32b32631ece6f7937c62ce2201cb62f303fbf1fcc480ff8eaee875e5446189e4",
+  "scripts/staging-evidence-window.mjs": "94c342580e96286cbdf1d170411e086c34b05e8f6fbd3841e372db3ac8acffdf",
+  "scripts/staging-projection-operations.mjs": "aa503e3069ee493d4fcbf2fb0f0ac7200c2f0deb73fb8b22aeac1c9784a9dd31",
+  "scripts/staging-refresh-preflight.mjs": "072b387b1a25db87bf19053c5561334da86c3db938ea937df4751df9989bc0a4",
+  "scripts/staging-wake-drills.mjs": "1ae5ac6f9a7544d6f53548c9010b6aec022dad542c7dd2da888e0c3fcf30becf",
+  "scripts/stripe-money-smoke-test.mjs": "c05c14583517d26b8527e5d4d7d16ae23dd50c5faa96469c572c0614e1ddb1c7",
   "scripts/stripe-payment-create-uncertain-outcome-probe.mjs":
-    "22daa7b7296f5934175d4e7033c6735a975c0eac67cf33efbc0676818d0b4a08",
-  "scripts/stripe-webhook-endpoint.mjs": "d6e3f6d474afd012e8062e469b5253477dd04fa481a67ad011abd728c94a20cd",
+    "3b5ab04213de7a4ddc014d3635a1d6a526a9bf088c0d7c692ae6b4edf02acd3d",
+  "scripts/stripe-webhook-endpoint.mjs": "f43aee4ca77ecfc39eda129da8e1fc8cdbc7ce3b6f0280e159c9c72b3384ad65",
 };
 const sharedCallers = [
   "catalog-provider-refresh-watch.yml",
@@ -274,12 +274,54 @@ function creationContext(path, source) {
   if (!/\.[cm]?[jt]sx?$/.test(path)) return hash(source);
   const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const sites = creationSites(source);
-  // Keep the enclosing declaration, not just the POST token: its target,
-  // payload, local argument arrays and module configuration are review input.
-  const statements = tree.statements.filter(
-    (node) => ts.isVariableStatement(node) || sites.some((site) => site.offset >= node.pos && site.offset < node.end),
+  // Keep the enclosing declaration, not just the POST token, plus every
+  // top-level variable, function, class and import it reaches by name: its
+  // target, payload, local argument arrays and module configuration are review
+  // input. Unreferenced module declarations are not.
+  const statements = [...tree.statements];
+  const included = new Set(
+    statements.filter((node) => sites.some((site) => site.offset >= node.pos && site.offset < node.end)),
   );
-  return hash(JSON.stringify(statements.map((node) => node.getText(tree))));
+  const declarations = new Map();
+  for (const node of statements)
+    for (const name of declaredNames(node)) declarations.set(name, [...(declarations.get(name) ?? []), node]);
+  const pending = [...included];
+  while (pending.length) {
+    for (const name of referencedNames(pending.shift()))
+      for (const node of declarations.get(name) ?? [])
+        if (!included.has(node)) {
+          included.add(node);
+          pending.push(node);
+        }
+  }
+  return hash(JSON.stringify(statements.filter((node) => included.has(node)).map((node) => node.getText(tree))));
+}
+
+function declaredNames(node) {
+  const names = [];
+  const bind = (name) => {
+    if (ts.isIdentifier(name)) names.push(name.text);
+    else for (const element of name.elements) if (!ts.isOmittedExpression(element)) bind(element.name);
+  };
+  if (ts.isVariableStatement(node)) for (const declaration of node.declarationList.declarations) bind(declaration.name);
+  else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) names.push(node.name.text);
+  else if (ts.isImportDeclaration(node) && node.importClause) {
+    const { name, namedBindings } = node.importClause;
+    if (name) names.push(name.text);
+    if (namedBindings && ts.isNamespaceImport(namedBindings)) names.push(namedBindings.name.text);
+    else if (namedBindings) for (const element of namedBindings.elements) names.push(element.name.text);
+  }
+  return names;
+}
+
+function referencedNames(node) {
+  const names = new Set();
+  const visit = (child) => {
+    if (ts.isIdentifier(child)) names.add(child.text);
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
+  return names;
 }
 
 function contextInventory(root = ".") {
@@ -747,6 +789,27 @@ describe("issue creation type contract", () => {
         throw new Error("Unexpected fixture cleanup root");
       rmSync(fixture, { recursive: true, force: true });
     }
+  });
+
+  it("pins module declarations the creation site reaches and ignores unreferenced ones", () => {
+    const path = "scripts/synthetic.mjs";
+    const source = [
+      'import { request } from "./client.mjs";',
+      'const OWNER = "chase-sets";',
+      "const TIMEOUT_MS = 900_000;",
+      "function issuesPath() { return `/repos/${OWNER}/issues`; }",
+      'export async function file(body) { return request(issuesPath(), { method: "POST", body }); }',
+      "",
+    ].join("\n");
+    const context = creationContext(path, source);
+    // Unrelated module configuration, including a new export, leaves the review pin alone.
+    expect(creationContext(path, source.replace("900_000", "1_800_000"))).toBe(context);
+    expect(creationContext(path, `${source}export const LIMIT = 3;\n`)).toBe(context);
+    // Anything the creator reaches by name, directly or through a helper, is still review input.
+    expect(creationContext(path, source.replace('"chase-sets"', '"other-owner"'))).not.toBe(context);
+    expect(creationContext(path, source.replace("/issues`", "/issues/1/comments`"))).not.toBe(context);
+    expect(creationContext(path, source.replace('"./client.mjs"', '"./other-client.mjs"'))).not.toBe(context);
+    expect(creationContext(path, source.replace("{ method", "{ headers: {}, method"))).not.toBe(context);
   });
 
   it("enumerates all shared-action callers and preserves their failure propagation", () => {
