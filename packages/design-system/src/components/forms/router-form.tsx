@@ -253,9 +253,11 @@ export const RouterForm = forwardRef<HTMLFormElement, RouterFormProps>(function 
     const token = claimSubmission(ownerId, acceptedMethod, formAction ?? event.currentTarget.action);
     claimedTokenRef.current = token;
     setOwnedSubmissionToken(token);
-    if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) {
-      setPendingSubmitter(submitter);
-    }
+    // Every accepted claim names its own submitter, so a submitter-less retry (requestSubmit())
+    // never inherits the button from an earlier submission.
+    setPendingSubmitter(
+      submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement ? submitter : null,
+    );
   };
 
   const formProps = {

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, isInaccessible, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, isInaccessible, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, Profiler, useLayoutEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
@@ -1473,6 +1473,73 @@ describe("form system", () => {
     expect(await busyAfterResubmit).toBe("true");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(form.getAttribute("aria-busy")).toBe("true");
+    gate.resolve(null);
+    await waitFor(() => expect(form.hasAttribute("aria-busy")).toBe(false));
+  });
+
+  it("does not mark an earlier submitter busy for a submitter-less resubmission in the late-effect window", async () => {
+    let gate = deferred();
+    let stallIdleCommit = false;
+    const submitters: (EventTarget | null)[] = [];
+    function IdleCommitStall() {
+      const navigation = useNavigation();
+      useLayoutEffect(() => {
+        if (!stallIdleCommit || navigation.state !== "idle") return;
+        stallIdleCommit = false;
+        const until = performance.now() + 25;
+        while (performance.now() < until) {
+          // Hold the commit past the scheduler's frame.
+        }
+      }, [navigation.state]);
+      return null;
+    }
+    const router = createMemoryRouter([
+      {
+        path: "/",
+        action: () => gate.promise,
+        element: (
+          <>
+            <RouterForm
+              method="post"
+              data-testid="resubmit"
+              onSubmit={(event) => submitters.push((event.nativeEvent as SubmitEvent).submitter)}
+            >
+              <Button type="submit">Save</Button>
+              <Button type="submit">Delete</Button>
+            </RouterForm>
+            <IdleCommitStall />
+          </>
+        ),
+      },
+    ]);
+    render(<RouterProvider router={router} />);
+    const form = screen.getByTestId("resubmit") as HTMLFormElement;
+    const save = screen.getByRole("button", { name: "Save" });
+    const remove = screen.getByRole("button", { name: "Delete" });
+    fireEvent.click(save);
+    await waitFor(() => expect(save.getAttribute("aria-busy")).toBe("true"));
+
+    const firstGate = gate;
+    const resubmitted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (form.hasAttribute("aria-busy")) return;
+        observer.disconnect();
+        gate = deferred();
+        act(() => form.requestSubmit());
+        resolve();
+      });
+      observer.observe(form, { attributes: true, attributeFilter: ["aria-busy"] });
+    });
+    stallIdleCommit = true;
+    firstGate.resolve(null);
+    await resubmitted;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(submitters).toHaveLength(2);
+    expect(submitters[1]).toBeNull();
+    expect(form.getAttribute("aria-busy")).toBe("true");
+    expect(save.getAttribute("aria-busy")).toBeNull();
+    expect(remove.getAttribute("aria-busy")).toBeNull();
     gate.resolve(null);
     await waitFor(() => expect(form.hasAttribute("aria-busy")).toBe(false));
   });
