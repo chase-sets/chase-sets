@@ -101,14 +101,68 @@ fn actual_typescript_refresh_binds_including_json_bytes() {
             let expected = expected.as_array().unwrap();
             assert_eq!(actual.len(), expected.len());
             for (index, (a, b)) in actual.iter().zip(expected).enumerate() {
-                if a.is_number() && b.is_number() {
-                    assert_eq!(a.as_f64(), b.as_f64());
-                } else {
-                    assert_eq!(a, b, "case {case}, {} bind {index}", actual[0]);
-                }
+                assert_eq!(a, b, "case {case}, {} bind {index}", actual[0]);
             }
         }
     }
+}
+
+#[test]
+fn mirror_rows_require_named_properties() {
+    fn refuses<T: serde::de::DeserializeOwned>(row: Value) {
+        assert!(serde_json::from_value::<T>(row).is_err());
+    }
+    refuses::<Mirrors>(json!([[], [], [], [], []]));
+    refuses::<Blueprint>(json!(["id", "name"]));
+    refuses::<ActiveCategory>(json!(["id", "name", "slug"]));
+    refuses::<FieldRow>(json!(["id", "key", "name", "string", true]));
+    refuses::<FieldValue>(json!(["id", "value"]));
+    refuses::<ReferenceRow>(json!(["id", "type", "key", "name", {}, []]));
+    refuses::<DimensionOption>(json!(["id", "name", "numeric", "opt", "label", 0, 1, 2]));
+    refuses::<ContentText>(json!(["text", "simple"]));
+    let item: Value = serde_json::from_str(ORACLE.lines().nth(1).unwrap()).unwrap();
+    let mut row = item["item"].clone();
+    row["field_values"] = json!([["id", "value"]]);
+    refuses::<ItemRow>(row);
+}
+
+#[test]
+fn inherited_locale_cannot_supply_document_or_facet_text() {
+    let mut lines = ORACLE.lines();
+    let mirrors: Mirrors = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let fixture: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let mut item: ItemRow = serde_json::from_value(fixture["item"].clone()).unwrap();
+    for (key, values) in [
+        ("constructor", json!({"fr":"first"})),
+        ("charAt", json!("abc")),
+        ("map", json!(["first"])),
+        ("toFixed", json!(1)),
+    ] {
+        let map = json!({"defaultLocale":key, "values":values});
+        item.title_i18n = map.clone();
+        assert!(matches!(
+            mirrors.document(Some(&item), &[], true),
+            Err(crate::DecodeError::InvalidPayload("defaultLocale"))
+        ));
+        item.title_i18n = fixture["item"]["title_i18n"].clone();
+        item.field_values = vec![FieldValue {
+            field_id: "text".into(),
+            value: map,
+        }];
+        assert!(matches!(
+            mirrors.document(Some(&item), &[], true),
+            Err(crate::DecodeError::InvalidPayload("defaultLocale"))
+        ));
+        item.field_values.clear();
+    }
+    item.title_i18n = json!({"defaultLocale":"constructor","values":{"en":"English"}});
+    item.field_values = vec![FieldValue {
+        field_id: "text".into(),
+        value: json!({"defaultLocale":"constructor","values":{"constructor":"own"}}),
+    }];
+    let document = mirrors.document(Some(&item), &[], true).unwrap().unwrap();
+    assert_eq!(document.field_values_text, "own");
+    assert!(document.english[2].contains("English"));
 }
 
 #[test]
