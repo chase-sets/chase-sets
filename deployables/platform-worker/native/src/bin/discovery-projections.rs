@@ -52,27 +52,34 @@ async fn request(mut stream: UnixStream) -> Option<UnixStream> {
     None
 }
 
-fn coalesce<F: Future<Output = Outcome>>(
-    flight: &mut Option<std::pin::Pin<Box<F>>>,
-    run: &impl Fn() -> F,
-) {
-    flight.get_or_insert_with(|| Box::pin(run()));
+fn respond(clients: &mut JoinSet<Option<UnixStream>>, stream: UnixStream, response: String) {
+    clients.spawn(async move {
+        write(stream, response).await;
+        None
+    });
 }
 
 async fn serve<F: Future<Output = Outcome>>(
     listener: UnixListener,
     run: impl Fn() -> F,
     shutdown: impl Future<Output = ()>,
+    #[cfg(test)] admitted: &tokio::sync::Notify,
 ) -> Result<(), ()> {
     let mut clients = JoinSet::new();
     let mut waiters = Vec::new();
-    let mut flight = None;
+    let mut next = Vec::new();
+    let mut flight: Option<std::pin::Pin<Box<F>>> = None;
     let mut shutdown = std::pin::pin!(shutdown);
     let mut stopped = false;
     let mut status = Ok(());
     loop {
-        if stopped && flight.is_none() {
-            break;
+        if stopped {
+            for stream in next.drain(..) {
+                respond(&mut clients, stream, "failed\n".into());
+            }
+            if flight.is_none() && clients.is_empty() {
+                return status;
+            }
         }
         tokio::select! {
             biased;
@@ -87,21 +94,30 @@ async fn serve<F: Future<Output = Outcome>>(
                 }
                 let response = reply(result);
                 for stream in waiters.drain(..) {
-                    let response = response.clone();
-                    clients.spawn(async move {
-                        write(stream, response).await;
-                        None
-                    });
+                    respond(&mut clients, stream, response.clone());
+                }
+                if !stopped && !next.is_empty() {
+                    std::mem::swap(&mut waiters, &mut next);
+                    flight = Some(Box::pin(run()));
                 }
             }
             Some(client) = clients.join_next(), if !clients.is_empty() => {
-                if let Ok(Some(stream)) = client && !stopped {
-                    // Only one group exists. Never cancel work on a peer disconnect.
-                    coalesce(&mut flight, &run);
-                    waiters.push(stream);
+                if let Ok(Some(stream)) = client {
+                    if stopped {
+                        respond(&mut clients, stream, "failed\n".into());
+                    } else if flight.is_some() {
+                        // The active pass may already have read its Catalog horizon.
+                        // Only a pass started after admission can answer this request.
+                        next.push(stream);
+                    } else {
+                        waiters.push(stream);
+                        flight = Some(Box::pin(run()));
+                    }
+                    #[cfg(test)]
+                    admitted.notify_one();
                 }
             }
-            accepted = listener.accept(), if !stopped && clients.len() + waiters.len() < CLIENTS => {
+            accepted = listener.accept(), if !stopped && clients.len() + waiters.len() + next.len() < CLIENTS => {
                 match accepted {
                     Ok((stream, _)) => { clients.spawn(request(stream)); }
                     Err(_) => {
@@ -112,9 +128,6 @@ async fn serve<F: Future<Output = Outcome>>(
             }
         }
     }
-    drop(listener);
-    while clients.join_next().await.is_some() {}
-    status
 }
 
 async fn host() -> Result<(), ()> {
@@ -150,6 +163,8 @@ async fn host() -> Result<(), ()> {
         async {
             term.recv().await;
         },
+        #[cfg(test)]
+        &tokio::sync::Notify::new(),
     )
     .await;
     let current = std::fs::symlink_metadata(path).map_err(|_| ())?;

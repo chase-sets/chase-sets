@@ -288,9 +288,9 @@ const categoryHost = {
   dir: "deployables/platform-worker/native",
   manifest: "8ac54a763a61b7d7554fd05133eb940495bb73ae599bfc778ea284f8fc4c3e5b",
   consumers: {
-    "src/bin/discovery-projections.rs": "ee8906bef69fafb44c80c26f1aa0b02a624960cdef4d81f4ed40f692972e9cdc",
+    "src/bin/discovery-projections.rs": "b00302cfde20950e8d788baff4b7d23d1e91b61581cb54e945f7ffc55c79353a",
     "src/projections/config.rs": "7c3614502e4d34f23a108117ae5de82eb06b5b70e71fbb683046264754cc92f9",
-    "src/projections/tests.rs": "746668a109c2301df420a421e31f6125f31f8a4fce3dd82e567545be46d0d986",
+    "src/projections/tests.rs": "c3620b03f63216940dadc3819fbe496e725a696122a6904616550731157613e5",
   },
 };
 const rustDriver =

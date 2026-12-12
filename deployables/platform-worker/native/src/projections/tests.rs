@@ -68,45 +68,128 @@ async fn probes_and_refusals_never_dispatch() {
     }
 }
 
-#[tokio::test]
-async fn overlapping_requests_share_one_pass_until_completion() {
-    let starts = Cell::new(0);
-    let run = || {
-        starts.set(starts.get() + 1);
-        std::future::ready(Ok(None))
-    };
-    let mut flight = None;
-    coalesce(&mut flight, &run);
-    coalesce(&mut flight, &run);
-    assert_eq!(starts.get(), 1);
-    assert_eq!(reply(flight.take().unwrap().await), "contended\n");
-    coalesce(&mut flight, &run);
-    assert_eq!(starts.get(), 2);
-    assert_eq!(reply(Err(Error::Drain)), "failed\n");
+#[test]
+fn contention_has_no_applied_receipt() {
+    assert_eq!(reply(Ok(None)), "contended\n");
 }
 
-#[tokio::test]
-async fn uncertain_drain_retires_the_owner_instead_of_readmitting_it() {
-    let path = std::env::temp_dir().join(format!("category-drain-{}.sock", std::process::id()));
+async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Error>) {
+    let path = std::env::temp_dir().join(format!("category-{name}-{}.sock", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();
+    let starts = Cell::new(0);
+    let admitted = Notify::new();
+    let started = Notify::new();
+    let release = Notify::new();
+    let stop = Notify::new();
+    let stopping = Notify::new();
+    let run = || {
+        let pass = starts.get() + 1;
+        starts.set(pass);
+        let started = &started;
+        let release = &release;
+        async move {
+            if pass == 1 {
+                started.notify_one();
+                release.notified().await;
+                if let Some(error) = error {
+                    return Err(error);
+                }
+            }
+            Ok(Some(Applied {
+                owner_id: "test".into(),
+                fencing_token: pass,
+                checkpoint: pass * 10,
+                processed: 1,
+            }))
+        }
+    };
     let server = serve(
         listener,
-        || async { Err(Error::Drain) },
-        std::future::pending(),
+        run,
+        async {
+            stop.notified().await;
+            stopping.notify_one();
+        },
+        &admitted,
     );
-    let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run\n").await };
+    let client = async {
+        let submit = async || {
+            let stream = UnixStream::connect(&path).await.unwrap();
+            let task = tokio::spawn(send(stream, "category.run\n"));
+            // A completed socket write alone doesn't prove admission to the group.
+            admitted.notified().await;
+            task
+        };
+        let first = submit().await;
+        started.notified().await;
+        let mut queued = Vec::new();
+        for _ in 0..count {
+            queued.push(submit().await);
+        }
+        let before_release = starts.get();
+        if shutdown {
+            stop.notify_one();
+            stopping.notified().await;
+        }
+        release.notify_one();
+        let first = first.await.unwrap();
+        let mut replies = Vec::new();
+        for task in queued {
+            replies.push(task.await.unwrap());
+        }
+        stop.notify_one();
+        (before_release, first, replies)
+    };
     let result = timeout(Duration::from_secs(5), async {
         tokio::join!(server, client)
     })
     .await;
     std::fs::remove_file(path).unwrap();
-    let (done, response) = result.unwrap();
-    assert_eq!(response, "failed\n");
-    assert_eq!(done, Err(()));
+    let (done, (before_release, first, replies)) = result.unwrap();
+    assert_eq!(done.is_err(), error.is_some());
+    assert_eq!(before_release, 1);
+    assert_eq!(
+        first,
+        if error.is_some() {
+            "failed\n"
+        } else {
+            "applied test 1 10 1\n"
+        }
+    );
+    let follow_up = !shutdown && error.is_none();
+    let expected = if follow_up {
+        "applied test 2 20 1\n"
+    } else {
+        "failed\n"
+    };
+    assert_eq!(replies, vec![expected; count]);
+    assert_eq!(starts.get(), if follow_up { 2 } else { 1 });
+}
+
+#[tokio::test]
+async fn mid_flight_request_gets_the_next_pass_receipt() {
+    overlapping("later", 1, false, None).await;
+}
+
+#[tokio::test]
+async fn mid_flight_requests_share_exactly_one_follow_up() {
+    overlapping("group", 4, false, None).await;
+}
+
+#[tokio::test]
+async fn shutdown_fails_the_queued_group_without_starting_it() {
+    overlapping("stop", 2, true, None).await;
+}
+
+#[tokio::test]
+async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
+    overlapping("drain", 2, false, Some(Error::Drain)).await;
+    overlapping("lease", 2, false, Some(Error::Lease)).await;
 }
 
 #[tokio::test]
 async fn stop_drains_and_delivers_the_acquired_receipt() {
+    let admitted = Notify::new();
     let path = std::env::temp_dir().join(format!("category-test-{}.sock", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();
     let started = Notify::new();
@@ -129,6 +212,7 @@ async fn stop_drains_and_delivers_the_acquired_receipt() {
             stop.notified().await;
             stopping.notify_one();
         },
+        &admitted,
     );
     let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run\n").await };
     let terminate = async {
