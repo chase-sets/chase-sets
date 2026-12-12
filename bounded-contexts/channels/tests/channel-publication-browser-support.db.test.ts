@@ -45,8 +45,9 @@ describeDb("channel publication browser support", () => {
     await bootstrapContextDatabase(channelsModule, pool);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     delete process.env.PLAYWRIGHT_SKIP_WEB_SERVER;
+    await expectPooledSessionsUnchanged();
   });
 
   afterAll(async () => closeMultiContextTestPools({ channels: pool }));
@@ -130,7 +131,10 @@ describeDb("channel publication browser support", () => {
 
       const reader = await pool.connect();
       try {
-        await reader.query("SET statement_timeout = '500ms'");
+        // SET LOCAL keeps the 500 ms bound on this read. A session SET would ride the pooled
+        // client into later tests and cancel their event-store head reads and schema bootstrap.
+        await reader.query("BEGIN");
+        await reader.query("SET LOCAL statement_timeout = '500ms'");
         await expect(
           reader.query<{ source_key: string }>(
             `SELECT source_key FROM channels_channel_mappings
@@ -139,6 +143,7 @@ describeDb("channel publication browser support", () => {
           ),
         ).resolves.toMatchObject({ rows: [{ source_key: controlSourceKey }] });
       } finally {
+        await reader.query("ROLLBACK");
         reader.release();
       }
       expect(await mappingRow(support.candidate.sourceKey)).toMatchObject({ review_status: "proposed" });
@@ -335,6 +340,25 @@ async function authorPendingConnection(accountId: string) {
     },
   );
   await drainLocalProjectionHandlerSets("channels", pool, createRuntime().projectors);
+}
+
+/** Every idle pooled session must still carry its connection-default timeouts. */
+async function expectPooledSessionsUnchanged() {
+  const idle = (pool as unknown as { idleCount: number }).idleCount;
+  const clients: Awaited<ReturnType<typeof pool.connect>>[] = [];
+  try {
+    for (let index = 0; index < idle; index += 1) clients.push(await pool.connect());
+    for (const client of clients) {
+      const changed = await client.query<{ name: string; setting: string }>(
+        `SELECT name, setting FROM pg_settings
+         WHERE name IN ('statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout')
+           AND setting IS DISTINCT FROM reset_val`,
+      );
+      expect(changed.rows).toEqual([]);
+    }
+  } finally {
+    for (const client of clients) client.release();
+  }
 }
 
 async function mappingRow(sourceKey: string) {
