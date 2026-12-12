@@ -56,8 +56,14 @@ const signatures = new Map<string, number>([
   ["f0e3f1262947fba308b4770817dc07e858b1f2584603c281cc7d42c9a5c9057c", 1],
 ]);
 
+function payloadFields(payload: unknown): Record<string, unknown> {
+  if (typeof payload !== "object" || payload === null) throw new Error("category fixture payload is not an object");
+  const entries: [string, unknown][] = Object.entries(payload);
+  return Object.fromEntries(entries);
+}
+
 export function nativeStatements(binary: string, event: Parameters<ProjectorHandler>[0]) {
-  const data = event.data as Record<string, unknown>;
+  const data = payloadFields(event.data);
   const id = event.streamId.replace(/^catalog\.(?:category|item)-/u, "");
   const name = resolveLocalizedTextMap(coerceLocalizedTextMap(data.name));
   const slots = [
