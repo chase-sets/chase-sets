@@ -6,6 +6,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { ProviderWriteRefused, type EvidenceWindowProviderWrite } from "@chase-sets/evidence-window-provider-write";
 import {
   PaymentCreateRejected,
+  PaymentCreateUnqualifiedBadRequest,
   readPaymentCreateRejection,
 } from "@chase-sets/platform-runtime/evidence-window-provider-write-executor";
 import {
@@ -26,6 +27,7 @@ import {
   type PaymentState,
 } from "../domain/domain";
 import {
+  blockPaymentCreationReplay,
   finishPaymentCreationRun,
   getRevokedAgentGrant,
   getSavedCheckoutInstrument,
@@ -217,6 +219,7 @@ export function createPaymentCreationRecovery(
         const { branch, recipe } = creation;
         if (
           state.status !== "provider-pending" ||
+          claim.creation_replay_blocked_at ||
           branch === "balance" ||
           (!work.request && (branch === "buyer-inline" || branch === "agentic")) ||
           (branch === "buyer-inline" &&
@@ -348,6 +351,13 @@ export function createPaymentCreationRecovery(
     });
   }
 
+  function blockReplay(creation: NonNullable<PaymentState["creation"]>) {
+    // A late reply can remove replay authority for this exact attempt, never grant it or release funds.
+    return withPaymentLock(deps.runPaymentTransaction, creation.paymentId, ({ db }) =>
+      blockPaymentCreationReplay(db, creation),
+    );
+  }
+
   function localCapture(state: NonNullable<PaymentState["creation"]>): CreatedProcessorPayment {
     return {
       processorName: state.processorName,
@@ -397,6 +407,7 @@ export function createPaymentCreationRecovery(
             ? await send({ claim: dispatch(work) })
             : await sendReplay(creation, dispatch(work));
     } catch (error) {
+      if (error instanceof PaymentCreateUnqualifiedBadRequest) await blockReplay(creation);
       const rejected =
         error instanceof PaymentCreateRejected
           ? await reject(work, "provider-rejection", context, error.rejection.paymentIntentId)
@@ -412,9 +423,11 @@ export function createPaymentCreationRecovery(
   }
 
   async function reconcile(work: CreationWork, context: EventStoreContext) {
-    const state = await withClaim(work, async (_tx, state) => state);
-    if (!state?.creation) return null;
+    const loaded = await withClaim(work, async (_tx, state, claim) => ({ state, claim }));
+    if (!loaded) return null;
+    const { state, claim } = loaded;
     const creation = state.creation;
+    if (!creation) return null;
     if (state.status !== "provider-pending") return settleWallet(work, context);
     if (creation.branch === "balance") {
       await attach(work, localCapture(creation), context);
@@ -431,12 +444,14 @@ export function createPaymentCreationRecovery(
         return settleWallet(work, context);
       if (
         (creation.branch === "saved" || creation.branch === "checkout-session") &&
+        !claim.creation_replay_blocked_at &&
         Date.now() < Date.parse(creation.providerRequestedAt) + CREATE_REPLAY_MS &&
         (!creation.journalDeadline || Date.now() < Date.parse(creation.journalDeadline)) &&
         (!creation.window || Date.now() < Date.parse(creation.window.expiresAt))
       )
         evidence = await sendReplay(creation, dispatch(work));
     } catch (error) {
+      if (error instanceof PaymentCreateUnqualifiedBadRequest) await blockReplay(creation);
       if (
         error instanceof PaymentCreateRejected &&
         (await reject(work, "provider-rejection", context, error.rejection.paymentIntentId))

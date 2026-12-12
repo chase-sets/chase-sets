@@ -2077,7 +2077,13 @@ describe("payment runtime", () => {
       const metadata = { payment_id: form.get("metadata[payment_id]") };
       return url.endsWith("/v1/payment_intents")
         ? Response.json({ id: "pi_SYNTHETIC_6708", status: "succeeded", metadata })
-        : Response.json({ id: "cs_SYNTHETIC_6708", status: "open", payment_status: "unpaid", metadata });
+        : Response.json({
+            id: "cs_SYNTHETIC_6708",
+            object: "checkout.session",
+            status: "open",
+            payment_status: "unpaid",
+            metadata,
+          });
     });
     vi.stubGlobal("fetch", fetchMock);
     try {

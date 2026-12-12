@@ -1384,6 +1384,7 @@ export type PaymentCreationClaim = Readonly<{
   owner_id: string;
   claim_expires_at: string | Date;
   inline_dispatched_at: string | Date | null;
+  creation_replay_blocked_at: string | Date | null;
   idempotency_key: string;
   provider_name: string;
   operation_kind: string;
@@ -1425,7 +1426,8 @@ export async function claimPaymentCreations(db: PgQueryable, ownerId: string, li
 export async function lockPaymentCreationClaim(db: PgQueryable, operationKey: string, ownerId: string) {
   const result = await db.query<PaymentCreationClaim>(
     `SELECT operation.operation_key, operation.payment_id, operation.idempotency_key, operation.provider_name,
-            operation.operation_kind, operation.inline_dispatched_at, claim.owner_id, claim.claim_expires_at
+            operation.operation_kind, operation.inline_dispatched_at, operation.creation_replay_blocked_at,
+            claim.owner_id, claim.claim_expires_at
      FROM payments_provider_operations AS operation
      JOIN payments_work_claims AS claim ON claim.entity_id = operation.operation_key
        AND claim.work_kind = 'payment-creation'
@@ -1444,6 +1446,18 @@ export async function markInlinePaymentDispatched(db: PgQueryable, operationKey:
     [operationKey],
   );
   return result.rows.length === 1;
+}
+
+export async function blockPaymentCreationReplay(
+  db: PgQueryable,
+  attempt: Readonly<{ operationKey: string; paymentId: string; wireKey: string }>,
+) {
+  await db.query(
+    `UPDATE payments_provider_operations SET creation_replay_blocked_at = clock_timestamp()
+     WHERE operation_key = $1 AND payment_id = $2 AND idempotency_key = $3
+       AND creation_protocol = 'record-before-send' AND status = 'pending' AND creation_replay_blocked_at IS NULL`,
+    [attempt.operationKey, attempt.paymentId, attempt.wireKey],
+  );
 }
 
 export async function finishPaymentCreationRun(

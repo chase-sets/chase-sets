@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS payments_provider_operations (
   completed_at timestamptz NULL,
   creation_protocol text NULL,
   inline_dispatched_at timestamptz NULL,
+  creation_replay_blocked_at timestamptz NULL,
   creation_failures integer NOT NULL DEFAULT 0 CHECK (creation_failures BETWEEN 0 AND 3)
 );
 
@@ -426,6 +427,7 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
       `ALTER TABLE payments_provider_operations
          ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
          ADD COLUMN IF NOT EXISTS inline_dispatched_at timestamptz NULL,
+         ADD COLUMN IF NOT EXISTS creation_replay_blocked_at timestamptz NULL,
          ADD COLUMN IF NOT EXISTS creation_failures integer NOT NULL DEFAULT 0 CHECK (creation_failures BETWEEN 0 AND 3)`,
     ],
   },

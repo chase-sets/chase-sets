@@ -39,6 +39,7 @@ import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
 import {
   executeGovernedProviderWrite,
   PaymentCreateRejected,
+  PaymentCreateUnqualifiedBadRequest,
   type GovernedProviderWriteOptions,
 } from "@chase-sets/platform-runtime/evidence-window-provider-write-executor";
 import {
@@ -87,6 +88,7 @@ export type StripePaymentProcessorGatewayOptions = GovernedProviderWriteOptions 
 
 type StripeCheckoutSessionResponse = Readonly<{
   id: string;
+  object?: string | null;
   client_secret?: string | null;
   url?: string | null;
   status?: string | null;
@@ -473,11 +475,23 @@ function mapPaymentIntentReconciliationResult(
   };
 }
 
+function checkoutSessionReference(session: unknown) {
+  return typeof session === "object" &&
+    session !== null &&
+    "object" in session &&
+    session.object === "checkout.session" &&
+    "id" in session &&
+    typeof session.id === "string" &&
+    /^cs_[A-Za-z0-9_]+$/.test(session.id)
+    ? session.id
+    : null;
+}
+
 function mapCheckoutSessionReconciliationResult(
   session: StripeCheckoutSessionResponse,
   paymentIntent: StripePaymentIntentResponse | null,
 ): ProcessorPaymentReconciliationResult | null {
-  const processorPaymentReference = normalizeOptionalText(session.id);
+  const processorPaymentReference = checkoutSessionReference(session);
   if (!processorPaymentReference) {
     return null;
   }
@@ -780,11 +794,11 @@ export function classifyPaymentCreateRejection(status: number, body: unknown): P
   };
 }
 
-async function parseStripeResponse<T>(response: Response, paymentCreate: boolean): Promise<T> {
+async function parseStripeResponse<T>(response: Response, paymentCreate: boolean, pinned: boolean): Promise<T> {
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
-    if (response.status === 400 && body?.error?.code === "dispute_evidence_page_limit_exceeded") {
+    if (!paymentCreate && response.status === 400 && body?.error?.code === "dispute_evidence_page_limit_exceeded") {
       throw new ProviderAdapterError(
         "provider_declined",
         "dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence.",
@@ -802,6 +816,8 @@ async function parseStripeResponse<T>(response: Response, paymentCreate: boolean
     const category = providerFailureCategoryFromText(message, providerFailureCategoryFromHttpStatus(response.status));
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
+    if (paymentCreate && pinned && response.status === 400)
+      throw new PaymentCreateUnqualifiedBadRequest(message, category);
     throw new ProviderAdapterError(category, message, response.status);
   }
 
@@ -1351,9 +1367,12 @@ export function createStripePaymentProcessorGateway(
     }
 
     const url = `${apiBaseUrl}${path}`;
-    const request = {
+    const createsPayment =
+      init.method === "POST" && (path === "/v1/payment_intents" || path === "/v1/checkout/sessions");
+    const request: RequestInit = {
       ...init,
       headers,
+      ...(createsPayment ? { redirect: "error" } : {}),
     };
     if (options.creationDispatch) {
       if (!options.idempotencyKey) throw new ProviderWriteRefused("invalid-identity");
@@ -1364,7 +1383,11 @@ export function createStripePaymentProcessorGateway(
       if (!(Date.now() < deadline)) throw new ProviderWriteRefused("replay-expired");
     }
     const response = await fetch(url, request);
-    return parseStripeResponse<T>(response, options.paymentCreate ?? false);
+    const body = await parseStripeResponse<T>(response, options.paymentCreate ?? false, !!options.creationDispatch);
+    if (options.paymentCreate && path === "/v1/checkout/sessions" && !checkoutSessionReference(body)) {
+      throw new Error("Stripe did not return a Checkout Session.");
+    }
+    return body;
   }
 
   async function stripeRequest<T>(
@@ -1958,7 +1981,6 @@ export function createStripePaymentProcessorGateway(
           "/v1/payment_intents",
           {
             method: "POST",
-            redirect: "error",
             body: toFormBody({
               amount: String(amount),
               currency: input.currencyCode,
@@ -2118,6 +2140,16 @@ export function createStripePaymentProcessorGateway(
           : {}),
       };
     },
+    async retrieveCheckoutSessionPaymentIntentReference(reference) {
+      if (!/^cs_[A-Za-z0-9_]+$/.test(reference)) return null;
+      const session = await stripeRequest<StripeCheckoutSessionResponse | null>(
+        `/v1/checkout/sessions/${encodeURIComponent(reference)}`,
+        { method: "GET", redirect: "error" },
+      );
+      if (!session || checkoutSessionReference(session) !== reference) return null;
+      const intent = paymentIntentReferenceFromSession(session);
+      return intent && /^pi_[A-Za-z0-9_]+$/.test(intent) ? intent : null;
+    },
     async retrievePaymentResult(processorPaymentReference: string) {
       const reference = normalizeOptionalText(processorPaymentReference);
       if (!reference) {
@@ -2129,6 +2161,7 @@ export function createStripePaymentProcessorGateway(
           `/v1/checkout/sessions/${encodeURIComponent(reference)}`,
           { method: "GET" },
         );
+        if (checkoutSessionReference(session) !== reference) return null;
         const paymentIntentReference = paymentIntentReferenceFromSession(session);
         const paymentIntent = paymentIntentReference
           ? await stripeRequest<StripePaymentIntentResponse>(

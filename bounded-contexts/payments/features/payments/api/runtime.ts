@@ -3131,7 +3131,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             evolve: evolvePayment,
             decide: decideWebhookPayment,
           });
-          const { commandHandler: refundCommandHandler } = refundAggregate(deps.eventStore);
+          const { commandHandler: refundCommandHandler, repository: refundRepository } = refundAggregate(
+            deps.eventStore,
+          );
           const targetReference =
             webhookEvent.processorSetupReference ??
             (webhookEvent.kind === "saved-payment-method-detached"
@@ -3279,13 +3281,35 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 ));
               if (!attached) return { received: true, ignored: true };
               payment = paymentStateToDetailRow(attached);
-            } else if (
-              !state.providerAttachedAt ||
-              state.processorName !== webhookEvent.processorName ||
-              state.processorPaymentReference !== webhookEvent.processorPaymentReference ||
-              state.processorPaymentKind !== webhookEvent.processorPaymentKind
-            )
-              return { received: true, ignored: true };
+            } else {
+              if (!state.providerAttachedAt || state.processorName !== webhookEvent.processorName)
+                return { received: true, ignored: true };
+              if (
+                state.processorPaymentReference !== webhookEvent.processorPaymentReference ||
+                state.processorPaymentKind !== webhookEvent.processorPaymentKind
+              ) {
+                if (
+                  webhookEvent.kind !== "payment-refunded" ||
+                  webhookEvent.processorPaymentKind !== "payment-intent" ||
+                  state.processorPaymentKind !== "checkout-session" ||
+                  !state.processorPaymentReference ||
+                  (await deps.processorGateway.retrieveCheckoutSessionPaymentIntentReference?.(
+                    state.processorPaymentReference,
+                  )) !== webhookEvent.processorPaymentReference
+                )
+                  return { received: true, ignored: true };
+                if (webhookEvent.refundId) {
+                  const { state: refund } = await refundRepository.load(`payments.refund-${webhookEvent.refundId}`);
+                  if (
+                    refund.paymentId !== state.paymentId ||
+                    refund.processorName !== webhookEvent.processorName ||
+                    (refund.processorRefundReference &&
+                      refund.processorRefundReference !== webhookEvent.processorRefundReference)
+                  )
+                    return { received: true, ignored: true };
+                }
+              }
+            }
           }
 
           switch (webhookEvent.kind) {

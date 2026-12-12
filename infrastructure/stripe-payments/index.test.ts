@@ -96,6 +96,7 @@ testPaymentProcessorGatewayContract(
         }
         return Response.json({
           id: "cs_gateway_contract",
+          object: "checkout.session",
           status: "open",
           payment_status: "unpaid",
           url: "https://checkout.contract.test/session",
@@ -293,6 +294,7 @@ describe("Stripe payment processor gateway", () => {
         new Response(
           JSON.stringify({
             id: "cs_123",
+            object: "checkout.session",
             client_secret: "cs_123_secret",
             status: "open",
             payment_status: "unpaid",
@@ -376,6 +378,7 @@ describe("Stripe payment processor gateway", () => {
         new Response(
           JSON.stringify({
             id: "cs_guest",
+            object: "checkout.session",
             client_secret: "cs_guest_secret",
             status: "open",
             payment_status: "unpaid",
@@ -419,6 +422,7 @@ describe("Stripe payment processor gateway", () => {
         new Response(
           JSON.stringify({
             id: "cs_bank",
+            object: "checkout.session",
             client_secret: "cs_bank_secret",
             status: "open",
             payment_status: "unpaid",
@@ -462,6 +466,7 @@ describe("Stripe payment processor gateway", () => {
         new Response(
           JSON.stringify({
             id: "cs_many_orders",
+            object: "checkout.session",
             client_secret: "cs_many_orders_secret",
             status: "open",
             payment_status: "unpaid",
@@ -524,6 +529,7 @@ describe("Stripe payment processor gateway", () => {
         new Response(
           JSON.stringify({
             id: "cs_3ds",
+            object: "checkout.session",
             client_secret: "cs_3ds_secret",
             status: "open",
             payment_status: "unpaid",
@@ -1892,43 +1898,84 @@ describe("Stripe payment processor gateway", () => {
     },
   );
 
-  it("does not follow an inline 307 or report definite non-execution", async () => {
-    const requests: string[] = [];
-    const server = createServer((req, res) => {
-      requests.push(`${req.method} ${req.url}`);
-      req.resume();
-      if (req.url === "/v1/payment_intents") res.writeHead(307, { Location: "/redirect-target" }).end();
-      else
-        res
-          .writeHead(200, { "Content-Type": "application/json" })
-          .end(
-            JSON.stringify(
-              req.url === "/redirect-target"
-                ? { id: "pi_synthetic_redirect" }
-                : { payment_method_preview: { type: "card" } },
-            ),
-          );
-    });
-    const ready = deferred();
-    server.once("error", ready.reject);
-    server.listen(0, "127.0.0.1", () => ready.resolve());
-    try {
-      await ready.promise;
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected a loopback socket");
-      const claim = vi.fn(async () => Infinity);
-      await expect(
-        stripeGateway(`http://127.0.0.1:${address.port}`).createPaymentSession({
-          ...inlineCreation,
-          creationDispatch: { claim },
-        }),
-      ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
-      expect(claim).toHaveBeenCalledTimes(1);
-      expect(requests).toEqual(["GET /v1/confirmation_tokens/ctoken_synthetic_inline", "POST /v1/payment_intents"]);
-    } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+  it.each(["inline", "agentic", "saved", "session"] as const)(
+    "does not follow a %s create 307 or report definite non-execution",
+    async (branch) => {
+      const requests: string[] = [];
+      const server = createServer((req, res) => {
+        requests.push(`${req.method} ${req.url}`);
+        req.resume();
+        if (req.url === "/v1/payment_intents" || req.url === "/v1/checkout/sessions")
+          res.writeHead(307, { Location: "/redirect-target" }).end();
+        else
+          res
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end(
+              JSON.stringify(
+                req.url === "/redirect-target"
+                  ? { id: "pi_synthetic_redirect" }
+                  : { payment_method_preview: { type: "card" } },
+              ),
+            );
+      });
+      const ready = deferred();
+      server.once("error", ready.reject);
+      server.listen(0, "127.0.0.1", () => ready.resolve());
+      try {
+        await ready.promise;
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a loopback socket");
+        const claim = vi.fn(async () => Infinity);
+        const gateway = stripeGateway(`http://127.0.0.1:${address.port}`);
+        const { confirmationTokenId, ...base } = inlineCreation;
+        const input = { ...base, creationDispatch: { claim } };
+        const creating =
+          branch === "inline"
+            ? gateway.createPaymentSession({ ...input, confirmationTokenId })
+            : branch === "agentic"
+              ? gateway.createAgenticPaymentSession!({
+                  ...input,
+                  agenticPayment: { kind: "stripe-shared-payment-token", sharedPaymentGrantedToken: "spt_synthetic" },
+                })
+              : gateway.createPaymentSession({
+                  ...input,
+                  ...(branch === "saved"
+                    ? {
+                        savedCheckoutInstrument: {
+                          instrumentId: "sci_synthetic",
+                          providerReference: "pm_synthetic",
+                          confirmationExperience: "off-session-token",
+                        },
+                      }
+                    : {}),
+                });
+        await expect(creating).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
+        expect(claim).toHaveBeenCalledTimes(1);
+        expect(requests).toEqual([
+          ...(branch === "inline" ? ["GET /v1/confirmation_tokens/ctoken_synthetic_inline"] : []),
+          branch === "session" ? "POST /v1/checkout/sessions" : "POST /v1/payment_intents",
+        ]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
+
+  it.each([
+    { id: "pi_wrong", object: "payment_intent" },
+    { id: "cs_wrong", object: "payment_intent" },
+    { id: "pi_wrong", object: "checkout.session" },
+    { id: "cs_wrong" },
+  ])("refuses a Checkout Session response with invalid id or object: %j", async (body) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => stripeResponse({ ...body, payment_status: "paid" })),
+    );
+    const { confirmationTokenId: _token, ...request } = inlineCreation;
+    await expect(stripeGateway().createPaymentSession(request)).rejects.toThrow(
+      "Stripe did not return a Checkout Session.",
+    );
   });
 
   it("charges selected Stripe saved payment methods with customer and payment method references", async () => {
@@ -2940,7 +2987,9 @@ describe("Stripe payment processor gateway", () => {
 
   describe("payment amount validation", () => {
     function gatewayForAmountValidation() {
-      const fetchMock = vi.fn(async () => Response.json({ id: "cs_amount", status: "open", payment_status: "unpaid" }));
+      const fetchMock = vi.fn(async () =>
+        Response.json({ id: "cs_amount", object: "checkout.session", status: "open", payment_status: "unpaid" }),
+      );
       vi.stubGlobal("fetch", fetchMock);
       return {
         fetchMock,

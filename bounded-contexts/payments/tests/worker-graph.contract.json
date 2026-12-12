@@ -212,6 +212,8 @@
       "checkpointKey": "payments-payment-projection:payments:v1",
       "handlers": {
         "payments.payment-created": "<function>",
+        "payments.payment.creation-recorded.v1": "<function>",
+        "payments.payment.provider-rejected.v1": "<function>",
         "payments.payment-authorized": "<function>",
         "payments.payment-captured": "<function>",
         "payments.payment-failed": "<function>",
@@ -234,7 +236,9 @@
         "payments.payment-disputed",
         "payments.payment-failed",
         "payments.payment-liability-shift-recorded",
-        "payments.payment-refunded"
+        "payments.payment-refunded",
+        "payments.payment.creation-recorded.v1",
+        "payments.payment.provider-rejected.v1"
       ],
       "streamPrefixes": ["payments."],
       "order": 0

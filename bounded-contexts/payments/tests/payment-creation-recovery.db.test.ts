@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
@@ -10,6 +11,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { GOVERNED_RETURN_ORIGIN, requireProviderWrite } from "@chase-sets/evidence-window-provider-write";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import {
@@ -65,6 +67,13 @@ const webhookSecret = "whsec_synthetic_creation";
 const windowRetentionSeconds = 3600;
 const newCard = { confirmationTokenId: "ctoken_synthetic_original" };
 const saved = { savedCheckoutInstrumentId: "sci_synthetic_creation" };
+const agentic = {
+  agenticPayment: {
+    kind: "stripe-shared-payment-token" as const,
+    sharedPaymentGrantedToken: "spt_synthetic_creation",
+  },
+};
+const loopbackFetch = globalThis.fetch;
 const afterBackstop = () => new Date(Date.now() + 73 * 60 * 60 * 1000).toISOString();
 const declined = () =>
   Response.json(
@@ -138,6 +147,9 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
   function wallet() {
     return createSettlementBalanceCreditResolver(pools.settlement, {
       walletSpendHolds: createSettlementWalletSpendHoldPort(pools.settlement),
+      termsAcceptanceResolver: {
+        resolveTermsAcceptanceStatus: async () => ({ accepted: true, requiredVersion: "synthetic-wallet-terms" }),
+      },
     });
   }
 
@@ -172,6 +184,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     );
     return rows[0]!.payment_id;
   };
+  async function expectFundedHold(id: string, amount = "10.00") {
+    expect((await paymentEvents(id))[0]?.payload).toMatchObject({ balanceCreditAmount: amount });
+    expect(await hold(id)).toMatchObject({ status: "active", expires_at: null, release_reason: null });
+  }
   const expireClaim = () =>
     pools.payments.query(
       "UPDATE payments_work_claims SET claim_expires_at = clock_timestamp() - interval '1 second' WHERE work_kind = 'payment-creation'",
@@ -189,6 +205,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply = (request: CreateRequest): Response | Promise<Response> => session(request),
     token = () => Response.json({ payment_method_preview: { type: "card" } }),
     lookup = () => Response.json({ data: [] }),
+    readSession = () => {
+      throw new Error("Unexpected Session read");
+    },
+    loopback,
     balanceCreditResolver = wallet(),
     db = pools.payments,
     correlation = { currentOpenWindow: async () => null } as NonNullable<
@@ -199,17 +219,22 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply?: (request: CreateRequest) => Response | Promise<Response>;
     token?: () => Response | Promise<Response>;
     lookup?: () => Response | Promise<Response>;
+    readSession?: () => Response | Promise<Response>;
+    loopback?: string;
     balanceCreditResolver?: BalanceCreditResolver;
     db?: PgTransactionalPool;
     correlation?: NonNullable<Parameters<typeof createStripePaymentProcessorGateway>[0]["evidenceWindowCorrelation"]>;
     journal?: ReturnType<typeof createPostgresEvidenceWindowProviderWrite>;
   } = {}) {
     const posts: CreateRequest[] = [];
+    const apiBaseUrl = loopback ?? "https://stripe.synthetic.test";
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
-      if (!url.startsWith("https://stripe.synthetic.test/")) throw new Error("Non-synthetic provider target");
+      if (!url.startsWith(`${apiBaseUrl}/`)) throw new Error("Non-synthetic provider target");
+      if (loopback) return loopbackFetch(url, init);
       if (url.endsWith("/customers")) return Response.json({ id: "cus_synthetic_creation" });
       if (url.includes("/confirmation_tokens/")) return token();
       if (url.includes("/payment_intents/search")) return lookup();
+      if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
       if (init.method !== "POST") throw new Error("Unexpected provider read");
       const body = String(init.body);
       const request = { body, key: new Headers(init.headers).get("Idempotency-Key"), form: new URLSearchParams(body) };
@@ -218,7 +243,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     });
     vi.stubGlobal("fetch", fetch);
     const gateway = createStripePaymentProcessorGateway({
-      apiBaseUrl: "https://stripe.synthetic.test",
+      apiBaseUrl,
       secretKey: "sk_synthetic_creation",
       publishableKey: "pk_synthetic_creation",
       webhookSecret,
@@ -242,6 +267,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         requestedBalanceCreditAmount,
       };
       const quote = await services.getCheckoutStatus(intent);
+      expect(quote.wallet_credit.applied_amount).toBe(requestedBalanceCreditAmount);
       return {
         ...intent,
         ...source,
@@ -263,6 +289,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
   function session(request: CreateRequest, paid = false) {
     return Response.json({
       id: "cs_synthetic_creation",
+      object: "checkout.session",
       status: "open",
       payment_status: paid ? "paid" : "unpaid",
       metadata: { payment_id: request.form.get("metadata[payment_id]") },
@@ -355,7 +382,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const id = await original();
       expect(posts[0]?.form.get("metadata[payment_id]")).toBe(id);
       expect(await history(id)).toEqual([created]);
-      expect(await hold(id)).toMatchObject({ status: "active", expires_at: null });
+      await expectFundedHold(id);
       await projectPayment(id);
       await expect(services.getAccountPayment(id, accountId)).resolves.toMatchObject({
         status: "provider-pending",
@@ -432,6 +459,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
       code: "payment_creation_in_progress",
     });
+    await expectFundedHold(await original());
     expect(release).not.toHaveBeenCalled();
     await expireClaim();
     await scan();
@@ -503,6 +531,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         code: evidence === "session" ? "payment_creation_in_progress" : "payment_start_ambiguous",
       });
       const id = await original();
+      await expectFundedHold(id);
       const claim = await pools.payments.query<{ seconds: string }>(
         "SELECT EXTRACT(EPOCH FROM claim_expires_at - updated_at)::integer::text AS seconds FROM payments_work_claims WHERE work_kind = 'payment-creation'",
       );
@@ -527,9 +556,161 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
           code: evidence === "session" ? "payment_creation_in_progress" : "payment_start_ambiguous",
         });
       }
-      expect(posts).toHaveLength(evidence === "session" ? 5 : 1);
+      expect(posts).toHaveLength(1);
     },
   );
+
+  it("holds real credit after a governed unqualified 400, without replay or rejection", async () => {
+    const registry = createPostgresEvidenceWindowRegistration(pools.control);
+    const windowId = "a".repeat(32);
+    await registry.open({ windowId, retentionSeconds: windowRetentionSeconds });
+    const journal = createPostgresEvidenceWindowProviderWrite(pools.control);
+    const sent = barrier();
+    const response = barrier<Response>();
+    const { input, posts, services, scan } = fixture({
+      correlation: createEvidenceWindowCorrelation(registry),
+      journal,
+      reply: () => {
+        sent.resolve();
+        return response.promise;
+      },
+    });
+    const start = expect(
+      services.createAccountPayment({ ...(await input()), returnUrlBase: GOVERNED_RETURN_ORIGIN }, context),
+    ).rejects.toMatchObject({
+      code: "payment_creation_in_progress",
+    });
+    await sent.promise;
+    try {
+      await expectFundedHold(await original());
+    } finally {
+      response.resolve(Response.json({ error: { message: "synthetic unqualified 400" } }, { status: 400 }));
+    }
+    await start;
+    await expireClaim();
+    await scan();
+    expect(posts).toHaveLength(1);
+    const id = await original();
+    expect(await history(id)).toEqual([created]);
+    await expectFundedHold(id);
+    expect(await journal.readWindow(windowId)).toMatchObject([{ state: "pending", replayAttempts: 0 }]);
+  });
+
+  it.each(["session", "saved", "inline", "agentic"] as const)(
+    "refuses a loopback 307 for %s without releasing the funded hold",
+    async (branch) => {
+      if (branch === "saved") await saveInstrument();
+      const requests: string[] = [];
+      const server = createServer((req, res) => {
+        requests.push(`${req.method} ${req.url}`);
+        req.resume();
+        if (req.url?.startsWith("/v1/confirmation_tokens/")) {
+          res.end(JSON.stringify({ payment_method_preview: { type: "card" } }));
+        } else if (req.url === "/v1/customers") {
+          res.end(JSON.stringify({ id: "cus_synthetic_creation" }));
+        } else if (req.url === "/redirect-target") {
+          res.end(JSON.stringify(intent("pay_synthetic_redirect", "succeeded")));
+        } else {
+          res.writeHead(307, { location: "/redirect-target" }).end();
+        }
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", resolve);
+        });
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a loopback socket");
+        const { input, services } = fixture({ loopback: `http://127.0.0.1:${address.port}` });
+        const request = {
+          ...(await input()),
+          ...(branch === "saved" ? saved : branch === "inline" ? newCard : branch === "agentic" ? agentic : {}),
+        };
+        await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+          code: branch === "inline" ? "payment_start_ambiguous" : "payment_creation_in_progress",
+        });
+        expect(requests).not.toContain("POST /redirect-target");
+        expect(
+          requests.filter((request) => /^POST \/v1\/(?:payment_intents|checkout\/sessions)$/.test(request)),
+        ).toEqual([branch === "session" ? "POST /v1/checkout/sessions" : "POST /v1/payment_intents"]);
+        const id = await original();
+        expect(await history(id)).toEqual([created]);
+        await expectFundedHold(id);
+      } finally {
+        server.closeAllConnections();
+        if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
+
+  it("does not attach a wrong-kind Session reply, then attaches a qualified paid Session exactly once", async () => {
+    const { input, posts, services, scan } = fixture({
+      reply: (request) =>
+        posts.length === 1
+          ? Response.json({
+              ...intent(request.form.get("metadata[payment_id]")!, "open"),
+              object: "payment_intent",
+            })
+          : session(request, true),
+    });
+    await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+      code: "payment_creation_in_progress",
+    });
+    const id = await original();
+    expect(await history(id)).toEqual([created]);
+    await expectFundedHold(id);
+    await expireClaim();
+    await scan();
+    await scan();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toMatchObject({ body: posts[0]!.body, key: posts[0]!.key });
+    expect(await history(id)).toEqual([created, attached, published, captured]);
+  });
+
+  it("applies a verified Session-to-Intent refund once, ignoring another PI with the same payment metadata", async () => {
+    const linkedIntent = "pi_synthetic_linked";
+    const { input, services } = fixture({
+      reply: (request) => session(request, true),
+      readSession: () =>
+        Response.json({
+          id: "cs_synthetic_creation",
+          object: "checkout.session",
+          payment_intent: linkedIntent,
+        }),
+    });
+    const { payment_id: id } = await services.createAccountPayment(await input(), context);
+    const refund = (reference: string) => {
+      const at = Math.floor(Date.now() / 1000);
+      const rawBody = JSON.stringify({
+        id: `evt_synthetic_refund_${reference}`,
+        created: at,
+        type: "refund.updated",
+        data: {
+          object: {
+            id: `re_synthetic_${reference}`,
+            object: "refund",
+            status: "succeeded",
+            payment_intent: reference,
+            amount: 200,
+            currency: "usd",
+            metadata: { payment_id: id, order_ids: orderId },
+          },
+        },
+      });
+      return {
+        rawBody,
+        signatureHeader: `t=${at},v1=${createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex")}`,
+      };
+    };
+    await expect(services.processWebhook(refund("pi_synthetic_unrelated"), context)).resolves.toMatchObject({
+      ignored: true,
+    });
+    const linked = refund(linkedIntent);
+    await expect(services.processWebhook(linked, context)).resolves.toMatchObject({ ignored: false });
+    await expect(services.processWebhook(linked, context)).resolves.toMatchObject({ ignored: true });
+    expect(await history(id)).toEqual([created, attached, published, captured, "payments.payment-refunded"]);
+    expect((await paymentEvents(id)).at(-1)?.payload).toMatchObject({ refundedAmount: "2.00" });
+  });
 
   it.each(["session", "intent", "balance"] as const)(
     "payment-create-crash-boundaries-converge: %s capture lost acknowledgement",
@@ -607,6 +788,107 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       expect(posts).toHaveLength(0);
     },
   );
+
+  it("does not replay a direct Payment under a newly open governed mode", async () => {
+    const registry = createPostgresEvidenceWindowRegistration(pools.control);
+    const windowId = "a".repeat(32);
+    const journal = createPostgresEvidenceWindowProviderWrite(pools.control);
+    const { input, services, posts, scan } = fixture({
+      correlation: createEvidenceWindowCorrelation(registry),
+      journal,
+      reply: () => {
+        throw new Error("synthetic direct reply lost");
+      },
+    });
+    await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+      code: "payment_creation_in_progress",
+    });
+    const id = await original();
+    await expectFundedHold(id);
+    await registry.open({ windowId, retentionSeconds: windowRetentionSeconds });
+    await expireClaim();
+    await scan();
+    expect(posts).toHaveLength(1);
+    expect(await history(id)).toEqual([created]);
+    await expectFundedHold(id);
+    expect(await journal.readWindow(windowId)).toEqual([]);
+  });
+
+  it("never replays an agentic request in the worker after losing its create response", async () => {
+    const { input, services, fetch, posts, scan } = fixture({
+      reply: () => {
+        throw new Error("synthetic agentic reply lost");
+      },
+    });
+    await expect(services.createAccountPayment({ ...(await input()), ...agentic }, context)).rejects.toMatchObject({
+      code: "payment_creation_in_progress",
+    });
+    const id = await original();
+    await expectFundedHold(id);
+    expect(posts[0]?.form.get("shared_payment_granted_token")).toBe(agentic.agenticPayment.sharedPaymentGrantedToken);
+    expect(JSON.stringify(await paymentEvents(id))).not.toContain(agentic.agenticPayment.sharedPaymentGrantedToken);
+    await expireClaim();
+    await scan();
+    expect(posts).toHaveLength(1);
+    expect(fetch.mock.calls.some(([url]) => url.includes("/payment_intents/search"))).toBe(true);
+    expect(await history(id)).toEqual([created]);
+    await expectFundedHold(id);
+  });
+
+  it("never rejects a Payment or releases credit for a bare write-failed journal entry", async () => {
+    const registry = createPostgresEvidenceWindowRegistration(pools.control);
+    const windowId = "a".repeat(32);
+    await registry.open({ windowId, retentionSeconds: windowRetentionSeconds });
+    const journal = createPostgresEvidenceWindowProviderWrite(pools.control);
+    const { input, services, posts, scan } = fixture({
+      correlation: createEvidenceWindowCorrelation(registry),
+      journal,
+      reply: () => {
+        throw new Error("synthetic governed reply lost");
+      },
+    });
+    await expect(
+      services.createAccountPayment({ ...(await input()), returnUrlBase: GOVERNED_RETURN_ORIGIN }, context),
+    ).rejects.toMatchObject({
+      code: "payment_creation_in_progress",
+    });
+    const id = await original();
+    await expectFundedHold(id);
+    const [row] = await journal.readWindow(windowId);
+    expect(row).toMatchObject({ state: "pending" });
+    requireProviderWrite(await journal.complete(row!.key, row!.version, { state: "failed" }));
+    await expireClaim();
+    await scan();
+    expect(posts).toHaveLength(1);
+    expect(await history(id)).toEqual([created]);
+    await expectFundedHold(id);
+    expect((await journal.readWindow(windowId))[0]?.rejection).toBeUndefined();
+  });
+
+  it("refuses malformed creation history before worker transport or wallet changes", async () => {
+    const { input, services, posts, scan } = fixture({
+      reply: () => {
+        throw new Error("synthetic reply lost");
+      },
+    });
+    await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+      code: "payment_creation_in_progress",
+    });
+    const id = await original();
+    await expectFundedHold(id);
+    const [root] = await paymentEvents(id);
+    await createPostgresEventStore({ pool: pools.payments }).appendToStream({
+      streamId: `payments.payment-${id}`,
+      expectedVersion: 1,
+      events: [{ eventType: created, payload: root!.payload }],
+      context,
+    });
+    await expireClaim();
+    expect(await scan()).toMatchObject({ attention: 1, provider_operations_resolved: 0 });
+    expect(posts).toHaveLength(1);
+    expect(await history(id)).toEqual([created, created]);
+    await expectFundedHold(id);
+  });
 
   it.each(["sweep-first", "place-first"] as const)("payment-create-sweep-fences-creator: %s", async (order) => {
     const reached = barrier();
@@ -858,7 +1140,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     await registry.open({ windowId: "a".repeat(32), retentionSeconds: windowRetentionSeconds });
     const { input, services, posts, fetch } = fixture({ correlation: createEvidenceWindowCorrelation(registry) });
     await expect(services.createAccountPayment({ ...(await input()), ...newCard }, context)).rejects.toMatchObject({
-      reason: "unsafe-material",
+      code: "unsafe-material",
     });
     expect((await pools.payments.query("SELECT payment_id FROM payments_payment_creation_reservations")).rows).toEqual(
       [],

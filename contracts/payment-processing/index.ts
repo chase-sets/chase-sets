@@ -418,6 +418,7 @@ export interface PaymentProcessorGateway {
     governance: ProviderCancelGovernance,
   ): Promise<ProcessorPaymentReconciliationResult>;
   retrievePaymentResult(processorPaymentReference: string): Promise<ProcessorPaymentReconciliationResult | null>;
+  retrieveCheckoutSessionPaymentIntentReference?(processorPaymentReference: string): Promise<string | null>;
   retrievePaymentResultByPaymentId?(
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;

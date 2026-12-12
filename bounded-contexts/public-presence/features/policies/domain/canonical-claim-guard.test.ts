@@ -101,32 +101,27 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2645-2666",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2660-2705",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1727-1781",
-    markers: [
-      'confirm: "true"',
-      "paymentIntentAuthenticationUrl(body)",
-      '"requires_confirmation"',
-      "statement_descriptor_suffix",
-    ],
+    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
+    markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1845-1933",
+    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
-      'body.payment_status?.trim() ?? body.status?.trim() ?? "open"',
+      "line_items[0][price_data][unit_amount]",
       "statement_descriptor_suffix",
     ],
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1800-1843",
+    ref: "infrastructure/stripe-payments/index.ts:1980-2029",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -136,13 +131,13 @@ const chargeSourceRoles = [
     ],
   },
   {
-    role: "nonzero pending",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2811-2816",
-    markers: ['compareMoney(processorAmount, "0.00")', '"pending-confirmation"', "captured_at:"],
+    role: "attachment is not capture",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
+    markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:979-1060",
+    ref: "infrastructure/stripe-payments/index.ts:1015-1080",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -154,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1106-1133",
+    ref: "infrastructure/stripe-payments/index.ts:1142-1169",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -165,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3293-3337",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3315-3359",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -176,10 +171,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:418-494",
+    ref: "infrastructure/stripe-payments/index.ts:440-529",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
+      '"requires_confirmation"',
+      "paymentIntentAuthenticationUrl(intent)",
       'paymentStatus === "paid"',
       'sessionStatus === "complete"',
       'sessionStatus === "open"',
@@ -187,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:296-322",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:317-350",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1604-1655",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1634-1675",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -202,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:954-993",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1091-1128",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -1274,7 +1271,7 @@ describe("canonical claim consistency guard", () => {
         "reconciliation recording",
         "capture fact",
       ],
-      extra: ["bounded-contexts/payments/features/payments/api/runtime.ts:2752-2762"],
+      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:270-373"],
     },
     ...chargeSourceRoles.slice(3).map(({ role }) => ({ name: `missing ${role}`, omitted: [role], extra: [] })),
   ])(
@@ -1525,7 +1522,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1648-1705";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"

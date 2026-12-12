@@ -527,6 +527,7 @@
     "bounded-contexts/settlement/features/protection-coverage/read-model/protection-coverage-projection.ts",
     "bounded-contexts/settlement/features/protection-coverage/read-model/protection-coverage-queries.ts",
     "bounded-contexts/settlement/features/seller-checkout-risk/read-model/queries.ts",
+    "bounded-contexts/settlement/features/wallets/api/balance-credit-resolver.ts",
     "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-linkage-queries.ts",
     "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts",
     "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-projection.ts",

@@ -707,7 +707,7 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
     { providerStatus: 400, saved: false },
     { providerStatus: 400, saved: true },
   ])(
-    "payment-create HTTP and operation message parity: $providerStatus saved=$saved",
+    "payment-create HTTP and operation disposition parity: $providerStatus saved=$saved",
     async ({ providerStatus, saved }) => {
       const orderId = "ord_SYNTHETIC" as OrderId;
       const at = new Date().toISOString();
@@ -742,18 +742,25 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
               message,
             }
           : { type: "invalid_request_error", code: "parameter_missing", message };
-      const fetch = vi.fn(async (url: string) => {
+      const fetch = vi.fn(async (url: string, init: RequestInit) => {
+        if (init.method === "GET" && new URL(url).pathname === "/v1/payment_intents/search") {
+          return Response.json({ data: [] });
+        }
+        expect(init.method).toBe("POST");
         expect(new URL(url).pathname).toBe(saved ? "/v1/payment_intents" : "/v1/checkout/sessions");
         return Response.json({ error }, { status: providerStatus });
       });
       vi.stubGlobal("fetch", fetch);
+      const directCorrelation = { currentOpenWindow: async () => null };
       const { payments } = createPaymentsServices(pool, {
         processorGateway: createStripePaymentProcessorGateway({
           secretKey: "sk_live_SYNTHETIC",
           publishableKey: "pk_live_SYNTHETIC",
           webhookSecret: "whsec_SYNTHETIC",
           apiBaseUrl: "https://stripe.test",
+          evidenceWindowCorrelation: directCorrelation,
         }),
+        evidenceWindowCorrelation: directCorrelation,
         checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(
           quotedCheckoutProcessingFeePolicyValue,
         ),
@@ -787,11 +794,23 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
           marketplaceCheckoutFeeQuoteFingerprint: quote.marketplace_checkout_fee.quote_fingerprint,
         }),
       });
-      expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
-      const operations = await pool.query("SELECT status, error_message FROM payments_provider_operations");
-      expect(operations.rows).toEqual([{ status: "failed", error_message: message }]);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      const rejected = providerStatus === 402;
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: rejected ? "payment_creation_rejected" : "payment_creation_in_progress",
+          message: rejected ? "Payment creation was rejected." : "Payment status is not yet known.",
+        },
+      });
+      const operations = await pool.query(
+        "SELECT status, error_message, creation_replay_blocked_at IS NOT NULL AS replay_blocked FROM payments_provider_operations",
+      );
+      expect(operations.rows).toEqual([
+        { status: rejected ? "failed" : "pending", error_message: null, replay_blocked: !rejected },
+      ]);
+      await pool.query("UPDATE payments_work_claims SET claim_expires_at = clock_timestamp()");
+      await payments.scanPaymentsNeedingReconciliation({ limit: 5 }, setupAttemptContext);
+      expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
       expect(await journal.readWindow(windowId)).toEqual([]);
     },
   );
