@@ -11,6 +11,8 @@ import {
   collectNextWorkFacts,
   EXCLUSION_REASONS,
   ISSUES_QUERY,
+  OPEN_PULL_REQUESTS_QUERY,
+  extractIssueReferences,
   main,
   parseArguments,
   rankNextWork,
@@ -850,6 +852,14 @@ const MILESTONES = [
   },
 ];
 
+const pullRequestsPage = (nodes, { totalCount = nodes.length, endCursor = null } = {}) => ({
+  data: {
+    repository: {
+      pullRequests: connection(nodes, { hasNextPage: endCursor !== null, endCursor, totalCount }),
+    },
+  },
+});
+
 function graphqlRouter(pagesByCursor, extra = () => undefined, milestonePages = [MILESTONES]) {
   return (request) => {
     if (request.method === "GET") {
@@ -858,6 +868,7 @@ function graphqlRouter(pagesByCursor, extra = () => undefined, milestonePages = 
     }
     const routed = extra(request);
     if (routed !== undefined) return routed;
+    if (request.body.query === OPEN_PULL_REQUESTS_QUERY) return { json: pullRequestsPage([]) };
     expect(request.body.query).toBe(ISSUES_QUERY);
     return pagesByCursor(request.body.variables.after);
   };
@@ -905,13 +916,19 @@ describe("next-work collection", () => {
     const collected = await collectNextWorkFacts(paced.options);
 
     expect(
-      paced.requests.map(({ method, body }) => (method === "GET" ? "milestones" : (body.variables.after ?? "page"))),
-    ).toEqual(["milestones", "page", "blocked-1", "page-1", "page-1"]);
+      paced.requests.map(({ method, body }) =>
+        method === "GET"
+          ? "milestones"
+          : body.query === OPEN_PULL_REQUESTS_QUERY
+            ? "prs"
+            : (body.variables.after ?? "page"),
+      ),
+    ).toEqual(["milestones", "page", "blocked-1", "page-1", "page-1", "prs"]);
     expect(paced.requests.every(({ method, body }) => method === "GET" || !/\bmutation\b/.test(body.query))).toBe(true);
     const starts = paced.requests.map(({ at }) => at);
     expect(starts.slice(1).every((start, index) => start - starts[index] >= 1000)).toBe(true);
     expect(paced.sleeps).toContain(7000);
-    expect(collected.collection).toEqual({ requests: 5, wallSeconds: expect.any(Number) });
+    expect(collected.collection).toEqual({ requests: 6, wallSeconds: expect.any(Number) });
     expect(collected.issues.map(({ number }) => number)).toEqual([1, 2, 3]);
     expect(collected.issues[0].blockedBy).toHaveLength(21);
     expect(collected.issues[2]).toMatchObject({ openPrs: [801], dispatchRank: 30, boardStatus: "Refined" });
@@ -963,7 +980,7 @@ describe("next-work collection", () => {
       }),
     );
     expect((await collectNextWorkFacts(recovered.options)).issues).toHaveLength(2);
-    expect(recovered.requests).toHaveLength(4);
+    expect(recovered.requests).toHaveLength(5);
 
     // Open milestones are paged until a short REST page.
     const filler = Array.from({ length: 100 }, (_, index) => ({
@@ -1038,5 +1055,176 @@ describe("next-work collection", () => {
     await expect(collectNextWorkFacts(limited.options)).rejects.toMatchObject({ code: "NEXT_WORK_RATE_LIMITED" });
     expect(limited.sleeps.filter((ms) => ms === 60_000)).toHaveLength(3);
     expect(limited.requests).toHaveLength(5);
+  });
+});
+
+describe("next-work open pull request references", () => {
+  it("reads closing, Part of and Refs references to this repository only", () => {
+    const repo = "synthetic-owner/synthetic-repo";
+    const link = `https://github.com/${repo}/issues`;
+    const foreign = "https://github.com/synthetic-external/synthetic-other/issues";
+    const cases = [
+      ["Part of #31", [31]],
+      ["part of: #31", [31]],
+      ["Refs #1. Fixes #2 and resolves #3", [1, 2, 3]],
+      [`Closes ${repo}#9`, [9]],
+      [`Part of [#31 Synthetic title](${link}/31)`, [31]],
+      [`Part of [#31](<${link}/31> "title")`, [31]],
+      [`Refs [See [issue]](<${link}/17>)`, [17]],
+      [`Refs ${link}/12#issuecomment-5`, [12]],
+      [`Refs ${link}/17.`, [17]],
+      [`Refs ${link}/17, then more`, [17]],
+      [`Refs ${link.toUpperCase().replace("SYNTHETIC-OWNER/SYNTHETIC-REPO", repo)}/17`, [17]],
+      ["Part of synthetic-external/synthetic-other#5", []],
+      [`Part of [#5 Other repo](${foreign}/5)`, []],
+      ["Related to #4, see #77", []],
+      ["Part of #31 and Part of #31", [31]],
+      ["", []],
+      // Invalid destinations and link labels never count.
+      [`Refs ${link}/17abc`, []],
+      [`Part of [x](${link}/17%2Fcomments)`, []],
+      [`Refs [Refs #17](${foreign}/99)`, []],
+      [`Refs [See [Refs #17]](<${foreign}/99>)`, []],
+      [`Refs [x](${foreign}/99 "Refs #17")`, []],
+      [`Refs [x](<${link}/17)`, []],
+      [`Part of ${link.replace("/issues", "/pull")}/17`, []],
+      [`Part of ${link}/17/comments`, []],
+      [`Part of ${link}/40/comments/../../17`, []],
+      // A keyword must be a whole word and pair with the reference that follows it.
+      ["érefs #17", []],
+      ["e\u0301refs #17", []],
+      ["prefs #17", []],
+      ["Update generated refs\n#17 is mentioned here.", []],
+      // A rejected target stops the keyword; it never reaches a later mention.
+      [`Refs ${foreign}/99 #17 is only background`, []],
+      [`Refs [other](${foreign}/99) #17 is only background`, []],
+      // Titles and attached path text are consumed with their link or URL.
+      [`Refs [other](${foreign}/99 "Trailing ) fixes #17")`, []],
+      [`Refs [#17](${link}/17 "Synthetic (title)")`, [17]],
+      [`Refs ${link}/17(extra)`, []],
+    ];
+    for (const [text, expected] of cases) {
+      expect(extractIssueReferences(text, repo), text).toEqual(expected);
+    }
+  });
+  it("counts referencing open pull requests, drafts included, as open work", async () => {
+    const partOf = rawIssue(1);
+    const closing = rawIssue(2, { closedByPullRequestsReferences: connection([{ number: 801, state: "OPEN" }]) });
+    const untouched = rawIssue(3);
+    const prs = (after) =>
+      after === null
+        ? pullRequestsPage([{ number: 9101, title: "Synthetic worker jobs", body: "Part of #1" }], {
+            totalCount: 2,
+            endCursor: "pr-1",
+          })
+        : pullRequestsPage([{ number: 801, title: "Fix it", body: "Refs #2\nPart of #404" }], { totalCount: 2 });
+    expect(OPEN_PULL_REQUESTS_QUERY).toContain("pullRequests(states:OPEN,");
+    const github = scriptedGitHub(
+      graphqlRouter(
+        () => ({ json: issuesPage([partOf, closing, untouched]) }),
+        ({ body }) => (body.query === OPEN_PULL_REQUESTS_QUERY ? { json: prs(body.variables.after) } : undefined),
+      ),
+    );
+    const collected = await collectNextWorkFacts(github.options);
+    expect(collected.issues.map(({ number, openPrs }) => [number, openPrs])).toEqual([
+      [1, [9101]],
+      [2, [801]],
+      [3, []],
+    ]);
+    const actions = Object.fromEntries(
+      rankNextWork(collected).classes.product.map((entry) => [entry.issue, entry.action]),
+    );
+    expect(actions).toMatchObject({ 1: "pr-open", 2: "pr-open", 3: "implement" });
+
+    // A short open pull request listing fails closed after one retry.
+    const short = scriptedGitHub(
+      graphqlRouter(
+        () => ({ json: issuesPage([partOf]) }),
+        ({ body }) =>
+          body.query === OPEN_PULL_REQUESTS_QUERY ? { json: pullRequestsPage([], { totalCount: 1 }) } : undefined,
+      ),
+    );
+    await expect(collectNextWorkFacts(short.options)).rejects.toMatchObject({ code: "NEXT_WORK_FACTS_INCOMPLETE" });
+    expect(short.requests).toHaveLength(6);
+
+    // A title keyword never pairs with a body number.
+    const split = scriptedGitHub(
+      graphqlRouter(
+        () => ({ json: issuesPage([rawIssue(17)]) }),
+        ({ body }) =>
+          body.query === OPEN_PULL_REQUESTS_QUERY
+            ? {
+                json: pullRequestsPage([
+                  { number: 9104, title: "Update generated refs", body: "#17 is mentioned here." },
+                ]),
+              }
+            : undefined,
+      ),
+    );
+    expect((await collectNextWorkFacts(split.options)).issues[0].openPrs).toEqual([]);
+
+    // Broken paging fails closed after one retry instead of looping or
+    // accepting a partial listing.
+    const node = (number, body = "") => ({ number, title: "", body });
+    const brokenPaging = {
+      "advertised another page without progress or a new cursor": () =>
+        pullRequestsPage([node(9105)], { totalCount: 2, endCursor: "" }),
+      "advertised another page without progress or a new cursor ": (after) =>
+        pullRequestsPage([node(after === null ? 9106 : 9114)], { totalCount: 3, endCursor: "same" }),
+      "page is missing or malformed": () => ({
+        data: { repository: { pullRequests: { totalCount: 1, nodes: [node(9109)] } } },
+      }),
+      "paging exceeded": (after) =>
+        pullRequestsPage([node(9200 + Number(after ?? 0))], {
+          totalCount: 200,
+          endCursor: String(Number(after ?? 0) + 1),
+        }),
+      "after all 1 were collected": (after) =>
+        after === null
+          ? pullRequestsPage([node(9113)], { totalCount: 1, endCursor: "p-1" })
+          : pullRequestsPage([], { totalCount: 1 }),
+      "node is malformed": () => pullRequestsPage([{ number: 0, title: "Synthetic PR", body: "Refs #17" }]),
+      "node is malformed ": () => pullRequestsPage([{ number: 9112, title: "Synthetic PR" }]),
+      "repeated within one pass": (after) =>
+        after === null
+          ? pullRequestsPage([node(9111, "Refs #1")], { totalCount: 2, endCursor: "p-1" })
+          : pullRequestsPage([node(9111, "Refs #1"), node(9115)], { totalCount: 2 }),
+      "count changed from 3 to 2": (after) =>
+        after === null
+          ? pullRequestsPage(
+              [
+                { number: 9107, title: "", body: "" },
+                { number: 9108, title: "", body: "" },
+              ],
+              { totalCount: 3, endCursor: "p-1" },
+            )
+          : pullRequestsPage([], { totalCount: 2 }),
+    };
+    for (const [shape, page] of Object.entries(brokenPaging)) {
+      const failing = scriptedGitHub(
+        graphqlRouter(
+          () => ({ json: issuesPage([partOf]) }),
+          ({ body }) => (body.query === OPEN_PULL_REQUESTS_QUERY ? { json: page(body.variables.after) } : undefined),
+        ),
+      );
+      const error = await collectNextWorkFacts(failing.options).catch((caught) => caught);
+      expect(error, shape).toMatchObject({ code: "NEXT_WORK_FACTS_INCOMPLETE" });
+      expect(error.message, shape).toContain(shape.trim());
+      expect(failing.requests.length, shape).toBeLessThanOrEqual(16);
+    }
+  });
+
+  // Quadratic or worse scanning of these 16k-65k character inputs runs far past the
+  // per-test timeout, so the timeout is the bound; no wall-clock assertion is needed.
+  it("scans long whitespace without backtracking", { timeout: 5_000 }, () => {
+    expect(extractIssueReferences(`Refs${" ".repeat(65_000)}x`, REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences(`${"Refs ".repeat(20_000)}x`, REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[".repeat(65_000), REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[a](".repeat(20_000), REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[]".repeat(64_000), REPOSITORY)).toEqual([]);
+    expect(extractIssueReferences("[a](<\n".repeat(16_000), REPOSITORY)).toEqual([]);
+    expect(
+      extractIssueReferences(`https://github.com/${REPOSITORY}/issues/17${".".repeat(65_000)}x`, REPOSITORY),
+    ).toEqual([]);
   });
 });
