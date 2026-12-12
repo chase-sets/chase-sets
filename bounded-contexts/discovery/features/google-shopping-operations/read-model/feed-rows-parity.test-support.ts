@@ -9,6 +9,7 @@ const summaryDigest = "112ce8bf1f89c3a92c203c5b83f38fc1cbb20171223b74c7550018e63
 const diagnosticsDigest = "cc2a3b0cef83d447f8dd34b3095a0afee00be1ae60d545a238fb4b29ddb92e7d";
 const cleanupDigest = "d499bead66cfc76d9cb73843458c64a2dabc9f618d03355f7a2f19cfffe4c872";
 const refreshDigest = "cd06a1a9cce50d8ab8f7fd7851456b39f4c3e22c73f1a8a684c3fde588d2010c";
+const jobStatusDigest = "022481bfcd71e01a895845cb095c014ce8a2c8d7458eea9a6bff97d30b191835";
 const pageDigests = {
   all: [
     "da3213933fda38de5bae28891d93ff49aeac7d74c0d027e1a1d5b172aa69dea6",
@@ -148,6 +149,21 @@ function maintenanceRow(row: PgRow): PgRow {
     if (value === null) continue;
     if (!(value instanceof Date) || !Number.isFinite(value.getTime())) refuse();
     frame[key] = value.getTime();
+  }
+  return frame;
+}
+
+const jobStatusDateKeys = ["created_at", "started_at", "completed_at", "updated_at"] as const;
+const jobStatusRowKeys = ["job_id", "job_kind", "status", "progress", "result", "error_message", ...jobStatusDateKeys];
+
+function jobStatusRow(row: PgRow): PgRow {
+  if (!hasOnlyKeys(row, jobStatusRowKeys)) refuse();
+  const frame = { ...row };
+  for (const key of jobStatusDateKeys) {
+    const value = row[key];
+    if (value === null && (key === "started_at" || key === "completed_at")) continue;
+    if (!(value instanceof Date) || !Number.isFinite(value.getTime())) refuse();
+    frame[key] = value.toISOString();
   }
   return frame;
 }
@@ -329,6 +345,20 @@ export async function readRustMaintenancePreview(
       map: maintenanceRow,
     });
   return runWorker(executable, request, fixedParityExchange(stages, read), expectation.expectedBody, options);
+}
+
+export async function readRustShoppingJobStatus(
+  executable: string,
+  jobId: string,
+  expectedBody: unknown,
+  read: ReadFixture,
+  options?: WorkerRunOptions,
+) {
+  const exchange = fixedParityExchange(
+    [{ statement: "job-status", digest: jobStatusDigest, bindings: [jobId], maxRows: 1, map: jobStatusRow }],
+    read,
+  );
+  return runWorker(executable, { jobId }, exchange, expectedBody, options);
 }
 
 async function runWorker(
