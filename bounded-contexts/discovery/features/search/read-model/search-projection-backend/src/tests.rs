@@ -112,6 +112,10 @@ fn item_binds(id: &str, at: &str, item: &ItemWrite) -> Value {
     }
 }
 
+fn js_number(value: f64) -> Value {
+    serde_json::from_str(ryu_js::Buffer::new().format(value)).unwrap()
+}
+
 fn binds(plan: &Plan) -> Vec<Value> {
     let id = &plan.id;
     let at = &plan.recorded_at;
@@ -121,8 +125,6 @@ fn binds(plan: &Plan) -> Vec<Value> {
         Write::ReplaceContents { product_id, lines } => {
             rows.push(json!(["search_product_contents", id, product_id]));
             for line in lines {
-                let weight: Value =
-                    serde_json::from_str(ryu_js::Buffer::new().format(line.weight)).unwrap();
                 rows.push(json!([
                     "search_product_contents",
                     line.line_id,
@@ -131,7 +133,7 @@ fn binds(plan: &Plan) -> Vec<Value> {
                     line.contained_item,
                     line.contained_product,
                     line.content_type,
-                    weight,
+                    js_number(line.weight),
                     at
                 ]));
             }
@@ -216,7 +218,7 @@ fn binds(plan: &Plan) -> Vec<Value> {
             code,
             label,
             display_order,
-            numeric_value,
+            numeric_value.map(js_number),
             status,
             at
         ])),
@@ -344,7 +346,9 @@ fn only_named_event_and_timing_objects_can_plan() {
     event["timing"] = timing;
     event["streamId"] = json!(7);
     event["globalPosition"] = json!(42);
-    assert_eq!(decode(event).unwrap().plan(), Ok(named));
+    assert_eq!(decode(event.clone()).unwrap().plan(), Ok(named));
+    event["type"] = json!("catalog.blueprint.revised");
+    assert_eq!(decode(event).unwrap().plan(), Err(DecodeError::WrongStream));
 }
 
 #[test]
@@ -560,7 +564,12 @@ fn refuse_driver_coercions_and_throwing_inputs_instead_of_substituting_defaults(
 
 #[test]
 fn only_category_mirror_writes_require_an_exact_bigint_position() {
-    for position in [Value::Null, json!("9223372036854775808"), json!("3.5")] {
+    for position in [
+        Value::Null,
+        json!(42),
+        json!("9223372036854775808"),
+        json!("3.5"),
+    ] {
         let mut event: CatalogTransportEvent = serde_json::from_value(json!({
             "type":"catalog.category.archived","streamId":"catalog.category-c",
             "data":{},"timing":{"recordedAt":"now"},"globalPosition":position
