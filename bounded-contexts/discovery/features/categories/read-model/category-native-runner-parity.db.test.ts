@@ -76,6 +76,11 @@ it.skipIf(!config)(
         const p = await checkpoint(db);
         expect(p).toEqual({ pos: String(position), marker: String(position), owner, token: String(await token(c)) });
       }
+      // Both engines' cursor and recovery marker, not only rows and ledger.
+      async function horizon(position: number) {
+        for (const db of [native, inc])
+          expect(await checkpoint(db)).toMatchObject({ pos: String(position), marker: String(position) });
+      }
       async function parity() {
         expect(await data(native)).toEqual(await data(inc));
         expect(await ledger(native)).toEqual(await ledger(inc));
@@ -138,8 +143,14 @@ it.skipIf(!config)(
         expect(await probe(head, 1)).toBe("matched");
         await ts();
         await parity();
+        // The unrelated fact is the tail horizon; both settle past it, then idle passes hold it.
+        expect(head).toBe(pageEnd + 2);
+        await horizon(head);
         expect((await data(native)).output.map((r) => r.item_count)).toEqual([1, 1]);
         expect(await probe(head, 0)).toBe("matched");
+        expect((await ts()).processed).toBe(0);
+        await parity();
+        await horizon(head);
         console.info(
           "a: 100 in one transaction, 101 and unrelated tail, idle; rows, ledger, both real fences and marker",
         );
@@ -305,7 +316,9 @@ it.skipIf(!config)(
                     INSERT INTO fixture_mode VALUES ('once'); CREATE FUNCTION fail_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
                     DECLARE mode text; n bigint;
                     BEGIN SELECT m.mode INTO mode FROM fixture_mode m;
-                    IF NEW.catalog_item_id='fault' AND mode<>'off' THEN n:=nextval('fixture_attempt');
+                    IF NEW.catalog_item_id='overflow' AND mode='overflow' THEN
+                        RAISE EXCEPTION USING ERRCODE='22003',MESSAGE='numeric value out of range';
+                    ELSIF NEW.catalog_item_id='fault' AND mode<>'off' THEN n:=nextval('fixture_attempt');
                         IF mode='permanent' THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='category mutation rejected'; END IF;
                         IF mode='retry' OR n=1 THEN RAISE EXCEPTION USING ERRCODE='40001',MESSAGE='category transaction interrupted'; END IF;
                     ELSIF NEW.catalog_item_id='early' AND (SELECT is_called FROM fixture_attempt) THEN PERFORM pg_advisory_xact_lock(199351); END IF;
@@ -376,8 +389,48 @@ it.skipIf(!config)(
             (await db.query("SELECT status FROM discovery_category_catalog_items WHERE catalog_item_id='early'")).rows,
           ).toEqual([{ status: "active" }]);
         }
+        await horizon(head);
+
+        // A data exception (22003) is a confirmed rejection the incumbent does not
+        // retry, so it also quarantines rather than pinning the cursor.
+        for (const db of [native, inc]) await db.query("UPDATE fixture_mode SET mode='overflow'");
+        const overflow = await append("catalog.item-overflow", "catalog-item.created", { itemId: "overflow" });
+        await append("catalog.item-overflow", "catalog-item.published");
+        await append("catalog.item-early", "catalog-item.category-assigned", { categoryId: child });
+        expect(await probe(head, 3)).toBe("matched");
+        await ts();
+        await parity();
+        await horizon(head);
+        for (const db of [native, inc]) {
+          expect(
+            (
+              await db.query(
+                "SELECT state,stream_id,deferred_event_count FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+                [key],
+              )
+            ).rows,
+          ).toEqual([
+            { state: "blocked", stream_id: "catalog.item-fault", deferred_event_count: 1 },
+            { state: "blocked", stream_id: "catalog.item-overflow", deferred_event_count: 1 },
+          ]);
+          expect(
+            (
+              await db.query(
+                "SELECT state,failure_kind,global_position FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+                [key],
+              )
+            ).rows,
+          ).toEqual([
+            { state: "blocked", failure_kind: "poison", global_position: String(blocked) },
+            { state: "blocked", failure_kind: "poison", global_position: String(overflow) },
+          ]);
+          expect(
+            (await db.query("SELECT category_ids FROM discovery_category_catalog_items WHERE catalog_item_id='early'"))
+              .rows,
+          ).toEqual([{ category_ids: [child] }]);
+        }
         console.info(
-          "b: failed page rolled back before ordered retry, durable transient then retry, one quarantined/deferred stream and independent progress",
+          "b: failed page rolled back before ordered retry, durable transient then retry, 23514 and 22003 quarantined/deferred streams with independent progress and cursor parity",
         );
       });
     } finally {
