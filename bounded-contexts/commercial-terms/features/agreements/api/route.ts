@@ -110,7 +110,7 @@ export function createAgreementRoutes(services: AgreementServices) {
 
     const limit = Number(c.req.query("limit") ?? 50);
     const offset = Number(c.req.query("offset") ?? 0);
-    const result = await services.listAgreements({ limit, offset });
+    const result = await services.listAccountAgreements({ accountId: access.actor.accountId, limit, offset });
 
     return c.json({
       items: result.items,

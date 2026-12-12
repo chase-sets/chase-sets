@@ -475,6 +475,31 @@ describe("settled-attempt index wiring", () => {
     );
   });
 
+  it("writes the same canonical index on the reconcile runner only when both inventories explicitly say idle", () => {
+    const write = step(reconcile, "Write settled-attempt index without pending work");
+    before(
+      reconcile,
+      "Inventory completed producer attempts missing advisory dispatch",
+      "Write settled-attempt index without pending work",
+    );
+    expect(write).toContain("id: idle_index");
+    expect(write).toContain("steps.inventory.outputs.pending == 'false'");
+    expect(write).toContain("steps.producer_inventory.outputs.pending == 'false'");
+    expect(write).toContain("merge-qualification.mjs settled-index-write");
+    expect(write).toContain('--writer-run-id "${{ github.run_id }}"');
+    expect(write).toContain('--writer-run-attempt "${{ github.run_attempt }}"');
+    expect(write).toContain("--prior artifacts/merge-qualification-settled/prior/settled-index.json");
+    expect(reconcile).toContain("idle_index: ${{ steps.idle_index.outcome == 'success' }}");
+
+    const upload = step(reconcile, "Upload settled-attempt index without pending work");
+    expect(upload).toContain("if: steps.idle_index.outcome == 'success'");
+    expect(upload).toContain(`name: ${MERGE_QUALIFICATION_SETTLED_INDEX_ARTIFACT}\n`);
+    expect(upload).toContain("path: artifacts/merge-qualification-settled/settled-index.json");
+    expect(upload).toContain("if-no-files-found: error");
+    expect(upload).toContain("retention-days: 3");
+    expect(settle).toContain("needs.reconcile.outputs.idle_index != 'true'");
+  });
+
   it("AC1 derives an advisory entry only after its durable terminal and exact cleanup marker", () => {
     const terminalize = job(observer, "terminalize");
     before(terminalize, "Verify exact cleanup completion", "Upload deterministic terminal event");
@@ -515,10 +540,10 @@ describe("settled-attempt index wiring", () => {
   it("AC3 carries only a validated index and publishes one monotonic index per delivery", () => {
     expect(reconcile).toContain("settled_index_state: ${{ steps.settled_index.outputs.state }}");
     expect(step(observer, "Carry validated settled-attempt index to the writer")).toContain(
-      "if: steps.settled_index.outputs.state == 'valid'",
+      "if: steps.idle_index.outcome != 'success' && steps.settled_index.outputs.state == 'valid'",
     );
     expect(settle).toContain("needs: [reconcile, producer-inspect, terminalize]");
-    expect(settle).toContain("if: ${{ !cancelled() && needs.reconcile.result == 'success' }}");
+    expect(settle).toContain("!cancelled() && needs.reconcile.result == 'success'");
     // A failed leg fails the run, so the latest-successful lookup never reads its index.
     expect(settle).not.toMatch(/needs\.(?:inspect|cleanup|terminalize|producer-inspect)\.result/u);
     expect(step(observer, "Download validated prior settled-attempt index")).toContain(
@@ -538,7 +563,7 @@ describe("settled-attempt index wiring", () => {
     expect(upload).toContain("path: artifacts/merge-qualification-settled/settled-index.json");
     expect(upload).toContain("if-no-files-found: error");
     expect(upload).not.toContain("if: ");
-    expect(observer.match(new RegExp(`name: ${MERGE_QUALIFICATION_SETTLED_INDEX_ARTIFACT}\\n`, "gu"))).toHaveLength(1);
+    expect(observer.match(new RegExp(`name: ${MERGE_QUALIFICATION_SETTLED_INDEX_ARTIFACT}\\n`, "gu"))).toHaveLength(2);
   });
 
   it("AC2 keeps the index lookup and writer provider-inert with read-only permissions", () => {

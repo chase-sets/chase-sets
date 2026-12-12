@@ -18,8 +18,9 @@ import {
   type ProviderSendLedger,
 } from "../providers/provider-send-admission";
 import { SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "./scrydex-one-piece";
-import { acquireScrydexPageOneCount, scrydexCountQuery } from "../providers/scrydex/adapter";
+import { acquireScrydexPageOneCount, scrydexCountQuery, validateScrydexCountPage } from "../providers/scrydex/adapter";
 import { countFingerprint, type ScrydexCountEvidence } from "../../../scope-sync-batches/domain/count-acquisition";
+import countWireCases from "../../../scope-sync-batches/read-model/count-quote-backend/tests/scrydex-count-wire-cases.json";
 
 const now = new Date("2026-09-30T12:00:00Z");
 const request: CatalogProviderOptionQueryRequest = {
@@ -33,6 +34,44 @@ const request: CatalogProviderOptionQueryRequest = {
 };
 const scope = { unitKey, scopeKey: "expansion-cards", values: { expansionId: "TFC", language: "en" } };
 const baseUrl = "https://synthetic.fixture.local/lorcana/v1";
+
+describe("Scrydex incumbent count wire fixture shared with Rust", () => {
+  it.each(countWireCases.requests)("$name preserves the relative request and digest", async (fixture) => {
+    const productDomain = fixture.kind === "LorcanaCards" ? "lorcana" : "one-piece";
+    const kind = fixture.kind === "OnePieceSealed" ? "sealed" : "cards";
+    const query = scrydexCountQuery({
+      environment: "synthetic",
+      accountRevision: "fixture",
+      productDomain,
+      kind,
+      parentValue: fixture.parent,
+      profileKey: "fixture",
+      profileVersion: "1",
+      unitKey: "fixture",
+      languageCode: "en",
+    });
+    expect(query.requestFingerprint).toBe(fixture.fingerprint);
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(syntheticPage(1, 0)));
+    await acquireScrydexPageOneCount(query, {
+      fetch,
+      credentials: { apiKey: "synthetic", teamId: "synthetic" },
+      baseUrl: baseUrl.replace("lorcana", "onepiece"),
+      lorcanaBaseUrl: baseUrl,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    const url = new URL(String(fetch.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe(`/${productDomain === "lorcana" ? "lorcana" : "onepiece"}/v1/${fixture.path}`);
+    expect([...url.searchParams]).toEqual(fixture.query);
+  });
+
+  it.each(countWireCases.pages)("$name preserves the count result or refusal", (fixture) => {
+    if (fixture.result === null) {
+      expect(() => validateScrydexCountPage(fixture.body, 1)).toThrow();
+    } else {
+      expect(validateScrydexCountPage(fixture.body, 1)).toEqual(fixture.result);
+    }
+  });
+});
 
 // Synthetic provider envelopes match the existing total_count/page_size validator.
 function syntheticPage(page: number, total = 3) {

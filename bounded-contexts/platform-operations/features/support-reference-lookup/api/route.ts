@@ -22,7 +22,7 @@ function requireAccess(c: { get(key: "actor"): PlatformOperationsApiEnv["Variabl
     };
   }
 
-  if (!actor.permissions.includes("support.manage")) {
+  if (!actor.permissions.includes("support.platform.manage")) {
     return {
       response: jsonError(
         403,

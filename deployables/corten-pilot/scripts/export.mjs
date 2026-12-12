@@ -1418,6 +1418,14 @@ const outputs = [
     ),
   ],
   [
+    "discovery-api/locales/item_page.en.json",
+    json(
+      await catalog("discovery.ts", "discoveryEnglishTranslations", [
+        ["discovery.features.itemDetail.api.route.item.not.found", "not_found"],
+      ]),
+    ),
+  ],
+  [
     "marketplace/locales/item.en.json",
     json({
       ...(await catalog("discovery.ts", "discoveryEnglishTranslations", [

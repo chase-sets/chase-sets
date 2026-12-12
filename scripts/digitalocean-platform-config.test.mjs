@@ -5865,9 +5865,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(destroyPreview.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with.ref).toBe(
       "${{ matrix.checkout_ref }}",
     );
-    expect(destroyPreview.steps.find((step) => step.name === "Terraform init").run).toContain(
-      '"-backend-config=key=platform/previews/pr-${pr_number}.tfstate"',
-    );
+    for (const name of ["Import live preview database cluster into cleanup state", "Terraform destroy"]) {
+      expect(destroyPreview.steps.find((step) => step.name === name).run).toContain(
+        '"-backend-config=key=platform/previews/pr-${pr_number}.tfstate"',
+      );
+    }
     expect(platformPreviewCleanupWorkflow).not.toContain("Wait for active App Platform deployment");
     expect(platformPreviewCleanupWorkflow).not.toContain("digitalocean-app-deployment.mjs");
     expect(platformPreviewCleanupWorker).not.toContain("Wait for active App Platform deployment");

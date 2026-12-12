@@ -1,0 +1,87 @@
+{
+  "children": {
+    "missing": { "link": "attached-to-child-payload", "expected": "queued" },
+    "settled": { "link": "reused-settled-child-job", "expected": "completed" },
+    "enqueueFailure": { "link": "child-enqueue-failed", "expected": "failed" },
+    "reused": {
+      "link": "reused-active-child-job",
+      "job": { "status": "queued", "phase": "processing" },
+      "expected": "reused-active-job"
+    },
+    "lostLease": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "queued", "phase": "processing", "claimedUntil": "not-a-date" },
+      "expected": "stale"
+    },
+    "expiryEquality": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "running", "phase": "processing", "claimedUntil": "2026-12-01T00:00:00.000Z" },
+      "expected": "stale"
+    },
+    "liveLease": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "running", "phase": "processing", "claimedUntil": "2026-12-01T00:00:00.001Z" },
+      "expected": "running"
+    },
+    "extensionWait": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "running", "phase": "waiting-for-extension", "extensionScope": true },
+      "expected": "running"
+    },
+    "nonExtensionWait": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "running", "phase": "waiting-for-extension" },
+      "expected": "stale"
+    },
+    "failedPhase": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "running", "phase": "failed", "claimedUntil": "2026-12-01T00:00:00.001Z" },
+      "expected": "failed"
+    },
+    "partial": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "running", "phase": "completed", "failedOutcomes": 1 },
+      "expected": "partial"
+    },
+    "completedOverridesPhase": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "completed", "phase": "failed" },
+      "expected": "completed"
+    },
+    "cancelled": {
+      "link": "attached-to-child-payload",
+      "job": { "status": "failed", "phase": "completed", "errorMessage": "Operator cancelled provider import job." },
+      "expected": "cancelled"
+    },
+    "notCancelled": {
+      "link": "attached-to-child-payload",
+      "job": {
+        "status": "failed",
+        "phase": "completed",
+        "errorMessage": "Operator cancelled provider import job. (synthetic suffix)"
+      },
+      "expected": "failed"
+    }
+  },
+  "runs": [
+    { "children": [], "selected": 1, "fanout": "completed", "expected": "queued" },
+    { "children": [], "selected": 1, "fanout": "failed", "expected": "failed" },
+    { "children": ["missing", "reused"], "selected": 2, "fanout": "completed", "expected": "queued" },
+    { "children": ["enqueueFailure", "missing"], "selected": 2, "fanout": "failed", "expected": "queued" },
+    { "children": ["settled", "missing"], "selected": 2, "fanout": "completed", "expected": "running" },
+    { "children": ["reused", "partial"], "selected": 2, "fanout": "completed", "expected": "running" },
+    { "children": ["lostLease"], "selected": 1, "fanout": "completed", "expected": "running" },
+    { "children": ["extensionWait"], "selected": 1, "fanout": "completed", "expected": "running" },
+    { "children": ["cancelled", "enqueueFailure"], "selected": 2, "fanout": "failed", "expected": "cancelled" },
+    { "children": ["cancelled", "settled"], "selected": 2, "fanout": "completed", "expected": "partial" },
+    { "children": ["settled"], "selected": 2, "fanout": "completed", "expected": "partial" },
+    { "children": ["partial"], "selected": 1, "fanout": "failed", "expected": "partial" },
+    { "children": ["enqueueFailure"], "selected": 1, "fanout": "completed", "expected": "failed" },
+    {
+      "children": ["settled", "completedOverridesPhase"],
+      "selected": 2,
+      "fanout": "completed",
+      "expected": "completed"
+    }
+  ]
+}

@@ -261,6 +261,30 @@ ALTER TABLE catalog_merge_candidates
 const catalogMergeCandidateScopeIdentityV2IndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS catalog_merge_candidates_scope_record_idx
   ON catalog_merge_candidates (scope_record_id, status, updated_at DESC);`;
 
+export const catalogProviderIntegrationProfileVersionsTableSql = `CREATE TABLE IF NOT EXISTS catalog_provider_integration_profile_versions (
+  provider_key text NOT NULL,
+  profile_key text NOT NULL,
+  profile_version text NOT NULL,
+  ingestion_unit_key text NOT NULL,
+  lifecycle text NOT NULL,
+  active boolean NOT NULL DEFAULT false,
+  profile_json jsonb NOT NULL,
+  source_contract_json jsonb NOT NULL,
+  fixture_contract_json jsonb NOT NULL,
+  retirement_plan_json jsonb NULL,
+  executable_mapping_contract_json jsonb NULL,
+  migration_evidence_json jsonb NULL,
+  authoring_audit_json jsonb NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  activated_at timestamptz NULL,
+  deprecated_at timestamptz NULL,
+  retired_at timestamptz NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (provider_key, profile_key, profile_version),
+  CONSTRAINT catalog_provider_profile_lifecycle_check
+    CHECK (lifecycle IN ('draft', 'test', 'active', 'deprecated', 'retired'))
+);`;
+
 export const catalogSourceObservationSchemaSql = `${providerSendSchemaSql.join("\n")}
 CREATE TABLE IF NOT EXISTS catalog_source_observations (
   observation_id text PRIMARY KEY,
@@ -479,29 +503,7 @@ CREATE INDEX IF NOT EXISTS catalog_merge_candidates_sync_run_ids_idx
 CREATE INDEX IF NOT EXISTS catalog_merge_candidate_observations_observation_idx
   ON catalog_merge_candidate_observations (observation_id);
 
-CREATE TABLE IF NOT EXISTS catalog_provider_integration_profile_versions (
-  provider_key text NOT NULL,
-  profile_key text NOT NULL,
-  profile_version text NOT NULL,
-  ingestion_unit_key text NOT NULL,
-  lifecycle text NOT NULL,
-  active boolean NOT NULL DEFAULT false,
-  profile_json jsonb NOT NULL,
-  source_contract_json jsonb NOT NULL,
-  fixture_contract_json jsonb NOT NULL,
-  retirement_plan_json jsonb NULL,
-  executable_mapping_contract_json jsonb NULL,
-  migration_evidence_json jsonb NULL,
-  authoring_audit_json jsonb NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  activated_at timestamptz NULL,
-  deprecated_at timestamptz NULL,
-  retired_at timestamptz NULL,
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (provider_key, profile_key, profile_version),
-  CONSTRAINT catalog_provider_profile_lifecycle_check
-    CHECK (lifecycle IN ('draft', 'test', 'active', 'deprecated', 'retired'))
-);
+${catalogProviderIntegrationProfileVersionsTableSql}
 
 ALTER TABLE catalog_provider_integration_profile_versions
   ADD COLUMN IF NOT EXISTS ingestion_unit_key text NULL,

@@ -15,7 +15,7 @@ import type {
   SourceObservationReadServices,
   SourceObservationReviewServices,
 } from "./runtime";
-import { bulkReviewJobRoutes } from "./route-modules/bulk-review-job-routes";
+import { bulkReviewJobRoutes, type BulkReviewJobRouteServices } from "./route-modules/bulk-review-job-routes";
 import { controlPlaneTelemetryRoutes } from "./route-modules/control-plane-telemetry-routes";
 import { integrationJobRoutes } from "./route-modules/integration-job-routes";
 import { catalogMergeCandidateRoutes } from "./route-modules/catalog-merge-candidate-routes";
@@ -30,6 +30,7 @@ import {
 import { parseCatalogIntegrationControlPlaneOverviewAudience } from "./admin/admin-control-plane-overview";
 import { loadCatalogIntegrationControlPlaneOverview } from "./route-modules/control-plane-overview-load";
 import { requireCatalogIntegrationControlPlanePermission } from "./admin/admin-control-plane-rbac";
+import { catalogIntegrationRolloutEvidence } from "./governance/catalog-integration-rollout-controls";
 
 export type SourceObservationRouteServices = Partial<ProviderSendWindowServices> &
   SourceObservationReadServices &
@@ -42,7 +43,8 @@ export type SourceObservationRouteServices = Partial<ProviderSendWindowServices>
   CatalogMergeCandidateBulkJobServices &
   CatalogMergeCandidateServices &
   IntegrationJobServices &
-  ControlPlaneTelemetryServices;
+  ControlPlaneTelemetryServices &
+  Pick<BulkReviewJobRouteServices, "bulkJobReader">;
 
 export function sourceObservationRoutes(
   services: SourceObservationRouteServices,
@@ -73,6 +75,16 @@ export function sourceObservationRoutes(
     }),
   );
   app.route("/", sourceObservationReadReviewRoutes(services));
+  app.get("/integration-control-plane/rollout-evidence", (c) => {
+    c.header("Cache-Control", "private, no-store");
+    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-control-plane-read");
+    if (permissionError) {
+      return permissionError;
+    }
+
+    return c.json(catalogIntegrationRolloutEvidence(services.getCatalogIntegrationRolloutControls()));
+  });
+
   app.get("/integration-control-plane/overview", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-control-plane-read");
     if (permissionError) {

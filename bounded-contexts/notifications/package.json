@@ -38,9 +38,12 @@
     "@chase-sets/http": "workspace:*",
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/notification-outbox": "workspace:*",
+    "@chase-sets/local-email-capture": "workspace:*",
     "@chase-sets/outbound-messaging": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
+    "@chase-sets/ses-email": "workspace:*",
+    "@chase-sets/twilio-messaging": "workspace:*",
     "@chase-sets/web-notifications": "workspace:*",
     "hono": "^4.13.13",
     "react": "^19.2.5"

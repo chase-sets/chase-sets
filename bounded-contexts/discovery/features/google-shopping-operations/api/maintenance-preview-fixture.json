@@ -1,0 +1,169 @@
+{
+  "now": "2026-06-03T12:00:00.000Z",
+  "nowMs": 1780488000000,
+  "rows": [
+    {
+      "action": "cleanup",
+      "row_id": "feed:cleanup",
+      "listing_id": "lst_cleanup",
+      "merchant_offer_id": "offer_cleanup",
+      "eligibility_status": "excluded",
+      "tombstone_status": "live",
+      "sync_status": "failed",
+      "payload_hash": null,
+      "last_submitted_payload_hash": "old",
+      "last_submitted_at": null,
+      "last_accepted_at": null,
+      "delete_submitted_at": null
+    },
+    {
+      "action": "refresh",
+      "row_id": "feed:refresh",
+      "listing_id": "lst_refresh",
+      "merchant_offer_id": "offer_refresh",
+      "eligibility_status": "eligible",
+      "tombstone_status": "live",
+      "sync_status": "submitted",
+      "payload_hash": "current",
+      "last_submitted_payload_hash": "prior",
+      "last_submitted_at": null,
+      "last_accepted_at": 1778241600123,
+      "delete_submitted_at": null
+    }
+  ],
+  "cases": [
+    {
+      "name": "mixed live request",
+      "query": "?mode=live&limit=2.9&limit=1&refreshWindowDays=25.9",
+      "request": {
+        "mode": "live",
+        "limit": 2.9,
+        "refreshWindowDays": 25.9
+      },
+      "binds": [[2], ["2026-05-09T12:00:00.000Z", 1]],
+      "expected": {
+        "mode": "live",
+        "refreshWindowDays": 25,
+        "refreshCutoff": "2026-05-09T12:00:00.000Z",
+        "limit": 2,
+        "retentionDays": 90,
+        "refresh": [
+          {
+            "action": "refresh",
+            "rowId": "feed:refresh",
+            "listingId": "lst_refresh",
+            "merchantOfferId": "offer_refresh",
+            "eligibilityStatus": "eligible",
+            "tombstoneStatus": "live",
+            "syncStatus": "submitted",
+            "payloadHash": "current",
+            "lastSubmittedPayloadHash": "prior",
+            "lastSubmittedAt": null,
+            "lastAcceptedAt": "2026-05-08T12:00:00.123Z",
+            "deleteSubmittedAt": null
+          }
+        ],
+        "cleanup": [
+          {
+            "action": "cleanup",
+            "rowId": "feed:cleanup",
+            "listingId": "lst_cleanup",
+            "merchantOfferId": "offer_cleanup",
+            "eligibilityStatus": "excluded",
+            "tombstoneStatus": "live",
+            "syncStatus": "failed",
+            "payloadHash": null,
+            "lastSubmittedPayloadHash": "old",
+            "lastSubmittedAt": null,
+            "lastAcceptedAt": null,
+            "deleteSubmittedAt": null
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "name": "cleanup fills the budget",
+      "query": "?limit=0.5",
+      "request": {
+        "limit": 0.5
+      },
+      "binds": [[1]],
+      "expected": {
+        "mode": "dry-run",
+        "refreshWindowDays": 25,
+        "refreshCutoff": "2026-05-09T12:00:00.000Z",
+        "limit": 1,
+        "retentionDays": 90,
+        "refresh": [],
+        "cleanup": [
+          {
+            "action": "cleanup",
+            "rowId": "feed:cleanup",
+            "listingId": "lst_cleanup",
+            "merchantOfferId": "offer_cleanup",
+            "eligibilityStatus": "excluded",
+            "tombstoneStatus": "live",
+            "syncStatus": "failed",
+            "payloadHash": null,
+            "lastSubmittedPayloadHash": "old",
+            "lastSubmittedAt": null,
+            "lastAcceptedAt": null,
+            "deleteSubmittedAt": null
+          }
+        ],
+        "total": 1
+      }
+    },
+    {
+      "name": "defaulting request",
+      "query": "?mode=other&limit=0&refreshWindowDays=0.5",
+      "request": {
+        "mode": "other",
+        "limit": 0,
+        "refreshWindowDays": 0.5
+      },
+      "binds": [[100], ["2026-05-09T12:00:00.000Z", 99]],
+      "expected": {
+        "mode": "dry-run",
+        "refreshWindowDays": 25,
+        "refreshCutoff": "2026-05-09T12:00:00.000Z",
+        "limit": 100,
+        "retentionDays": 90,
+        "refresh": [
+          {
+            "action": "refresh",
+            "rowId": "feed:refresh",
+            "listingId": "lst_refresh",
+            "merchantOfferId": "offer_refresh",
+            "eligibilityStatus": "eligible",
+            "tombstoneStatus": "live",
+            "syncStatus": "submitted",
+            "payloadHash": "current",
+            "lastSubmittedPayloadHash": "prior",
+            "lastSubmittedAt": null,
+            "lastAcceptedAt": "2026-05-08T12:00:00.123Z",
+            "deleteSubmittedAt": null
+          }
+        ],
+        "cleanup": [
+          {
+            "action": "cleanup",
+            "rowId": "feed:cleanup",
+            "listingId": "lst_cleanup",
+            "merchantOfferId": "offer_cleanup",
+            "eligibilityStatus": "excluded",
+            "tombstoneStatus": "live",
+            "syncStatus": "failed",
+            "payloadHash": null,
+            "lastSubmittedPayloadHash": "old",
+            "lastSubmittedAt": null,
+            "lastAcceptedAt": null,
+            "deleteSubmittedAt": null
+          }
+        ],
+        "total": 2
+      }
+    }
+  ]
+}

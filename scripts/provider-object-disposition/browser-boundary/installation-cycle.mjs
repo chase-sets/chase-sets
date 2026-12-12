@@ -7,6 +7,34 @@ import { refusalStage } from "./ownership-controls.mjs";
 import { removalWitness } from "./protocol.mjs";
 
 const execute = promisify(execFile);
+const setupTimeoutMs = 120_000;
+const timingPrefix = "provider-boundary-installer-timing:";
+const timingStages = ["copy-inputs", "resolve-dependencies", "build-inventory", "load-profile", "complete"];
+
+function setupTimings(stdout) {
+  const records = stdout
+    .toString("utf8")
+    .split("\n")
+    .filter((line) => line.startsWith(timingPrefix));
+  if (records.length !== timingStages.length) return null;
+
+  const clock = [];
+  for (const [index, record] of records.entries()) {
+    const match = /^([a-z-]+):([0-9]{10})\.([0-9]{6})$/.exec(record.slice(timingPrefix.length));
+    if (!match || match[1] !== timingStages[index]) return null;
+    const sample = BigInt(match[2] + match[3]);
+    if (index > 0 && sample < clock[index - 1]) return null;
+    clock.push(sample);
+  }
+  if (clock.at(-1) - clock[0] > BigInt(setupTimeoutMs) * 1_000n) return null;
+
+  return {
+    copyInputsUs: Number(clock[1] - clock[0]),
+    resolveDependenciesUs: Number(clock[2] - clock[1]),
+    buildInventoryUs: Number(clock[3] - clock[2]),
+    profileAndControlsUs: Number(clock[4] - clock[3]),
+  };
+}
 
 export async function withInstallationCycle(id, test) {
   let primary;
@@ -29,9 +57,10 @@ export async function withInstallationCycle(id, test) {
 }
 
 export async function installationCycle(id) {
+  let measuredSetup = null;
   for (const [name, args, timeout, prefix] of [
     ["ci-cleanup.sh", [], 5000, "cleanup"],
-    ["ci-setup.sh", ["reinstall"], 120000, "setup"],
+    ["ci-setup.sh", ["reinstall"], setupTimeoutMs, "setup"],
   ]) {
     const env = Object.fromEntries(
       [
@@ -62,6 +91,7 @@ export async function installationCycle(id) {
           .subarray(-`provider-boundary-${prefix}-stage:complete\n`.length)
           .equals(Buffer.from(`provider-boundary-${prefix}-stage:complete\n`)),
       );
+      if (prefix === "setup") measuredSetup = setupTimings(stdout);
       console.log(`installed-boundary per-case ${id} ${prefix}: complete; status=0; exact-end=true`);
     } catch (error) {
       // removalRefusal validates the whole cleanup envelope; only its closed
@@ -84,4 +114,5 @@ export async function installationCycle(id) {
     }
   }
   await assertBrowserAdmission();
+  if (measuredSetup) console.log(`installed-boundary per-case ${id} setup-timing: ${JSON.stringify(measuredSetup)}`);
 }

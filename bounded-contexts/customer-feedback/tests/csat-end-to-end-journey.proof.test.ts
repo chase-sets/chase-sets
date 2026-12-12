@@ -571,7 +571,7 @@ describe("J11 negative RBAC on the operator attention surface", () => {
     },
     {
       label: "view-only staff",
-      actor: { permissions: ["support.view"] },
+      actor: { permissions: ["support.platform.view"] },
       view: true,
       manage: false,
       notify: false,
@@ -587,7 +587,7 @@ describe("J11 negative RBAC on the operator attention surface", () => {
     },
     {
       label: "manager staff",
-      actor: { permissions: ["support.manage"] },
+      actor: { permissions: ["support.platform.manage"] },
       view: true,
       manage: true,
       notify: true,
@@ -613,8 +613,8 @@ describe("J11 negative RBAC on the operator attention surface", () => {
     }
   });
 
-  it("keeps sensitive export gated behind the dedicated privacy capability, not support.manage", () => {
-    expect(canAccessFeedbackAttention({ permissions: ["support.manage"] }, "export")).toBe(false);
+  it("keeps sensitive export gated behind the dedicated privacy capability, not platform support management", () => {
+    expect(canAccessFeedbackAttention({ permissions: ["support.platform.manage"] }, "export")).toBe(false);
     expect(
       canAccessFeedbackAttention({ permissions: [privacyPermission("export-sensitive-feedback")] }, "export"),
     ).toBe(true);

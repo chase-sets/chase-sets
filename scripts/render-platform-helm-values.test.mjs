@@ -709,7 +709,7 @@ describe("render platform Helm values", () => {
       envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true" },
       resources: {
         requests: { cpu: "250m", memory: "512Mi" },
-        limits: { cpu: "1", memory: "1Gi" },
+        limits: { cpu: "1", memory: "1536Mi" },
       },
       rollout: { enabled: true, canary: { trafficRouting: { nginx: { enabled: true } } } },
     });
@@ -796,7 +796,7 @@ spec:
       replicas: 2,
       resources: {
         requests: { cpu: "250m", memory: "512Mi" },
-        limits: { cpu: "1", memory: "1Gi" },
+        limits: { cpu: "1", memory: "1536Mi" },
       },
       healthPath: "/health/ready",
       startupPath: "/health/live",

@@ -35,6 +35,7 @@ jobs:
       producer_matrix: ${{ steps.producer_inventory.outputs.matrix }}
       producer_pending: ${{ steps.producer_inventory.outputs.pending }}
       settled_index_state: ${{ steps.settled_index.outputs.state }}
+      idle_index: ${{ steps.idle_index.outcome == 'success' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -53,15 +54,6 @@ jobs:
             --out artifacts/merge-qualification-settled/prior/settled-index.json \
             --github-output "$GITHUB_OUTPUT" \
             --github-summary "$GITHUB_STEP_SUMMARY"
-
-      - name: Carry validated settled-attempt index to the writer
-        if: steps.settled_index.outputs.state == 'valid'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: merge-qualification-settled-index-prior
-          path: artifacts/merge-qualification-settled/prior/settled-index.json
-          if-no-files-found: error
-          retention-days: 1
 
       - name: Inventory original enabled advisory attempts
         id: inventory
@@ -93,6 +85,47 @@ jobs:
             --advisory-runs artifacts/merge-qualification-settled/advisory-runs.json \
             --github-output "$GITHUB_OUTPUT" \
             --github-summary "$GITHUB_STEP_SUMMARY"
+
+      # Only two explicit empty inventories prove there are no settlement legs to await.
+      - name: Write settled-attempt index without pending work
+        id: idle_index
+        if: >-
+          steps.inventory.outputs.pending == 'false' &&
+          steps.producer_inventory.outputs.pending == 'false'
+        env:
+          PRIOR_STATE: ${{ steps.settled_index.outputs.state }}
+        run: |
+          set -euo pipefail
+          prior_args=()
+          if [ "$PRIOR_STATE" = "valid" ]; then
+            prior_args=(--prior artifacts/merge-qualification-settled/prior/settled-index.json)
+          fi
+          node ./scripts/merge-qualification.mjs settled-index-write \
+            --repository "${{ github.repository }}" \
+            "${prior_args[@]}" \
+            --entries-dir "$(mktemp -d)" \
+            --writer-run-id "${{ github.run_id }}" \
+            --writer-run-attempt "${{ github.run_attempt }}" \
+            --out artifacts/merge-qualification-settled/settled-index.json \
+            --github-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload settled-attempt index without pending work
+        if: steps.idle_index.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: merge-qualification-settled-index
+          path: artifacts/merge-qualification-settled/settled-index.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Carry validated settled-attempt index to the writer
+        if: steps.idle_index.outcome != 'success' && steps.settled_index.outputs.state == 'valid'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: merge-qualification-settled-index-prior
+          path: artifacts/merge-qualification-settled/prior/settled-index.json
+          if-no-files-found: error
+          retention-days: 1
 
   producer-inspect:
     name: Inspect Producer Dispatch Loss
@@ -654,13 +687,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Fan-in after every leg: carry the prior index forward, add this delivery's
-  # settlements, and publish the one index the next delivery reads. Only a
-  # successful run's index is read back, so a failed leg never advances it.
+  # When reconcile did not publish an idle index, join settlement legs before
+  # publishing. The reader only accepts a successful run's index.
   settle:
     name: Write Settled-Attempt Index
     needs: [reconcile, producer-inspect, terminalize]
-    if: ${{ !cancelled() && needs.reconcile.result == 'success' }}
+    if: ${{ !cancelled() && needs.reconcile.result == 'success' && needs.reconcile.outputs.idle_index != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
