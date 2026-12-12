@@ -68,9 +68,17 @@ fn quarantines_every_confirmed_rejection_the_incumbent_does_not_retry() {
         ("40001", "could not serialize access", Transient),
         ("40P01", "deadlock detected", Transient),
         ("55P03", "could not obtain lock", Transient),
-        ("57014", "canceling statement due to statement timeout", Transient),
+        (
+            "57014",
+            "canceling statement due to statement timeout",
+            Transient,
+        ),
         ("08006", "connection failure", Transient),
-        ("57P01", "terminating connection due to administrator command", Transient),
+        (
+            "57P01",
+            "terminating connection due to administrator command",
+            Transient,
+        ),
         (
             "25P03",
             "terminating connection due to idle-in-transaction timeout",
