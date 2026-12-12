@@ -41,7 +41,16 @@ it("applies persistent release qualification to changes in reusable preview tear
   expect(record.reasonCodes).toContain("deployment_release_workflow");
   expect(record.failClosed).toBeNull();
 });
-const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
+it("keeps the relocated Channels sale-recorder owner under persistent release qualification", () => {
+  // The deleted channels-reconciliation-runners.ts was found by the discovery sweep's
+  // path tokens; its replacement is only covered by the explicit registry rule.
+  const filePath = "bounded-contexts/channels/support/runtime-support/worker-jobs.ts";
+  const record = runFixture({
+    files: [{ path: filePath, status: "M", content: readFileSync(path.join(repoRoot, filePath), "utf8") }],
+  });
+  expect(record.class).toBe("persistent_required");
+  expect(record.reasonCodes).toContain("seed_bootstrap_import_reconciliation");
+});const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
 const git = (args) => execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 
 const DUMMY_BASE = Object.freeze({
