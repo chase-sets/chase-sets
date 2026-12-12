@@ -27,7 +27,7 @@ import {
   bootstrapPlatformControlPlane,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import { accountScopedWorkerContext } from "@chase-sets/channels/server";
 import { createChannelsReconciliationRunners } from "@chase-sets/channels/server";
 
@@ -65,7 +65,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
 
   it("ticks the composed live-export consumer through the real scheduled runner", async () => {
     const services = channelsModule.createServices(pools.channels, {
-      channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
     });
     const consume = vi.spyOn(services.liveExportSnapshots, "consumeDueConnections");
     const controlPlane = createPostgresPlatformControlPlane(pools.control);
@@ -95,7 +95,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
       const runnerName =
         serviceName === "tcgplayerOrders" ? "channels-tcgplayer-orders" : "channels-order-fulfillment-observations";
       const services = channelsModule.createServices(pools.channels, {
-        channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+        channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
       });
       const interpret = vi.spyOn(services[serviceName], "interpretDueConnections");
       const controlPlane = createPostgresPlatformControlPlane(pools.control);
@@ -133,7 +133,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
   it("channel-seeded-drift-drill uses the real scheduler, composition, queue, and account-scoped Inventory authority", async () => {
     await seedInventoryItem(pools.inventory);
     await seedChannelDrift(pools.channels);
-    const channelSaleRecorder = createPlatformChannelSaleRecorder(pools.inventory);
+    const channelSaleRecorder = createChannelsWorkerExternalChannelSaleRecorder(pools.inventory);
     const services = channelsModule.createServices(pools.channels, { channelSaleRecorder });
     const [runner] = createChannelsReconciliationRunners({
       services,
@@ -190,7 +190,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     await seedInventoryItem(pools.inventory);
     await seedChannelDrift(pools.channels);
     const services = channelsModule.createServices(pools.channels, {
-      channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
     });
     const observed = [
       state("external-repairable", "foreign-a", 1_200, 1, fingerprint("a")),
@@ -243,7 +243,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     await seedInventoryItem(pools.inventory);
     await seedChannelDrift(pools.channels);
     const services = channelsModule.createServices(pools.channels, {
-      channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
     });
     const current = await services.connectionHealth.readConnectionHealth({
       accountId: "account-1",
@@ -269,7 +269,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     await seedInventoryItem(pools.inventory);
     await seedChannelDrift(pools.channels);
     const services = channelsModule.createServices(pools.channels, {
-      channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
     });
     let observed = [
       state("external-repairable", "7", 1_000, 2, fingerprint("1")),
@@ -616,7 +616,9 @@ describeDb("Channels reconciliation real scheduled runner", () => {
       { status: "pending", attempt_count: 0 },
     ]);
     expect(
-      await createPlatformChannelSaleRecorder(pools.inventory)(saleCommand("synthetic-real-health-held-inbound")),
+      await createChannelsWorkerExternalChannelSaleRecorder(pools.inventory)(
+        saleCommand("synthetic-real-health-held-inbound"),
+      ),
     ).toMatchObject({ status: "committed" });
   });
 });
@@ -634,7 +636,7 @@ async function startTwoForeign(
   await seedInventoryItem(pools.inventory);
   await seedChannelDrift(pools.channels);
   const services = channelsModule.createServices(pools.channels, {
-    channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+    channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
   });
   const [runner] = createChannelsReconciliationRunners({
     services,

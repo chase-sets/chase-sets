@@ -41,6 +41,16 @@ it("applies persistent release qualification to changes in reusable preview tear
   expect(record.reasonCodes).toContain("deployment_release_workflow");
   expect(record.failClosed).toBeNull();
 });
+it("keeps the relocated Channels sale-recorder owner under persistent release qualification", () => {
+  // The deleted channels-reconciliation-runners.ts was found by the discovery sweep's
+  // path tokens; its replacement is only covered by the explicit registry rule.
+  const filePath = "bounded-contexts/channels/support/runtime-support/worker-jobs.ts";
+  const record = runFixture({
+    files: [{ path: filePath, status: "M", content: readFileSync(path.join(repoRoot, filePath), "utf8") }],
+  });
+  expect(record.class).toBe("persistent_required");
+  expect(record.reasonCodes).toContain("seed_bootstrap_import_reconciliation");
+});
 const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
 const git = (args) => execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 
@@ -1039,9 +1049,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect({ discovered: discovered.length, persistentCount, ruledCount }).toEqual({
       // The Corten marketplace's browser specs carry their own copy of the e2e seed contract, which the
       // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
-      // browser seed left with that deployable.
-      discovered: 171,
-      persistentCount: 166,
+      // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
+      // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names.
+      discovered: 170,
+      persistentCount: 165,
       ruledCount: 5,
     });
   });
