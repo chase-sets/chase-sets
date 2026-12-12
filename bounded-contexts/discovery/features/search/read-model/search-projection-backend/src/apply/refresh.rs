@@ -82,7 +82,7 @@ impl<T: Transaction> Pass<'_, T> {
         Ok(records)
     }
 
-    fn upsert(&mut self, i: &ItemRow) -> Applied<T> {
+    fn upsert(&mut self, i: &ItemRow, target: &Target) -> Applied<T> {
         let id = &i.catalog_item_id;
         let field_ids: IndexSet<_> = i.field_values.iter().map(|f| &f.field_id).collect();
         let fields = if field_ids.is_empty() {
@@ -126,27 +126,35 @@ impl<T: Transaction> Pass<'_, T> {
             .document(Some(i), &contents, self.aliases)
             .map_err(Error::Document)?
             .ok_or(Error::InvalidRow)?;
-        if self.query(sql::UPSERT, &document_binds(&d))?.count > 0 {
-            self.query(sql::TERMS, &[json!(id), json!(d.identity_terms)])?;
+        if self.query(target.upsert, &document_binds(&d))?.count > 0 {
+            self.query(target.terms, &[json!(id), json!(d.identity_terms)])?;
         }
         Ok(())
     }
 
     pub(super) fn refresh(&mut self, id: &str, propagate: bool) -> Applied<T> {
+        self.refresh_into(id, &LIVE, propagate)
+    }
+
+    pub(super) fn rebuild_item(&mut self, id: &str) -> Applied<T> {
+        self.refresh_into(id, &SHADOW, true)
+    }
+
+    fn refresh_into(&mut self, id: &str, target: &Target, refold: bool) -> Applied<T> {
         let item = self.item(id)?;
         match &item {
             None => {
-                self.query(sql::MISSING, &[json!(id)])?;
-                self.query(sql::MISSING_TERMS, &[json!(id)])?;
+                self.query(target.missing, &[json!(id)])?;
+                self.query(target.missing_terms, &[json!(id)])?;
             }
             Some(i) if i.status == "archived" => {
                 let binds = [json!(id), json!(i.updated_at)];
-                self.query(sql::ARCHIVED, &binds)?;
-                self.query(sql::ARCHIVED_TERMS, &binds)?;
+                self.query(target.archived, &binds)?;
+                self.query(target.archived_terms, &binds)?;
             }
-            Some(i) => self.upsert(i)?,
+            Some(i) => self.upsert(i, target)?,
         }
-        if propagate {
+        if refold {
             let t = content_text(item.as_ref()).map_err(Error::Content)?;
             let at = match item {
                 Some(i) => i.updated_at,
@@ -161,6 +169,10 @@ impl<T: Transaction> Pass<'_, T> {
                     json!(at),
                 ],
             )?;
+            // The full walk folds every container itself, in mirror order.
+            if !target.cascade {
+                return Ok(());
+            }
             let mut containers = IndexSet::new();
             for v in lines.rows {
                 let row: Container = serde_json::from_value(v).map_err(|_| Error::InvalidRow)?;
@@ -174,3 +186,33 @@ impl<T: Transaction> Pass<'_, T> {
         Ok(())
     }
 }
+
+struct Target {
+    upsert: &'static str,
+    terms: &'static str,
+    missing: &'static str,
+    missing_terms: &'static str,
+    archived: &'static str,
+    archived_terms: &'static str,
+    cascade: bool,
+}
+
+const LIVE: Target = Target {
+    upsert: sql::UPSERT,
+    terms: sql::TERMS,
+    missing: sql::MISSING,
+    missing_terms: sql::MISSING_TERMS,
+    archived: sql::ARCHIVED,
+    archived_terms: sql::ARCHIVED_TERMS,
+    cascade: true,
+};
+
+const SHADOW: Target = Target {
+    upsert: sql::SHADOW_UPSERT,
+    terms: sql::SHADOW_TERMS,
+    missing: sql::SHADOW_MISSING,
+    missing_terms: sql::SHADOW_MISSING_TERMS,
+    archived: sql::SHADOW_ARCHIVED,
+    archived_terms: sql::SHADOW_ARCHIVED_TERMS,
+    cascade: false,
+};

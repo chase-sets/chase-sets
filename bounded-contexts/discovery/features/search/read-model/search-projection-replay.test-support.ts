@@ -9,6 +9,7 @@ import {
   getProjectionCascadeController,
   type PgTransactionalPool,
   type PgPoolClient,
+  type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import { module as discovery } from "../../../index";
 import { aliasSearchContributionEnabled } from "../domain/alias-rollout";
@@ -41,12 +42,14 @@ export function configure(url?: string, marker?: string, binary?: string) {
 
 export function schemaPool(
   raw: PgTransactionalPool,
-  schema: "search_events" | "search_incumbent" | "search_native",
+  schema: "search_events" | "search_incumbent" | "search_native" | "public",
 ): PgTransactionalPool {
   const connect = async () => {
     const client: PgPoolClient = await raw.connect();
     try {
-      await client.query("SELECT set_config('search_path',$1,false)", [schema + ", pg_catalog, public"]);
+      await client.query("SELECT set_config('search_path',$1,false)", [
+        schema === "public" ? "public, pg_catalog, search_extensions" : schema + ", pg_catalog, public",
+      ]);
       return client;
     } catch (error) {
       client.release(error);
@@ -86,7 +89,7 @@ export function runner(target: PgTransactionalPool, source: PgTransactionalPool,
   return result;
 }
 
-type Statement = { sql: string; values: readonly unknown[] };
+export type Statement = { sql: string; values: readonly unknown[] };
 const compact = (sql: string) => sql.trim().replace(/\s+/gu, " ");
 
 // The real incumbent runs first. It supplies only per-statement dictionaries,
@@ -112,6 +115,20 @@ export function replay(binary: string) {
       trace = traces.get(event.id),
       cascade = getProjectionCascadeController();
     if (!db || !trace || !cascade) throw new Error("Missing transaction, reference trace or cascade controller");
+    await replayTrace(trace, db, { event, ctx, cascade });
+  };
+
+  async function replayTrace(
+    trace: Statement[],
+    db: NonNullable<ProjectorHandlerContext["db"]>,
+    handler?: {
+      event: Parameters<ProjectorHandler>[0];
+      ctx: ProjectorHandlerContext;
+      cascade: NonNullable<ReturnType<typeof getProjectionCascadeController>>;
+    },
+  ) {
+    const label = handler?.event.type ?? "reset";
+    const cascade = handler?.cascade;
     const child = spawn(binary, [], { env: {}, timeout: 90000, stdio: ["pipe", "pipe", "pipe"] });
     const closed = new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
@@ -128,17 +145,21 @@ export function replay(binary: string) {
     let ordinal: number | undefined,
       previous: string | null = null;
     try {
-      send({ event, aliases: aliasSearchContributionEnabled(), slots: trace.map((s) => s.values) });
+      send({
+        ...(handler ? { event: handler.event } : { reset: true }),
+        aliases: aliasSearchContributionEnabled(),
+        slots: trace.map((s) => s.values),
+      });
       for await (const line of createInterface({ input: child.stdout })) {
-        ctx.throwIfLeaseLost?.();
+        handler?.ctx.throwIfLeaseLost?.();
         const msg: Record<string, unknown> = JSON.parse(line);
         if (done) throw new Error("Unexpected trailing frame");
-        if (msg.load === true && ordinal === undefined) {
+        if (msg.load === true && ordinal === undefined && cascade) {
           ordinal = cascade.nextOrdinal();
           const cursor = await cascade.loadCursor(ordinal);
           previous = cursor.cursorId;
           send(cursor);
-        } else if (msg.save === true && ordinal !== undefined && !saved) {
+        } else if (msg.save === true && ordinal !== undefined && !saved && cascade) {
           const { slot, completed, refreshed } = msg;
           const cursor =
             slot === null
@@ -165,7 +186,7 @@ export function replay(binary: string) {
           // clock at the incumbent's content refresh, not the event timestamp.
           send(trace[index]?.values[3]);
         } else if (msg.done === true) {
-          if (index !== trace.length || msg.complete !== !cascade.isExhausted()) throw new Error("Incomplete replay");
+          if (index !== trace.length || msg.complete !== !cascade?.isExhausted()) throw new Error("Incomplete replay");
           done = true;
         } else {
           const expected = trace[index++];
@@ -178,10 +199,10 @@ export function replay(binary: string) {
             slots.length !== expected.values.length ||
             !slots.every((n) => Number.isSafeInteger(n) && n >= 0 && n < expected.values.length)
           )
-            throw new Error("Unexpected search SQL or bind frame " + event.type + " #" + index);
+            throw new Error("Unexpected search SQL or bind frame " + label + " #" + index);
           const binds = slots.map((n: number) => expected.values[n]);
           if (!isDeepStrictEqual(binds, expected.values))
-            throw new Error("Search bind order differs for " + event.type + " #" + index);
+            throw new Error("Search bind order differs for " + label + " #" + index);
           const reply = await db.query(sql, binds);
           send({ rows: reply.rows, count: reply.rowCount ?? 0 });
         }
@@ -191,13 +212,58 @@ export function replay(binary: string) {
           /^Error: "(input|decode|bind|bind count|bind cursor|row|cursor|clock|number|content|document|output)"\s*$/u.exec(
             stderr,
           )?.[1] ?? "protocol";
-        throw new Error("Search replay refused " + event.type + " at " + stage + " after " + index + " statements");
+        throw new Error("Search replay refused " + label + " at " + stage + " after " + index + " statements");
       }
     } finally {
       child.stdin.end();
       if (child.exitCode === null) child.kill();
       await closed;
     }
+  }
+  return { incumbent, native, reset: (trace: Statement[], db: PgQueryable) => replayTrace(trace, db) };
+}
+
+// Compare every column, including TS vectors, exact timestamps and nullable
+// embedding/market metadata. Only runtime bookkeeping wall clocks differ.
+export async function data(db: PgQueryable) {
+  return (
+    await db.query(`
+    SELECT 'items' AS kind,to_jsonb(t)::text AS value FROM discovery_search_items t
+    UNION ALL SELECT 'terms',to_jsonb(t)::text FROM discovery_search_item_identity_terms t
+    UNION ALL SELECT 'contents',to_jsonb(t)::text FROM discovery_search_product_contents t
+    UNION ALL SELECT 'sources',to_jsonb(t)::text FROM discovery_search_catalog_items t
+    UNION ALL SELECT 'blueprints',to_jsonb(t)::text FROM discovery_search_catalog_blueprints t
+    UNION ALL SELECT 'dimensions',to_jsonb(t)::text FROM discovery_search_catalog_dimensions t
+    UNION ALL SELECT 'options',to_jsonb(t)::text FROM discovery_search_catalog_dimension_options t
+    UNION ALL SELECT 'rules',to_jsonb(t)::text FROM discovery_search_catalog_blueprint_dimensions t
+    UNION ALL SELECT 'categories',to_jsonb(t)::text FROM discovery_search_catalog_categories t
+    UNION ALL SELECT 'fields',to_jsonb(t)::text FROM discovery_search_catalog_fields t
+    UNION ALL SELECT 'references',to_jsonb(t)::text FROM discovery_search_catalog_reference_records t
+    UNION ALL SELECT 'redirects',to_jsonb(t)::text FROM discovery_slug_redirects t
+    ORDER BY kind,value`)
+  ).rows;
+}
+export async function progress(db: PgQueryable) {
+  return {
+    checkpoint: (
+      await db.query(
+        "SELECT to_jsonb(c)-'updated_at' AS state FROM event_subscription_checkpoints c ORDER BY checkpoint_key",
+      )
+    ).rows,
+    marker: (
+      await db.query(
+        "SELECT to_jsonb(m)-'updated_at' AS state FROM event_projection_recovery_markers m ORDER BY projection_key",
+      )
+    ).rows,
+    ledger: (
+      await db.query(
+        "SELECT to_jsonb(a)-'updated_at'-'started_at' AS state FROM event_subscription_applications a ORDER BY global_position",
+      )
+    ).rows,
+    cascade: (
+      await db.query(
+        "SELECT projection_key,event_id,cascade_ordinal,cursor_id,completed FROM event_projection_cascade_progress ORDER BY event_id,cascade_ordinal",
+      )
+    ).rows,
   };
-  return { incumbent, native };
 }

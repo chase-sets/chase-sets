@@ -8,6 +8,7 @@ use crate::{DecodeError, Plan, Refresh, document::ItemRow};
 
 mod cascade;
 mod mirrors;
+pub mod rebuild;
 mod refresh;
 mod sql;
 #[cfg(test)]
