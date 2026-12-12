@@ -790,50 +790,58 @@ const marketplaceReviewStreamId = (reviewId: string) => `marketplace.review-${re
  * review is now decided on its own committed events.
  */
 async function loadSeedListingState(db: PgQueryable, listingId: string) {
-  const committed = await loadSeedStreamEvents<MarketplaceListingEvent>(db, marketplaceListingStreamId(listingId));
+  // One read: the pause actor must come from the same snapshot the state is folded from.
+  const stored = await db.query<{
+    stream_version: string;
+    event_type: string;
+    payload: unknown;
+    performed_by_user_id: string | null;
+  }>(
+    `SELECT stream_version, event_type, payload, performed_by_user_id
+     FROM event_store_events
+     WHERE stream_id = $1
+     ORDER BY stream_version`,
+    [marketplaceListingStreamId(listingId)],
+  );
+  const committed = stored.rows.map((row) => ({ type: row.event_type, data: row.payload }) as MarketplaceListingEvent);
   const state = committed.reduce(evolveMarketplaceListing, initialMarketplaceListingState);
-  return { committed, state, capacityPause: await loadSeedListingCapacityPause(db, listingId, state) };
+  return { committed, state, capacityPause: seedListingCapacityPause(stored.rows, committed, state) };
 }
 
 const MARKETPLACE_SYSTEM_USER_ID = "usr_marketplace_system";
 
-const seedListingStatusEventTypes = [
+const seedListingStatusEventTypes: ReadonlySet<MarketplaceListingEvent["type"]> = new Set([
   "marketplace.listing.published",
   "marketplace.listing.paused",
   "marketplace.listing.auto-unlisted",
   "marketplace.listing.operator-unlisted",
   "marketplace.listing.withdrawn",
-] as const satisfies readonly MarketplaceListingEvent["type"][];
+]);
 
 type SeedListingCapacityPause = Readonly<{ version: number; reason: "inventory-capacity" | "seller" }>;
 
 /**
  * A seeded Listing's stock is real staging inventory, so buyer holds can leave it short and the
  * inventory capacity clamp pauses the Listing as the Marketplace system actor. That pause is a
- * legitimate transition the seed must not undo or refuse. Before #10720 the clamp recorded no
+ * legitimate transition the seed must not undo or refuse. Historically the clamp recorded no
  * reason, so those pauses carry the domain default "seller"; no other system writer has ever
  * paused with that reason. Anything else (an owner pause, another system reason, a later
  * status change) is not a capacity pause and stays refused.
  */
-async function loadSeedListingCapacityPause(
-  db: PgQueryable,
-  listingId: string,
+function seedListingCapacityPause(
+  rows: readonly Readonly<{ stream_version: string; performed_by_user_id: string | null }>[],
+  committed: readonly MarketplaceListingEvent[],
   state: ReturnType<typeof evolveMarketplaceListing>,
-): Promise<SeedListingCapacityPause | null> {
+): SeedListingCapacityPause | null {
   if (state.status !== "paused") return null;
-  const latest = await db.query<{ stream_version: string; event_type: string; performed_by_user_id: string | null }>(
-    `SELECT stream_version, event_type, performed_by_user_id
-     FROM event_store_events
-     WHERE stream_id = $1 AND event_type = ANY($2::text[])
-     ORDER BY stream_version DESC
-     LIMIT 1`,
-    [marketplaceListingStreamId(listingId), seedListingStatusEventTypes],
-  );
-  const row = latest.rows[0];
-  if (!row || row.event_type !== "marketplace.listing.paused") return null;
-  if (row.performed_by_user_id !== MARKETPLACE_SYSTEM_USER_ID) return null;
-  if (state.pauseReason !== "inventory-capacity" && state.pauseReason !== "seller") return null;
-  return { version: Number(row.stream_version), reason: state.pauseReason };
+  let index = committed.length - 1;
+  while (index >= 0 && !seedListingStatusEventTypes.has(committed[index]!.type)) index -= 1;
+  const event = committed[index];
+  if (!event || event.type !== "marketplace.listing.paused") return null;
+  if (rows[index]?.performed_by_user_id !== MARKETPLACE_SYSTEM_USER_ID) return null;
+  const reason = event.data.reason ?? "seller";
+  if (reason !== state.pauseReason || (reason !== "inventory-capacity" && reason !== "seller")) return null;
+  return { version: Number(rows[index]!.stream_version), reason };
 }
 
 /**
