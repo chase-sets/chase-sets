@@ -1,0 +1,97 @@
+//! Apply a single handler pass. The caller owns the transaction, claim and
+//! cursor store; a partial pass commits progress but must not mark the event
+//! applied. Any error requires rollback, including malformed target rows.
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::{DecodeError, Plan, Refresh, document::ItemRow};
+
+mod cascade;
+mod mirrors;
+mod refresh;
+mod sql;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, PartialEq)]
+pub enum Error<E> {
+    Port(E),
+    InvalidRow,
+    InvalidNumber,
+    Content(DecodeError),
+    Document(DecodeError),
+}
+
+named_row! {
+    pub struct Reply {
+        pub rows: Vec<Value>,
+        pub count: usize,
+    }
+}
+
+named_row! {
+    #[derive(Default)]
+    pub struct Cursor {
+        #[serde(rename = "cursorId")]
+        pub cursor_id: Option<String>,
+        pub completed: bool,
+    }
+}
+
+pub const BUDGET: usize = 500;
+
+pub trait Transaction {
+    type Error;
+    /// Text timestamps use the incumbent driver's millisecond precision.
+    /// Arrays are text[] binds; JSONB casts receive serialized text.
+    fn query(&mut self, sql: &'static str, binds: &[Value]) -> Result<Reply, Self::Error>;
+    /// One bounded site per fan-out event. Persist in the same transaction
+    /// under (checkpoint key, event id, site ordinal).
+    fn load_cursor(&mut self) -> Result<Cursor, Self::Error>;
+    fn save_cursor(&mut self, cursor: Cursor, refreshed: usize) -> Result<(), Self::Error>;
+    /// Only used for a missing contained item with no source timestamp.
+    fn now(&mut self) -> Result<String, Self::Error>;
+}
+
+type Applied<T, R = ()> = Result<R, Error<<T as Transaction>::Error>>;
+
+struct Pass<'a, T> {
+    tx: &'a mut T,
+    aliases: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Complete,
+    Partial { refreshed: usize },
+}
+
+pub fn apply<T: Transaction>(tx: &mut T, plan: &Plan, aliases: bool) -> Applied<T, Outcome> {
+    let mut pass = Pass { tx, aliases };
+    pass.mutate(plan)?;
+    match plan.refresh() {
+        Refresh::None => (),
+        Refresh::Item => pass.refresh(&plan.id, false)?,
+        Refresh::ItemAndContainingProducts => pass.refresh(&plan.id, true)?,
+        scope => return pass.cascade(scope, &plan.id),
+    }
+    Ok(Outcome::Complete)
+}
+
+impl<T: Transaction> Pass<'_, T> {
+    fn query(&mut self, sql: &'static str, binds: &[Value]) -> Applied<T, Reply> {
+        self.tx.query(sql, binds).map_err(Error::Port)
+    }
+
+    fn rows<R: DeserializeOwned>(&mut self, sql: &'static str, key: Value) -> Applied<T, Vec<R>> {
+        self.query(sql, &[key])?
+            .rows
+            .into_iter()
+            .map(|v| serde_json::from_value(v).map_err(|_| Error::InvalidRow))
+            .collect()
+    }
+
+    fn item(&mut self, id: &str) -> Applied<T, Option<ItemRow>> {
+        Ok(self.rows(sql::ITEM, json!(id))?.pop())
+    }
+}
