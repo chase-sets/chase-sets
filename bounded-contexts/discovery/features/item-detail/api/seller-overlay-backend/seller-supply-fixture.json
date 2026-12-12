@@ -1,0 +1,54 @@
+{
+  "account": "acct_resolved_seller",
+  "catalogItem": "cat_resolved_item",
+  "inventoryRows": [
+    {
+      "item_id": "inventory_a",
+      "storage_location_name": null,
+      "ship_from_code": null,
+      "selected_options": { "not": "an array" },
+      "available_quantity": 2
+    },
+    {
+      "item_id": "inventory_b",
+      "storage_location_name": "Vault",
+      "ship_from_code": "US",
+      "selected_options": [{ "dimensionId": "condition", "optionId": "nm" }],
+      "available_quantity": 1
+    }
+  ],
+  "inventory": [
+    {
+      "item_id": "inventory_a",
+      "storage_location_name": "",
+      "ship_from_code": "",
+      "selected_options": [],
+      "available_quantity": 2
+    },
+    {
+      "item_id": "inventory_b",
+      "storage_location_name": "Vault",
+      "ship_from_code": "US",
+      "selected_options": [{ "dimensionId": "condition", "optionId": "nm" }],
+      "available_quantity": 1
+    }
+  ],
+  "cases": [
+    { "selection": null, "stockRow": null, "listingRow": null, "stock": false, "listing": null },
+    { "selection": "", "stockRow": false, "listingRow": null, "stock": false, "listing": null },
+    {
+      "selection": "lst_explicit",
+      "stockRow": true,
+      "listingRow": { "listing_id": "lst_explicit", "selected_options": null, "visible_quantity": 1 },
+      "stock": true,
+      "listing": { "listing_id": "lst_explicit", "selected_options": [], "visible_quantity": 1 }
+    },
+    {
+      "selection": "lst_'--_not_a_resolved_account",
+      "stockRow": true,
+      "listingRow": null,
+      "stock": true,
+      "listing": null
+    }
+  ]
+}

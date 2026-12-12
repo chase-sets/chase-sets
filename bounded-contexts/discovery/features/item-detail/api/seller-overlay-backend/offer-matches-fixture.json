@@ -1,0 +1,33 @@
+{
+  "account": "acct_resolved_seller",
+  "catalogItem": "cat_resolved_item",
+  "rows": [
+    ["off_blocked", false, "CAD", "9999999999.99", 99, "1970-01-01 00:00:00+00", 0],
+    ["off_bad", true, "USD", "1e3", 99, "1970-01-01 00:00:00+00", 0],
+    ["off_TIE", true, "USD", "9.00", 2, "1970-01-01 01:00:00.001+01", 1],
+    ["off_later", true, "USD", "9", 2, "1970-01-01 00:00:00.002+00", 2],
+    ["off_quantity", true, "USD", " 09.0 ", 3, "1970-01-01 00:00:00.003+00", 3],
+    ["off_cad", true, "CAD", "1.00", 1, "1970-01-01 00:00:00+00", 0],
+    ["off_tie", true, "USD", "9", 2, "1970-01-01 00:00:00.001999+00", 1],
+    ["off_\u00e9clair", true, "USD", "9.00", 2, "1970-01-01 00:00:00.001800+00", 1],
+    ["off_zebra", true, "USD", "9.00", 2, "1970-01-01 00:00:00.001100+00", 1],
+    ["off_max", true, "USD", "\uFEFF9999999999.99\u00A0", 1, "1970-01-01 00:00:00+00", 0],
+    ["off_above", true, "USD", "10000000000.00", 100, "1970-01-01 00:00:00+00", 0],
+    ["off_early", true, "USD", "9.00", 2, "1970-01-01 00:00:00+00", 0]
+  ],
+  "localeOrder": ["CAD", "off_\u00e9clair", "off_tie", "off_TIE", "off_zebra", "USD"],
+  "expected": [
+    "off_cad",
+    "off_max",
+    "off_quantity",
+    "off_early",
+    "off_\u00e9clair",
+    "off_tie",
+    "off_TIE",
+    "off_zebra",
+    "off_later",
+    "off_above",
+    "off_bad",
+    "off_blocked"
+  ]
+}
