@@ -84,10 +84,10 @@ it.skipIf(!config)(
       }
       await withProbe(config, fixture, async (probe) => {
         expect(await probe(0, 0)).toBe("matched");
-        // The batch blocks inside its last handler, not between commits.
+        // Pause the third event after the first two category mutations, inside the page.
         await native.query(`CREATE FUNCTION pause_revision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
                 PERFORM pg_advisory_xact_lock(199351);RETURN NEW; END $$;
-                CREATE TRIGGER pause_revision BEFORE UPDATE ON discovery_category_catalog_categories FOR EACH ROW EXECUTE FUNCTION pause_revision()`);
+                CREATE TRIGGER pause_first_item BEFORE INSERT ON discovery_category_catalog_items FOR EACH ROW EXECUTE FUNCTION pause_revision()`);
         await append(category(parent), "category.created", { categoryId: parent, ...fields("parent", null) });
         await append(category(child), "category.created", { categoryId: child, ...fields("child", parent) });
         await append(itemStream, "catalog-item.created", { itemId: item });
@@ -106,6 +106,7 @@ it.skipIf(!config)(
               throw new Error("batch ended before gate: " + receipt);
             }),
           ]);
+          expect((await data(native)).categories).toHaveLength(0);
           expect((await data(native)).items).toHaveLength(0);
           expect(await ledger(native)).toEqual([]);
         });
@@ -129,7 +130,7 @@ it.skipIf(!config)(
         );
         expect(batch.categories.find((r) => r.category_id === parent)).toMatchObject({ parent_category_id: null });
         expect(batch.redirects).toHaveLength(1);
-        await native.query("DROP TRIGGER pause_revision ON discovery_category_catalog_categories");
+        await native.query("DROP TRIGGER pause_first_item ON discovery_category_catalog_items");
         expect(await probe(head, 1)).toBe("matched");
         await ts();
         await parity();
