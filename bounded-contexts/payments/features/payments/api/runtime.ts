@@ -3255,6 +3255,16 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           if (!payment) {
             throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
           }
+          const refundOrderIds = webhookEvent.orderIds ?? [];
+          if (webhookEvent.kind === "payment-refunded") {
+            const paymentOrders = payment.order_ids;
+            if (
+              webhookEvent.currencyCode !== payment.currency_code ||
+              !refundOrderIds.length ||
+              !refundOrderIds.every((orderId) => paymentOrders.includes(orderId))
+            )
+              return { received: true, ignored: true };
+          }
           await transaction.lock(`account:${payment.buyer_account_id}`);
           const streamId = `payments.payment-${payment.payment_id}`;
           if (state.creation) {
@@ -3389,15 +3399,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               });
               break;
             case "payment-refunded": {
-              const { amount, currencyCode, orderIds, refundId } = webhookEvent;
+              const { amount, currencyCode, refundId } = webhookEvent;
               const processorRefundReference =
                 webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference;
               if (
                 !processorRefundReference ||
                 !amount ||
-                currencyCode !== payment.currency_code ||
-                !orderIds?.length ||
-                !orderIds.every((orderId) => payment.order_ids.includes(orderId)) ||
                 state.issuedRefunds.some((issued) => issued.processorRefundReference === processorRefundReference)
               )
                 return { received: true, ignored: true };
@@ -3415,9 +3422,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   refund.currencyCode !== currencyCode ||
                   refund.amount !== amount ||
                   request.amount !== amount ||
-                  request.orderIds.length !== orderIds.length ||
-                  refund.orderIds.length !== orderIds.length ||
-                  !orderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
+                  request.orderIds.length !== refundOrderIds.length ||
+                  refund.orderIds.length !== refundOrderIds.length ||
+                  !refundOrderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
                 )
                   return { received: true, ignored: true };
                 await refundCommandHandler({
@@ -3436,7 +3443,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 command: {
                   type: "RecordPaymentRefund",
                   refundId: refundId ? (refundId as RefundId) : null,
-                  orderIds,
+                  orderIds: refundOrderIds,
                   processorStatus: webhookEvent.processorStatus,
                   processorRefundReference,
                   amount,
