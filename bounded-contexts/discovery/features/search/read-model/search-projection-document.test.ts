@@ -17,8 +17,8 @@ const base = {
   blueprint_id: "bp",
   status: "active",
   category_ids: ["z", "a", "z", "absent"],
-  tags: ["Foil", "Foil", 4, " "],
-  image_urls: ["first", null, "first"],
+  tags: ["Foil", "Foil", " "],
+  image_urls: ["first", "first"],
   product_asset_sets: [{ urls: ["one", "two"] }],
   image_fallback: { kind: "parent" },
   updated_at: "2026-01-01T00:00:00Z",
@@ -77,6 +77,7 @@ const rows = {
     ["n", "price", "Price", "number"],
     ["set", "set", "Set", "reference"],
     ["text", "text", "Text", "string"],
+    ["json", "finish", "Finish", "json"],
   ].map(([field_id, key, name, value_type]) => ({ field_id, key, name, value_type, filterable: true })),
   references: [
     ref("SÉT", "expansion", ["b", "d"], {
@@ -97,6 +98,9 @@ const rows = {
   dimensions: [
     { ...dimension, option_id: "z", option_label: "Z", numeric_value: "002.500" },
     { ...dimension, option_id: "a", option_label: "A", numeric_value: null },
+    { ...dimension, option_id: "b", option_label: "B", numeric_value: "-0" },
+    { ...dimension, option_id: "c", option_label: "C", numeric_value: 42 },
+    { ...dimension, option_id: "d", option_label: "D", numeric_value: " 2.50 " },
   ],
   blueprints: [{ id: "bp", name: "Blüeprint" }],
   categories: [
@@ -226,7 +230,33 @@ it("records the incumbent search document, identity and product content binds fr
     expect(document(enabled)[26]).not.toBe(document(switched)[26]);
     expect(document(enabled).slice(24, 26)).toEqual(["éx", "42"]);
     expect(document(sparse)[25]).toBe("00a");
+    const options = JSON.parse(String(document(enabled)[20])) as { numericValue: number | null }[];
+    expect(options.map((option) => option.numericValue)).toEqual([2.5, null, 0, 42, 2.5]);
     const records = [{ ...rows, children, lines }, enabled, disabled, switched, sparse];
+    for (const [values, text, label] of [
+      [["Foil", 2], "Foil 2", "Foil"],
+      ["AB", "A B", "A"],
+    ] as const) {
+      const result = await record({ ...base, field_values: [{ fieldId: "json", value: { values } }] }, true);
+      const binds = document(result);
+      expect(binds[17]).toBe(text);
+      expect(binds[18]).toBe(
+        JSON.stringify([
+          {
+            fieldId: "json",
+            label: "Finish",
+            value: label.toLowerCase(),
+            valueLabel: label,
+            valueType: "json",
+            sortKind: null,
+            sortValue: null,
+          },
+        ]),
+      );
+      const plain = await record({ ...base, field_values: [{ fieldId: "json", value: text }] }, true);
+      expect(binds[34]).toBe(document(plain)[34]);
+      records.push(result);
+    }
     await expect(records.map((row) => JSON.stringify(row)).join("\n") + "\n").toMatchFileSnapshot(
       "./search-projection-backend/document-binds.ndjson",
     );
