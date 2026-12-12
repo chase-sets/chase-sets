@@ -1,5 +1,5 @@
 use super::*;
-use chase_sets_discovery_search_projection::{Write, apply::BUDGET};
+use chase_sets_discovery_search_projection::Write;
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
 
@@ -30,7 +30,7 @@ fn binds_the_incumbent_subscription_and_generation() {
     let Cascades::Bounded { budget } = REPLAY.cascades else {
         panic!("unbounded")
     };
-    assert_eq!(budget.get() as usize, BUDGET);
+    assert_eq!(budget.get(), 500);
     assert_eq!(sub["projectionCascadeChunkSize"], budget.get());
     assert_eq!(group["projectionRevision"], REPLAY.revision);
     assert_eq!(group["resetStrategy"], "generation-cutover");

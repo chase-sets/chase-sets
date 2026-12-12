@@ -80,8 +80,8 @@ impl FromSql<'_> for Numeric {
             return Ok(Self("0".into()));
         }
         let mut text = String::from(if *sign == 0 { "" } else { "-" });
-        for pair in digits.chunks_exact(2) {
-            let digit = u16::from_be_bytes([pair[0], pair[1]]);
+        for &pair in digits.as_chunks::<2>().0 {
+            let digit = u16::from_be_bytes(pair);
             if digit > 9999 {
                 return Err("invalid numeric digit".into());
             }

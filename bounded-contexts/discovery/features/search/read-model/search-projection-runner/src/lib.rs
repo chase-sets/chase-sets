@@ -51,6 +51,7 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
+use chase_sets_discovery_search_projection::apply::BUDGET;
 use chase_sets_projection_runner::{Cascades, Replay};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -67,7 +68,7 @@ pub const REPLAY: Replay = Replay {
     event_types: &EVENT_TYPES,
     checkpoint_stride: NonZeroUsize::new(100).unwrap(),
     cascades: Cascades::Bounded {
-        budget: NonZeroU32::new(500).unwrap(),
+        budget: NonZeroU32::new(BUDGET as u32).unwrap(),
     },
     statement_seconds: NonZeroU32::new(5).unwrap(),
     idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
