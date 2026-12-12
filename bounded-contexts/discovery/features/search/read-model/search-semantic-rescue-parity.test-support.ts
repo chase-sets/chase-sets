@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createQueryEmbeddingCache, type QueryEmbeddingCache } from "../domain/query-embedding-cache";
 import type { DiscoveryEmbeddingProvider } from "../integrations/voyage-embedding-provider";
-import { retrieveDiscoveryItems } from "./hybrid-retrieval";
+import { retrieveDiscoveryItems, type DiscoverySearchResult } from "./hybrid-retrieval";
 import type { DiscoverySearchItemRow, DiscoverySearchParams, ListResult } from "./queries";
 
 const dimensions = 1024;
@@ -143,12 +143,18 @@ const fixtures = [
 ];
 
 type Statement = { sql: string; bindings: readonly unknown[] };
+type SemanticRescueOutput = DiscoverySearchResult & {
+  embeddingAttempted: boolean;
+  embeddingQuery: string | null;
+  vectorRead: Statement | null;
+  summaryRead: Statement | null;
+};
 
 function canonical({ sql, bindings }: Statement): Statement {
   return { sql: sql.replace(/'(?:''|[^'])*'|\s+/g, (part) => (part.startsWith("'") ? part : " ")).trim(), bindings };
 }
 
-async function incumbent(input: Fixture) {
+async function incumbent(input: Fixture): Promise<SemanticRescueOutput> {
   let embeddingAttempted = false;
   let embeddingQuery: string | null = null;
   let vectorRead: Statement | null = null;
@@ -211,7 +217,7 @@ export async function incumbentSemanticRescue() {
 
 export async function compareSemanticRescue(binary: string) {
   assert(isAbsolute(binary), "Expected an absolute path to the locked Rust semantic rescue comparator.");
-  const actual = JSON.parse(
+  const actual: SemanticRescueOutput[] = JSON.parse(
     execFileSync(binary, [], {
       input: JSON.stringify(fixtures),
       encoding: "utf8",

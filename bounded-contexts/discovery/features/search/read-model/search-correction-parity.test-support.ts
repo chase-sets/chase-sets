@@ -158,7 +158,7 @@ export async function incumbentSearchCorrection() {
 export async function compareSearchCorrection(binary: string) {
   assert(isAbsolute(binary), "Expected an absolute path to the locked Rust search correction comparator.");
   const incumbent = await incumbentSearchCorrection();
-  const output = JSON.parse(
+  const output: (typeof incumbent)[number]["expected"][] = JSON.parse(
     execFileSync(binary, [], {
       input: JSON.stringify(incumbent.map(({ prepared }) => prepared)),
       encoding: "utf8",

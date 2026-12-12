@@ -61,7 +61,7 @@ const many = Array.from({ length: 201 }, (_, i) =>
 type Fixture = {
   name: string;
   request: DiscoverySearchParams;
-  rows: (typeof standard)[];
+  rows: ReturnType<typeof item>[];
   count: string | null;
   schemaRows: typeof schemaRows;
   terms?: { english: string; simple: string; expanded: boolean; hasIdentityText: boolean };
@@ -119,6 +119,7 @@ const fixtures: Fixture[] = [
 
 type Statement = { sql: string; bindings: readonly unknown[] };
 type Queries = { list: Statement | null; count: Statement | null; summary: Statement | null; schema: Statement | null };
+type BulkCartOutput = Queries & { list: Statement; preview: Awaited<ReturnType<typeof previewBulkAddSearchResults>> };
 
 function canonical({ sql, bindings }: Statement): Statement {
   return { sql: sql.replace(/'(?:''|[^'])*'|\s+/g, (part) => (part.startsWith("'") ? part : " ")).trim(), bindings };
@@ -161,7 +162,7 @@ export async function incumbentBulkCartPreviews() {
 
 export async function compareBulkCartPreviews(binary: string) {
   assert(isAbsolute(binary), "Expected an absolute path to the locked Rust bulk cart comparator.");
-  const actual = JSON.parse(
+  const actual: BulkCartOutput[] = JSON.parse(
     execFileSync(binary, [], {
       input: JSON.stringify(fixtures),
       encoding: "utf8",
