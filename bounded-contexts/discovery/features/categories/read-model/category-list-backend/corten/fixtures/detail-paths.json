@@ -1,0 +1,26 @@
+{
+  "winner": {
+    "category_id": "cat-detail",
+    "key": "series",
+    "slug": "card-series",
+    "name": "Card series",
+    "description": "",
+    "status": "archived",
+    "parent_category_id": "cat-root",
+    "parent_category": { "categoryId": "cat-root", "name": "Root" },
+    "display_order": 13,
+    "item_count": 3,
+    "updated_at": "2026-01-02T03:04:05.123Z"
+  },
+  "cases": [
+    { "path": "card-series", "slug": "card-series", "itemCount": 3 },
+    { "path": "cat-detail", "slug": "cat-detail", "itemCount": 3 },
+    { "path": "old-series?status=active", "slug": "old-series", "itemCount": 3 },
+    { "path": "Deck+%2B%20Caf%C3%A9%2F42%25", "slug": "Deck++ Café/42%", "itemCount": 3 },
+    { "path": "%252F", "slug": "%2F", "itemCount": 3 },
+    { "path": "%31%FF%GZ%32", "slug": "%31%FF%GZ2", "itemCount": null },
+    { "path": "empty-winner", "slug": "empty-winner", "itemCount": 0 },
+    { "path": "negative-winner", "slug": "negative-winner", "itemCount": -1 },
+    { "path": "CARD-SERIES", "slug": "CARD-SERIES", "itemCount": null }
+  ]
+}
