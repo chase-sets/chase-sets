@@ -103,9 +103,9 @@ export async function compareSearchRequestDecoders(binary: string) {
 }
 
 const continuation = Buffer.from(
-  JSON.stringify({ v: 2, tier: 1, rank: 0.125, baseMatch: true, id: "cat_before", title: "Previous" }),
+  JSON.stringify({ v: 2, tier: 1, rank: 0.125, baseMatch: true, id: "cat_before", title: "previous" }),
 ).toString("base64url");
-const oldCursor = Buffer.from(JSON.stringify({ id: "cat_before", title: "Previous" })).toString("base64url");
+const oldCursor = Buffer.from(JSON.stringify({ id: "cat_before", title: "previous" })).toString("base64url");
 const readCases = [
   ["", "fresh", true, null, null, false, null],
   ["offset=0&includeTotal=true", "fresh", true, null, 0, true, null],
