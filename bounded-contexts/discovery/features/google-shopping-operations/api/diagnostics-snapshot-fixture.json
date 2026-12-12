@@ -1,0 +1,259 @@
+{
+  "now": "2026-06-03T12:00:00.000Z",
+  "queries": [
+    {
+      "query": "",
+      "limit": 100
+    },
+    {
+      "query": "?limit=&limit=50",
+      "limit": 100
+    },
+    {
+      "query": "?limit=50.9&limit=900",
+      "limit": 50
+    },
+    {
+      "query": "?limit=0.5",
+      "limit": 1
+    },
+    {
+      "query": "?limit=999",
+      "limit": 500
+    },
+    {
+      "query": "?limit=-4",
+      "limit": 100
+    },
+    {
+      "query": "?limit=Infinity",
+      "limit": 100
+    }
+  ],
+  "rows": [
+    {
+      "row_id": "feed:rejected",
+      "listing_id": "lst_rejected",
+      "account_id": "acc_test",
+      "catalog_catalog_item_id": "cat_rejected",
+      "product_id": "prd_rejected",
+      "merchant_offer_id": "offer_rejected",
+      "external_seller_id": "synthetic_seller",
+      "diagnostic_status": "disapproved",
+      "diagnostic_destination_statuses": "[{\"context\":\"FREE_LISTINGS\",\"status\":\"DISAPPROVED\"}]",
+      "diagnostic_issues": "[{\"code\":\" INVALID_PRICE \",\"severity\":\" DISAPPROVED \",\"description\":\" Needs correction \",\"applicableCountries\":[\"US\",null,\"CA\"],\"resolvedAt\":\" \"},{\"code\":\"future\",\"severity\":\" WARNING \",\"known\":false,\"lastSeenAt\":\"2026-05-30T00:00:00.000Z\"},{\"code\":\"old\",\"severity\":\"DISAPPROVED\",\"resolvedAt\":\"2026-05-01T00:00:00.000Z\",\"known\":false},42,null]",
+      "last_diagnostic_at": "2026-05-30T16:04:05.123Z"
+    },
+    {
+      "row_id": "feed:warning",
+      "listing_id": "lst_warning",
+      "account_id": "acc_test",
+      "catalog_catalog_item_id": "cat_warning",
+      "product_id": "prd_warning",
+      "merchant_offer_id": "offer_warning",
+      "external_seller_id": "synthetic_seller",
+      "diagnostic_status": "approved_with_issues",
+      "diagnostic_destination_statuses": [],
+      "diagnostic_issues": [
+        {
+          "code": "missing_shipping",
+          "severity": "WARNING",
+          "known": true,
+          "reportingContext": "SHOPPING_ADS"
+        }
+      ],
+      "last_diagnostic_at": null
+    },
+    {
+      "row_id": "feed:legacy",
+      "listing_id": "lst_legacy",
+      "account_id": "acc_test",
+      "catalog_catalog_item_id": "cat_legacy",
+      "product_id": "prd_legacy",
+      "merchant_offer_id": "offer_legacy",
+      "external_seller_id": "synthetic_seller",
+      "diagnostic_status": "retired-status",
+      "diagnostic_destination_statuses": {
+        "legacy": true
+      },
+      "diagnostic_issues": [[]],
+      "last_diagnostic_at": null
+    },
+    {
+      "row_id": "feed:waiting",
+      "listing_id": "lst_waiting",
+      "account_id": "acc_test",
+      "catalog_catalog_item_id": "cat_waiting",
+      "product_id": "prd_waiting",
+      "merchant_offer_id": "offer_waiting",
+      "external_seller_id": "synthetic_seller",
+      "diagnostic_status": "pending",
+      "diagnostic_destination_statuses": null,
+      "diagnostic_issues": {
+        "legacy": true
+      },
+      "last_diagnostic_at": null
+    }
+  ],
+  "expected": {
+    "generatedAt": "2026-06-03T12:00:00.000Z",
+    "totals": {
+      "rows": 4,
+      "approved": 0,
+      "disapproved": 1,
+      "pending": 1,
+      "approvedWithIssues": 1,
+      "unknown": 1
+    },
+    "activeIssueSeverityCounts": {
+      "DISAPPROVED": 1,
+      "WARNING": 2,
+      "UNKNOWN": 1
+    },
+    "unknownIssueCodeCount": 2,
+    "launchImpact": {
+      "p0": true,
+      "p1": true,
+      "reasons": ["1 submitted Google Shopping row(s) are disapproved.", "2 active provider issue code(s) are unknown."]
+    },
+    "rows": [
+      {
+        "rowId": "feed:rejected",
+        "listingId": "lst_rejected",
+        "accountId": "acc_test",
+        "catalogItemId": "cat_rejected",
+        "productId": "prd_rejected",
+        "merchantOfferId": "offer_rejected",
+        "externalSellerId": "synthetic_seller",
+        "diagnosticStatus": "disapproved",
+        "destinationStatuses": [
+          {
+            "context": "FREE_LISTINGS",
+            "status": "DISAPPROVED"
+          }
+        ],
+        "lastDiagnosticAt": "2026-05-30T16:04:05.123Z",
+        "issues": [
+          {
+            "code": "INVALID_PRICE",
+            "severity": "DISAPPROVED",
+            "resolution": null,
+            "attribute": null,
+            "reportingContext": null,
+            "description": " Needs correction ",
+            "detail": null,
+            "documentation": null,
+            "applicableCountries": ["US", "CA"],
+            "firstSeenAt": "1970-01-01T00:00:00.000Z",
+            "lastSeenAt": "1970-01-01T00:00:00.000Z",
+            "resolvedAt": null,
+            "known": true
+          },
+          {
+            "code": "future",
+            "severity": "WARNING",
+            "resolution": null,
+            "attribute": null,
+            "reportingContext": null,
+            "description": null,
+            "detail": null,
+            "documentation": null,
+            "applicableCountries": [],
+            "firstSeenAt": "1970-01-01T00:00:00.000Z",
+            "lastSeenAt": "2026-05-30T00:00:00.000Z",
+            "resolvedAt": null,
+            "known": false
+          },
+          {
+            "code": "old",
+            "severity": "DISAPPROVED",
+            "resolution": null,
+            "attribute": null,
+            "reportingContext": null,
+            "description": null,
+            "detail": null,
+            "documentation": null,
+            "applicableCountries": [],
+            "firstSeenAt": "1970-01-01T00:00:00.000Z",
+            "lastSeenAt": "1970-01-01T00:00:00.000Z",
+            "resolvedAt": "2026-05-01T00:00:00.000Z",
+            "known": false
+          }
+        ]
+      },
+      {
+        "rowId": "feed:warning",
+        "listingId": "lst_warning",
+        "accountId": "acc_test",
+        "catalogItemId": "cat_warning",
+        "productId": "prd_warning",
+        "merchantOfferId": "offer_warning",
+        "externalSellerId": "synthetic_seller",
+        "diagnosticStatus": "approved_with_issues",
+        "destinationStatuses": [],
+        "lastDiagnosticAt": null,
+        "issues": [
+          {
+            "code": "missing_shipping",
+            "severity": "WARNING",
+            "resolution": null,
+            "attribute": null,
+            "reportingContext": "SHOPPING_ADS",
+            "description": null,
+            "detail": null,
+            "documentation": null,
+            "applicableCountries": [],
+            "firstSeenAt": "1970-01-01T00:00:00.000Z",
+            "lastSeenAt": "1970-01-01T00:00:00.000Z",
+            "resolvedAt": null,
+            "known": true
+          }
+        ]
+      },
+      {
+        "rowId": "feed:legacy",
+        "listingId": "lst_legacy",
+        "accountId": "acc_test",
+        "catalogItemId": "cat_legacy",
+        "productId": "prd_legacy",
+        "merchantOfferId": "offer_legacy",
+        "externalSellerId": "synthetic_seller",
+        "diagnosticStatus": null,
+        "destinationStatuses": {
+          "legacy": true
+        },
+        "lastDiagnosticAt": null,
+        "issues": [
+          {
+            "code": "unknown_issue",
+            "severity": "UNKNOWN",
+            "resolution": null,
+            "attribute": null,
+            "reportingContext": null,
+            "description": null,
+            "detail": null,
+            "documentation": null,
+            "applicableCountries": [],
+            "firstSeenAt": "1970-01-01T00:00:00.000Z",
+            "lastSeenAt": "1970-01-01T00:00:00.000Z",
+            "resolvedAt": null,
+            "known": false
+          }
+        ]
+      },
+      {
+        "rowId": "feed:waiting",
+        "listingId": "lst_waiting",
+        "accountId": "acc_test",
+        "catalogItemId": "cat_waiting",
+        "productId": "prd_waiting",
+        "merchantOfferId": "offer_waiting",
+        "externalSellerId": "synthetic_seller",
+        "diagnosticStatus": "pending",
+        "destinationStatuses": null,
+        "lastDiagnosticAt": null,
+        "issues": []
+      }
+    ]
+  }
+}

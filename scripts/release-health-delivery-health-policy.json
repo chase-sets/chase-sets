@@ -129,7 +129,7 @@
     "open-mutation-circuit": {
       "window": "rolling24h",
       "metric": "failureSignatures.openMutationCircuitCount",
-      "sampleMetric": "failureSignatures.sourceCount",
+      "sampleMetric": "failureSignatures.currentCircuitCount",
       "operator": "eq",
       "value": 0,
       "minimumSample": 0,

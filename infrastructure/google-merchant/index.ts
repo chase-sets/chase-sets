@@ -1,7 +1,12 @@
 import type { GoogleShoppingPayloadInput, GoogleShoppingSyncMerchantClient } from "@chase-sets/google-shopping-export";
+import {
+  createGoogleMerchantServiceAccountAccessTokenProvider,
+  type GoogleMerchantServiceAccountAccessTokenProviderOptions,
+} from "./auth";
 import type { GoogleMerchantConfig } from "./config";
 
-export { createGoogleMerchantServiceAccountAccessTokenProvider, createServiceAccountJwt } from "./auth";
+export { createGoogleMerchantServiceAccountAccessTokenProvider };
+export { createServiceAccountJwt } from "./auth";
 export { describeGoogleMerchantConfigForLogs, loadGoogleMerchantConfig, type GoogleMerchantConfig } from "./config";
 
 type FetchFunction = typeof fetch;
@@ -158,6 +163,30 @@ const retryableStatuses = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 
 export function createGoogleMerchantApiClient(options: GoogleMerchantClientOptions) {
   return new GoogleMerchantApiClient(options);
+}
+
+export function createGoogleShoppingMerchantClient(
+  config: GoogleMerchantConfig,
+  mode: "dry-run" | "live",
+  logger: GoogleMerchantClientOptions["logger"],
+  secretResolver: NonNullable<GoogleMerchantServiceAccountAccessTokenProviderOptions["secretResolver"]>,
+) {
+  if (mode === "live" && config.syncEnabled && config.dryRun) {
+    throw new Error("Google Shopping live sync requested while GOOGLE_MERCHANT_DRY_RUN=true.");
+  }
+
+  const clientConfig = config.syncEnabled && mode === "dry-run" ? { ...config, dryRun: true } : config;
+  const accessTokenProvider =
+    clientConfig.syncEnabled && !clientConfig.dryRun
+      ? createGoogleMerchantServiceAccountAccessTokenProvider({
+          credentialSecretName: clientConfig.credentialSecretName,
+          secretResolver,
+        })
+      : async () => {
+          throw new Error("Google Merchant credentials are not required in dry-run mode.");
+        };
+
+  return createGoogleMerchantApiClient({ config: clientConfig, accessTokenProvider, logger });
 }
 
 export class GoogleMerchantApiClient implements GoogleShoppingSyncMerchantClient {

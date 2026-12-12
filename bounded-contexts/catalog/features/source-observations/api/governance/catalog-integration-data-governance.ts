@@ -1,4 +1,5 @@
 import type { JsonValue } from "@chase-sets/primitives/json";
+import redactionPatterns from "../../domain/provider-data-redaction-patterns.json" with { type: "json" };
 
 export const CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE_ENV =
   "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE";
@@ -86,21 +87,7 @@ export type CatalogIntegrationProviderDataSignoffFinding = Readonly<{
   message: string;
 }>;
 
-const sharedSensitivePathPatterns = [
-  "authorization",
-  "cookie",
-  "token",
-  "secret",
-  "password",
-  "sellerId",
-  "sellerKey",
-  "sellerName",
-  "sellerEmail",
-  "email",
-  "phone",
-] as const;
-
-const providerControlledCommercePatterns = ["price", "marketPrice", "inventory", "quantity", "listing"] as const;
+const { sharedSensitivePathPatterns, providerControlledCommercePatterns } = redactionPatterns;
 
 export const catalogIntegrationDataGovernancePolicies = [
   policy({

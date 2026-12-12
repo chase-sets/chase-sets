@@ -6,7 +6,7 @@ import { CommercialTermsDomainError, type CommercialTermsStatus } from "../../..
 import {
   getAgreement,
   getCommercialTermsAccountReference,
-  listAgreements,
+  listAccountAgreements,
   listCommercialTermsAccountOptions,
 } from "../read-model/queries";
 import { normalizeAgreementAccountIdText } from "./account-id";
@@ -70,7 +70,9 @@ export type AgreementServices = Readonly<{
     params: ReviseAgreementParams,
     context: EventStoreContext,
   ) => Promise<{ agreementId: string; version: number }>;
-  listAgreements: (params: Readonly<{ limit?: number; offset?: number }>) => ReturnType<typeof listAgreements>;
+  listAccountAgreements: (
+    params: Parameters<typeof listAccountAgreements>[1],
+  ) => ReturnType<typeof listAccountAgreements>;
   getAgreement: (agreementId: string) => ReturnType<typeof getAgreement>;
   listAccountOptions: () => ReturnType<typeof listCommercialTermsAccountOptions>;
 }>;
@@ -133,7 +135,7 @@ export function createAgreementRuntime(deps: AgreementRuntimeDeps): AgreementSer
         context,
       );
     },
-    listAgreements: (params) => listAgreements(deps.db, params),
+    listAccountAgreements: (params) => listAccountAgreements(deps.db, params),
     getAgreement: (agreementId) => getAgreement(deps.db, agreementId),
     listAccountOptions: () => listCommercialTermsAccountOptions(deps.db),
   };

@@ -78,6 +78,7 @@ jobs:
           INGRESS_NGINX_ONLY: ${{ inputs.ingress_nginx_only }}
           EXPECTED_INGRESS_RELEASE: ${{ inputs.expected_ingress_release }}
           INGRESS_RESTORE_MODE: ${{ inputs.ingress_restore }}
+          CAPTURE_MAINTENANCE_CANDIDATE: ${{ inputs.capture_maintenance_candidate }}
           RESTORE_SOURCE_RUN: ${{ inputs.restore_source_run }}
           RESTORE_SOURCE_ATTEMPT: ${{ inputs.restore_source_attempt }}
           RESTORE_SOURCE_COMMIT: ${{ inputs.restore_source_commit }}
@@ -95,6 +96,11 @@ jobs:
           fi
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "Dispatch this workflow from main; got ${GITHUB_REF}." >&2
+            exit 1
+          fi
+          if [ "$CAPTURE_MAINTENANCE_CANDIDATE" = "true" ] &&
+            [ "$INGRESS_RESTORE_MODE,$INGRESS_NGINX_ONLY,$PREFLIGHT_ONLY" != "false,true,false" ]; then
+            echo 'Candidate capture requires a forward ingress-only apply.' >&2
             exit 1
           fi
           if [ "$INGRESS_NGINX_ONLY" = "true" ] && [ "$RELEASE_REF" != "$GITHUB_SHA" ]; then
@@ -356,6 +362,40 @@ jobs:
               > "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"
           fi
 
+      - name: Prepare staging ingress maintenance candidate
+        id: candidate-preflight
+        if: inputs.capture_maintenance_candidate == true
+        timeout-minutes: 2
+        env:
+          DOKS_CLUSTER_IDENTITY: ${{ vars.STAGING_DOKS_KUBE_SYSTEM_UID }}
+          DOKS_ARGO_ROLLOUTS_ENABLED: ${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${DOKS_CLUSTER_IDENTITY:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+            [ "$DOKS_CLUSTER_IDENTITY" != "${KUBE_SYSTEM_UID:-}" ]; then
+            echo 'Staging maintenance candidate refused: expected staging cluster UID missing, invalid, or different.' >&2
+            exit 1
+          fi
+          case "${DOKS_ARGO_ROLLOUTS_ENABLED:-}" in
+            true|false) ;;
+            *) echo 'Staging maintenance candidate requires explicit staging rollout configuration.' >&2; exit 1 ;;
+          esac
+
+          archive="$(mktemp --suffix=.tgz "$RUNNER_TEMP/staging-ingress-cert-manager.XXXXXX")"
+          trap 'rm -f -- "$archive"' EXIT
+          # Public pinned bytes only; no Helm repo/index or registry access.
+          if ! curl --disable --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --max-filesize 16777216 \
+            --output "$archive" \
+            https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz ||
+            ! printf '%s  %s\n' '0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef' "$archive" \
+              | sha256sum --check --status; then
+            echo 'Staging maintenance candidate refused: pinned cert-manager archive unavailable or mismatched.' >&2
+            exit 1
+          fi
+          printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"
+          trap - EXIT
+
       # Count-only: the token value is never printed, and preflight runs log
       # the same probe at the point the planner would read the token.
       - name: Probe DigitalOcean token presence
@@ -379,7 +419,9 @@ jobs:
       # (applyDoksDnsTokenSecret); it is never an argument and never printed.
       - name: Apply staging cluster add-ons
         id: apply
-        if: inputs.preflight_only == false && inputs.ingress_restore == false
+        if: >-
+          inputs.preflight_only == false && inputs.ingress_restore == false &&
+          (inputs.capture_maintenance_candidate == false || steps.candidate-preflight.outcome == 'success')
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
@@ -658,38 +700,21 @@ jobs:
           inputs.capture_maintenance_candidate == true && github.ref == 'refs/heads/main' &&
           inputs.release_ref == github.sha && inputs.ingress_nginx_only == true &&
           inputs.preflight_only == false && inputs.ingress_restore == false &&
+          steps.candidate-preflight.outcome == 'success' &&
           steps.apply.outcome == 'success' && steps.after-apply.outcome == 'success' && steps.evidence.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
         env:
           DOKS_CLUSTER_IDENTITY: ${{ vars.STAGING_DOKS_KUBE_SYSTEM_UID }}
           DOKS_ARGO_ROLLOUTS_ENABLED: ${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED }}
+          DOKS_CERT_MANAGER_ARCHIVE: ${{ steps.candidate-preflight.outputs.archive }}
         run: |
           set -euo pipefail
-          if ! [[ "${DOKS_CLUSTER_IDENTITY:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
-            [ "$DOKS_CLUSTER_IDENTITY" != "${KUBE_SYSTEM_UID:-}" ]; then
-            echo 'Staging maintenance candidate refused: expected staging cluster UID missing, invalid, or different.' >&2
-            exit 1
-          fi
-          case "${DOKS_ARGO_ROLLOUTS_ENABLED:-}" in
-            true|false) ;;
-            *) echo 'Staging maintenance candidate requires explicit staging rollout configuration.' >&2; exit 1 ;;
-          esac
           test -s "$EVIDENCE_DIR/staging-cluster-addons-evidence.json"
+          test -s "$DOKS_CERT_MANAGER_ARCHIVE"
 
           scratch="$(mktemp -d "$RUNNER_TEMP/staging-ingress-candidate.XXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
-          export DOKS_CERT_MANAGER_ARCHIVE="$scratch/cert-manager-v1.16.2.tgz"
-          # Same public Jetstack origin as the planner, without Helm repo/index or registry access.
-          if ! curl --disable --fail --silent --show-error --proto '=https' \
-            --connect-timeout 10 --max-time 30 --max-filesize 16777216 \
-            --output "$DOKS_CERT_MANAGER_ARCHIVE" \
-            https://charts.jetstack.io/charts/cert-manager-v1.16.2.tgz ||
-            ! printf '%s  %s\n' '0fa89dcaf2878a18a9aabd3c43d36394cc672e13c526dbd72f65a73c36b58cef' "$DOKS_CERT_MANAGER_ARCHIVE" \
-              | sha256sum --check --status; then
-            echo 'Staging maintenance candidate refused: pinned cert-manager archive unavailable or mismatched.' >&2
-            exit 1
-          fi
           if ! node ./scripts/doks-capture-staging-maintenance-receipt.mjs > "$scratch/candidate.json" 2>/dev/null ||
             ! jq -es 'length == 1 and .[0].status == "candidate" and
               .[0].receipt.schema == "doks-staging-ingress-receipt-candidate/v1"' "$scratch/candidate.json" >/dev/null 2>&1; then

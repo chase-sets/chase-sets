@@ -9,11 +9,6 @@ import { rateLimitPolicy, type RateLimitPolicyValue } from "../domain/rate-limit
  * rate-limit policy, mounted on the shared platform-policy machinery (see
  * `../../../support/runtime-support/services.ts`). Mirrors the
  * checkout-processing-fee and settlement payout-bounds route shape.
- *
- * Gated by `security.manage` rather than a new permission key: tuning rate
- * limits (especially the incident multiplier) is a security-incident lever,
- * not a routine merchandising setting, so it rides the same elevated
- * permission already granted to platform-admin and owner.
  */
 
 function requireAccess(c: { get(key: "actor"): PlatformOperationsApiEnv["Variables"]["actor"] }) {
@@ -33,7 +28,7 @@ function requireAccess(c: { get(key: "actor"): PlatformOperationsApiEnv["Variabl
     };
   }
 
-  if (!actor.permissions.includes("security.manage")) {
+  if (!actor.permissions.includes("security.platform.manage")) {
     return {
       actor: null,
       response: new Response(

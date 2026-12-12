@@ -1,4 +1,8 @@
 export { createCatalogRequestApiClient } from "./support/request-support/api-client";
+export {
+  createCatalogAssetStorage,
+  createSourceObservationTelemetry,
+} from "./support/runtime-support/asset-and-observation-bindings";
 export { catalogApiPermissionMiddleware } from "./support/request-support/permission-middleware";
 export {
   resolveCatalogProductSelection,
@@ -101,4 +105,8 @@ export { buildCatalogPrimaryWorkbenchReadModelForSurface } from "./features/sour
 export {
   createCatalogProviderScopeRefreshRunners,
   createCatalogBulkJobRunners,
+} from "./support/runtime-support/worker-jobs";
+export {
+  createCatalogDurableJobRetentionTasks,
+  readCatalogDurableWorkflowStatuses,
 } from "./support/runtime-support/worker-jobs";

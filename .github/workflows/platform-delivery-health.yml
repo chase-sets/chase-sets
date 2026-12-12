@@ -31,7 +31,7 @@ jobs:
   publish:
     name: Publish Delivery Health
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -41,6 +41,7 @@ jobs:
         id: collect
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          DELIVERY_HEALTH_TIMEOUT_MS: "1200000"
           REQUESTED_PUBLICATION_MODE: ${{ inputs.publication_mode || (github.event.schedule == '43 8 * * *' && 'daily' || 'hourly') }}
         run: |
           set -euo pipefail

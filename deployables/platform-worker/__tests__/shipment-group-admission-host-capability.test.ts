@@ -3,7 +3,7 @@ import { createWorkerHost } from "@chase-sets/platform-runtime/worker";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import type { module as fulfillmentModule } from "@chase-sets/fulfillment";
 import { workerContextRegistry } from "../src/context-registry";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import {
   createFakeMoneyMovementGateway,
   createFakePaymentProcessorGateway,
@@ -27,7 +27,7 @@ describe("Shipment Group admission worker host capability", () => {
         resolveShipmentOrderId: async () => null,
         resolveWebhookTargets: async () => [],
       },
-      channelSaleRecorder: createPlatformChannelSaleRecorder(pool),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pool),
       inventoryCleanupAuthority: { kind: "not-mounted" },
       commercialTermsResolver: createNoopCommercialTermsResolver(),
       channelConnectionIdentityReader: { resolve: async () => null },

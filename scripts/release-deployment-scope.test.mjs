@@ -10,6 +10,7 @@ const productionCommit = "a".repeat(40);
 const deployableCommit = "b".repeat(40);
 const docsCommit = "c".repeat(40);
 const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
+const bootstrapDbEnrollmentCheck = "deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs";
 
 function workspace(baseDir, root, dirName, name, dependencies = {}) {
   return {
@@ -183,6 +184,35 @@ describe("release deployment scope", () => {
     expect(appended[0].value).toContain("\ndeploy=false\n");
     expect(appended[0].value).toContain(`changed_files_json=${changedFilesJson}\n`);
     expect(writes).toEqual([{ outputPath: "changed-files.json", value: `${changedFilesJson}\n` }]);
+  });
+
+  it.each([[bootstrapDbEnrollmentCheck], [bootstrapDbEnrollmentCheck, previewCleanupSweep]].map((files) => [files]))(
+    "skips rollout for corroborated non-release paths %j",
+    (changedFiles) => {
+      const { result, writes } = resolveWithGit({ productionRef: productionCommit, changedFiles });
+      expect(result.deploy).toBe(false);
+      expect(result.scope).toMatchObject({ deployRequired: true, changedFiles });
+      expect(result.output).toEqual({ ...toOutputMap(result.scope), deploy: "false" });
+      expect(writes).toEqual([{ outputPath: "changed-files.json", value: `${JSON.stringify(changedFiles)}\n` }]);
+    },
+  );
+
+  it("still deploys when the enrollment checker changes with actual Platform API runtime code", () => {
+    const changedFiles = [bootstrapDbEnrollmentCheck, "deployables/platform-api/src/main.ts"];
+    const { result } = resolveWithGit({ productionRef: productionCommit, changedFiles });
+    expect(result.deploy).toBe(true);
+    expect(result.scope.changedFiles).toEqual(changedFiles);
+  });
+
+  it("still deploys when the apparent enrollment-only diff cannot be corroborated", () => {
+    const changedFiles = [bootstrapDbEnrollmentCheck];
+    const { result } = resolveWithGit({
+      productionRef: productionCommit,
+      changedFiles,
+      losslessDiff: Buffer.from(` ${bootstrapDbEnrollmentCheck}\0`),
+    });
+    expect(result.deploy).toBe(true);
+    expect(result.output).toEqual(toOutputMap(result.scope));
   });
 
   it("still deploys for a real Git path with leading whitespace before the sweep path", () => {

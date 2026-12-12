@@ -1,0 +1,10 @@
+[package]
+name = "chase-sets-identity-founders-cohort-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-bounded-context-runtime = { path = "../../../../../../infrastructure/bounded-context-runtime/native" }
+chase-sets-event-core-postgres-read-model = { path = "../../../../../../infrastructure/event-core-postgres/native-read-model" }
+serde_json = "1"

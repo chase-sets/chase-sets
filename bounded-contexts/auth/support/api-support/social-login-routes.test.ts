@@ -22,6 +22,7 @@ import {
 import { createAuthServicesFake } from "../auth-support/test-support";
 import type { AuthServices } from "../runtime-support/services";
 import { registerSocialLoginRoutes } from "./social-login-routes";
+import { createAdminGoogleWorkspaceSocialLoginHref } from "../route-support/admin-social-login";
 import { socialLoginErrorMessage } from "../route-support/social-login-errors";
 import type { AuthApiEnv } from "./support";
 import type {
@@ -801,13 +802,13 @@ describe("social login routes", () => {
     expect(services.sessions.commandHandler).not.toHaveBeenCalled();
   });
 
-  it("starts admin Google Workspace SSO with a hosted-domain hint", async () => {
+  it("starts Admin Web Google Workspace SSO from the page link with a hosted-domain hint", async () => {
     const services = createServices({
       existingUser: { user_id: "usr_existing", status: "active" },
     });
-    const app = buildApp(services);
+    const app = new Hono<AuthApiEnv>().route("/api/auth", buildApp(services));
 
-    const response = await app.request("/admin/social/google/start?returnTo=/access/accounts");
+    const response = await app.request(createAdminGoogleWorkspaceSocialLoginHref("/access/accounts"));
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("https://provider.test/auth?state=social_token");
@@ -818,7 +819,13 @@ describe("social login routes", () => {
     );
     expect(services.db.query).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO identity_social_login_states"),
-      expect.arrayContaining(["hashed:social_token", "google", "admin", "/access/accounts"]),
+      expect.arrayContaining([
+        "hashed:social_token",
+        "google",
+        "admin",
+        "/access/accounts",
+        { surface: "web", policy: "root", returnTo: "/access/accounts" },
+      ]),
     );
   });
 

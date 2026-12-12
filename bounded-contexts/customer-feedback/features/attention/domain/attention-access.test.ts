@@ -3,8 +3,8 @@ import { canAccessFeedbackAttention, feedbackAttentionExportAllowed } from "../a
 
 describe("feedback attention server access", () => {
   it("keeps viewing separate from mutation, notification, and export gates", () => {
-    const viewer = { permissions: ["support.view"] };
-    const manager = { permissions: ["support.manage"] };
+    const viewer = { permissions: ["support.platform.view"] };
+    const manager = { permissions: ["support.platform.manage"] };
     expect(canAccessFeedbackAttention(viewer, "view")).toBe(true);
     expect(canAccessFeedbackAttention(viewer, "manage")).toBe(false);
     expect(canAccessFeedbackAttention(viewer, "notify")).toBe(false);

@@ -56,6 +56,8 @@ import { suggestDiscoveryItems } from "../../features/search/read-model/suggesti
 import { classifyProtectedSearchTokens } from "../../features/search/domain/protected-search-tokens";
 import { lookupServedSearchSetCodes } from "../../features/search/read-model/queries";
 import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
+import { readRustCategoryDetail, readRustCategoryList } from "./category-list-parity.test-support";
+import { proveListingDetail } from "./listing-detail-parity.test-support";
 
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
@@ -758,6 +760,229 @@ describe("marketplace search", () => {
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
   });
+
+  it.skipIf(process.env.DISCOVERY_LISTING_DETAIL_PARITY_BINARY === undefined)(
+    "matches the mounted public listing detail read with the native fixed query",
+    async () => {
+      await proveListingDetail(process.env.DISCOVERY_LISTING_DETAIL_PARITY_BINARY!, pools.discovery, app);
+    },
+  );
+
+  it("pins the category list query and wire contract against PostgreSQL", async () => {
+    const root = {
+      category_id: "cat_list_root",
+      key: "cards",
+      slug: "trading-cards",
+      name: "Trading Cards",
+      description: "Cards for collectors",
+      status: "active",
+      parent_category_id: null,
+      parent_category: null,
+      display_order: 40,
+      item_count: 4,
+      updated_at: "2026-02-04T00:10:11.123Z",
+    };
+    const child = {
+      ...root,
+      category_id: "cat_list_child",
+      key: "singles",
+      slug: "single-cards",
+      name: "Singles",
+      description: "Individual cards",
+      parent_category_id: root.category_id,
+      parent_category: { categoryId: root.category_id, name: root.name },
+      display_order: 10,
+      item_count: 2,
+    };
+    const archived = {
+      ...child,
+      category_id: "cat_list_archived",
+      key: "old-singles",
+      slug: "old-single-cards",
+      status: "archived",
+      display_order: 20,
+    };
+    const otherArchived = {
+      ...archived,
+      category_id: "cat_list_other_archived",
+      key: "old-decks",
+      slug: "old-decks",
+      parent_category_id: "cat_list_other_root",
+      parent_category: { categoryId: "cat_list_other_root", name: "Decks" },
+      display_order: 30,
+    };
+    for (const row of [
+      root,
+      otherArchived,
+      { ...child, category_id: "cat_list_zero", key: "empty", slug: "empty", display_order: 1, item_count: 0 },
+      {
+        ...child,
+        category_id: "cat_list_negative",
+        key: "negative",
+        slug: "negative",
+        display_order: 2,
+        item_count: -1,
+      },
+      archived,
+      child,
+    ]) {
+      await pools.discovery.query(
+        `INSERT INTO discovery_categories
+          (category_id, key, slug, name, description, status, parent_category_id, parent_category,
+           display_order, item_count, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [
+          row.category_id,
+          row.key,
+          row.slug,
+          row.name,
+          row.description,
+          row.status,
+          row.parent_category_id,
+          row.parent_category,
+          row.display_order,
+          row.item_count,
+          "2026-02-03T19:10:11.123-05:00",
+        ],
+      );
+    }
+
+    for (const [query, items] of [
+      ["", [child, root]],
+      ["?status=&parentCategoryId=", [child, root]],
+      ["?status=active", [child, root]],
+      ["?parentCategoryId=cat_list_root", [child]],
+      ["?status=archived", [archived, otherArchived]],
+      ["?status=archived&parentCategoryId=cat_list_root", [archived]],
+      [
+        "?status=archived&status=active&parentCategoryId=cat_list_root&parentCategoryId=cat_list_other_root",
+        [archived],
+      ],
+      ["?status=&status=archived&parentCategoryId=&parentCategoryId=cat_list_root", [child, root]],
+      ["?status=Active", []],
+      ["?status=%20", []],
+      ["?status=archived&parentCategoryId=cat_list_missing", []],
+      ["?parentCategoryId=%20", []],
+    ] as const) {
+      const response = await app.request(`/api/marketplace/categories${query}`);
+      expect(response.status, query).toBe(200);
+      expect(response.headers.get("content-type"), query).toMatch(/^application\/json(?:;|$)/i);
+      const body: unknown = await response.json();
+      expect(body, query).toEqual({ items, total: items.length, count: items.length });
+      const parityBinary = process.env.DISCOVERY_CATEGORY_LIST_PARITY_BINARY;
+      if (parityBinary !== undefined) {
+        const params = new URLSearchParams(query);
+        const rust = await readRustCategoryList(parityBinary, pools.discovery, {
+          status: params.get("status"),
+          parentCategoryId: params.get("parentCategoryId"),
+        });
+        expect(rust, query).toEqual(body);
+      }
+    }
+  });
+
+  it.skipIf(process.env.DISCOVERY_CATEGORY_DETAIL_PARITY_BINARY === undefined)(
+    "matches native category detail winners and not-found responses against PostgreSQL",
+    async () => {
+      const executable = process.env.DISCOVERY_CATEGORY_DETAIL_PARITY_BINARY;
+      if (!executable) throw new Error("Missing category detail parity executable.");
+      const root = {
+        category_id: "root-id",
+        key: "root",
+        slug: "cards",
+        name: "Cards",
+        description: "Collectibles",
+        status: "active",
+        parent_category_id: null,
+        parent_category: null,
+        display_order: 42,
+        item_count: 5,
+        updated_at: "2026-02-04T00:10:11.123Z",
+      };
+      const child = {
+        ...root,
+        category_id: "cards",
+        key: "singles",
+        slug: "old singles",
+        name: "Singles",
+        parent_category_id: root.category_id,
+        parent_category: { categoryId: root.category_id, name: root.name },
+        status: "archived",
+        display_order: 3,
+        item_count: 2,
+      };
+      const zero = { ...root, category_id: "zero-id", key: "zero", slug: "zero", item_count: 0 };
+      const negative = { ...root, category_id: "negative-id", key: "negative", slug: "negative", item_count: -1 };
+      for (const row of [child, zero, negative, root]) {
+        await pools.discovery.query(
+          `INSERT INTO discovery_categories
+             (category_id, key, slug, name, description, status, parent_category_id, parent_category,
+              display_order, item_count, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            row.category_id,
+            row.key,
+            row.slug,
+            row.name,
+            row.description,
+            row.status,
+            row.parent_category_id,
+            row.parent_category,
+            row.display_order,
+            row.item_count,
+            "2026-02-03T19:10:11.123-05:00",
+          ],
+        );
+      }
+      for (const [kind, from, id, to] of [
+        ["category", "by-old-id", "cards", "stale-slug"],
+        ["category", "by-target", "stale-id", "cards"],
+        ["category", "cards", "negative-id", "negative"],
+        ["category", "root-id", "cards", "old singles"],
+        ["category", "zero", "cards", "old singles"],
+        ["category", "negative-id", "root-id", "cards"],
+        ["item", "not-category", "root-id", "cards"],
+      ]) {
+        await pools.discovery.query(
+          "INSERT INTO discovery_slug_redirects (entity_kind, slug, entity_id, target_slug) VALUES ($1,$2,$3,$4)",
+          [kind, from, id, to],
+        );
+      }
+      const cases = [
+        ["cards", root],
+        ["root-id", root],
+        ["old%20singles", child],
+        ["by-old-id", child],
+        ["by-target", root],
+        ["zero", null],
+        ["negative-id", null],
+        ["missing", null],
+        ["not-category", null],
+        ["Cards", null],
+        ["%20cards", null],
+      ] as const;
+      let compared = 0;
+      for (const [segment, expected] of cases) {
+        const response = await app.request(`/api/marketplace/categories/${segment}`);
+        expect(response.headers.get("location"), segment).toBeNull();
+        const wire = {
+          status: response.status,
+          contentType: response.headers.get("content-type"),
+          body: await response.json(),
+        };
+        expect(wire, segment).toEqual({
+          status: expected ? 200 : 404,
+          contentType: "application/json",
+          body: expected ?? { error: { code: "not_found", message: "Category not found." } },
+        });
+        expect(await readRustCategoryDetail(executable, pools.discovery, decodeURIComponent(segment)), segment).toEqual(
+          wire,
+        );
+        compared++;
+      }
+      expect(compared).toBe(cases.length);
+    },
+  );
 
   it("pins exact cross-tier relevance order against PostgreSQL", async () => {
     await seedSearchIndexRegressionFixture();

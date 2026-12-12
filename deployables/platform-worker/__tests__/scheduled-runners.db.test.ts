@@ -32,8 +32,9 @@ import { createWorkerHost, type WorkerHostRuntime, type WorkerRunner } from "@ch
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getPlatformWorkerContextsForRuntimeProfile } from "../src/config";
 import { workerContextRegistry } from "../src/context-registry";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
-import { createSupportEvidenceCleanupHostPort, type RegisteredScheduledRunnerConfig } from "../src/scheduled-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
+import type { RegisteredScheduledRunnerConfig } from "./scheduled-job-test-support";
+import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { createRegisteredScheduledRunners } from "./scheduled-job-test-support";
 import { createInventoryProductResolutionMaintenanceRunners } from "@chase-sets/inventory/server";
 import {
@@ -191,7 +192,7 @@ describeDatabase("registered platform-worker scheduled runners", () => {
       // Real-registry composition: the worker states the Ordering
       // cleanup-authority capability explicitly as not-mounted (#7222).
       inventoryCleanupAuthority: { kind: "not-mounted" },
-      channelSaleRecorder: createPlatformChannelSaleRecorder(pools.inventory),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory),
       searchEmbeddingConfig: scheduledRunnerConfig.discoverySearchEmbeddings,
       ...overrides,
     };
