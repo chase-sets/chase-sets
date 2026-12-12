@@ -124,23 +124,25 @@ fn transaction_binds_match_js_without_numeric_equality_fallback() {
         aliases: false,
     };
     let mut option = oracle_plan("catalog.dimension.option-added");
-    pass.mutate(&option).unwrap();
-    pass.mutate(&oracle_plan("catalog.product-contents.resolved"))
-        .unwrap();
-    assert_eq!(
-        pass.tx.numbers,
-        [json!(1), json!(1), json!(0), json!(0.2), json!(0.65)]
-    );
     let set_value = |option: &mut Plan, value| {
         let Write::UpsertOption { numeric_value, .. } = &mut option.write else {
             unreachable!()
         };
-        *numeric_value = Some(value);
+        *numeric_value = value;
     };
-    set_value(&mut option, -0.0);
-    pass.mutate(&option).unwrap();
-    assert_eq!(pass.tx.numbers.last(), Some(&json!(0)));
-    set_value(&mut option, f64::NAN);
+    for value in [None, Some(1.0), Some(-0.0)] {
+        set_value(&mut option, value);
+        pass.mutate(&option).unwrap();
+    }
+    assert_eq!(pass.tx.numbers, [Value::Null, json!(1), json!(0)]);
+    pass.tx.numbers.clear();
+    pass.mutate(&oracle_plan("catalog.product-contents.resolved"))
+        .unwrap();
+    assert_eq!(
+        pass.tx.numbers,
+        [json!(1), json!(0), json!(0.2), json!(0.65)]
+    );
+    set_value(&mut option, Some(f64::NAN));
     assert_eq!(pass.mutate(&option), Err(Error::InvalidNumber));
 }
 
