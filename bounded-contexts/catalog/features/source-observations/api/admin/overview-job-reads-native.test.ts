@@ -5,8 +5,17 @@ import {
   executeMatchedJobRead,
   fixtureDatabase,
   jobReadParityConfig,
+  nativeJobRead,
 } from "./overview-job-reads-db-parity.test-support";
-import { canonicalJobRead, jobReadCases, readIncumbent } from "./overview-job-reads-native.test-support";
+import {
+  canonicalJobRead,
+  detailInput,
+  jobDetailCases,
+  jobDetailRows,
+  jobReadCases,
+  readIncumbent,
+  readIncumbentDetailWithCapability,
+} from "./overview-job-reads-native.test-support";
 
 const binary = process.env.CATALOG_OVERVIEW_JOB_READS_PARITY_BINARY;
 
@@ -57,6 +66,23 @@ it("only executes the incumbent SELECT after the entire Rust statement and typed
   expect(execute).toHaveBeenCalledExactlyOnceWith(statement);
 });
 
+it("cannot execute a detail plan for a different ID or different SELECT", async () => {
+  const id = "detail/%+";
+  const { statement } = await readIncumbentDetailWithCapability(detailInput(id, false), []);
+  expect(statement.values).toStrictEqual([id]);
+  const execute = vi.fn(async () => []);
+  for (const mismatch of [
+    { ...statement, values: ["detail/%2B"] },
+    { ...statement, values: [id, "extra"] },
+    { ...statement, sql: statement.sql.replace("WHERE job_id = $1", "WHERE job_id LIKE $1") },
+  ]) {
+    await expect(executeMatchedJobRead(mismatch, statement, execute)).rejects.toThrow("different SQL or bindings");
+  }
+  expect(execute).not.toHaveBeenCalled();
+  await expect(executeMatchedJobRead(statement, statement, execute)).resolves.toEqual([]);
+  expect(execute).toHaveBeenCalledExactlyOnceWith(statement);
+});
+
 it("uses the incumbent Catalog job store and serializer for active and recent reads", async () => {
   const [recent, active, complete, empty] = await Promise.all(jobReadCases.map(readIncumbent));
   expect(recent?.statement.values).toEqual([
@@ -96,4 +122,25 @@ it.skipIf(binary === undefined)("matches Rust scoped SELECTs, typed bindings and
   ) as Parameters<typeof canonicalJobRead>[0][];
   const expected = await Promise.all(jobReadCases.map(readIncumbent));
   expect(result.map(canonicalJobRead)).toStrictEqual(expected.map(canonicalJobRead));
+});
+
+it.skipIf(binary === undefined)("checks the exact by-ID cases without opening PostgreSQL", async () => {
+  if (!binary || !isAbsolute(binary))
+    throw new Error("Expected an absolute Catalog overview job reads parity binary path.");
+  for (const [id, extensions, exists, status] of jobDetailCases) {
+    const input = detailInput(id, extensions);
+    const rows = jobDetailRows.filter(({ job_id }) => job_id === id);
+    expect(rows, id).toHaveLength(exists ? 1 : 0);
+    const incumbent = await readIncumbentDetailWithCapability(input, rows);
+    const plan = nativeJobRead(binary, { ...input, rows: [] });
+    const admitted = await executeMatchedJobRead(plan.statement, incumbent.statement, async () => rows);
+    const native = nativeJobRead(binary, { ...input, rows: admitted });
+    expect(native.statement).toEqual(plan.statement);
+    expect(native.body, id).toStrictEqual(canonicalJobRead(incumbent).body);
+    if (status === null) {
+      expect(incumbent.body, id).toBeNull();
+    } else {
+      expect(incumbent.body).toMatchObject({ jobId: id, operatorStatus: status });
+    }
+  }
 });

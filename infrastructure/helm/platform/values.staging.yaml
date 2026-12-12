@@ -188,7 +188,7 @@ components:
         memory: "512Mi"
       limits:
         cpu: "1"
-        memory: "1Gi"
+        memory: "1536Mi"
     rollout:
       enabled: true
       revisionHistoryLimit: 5

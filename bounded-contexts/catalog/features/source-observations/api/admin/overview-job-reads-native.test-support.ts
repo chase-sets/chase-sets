@@ -82,11 +82,68 @@ export const jobReadCases = [
 export type Statement = { sql: string; values: readonly unknown[] };
 export type JobReadFixture = (typeof jobReadCases)[number];
 
+export const jobDetailRows = [
+  ...jobReadCases[0].rows,
+  row("detail/%+"),
+  row("owned-sync-parent", { job_kind: "catalog-sync-scope", payload: { scope: {} } }),
+  row("set-names", {
+    job_kind: "extension-set-names",
+    payload: { action: "import", scope: { execution: "extension-set-names", setName: "  Trim only this  " } },
+  }),
+] as const;
+
+export const jobDetailCases = [
+  ["detail/%+", false, true, "queued"],
+  ["legacy-json", false, true, "queued"],
+  ["stale", false, true, "stale"],
+  ["extension", true, true, "running"],
+  ["set-names", true, true, "queued"],
+  ["extension", false, true, null],
+  ["set-names", false, true, null],
+  ["owned-sync-parent", true, true, null],
+  ["foreign-tenant", true, true, null],
+  ["foreign-account", true, true, null],
+  ["foreign-actor", true, true, null],
+  ["missing-owner", true, true, null],
+  ["absent", true, false, null],
+] as const;
+
+export function detailInput(jobId: string, extensions: boolean) {
+  return { active: false, extensions, owner, nowMs: fixturesAt, jobId };
+}
+
 export function readIncumbent(input: JobReadFixture) {
   return readIncumbentWithCapability(input);
 }
 
 export async function readIncumbentWithCapability(input: JobReadFixture, database?: PgQueryable) {
+  return withIncumbentRead(input.rows, input.extensions, database, async (services) => {
+    const { listActiveIntegrationJobSnapshot, listRecentIntegrationJobs } = services;
+    if (input.active && !listActiveIntegrationJobSnapshot) {
+      throw new Error("Missing incumbent active-snapshot service.");
+    }
+    return input.active && listActiveIntegrationJobSnapshot
+      ? listActiveIntegrationJobSnapshot({ context })
+      : listRecentIntegrationJobs({ context });
+  });
+}
+
+export function readIncumbentDetailWithCapability(
+  input: ReturnType<typeof detailInput>,
+  rows: readonly Record<string, unknown>[],
+  database?: PgQueryable,
+) {
+  return withIncumbentRead(rows, input.extensions, database, (services) =>
+    services.getIntegrationJob(input.jobId, context),
+  );
+}
+
+async function withIncumbentRead<T>(
+  rows: readonly Record<string, unknown>[],
+  extensions: boolean,
+  database: PgQueryable | undefined,
+  read: (services: ReturnType<typeof createSourceObservationIntegrationJobRuntime>["services"]) => Promise<T>,
+) {
   let statement: Statement | undefined;
   const integrationJobStore = createPostgresDurableJobStore<
     SourceObservationIntegrationJobPayload,
@@ -99,7 +156,7 @@ export async function readIncumbentWithCapability(input: JobReadFixture, databas
         if (statement) throw new Error("Expected one durable-job SELECT.");
         statement = { sql, values };
         if (database) return database.query<Row>(sql, values);
-        return { rows: Array.from(input.rows) as unknown as Row[] };
+        return { rows: Array.from(rows) as unknown as Row[] };
       },
     },
     {
@@ -115,16 +172,9 @@ export async function readIncumbentWithCapability(input: JobReadFixture, databas
     promotionReapply: {},
     scopeSyncState: {},
     providerImport: {},
-    setNames: input.extensions ? {} : undefined,
+    setNames: extensions ? {} : undefined,
   } as unknown as SourceObservationIntegrationJobRuntimeDeps);
-  const { listActiveIntegrationJobSnapshot, listRecentIntegrationJobs } = services;
-  if (input.active && !listActiveIntegrationJobSnapshot) {
-    throw new Error("Missing incumbent active-snapshot service.");
-  }
-  const body =
-    input.active && listActiveIntegrationJobSnapshot
-      ? await listActiveIntegrationJobSnapshot({ context })
-      : await listRecentIntegrationJobs({ context });
+  const body = await read(services);
   if (!statement) throw new Error("Missing incumbent durable-job SELECT.");
   return { statement, body };
 }
