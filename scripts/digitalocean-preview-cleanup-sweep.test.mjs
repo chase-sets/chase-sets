@@ -41,6 +41,15 @@ import {
   selectPreviewStateTargets,
 } from "./digitalocean-preview-cleanup-sweep.mjs";
 
+// Exact stdout of `terraform state pull` (1.14.0 through 1.17.3) when the
+// remote backend holds no state object.
+const TERRAFORM_ABSENT_STATE_PULL =
+  '{\n  "version": 4,\n  "terraform_version": "1.17.3",\n  "serial": 0,\n  "lineage": "",\n  "outputs": {},\n  "resources": [],\n  "check_results": null\n}\n\n';
+
+function absentStatePlaceholder(overrides) {
+  return JSON.stringify({ ...JSON.parse(TERRAFORM_ABSENT_STATE_PULL), ...overrides });
+}
+
 function syntheticDatabaseState(attributes, instance = {}) {
   return JSON.stringify({
     version: 4,
@@ -706,6 +715,100 @@ describe("digitalocean-preview-cleanup-sweep", () => {
     expect(record.result).toBe("success");
     expect(record.action).toBe("already-managed");
     expect(commands).toEqual([["terraform", [expect.stringMatching(/^-chdir=/), "state", "pull"]]]);
+  });
+
+  it("admits Terraform's absent-state placeholder through the exact absence proof and destroys nothing", async () => {
+    const options = databaseFixture(12411);
+    const directory = options.terraformDirectory;
+    const commands = [];
+    const dependencies = {
+      readBackend: async () => syntheticBackend(12411),
+      listDatabaseClusters: async () => [{ id: "synthetic-staging", name: "chase-sets-staging-postgres" }],
+      commandOutput: async (command, args) => {
+        commands.push([command, args]);
+        if (command === "aws") return JSON.stringify(missingStateObject(12411));
+        if (args[1] === "plan") {
+          await writeFile(args.at(-1).slice("-out=".length), "synthetic empty plan");
+          return "";
+        }
+        if (args[1] === "show") return JSON.stringify({ format_version: "1.2", complete: true, errored: false });
+        if (args[1] === "apply") return "";
+        return TERRAFORM_ABSENT_STATE_PULL;
+      },
+    };
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, dependencies);
+    expect(record).toMatchObject({ result: "success", action: "skipped", selectedCluster: null, errors: [] });
+    expect(commands.map(([command, args]) => [command, args.slice(0, 3)])).toEqual([
+      ["terraform", [`-chdir=${directory}`, "state", "pull"]],
+      ["aws", ["s3api", "list-objects-v2", "--bucket"]],
+    ]);
+    expect(commands[1][1]).toContain("platform/previews/pr-12411.tfstate");
+    expect(commands.some(([, args]) => args.includes("import"))).toBe(false);
+
+    expect(await applyPreviewDestroyPlan(options, dependencies)).toBeNull();
+    expect(commands.slice(2).map(([command, args]) => [command, args[1]])).toEqual([
+      ["terraform", "state"],
+      ["aws", "list-objects-v2"],
+      ["terraform", "plan"],
+      ["terraform", "show"],
+      ["terraform", "state"],
+      ["aws", "list-objects-v2"],
+      ["terraform", "apply"],
+    ]);
+    expect(await readdir(directory)).toEqual(["proof"]);
+  });
+
+  it("refuses Terraform's absent-state placeholder when the state key is present", async () => {
+    const options = databaseFixture(12411);
+    const commandOutput = vi.fn(async (command) =>
+      command === "terraform"
+        ? TERRAFORM_ABSENT_STATE_PULL
+        : JSON.stringify({
+            ...missingStateObject(12411),
+            KeyCount: 1,
+            Contents: [{ Key: "platform/previews/pr-12411.tfstate", Size: 146 }],
+          }),
+    );
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+      readBackend: async () => syntheticBackend(12411),
+      listDatabaseClusters: async () => [],
+      commandOutput,
+    });
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: ["Preview Terraform database binding could not be verified (absence-proof)."],
+    });
+    expect(commandOutput.mock.calls.map(([command]) => command)).toEqual(["terraform", "aws"]);
+    expect(await readdir(options.runnerTemp)).toEqual([]);
+  });
+
+  it.each([
+    ["a nonzero serial", absentStatePlaceholder({ serial: 1 })],
+    [
+      "a resource",
+      absentStatePlaceholder({ resources: [{ mode: "managed", type: "null_resource", name: "x", instances: [] }] }),
+    ],
+    ["an output", absentStatePlaceholder({ outputs: { synthetic: { value: "x", type: "string" } } })],
+    ["check results", absentStatePlaceholder({ check_results: [] })],
+    ["an unknown key", absentStatePlaceholder({ synthetic: true })],
+    ["another state version", absentStatePlaceholder({ version: 3 })],
+    ["no Terraform version", absentStatePlaceholder({ terraform_version: "" })],
+  ])("does not treat a lineage-free state with %s as absence", async (_label, output) => {
+    const options = databaseFixture(41);
+    const commandOutput = vi.fn(async () => output);
+    const record = await importPreviewDatabaseClusterIntoTerraformState(options, {
+      readBackend: async () => syntheticBackend(41),
+      listDatabaseClusters: async () => [],
+      commandOutput,
+    });
+    expect(record).toMatchObject({
+      result: "failure",
+      action: "not-evaluated",
+      errors: ["Preview Terraform database binding could not be verified (state-binding)."],
+    });
+    expect(commandOutput.mock.calls.map(([command]) => command)).toEqual(["terraform"]);
+    expect(await readdir(options.runnerTemp)).toEqual([]);
   });
 
   it("admits verified no state and no live candidate without import", async () => {
