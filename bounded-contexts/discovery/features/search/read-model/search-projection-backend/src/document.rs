@@ -1,14 +1,13 @@
 //! Inputs are rows from one refresh, not an event or a cross-item cache.
 
 use indexmap::IndexSet;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     Text, aliases, embedding,
     envelope::{Decoded, array},
     fields,
-    localized::{stringify, values},
+    localized::{stringify, translations},
     search_text::{fold, join, simple, terms, unique},
 };
 pub use crate::{
@@ -16,68 +15,74 @@ pub use crate::{
     references::ReferenceRow,
 };
 
-#[derive(Deserialize)]
-pub struct ItemRow {
-    pub catalog_item_id: String,
-    pub slug: String,
-    pub language_code: String,
-    pub title_i18n: Value,
-    pub title: String,
-    pub subtitle_i18n: Value,
-    pub subtitle: Option<String>,
-    pub display_badges: Value,
-    pub description_i18n: Value,
-    pub description: String,
-    pub blueprint_id: Option<String>,
-    pub status: String,
-    pub field_values: Vec<FieldValue>,
-    pub category_ids: Value,
-    pub tags: Value,
-    pub image_urls: Value,
-    pub product_asset_sets: Value,
-    pub image_fallback: Value,
-    pub resolved_aliases: Value,
-    pub updated_at: String,
+named_row! {
+    pub struct ItemRow {
+        pub catalog_item_id: String,
+        pub slug: String,
+        pub language_code: String,
+        pub title_i18n: Value,
+        pub title: String,
+        pub subtitle_i18n: Value,
+        pub subtitle: Option<String>,
+        pub display_badges: Value,
+        pub description_i18n: Value,
+        pub description: String,
+        pub blueprint_id: Option<String>,
+        pub status: String,
+        pub field_values: Vec<FieldValue>,
+        pub category_ids: Value,
+        pub tags: Value,
+        pub image_urls: Value,
+        pub product_asset_sets: Value,
+        pub image_fallback: Value,
+        pub resolved_aliases: Value,
+        pub updated_at: String,
+    }
 }
 
-#[derive(Deserialize)]
-pub struct Blueprint {
-    pub id: String,
-    pub name: String,
+named_row! {
+    pub struct Blueprint {
+        pub id: String,
+        pub name: String,
+    }
 }
 
-#[derive(Deserialize)]
-pub struct ActiveCategory {
-    pub category_id: String,
-    pub name: String,
-    pub slug: String,
+named_row! {
+    pub struct ActiveCategory {
+        pub category_id: String,
+        pub name: String,
+        pub slug: String,
+    }
 }
 
-#[derive(Deserialize)]
-pub struct Mirrors {
-    pub blueprints: Vec<Blueprint>,
-    pub categories: Vec<ActiveCategory>,
-    pub fields: Vec<FieldRow>,
-    pub references: Vec<ReferenceRow>,
-    /// Active options in the order returned by the blueprint rule join.
-    pub dimensions: Vec<DimensionOption>,
+named_row! {
+    /// Supply active dimension options in the order returned by the blueprint rule join.
+    pub struct Mirrors {
+        pub blueprints: Vec<Blueprint>,
+        pub categories: Vec<ActiveCategory>,
+        pub fields: Vec<FieldRow>,
+        pub references: Vec<ReferenceRow>,
+        pub dimensions: Vec<DimensionOption>,
+    }
 }
 
-#[derive(Default, Deserialize)]
-pub struct ContentText {
-    pub content_search_text: String,
-    pub content_search_text_simple: String,
+named_row! {
+    #[derive(Default)]
+    pub struct ContentText {
+        pub content_search_text: String,
+        pub content_search_text_simple: String,
+    }
 }
 
-fn localized(map: &Value) -> impl Iterator<Item = &str> {
-    values(&map["values"]).into_iter().filter_map(Value::as_str)
+fn localized(map: &Value) -> Decoded<impl Iterator<Item = &str>> {
+    Ok(translations(map)?.into_iter().filter_map(Value::as_str))
 }
 
 /// Both upsert and contained-item refresh bind this pair; line weight is
 /// stored separately and never multiplies a container's document tokens.
-pub fn content_text(item: Option<&ItemRow>) -> ContentText {
+pub fn content_text(item: Option<&ItemRow>) -> Decoded<ContentText> {
     let Some(item) = item.filter(|i| i.status == "active") else {
-        return ContentText::default();
+        return Ok(ContentText::default());
     };
     let text = unique(
         [
@@ -85,14 +90,14 @@ pub fn content_text(item: Option<&ItemRow>) -> ContentText {
             item.subtitle.as_deref().unwrap_or_default(),
         ]
         .into_iter()
-        .chain(localized(&item.title_i18n))
-        .chain(localized(&item.subtitle_i18n)),
+        .chain(localized(&item.title_i18n)?)
+        .chain(localized(&item.subtitle_i18n)?),
     );
     let english = fold(&text);
-    ContentText {
+    Ok(ContentText {
         content_search_text_simple: simple(&english),
         content_search_text: english,
-    }
+    })
 }
 
 /// JSON binds are already serialized. Direct scalar binds (including the
@@ -171,9 +176,9 @@ impl Mirrors {
         };
         let fields = fields::build(&i.field_values, &self.fields, &self.references)?;
         let tags = strings(&i.tags);
-        let localized = [&i.title_i18n, &i.subtitle_i18n, &i.description_i18n]
-            .into_iter()
-            .flat_map(localized)
+        let localized = localized(&i.title_i18n)?
+            .chain(localized(&i.subtitle_i18n)?)
+            .chain(localized(&i.description_i18n)?)
             .collect::<Vec<_>>()
             .join(" ");
         let body = std::iter::once(localized.as_str())

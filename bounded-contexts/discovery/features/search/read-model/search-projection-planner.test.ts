@@ -132,6 +132,7 @@ const cases: [string, string, Record<string, unknown>][] = [
   ["dimension.created", other, { dimensionId: "dim", name: "Size", valueKind: null }],
   ["dimension.revised", dimension, { dimensionId: "ignored", valueKind: "numeric" }],
   ["dimension.option-added", dimension, { optionId: "x", code: null, displayOrder: null, status: null }],
+  ["dimension.option-added", dimension, { optionId: "y", numericValue: 1 }],
   [
     "dimension.option-revised",
     dimension,

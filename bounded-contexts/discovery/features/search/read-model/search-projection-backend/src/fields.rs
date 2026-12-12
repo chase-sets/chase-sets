@@ -1,43 +1,45 @@
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     DecodeError::InvalidPayload,
     envelope::{Decoded, truthy},
-    localized::{js_string, trim_subtitle as trim, values},
+    localized::{js_string, translations, trim_subtitle as trim},
     references::{Expansion, ReferenceRow, reference_id},
 };
 
-#[derive(Deserialize)]
-pub struct FieldRow {
-    pub field_id: String,
-    pub key: String,
-    pub name: String,
-    pub value_type: String,
-    pub filterable: bool,
+named_row! {
+    pub struct FieldRow {
+        pub field_id: String,
+        pub key: String,
+        pub name: String,
+        pub value_type: String,
+        pub filterable: bool,
+    }
 }
 
-#[derive(Deserialize)]
-pub struct FieldValue {
-    #[serde(rename = "fieldId")]
-    pub field_id: String,
-    #[serde(default)]
-    pub value: Value,
+named_row! {
+    pub struct FieldValue {
+        #[serde(rename = "fieldId")]
+        pub field_id: String,
+        #[serde(default)]
+        pub value: Value,
+    }
 }
 
-#[derive(Deserialize)]
-pub struct DimensionOption {
-    pub dimension_id: String,
-    pub dimension_name: String,
-    pub value_kind: String,
-    pub option_id: String,
-    pub option_label: String,
-    pub blueprint_display_order: i32,
-    pub option_display_order: i32,
-    pub numeric_value: Value,
+named_row! {
+    pub struct DimensionOption {
+        pub dimension_id: String,
+        pub dimension_name: String,
+        pub value_kind: String,
+        pub option_id: String,
+        pub option_label: String,
+        pub blueprint_display_order: i32,
+        pub option_display_order: i32,
+        pub numeric_value: Value,
+    }
 }
 
 impl DimensionOption {
@@ -154,10 +156,11 @@ fn searchable(value: &Value) -> Decoded<Vec<String>> {
         return Ok(vec![]);
     }
     if let Some(map) = value.get("values") {
+        let entries = translations(value)?;
         if !map.is_array() && !map.is_object() {
             return Err(InvalidPayload("field.values"));
         }
-        return values(map)
+        return entries
             .into_iter()
             .filter(|v| truthy(v))
             .map(|v| {

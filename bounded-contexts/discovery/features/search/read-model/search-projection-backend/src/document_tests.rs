@@ -1,4 +1,5 @@
 use super::*;
+use serde::Deserialize;
 
 const ORACLE: &str = include_str!("../document-binds.ndjson");
 
@@ -66,11 +67,11 @@ fn actual_typescript_refresh_binds_including_json_bytes() {
             let child = children
                 .iter()
                 .find(|child| child.catalog_item_id == line.contained_item);
-            let text = content_text(child);
+            let text = content_text(child).unwrap();
             writes.push(json!([
                 "contents",
                 line.contained_item,
-                line.weight,
+                crate::tests::js_number(line.weight),
                 text.content_search_text,
                 text.content_search_text_simple
             ]));
@@ -101,14 +102,109 @@ fn actual_typescript_refresh_binds_including_json_bytes() {
             let expected = expected.as_array().unwrap();
             assert_eq!(actual.len(), expected.len());
             for (index, (a, b)) in actual.iter().zip(expected).enumerate() {
-                if a.is_number() && b.is_number() {
-                    assert_eq!(a.as_f64(), b.as_f64());
-                } else {
-                    assert_eq!(a, b, "case {case}, {} bind {index}", actual[0]);
-                }
+                assert_eq!(a, b, "case {case}, {} bind {index}", actual[0]);
             }
         }
     }
+}
+
+#[test]
+fn mirror_rows_require_named_properties() {
+    assert!(Blueprint::deserialize(json!(["id", "name"])).is_err());
+    fn refuses<T: serde::de::DeserializeOwned>(row: Value) {
+        assert!(serde_json::from_value::<T>(row).is_err());
+    }
+    refuses::<Mirrors>(json!([[], [], [], [], []]));
+    refuses::<Blueprint>(json!(["id", "name"]));
+    refuses::<ActiveCategory>(json!(["id", "name", "slug"]));
+    refuses::<FieldRow>(json!(["id", "key", "name", "string", true]));
+    refuses::<FieldValue>(json!(["id", "value"]));
+    refuses::<ReferenceRow>(json!(["id", "type", "key", "name", {}, []]));
+    refuses::<DimensionOption>(json!(["id", "name", "numeric", "opt", "label", 0, 1, 2]));
+    refuses::<ContentText>(json!(["text", "simple"]));
+    refuses::<ItemRow>(json!([
+        "id",
+        "slug",
+        "en",
+        null,
+        "title",
+        null,
+        null,
+        [],
+        null,
+        "description",
+        null,
+        "active",
+        [],
+        [],
+        [],
+        [],
+        [],
+        null,
+        {},
+        "now"
+    ]));
+    let item: Value = serde_json::from_str(ORACLE.lines().nth(1).unwrap()).unwrap();
+    let mut row = item["item"].clone();
+    row["field_values"] = json!([["id", "value"]]);
+    refuses::<ItemRow>(row);
+}
+
+#[test]
+fn integral_dimension_values_are_serialized_as_js_numbers() {
+    let mut lines = ORACLE.lines();
+    let mut mirrors: Mirrors = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let fixture: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let item: ItemRow = serde_json::from_value(fixture["item"].clone()).unwrap();
+    mirrors.dimensions[0].numeric_value = json!("1.00");
+    mirrors.dimensions[1].numeric_value = json!(-0.0);
+    let document = mirrors.document(Some(&item), &[], true).unwrap().unwrap();
+    let filters: Value = serde_json::from_str(&document.dimension_filter_values).unwrap();
+    assert_eq!(filters[0]["numericValue"], json!(1));
+    assert_eq!(filters[1]["numericValue"], json!(0));
+}
+
+#[test]
+fn inherited_locale_cannot_supply_document_or_facet_text() {
+    let mut lines = ORACLE.lines();
+    let mirrors: Mirrors = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let fixture: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let mut item: ItemRow = serde_json::from_value(fixture["item"].clone()).unwrap();
+    for (key, values) in [
+        ("constructor", json!({"fr":"first"})),
+        ("charAt", json!("abc")),
+        ("map", json!(["first"])),
+        ("toFixed", json!(1)),
+    ] {
+        let map = json!({"defaultLocale":key, "values":values});
+        item.title_i18n = map.clone();
+        assert!(matches!(
+            content_text(Some(&item)),
+            Err(crate::DecodeError::InvalidPayload("defaultLocale"))
+        ));
+        assert!(matches!(
+            mirrors.document(Some(&item), &[], true),
+            Err(crate::DecodeError::InvalidPayload("defaultLocale"))
+        ));
+        item.title_i18n = fixture["item"]["title_i18n"].clone();
+        item.field_values = vec![FieldValue {
+            field_id: "text".into(),
+            value: map,
+        }];
+        assert!(matches!(
+            mirrors.document(Some(&item), &[], true),
+            Err(crate::DecodeError::InvalidPayload("defaultLocale"))
+        ));
+        item.field_values.clear();
+    }
+    item.title_i18n = json!({"defaultLocale":"constructor","values":{"en":"English"}});
+    item.field_values = vec![FieldValue {
+        field_id: "text".into(),
+        value: json!({"defaultLocale":"constructor","values":{"constructor":"own"}}),
+    }];
+    let document = mirrors.document(Some(&item), &[], true).unwrap().unwrap();
+    assert_eq!(document.field_values_text, "own");
+    assert!(document.english[2].contains("English"));
 }
 
 #[test]
@@ -120,6 +216,6 @@ fn archived_or_missing_sources_never_supply_an_upsert() {
     item.status = "archived".into();
     for source in [Some(&item), None] {
         assert!(mirrors.document(source, &[], true).unwrap().is_none());
-        assert!(content_text(source).content_search_text.is_empty());
+        assert!(content_text(source).unwrap().content_search_text.is_empty());
     }
 }

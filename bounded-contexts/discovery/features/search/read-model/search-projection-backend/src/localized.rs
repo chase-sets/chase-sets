@@ -66,11 +66,19 @@ pub(crate) fn entries(value: &Value) -> Vec<(&String, &Value)> {
     entries
 }
 
-pub(crate) fn values(value: &Value) -> Vec<&Value> {
-    match value {
-        Value::Array(a) => a.iter().collect(),
-        _ => entries(value).into_iter().map(|(_, v)| v).collect(),
+// Document builders enumerate all translations, but must not silently use
+// their first entry when the planner would refuse the designated default.
+pub(crate) fn translations(map: &Value) -> Decoded<Vec<&Value>> {
+    let values = &map["values"];
+    if let Some(locale) = map.get("defaultLocale")
+        && values["en"].is_null()
+    {
+        default_key(values, locale)?;
     }
+    Ok(match values {
+        Value::Array(a) => a.iter().collect(),
+        _ => entries(values).into_iter().map(|(_, v)| v).collect(),
+    })
 }
 
 // JSON.stringify at the SQL boundary: array-index keys precede the other
@@ -101,16 +109,139 @@ fn nested_object_order_and_number_spelling() {
     assert_eq!(stringify(&v), r#"{"z":[{"2":0,"9":1e-7,"a":1}],"01":true}"#);
 }
 
+// JS property lookup precedes Object.values fallback. Even malformed values
+// containers can select a prototype member rather than their first entry.
+fn inherited(values: &Value, key: &str) -> bool {
+    if matches!(
+        key,
+        "__defineGetter__"
+            | "__defineSetter__"
+            | "__lookupGetter__"
+            | "__lookupSetter__"
+            | "__proto__"
+            | "constructor"
+            | "hasOwnProperty"
+            | "isPrototypeOf"
+            | "propertyIsEnumerable"
+            | "toLocaleString"
+            | "toString"
+            | "valueOf"
+    ) {
+        return true;
+    }
+    match values {
+        Value::String(_) => matches!(
+            key,
+            "anchor"
+                | "at"
+                | "big"
+                | "blink"
+                | "bold"
+                | "charAt"
+                | "charCodeAt"
+                | "codePointAt"
+                | "concat"
+                | "endsWith"
+                | "fixed"
+                | "fontcolor"
+                | "fontsize"
+                | "includes"
+                | "indexOf"
+                | "isWellFormed"
+                | "italics"
+                | "lastIndexOf"
+                | "link"
+                | "localeCompare"
+                | "match"
+                | "matchAll"
+                | "normalize"
+                | "padEnd"
+                | "padStart"
+                | "repeat"
+                | "replace"
+                | "replaceAll"
+                | "search"
+                | "slice"
+                | "small"
+                | "split"
+                | "startsWith"
+                | "strike"
+                | "sub"
+                | "substr"
+                | "substring"
+                | "sup"
+                | "toLocaleLowerCase"
+                | "toLocaleUpperCase"
+                | "toLowerCase"
+                | "toUpperCase"
+                | "toWellFormed"
+                | "trim"
+                | "trimEnd"
+                | "trimLeft"
+                | "trimRight"
+                | "trimStart"
+        ),
+        Value::Array(_) => matches!(
+            key,
+            "at" | "concat"
+                | "copyWithin"
+                | "entries"
+                | "every"
+                | "fill"
+                | "filter"
+                | "find"
+                | "findIndex"
+                | "findLast"
+                | "findLastIndex"
+                | "flat"
+                | "flatMap"
+                | "forEach"
+                | "includes"
+                | "indexOf"
+                | "join"
+                | "keys"
+                | "lastIndexOf"
+                | "map"
+                | "pop"
+                | "push"
+                | "reduce"
+                | "reduceRight"
+                | "reverse"
+                | "shift"
+                | "slice"
+                | "some"
+                | "sort"
+                | "splice"
+                | "toReversed"
+                | "toSorted"
+                | "toSpliced"
+                | "unshift"
+                | "values"
+                | "with"
+        ),
+        Value::Number(_) => matches!(key, "toExponential" | "toFixed" | "toPrecision"),
+        _ => false,
+    }
+}
+
+fn default_key(values: &Value, locale: &Value) -> Decoded<String> {
+    let key = if locale.is_null() {
+        "null".into()
+    } else {
+        js_string(locale)?
+    };
+    if !values.is_null() && values.get(&key).is_none() && inherited(values, &key) {
+        return Err(InvalidPayload("defaultLocale"));
+    }
+    Ok(key)
+}
+
 fn resolve(values: &Value, locale: &Value) -> Decoded<String> {
     let english = &values["en"];
     let selected = if !english.is_null() {
         english
     } else {
-        let key = if locale.is_null() {
-            "null".into()
-        } else {
-            js_string(locale)?
-        };
+        let key = default_key(values, locale)?;
         // With an unchecked string in place of a map, indexed access and
         // Object.values both expose UTF-16 code units, not code points.
         if let Value::String(s) = values {
@@ -142,25 +273,6 @@ fn resolve(values: &Value, locale: &Value) -> Decoded<String> {
             Value::Bool(_) | Value::Number(_) => (None, None),
             _ => return Err(InvalidPayload("values")),
         };
-        if preferred.is_none()
-            && matches!(
-                key.as_str(),
-                "__proto__"
-                    | "constructor"
-                    | "toString"
-                    | "valueOf"
-                    | "hasOwnProperty"
-                    | "toLocaleString"
-                    | "isPrototypeOf"
-                    | "propertyIsEnumerable"
-                    | "__defineGetter__"
-                    | "__defineSetter__"
-                    | "__lookupGetter__"
-                    | "__lookupSetter__"
-            )
-        {
-            return Err(InvalidPayload("defaultLocale"));
-        }
         preferred
             .filter(|v| !v.is_null())
             .or(first)
