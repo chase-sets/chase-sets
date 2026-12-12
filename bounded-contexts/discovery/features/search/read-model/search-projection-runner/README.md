@@ -46,5 +46,6 @@ This does not prove managed authority, live cutover, or generation rebuild.
   `values` property splits supplementary characters into UTF-16 units.
   Replacement text in the hash and escaped surrogate facets are parity
   targets, not approved behavior.
-- Resolve [#12467 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/issues/12467)
-  before handing over reset ownership.
+- Reset ownership stays with TypeScript. The incumbent similar-items view rebind
+  ([#12469 Rebind the Discovery similar-items reader view when the search index rebuild swaps generations](https://github.com/chase-sets/chase-sets/pull/12469))
+  has landed. Check the deployed view bindings and grants before handing over reset ownership.
