@@ -121,8 +121,26 @@ fn mirror_rows_require_named_properties() {
     refuses::<DimensionOption>(json!(["id", "name", "numeric", "opt", "label", 0, 1, 2]));
     refuses::<ContentText>(json!(["text", "simple"]));
     refuses::<ItemRow>(json!([
-        "id", "slug", "en", null, "title", null, null, [], null, "description",
-        null, "active", [], [], [], [], [], null, {}, "now"
+        "id",
+        "slug",
+        "en",
+        null,
+        "title",
+        null,
+        null,
+        [],
+        null,
+        "description",
+        null,
+        "active",
+        [],
+        [],
+        [],
+        [],
+        [],
+        null,
+        {},
+        "now"
     ]));
     let item: Value = serde_json::from_str(ORACLE.lines().nth(1).unwrap()).unwrap();
     let mut row = item["item"].clone();
