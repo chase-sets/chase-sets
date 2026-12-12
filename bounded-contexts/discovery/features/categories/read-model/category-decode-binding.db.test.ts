@@ -249,7 +249,12 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
 
 // Reduce each engine's durable error evidence to a class; no payload or path is retained.
 function failureClass(message: string): string {
-  if (/category fixture refused/u.test(message)) return "refused";
+  // The native example names the stage that refused: input, payload decode or the
+  // fixture's bind dictionary. A bind refusal would hide a native coercion, so it is
+  // kept distinct from a decode refusal.
+  if (/category fixture decode refused/u.test(message)) return "refused";
+  if (/category fixture bind refused/u.test(message)) return "bind-refused";
+  if (/category fixture input refused/u.test(message)) return "input-refused";
   if (/invalid input syntax for type integer/u.test(message)) return "22P02";
   if (/out of range for type integer/u.test(message)) return "22003";
   if (/null value in column/u.test(message)) return "23502";
@@ -303,14 +308,15 @@ it.skipIf(!settings)(
     try {
       await withPgTransaction(raw, async (db) => {
         const { rows } = await db.query(
-          `SELECT current_user::text AS owner, session_user::text AS login,
+          `SELECT current_user::text = $3::text AS owner, session_user::text = $3::text AS login,
           current_setting('server_version_num')::integer / 10000 AS major,
           shobj_description(d.oid,'pg_database')=$2 AS marked, d.datdba=r.oid AND NOT r.rolsuper AS owns,
           NOT EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_') AS fresh
           FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database() AND d.datname=$1`,
-          [name, settings.marker],
+          [name, settings.marker, name],
         );
-        expect(rows).toEqual([{ owner: name, login: name, major: 18, marked: true, owns: true, fresh: true }]);
+        // Identities are compared in SQL so a mismatch never prints a role name.
+        expect(rows).toEqual([{ owner: true, login: true, major: 18, marked: true, owns: true, fresh: true }]);
         await db.query(
           "CREATE SCHEMA category_events; CREATE SCHEMA category_incumbent; CREATE SCHEMA category_native",
         );
@@ -369,8 +375,19 @@ it.skipIf(!settings)(
         observed[entry.label] = { ts: await observe(incumbent, entry), rust: await observe(native, entry) };
         expected[entry.label] = { ts: entry.ts, rust: entry.rust };
       }
+      const status = async (db: PgQueryable, id: string) =>
+        (
+          await db.query<{ status: string }>(
+            "SELECT status FROM discovery_category_catalog_categories WHERE category_id=$1",
+            [id],
+          )
+        ).rows.map((row) => row.status);
       for (const [, db] of engines) {
         expect(await observe(db, control)).toBe("order=3 key=control parent=null deferred=0");
+        // Publication took effect in this engine; the created-but-unpublished seed
+        // proves the read distinguishes a draft from an active category.
+        expect(await status(db, "control")).toEqual(["active"]);
+        expect(await status(db, "keep")).toEqual(["draft"]);
       }
       expect(observed).toEqual(expected);
       const differs = cases.filter((entry) => entry.ts !== entry.rust).length;
