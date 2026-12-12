@@ -234,6 +234,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-similar-items"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-managed-postgres",
+ "serde",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-discovery-similar-items-http"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-discovery-similar-items",
+ "corten-run",
+ "percent-encoding",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-discovery-suggestions"
 version = "0.1.0"
 dependencies = [
@@ -281,9 +301,12 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-discovery-item-page",
  "chase-sets-discovery-item-page-http",
+ "chase-sets-discovery-similar-items",
+ "chase-sets-discovery-similar-items-http",
  "chase-sets-discovery-suggestions",
  "corten-pilot-platform",
  "corten-run",
+ "futures-util",
  "http-body-util",
  "icu_collator",
  "icu_locale_core",

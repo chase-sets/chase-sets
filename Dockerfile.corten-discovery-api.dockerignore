@@ -11,6 +11,8 @@
 !bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/**
 !bounded-contexts/discovery/features/search/
 !bounded-contexts/discovery/features/search/read-model/
+!bounded-contexts/discovery/features/search/read-model/similar-items-backend/
+!bounded-contexts/discovery/features/search/read-model/similar-items-backend/**
 !bounded-contexts/discovery/features/search/read-model/suggestion-backend/
 !bounded-contexts/discovery/features/search/read-model/suggestion-backend/**
 !bounded-contexts/discovery/features/search/domain/
