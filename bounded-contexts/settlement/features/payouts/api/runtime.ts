@@ -27,8 +27,8 @@ import {
   buildSettlementPayoutTransactionalEmailProjectionHandlers,
 } from "../integrations/transactional-email/transactional-email-projector";
 import type {
+  listSettlementProviderIdempotencyKeys,
   SettlementReconciliationRunRow,
-  SettlementProviderIdempotencyKeyRow,
   SettlementPayoutRow,
 } from "../read-model/queries";
 import type { SettlementPayoutSummary } from "../read-model/payout-summary";
@@ -208,8 +208,8 @@ export type PayoutServices = Readonly<{
     }>,
   ) => Promise<SettlementPayoutRow[]>;
   listProviderIdempotencyKeys: (
-    params: Readonly<{ accountId: string; limit?: number }>,
-  ) => Promise<SettlementProviderIdempotencyKeyRow[]>;
+    params: Parameters<typeof listSettlementProviderIdempotencyKeys>[1],
+  ) => ReturnType<typeof listSettlementProviderIdempotencyKeys>;
   listReconciliationRuns: (params?: Readonly<{ limit?: number }>) => Promise<SettlementReconciliationRunRow[]>;
   listNegativeBalanceAccounts: (
     params?: Readonly<{ limit?: number; offset?: number }>,

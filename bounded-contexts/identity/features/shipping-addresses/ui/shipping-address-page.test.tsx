@@ -3,6 +3,7 @@
 import {
   renderAccountManagementPage as render,
   renderHeldAccountManagementRoute,
+  settleAccountManagementRoute,
   stubHeldAccountManagementTransport,
 } from "../../account-management/ui/test-support";
 import { webcrypto } from "node:crypto";
@@ -104,7 +105,7 @@ describe("ShippingAddressPage pending state", () => {
   it("identity account forms busy only themselves", async () => {
     const transport = stubHeldAccountManagementTransport();
     const base = address("adr_base", "Base", true);
-    const { loads } = renderHeldAccountManagementRoute(
+    const { loads, router } = renderHeldAccountManagementRoute(
       route,
       [base, address("adr_home", "Home", false), address("adr_work", "Work", false)],
       (addresses) => <ShippingAddressPage addresses={addresses} />,
@@ -129,10 +130,14 @@ describe("ShippingAddressPage pending state", () => {
     await waitFor(() => expect(loads).toHaveLength(1));
     expect(busy(home)).toEqual({ disabled: false, busy: "true" });
     loads[0]([{ ...base, is_default: false }, address("adr_home", "Home", true), address("adr_work", "Work", false)]);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Set default" })).toHaveLength(2));
-    await waitFor(() =>
-      expect(busy(screen.getAllByRole("button", { name: "Set default" })[0])).toEqual({ disabled: false, busy: null }),
-    );
+    await settleAccountManagementRoute(router, () => !home.isConnected);
+    const defaultButtons = screen.getAllByRole("button", { name: "Set default" });
+    expect(defaultButtons.map((button) => new FormData(button.closest("form")!).get("shippingAddressId"))).toEqual([
+      "adr_base",
+      "adr_work",
+    ]);
+    expect(defaultButtons.map(busy)).toEqual(Array.from({ length: 2 }, () => ({ disabled: false, busy: null })));
+    expect(defaultButtons[1]).toBe(work);
     expect((screen.getByLabelText("City") as HTMLInputElement).value).toBe("Typed city");
 
     fireEvent.click(work);

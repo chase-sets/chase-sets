@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { t } from "@chase-sets/localization";
 import type { DiscoveryApiEnv } from "../api";
+import diagnosticsSnapshotFixture from "../features/google-shopping-operations/api/diagnostics-snapshot-fixture.json";
 import { createGoogleShoppingSyncRoutes } from "../features/google-shopping-operations/api/route";
 import {
   classifyGoogleShoppingSyncRow,
@@ -26,6 +29,28 @@ const context: EventStoreContext = {
     performedByUserId: "usr_test" as never,
     forAccountId: "acc_ops" as never,
   },
+};
+
+const feedRowsRouteFixture = JSON.parse(
+  readFileSync(
+    new URL("../features/google-shopping-operations/api/feed-rows-route-fixture.json", import.meta.url),
+    "utf8",
+  ),
+) as {
+  mountPath: string;
+  queries: {
+    name: string;
+    query: string;
+    input: NonNullable<Parameters<GoogleShoppingSyncServices["listFeedRows"]>[0]>;
+  }[];
+  denials: {
+    name: string;
+    permissions: readonly string[] | null;
+    hasContext: boolean;
+    status: number;
+    code: string;
+    messageKey: string;
+  }[];
 };
 
 const payload = {
@@ -640,6 +665,49 @@ describe("google shopping diagnostics", () => {
     expect(db.queries[1]?.sql).toContain("LIKE $1 ESCAPE '\\'");
     expect(db.queries[1]?.values).toContain("%lst\\_1%");
   });
+
+  it("produces the full body shared with the native feed-row reader", async () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL(
+          "../features/google-shopping-operations/read-model/feed-rows-backend/tests/feed-rows-wire-fixture.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as {
+      request: NonNullable<Parameters<GoogleShoppingSyncServices["listFeedRows"]>[0]> & { nowMs: number };
+      summary: Record<string, number>;
+      row: Record<string, unknown>;
+      expected: unknown;
+    };
+    const row = { ...fixture.row };
+    for (const key of [
+      "last_submitted_at",
+      "last_accepted_at",
+      "last_sync_attempted_at",
+      "last_diagnostic_at",
+      "delete_submitted_at",
+      "updated_at",
+    ]) {
+      const epoch = row[key];
+      if (typeof epoch === "number") row[key] = new Date(epoch);
+    }
+    const calls: unknown[][] = [];
+    const db: PgQueryable = {
+      query: async <Row>(sql: string, params: readonly unknown[] = []) => {
+        calls.push([...params]);
+        const isSummary = sql.includes("COUNT(*)::integer AS total_rows");
+        return { rows: [(isSummary ? fixture.summary : row) as Row], rowCount: 1 };
+      },
+    };
+    const { nowMs, ...input } = fixture.request;
+
+    const body = await createGoogleShoppingSyncRuntime({ db }).listFeedRows({ ...input, now: new Date(nowMs) });
+
+    expect(body).toStrictEqual(fixture.expected);
+    expect(calls).toStrictEqual([["2026-06-01T12:00:00.000Z"], ["%lst\\_\\%%", 1]]);
+  });
 });
 
 describe("google shopping feed row title mapper", () => {
@@ -744,6 +812,82 @@ describe("google shopping sync routes", () => {
     expect(getDiagnosticsSnapshot).toHaveBeenCalledWith({ limit: 50 });
   });
 
+  describe("the mounted diagnostics snapshot contract", () => {
+    const mount = "/api/marketplace/google-shopping";
+    const path = mount + "/diagnostics/snapshot";
+    const authorized = ["google-shopping.manage"];
+
+    it.each(diagnosticsSnapshotFixture.queries)("binds limit $limit for query $query", async ({ query, limit }) => {
+      const db = recordingDb();
+      const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), authorized, context, mount);
+
+      const response = await app.request(path + query);
+      expect(response.status).toBe(200);
+      expect(db.queries).toHaveLength(1);
+      expect(db.queries[0]?.values).toEqual([limit]);
+      expect(db.queries[0]?.sql.replace(/\s+/g, " ")).toContain(
+        "WHERE last_submitted_payload_hash IS NOT NULL AND delete_submitted_at IS NULL " +
+          "ORDER BY COALESCE(last_diagnostic_at, 'epoch'::timestamptz) DESC, row_id ASC LIMIT $1",
+      );
+    });
+
+    it.each([
+      { permissions: null, status: 401 },
+      { permissions: ["pricing.manage"], status: 403 },
+    ])("returns $status before touching the projection", async ({ permissions, status }) => {
+      const db = recordingDb();
+      const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), permissions, context, mount);
+
+      const response = await app.request(path + "?limit=50");
+      expect(response.status).toBe(status);
+      expect(db.queries).toEqual([]);
+    });
+
+    it("returns the exact projected body including legacy JSON and active-only signals", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(diagnosticsSnapshotFixture.now));
+        const db: PgQueryable = {
+          query: async () => ({ rows: diagnosticsSnapshotFixture.rows }),
+        };
+        const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), authorized, context, mount);
+
+        const response = await app.request(path + "?limit=50");
+        expect(response.status).toBe(200);
+        expect(await response.json()).toStrictEqual(diagnosticsSnapshotFixture.expected);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      { count: 4, p1: false, reasons: [] },
+      { count: 5, p1: true, reasons: ["5 row(s) have active Merchant issues."] },
+    ])("sets volume-only P1=$p1 when $count rows are approved with issues", async ({ count, p1, reasons }) => {
+      const db: PgQueryable = {
+        query: async () => ({
+          rows: Array.from({ length: count }, (_, index) =>
+            diagnosticsSnapshotRow({
+              row_id: "feed:warning_" + index,
+              listing_id: "lst_warning_" + index,
+              diagnostic_status: "approved_with_issues",
+              diagnostic_issues: [{ code: "missing_shipping", severity: "WARNING", known: true }],
+            }),
+          ),
+        }),
+      };
+      const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), authorized, context, mount);
+      const response = await app.request(path + "?limit=50");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        totals: { rows: count, approvedWithIssues: count },
+        activeIssueSeverityCounts: { WARNING: count },
+        unknownIssueCodeCount: 0,
+        launchImpact: { p0: false, p1, reasons },
+      });
+    });
+  });
+
   it("requires google-shopping.manage to inspect feed rows", async () => {
     const listFeedRows = vi.fn();
     const app = createAuthenticatedApp({ listFeedRows }, ["pricing.manage"]);
@@ -770,6 +914,62 @@ describe("google shopping sync routes", () => {
       search: "lst_1",
       limit: 25,
       refreshWindowDays: 20,
+    });
+  });
+
+  describe("the mounted feed-row read contract", () => {
+    const path = `${feedRowsRouteFixture.mountPath}/feed-rows`;
+    it.each(feedRowsRouteFixture.queries)("$name", async ({ query, input }) => {
+      const body = feedRowListResponse();
+      const listFeedRows = vi.fn(async () => body);
+      const app = createAuthenticatedApp(
+        { listFeedRows },
+        ["google-shopping.manage"],
+        context,
+        feedRowsRouteFixture.mountPath,
+      );
+
+      const response = await app.request(path + query);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toStrictEqual(body);
+      expect(listFeedRows.mock.calls).toStrictEqual([
+        [{ search: undefined, limit: undefined, refreshWindowDays: undefined, ...input }],
+      ]);
+    });
+
+    it.each(feedRowsRouteFixture.denials)("refuses $name before reading", async (fixture) => {
+      const listFeedRows = vi.fn();
+      const app = createAuthenticatedApp(
+        { listFeedRows },
+        fixture.permissions,
+        fixture.hasContext ? context : null,
+        feedRowsRouteFixture.mountPath,
+      );
+
+      const response = await app.request(`${path}?filter=failed&permission=google-shopping.manage`);
+
+      expect(response.status).toBe(fixture.status);
+      expect(await response.json()).toStrictEqual({ error: { code: fixture.code, message: t(fixture.messageKey) } });
+      expect(listFeedRows).not.toHaveBeenCalled();
+    });
+
+    it("keeps a reader validation error distinct from an empty successful page", async () => {
+      const listFeedRows = vi.fn().mockRejectedValue(new Error("Synthetic feed-row validation failure."));
+      const app = createAuthenticatedApp(
+        { listFeedRows },
+        ["google-shopping.manage"],
+        context,
+        feedRowsRouteFixture.mountPath,
+      );
+
+      const response = await app.request(path);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toStrictEqual({
+        error: { code: "validation_failed", message: "Synthetic feed-row validation failure." },
+      });
+      expect(listFeedRows).toHaveBeenCalledOnce();
     });
   });
 
@@ -1124,7 +1324,12 @@ function testJobContext() {
   };
 }
 
-function createAuthenticatedApp(services: unknown, permissions: readonly string[] | null) {
+function createAuthenticatedApp(
+  services: unknown,
+  permissions: readonly string[] | null,
+  requestContext: EventStoreContext | null = permissions ? context : null,
+  mountPath = "/",
+) {
   const app = new Hono<DiscoveryApiEnv>();
   app.use("*", async (c, next) => {
     c.set(
@@ -1141,10 +1346,10 @@ function createAuthenticatedApp(services: unknown, permissions: readonly string[
           }
         : null,
     );
-    c.set("context", permissions ? context : null);
+    c.set("context", requestContext);
     await next();
   });
-  app.route("/", createGoogleShoppingSyncRoutes(services as GoogleShoppingSyncServices));
+  app.route(mountPath, createGoogleShoppingSyncRoutes(services as GoogleShoppingSyncServices));
   return app;
 }
 

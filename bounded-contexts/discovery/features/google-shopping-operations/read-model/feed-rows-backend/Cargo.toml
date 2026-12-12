@@ -1,0 +1,11 @@
+[package]
+name = "chase-sets-discovery-google-shopping-feed-rows"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip"] }
+time = { version = "0.3", default-features = false, features = ["large-dates"] }

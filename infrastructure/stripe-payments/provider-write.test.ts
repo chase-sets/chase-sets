@@ -855,10 +855,22 @@ describe("governed provider writes", () => {
       );
       expect(JSON.stringify(manifest)).toContain('"portName":"evidenceWindowProviderWrite"');
     }
+    for (const [owner, factory] of [
+      ["payments/support/runtime-support/provider-binding.ts", "createStripePaymentProcessorGateway"],
+      ["settlement/support/runtime-support/provider-bindings.ts", "createStripeConnectMoneyMovementGateway"],
+    ] as const) {
+      const source = readFileSync(new URL(`../../bounded-contexts/${owner}`, import.meta.url), "utf8");
+      const call = source.match(new RegExp(`${factory}\\(\\{([\\s\\S]*?)\\}\\)`));
+      expect(call?.[1]).toContain("evidenceWindowCorrelation: evidence.evidenceWindowCorrelation,");
+      expect(call?.[1]).toContain("evidenceWindowProviderWrite: evidence.evidenceWindowProviderWrite,");
+    }
     for (const deployable of ["platform-api", "platform-worker"]) {
       const source = readFileSync(new URL(`../../deployables/${deployable}/src/main.ts`, import.meta.url), "utf8");
-      for (const factory of ["createStripePaymentProcessorGateway", "createStripeConnectMoneyMovementGateway"]) {
-        const call = source.match(new RegExp(`${factory}\\(\\{([\\s\\S]*?)\\}\\)`));
+      for (const [binding, configKey] of [
+        ["createPaymentProcessorGateway", "paymentProcessor"],
+        ["createMoneyMovementGateway", "moneyMovement"],
+      ] as const) {
+        const call = source.match(new RegExp(`${binding}\\(config\\.${configKey}, \\{([\\s\\S]*?)\\}\\)`));
         expect(call?.[1]).toContain("evidenceWindowCorrelation,");
         expect(call?.[1]).toContain("evidenceWindowProviderWrite,");
       }

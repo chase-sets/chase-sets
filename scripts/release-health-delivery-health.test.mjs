@@ -9,6 +9,7 @@ import {
   buildDeliveryHealth,
   collectDeliveryHealth,
   createGitHubClient,
+  DELIVERY_HEALTH_MAX_TIMEOUT_MS,
   fetchPullFiles,
   normalizeDeliveryConclusion,
   parseSliMarker,
@@ -42,6 +43,10 @@ let realStagingFixture;
 
 const qualificationRepository = "chase-sets/chase-sets";
 const qualificationCheckedAt = "2026-07-21T12:00:00.000Z";
+async function fixtureJsonPage(path) {
+  return { payload: await this.json(path), link: "" };
+}
+
 function qualificationTransport({
   attempts = [1],
   omitted = false,
@@ -804,6 +809,95 @@ describe("canonical advisory collection", () => {
       if (defect === "omitted-s-gather") expect(omitted.record.qualification.metrics.counts.success).toBe(0);
     }
   });
+
+  it.each(["collection", "publication"])(
+    "keeps partial evidence and exits as failed when the hosted %s deadline is reached",
+    async (phase) => {
+      const workflow = parse(
+        await readFile(new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url), "utf8"),
+      );
+      const collector = workflow.jobs.publish.steps.find((step) => step.id === "collect");
+      expect(Number(collector.env.DELIVERY_HEALTH_TIMEOUT_MS)).toBeLessThan(
+        (workflow.jobs.publish["timeout-minutes"] - 3) * 60_000,
+      );
+      expect(Number(collector.env.DELIVERY_HEALTH_TIMEOUT_MS)).toBeLessThanOrEqual(DELIVERY_HEALTH_MAX_TIMEOUT_MS);
+      expect(workflow.jobs.publish.steps.find((step) => step.name === "Upload delivery-health record").if).toBe(
+        "always()",
+      );
+      expect(workflow.jobs.reporter.steps.find((step) => step.name === "Report workflow failure").if).toContain(
+        "contains(needs.*.result, 'failure')",
+      );
+      const fixture = qualificationTransport({ disabled: true });
+      const directory = await mkdtemp(join(tmpdir(), "delivery-health-deadline-"));
+      const out = join(directory, "health.json");
+      const markdownOut = join(directory, "health.md");
+      const outputs = join(directory, "outputs");
+      const summary = join(directory, "summary");
+      let stalled = 0;
+      let aborted = 0;
+      const writes = [];
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, request) => {
+        const url = new URL(input);
+        if (url.pathname.includes("/issues") && request.method !== "GET") writes.push(request.method);
+        const publication =
+          url.pathname.endsWith("/search/issues") && url.searchParams.get("q").includes("delivery-health-sli/v1");
+        const collection = url.pathname.endsWith("/workflows/platform-pr.yml/runs");
+        if ((phase === "collection" && collection) || (phase === "publication" && publication)) {
+          stalled += 1;
+          return new Promise((_, reject) => {
+            const signal = request.signal;
+            const refuse = () => {
+              aborted += 1;
+              reject(signal.reason);
+            };
+            if (signal.aborted) refuse();
+            else signal.addEventListener("abort", refuse, { once: true });
+          });
+        }
+        return fixture.fetchImpl(input, request);
+      });
+      try {
+        expect(
+          await runDeliveryHealthCommand(
+            [
+              "--repository",
+              qualificationRepository,
+              "--checked-at",
+              qualificationCheckedAt,
+              "--out",
+              out,
+              "--markdown-out",
+              markdownOut,
+              "--github-output",
+              outputs,
+              "--github-summary",
+              summary,
+              "--update-issues",
+              "true",
+            ],
+            { DELIVERY_HEALTH_TIMEOUT_MS: "250" },
+            { policy },
+          ),
+        ).toBe(2);
+        expect(stalled).toBe(1);
+        expect(aborted).toBe(1);
+        expect(writes).toEqual([]);
+        const record = JSON.parse(await readFile(out, "utf8"));
+        expect(record.completeness.status).toBe("partial");
+        expect(record.completeness.reasons).toContain(`source:${phase}-deadline`);
+        expect(record.slis.every((sli) => sli.status === "insufficient-data")).toBe(true);
+        expect(await readFile(markdownOut, "utf8")).toContain("completeness: **partial**");
+        expect(await readFile(summary, "utf8")).toContain(`source:${phase}-deadline`);
+        expect(await readFile(outputs, "utf8")).toContain("p0_breach_count=0");
+        expect(error).toHaveBeenCalledWith(expect.stringContaining(`${phase} deadline`));
+      } finally {
+        fetchSpy.mockRestore();
+        error.mockRestore();
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("renders independent twenty-candidate metrics without aggregate injection", async () => {
     const incident = JSON.parse(
@@ -1817,6 +1911,216 @@ describe("canonical advisory collection", () => {
     }
   });
 
+  it("uses the partition probe as page one and validates its link and later totals", async () => {
+    const fixture = qualificationTransport({ disabled: true });
+    const created = "2026-07-21T10:00:00.000Z";
+    const runs = Array.from({ length: 101 }, (_, index) =>
+      run(index + 40000, "push", "success", { created_at: created, updated_at: created }),
+    );
+    for (const defect of [null, "next-link", "page-two-total"]) {
+      const requestedPages = [];
+      const result = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          publicationMode: "hourly",
+          updateIssues: false,
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const url = new URL(input);
+            if (!url.pathname.endsWith("/workflows/platform-pr.yml/runs")) return fixture.fetchImpl(input, request);
+            const page = Number(url.searchParams.get("page") ?? 1);
+            requestedPages.push(page);
+            const next = new URL(url);
+            next.searchParams.set("page", "2");
+            if (defect === "next-link") next.hostname = "fixture.invalid";
+            return Response.json(
+              {
+                total_count: page === 2 && defect === "page-two-total" ? 102 : runs.length,
+                workflow_runs: runs.slice((page - 1) * 100, page * 100),
+              },
+              { headers: page === 1 ? { link: `<${next.href}>; rel="next"` } : {} },
+            );
+          },
+        },
+        { policy },
+      );
+      expect(requestedPages, defect).toEqual(defect === "next-link" ? [1] : [1, 2]);
+      expect(result.record.query.sourceRunIds.platformPr, defect).toHaveLength(defect ? 0 : runs.length);
+      expect(result.record.completeness.reasons.includes("source:platform-pr-runs"), defect).toBe(Boolean(defect));
+    }
+  });
+
+  it.each([null, "wrong-attempt", "no-quota", "unknown-quota", "transient"])(
+    "uses only exact attempt timing, separately from the unchanged latest-activity outcomes (%s)",
+    async (defect) => {
+      const fixture = qualificationTransport({ disabled: true });
+      const pull = {
+        id: 26196733348,
+        workflow_id: 274293632,
+        event: "pull_request",
+        repository: { full_name: qualificationRepository },
+        head_sha: "a".repeat(40),
+        status: "completed",
+        conclusion: "success",
+        run_attempt: 1,
+        created_at: "2026-05-20T23:50:58Z",
+        run_started_at: "2026-05-20T23:50:58Z",
+        updated_at: "2026-07-21T11:00:00Z",
+      };
+      const rerun = {
+        ...pull,
+        id: pull.id + 1,
+        run_attempt: 2,
+        run_started_at: "2026-07-21T10:00:00Z",
+        updated_at: "2026-07-21T10:55:00Z",
+      };
+      const merge = {
+        ...pull,
+        id: pull.id + 2,
+        event: "merge_group",
+        run_started_at: "2026-07-17T10:00:00Z",
+        updated_at: "2026-07-17T10:59:00Z",
+      };
+      const attempted = [];
+      const { record } = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          updateIssues: false,
+          publicationMode: "hourly",
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const path = new URL(input).pathname;
+            let response;
+            if (path.endsWith("/workflows/platform-pr.yml/runs"))
+              response = Response.json({ total_count: 3, workflow_runs: [pull, rerun, merge] });
+            else if (path.endsWith(`/runs/${rerun.id}/attempts/1`))
+              response = Response.json({ ...rerun, run_attempt: 1 });
+            else if (path.includes("/attempts/")) {
+              attempted.push(path);
+              if (path.endsWith(`/runs/${rerun.id}/attempts/2`))
+                response =
+                  defect === "transient"
+                    ? new Response(null, { status: 503 })
+                    : Response.json({
+                        ...rerun,
+                        updated_at: "2026-07-21T10:02:23Z",
+                        run_attempt: defect === "wrong-attempt" ? 1 : 2,
+                      });
+              else if (path.endsWith(`/runs/${merge.id}/attempts/1`))
+                response = Response.json({ ...merge, updated_at: "2026-07-17T10:03:00Z" });
+              else throw new Error("unexpected historical timing lookup");
+            } else response = await fixture.fetchImpl(input, request);
+            if (path.endsWith("/workflows/platform-pr.yml/runs") && defect !== "unknown-quota")
+              response.headers.set("x-ratelimit-remaining", defect === "no-quota" ? "50" : "1000");
+            return response;
+          },
+        },
+        { policy: { ...policy, windows: { ...policy.windows, lastN: 1 } } },
+      );
+      expect(record.windows.rolling24h.prs.platformPr.combined.runCount).toBe(2);
+      expect(record.windows.rolling24h.prs.platformPr.combined.executionSeconds).toEqual({
+        sampleCount: defect ? 0 : 1,
+        p50: defect ? null : 143,
+        p90: defect ? null : 143,
+        collectionComplete: !defect,
+      });
+      expect(record.windows.rolling7d.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 180);
+      expect(record.windows.lastN.prs.platformPr.combined.executionSeconds.p90).toBe(defect ? null : 143);
+      expect(attempted.sort()).toEqual(
+        defect === "no-quota" || defect === "unknown-quota"
+          ? []
+          : [
+              `/repos/${qualificationRepository}/actions/runs/${rerun.id}/attempts/2`,
+              `/repos/${qualificationRepository}/actions/runs/${merge.id}/attempts/1`,
+            ],
+      );
+    },
+  );
+
+  it("does not turn missing rate-limit headers into an exhausted quota or a retriable permission refusal", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(
+        Response.json({}, { headers: { "x-ratelimit-remaining": "400", "x-ratelimit-reset": "1784635016" } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({}, { headers: { "x-ratelimit-remaining": "0" } }));
+    const client = createGitHubClient({ repository: qualificationRepository, fetchImpl, sleep: async () => {} });
+    await client.json("/example");
+    expect(client.status()).toMatchObject({ rateLimitRemaining: null, rateLimitResetAt: null });
+    await client.json("/example");
+    await expect(client.json("/example")).rejects.toThrow();
+    expect(client.status()).toMatchObject({ rateLimitRemaining: 400, rateLimited: false, retryCount: 0 });
+    await client.json("/example");
+    expect(client.status()).toMatchObject({ rateLimitRemaining: 0, rateLimited: false, retryCount: 0 });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([false, true])(
+    "enriches deploy attempt starts without treating late metadata edits as deployments (missing rerun start: %s)",
+    async (missingRerunStart) => {
+      const fixture = qualificationTransport({ disabled: true });
+      const old = deployRun(26129505326, "success", {
+        created_at: "2026-05-19T22:36:37Z",
+        run_started_at: "2026-05-19T22:36:37Z",
+        updated_at: "2026-07-21T11:59:00Z",
+      });
+      const rerun = deployRun(29129505326, "success", {
+        created_at: "2026-05-18T13:00:00Z",
+        run_started_at: missingRerunStart ? null : "2026-07-18T13:00:00Z",
+        updated_at: "2026-07-18T13:03:00Z",
+        run_attempt: 2,
+      });
+      const recovery = deployRun(30129505326, "success", {
+        created_at: "2026-07-21T10:00:00Z",
+        run_started_at: "2026-07-21T10:01:00Z",
+        updated_at: "2026-07-21T10:03:00Z",
+        display_title: "Platform Deploy (staging recovery only)",
+      });
+      const deployReads = [];
+      const { record } = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          publicationMode: "hourly",
+          updateIssues: false,
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const path = new URL(input).pathname;
+            if (path.endsWith("/workflows/platform-production.yml/runs"))
+              return Response.json({ total_count: 3, workflow_runs: [old, rerun, recovery] });
+            const match = /\/actions\/runs\/(\d+)\/(jobs|artifacts)$/.exec(path);
+            if (match) {
+              const [, id, endpoint] = match;
+              deployReads.push(`${id}/${endpoint}`);
+              if (endpoint === "jobs")
+                return Response.json({
+                  total_count: 1,
+                  jobs: [{ id: Number(id), name: "Deploy Staging", conclusion: "success" }],
+                });
+              return Response.json({ total_count: 0, artifacts: [] });
+            }
+            return fixture.fetchImpl(input, request);
+          },
+        },
+        { policy: { ...policy, windows: { ...policy.windows, lastN: 1 } } },
+      );
+      expect(record.query.sourceRunIds.platformDeploy).toEqual(missingRerunStart ? [] : [rerun.id, recovery.id]);
+      expect(record.windows.rolling24h.releases.actual.runCount).toBe(0);
+      expect(record.windows.rolling7d.releases.actual.runCount).toBe(missingRerunStart ? 0 : 1);
+      expect(record.windows.lastN.releases.actual.runCount).toBe(missingRerunStart ? 0 : 1);
+      expect(record.completeness.reasons.includes("source:platform-deploy-runs")).toBe(missingRerunStart);
+      expect(deployReads.sort()).toEqual(
+        missingRerunStart
+          ? []
+          : [`${rerun.id}/artifacts`, `${rerun.id}/jobs`, `${recovery.id}/artifacts`, `${recovery.id}/jobs`],
+      );
+    },
+  );
+
   it("partitioned history reconciles exact parents split by the page policy", async () => {
     const end = Date.parse(qualificationCheckedAt);
     const runs = Array.from({ length: 201 }, (_, index) => {
@@ -1855,6 +2159,82 @@ describe("canonical advisory collection", () => {
       expect(result.record.completeness.status, String(changed)).toBe(changed ? "partial" : "complete");
     }
   });
+
+  it.each([
+    { oldPrefix: true, changedTotal: false },
+    { oldPrefix: true, changedTotal: true },
+    { oldPrefix: false, changedTotal: false },
+  ])(
+    "reconciles overlapping deploy reads (old prefix: $oldPrefix; changed total: $changedTotal)",
+    async ({ oldPrefix, changedTotal }) => {
+      const fixture = qualificationTransport({ disabled: true });
+      const end = Date.parse(qualificationCheckedAt);
+      const pivot = end - 366 * 86_400_000;
+      const rows = [oldPrefix ? "1990-01-01T00:00:00Z" : "2025-12-01T00:00:00Z", "2026-07-20T00:00:00Z"].flatMap(
+        (created, group) =>
+          Array.from({ length: 60 }, (_, offset) =>
+            deployRun(52000 + group * 60 + offset, "success", {
+              created_at: created,
+              run_started_at: created,
+              updated_at: created,
+            }),
+          ),
+      );
+      if (oldPrefix)
+        Object.assign(rows[0], {
+          run_attempt: 2,
+          run_started_at: "2026-07-20T00:05:00Z",
+          updated_at: "2026-07-20T00:10:00Z",
+        });
+      let active = 0;
+      let peak = 0;
+      const attempted = [];
+      const result = await collectDeliveryHealth(
+        {
+          repository: qualificationRepository,
+          checkedAt: qualificationCheckedAt,
+          publicationMode: "hourly",
+          updateIssues: false,
+          sleep: async () => {},
+          fetchImpl: async (input, request) => {
+            const url = new URL(input);
+            if (!url.pathname.endsWith("/workflows/platform-production.yml/runs"))
+              return fixture.fetchImpl(input, request);
+            const range = url.searchParams.get("created");
+            const [start, finish] = range.split("..").map(Date.parse);
+            const root = start === 0 && finish === end + 999;
+            attempted.push(range);
+            active += 1;
+            peak = Math.max(peak, active);
+            try {
+              await new Promise((resolve) => setTimeout(resolve, start === 0 ? 10 : 2));
+              const selected = rows.filter(
+                (row) => Date.parse(row.created_at) >= start && Date.parse(row.created_at) <= finish,
+              );
+              return Response.json({
+                total_count: selected.length + (!root && start > 0 && changedTotal ? 1 : 0),
+                workflow_runs: selected.slice(0, 100),
+              });
+            } finally {
+              active -= 1;
+            }
+          },
+        },
+        { policy: { ...policy, collection: { ...policy.collection, maxPages: 1 } } },
+      );
+      expect(peak).toBe(2);
+      expect(active).toBe(0);
+      expect(new Set(attempted).size).toBe(attempted.length);
+      expect(attempted).toHaveLength(oldPrefix ? 3 : 5);
+      const ranges = attempted.map((range) => range.split("..").map(Date.parse));
+      expect(ranges).toContainEqual([0, pivot - 1]);
+      expect(ranges).toContainEqual([pivot, end + 999]);
+      expect(result.record.query.sourceRunIds.platformDeploy).toEqual(
+        changedTotal ? [] : [...(oldPrefix ? [rows[0].id] : []), ...rows.slice(60).map((row) => row.id)],
+      );
+      expect(result.record.completeness.reasons.includes("source:platform-deploy-runs")).toBe(changedTotal);
+    },
+  );
 
   it("partitioned history refuses changed totals, shifted rows, unsplittable caps and budget exhaustion", async () => {
     for (const defect of [
@@ -1993,6 +2373,7 @@ describe("first-attempt workflow success", () => {
     const calls = [];
     return {
       calls,
+      jsonPage: fixtureJsonPage,
       json: async (request) => {
         calls.push(request);
         if (request === "https://api.github.com/graphql")
@@ -2363,6 +2744,7 @@ describe("GitHub collection conventions", () => {
       active -= 1;
     };
     const client = {
+      jsonPage: fixtureJsonPage,
       json: async (path, request = {}) => {
         if (path === "https://api.github.com/graphql") queries.push(request.body.query);
         if (path === "https://api.github.com/graphql")
@@ -2719,6 +3101,7 @@ describe("delivery-health/v1", () => {
             head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
             run_attempt: runAttempt,
             created_at: checkedAt,
+            run_started_at: checkedAt,
             conclusion,
             jobs: control.noJobs
               ? []
@@ -3277,6 +3660,43 @@ describe("ephemeral verification release assurance", () => {
 });
 
 describe("canonical SLI issues", () => {
+  it.each([
+    ["holding", "production", [], "breaching", "updated"],
+    ["repairing", "staging", [], "breaching", "updated"],
+    ["recovered", "production", [], "passing", "closed"],
+    ["holding", "merge-group", [], "passing", "closed"],
+    ["holding", "production", ["pull-files:9904"], "insufficient-data", "held-open-insufficient-data"],
+    ["recovered", "production", ["delivery-failure-signatures"], "insufficient-data", "held-open-insufficient-data"],
+  ])(
+    "publishes the current %s %s mutation circuit with truncation %j",
+    async (state, lane, truncated, status, action) => {
+      const id = "open-mutation-circuit";
+      const repository = "chase-sets/chase-sets";
+      const marker = renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: id });
+      const { record } = buildDeliveryHealth({
+        checkedAt: "2026-07-18T12:00:00.000Z",
+        repository,
+        policy,
+        source: {
+          circuits: [{ state, lane, firstObservedAt: "2026-07-16T09:00:00.000Z" }],
+        },
+        apiStatus: { truncated },
+      });
+      const target = record.slis.find((entry) => entry.id === id);
+      expect(target).toMatchObject({ status, sample: 1, severity: "p0" });
+      expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
+      const client = {
+        paginate: async () => [{ number: 55, state: "open", body: marker }],
+        json: vi.fn(async () => ({ number: 55 })),
+      };
+      const updates = await publishSliIssues({ client, repository, record: { ...record, slis: [target] } });
+      expect(updates).toEqual([{ sli: id, action, issueNumber: 55 }]);
+      expect(client.json.mock.calls[0][1].body.state).toBe(
+        action === "closed" ? "closed" : action === "updated" ? "open" : undefined,
+      );
+    },
+  );
+
   it("round-trips hidden markers and updates one existing issue per SLI", async () => {
     const marker = renderSliMarker({ schemaVersion: "delivery-health-sli/v1", sli: "merge-group-success" });
     expect(parseSliMarker(marker)).toEqual({ schemaVersion: "delivery-health-sli/v1", sli: "merge-group-success" });
@@ -3563,6 +3983,7 @@ function collectorClient({ archive, withArtifact }) {
     updated_at: iso(40),
   });
   return {
+    jsonPage: fixtureJsonPage,
     json: async (request) => {
       if (request === "https://api.github.com/graphql") {
         return {

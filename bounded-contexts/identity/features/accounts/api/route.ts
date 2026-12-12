@@ -23,7 +23,7 @@ function canManageAccount(actor: IdentityApiEnv["Variables"]["actor"], accountId
   return actor?.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor?.accountId === accountId;
 }
 
-function canManageAccountBadges(actor: IdentityApiEnv["Variables"]["actor"]) {
+function isPlatformAdmin(actor: IdentityApiEnv["Variables"]["actor"]) {
   return actor?.roleKey === PLATFORM_ADMIN_ROLE_KEY;
 }
 
@@ -55,6 +55,9 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
   app.post("/", async (c) => {
     if (!c.var.actor) {
       return c.json({ error: { code: "authentication_required" } }, 401);
+    }
+    if (!isPlatformAdmin(c.var.actor)) {
+      return c.json(forbidden(), 403);
     }
     const body = await c.req.json();
     const context = c.get("context");
@@ -159,7 +162,7 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
 
   app.post("/:id/badges", async (c) => {
     const accountId = parseTypedIdBoundary(c.req.param("id"), "acc", "accountId");
-    if (!canManageAccountBadges(c.var.actor)) {
+    if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }
     const body = await c.req.json();
@@ -205,7 +208,7 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
 
   app.delete("/:id/badges/:badgeKey", async (c) => {
     const accountId = parseTypedIdBoundary(c.req.param("id"), "acc", "accountId");
-    if (!canManageAccountBadges(c.var.actor)) {
+    if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }
     const badgeKey = readAccountBadgeKey(c.req.param("badgeKey"));

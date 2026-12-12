@@ -1,0 +1,15 @@
+[package]
+name = "chase-sets-public-policy-values"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+corten = { git = "https://github.com/corten-run/corten", rev = "76f793474eecc7d738db39d80e943f31e69f2f68", package = "corten-run", default-features = false, features = ["json"] }
+futures-util = { version = "=0.3.34", default-features = false }
+serde_json = "=1.0.154"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }

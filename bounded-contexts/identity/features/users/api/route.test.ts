@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { IdentityApiEnv } from "../../../api";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { UserProfileFieldError } from "../domain/errors";
@@ -19,10 +20,14 @@ const actor: ResolvedActor = {
   permissions: ["security.manage"],
 };
 
-function buildApp(services: Partial<UserServices>, accountManagement?: AccountManagementServices) {
+function buildApp(
+  services: Partial<UserServices>,
+  accountManagement?: AccountManagementServices,
+  resolvedActor = actor,
+) {
   const app = new Hono<IdentityApiEnv>();
   app.use("*", async (c, next) => {
-    c.set("actor", actor);
+    c.set("actor", resolvedActor);
     c.set("context", {
       tenantId: "tnt_identity" as never,
       audit: { performedByUserId: actor.userId as never, forAccountId: actor.accountId as never },
@@ -33,6 +38,25 @@ function buildApp(services: Partial<UserServices>, accountManagement?: AccountMa
   app.route("/users", userRoutes(services as UserServices, accountManagement));
   return app;
 }
+
+it.each([
+  ["owner", 403],
+  ["platform-admin", 201],
+] as const)("authorizes user creation for %s with the settled grants", async (roleKey, status) => {
+  const commandHandler = vi.fn(async () => ({ version: 1, state: { status: "active" } }));
+  const app = buildApp({ commandHandler: commandHandler as never }, undefined, {
+    ...actor,
+    roleKey,
+    permissions: ROLE_PERMISSIONS[roleKey],
+  });
+  const response = await app.request("/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userId: "usr_synthetic_new", displayName: "Synthetic user" }),
+  });
+  expect(response.status).toBe(status);
+  expect(commandHandler).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
+});
 
 describe("user API profile update", () => {
   it("refuses a direct update's blank display name with the field that is blank", async () => {

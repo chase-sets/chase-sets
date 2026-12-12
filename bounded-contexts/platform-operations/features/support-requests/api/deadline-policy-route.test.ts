@@ -14,7 +14,7 @@ const context = {
   },
 };
 
-function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[]) {
+function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[], roleKey = "platform-admin") {
   const app = new Hono<SupportApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", {
@@ -47,6 +47,22 @@ const revisedFlows = {
 };
 
 describe("support deadline policy routes", () => {
+  it.each([
+    ["GET", "/"],
+    ["GET", "/pol_1"],
+    ["POST", "/"],
+    ["PUT", "/pol_1"],
+  ])("denies an account owner on %s %s before touching policy data", async (method, path) => {
+    const resolvePolicy = vi.fn();
+    const getPolicyDocument = vi.fn();
+    const createPolicyDocument = vi.fn();
+    const revisePolicyDocument = vi.fn();
+    const services = { resolvePolicy, getPolicyDocument, createPolicyDocument, revisePolicyDocument };
+    const app = createApp(services, ["support.view", "support.manage"], "owner");
+    expect((await app.request(path, { method })).status).toBe(403);
+    for (const operation of Object.values(services)) expect(operation).not.toHaveBeenCalled();
+  });
+
   it("returns the resolved current policy for viewers", async () => {
     const resolvePolicy = vi.fn(async () => ({
       policyKey: "platform-operations.support-deadlines",
@@ -57,7 +73,9 @@ describe("support deadline policy routes", () => {
       effectiveUntil: null,
       resolvedAt: "2026-05-03T00:00:01.000Z",
     }));
-    const app = createApp({ resolvePolicy: resolvePolicy as PolicyRuntime["resolvePolicy"] }, ["support.view"]);
+    const app = createApp({ resolvePolicy: resolvePolicy as PolicyRuntime["resolvePolicy"] }, [
+      "support.platform.view",
+    ]);
 
     const response = await app.request("/");
 
@@ -83,7 +101,7 @@ describe("support deadline policy routes", () => {
 
   it("returns a command snapshot when creating the deadline policy", async () => {
     const createPolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 1 }));
-    const app = createApp({ createPolicyDocument }, ["support.manage"]);
+    const app = createApp({ createPolicyDocument }, ["support.platform.manage"]);
 
     const response = await app.request("/", {
       method: "POST",
@@ -109,7 +127,7 @@ describe("support deadline policy routes", () => {
   });
 
   it("rejects an out-of-bounds revision with a validation error", async () => {
-    const app = createApp({ createPolicyDocument: validatingCreatePolicyDocument() }, ["support.manage"]);
+    const app = createApp({ createPolicyDocument: validatingCreatePolicyDocument() }, ["support.platform.manage"]);
 
     const response = await app.request("/", {
       method: "POST",
@@ -130,7 +148,7 @@ describe("support deadline policy routes", () => {
   });
 
   it("rejects a revision that carries a different post-delivery open window", async () => {
-    const app = createApp({ createPolicyDocument: validatingCreatePolicyDocument() }, ["support.manage"]);
+    const app = createApp({ createPolicyDocument: validatingCreatePolicyDocument() }, ["support.platform.manage"]);
 
     const response = await app.request("/", {
       method: "POST",
@@ -152,7 +170,7 @@ describe("support deadline policy routes", () => {
 
   it("requires manage permission for policy revisions", async () => {
     const revisePolicyDocument = vi.fn();
-    const app = createApp({ revisePolicyDocument }, ["support.view"]);
+    const app = createApp({ revisePolicyDocument }, ["support.platform.view"]);
 
     const response = await app.request("/pol_1", {
       method: "PUT",
@@ -166,7 +184,7 @@ describe("support deadline policy routes", () => {
 
   it("revises the deadline policy through the admin API", async () => {
     const revisePolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 2 }));
-    const app = createApp({ revisePolicyDocument }, ["support.manage"]);
+    const app = createApp({ revisePolicyDocument }, ["support.platform.manage"]);
 
     const response = await app.request("/pol_1", {
       method: "PUT",
@@ -192,24 +210,30 @@ describe("support deadline policy routes", () => {
     );
   });
 
-  it("returns 404 for a document id that does not belong to this policy", async () => {
-    const getPolicyDocument = vi.fn(async () => ({
-      document_id: "pol_other",
-      policy_key: "some-other.policy",
-      context_name: "platform-operations",
-      schema_summary: "test",
-      status: "active",
-      value: {},
-      effective_from: "2026-01-01T00:00:00.000Z",
-      effective_until: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      updated_at: "2026-01-01T00:00:00.000Z",
-      history: [],
-    }));
-    const app = createApp({ getPolicyDocument }, ["support.view"]);
+  it.each([
+    ["platform-operations.support-deadlines", 200],
+    ["some-other.policy", 404],
+  ])(
+    "serves a policy document to platform admins only when it belongs to this policy (%s)",
+    async (policyKey, status) => {
+      const getPolicyDocument = vi.fn(async () => ({
+        document_id: "pol_other",
+        policy_key: policyKey,
+        context_name: "platform-operations",
+        schema_summary: "test",
+        status: "active",
+        value: {},
+        effective_from: "2026-01-01T00:00:00.000Z",
+        effective_until: null,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        history: [],
+      }));
+      const app = createApp({ getPolicyDocument }, ["support.platform.view"]);
 
-    const response = await app.request("/pol_other");
+      const response = await app.request("/pol_other");
 
-    expect(response.status).toBe(404);
-  });
+      expect(response.status).toBe(status);
+    },
+  );
 });

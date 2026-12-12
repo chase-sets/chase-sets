@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
   COMMENT_MARKER,
@@ -578,19 +578,11 @@ describe("GitHub boundary and convergence", () => {
   });
 });
 
-describe("workflow advisory and trust boundaries", () => {
-  it("never checks out untrusted head code and contains child failure at the workflow level", async () => {
-    const workflow = await readFile(new URL("../.github/workflows/platform-risk-review.yml", import.meta.url), "utf8");
-    expect(workflow).toContain("pull_request_target:");
-    expect(workflow).toContain("pull_request_review:");
-    expect(workflow).toContain("merge_group:");
-    expect(workflow).toContain("contents: read");
-    expect(workflow).toContain("pull-requests: write");
-    expect(workflow).toContain("continue-on-error: true");
-    expect(workflow).toContain("ref: context.payload.repository.default_branch");
-    expect(workflow).not.toContain("actions/checkout@");
-    expect(workflow).not.toMatch(/pull_request\.head\.(?:sha|ref)/);
-    expect(workflow).toContain("exit 0");
+describe("standalone advisory retirement", () => {
+  it.each(["platform-pr-scope.yml", "platform-risk-review.yml"])("does not trigger %s", async (file) => {
+    await expect(access(new URL(`../.github/workflows/${file}`, import.meta.url))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("does not propagate advisory evaluation into the existing required rollup or live ruleset posture", async () => {

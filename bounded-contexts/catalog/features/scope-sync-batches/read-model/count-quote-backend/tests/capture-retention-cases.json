@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "name": "full receipt",
+      "kind": "full",
+      "accepted": true
+    },
+    {
+      "name": "stop receipt with frozen evidence",
+      "kind": "stop",
+      "accepted": true
+    },
+    {
+      "name": "stop timestamp alone is not frozen evidence",
+      "kind": "stop",
+      "remove": ["/receipt/evidence/frozenAt"]
+    },
+    {
+      "name": "changed frozen boundary in receipt",
+      "kind": "full",
+      "set": [["/receipt/frozenAt", "2026-10-14T08:00:00.000Z"]]
+    },
+    {
+      "name": "changed frozen boundary in stored run",
+      "kind": "full",
+      "set": [["/latest/frozenAt", "2026-10-14T08:00:00.000Z"]]
+    },
+    {
+      "name": "old snapshot has a different seal origin",
+      "kind": "full",
+      "set": [["/snapshot/seal/from", "stopped"]]
+    },
+    {
+      "name": "old snapshot has a different runner",
+      "kind": "stop",
+      "set": [["/snapshot/seal/runnerRunId", "301"]]
+    },
+    {
+      "name": "receipt has a different runner",
+      "kind": "full",
+      "set": [["/receipt/attribution/runnerRunId", "301"]]
+    },
+    {
+      "name": "same runner but different attempt",
+      "kind": "stop",
+      "set": [["/receipt/attribution/runnerRunAttempt", 2]]
+    },
+    {
+      "name": "different owner in stored run",
+      "kind": "full",
+      "set": [["/latest/ownerHash", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"]]
+    },
+    {
+      "name": "run not frozen",
+      "kind": "full",
+      "set": [["/latest/status", "open"]]
+    },
+    {
+      "name": "no stored seal",
+      "kind": "full",
+      "set": [["/latest/seal", null]]
+    },
+    {
+      "name": "bad receipt version",
+      "kind": "stop",
+      "set": [["/receipt/schemaVersion", "scope-sync-count-lifecycle-stop/v2"]]
+    }
+  ]
+}

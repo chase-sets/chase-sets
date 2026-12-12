@@ -237,7 +237,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     /^bounded-contexts\/platform-operations\/features\/insights-dashboards\/read-model\/reconciliation-policy\.ts$/,
     /^bounded-contexts\/channels\/features\/listing-composition\/domain\/reconciliation\.ts$/,
     /^bounded-contexts\/channels\/features\/reconciliation\//,
-    /^deployables\/platform-worker\/src\/channels-reconciliation-runners\.ts$/,
+    /^bounded-contexts\/channels\/support\/runtime-support\/worker-jobs\.ts$/,
   ]),
 
   // Operational scripts that mutate persistent environments even when invoked
@@ -315,7 +315,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-postgres-convergence-preflight.yml": "ci",
     "platform-postgres-growth-evidence.yml": "ci",
     "platform-postgres-slow-query-digest.yml": "ci",
-    "platform-pr-scope.yml": "ci",
     "platform-pr.yml": "release",
     "platform-preview-cleanup.yml": "release",
     "platform-preview-cleanup-observer.yml": "ci",
@@ -333,7 +332,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-registry-cleanup.yml": "release",
     "representative-catalog-snapshot.yml": "release",
     "platform-release-candidate.yml": "release",
-    "platform-risk-review.yml": "ci",
     "platform-rollback-readiness.yml": "release",
     "platform-staging-admin-qa-actor-fixtures.yml": "release",
     "platform-staging-admin-smoke.yml": "release",

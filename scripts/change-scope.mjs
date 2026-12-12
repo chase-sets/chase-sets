@@ -188,13 +188,20 @@ const cortenPublicBrowserPatterns = [
   /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
+// The served Corten images build with the pilot workspace lock, which resolves these local
+// dependency manifests even though the Discovery service is packaged separately.
+const cortenReleaseCargoManifestPatterns = [
+  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/Cargo\.toml$/,
+  /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
+];
 // The Corten pilot check is required for the apps, their build and export files, the action,
 // and the sources that feed the marketplace route and analytics exports.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
-  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  ...cortenReleaseCargoManifestPatterns,
+  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
-  /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
@@ -218,6 +225,10 @@ const terraformPatterns = [/^infrastructure\/digitalocean\//];
 const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^\.dockerignore$/, /^deployables\/[^/]+\/Dockerfile$/];
+// Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
+const incumbentImageExcludedPatterns = [
+  /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+];
 const imageAssetPatterns = [
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
@@ -458,6 +469,9 @@ export function classifyChanges({
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
   const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
+  const cortenReleaseCargoManifestChanged = normalizedFiles.some((file) =>
+    matchesAny(file, cortenReleaseCargoManifestPatterns),
+  );
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -516,6 +530,8 @@ export function classifyChanges({
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
     if (workspace) {
       nonDocumentationChanged = true;
+      if (matchesAny(filePath, incumbentImageExcludedPatterns)) continue;
+
       if (isTestOnlyOrDocumentationFile(filePath)) {
         directlyTestOnlyAffectedWorkspaces.add(workspace.name);
         const existing = testOnlyFilesByWorkspace.get(workspace.name) ?? [];
@@ -599,7 +615,12 @@ export function classifyChanges({
   const runtimeChanged = runtimeAffectedWorkspaces.length > 0 || rootRuntimeChanged;
   const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged;
   const terraformRequired = terraformChanged || deploymentScriptChanged;
-  const deployRequired = dockerImageRequired || deploymentScriptChanged || previewDeployTerraformChanged || helmChanged;
+  const deployRequired =
+    dockerImageRequired ||
+    cortenReleaseCargoManifestChanged ||
+    deploymentScriptChanged ||
+    previewDeployTerraformChanged ||
+    helmChanged;
   // Cluster-preview scoping: narrower than `deployRequired` above.
   // Deploy surfaces (Helm, preview-relevant Terraform, the Dockerfile,
   // deployment/DOKS/ingress/secret scripts, and the PR preview workflows)

@@ -71,8 +71,12 @@ describe("identity read-model pagination", () => {
 
     await list(db);
 
-    expect(calls[0]?.sql).toContain(`WHERE ${condition}`);
-    expect(calls[0]?.sql).not.toContain("ILIKE");
+    expect(calls).toHaveLength(2);
+    for (const { sql } of calls) {
+      expect(sql).toContain(`WHERE ${condition}`);
+      expect(sql).not.toContain("ILIKE");
+    }
     expect(calls[0]?.values).toEqual([owner]);
+    expect(calls[1]?.values[0]).toBe(owner);
   });
 });

@@ -61,23 +61,31 @@ function visibleSectionKeys(roleKey: RoleKey) {
 }
 
 describe("admin RBAC matrix (role fixtures)", () => {
-  it("exposes reported-content operator surfaces only to platform-admin", () => {
+  it("exposes platform support surfaces only to platform-admin", () => {
     for (const roleKey of ROLE_KEYS) {
       const items = resolveAdminWebNavItems(actorForRole(roleKey), { section: "support" });
-      for (const href of ["/support/reported-content", "/support/risk-alerts"]) {
+      for (const href of ["/support/reported-content", "/support/risk-alerts", "/support/reference-lookup"]) {
         expect(items.filter((item) => item.href === href)).toHaveLength(roleKey === "platform-admin" ? 1 : 0);
       }
     }
     expect(resolveAdminWebNavItems({ permissions: [] }, { section: "support" })).toEqual([]);
   });
+
+  it("shows Customer Feedback attention only with platform view authority", () => {
+    for (const roleKey of ROLE_KEYS) {
+      const items = resolveAdminWebNavItems(actorForRole(roleKey), { section: "support" });
+      expect(items.filter((item) => item.key === "customer-feedback-attention")).toHaveLength(
+        roleKey === "platform-admin" ? 1 : 0,
+      );
+    }
+  });
+
   it.each([
     ["platform-admin", ["access", "catalog", "commerce", "growth", "platform", "support"]],
     ["owner", ["access", "support"]],
     ["manager", ["access", "support"]],
     ["fulfillment", ["access", "commerce", "support"]],
-    // The Customer Feedback attention surface is visible with support.view;
-    // Support Requests still requires support.manage.
-    ["viewer", ["access", "support"]],
+    ["viewer", ["access"]],
   ] as const)("role %s sees exactly its authorized top-level sections", (roleKey, expectedSections) => {
     expect(visibleSectionKeys(roleKey)).toEqual([...expectedSections].sort());
   });

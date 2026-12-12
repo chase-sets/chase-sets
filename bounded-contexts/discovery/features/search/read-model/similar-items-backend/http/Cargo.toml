@@ -1,0 +1,22 @@
+[package]
+name = "chase-sets-discovery-similar-items-http"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["preserve-order"]
+preserve-order = ["chase-sets-discovery-similar-items/preserve-order"]
+
+[dependencies]
+chase-sets-discovery-similar-items = { path = "..", default-features = false }
+corten = { git = "https://github.com/corten-run/corten", rev = "76f793474eecc7d738db39d80e943f31e69f2f68", package = "corten-run", features = ["json"] }
+percent-encoding = "2"
+serde_json = "1"
+
+[dev-dependencies]
+chase-sets-discovery-item-page = { path = "../../../../item-detail/read-model/item-page-backend" }
+chase-sets-discovery-item-page-http = { path = "../../../../item-detail/read-model/item-page-backend/http" }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }

@@ -385,7 +385,13 @@ describe("safe Listing errors", () => {
     async (code, path, service, status, publicCode, copy) => {
       const failure = tableError(code);
       const reject = vi.fn().mockRejectedValue(failure);
-      const app = buildApp({ [service]: reject }, { policies: { createPolicyDocument: reject } });
+      const app = buildApp(
+        { [service]: reject },
+        {
+          actor: code === "listing-gate-policy-invalid" ? { ...actor, permissions: ["platform-policy.manage"] } : actor,
+          policies: { createPolicyDocument: reject },
+        },
+      );
       let init = jsonRequest({
         ...createBody,
         maxOpenOrders: 1,

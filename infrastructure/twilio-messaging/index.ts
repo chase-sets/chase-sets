@@ -157,6 +157,14 @@ function hasPhoneRecipient(
   );
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function statusCallbackUrl(baseUrl: string | null, deliveryId: string) {
   if (!baseUrl) {
     return null;
@@ -169,7 +177,7 @@ function statusCallbackUrl(baseUrl: string | null, deliveryId: string) {
 
 export function createTwilioMessagingAdapter(options: TwilioMessagingAdapterOptions): NotificationChannelAdapter {
   const now = options.now ?? (() => new Date());
-  const apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_TWILIO_API_BASE_URL).replace(/\/+$/, "");
+  const apiBaseUrl = trimTrailingSlashes(options.apiBaseUrl ?? DEFAULT_TWILIO_API_BASE_URL);
   const sendRequest = options.sendRequest ?? sendTwilioRequest;
   const authorization = encodeBasicAuth(options.accountSid, options.authToken);
   const messagesUrl = `${apiBaseUrl}/2010-04-01/Accounts/${encodeURIComponent(options.accountSid)}/Messages.json`;

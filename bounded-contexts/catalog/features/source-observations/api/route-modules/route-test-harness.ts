@@ -56,6 +56,7 @@ export function buildApp(
   listRefreshSchedules?: ProviderScopeDiscoveryServices["listRefreshSchedules"],
   getScopeRecord?: Parameters<typeof sourceObservationRoutes>[4],
   getAliasReview?: Parameters<typeof sourceObservationRoutes>[5],
+  readCountSpend?: Parameters<typeof sourceObservationRoutes>[2],
 ) {
   const app = new Hono<CatalogAuthoringEnv>();
 
@@ -66,7 +67,14 @@ export function buildApp(
   });
   app.route(
     "/source-observations",
-    sourceObservationRoutes(services, profileVersions, undefined, listRefreshSchedules, getScopeRecord, getAliasReview),
+    sourceObservationRoutes(
+      services,
+      profileVersions,
+      readCountSpend,
+      listRefreshSchedules,
+      getScopeRecord,
+      getAliasReview,
+    ),
   );
 
   return app;

@@ -6,6 +6,7 @@ import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { IdentityApiEnv } from "../../../api";
 import type { UserServices } from "./runtime";
 import { UserProfileFieldError } from "../domain/errors";
+import { hasPermission } from "../../../support/request-support/permissions";
 import { PLATFORM_ADMIN_ROLE_KEY, type AuthMethodKey } from "../../../support/runtime-support/common";
 
 function canManageUser(actor: IdentityApiEnv["Variables"]["actor"], userId: string) {
@@ -44,6 +45,10 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
   const app = new Hono<IdentityApiEnv>();
 
   app.post("/", async (c) => {
+    const actor = c.var.actor;
+    if (!actor) return c.json({ error: { code: "authentication_required" } }, 401);
+    if (!hasPermission(actor, "security.platform.manage")) return c.json(forbidden(), 403);
+
     const body = await c.req.json();
     const userId = parseTypedIdBoundary(body.userId, "usr", "userId");
     const result = await services.commandHandler({

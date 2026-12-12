@@ -8,6 +8,26 @@ import { createFetchAgentWebhookSender } from "../../support/ucp-support/agent-w
 import { createPostgresAgentWebhookOutbox } from "../../support/ucp-support/agent-webhooks";
 import { resolveAgentWebhookSigningSecret } from "../../support/ucp-support/agent-webhooks";
 import { resumeAgentGrantRevocation } from "../../features/agent-grants/api/revocation";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { resolveAgentWebhookTargets } from "../ucp-support/agent-webhooks";
+import type { AgentWebhookOrderResolvers } from "./services";
+
+export function createAgentWebhookOrderResolvers({
+  ordering,
+  linkedAuthorizations,
+  oauthClients,
+}: Readonly<{
+  ordering: Pick<AgentWebhookOrderResolvers, "resolveOrderRecipient" | "resolveShipmentOrderId">;
+  linkedAuthorizations: PgTransactionalPool;
+  oauthClients: PgQueryable;
+}>): AgentWebhookOrderResolvers {
+  return {
+    withActiveGrants: createActiveAgentGrantFence(linkedAuthorizations),
+    ...ordering,
+    resolveWebhookTargets: (accountId) => resolveAgentWebhookTargets(linkedAuthorizations, oauthClients, accountId),
+  };
+}
+
 export function createAgentWebhookDispatchRunners({
   runtime,
   ports,

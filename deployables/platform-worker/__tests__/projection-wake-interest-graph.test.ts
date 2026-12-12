@@ -31,7 +31,7 @@ import {
   type OwnerContract,
 } from "./worker-graph-contract";
 import { syntheticConditionalWorkerExtension, syntheticWorkerExtension } from "./worker-graph-extension";
-import { createPlatformChannelSaleRecorder } from "../src/channels-reconciliation-runners";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "@chase-sets/channels/server";
 import {
   createFakeMoneyMovementGateway,
   createFakePaymentProcessorGateway,
@@ -1062,7 +1062,7 @@ function createPlatformWorkerHost(
       // Real-registry composition: the worker states the Ordering
       // cleanup-authority capability explicitly as not-mounted (#7222).
       inventoryCleanupAuthority: { kind: "not-mounted" },
-      channelSaleRecorder: createPlatformChannelSaleRecorder(createUnusedPool()),
+      channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(createUnusedPool()),
       notificationAdapter: { send: async () => undefined },
       agentWebhookOrderResolvers: {
         resolveOrderRecipient: async () => null,
