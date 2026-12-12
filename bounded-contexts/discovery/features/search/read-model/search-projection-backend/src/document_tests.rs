@@ -109,6 +109,7 @@ fn actual_typescript_refresh_binds_including_json_bytes() {
 
 #[test]
 fn mirror_rows_require_named_properties() {
+    assert!(Blueprint::deserialize(json!(["id", "name"])).is_err());
     fn refuses<T: serde::de::DeserializeOwned>(row: Value) {
         assert!(serde_json::from_value::<T>(row).is_err());
     }
