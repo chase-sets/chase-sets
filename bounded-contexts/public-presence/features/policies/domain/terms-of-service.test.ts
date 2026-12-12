@@ -44,14 +44,20 @@ describe("Terms drift reconciliation", () => {
   it("cites current platform charge and on-demand transfer ranges in both refs and assumption", () => {
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     const roles = [
-      ["infrastructure/stripe-payments/index.ts:", "/v1/payment_intents", "1464-1494"],
-      ["infrastructure/stripe-connect/index.ts:", "platform-held-on-demand-payout", "1039-1094"],
-    ];
-    for (const [prefix, marker, oldRange] of roles) {
-      const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(prefix!))!;
-      expect(readCitedSourceSlice(repositoryRoot, ref).text).toContain(marker);
+      [
+        "infrastructure/stripe-payments/index.ts:",
+        ['"/v1/payment_intents"', 'method: "POST"', 'funds_strategy: "platform-held"'],
+        "1681-1697",
+      ],
+      ["infrastructure/stripe-connect/index.ts:", ["platform-held-on-demand-payout"], "1039-1094"],
+    ] as const;
+    for (const [prefix, markers, oldRange] of roles) {
+      const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(prefix))!;
+      const currentSource = readCitedSourceSlice(repositoryRoot, ref).text;
+      for (const marker of markers) expect(currentSource).toContain(marker);
       expect(section.reviewManifest.assumptions[0]!.evidenceRef).toContain(ref);
-      expect(readCitedSourceSlice(repositoryRoot, `${prefix}${oldRange}`).text).not.toContain(marker);
+      const oldSource = readCitedSourceSlice(repositoryRoot, `${prefix}${oldRange}`).text;
+      expect(markers.every((marker) => oldSource.includes(marker))).toBe(false);
     }
   });
 
@@ -314,8 +320,9 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     expect(sellerProceedsErrors(section.draftText)).toEqual([]);
     expect(section.draftText).not.toContain("and the Marketplace Checkout Fee");
-    const [checkoutFee] = citedRanges("bounded-contexts/payments/GLOSSARY.md:109-111");
-    expect(section.reviewManifest.productTruthRefs).toContain("bounded-contexts/payments/GLOSSARY.md:109-111");
+    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:111-113";
+    const [checkoutFee] = citedRanges(checkoutFeeRef);
+    expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
     const sellerFeesRef = "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154";
     expect(section.reviewManifest.productTruthRefs).toContain(sellerFeesRef);

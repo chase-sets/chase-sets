@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS payments_provider_operations (
   creation_failures integer NOT NULL DEFAULT 0 CHECK (creation_failures BETWEEN 0 AND 3)
 );
 
+ALTER TABLE payments_provider_operations
+  ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
+  ADD COLUMN IF NOT EXISTS inline_dispatched_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS creation_replay_blocked_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS creation_failures integer CHECK (creation_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0;
+
 CREATE INDEX IF NOT EXISTS payments_provider_operations_status_idx
   ON payments_provider_operations (status, updated_at);
 
@@ -428,7 +434,7 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
          ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
          ADD COLUMN IF NOT EXISTS inline_dispatched_at timestamptz NULL,
          ADD COLUMN IF NOT EXISTS creation_replay_blocked_at timestamptz NULL,
-         ADD COLUMN IF NOT EXISTS creation_failures integer NOT NULL DEFAULT 0 CHECK (creation_failures BETWEEN 0 AND 3)`,
+         ADD COLUMN IF NOT EXISTS creation_failures integer CHECK (creation_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0`,
     ],
   },
 ] as const;
