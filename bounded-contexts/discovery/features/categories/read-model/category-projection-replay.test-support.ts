@@ -58,7 +58,7 @@ export function schemaPool(
   };
 }
 
-export async function data(db: PgQueryable) {
+export async function data(db: NonNullable<NonNullable<Parameters<ProjectorHandler>[1]>["db"]>) {
   return {
     categories: (await db.query("SELECT * FROM discovery_category_catalog_categories ORDER BY category_id")).rows,
     items: (await db.query("SELECT * FROM discovery_category_catalog_items ORDER BY catalog_item_id")).rows,
