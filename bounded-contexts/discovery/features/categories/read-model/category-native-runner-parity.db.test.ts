@@ -109,6 +109,9 @@ it.skipIf(!config)(
           expect((await data(native)).categories).toHaveLength(0);
           expect((await data(native)).items).toHaveLength(0);
           expect(await ledger(native)).toEqual([]);
+        }).catch(async (cause: unknown) => {
+          // holdGate has released the observer lock; drain before closing its TLS endpoint.
+          throw new Error("atomic-page probe after gate release: " + (await running), { cause });
         });
         expect(await running).toBe("matched");
         await ts();

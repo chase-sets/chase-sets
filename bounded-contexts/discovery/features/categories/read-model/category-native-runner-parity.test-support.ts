@@ -233,5 +233,8 @@ export async function waitFor(db: PgQueryable, sql: string) {
     if ((await db.query(sql)).rows.length) return;
     await delay(20);
   }
-  throw new Error("fixture observation deadline: " + sql);
+  const sessions = await db.query(`SELECT usename,state,wait_event_type,wait_event FROM pg_stat_activity
+    WHERE datname=current_database() AND usename IN ('category_target_writer','category_source_reader','category_lease_writer')
+    ORDER BY usename`);
+  throw new Error("fixture observation deadline: " + sql + "; sessions: " + JSON.stringify(sessions.rows));
 }
