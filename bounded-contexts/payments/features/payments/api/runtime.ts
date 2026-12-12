@@ -3226,6 +3226,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           if (deps.walletFunding && (await deps.walletFunding.processWebhook(webhookEvent, context, transaction.db))) {
             return { received: true, ignored: false };
           }
+          if (webhookEvent.kind === "payment-refunded" && webhookEvent.processorStatus !== "succeeded") {
+            return { received: true, ignored: true };
+          }
 
           const paymentId =
             webhookEvent.internalPaymentId ??
@@ -3298,16 +3301,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   )) !== webhookEvent.processorPaymentReference
                 )
                   return { received: true, ignored: true };
-                if (webhookEvent.refundId) {
-                  const { state: refund } = await refundRepository.load(`payments.refund-${webhookEvent.refundId}`);
-                  if (
-                    refund.paymentId !== state.paymentId ||
-                    refund.processorName !== webhookEvent.processorName ||
-                    (refund.processorRefundReference &&
-                      refund.processorRefundReference !== webhookEvent.processorRefundReference)
-                  )
-                    return { received: true, ignored: true };
-                }
               }
             }
           }
@@ -3395,14 +3388,43 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 updatedAt: webhookEvent.occurredAt,
               });
               break;
-            case "payment-refunded":
-              if (webhookEvent.refundId) {
+            case "payment-refunded": {
+              const { amount, currencyCode, orderIds, refundId } = webhookEvent;
+              const processorRefundReference =
+                webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference;
+              if (
+                !processorRefundReference ||
+                !amount ||
+                currencyCode !== payment.currency_code ||
+                !orderIds?.length ||
+                !orderIds.every((orderId) => payment.order_ids.includes(orderId)) ||
+                state.issuedRefunds.some((issued) => issued.processorRefundReference === processorRefundReference)
+              )
+                return { received: true, ignored: true };
+
+              if (refundId) {
+                const request = state.refundRequests.find((entry) => entry.refundId === refundId);
+                const refundStreamId = `payments.refund-${refundId}`;
+                const { state: refund } = await refundRepository.load(refundStreamId);
+                // Order matters: the Payment allocates the refund in the supplied order.
+                if (
+                  !request ||
+                  refund.paymentId !== state.paymentId ||
+                  refund.processorName !== webhookEvent.processorName ||
+                  (refund.processorRefundReference && refund.processorRefundReference !== processorRefundReference) ||
+                  refund.currencyCode !== currencyCode ||
+                  refund.amount !== amount ||
+                  request.amount !== amount ||
+                  request.orderIds.length !== orderIds.length ||
+                  refund.orderIds.length !== orderIds.length ||
+                  !orderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
+                )
+                  return { received: true, ignored: true };
                 await refundCommandHandler({
-                  streamId: `payments.refund-${webhookEvent.refundId}`,
+                  streamId: refundStreamId,
                   command: {
                     type: "RecordRefundIssued",
-                    processorRefundReference:
-                      webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference ?? "",
+                    processorRefundReference,
                     processorStatus: webhookEvent.processorStatus,
                     issuedAt: webhookEvent.occurredAt,
                   },
@@ -3413,18 +3435,18 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 streamId,
                 command: {
                   type: "RecordPaymentRefund",
-                  refundId: webhookEvent.refundId ? (webhookEvent.refundId as RefundId) : null,
-                  orderIds: webhookEvent.orderIds ?? [],
+                  refundId: refundId ? (refundId as RefundId) : null,
+                  orderIds,
                   processorStatus: webhookEvent.processorStatus,
-                  processorRefundReference:
-                    webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference ?? null,
-                  amount: webhookEvent.amount ?? null,
+                  processorRefundReference,
+                  amount,
                   refundedAmount: webhookEvent.refundedAmount ?? null,
                   refundedAt: webhookEvent.occurredAt,
                 },
                 context,
               });
               break;
+            }
             case "payment-early-fraud-warning":
               await commandHandler({
                 streamId,

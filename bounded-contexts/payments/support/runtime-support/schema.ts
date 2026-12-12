@@ -19,6 +19,7 @@ import {
   paymentsPaymentCreationReservationExpansionSchemaSql,
   paymentsPaymentSchemaMigrations,
   paymentsPaymentSchemaSql,
+  paymentsProviderOperationsExpansionSchemaSql,
 } from "../../features/payments/read-model/schema";
 import {
   paymentsOrderCancellationRefundEffectSchemaMigrations,
@@ -61,6 +62,7 @@ export const paymentsSchemaSql = [
   paymentsSupportRefundEffectSchemaSql,
   paymentsPaymentSchemaSql,
   paymentsPaymentCreationReservationExpansionSchemaSql,
+  paymentsProviderOperationsExpansionSchemaSql,
   paymentsAccountRiskSourceExpansionSchemaSql,
   paymentsRefundSchemaSql,
   paymentsWorkClaimSchemaSql,

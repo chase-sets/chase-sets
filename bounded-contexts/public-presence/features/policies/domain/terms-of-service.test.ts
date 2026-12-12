@@ -57,6 +57,7 @@ describe("Terms drift reconciliation", () => {
       for (const marker of markers) expect(currentSource).toContain(marker);
       expect(section.reviewManifest.assumptions[0]!.evidenceRef).toContain(ref);
       const oldSource = readCitedSourceSlice(repositoryRoot, `${prefix}${oldRange}`).text;
+      if (oldSource === undefined) throw new Error(`Could not read negative control: ${prefix}${oldRange}`);
       expect(markers.every((marker) => oldSource.includes(marker))).toBe(false);
     }
   });

@@ -1539,7 +1539,7 @@ export function createAccountCheckoutSessionRoutes(
               ? "payment_start_ambiguous"
               : "payment_creation_in_progress"
             : "payment_creation_rejected";
-        return c.json({ error: { code, message: "Payment has not started." } }, 409);
+        return c.json({ error: { code, message: t("checkout.routes.checkoutSession.payment.has.not.started") } }, 409);
       }
       const paymentId = payment.payment_id;
       deferredPaymentRecorded = Boolean(confirmationTokenId);

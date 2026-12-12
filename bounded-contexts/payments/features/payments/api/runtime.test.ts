@@ -16,6 +16,7 @@ import {
   createPaymentRuntime as createRuntime,
 } from "./runtime";
 import { createPaymentTransactionRunner, createPaymentWebhookRunner } from "./webhook-transaction";
+import { paymentAggregate } from "./creation-recovery";
 import { createPaymentProcessorWebhookRoutes } from "./route";
 import type { PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import {
@@ -26,6 +27,7 @@ import {
 import type {
   CreateProcessorPaymentInput,
   PaymentProcessorGateway,
+  PaymentProcessorWebhookEvent,
   ProcessorPaymentReconciliationResult,
 } from "@chase-sets/payment-processing";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
@@ -34,9 +36,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "@chase-sets/typescript-compiler-api";
 import * as money from "@chase-sets/primitives/money";
-import type { PaymentId } from "@chase-sets/primitives/typed-ids";
+import type { AccountId, OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import {
   PaymentsDomainError,
+  type RefundId,
   normalizeMoneyAmount as normalizeDomainMoneyAmount,
 } from "../../../support/runtime-support/common";
 import { MarketplaceCheckoutFeePolicyUnavailableError } from "./marketplace-checkout-fee-policy";
@@ -1378,6 +1381,122 @@ describe("payment runtime", () => {
       expect.any(String),
     ]);
     expect(readAllEvents()).toEqual([]);
+  });
+
+  async function refundWebhookFixture(reserve: boolean) {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const { db } = createReconciliationDb({});
+    const parseWebhook = vi.fn<PaymentProcessorGateway["parseWebhook"]>();
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway: {
+        ...createProcessorGateway(),
+        parseWebhook,
+        retrieveCheckoutSessionPaymentIntentReference: async (session) =>
+          session === `cs_${payment.payment_id}` ? "pi_linked" : null,
+      },
+    });
+    const input = {
+      accountId: "acc_buyer" as AccountId,
+      orderIds: ["ord_1" as OrderId],
+      paymentMethodCategory: "card" as const,
+    };
+    const quote = await services.getCheckoutStatus(input);
+    const payment = await services.createAccountPayment(
+      {
+        ...input,
+        currencyCode: "usd",
+        marketplaceCheckoutFeeQuoteFingerprint: quote.marketplace_checkout_fee.quote_fingerprint,
+      },
+      context,
+    );
+    const streamId = `payments.payment-${payment.payment_id}`;
+    const at = "2026-07-06T12:00:00.000Z";
+    await services.commandHandler({
+      streamId,
+      command: { type: "RecordPaymentCapture", processorStatus: "succeeded", capturedAt: at },
+      context,
+    });
+    const refundId = "rfd_synthetic_webhook" as RefundId;
+    const request = { refundId, orderIds: input.orderIds, amount: "3.00", requestedAt: at };
+    if (reserve) {
+      await services.commandHandler({ streamId, command: { type: "RequestPaymentRefund", ...request }, context });
+      await refundAggregate(eventStore).commandHandler({
+        streamId: `payments.refund-${refundId}`,
+        command: {
+          type: "RequestRefund",
+          ...request,
+          paymentId: payment.payment_id as PaymentId,
+          currencyCode: "usd",
+          reason: "Synthetic refund",
+          processorName: "stripe",
+        },
+        context,
+      });
+    }
+    let sequence = 0;
+    return {
+      deliver: (overrides: Partial<PaymentProcessorWebhookEvent> = {}) => {
+        parseWebhook.mockResolvedValueOnce({
+          eventId: `evt_refund_${++sequence}`,
+          kind: "payment-refunded",
+          processorName: "stripe",
+          processorPaymentKind: "payment-intent",
+          processorPaymentReference: "pi_linked",
+          processorRefundReference: "re_synthetic_webhook",
+          internalPaymentId: payment.payment_id as PaymentId,
+          refundId: reserve ? refundId : null,
+          orderIds: request.orderIds,
+          amount: request.amount,
+          currencyCode: "usd",
+          processorStatus: "succeeded",
+          occurredAt: at,
+          failureCode: null,
+          failureMessage: null,
+          ...overrides,
+        });
+        return services.processWebhook({ rawBody: "{}", signatureHeader: "sig" }, context);
+      },
+      state: async () => (await paymentAggregate(eventStore).repository.load(streamId)).state,
+      facts: () =>
+        readAllEvents()
+          .map(({ eventType }) => eventType)
+          .filter((type) => type === "payments.refund-issued" || type === "payments.payment-refunded"),
+    };
+  }
+
+  it("only applies a successful linked refund without an internal ID once across distinct deliveries", async () => {
+    const { deliver, state, facts } = await refundWebhookFixture(false);
+    for (const processorStatus of ["pending", "failed", "unknown"]) {
+      await deliver({ processorStatus });
+      expect((await state()).refundedAmount).toBe("0.00");
+    }
+    await deliver({ processorPaymentReference: "pi_unrelated" });
+    await deliver({ currencyCode: null });
+    expect(facts()).toEqual([]);
+    await deliver();
+    await deliver();
+    expect((await state()).refundedAmount).toBe("3.00");
+    expect(facts()).toEqual(["payments.payment-refunded"]);
+  });
+
+  it.each([
+    ["pending", { processorStatus: "pending" }],
+    ["failed", { processorStatus: "failed" }],
+    ["wrong amount", { amount: "2.00" }],
+    ["unsupported currency", { currencyCode: null }],
+    ["wrong orders", { orderIds: ["ord_other" as OrderId] }],
+  ] as const)("preserves both refund streams on %s until matching success", async (_, overrides) => {
+    const { deliver, state, facts } = await refundWebhookFixture(true);
+    await expect(deliver(overrides)).resolves.toMatchObject({ ignored: true });
+    expect(facts()).toEqual([]);
+    expect(await state()).toMatchObject({ refundedAmount: "0.00", refundRequests: [{ amount: "3.00" }] });
+    await deliver();
+    await deliver();
+    expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
+    expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
   });
 
   it("commits the early fraud refund reservation before submitting and ignores redelivery", async () => {
