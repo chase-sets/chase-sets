@@ -7,11 +7,14 @@ use serde_json::{Value, json};
 use crate::{
     DecodeError::InvalidPayload,
     envelope::{Decoded, truthy},
-    localized::{js_string, trim_subtitle as trim, values},
+    localized::{js_string, translations, trim_subtitle as trim},
     references::{Expansion, ReferenceRow, reference_id},
 };
 
+named_rows!(FieldRow, FieldValue, DimensionOption);
+
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct FieldRow {
     pub field_id: String,
     pub key: String,
@@ -21,6 +24,7 @@ pub struct FieldRow {
 }
 
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct FieldValue {
     #[serde(rename = "fieldId")]
     pub field_id: String,
@@ -29,6 +33,7 @@ pub struct FieldValue {
 }
 
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct DimensionOption {
     pub dimension_id: String,
     pub dimension_name: String,
@@ -154,10 +159,11 @@ fn searchable(value: &Value) -> Decoded<Vec<String>> {
         return Ok(vec![]);
     }
     if let Some(map) = value.get("values") {
+        let entries = translations(value)?;
         if !map.is_array() && !map.is_object() {
             return Err(InvalidPayload("field.values"));
         }
-        return values(map)
+        return entries
             .into_iter()
             .filter(|v| truthy(v))
             .map(|v| {

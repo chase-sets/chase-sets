@@ -8,7 +8,7 @@ use crate::{
     Text, aliases, embedding,
     envelope::{Decoded, array},
     fields,
-    localized::{stringify, values},
+    localized::{stringify, translations},
     search_text::{fold, join, simple, terms, unique},
 };
 pub use crate::{
@@ -16,7 +16,10 @@ pub use crate::{
     references::ReferenceRow,
 };
 
+named_rows!(ItemRow, Blueprint, ActiveCategory, Mirrors, ContentText);
+
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct ItemRow {
     pub catalog_item_id: String,
     pub slug: String,
@@ -41,12 +44,14 @@ pub struct ItemRow {
 }
 
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct Blueprint {
     pub id: String,
     pub name: String,
 }
 
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct ActiveCategory {
     pub category_id: String,
     pub name: String,
@@ -54,6 +59,7 @@ pub struct ActiveCategory {
 }
 
 #[derive(Deserialize)]
+#[serde(remote = "Self")]
 pub struct Mirrors {
     pub blueprints: Vec<Blueprint>,
     pub categories: Vec<ActiveCategory>,
@@ -64,20 +70,21 @@ pub struct Mirrors {
 }
 
 #[derive(Default, Deserialize)]
+#[serde(remote = "Self")]
 pub struct ContentText {
     pub content_search_text: String,
     pub content_search_text_simple: String,
 }
 
-fn localized(map: &Value) -> impl Iterator<Item = &str> {
-    values(&map["values"]).into_iter().filter_map(Value::as_str)
+fn localized(map: &Value) -> Decoded<impl Iterator<Item = &str>> {
+    Ok(translations(map)?.into_iter().filter_map(Value::as_str))
 }
 
 /// Both upsert and contained-item refresh bind this pair; line weight is
 /// stored separately and never multiplies a container's document tokens.
-pub fn content_text(item: Option<&ItemRow>) -> ContentText {
+pub fn content_text(item: Option<&ItemRow>) -> Decoded<ContentText> {
     let Some(item) = item.filter(|i| i.status == "active") else {
-        return ContentText::default();
+        return Ok(ContentText::default());
     };
     let text = unique(
         [
@@ -85,14 +92,14 @@ pub fn content_text(item: Option<&ItemRow>) -> ContentText {
             item.subtitle.as_deref().unwrap_or_default(),
         ]
         .into_iter()
-        .chain(localized(&item.title_i18n))
-        .chain(localized(&item.subtitle_i18n)),
+        .chain(localized(&item.title_i18n)?)
+        .chain(localized(&item.subtitle_i18n)?),
     );
     let english = fold(&text);
-    ContentText {
+    Ok(ContentText {
         content_search_text_simple: simple(&english),
         content_search_text: english,
-    }
+    })
 }
 
 /// JSON binds are already serialized. Direct scalar binds (including the
@@ -171,9 +178,9 @@ impl Mirrors {
         };
         let fields = fields::build(&i.field_values, &self.fields, &self.references)?;
         let tags = strings(&i.tags);
-        let localized = [&i.title_i18n, &i.subtitle_i18n, &i.description_i18n]
-            .into_iter()
-            .flat_map(localized)
+        let localized = localized(&i.title_i18n)?
+            .chain(localized(&i.subtitle_i18n)?)
+            .chain(localized(&i.description_i18n)?)
             .collect::<Vec<_>>()
             .join(" ");
         let body = std::iter::once(localized.as_str())

@@ -8,7 +8,10 @@ use crate::{
     localized::{entries, js_string, trim_subtitle as trim},
 };
 
+named_rows!(ReferenceRow);
+
 #[derive(Debug, Deserialize)]
+#[serde(remote = "Self")]
 pub struct ReferenceRow {
     pub reference_record_id: String,
     pub type_key: String,

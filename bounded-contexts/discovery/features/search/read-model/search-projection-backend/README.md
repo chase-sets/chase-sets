@@ -18,7 +18,8 @@ These are refusals, not repairs of history. The TypeScript handler may throw, se
 
 ### Additional document refusals
 
-- Mirror snapshots require the projected scalar types, including string field IDs, an array of field entries (a missing value is allowed), int32 dimension orders and null, number or parseable numeric text for an option's numeric value. The incumbent can treat a non-array field container as empty, coerce a bad number or silently skip malformed entries.
+- Mirror snapshots and their rows must be named objects, not positional arrays. They require the projected scalar types, including string field IDs, an array of field entries (a missing value is allowed), int32 dimension orders and null, number or parseable numeric text for an option's numeric value. The incumbent can treat a non-array field container as empty, coerce a bad number or silently skip malformed entries.
+- Document, contained-item and field text enumerate translations, but refuse a declared default that would select an inherited member under the planner's rules. The incumbent can index other translations instead. English and own-key precedence are unchanged. Reference attributes and alias language buckets are enumerated as data, not resolved as default locales.
 - An expanded relationship needs string `referenceId` and `relationshipType`. A dangling string ID still contributes its edge label. A localized field needs an object or array of values and string truthy translations; the incumbent may stringify non-string entries or throw. The planner's string-conversion refusals also apply here.
 - Weighted aliases with non-null, non-string hashes or unknown base weights are refused rather than relying on JS object identity or an undefined bucket. Missing and null hashes are separate keys. Text-only entries still contribute to embedding; disabled aliases bypass weighting and term collection, not embedding.
 

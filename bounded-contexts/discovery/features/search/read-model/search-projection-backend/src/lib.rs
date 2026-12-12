@@ -1,5 +1,18 @@
 //! Pure Catalog event planning and document construction. No target reads or writes.
 
+// Serde's derived struct visitor accepts positional arrays too. Read a
+// named JSON row first, then use the remote derive for its field types.
+macro_rules! named_rows {
+    ($($row:ident),+) => {$(
+        impl<'de> serde::Deserialize<'de> for $row {
+            fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+                let fields = serde_json::Map::<String, serde_json::Value>::deserialize(input)?;
+                Self::deserialize(serde_json::Value::Object(fields)).map_err(serde::de::Error::custom)
+            }
+        }
+    )+};
+}
+
 mod aliases;
 mod contents;
 pub mod document;
