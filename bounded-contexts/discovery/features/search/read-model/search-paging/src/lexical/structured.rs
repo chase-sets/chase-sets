@@ -37,6 +37,7 @@ pub fn compile_structured_lookup(
         Binding::Bigint(clamp(request.paging.limit, 50, 1, 200) as i64),
     ]);
     Ok(Some(Statement {
+        kind: Some(super::StatementKind::StructuredPoint),
         sql: format!(
             "SELECT {ITEM_COLUMNS}, updated_at FROM {} WHERE {} ORDER BY title ASC, catalog_item_id ASC LIMIT ${}",
             filter.from,

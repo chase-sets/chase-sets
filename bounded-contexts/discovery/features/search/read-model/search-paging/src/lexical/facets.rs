@@ -79,7 +79,11 @@ pub fn compile_facet_summary(
            AND distinct_count > 0
          ORDER BY coverage DESC, distinct_count DESC, label ASC, id ASC"
     );
-    Ok(Some(Statement { sql, bindings }))
+    Ok(Some(Statement {
+        kind: Some(super::StatementKind::FacetSummary),
+        sql,
+        bindings,
+    }))
 }
 
 #[derive(Debug, Serialize)]
@@ -217,7 +221,15 @@ pub fn compile_facet_values(
             Binding::Text(id.into()),
             Binding::TextArray(selected.clone()),
         ]);
-        Statement { sql, bindings }
+        Statement {
+            kind: Some(match kind {
+                FacetKind::Field => super::StatementKind::FieldFacetValues,
+                FacetKind::Reference => super::StatementKind::ReferenceFacetValues,
+                FacetKind::Dimension => super::StatementKind::DimensionFacetValues,
+            }),
+            sql,
+            bindings,
+        }
     };
     Ok(FacetValueRead {
         statement,
@@ -357,5 +369,9 @@ fn market_dimension_values(
         filter.conditions.join(" AND "),
         activity.sql,
     );
-    Statement { sql, bindings }
+    Statement {
+        kind: Some(super::StatementKind::MarketDimensionFacetValues),
+        sql,
+        bindings,
+    }
 }

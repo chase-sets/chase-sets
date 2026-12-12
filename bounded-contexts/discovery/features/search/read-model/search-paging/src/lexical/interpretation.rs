@@ -19,6 +19,7 @@ const GRADE: &str = "dim_seed_grade";
 
 pub fn catalog_options_statement() -> Statement {
     Statement {
+        kind: Some(super::StatementKind::CatalogOptions),
         sql: "SELECT dimension_id, option_id, code, label, numeric_value::text AS numeric_value
              FROM discovery_search_catalog_dimension_options
              WHERE dimension_id = ANY($1::text[]) AND status = 'active'
