@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   binaryBindings,
+  genericDatabaseEnvironment,
   planSearchParity,
   postgresArtifactDigests,
   postgresEnvironment,
@@ -162,7 +163,7 @@ void test("PostgreSQL mode requires explicit admission and only forwards the fix
   assert.deepEqual(
     postgresEnvironment({
       ...dedicated,
-      TEST_DATABASE_URL: "must-not-forward",
+      ...Object.fromEntries(genericDatabaseEnvironment.map((name) => [name, "must-not-forward"])),
       DISCOVERY_SEARCH_EXECUTION_PARITY_BINARY: "must-not-forward",
     }),
     dedicated,
