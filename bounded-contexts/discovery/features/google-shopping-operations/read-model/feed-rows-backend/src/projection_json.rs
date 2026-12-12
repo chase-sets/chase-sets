@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::response::ProjectionIssue;
 
-fn json_column<'de, D: Deserializer<'de>>(value: D) -> Result<Value, D::Error> {
+pub(crate) fn json_column<'de, D: Deserializer<'de>>(value: D) -> Result<Value, D::Error> {
     match Value::deserialize(value)? {
         Value::String(text) => {
             serde_json::from_str(&text).map_err(|_| D::Error::custom("invalid feed JSON column"))

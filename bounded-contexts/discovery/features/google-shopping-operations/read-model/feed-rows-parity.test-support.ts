@@ -6,6 +6,7 @@ import type { Readable, Writable } from "node:stream";
 // Exact bytes from the reviewed Rust plans (without and with a search bind).
 // Do not derive these from the worker at runtime: changing the emitted SQL must refuse.
 const summaryDigest = "112ce8bf1f89c3a92c203c5b83f38fc1cbb20171223b74c7550018e63d09487f";
+const diagnosticsDigest = "cc2a3b0cef83d447f8dd34b3095a0afee00be1ae60d545a238fb4b29ddb92e7d";
 const pageDigests = {
   all: [
     "da3213933fda38de5bae28891d93ff49aeac7d74c0d027e1a1d5b172aa69dea6",
@@ -65,6 +66,15 @@ type WorkerRequest = Readonly<{
 
 type WorkerOptions = SpawnOptionsWithStdioTuple<"pipe", "pipe", "ignore">;
 type LaunchWorker = (executable: string, options: WorkerOptions) => ChildProcessByStdio<Writable, Readable, null>;
+type WorkerRunOptions = { launch?: LaunchWorker; deadlineMs?: number };
+
+type ReadStage = Readonly<{
+  statement: string;
+  digest: string;
+  bindings: readonly (string | number)[];
+  maxRows: number;
+  map?: (row: PgRow) => PgRow;
+}>;
 
 const maxRequestBytes = 16 * 1024;
 const maxRowFrameBytes = 8 * 1024 * 1024;
@@ -102,16 +112,33 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
 export function feedRowsParityExchange(expectation: FixtureExpectation, read: ReadFixture) {
   const { filter, limit, refreshCutoff, searchPattern } = expectation;
   if (!Object.hasOwn(pageDigests, filter) || !Number.isInteger(limit) || limit < 1 || limit > 500) refuse();
-  const bindings = [
-    [refreshCutoff],
+  return fixedParityExchange(
     [
-      ...(filter === "nearing-refresh" ? [refreshCutoff] : []),
-      ...(searchPattern === undefined ? [] : [searchPattern]),
-      limit,
+      { statement: "summary", digest: summaryDigest, bindings: [refreshCutoff], maxRows: 1 },
+      {
+        statement: "page",
+        digest: pageDigests[filter][searchPattern === undefined ? 0 : 1],
+        bindings: [
+          ...(filter === "nearing-refresh" ? [refreshCutoff] : []),
+          ...(searchPattern === undefined ? [] : [searchPattern]),
+          limit,
+        ],
+        maxRows: limit,
+        map: pageRow,
+      },
     ],
-  ];
-  const digests = [summaryDigest, pageDigests[filter][searchPattern === undefined ? 0 : 1]];
-  const statements = ["summary", "page"];
+    read,
+  );
+}
+
+function diagnosticsRow(row: PgRow): PgRow {
+  const timestamp = row.last_diagnostic_at;
+  if (timestamp === null || typeof timestamp === "string") return row;
+  if (!(timestamp instanceof Date) || !Number.isFinite(timestamp.getTime())) refuse();
+  return { ...row, last_diagnostic_at: timestamp.getTime() };
+}
+
+function fixedParityExchange(stages: readonly ReadStage[], read: ReadFixture) {
   let next = 0;
   let failed = false;
   let busy = false;
@@ -127,7 +154,7 @@ export function feedRowsParityExchange(expectation: FixtureExpectation, read: Re
       try {
         if (message === null || typeof message !== "object" || Array.isArray(message)) refuse();
         const frame = message as Record<string, unknown>;
-        if (next === statements.length) {
+        if (next === stages.length) {
           if (frame.kind !== "matched" || !hasOnlyKeys(frame, ["kind"])) refuse();
           matched = true;
           return undefined;
@@ -135,30 +162,34 @@ export function feedRowsParityExchange(expectation: FixtureExpectation, read: Re
 
         const { kind, statement, sql } = frame;
         const params: unknown = frame.params;
-        const expected = bindings[next];
+        const stage = stages[next];
         if (
           kind !== "query" ||
           !hasOnlyKeys(frame, ["kind", "statement", "sql", "params"]) ||
-          statement !== statements[next] ||
+          !stage ||
+          statement !== stage.statement ||
           typeof sql !== "string" ||
-          createHash("sha256").update(sql).digest("hex") !== digests[next] ||
-          !expected ||
+          createHash("sha256").update(sql).digest("hex") !== stage.digest ||
           !Array.isArray(params) ||
-          params.length !== expected.length ||
-          !expected.every((value, index) => params[index] === value)
+          params.length !== stage.bindings.length ||
+          !stage.bindings.every((value, index) => params[index] === value)
         )
           refuse();
 
         // Execute the actual worker bytes; never substitute an incumbent query.
         const rows = await read(sql, params as (string | number)[]);
-        if (failed || rows.length > (next === 0 ? 1 : limit)) refuse();
-        return next++ === 0 ? rows : rows.map(pageRow);
+        if (failed || rows.length > stage.maxRows) refuse();
+        next += 1;
+        return stage.map ? rows.map(stage.map) : rows;
       } catch (error) {
         failed = true;
         throw error;
       } finally {
         busy = false;
       }
+    },
+    allReadsComplete() {
+      return !failed && next === stages.length;
     },
     // Call only after the transport has verified EOF and a clean worker exit.
     finish() {
@@ -217,18 +248,46 @@ export async function readRustFeedRows(
   request: WorkerRequest,
   expectation: FixtureExpectation & { expectedBody: unknown },
   read: ReadFixture,
-  { launch = spawn, deadlineMs = 10_000 }: { launch?: LaunchWorker; deadlineMs?: number } = {},
+  options?: WorkerRunOptions,
 ) {
-  if (
-    !isAbsolute(executable) ||
-    request.filter !== expectation.filter ||
-    !Number.isSafeInteger(deadlineMs) ||
-    deadlineMs < 1 ||
-    deadlineMs > 10_000
-  )
+  if (request.filter !== expectation.filter) throw workerRefused();
+  return runWorker(executable, request, feedRowsParityExchange(expectation, read), expectation.expectedBody, options);
+}
+
+export async function readRustDiagnosticsSnapshot(
+  executable: string,
+  request: Readonly<{ limit?: number; nowMs: number }>,
+  expectedLimit: number,
+  expectedBody: unknown,
+  read: ReadFixture,
+  options?: WorkerRunOptions,
+) {
+  if (!Number.isInteger(expectedLimit) || expectedLimit < 1 || expectedLimit > 500) refuse();
+  const exchange = fixedParityExchange(
+    [
+      {
+        statement: "diagnostics",
+        digest: diagnosticsDigest,
+        bindings: [expectedLimit],
+        maxRows: expectedLimit,
+        map: diagnosticsRow,
+      },
+    ],
+    read,
+  );
+  return runWorker(executable, request, exchange, expectedBody, options);
+}
+
+async function runWorker(
+  executable: string,
+  request: unknown,
+  exchange: ReturnType<typeof fixedParityExchange>,
+  expectedBody: unknown,
+  { launch = spawn, deadlineMs = 10_000 }: WorkerRunOptions = {},
+) {
+  if (!isAbsolute(executable) || !Number.isSafeInteger(deadlineMs) || deadlineMs < 1 || deadlineMs > 10_000)
     throw workerRefused();
   const initial = encodeFrame(request, maxRequestBytes);
-  const exchange = feedRowsParityExchange(expectation, read);
   let child: ReturnType<LaunchWorker>;
   try {
     child = launch(executable, {
@@ -267,8 +326,8 @@ export async function readRustFeedRows(
       if (rows === undefined) child.stdin.end();
       else {
         await sendFrame(child.stdin, encodeFrame(rows, maxRowFrameBytes));
-        if ((frame as { statement: string }).statement === "page") {
-          await sendFrame(child.stdin, encodeFrame(expectation.expectedBody, maxRowFrameBytes));
+        if (exchange.allReadsComplete()) {
+          await sendFrame(child.stdin, encodeFrame(expectedBody, maxRowFrameBytes));
         }
       }
     }

@@ -5,6 +5,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { t } from "@chase-sets/localization";
 import type { DiscoveryApiEnv } from "../api";
+import diagnosticsSnapshotFixture from "../features/google-shopping-operations/api/diagnostics-snapshot-fixture.json";
 import { createGoogleShoppingSyncRoutes } from "../features/google-shopping-operations/api/route";
 import {
   classifyGoogleShoppingSyncRow,
@@ -809,6 +810,82 @@ describe("google shopping sync routes", () => {
       rows: [{ listingId: "lst_1", accountId: "acc_1" }],
     });
     expect(getDiagnosticsSnapshot).toHaveBeenCalledWith({ limit: 50 });
+  });
+
+  describe("the mounted diagnostics snapshot contract", () => {
+    const mount = "/api/marketplace/google-shopping";
+    const path = mount + "/diagnostics/snapshot";
+    const authorized = ["google-shopping.manage"];
+
+    it.each(diagnosticsSnapshotFixture.queries)("binds limit $limit for query $query", async ({ query, limit }) => {
+      const db = recordingDb();
+      const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), authorized, context, mount);
+
+      const response = await app.request(path + query);
+      expect(response.status).toBe(200);
+      expect(db.queries).toHaveLength(1);
+      expect(db.queries[0]?.values).toEqual([limit]);
+      expect(db.queries[0]?.sql.replace(/\s+/g, " ")).toContain(
+        "WHERE last_submitted_payload_hash IS NOT NULL AND delete_submitted_at IS NULL " +
+          "ORDER BY COALESCE(last_diagnostic_at, 'epoch'::timestamptz) DESC, row_id ASC LIMIT $1",
+      );
+    });
+
+    it.each([
+      { permissions: null, status: 401 },
+      { permissions: ["pricing.manage"], status: 403 },
+    ])("returns $status before touching the projection", async ({ permissions, status }) => {
+      const db = recordingDb();
+      const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), permissions, context, mount);
+
+      const response = await app.request(path + "?limit=50");
+      expect(response.status).toBe(status);
+      expect(db.queries).toEqual([]);
+    });
+
+    it("returns the exact projected body including legacy JSON and active-only signals", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(diagnosticsSnapshotFixture.now));
+        const db: PgQueryable = {
+          query: async () => ({ rows: diagnosticsSnapshotFixture.rows }),
+        };
+        const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), authorized, context, mount);
+
+        const response = await app.request(path + "?limit=50");
+        expect(response.status).toBe(200);
+        expect(await response.json()).toStrictEqual(diagnosticsSnapshotFixture.expected);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      { count: 4, p1: false, reasons: [] },
+      { count: 5, p1: true, reasons: ["5 row(s) have active Merchant issues."] },
+    ])("sets volume-only P1=$p1 when $count rows are approved with issues", async ({ count, p1, reasons }) => {
+      const db: PgQueryable = {
+        query: async () => ({
+          rows: Array.from({ length: count }, (_, index) =>
+            diagnosticsSnapshotRow({
+              row_id: "feed:warning_" + index,
+              listing_id: "lst_warning_" + index,
+              diagnostic_status: "approved_with_issues",
+              diagnostic_issues: [{ code: "missing_shipping", severity: "WARNING", known: true }],
+            }),
+          ),
+        }),
+      };
+      const app = createAuthenticatedApp(createGoogleShoppingSyncRuntime({ db }), authorized, context, mount);
+      const response = await app.request(path + "?limit=50");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        totals: { rows: count, approvedWithIssues: count },
+        activeIssueSeverityCounts: { WARNING: count },
+        unknownIssueCodeCount: 0,
+        launchImpact: { p0: false, p1, reasons },
+      });
+    });
   });
 
   it("requires google-shopping.manage to inspect feed rows", async () => {

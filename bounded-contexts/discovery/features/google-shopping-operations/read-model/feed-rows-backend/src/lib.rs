@@ -1,6 +1,7 @@
 //! Discovery's feed inspection query plan. The host resolves access and supplies
 //! the refresh cutoff; no database connection or Merchant capability lives here.
 
+pub mod diagnostics_snapshot;
 pub mod presentation;
 mod projection_json;
 pub mod response;

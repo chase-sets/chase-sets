@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 import { expect, it, vi } from "vitest";
+import diagnosticsWire from "../api/diagnostics-snapshot-fixture.json";
 import wire from "./feed-rows-backend/tests/feed-rows-wire-fixture.json";
-import { feedRowsParityExchange, readRustFeedRows } from "./feed-rows-parity.test-support";
+import { feedRowsParityExchange, readRustDiagnosticsSnapshot, readRustFeedRows } from "./feed-rows-parity.test-support";
 
 const sql = (name: string) => readFileSync(new URL("./feed-rows-backend/src/" + name, import.meta.url), "utf8");
 const summary = sql("summary.sql");
@@ -315,3 +316,85 @@ it.skipIf(workerBinary === undefined)("returns the exact incumbent fixture from 
   expect(read).toHaveBeenCalledTimes(2);
   expect(actual).toBe("matched");
 });
+
+const diagnosticsRequest = { limit: 50.9, nowMs: Date.parse(diagnosticsWire.now) };
+const diagnosticsFrame = {
+  kind: "query",
+  statement: "diagnostics",
+  sql: sql("diagnostics_snapshot.sql"),
+  params: [50],
+};
+const diagnosticsReadRows = diagnosticsWire.rows.map((row) => ({
+  ...row,
+  last_diagnostic_at: row.last_diagnostic_at === null ? null : new Date(row.last_diagnostic_at),
+}));
+
+it("passes one pinned diagnostics query and only encodes the Pg timestamp", async () => {
+  const encoded = diagnosticsReadRows.map((row) => ({
+    ...row,
+    last_diagnostic_at: row.last_diagnostic_at?.getTime() ?? null,
+  }));
+  const launch = nodeWorker(
+    [
+      workerPreamble,
+      "emit(" + JSON.stringify(diagnosticsFrame) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify(encoded) + ");",
+      "assert.deepEqual(await receive(), " + JSON.stringify(diagnosticsWire.expected) + ");",
+      'emit({kind:"matched"});',
+      "assert.equal((await lines.next()).done, true);",
+    ].join("\n"),
+  );
+  const read = vi.fn().mockResolvedValue(diagnosticsReadRows);
+  expect(
+    await readRustDiagnosticsSnapshot(process.execPath, diagnosticsRequest, 50, diagnosticsWire.expected, read, {
+      launch,
+    }),
+  ).toBe("matched");
+  expect(read.mock.calls).toEqual([[diagnosticsFrame.sql, [50]]]);
+});
+
+it.each([
+  ["a feed-row summary on the diagnostics lane", countFrame],
+  [
+    "a different diagnostics SQL",
+    { ...diagnosticsFrame, sql: diagnosticsFrame.sql.replace("LIMIT $1", "LIMIT ($1 + 1)") },
+  ],
+  ["a different limit", { ...diagnosticsFrame, params: [51] }],
+])("diagnostics refuses %s before a read", async (_name, frame) => {
+  const launch = nodeWorker(workerPreamble + "\nemit(" + JSON.stringify(frame) + ");\nawait receive();");
+  const read = vi.fn();
+  await expect(
+    readRustDiagnosticsSnapshot(process.execPath, diagnosticsRequest, 50, diagnosticsWire.expected, read, { launch }),
+  ).rejects.toThrow("bounded exchange");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("diagnostics refuses a repeated admitted statement without a second read", async () => {
+  const launch = nodeWorker(
+    [
+      workerPreamble,
+      "emit(" + JSON.stringify(diagnosticsFrame) + ");",
+      "await receive();",
+      "emit(" + JSON.stringify(diagnosticsFrame) + ");",
+      "await receive();",
+    ].join("\n"),
+  );
+  const read = vi.fn().mockResolvedValue([]);
+  await expect(
+    readRustDiagnosticsSnapshot(process.execPath, diagnosticsRequest, 50, diagnosticsWire.expected, read, { launch }),
+  ).rejects.toThrow("bounded exchange");
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+const diagnosticsBinary = process.env.DISCOVERY_DIAGNOSTICS_SNAPSHOT_PARITY_BINARY;
+it.skipIf(diagnosticsBinary === undefined)(
+  "confirms the exact diagnostics fixture from the compiled worker",
+  async () => {
+    if (diagnosticsBinary === undefined) throw new Error("Compiled diagnostics worker was not configured.");
+    const read = vi.fn().mockResolvedValue(diagnosticsReadRows);
+    expect(
+      await readRustDiagnosticsSnapshot(diagnosticsBinary, diagnosticsRequest, 50, diagnosticsWire.expected, read),
+    ).toBe("matched");
+    expect(read.mock.calls).toEqual([[diagnosticsFrame.sql, [50]]]);
+  },
+);
