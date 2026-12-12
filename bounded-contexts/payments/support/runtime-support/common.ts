@@ -12,6 +12,7 @@ import {
 export type RefundId = TypedUlid<"rfd">;
 
 export type PaymentStatus =
+  | "provider-pending"
   | "pending-confirmation"
   | "captured"
   | "failed"
@@ -104,6 +105,8 @@ export function normalizeCurrencyCode(value: string): CurrencyCode {
 
 export function normalizePaymentStatus(value: string): PaymentStatus {
   switch (value.trim()) {
+    case "provider-pending":
+      return "provider-pending";
     case "pending-confirmation":
       return "pending-confirmation";
     case "captured":

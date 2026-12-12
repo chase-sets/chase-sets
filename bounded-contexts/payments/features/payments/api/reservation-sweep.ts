@@ -12,6 +12,28 @@ import { withPaymentLock, type PaymentTransactionRunner } from "./webhook-transa
 
 const RESERVATION_STALE_MS = 15 * 60 * 1000;
 
+export async function retireFailedPaymentReservation(
+  deps: Readonly<{ runPaymentTransaction: PaymentTransactionRunner; balanceCreditResolver?: BalanceCreditResolver }>,
+  paymentId: string,
+  buyerAccountId: AccountId,
+  context: EventStoreContext,
+) {
+  let acknowledged = false;
+  try {
+    const outcome = await deps.balanceCreditResolver?.retireSpendHold?.(
+      { paymentId: paymentId as PaymentId, buyerAccountId, reason: "payment-cancelled" },
+      context,
+    );
+    acknowledged = outcome === "released" || outcome === "retired" || outcome === "already-settled";
+  } catch {
+    // No durable wallet acknowledgement; keep the reservation pending for the next scan.
+  }
+  const failures = await deps.runPaymentTransaction(({ db }) =>
+    recordReservationHoldCleanup(db, { paymentId, acknowledged }),
+  );
+  return !acknowledged && failures === 3;
+}
+
 export async function sweepPaymentCreationReservations(
   deps: Readonly<{
     db: PgQueryable;
@@ -45,21 +67,7 @@ export async function sweepPaymentCreationReservations(
     if (buyerAccountId === null) continue;
 
     // Only the committed failed reservation fences the creator. The wallet uses a separate pool.
-    let acknowledged = false;
-    try {
-      const outcome = await deps.balanceCreditResolver?.retireSpendHold?.(
-        { paymentId: paymentId as PaymentId, buyerAccountId, reason: "payment-cancelled" },
-        context,
-      );
-      acknowledged = outcome === "released" || outcome === "retired" || outcome === "already-settled";
-    } catch {
-      // No durable wallet acknowledgement; keep the reservation pending for the next scan.
-    }
-
-    const failures = await deps.runPaymentTransaction(({ db }) =>
-      recordReservationHoldCleanup(db, { paymentId, acknowledged }),
-    );
-    if (!acknowledged && failures === 3) {
+    if (await retireFailedPaymentReservation(deps, paymentId, buyerAccountId, context)) {
       attention.push({
         kind: "creation-reservation",
         payment_id: paymentId,

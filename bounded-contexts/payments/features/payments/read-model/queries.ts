@@ -416,6 +416,7 @@ export async function getPaymentBySource(
 }
 
 export const activePaymentStatuses: readonly string[] = [
+  "provider-pending",
   "pending-confirmation",
   "captured",
   "partially-refunded",
@@ -459,6 +460,7 @@ export async function getActivePaymentCreationReservationBySource(
   db: PgQueryable,
   sourceContext: string,
   sourceReferenceId: string,
+  includeRecordedFailures = false,
 ): Promise<PaymentCreationReservationRow | null> {
   const result = await db.query<PaymentCreationReservationRawRow>(
     `SELECT
@@ -474,10 +476,14 @@ export async function getActivePaymentCreationReservationBySource(
      FROM payments_payment_creation_reservations
      WHERE source_context = $1
        AND source_reference_id = $2
-       AND status = 'active'
+       AND (status = 'active' OR ($3 AND status = 'failed' AND EXISTS (
+         SELECT 1 FROM payments_provider_operations AS operation
+         WHERE operation.operation_key = 'payment:' || payments_payment_creation_reservations.payment_id || ':create'
+           AND operation.creation_protocol = 'record-before-send'
+       )))
      ORDER BY created_at ASC, payment_id ASC
      LIMIT 1`,
-    [sourceContext, sourceReferenceId],
+    [sourceContext, sourceReferenceId, includeRecordedFailures],
   );
 
   const row = result.rows[0];
@@ -522,6 +528,7 @@ export async function reservePaymentCreation(
     sourceContext?: string | null;
     sourceReferenceId?: string | null;
     createdAt?: string;
+    creationProtocol?: "record-before-send";
   }>,
 ): Promise<PaymentCreationReservationResult> {
   const orderIds = [...new Set(reservation.orderIds)];
@@ -536,9 +543,10 @@ export async function reservePaymentCreation(
        source_context,
        source_reference_id,
        status,
+       creation_protocol,
        created_at,
        updated_at
-     ) VALUES ($1, $2, $3, $4::jsonb, $5, $6, 'active', $7, $7)
+     ) VALUES ($1, $2, $3, $4::jsonb, $5, $6, 'active', $8, $7, $7)
      ON CONFLICT DO NOTHING
      RETURNING
        payment_id,
@@ -558,6 +566,7 @@ export async function reservePaymentCreation(
       reservation.sourceContext ?? null,
       reservation.sourceReferenceId ?? null,
       timestamp,
+      reservation.creationProtocol ?? null,
     ],
   );
 
@@ -1330,6 +1339,7 @@ export async function recordPaymentProviderOperationPending(
     paymentId?: string | null;
     idempotencyKey: string;
     createdAt?: string;
+    creationProtocol?: "record-before-send";
   }>,
 ) {
   const timestamp = operation.createdAt ?? new Date().toISOString();
@@ -1343,8 +1353,9 @@ export async function recordPaymentProviderOperationPending(
        idempotency_key,
        status,
        created_at,
-       updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7)
+       updated_at,
+       creation_protocol
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7, $8)
      ON CONFLICT (operation_key) DO UPDATE
      SET provider_name = EXCLUDED.provider_name,
          operation_kind = EXCLUDED.operation_kind,
@@ -1360,11 +1371,118 @@ export async function recordPaymentProviderOperationPending(
       operation.paymentId ?? null,
       operation.idempotencyKey,
       timestamp,
+      operation.creationProtocol ?? null,
     ],
   );
 }
 
 export const webhookProviderOperationKinds = ["early-fraud-refund", "revoked-grant-detach"] as const;
+
+export type PaymentCreationClaim = Readonly<{
+  operation_key: string;
+  payment_id: string;
+  owner_id: string;
+  claim_expires_at: string | Date;
+  inline_dispatched_at: string | Date | null;
+  creation_replay_blocked_at: string | Date | null;
+  idempotency_key: string;
+  provider_name: string;
+  operation_kind: string;
+}>;
+
+export async function recordRequestPaymentCreationClaim(db: PgQueryable, operationKey: string, ownerId: string) {
+  await db.query(
+    `INSERT INTO payments_work_claims (work_kind, entity_id, owner_id, claim_expires_at, attempts, updated_at)
+     VALUES ('payment-creation', $1, $2, clock_timestamp() + interval '60 seconds', 1, clock_timestamp())`,
+    [operationKey, ownerId],
+  );
+}
+
+export async function claimPaymentCreations(db: PgQueryable, ownerId: string, limit?: number, ttlMs = 120_000) {
+  const result = await db.query<Pick<PaymentCreationClaim, "operation_key" | "payment_id">>(
+    `WITH candidates AS (
+       SELECT operation.operation_key
+       FROM payments_provider_operations AS operation
+       JOIN payments_work_claims AS claim ON claim.entity_id = operation.operation_key
+         AND claim.work_kind = 'payment-creation'
+       WHERE operation.creation_protocol = 'record-before-send' AND operation.status = 'pending'
+         AND claim.claim_expires_at <= clock_timestamp()
+       ORDER BY claim.claim_expires_at, operation.operation_key
+       LIMIT $2 FOR UPDATE OF claim SKIP LOCKED
+     ), claimed AS (
+       UPDATE payments_work_claims AS claim
+       SET owner_id = $1, claim_expires_at = clock_timestamp() + $3::double precision * interval '1 millisecond',
+           attempts = attempts + 1, updated_at = clock_timestamp()
+       FROM candidates WHERE claim.work_kind = 'payment-creation' AND claim.entity_id = candidates.operation_key
+       RETURNING claim.entity_id
+     )
+     SELECT operation_key, payment_id FROM payments_provider_operations
+     WHERE operation_key IN (SELECT entity_id FROM claimed)`,
+    [ownerId, Math.max(1, Math.min(limit ?? 100, 500)), ttlMs],
+  );
+  return result.rows;
+}
+
+export async function lockPaymentCreationClaim(db: PgQueryable, operationKey: string, ownerId: string) {
+  const result = await db.query<PaymentCreationClaim>(
+    `SELECT operation.operation_key, operation.payment_id, operation.idempotency_key, operation.provider_name,
+            operation.operation_kind, operation.inline_dispatched_at, operation.creation_replay_blocked_at,
+            claim.owner_id, claim.claim_expires_at
+     FROM payments_provider_operations AS operation
+     JOIN payments_work_claims AS claim ON claim.entity_id = operation.operation_key
+       AND claim.work_kind = 'payment-creation'
+     WHERE operation.operation_key = $1 AND claim.owner_id = $2 AND claim.claim_expires_at > clock_timestamp()
+       AND operation.creation_protocol = 'record-before-send' AND operation.status = 'pending'
+     FOR UPDATE OF claim`,
+    [operationKey, ownerId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function markInlinePaymentDispatched(db: PgQueryable, operationKey: string) {
+  const result = await db.query(
+    `UPDATE payments_provider_operations SET inline_dispatched_at = clock_timestamp()
+     WHERE operation_key = $1 AND status = 'pending' AND inline_dispatched_at IS NULL RETURNING operation_key`,
+    [operationKey],
+  );
+  return result.rows.length === 1;
+}
+
+export async function blockPaymentCreationReplay(
+  db: PgQueryable,
+  attempt: Readonly<{ operationKey: string; paymentId: string; wireKey: string }>,
+) {
+  await db.query(
+    `UPDATE payments_provider_operations SET creation_replay_blocked_at = clock_timestamp()
+     WHERE operation_key = $1 AND payment_id = $2 AND idempotency_key = $3
+       AND creation_protocol = 'record-before-send' AND status = 'pending' AND creation_replay_blocked_at IS NULL`,
+    [attempt.operationKey, attempt.paymentId, attempt.wireKey],
+  );
+}
+
+export async function finishPaymentCreationRun(
+  db: PgQueryable,
+  operationKey: string,
+  outcome: "succeeded" | "failed" | "retry",
+  reference: string | null,
+) {
+  const result = await db.query<{ creation_failures: number }>(
+    `UPDATE payments_provider_operations SET
+       status = CASE WHEN $2 = 'retry' THEN status ELSE $2 END,
+       provider_object_reference = $3,
+       creation_failures = CASE WHEN $2 = 'retry' THEN LEAST(3, creation_failures + 1) ELSE creation_failures END,
+       completed_at = CASE WHEN $2 = 'retry' THEN NULL ELSE clock_timestamp() END,
+       updated_at = clock_timestamp()
+     WHERE operation_key = $1 AND status = 'pending' RETURNING creation_failures`,
+    [operationKey, outcome, reference],
+  );
+  await db.query(
+    `UPDATE payments_work_claims SET claim_expires_at = clock_timestamp()
+     WHERE work_kind = 'payment-creation' AND entity_id = $1`,
+    [operationKey],
+  );
+  return result.rows[0]?.creation_failures ?? 0;
+}
 
 export async function enqueueWebhookProviderOperation(
   db: PgQueryable,
@@ -1472,6 +1590,7 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
                      ELSE 'payment-provider-operation-reconciliation' END AS work_kind
          FROM payments_provider_operations AS operation
          WHERE status = 'pending'
+           AND creation_protocol IS NULL
            AND ($4::text IS NULL OR (operation_key = $4 AND operation_kind = ANY($5::text[])))
            AND (
              (operation_kind <> ALL($5::text[]) AND updated_at < now() - INTERVAL '15 minutes')
@@ -1556,6 +1675,7 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
        completed_at
      FROM payments_provider_operations
      WHERE status = 'pending'
+       AND creation_protocol IS NULL
        AND operation_kind <> ALL($2::text[])
        AND updated_at < NOW() - INTERVAL '15 minutes'
      ORDER BY updated_at ASC, operation_key ASC

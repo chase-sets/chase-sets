@@ -18,6 +18,7 @@ import type { CreateProcessorPaymentInput, CreateProcessorSetupSessionInput } fr
 import type { PaymentId } from "@chase-sets/primitives/typed-ids";
 import {
   executeGovernedProviderWrite,
+  PaymentCreateUnqualifiedBadRequest,
   readPaymentCreateRejection,
 } from "@chase-sets/platform-runtime/evidence-window-provider-write-executor";
 
@@ -36,6 +37,7 @@ it.each([
       calls.push({ url, amount: fields.get("amount") ?? fields.get("line_items[0][price_data][unit_amount]") });
       return Response.json({
         id: url.endsWith("/refunds") ? "re_SYNTHETIC" : url.endsWith("/sessions") ? "cs_SYNTHETIC" : "pi_SYNTHETIC",
+        ...(url.endsWith("/sessions") ? { object: "checkout.session" } : {}),
         status: "succeeded",
       });
     }),
@@ -296,9 +298,9 @@ it("payment-create-rejection lookup only reads an exact failed wire key", async 
   await expect(readPaymentCreateRejection(journal, wireKey)).resolves.toBeNull();
 });
 
-it.each(rejectionInputs)("uncertain payment-create 4xx keeps the same key replayable: $kind", async ({ input }) => {
+it.each(rejectionInputs)("uncertain payment-create 503 keeps the same key replayable: $kind", async ({ input }) => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
-    Response.json({ error: invalidRequest }, { status: 400 }),
+    Response.json({ error: { type: "api_error" } }, { status: 503 }),
   );
   vi.stubGlobal("fetch", fetch);
   const journal = casJournal();
@@ -313,6 +315,20 @@ it.each(rejectionInputs)("uncertain payment-create 4xx keeps the same key replay
   expect(fetch).toHaveBeenCalledTimes(2);
   const keys = fetch.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"));
   expect(keys).toEqual(Array(2).fill(providerWriteIdempotencyKey(journal.current()!.key)));
+});
+
+it.each(rejectionInputs)("surfaces the pinned create 400 without recording a rejection: $kind", async ({ input }) => {
+  const fetch = vi.fn(async () => Response.json({ error: invalidRequest }, { status: 400 }));
+  vi.stubGlobal("fetch", fetch);
+  const journal = casJournal();
+  const gateway = rejectionGateway(journal.port);
+  const pinned = await gateway.pinPaymentCreation!({ ...input, evidenceWindow: rejectionWindow });
+  await expect(pinned.create({ claim: async () => Infinity })).rejects.toBeInstanceOf(
+    PaymentCreateUnqualifiedBadRequest,
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(journal.current()).toMatchObject({ state: "pending", replayAttempts: 0 });
+  expect(journal.completions).toEqual([]);
 });
 
 it.each([
@@ -486,7 +502,7 @@ describe("governed provider writes", () => {
       const journal = recordingJournal();
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () => Response.json({ id: "cs_SYNTHETIC", status: "open" })),
+        vi.fn(async () => Response.json({ id: "cs_SYNTHETIC", object: "checkout.session", status: "open" })),
       );
       const gateway = createStripePaymentProcessorGateway({
         secretKey: "sk_test_SYNTHETIC",
@@ -577,7 +593,7 @@ describe("governed provider writes", () => {
     },
   ])("governed Checkout admission accepts only top-level 3DS placement: $variant", async ({ options, accepted }) => {
     const journal = recordingJournal();
-    const fetch = vi.fn(async () => Response.json({ id: "cs_SYNTHETIC", status: "open" }));
+    const fetch = vi.fn(async () => Response.json({ id: "cs_SYNTHETIC", object: "checkout.session", status: "open" }));
     vi.stubGlobal("fetch", fetch);
     const governance = {
       evidenceWindowCorrelation: {
@@ -732,6 +748,7 @@ describe("governed provider writes", () => {
           expect(new Headers(init.headers).get("Idempotency-Key")).toBe(providerWriteIdempotencyKey(row.key));
           return Response.json({
             id: branch === "saved" ? "pi_SYNTHETIC" : "cs_SYNTHETIC",
+            object: branch === "saved" ? "payment_intent" : "checkout.session",
             status: "requires_payment_method",
           });
         }),

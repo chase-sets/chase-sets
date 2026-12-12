@@ -58,4 +58,6 @@ export interface BalanceCreditResolver {
     context: EventStoreContext,
   ): Promise<BalanceCreditHoldRetirement>;
   setSpendHoldExpiry?(input: PaymentSpendHold, context: EventStoreContext): Promise<void>;
+  hasCapturedSpendHold?(input: PaymentSpendHold): Promise<boolean>;
+  hasReleasedSpendHold?(input: PaymentSpendHold, reason: BalanceCreditHoldReleaseReason): Promise<boolean>;
 }

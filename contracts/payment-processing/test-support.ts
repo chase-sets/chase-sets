@@ -148,10 +148,14 @@ export function createFakePaymentProcessorGateway(
       };
     },
     async createPaymentSession(input) {
-      const processorPaymentReference = input.savedCheckoutInstrument
-        ? `pi_seed_${input.paymentId}`
-        : createPaymentReference(input);
-      const processorPaymentKind = input.savedCheckoutInstrument ? "payment-intent" : "checkout-session";
+      if (input.confirmationTokenId) {
+        if (!input.creationDispatch) throw new Error("Synthetic inline Payment requires a dispatch claim.");
+        const expires = await input.creationDispatch.claim(input.idempotencyKey!, null);
+        if (!(Date.now() < expires)) throw new Error("Synthetic inline Payment claim expired.");
+      }
+      const paymentIntent = Boolean(input.savedCheckoutInstrument || input.confirmationTokenId);
+      const processorPaymentReference = paymentIntent ? `pi_seed_${input.paymentId}` : createPaymentReference(input);
+      const processorPaymentKind = paymentIntent ? "payment-intent" : "checkout-session";
       const processorStatus = input.savedCheckoutInstrument ? "succeeded" : "open";
       const result: ProcessorPaymentReconciliationResult = {
         processorName: "stripe",
@@ -174,6 +178,8 @@ export function createFakePaymentProcessorGateway(
           : `cs_seed_${input.paymentId}_secret_seed`,
         processorRedirectUrl: null,
         processorStatus,
+        outcome: result.outcome,
+        internalPaymentId: input.paymentId,
       };
     },
     async retrievePaymentResult(processorPaymentReference) {

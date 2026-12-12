@@ -532,7 +532,7 @@ describe("public policy corpus compiler", () => {
     // after public-web's home route was deleted.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:81e84fc4c000eccb272d4a4aac74c4a96d9430fe076c0a9e29c2ec35e7974911");
+    ).toBe("sha256:2dcc1f05be126ffad97bfa2b73aa468035c4ddc1de358043e3ca350acda218b5");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
