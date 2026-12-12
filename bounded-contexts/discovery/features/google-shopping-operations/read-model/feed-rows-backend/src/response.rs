@@ -237,7 +237,7 @@ fn optional_timestamp(epoch_ms: Option<i64>) -> Option<Option<String>> {
     }
 }
 
-fn timestamp(epoch_ms: i64) -> Option<String> {
+pub(crate) fn timestamp(epoch_ms: i64) -> Option<String> {
     if !(-MAX_DATE_MS..=MAX_DATE_MS).contains(&epoch_ms) {
         return None;
     }

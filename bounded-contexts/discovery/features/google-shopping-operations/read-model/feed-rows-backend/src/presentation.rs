@@ -75,12 +75,7 @@ pub fn present_feed_row<'a>(
                 .is_some_and(|code| !code.is_empty()),
         )
         + active_issue_count;
-    let diagnostic_status = row.diagnostic_status.filter(|status| {
-        matches!(
-            *status,
-            "approved" | "approved_with_issues" | "disapproved" | "pending" | "unknown"
-        )
-    });
+    let diagnostic_status = recognized_diagnostic_status(row.diagnostic_status);
     let remediation_owners = owners(row, pending_delete, unknown_issue_code_count);
     FeedRowPresentation {
         diagnostic_status,
@@ -94,7 +89,16 @@ pub fn present_feed_row<'a>(
     }
 }
 
-fn known_issue_code(code: Option<&str>) -> bool {
+pub(crate) fn recognized_diagnostic_status(status: Option<&str>) -> Option<&str> {
+    status.filter(|value| {
+        matches!(
+            *value,
+            "approved" | "approved_with_issues" | "disapproved" | "pending" | "unknown"
+        )
+    })
+}
+
+pub(crate) fn known_issue_code(code: Option<&str>) -> bool {
     let code = code
         .unwrap_or_default()
         .trim_matches(ecmascript_whitespace)

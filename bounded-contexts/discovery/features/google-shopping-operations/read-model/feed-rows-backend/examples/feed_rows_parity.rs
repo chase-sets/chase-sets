@@ -1,12 +1,12 @@
 //! Disposable fixture transport. Only the test parent can execute statements.
 
+#[path = "support/fixture_transport.rs"]
+mod fixture_transport;
+
 use std::{
     cell::RefCell,
-    future::Future,
-    io::{self, BufRead, Read, Write},
-    pin::pin,
+    io::{self, BufRead, Write},
     process::ExitCode,
-    task::{Context, Poll, Waker},
 };
 
 use chase_sets_discovery_google_shopping_feed_rows::{
@@ -15,43 +15,9 @@ use chase_sets_discovery_google_shopping_feed_rows::{
         FeedRowsCounts, FeedRowsProjection, FeedRowsReader, FeedRowsRequest, read_feed_rows,
     },
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use fixture_transport::{MAX_REQUEST_BYTES, MAX_ROWS_BYTES, Transport, finish, refused};
+use serde::Deserialize;
 use serde_json::{Value, json};
-
-const MAX_REQUEST_BYTES: u64 = 16 * 1024;
-const MAX_ROWS_BYTES: u64 = 8 * 1024 * 1024;
-
-fn refused() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "invalid feed-row parity fixture",
-    )
-}
-
-struct Transport<R, W> {
-    input: R,
-    output: W,
-}
-
-impl<R: BufRead, W: Write> Transport<R, W> {
-    fn receive<T: DeserializeOwned>(&mut self, cap: u64) -> io::Result<T> {
-        let mut frame = Vec::new();
-        self.input
-            .by_ref()
-            .take(cap + 1)
-            .read_until(b'\n', &mut frame)?;
-        if frame.last() != Some(&b'\n') || frame.len() as u64 > cap {
-            return Err(refused());
-        }
-        serde_json::from_slice(&frame).map_err(|_| refused())
-    }
-
-    fn send(&mut self, frame: Value) -> io::Result<()> {
-        serde_json::to_writer(&mut self.output, &frame).map_err(|_| refused())?;
-        self.output.write_all(b"\n")?;
-        self.output.flush()
-    }
-}
 
 struct Reader<'a, R, W>(&'a RefCell<Transport<R, W>>);
 
@@ -107,7 +73,7 @@ fn run<R: BufRead, W: Write>(input: R, output: W) -> io::Result<()> {
     let request: Request = transport.receive(MAX_REQUEST_BYTES)?;
     let transport = RefCell::new(transport);
     let reader = Reader(&transport);
-    let mut result = pin!(read_feed_rows(
+    let body = finish(read_feed_rows(
         &reader,
         FeedRowsRequest {
             filter: FeedFilter::from_wire(&request.filter),
@@ -116,20 +82,8 @@ fn run<R: BufRead, W: Write>(input: R, output: W) -> io::Result<()> {
             refresh_window_days: request.refresh_window_days,
             now_ms: request.now_ms,
         },
-    ));
-    // The fixture's stdin/stdout reads are synchronous and never suspend.
-    let Poll::Ready(body) = result
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    else {
-        return Err(refused());
-    };
-    let mut transport = transport.borrow_mut();
-    let expected: Value = transport.receive(MAX_ROWS_BYTES)?;
-    if body.map_err(|_| refused())? != expected {
-        return Err(refused());
-    }
-    transport.send(json!({"kind": "matched"}))
+    ))?;
+    transport.borrow_mut().confirm(body)
 }
 
 fn main() -> ExitCode {
