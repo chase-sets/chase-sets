@@ -237,7 +237,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     /^bounded-contexts\/platform-operations\/features\/insights-dashboards\/read-model\/reconciliation-policy\.ts$/,
     /^bounded-contexts\/channels\/features\/listing-composition\/domain\/reconciliation\.ts$/,
     /^bounded-contexts\/channels\/features\/reconciliation\//,
-    /^deployables\/platform-worker\/src\/channels-reconciliation-runners\.ts$/,
+    /^bounded-contexts\/channels\/support\/runtime-support\/worker-jobs\.ts$/,
   ]),
 
   // Operational scripts that mutate persistent environments even when invoked
