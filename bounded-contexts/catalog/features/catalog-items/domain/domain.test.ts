@@ -366,6 +366,30 @@ describe("CatalogItem aggregate", () => {
       );
     });
 
+    it("refuses category membership changes without a category id", () => {
+      const legacy = givenEvents(createdState(), evolveCatalogItem, [
+        { type: "catalog.catalog-item.category-assigned", data: { categoryId: undefined } },
+      ] as unknown as CatalogItemEvent[]);
+      for (const categoryId of [undefined, null, 7, "", "  "]) {
+        expectDomainError(
+          () =>
+            decide(decideCatalogItem, createdState(), {
+              type: "AssignCatalogItemToCategory" as const,
+              categoryId: categoryId as unknown as CategoryId,
+            }),
+          "categoryId must be a category id.",
+        );
+        expectDomainError(
+          () =>
+            decide(decideCatalogItem, legacy, {
+              type: "RemoveCatalogItemFromCategory" as const,
+              categoryId: categoryId as unknown as CategoryId,
+            }),
+          "categoryId must be a category id.",
+        );
+      }
+    });
+
     it("publishes a draft item with all required fields", () => {
       const state = draftWithBlueprint();
       const events = decide(decideCatalogItem, state, {
