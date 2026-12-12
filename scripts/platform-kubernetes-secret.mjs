@@ -35,6 +35,9 @@ export const kedaNamespace = "keda";
 export const kedaOperatorDeploymentName = "keda-operator";
 export const kedaOperatorContainerName = "keda-operator";
 export const kedaManagedPostgresCaName = "chase-sets-managed-postgres-ca";
+// Each CA lives in its own immutable ConfigMap named by its digest, so the mounted copy never changes
+// in place: rotation publishes a new ConfigMap and one Deployment patch moves the reference.
+export const kedaManagedPostgresCaConfigMapName = (digest) => `${kedaManagedPostgresCaName}-${digest}`;
 export const kedaManagedPostgresCaMountPath = "/etc/chase-sets/managed-postgres";
 export const kedaManagedPostgresCaPath = posix.join(kedaManagedPostgresCaMountPath, managedPostgresCaItemPath);
 export const kedaManagedPostgresCaFieldManager = "chase-sets-keda-managed-postgres-ca";
@@ -469,20 +472,23 @@ export function buildKedaManagedPostgresCaManifests(options = {}) {
     throw new Error("The managed Postgres CA certificate does not match the reconciled digest.");
   }
 
+  const configMapName = kedaManagedPostgresCaConfigMapName(digest);
   const configMap = {
     apiVersion: "v1",
     kind: "ConfigMap",
     metadata: {
-      name: kedaManagedPostgresCaName,
+      name: configMapName,
       namespace: kedaNamespace,
-      labels: { "app.kubernetes.io/managed-by": "github-actions" },
+      labels: { "app.kubernetes.io/name": kedaManagedPostgresCaName, "app.kubernetes.io/managed-by": "github-actions" },
       annotations: { [managedPostgresCaDigestAnnotation]: digest },
     },
+    immutable: true,
     data: { [managedPostgresCaItemPath]: certificate.toString("utf8") },
   };
   // A partial server-side apply under its own field manager: it owns only this volume, mount and
-  // digest annotation, so re-applying the pinned KEDA manifest leaves them in place, and a changed
-  // digest rolls the operator onto the new CA.
+  // digest annotation, so re-applying the pinned KEDA manifest leaves them in place. The volume's
+  // ConfigMap reference and the digest annotation change in this one patch, so a rejected patch
+  // leaves the operator on its previous, unchanged CA, and an accepted one rolls it onto the new CA.
   const operatorPatch = {
     apiVersion: "apps/v1",
     kind: "Deployment",
@@ -503,7 +509,7 @@ export function buildKedaManagedPostgresCaManifests(options = {}) {
             {
               name: kedaManagedPostgresCaName,
               configMap: {
-                name: kedaManagedPostgresCaName,
+                name: configMapName,
                 items: [{ key: managedPostgresCaItemPath, path: managedPostgresCaItemPath }],
               },
             },
@@ -528,18 +534,21 @@ export async function applyKedaManagedPostgresCa(options = {}) {
     managedPostgresCaSha256: options.managedPostgresCaSha256,
   });
   const args = ["apply", "--server-side", "--field-manager", kedaManagedPostgresCaFieldManager, "-f", "-"];
+  // Publishing the new immutable ConfigMap cannot affect the running operator; only the Deployment
+  // patch below switches to it.
   await applyManifest({ manifest: configMap, kubectlPath, spawn: options.spawn, args });
   await applyManifest({ manifest: operatorPatch, kubectlPath, spawn: options.spawn, args });
   return {
     namespace: kedaNamespace,
-    configMap: kedaManagedPostgresCaName,
+    configMap: configMap.metadata.name,
     deployment: kedaOperatorDeploymentName,
     caPath: kedaManagedPostgresCaPath,
     managedPostgresCaSha256: options.managedPostgresCaSha256,
   };
 }
 
-// Reads only the CA key of the runtime Secret; no other key leaves the cluster.
+// The JSONPath limits what kubectl prints to this process to the CA key; kubectl itself still
+// receives the whole Secret from the API server.
 async function readManagedPostgresCaCertificate(options) {
   const spawnImpl = options.spawn ?? spawn;
   const jsonPathKey = managedPostgresCaSecretKey.replaceAll(".", "\\.");
@@ -861,12 +870,11 @@ async function main(argv, env = process.env) {
     if (options.dryRun || options.exportDatabaseUrls) {
       throw new Error("--keda-managed-postgres-ca-sha256 cannot be combined with --dry-run or --export-database-urls.");
     }
-    const result = await applyKedaManagedPostgresCa({
+    await applyKedaManagedPostgresCa({
       namespace: options.namespace,
       managedPostgresCaSha256: options.kedaManagedPostgresCaSha256,
       kubectlPath: options.kubectlPath,
     });
-    console.log(JSON.stringify(result, null, 2));
     return 0;
   }
   if (options.exportDatabaseUrls) {

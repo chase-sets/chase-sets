@@ -818,7 +818,8 @@ describe("staging KEDA scaler managed Postgres trust", () => {
     expect(configMap).toMatchObject({
       apiVersion: "v1",
       kind: "ConfigMap",
-      metadata: { name: "chase-sets-managed-postgres-ca", namespace: "keda" },
+      metadata: { name: `chase-sets-managed-postgres-ca-${digest}`, namespace: "keda" },
+      immutable: true,
     });
     expect(Object.keys(configMap)).not.toContain("binaryData");
     expect(configMap.data).toEqual({ "ca.crt": certificate.toString("utf8") });
@@ -846,7 +847,10 @@ describe("staging KEDA scaler managed Postgres trust", () => {
             volumes: [
               {
                 name: "chase-sets-managed-postgres-ca",
-                configMap: { name: "chase-sets-managed-postgres-ca", items: [{ key: "ca.crt", path: "ca.crt" }] },
+                configMap: {
+                  name: `chase-sets-managed-postgres-ca-${digest}`,
+                  items: [{ key: "ca.crt", path: "ca.crt" }],
+                },
               },
             ],
           },
@@ -910,11 +914,47 @@ describe("staging KEDA scaler managed Postgres trust", () => {
       apply,
     ]);
     expect(writes.map(({ kind, metadata }) => `${kind}/${metadata.namespace}/${metadata.name}`)).toEqual([
-      "ConfigMap/keda/chase-sets-managed-postgres-ca",
+      `ConfigMap/keda/chase-sets-managed-postgres-ca-${digest}`,
       "Deployment/keda/keda-operator",
     ]);
     expect(writes[0].data).toEqual({ "ca.crt": certificate.toString("utf8") });
     expect(result).toMatchObject({ caPath: kedaManagedPostgresCaPath, managedPostgresCaSha256: digest });
+  });
+
+  it("leaves the operator on its unchanged CA when the switch is rejected, then moves reference and digest together", async () => {
+    const previous = Buffer.from("-----BEGIN CERTIFICATE-----\nprevious-ca\n-----END CERTIFICATE-----\n", "utf8");
+    const previousDigest = createHash("sha256").update(previous).digest("hex");
+    const cluster = new KedaCaCluster();
+    cluster.secretCa = previous;
+    await applyKedaManagedPostgresCa({
+      namespace: "chase-sets-platform",
+      managedPostgresCaSha256: previousDigest,
+      spawn: cluster.spawn,
+    });
+    expect(cluster.active()).toEqual({ annotation: previousDigest, bytes: previous.toString("utf8") });
+
+    cluster.secretCa = certificate;
+    cluster.rejectDeployment = true;
+    await expect(
+      applyKedaManagedPostgresCa({
+        namespace: "chase-sets-platform",
+        managedPostgresCaSha256: digest,
+        spawn: cluster.spawn,
+      }),
+    ).rejects.toThrow("exited with code 1");
+    expect(cluster.active()).toEqual({ annotation: previousDigest, bytes: previous.toString("utf8") });
+
+    cluster.rejectDeployment = false;
+    await applyKedaManagedPostgresCa({
+      namespace: "chase-sets-platform",
+      managedPostgresCaSha256: digest,
+      spawn: cluster.spawn,
+    });
+    expect(cluster.active()).toEqual({ annotation: digest, bytes: certificate.toString("utf8") });
+    // The previous CA's ConfigMap is still intact for any pod that has not rolled yet.
+    expect(cluster.configMaps.get(`chase-sets-managed-postgres-ca-${previousDigest}`).data["ca.crt"]).toBe(
+      previous.toString("utf8"),
+    );
   });
 
   it("applies nothing when the Secret's CA differs from the reconciled digest", async () => {
@@ -937,6 +977,59 @@ describe("staging KEDA scaler managed Postgres trust", () => {
     expect(calls.map((args) => args[0])).toEqual(["get"]);
   });
 });
+
+// Models only what the KEDA CA reconciliation relies on: an immutable ConfigMap refuses changed
+// data, and a Deployment apply either lands whole or is rejected.
+class KedaCaCluster {
+  configMaps = new Map();
+  deployment = null;
+  secretCa = null;
+  rejectDeployment = false;
+
+  spawn = (_command, args) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    let input = "";
+    child.stdin = new Writable({
+      write(chunk, _encoding, callback) {
+        input += chunk.toString("utf8");
+        callback();
+      },
+      final: (callback) => {
+        callback();
+        queueMicrotask(() => child.emit("close", this.apply(JSON.parse(input))));
+      },
+    });
+    if (args[0] === "get") {
+      queueMicrotask(() => {
+        child.stdout.emit("data", this.secretCa.toString("base64"));
+        child.emit("close", 0);
+      });
+    }
+    return child;
+  };
+
+  apply(manifest) {
+    if (manifest.kind === "ConfigMap") {
+      const existing = this.configMaps.get(manifest.metadata.name);
+      if (existing?.immutable && JSON.stringify(existing.data) !== JSON.stringify(manifest.data)) return 1;
+      this.configMaps.set(manifest.metadata.name, structuredClone(manifest));
+      return 0;
+    }
+    if (this.rejectDeployment) return 1;
+    this.deployment = structuredClone(manifest);
+    return 0;
+  }
+
+  active() {
+    const template = this.deployment.spec.template;
+    const name = template.spec.volumes[0].configMap.name;
+    return {
+      annotation: template.metadata.annotations["chase-sets.com/managed-postgres-ca-sha256"],
+      bytes: this.configMaps.get(name).data["ca.crt"],
+    };
+  }
+}
 
 function managedPostgresTerraformState() {
   const indexedResource = (type, name, entries) => ({

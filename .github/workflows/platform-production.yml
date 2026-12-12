@@ -1206,11 +1206,22 @@ jobs:
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the rotated CA certificate (and nothing else).
       - name: Reconcile day-after staging KEDA managed Postgres CA
-        if: env.ARGO_ROLLOUTS_ENABLED == 'true'
         env:
           MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
         run: |
           set -euo pipefail
+          # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
+          # needs it (and only that release's checkout has this CLI mode).
+          scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
+          if ! grep -qF "$scaler_contract" infrastructure/helm/platform/values.staging.yaml; then
+            echo "The selected release's staging scaler does not read the KEDA-mounted CA; skipping KEDA CA reconciliation."
+            exit 0
+          fi
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output name)"
+          if [ -z "$operator" ]; then
+            echo "Missing prerequisite: the selected release's staging scaler reads the managed Postgres CA from the KEDA operator, but deployment keda/keda-operator is not installed." >&2
+            exit 1
+          fi
           node ./scripts/platform-kubernetes-secret.mjs \
             --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
@@ -2279,11 +2290,23 @@ jobs:
       # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
       # so it gets a read-only copy of the reconciled CA certificate (and nothing else).
       - name: Reconcile staging KEDA managed Postgres CA
-        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
+        if: env.SHOULD_DEPLOY != 'false'
         env:
           MANAGED_POSTGRES_CA_SHA256: ${{ steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
         run: |
           set -euo pipefail
+          # The selected release's chart decides: only a chart whose staging scaler reads the KEDA-mounted CA
+          # needs it (and only that release's checkout has this CLI mode).
+          scaler_contract='connectionFromEnv: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"'
+          if ! grep -qF "$scaler_contract" infrastructure/helm/platform/values.staging.yaml; then
+            echo "The selected release's staging scaler does not read the KEDA-mounted CA; skipping KEDA CA reconciliation."
+            exit 0
+          fi
+          operator="$(kubectl -n keda get deployment keda-operator --ignore-not-found --output name)"
+          if [ -z "$operator" ]; then
+            echo "Missing prerequisite: the selected release's staging scaler reads the managed Postgres CA from the KEDA operator, but deployment keda/keda-operator is not installed." >&2
+            exit 1
+          fi
           node ./scripts/platform-kubernetes-secret.mjs \
             --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
