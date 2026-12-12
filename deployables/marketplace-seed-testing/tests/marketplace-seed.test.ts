@@ -706,6 +706,60 @@ describeWithMarketplaceSeedDatabase("marketplace development seed", () => {
     expect(Number(allUpdates.rows[0]?.count ?? 0)).toBe(22);
   }, 300_000);
 
+  it("yields a final-active listing to a system inventory capacity pause and refuses every other pause", async () => {
+    const { pools } = seedRuntime;
+    await runMarketplaceSeed(pools);
+    const listingId = marketplaceReservedSeedIds.listings.cardVaultCharizardPsa8;
+    const streamId = listingStream(listingId);
+    const { accountId } = (await readCreatedPayload(pools.marketplace, streamId)) as { accountId: string };
+    const services = createMarketplaceSeedRuntime(pools).services.marketplace as MarketplaceSeedServices;
+    const systemContext = {
+      tenantId: "tnt_marketplace_system",
+      audit: { performedByUserId: "usr_marketplace_system", forAccountId: accountId },
+    } as unknown as Parameters<MarketplaceSeedServices["listings"]["pauseListing"]>[1];
+    const setPause = (reason: string, performer: "system" | "owner") =>
+      pools.marketplace.query(
+        `UPDATE event_store_events
+         SET payload = jsonb_set(payload, '{reason}', to_jsonb($2::text)),
+             performed_by_user_id = CASE WHEN $3 = 'system' THEN 'usr_marketplace_system'
+               ELSE (SELECT performed_by_user_id FROM event_store_events
+                     WHERE stream_id = $1 AND event_type = 'marketplace.listing.created') END
+         WHERE stream_id = $1 AND event_type = 'marketplace.listing.paused'`,
+        [streamId, reason, performer],
+      );
+    const refusal = new RegExp(`Listing '${listingId}' rejected; .*mismatched fields: status; found status 'paused'`);
+
+    try {
+      // The clamp before #10720 paused as the system actor with the domain default reason "seller".
+      await services.listings.pauseListing(
+        { accountId, listingId, idempotencyKey: "seed_test_legacy_capacity_pause" },
+        systemContext,
+      );
+      const eventsBefore = await countStreamEvents(pools.marketplace, "marketplace.%");
+      await runMarketplaceSeed(pools);
+      await expect(countStreamEvents(pools.marketplace, "marketplace.%")).resolves.toBe(eventsBefore);
+      const reports = await marketplaceModule.inspectSeedState!(pools.marketplace);
+      expect(reports.find((report) => report.id === listingId)).toMatchObject({ kind: "active", status: "paused" });
+
+      await setPause("inventory-capacity", "system");
+      await runMarketplaceSeed(pools);
+      await expect(countStreamEvents(pools.marketplace, "marketplace.%")).resolves.toBe(eventsBefore);
+
+      for (const [reason, performer] of [
+        ["channel-inbound-dark", "system"],
+        ["policy-input-missing", "system"],
+        ["seller", "owner"],
+        ["inventory-capacity", "owner"],
+      ] as const) {
+        await setPause(reason, performer);
+        await expect(runMarketplaceSeed(pools)).rejects.toThrow(refusal);
+        await expect(countStreamEvents(pools.marketplace, "marketplace.%")).resolves.toBe(eventsBefore);
+      }
+    } finally {
+      await resetListingStream(pools, streamId);
+    }
+  }, 300_000);
+
   it("creates an absent exact listing among unrelated rows", async () => {
     const { pools } = seedRuntime;
     const listingId = marketplaceReservedSeedIds.listings.mewtwoBlackStarPromoActive;
