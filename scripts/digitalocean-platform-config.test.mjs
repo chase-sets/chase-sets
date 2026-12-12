@@ -241,6 +241,141 @@ function extractAdvisoryEvaluator() {
     .join("\n");
 }
 
+// The staging advisory's kept-spec step from its repo-root cd onward: everything after the Terraform reads.
+function keptSpecsStepRun() {
+  const step = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"].steps.find(
+    (candidate) => candidate.id === "marketplace_e2e",
+  );
+  return step.run.slice(step.run.indexOf("cd ../../.."));
+}
+
+// The invocation each Corten browser gate in platform-pr.yml makes, as the advisory must repeat it: the
+// gate's system flag, its ordered spec list and its desktop project, reported as JSON.
+function keptSpecGateInvocations() {
+  const gates = [
+    ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
+    ["corten-admin", "admin-web-chromium", "Run the kept admin specs against the Corten admin"],
+    ["corten-public", "public-web-chromium", "Run the kept public specs against the Corten public app"],
+  ];
+  const steps = Object.values(parse(platformPrWorkflow).jobs).flatMap((job) => job.steps ?? []);
+  return gates.map(([system, project, name]) => {
+    const matches = steps.filter((step) => step.name === name);
+    expect(matches, name).toHaveLength(1);
+    const [gate] = matches;
+    expect(gate.env?.CHASE_SETS_BROWSER_E2E_SYSTEM, name).toBe(system);
+    expect(gate.run, name).toContain(`--project=${project}`);
+    const specs = [...gate.run.matchAll(/deployables\/\S+\.spec\.ts/g)].map(([path]) => path);
+    return [system, ...specs, `--project=${project}`, "--reporter=json"];
+  });
+}
+
+// Runs the step with a stub pnpm that records each Playwright invocation and, per system, passes,
+// fails one test with page text in its error and page snapshot, or exits before writing a report.
+function executeKeptSpecsStep(run, { modes = {}, marker = "SYNTHETIC_MARKER" } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "advisory-kept-specs-"));
+  try {
+    const bin = join(root, "bin");
+    const cwd = join(root, "infrastructure", "digitalocean", "platform");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    const calls = join(root, "calls.jsonl");
+    writeFileSync(
+      join(bin, "stub-playwright.mjs"),
+      String.raw`import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const system = process.env.CHASE_SETS_BROWSER_E2E_SYSTEM;
+appendFileSync(process.env.STUB_CALLS, JSON.stringify([system, ...args.slice(3)]) + "\n");
+const mode = JSON.parse(process.env.STUB_MODES)[system] ?? "pass";
+if (mode === "early") process.exit(42);
+const marker = process.env.STUB_MARKER;
+const project = (args.find((arg) => arg.startsWith("--project=")) ?? "").slice("--project=".length);
+const spec = "deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts";
+const failed = mode === "fail";
+mkdirSync("artifacts/playwright/test-results/api-keys", { recursive: true });
+writeFileSync("artifacts/playwright/test-results/api-keys/error-context.md", "# Page snapshot\n- text: " + marker + "\n");
+const error = {
+  message: "Error: expect(locator).toHaveText(expected) failed " + marker + "\n\nExpected: anything\nReceived: " + marker,
+  stack: "Error: " + marker,
+  snippet: "  39 | await expect(page).toHaveText('" + marker + "')",
+  location: { file: join(process.cwd(), spec), line: 39, column: 5 },
+};
+const attempt = { status: "failed", errors: [error], error, stdout: [{ text: marker }] };
+writeFileSync(
+  process.env.PLAYWRIGHT_JSON_OUTPUT_FILE,
+  JSON.stringify({
+    stats: { expected: failed ? 0 : 1, unexpected: failed ? 1 : 0, flaky: 0, skipped: 0, duration: 4000 },
+    errors: failed ? [{ message: marker }] : [],
+    suites: [
+      {
+        title: spec,
+        file: spec,
+        suites: [
+          {
+            title: "API keys",
+            file: spec,
+            specs: [
+              {
+                title: "shows a created key once",
+                file: spec,
+                line: 20,
+                tests: [
+                  {
+                    projectName: project,
+                    status: failed ? "unexpected" : "expected",
+                    results: failed ? [attempt, attempt, attempt] : [{ status: "passed", errors: [] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }),
+);
+process.exit(failed ? 1 : 0);
+`,
+    );
+    writeFileSync(join(bin, "pnpm"), '#!/usr/bin/env bash\nexec node "$(dirname "$0")/stub-playwright.mjs" "$@"\n', {
+      mode: 0o755,
+    });
+    const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
+    const env = { ...process.env };
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    env[pathKey] = [bin, process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin" : "", env[pathKey]]
+      .filter(Boolean)
+      .join(process.platform === "win32" ? ";" : ":");
+    const result = spawnSync(
+      bash,
+      ["-c", "set -euo pipefail\nadmin_domain=a.example marketplace_domain=m.example landing_domain=l.example\n" + run],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...env,
+          RUNNER_TEMP: root.replaceAll("\\", "/"),
+          STUB_CALLS: calls,
+          STUB_MODES: JSON.stringify(modes),
+          STUB_MARKER: marker,
+        },
+      },
+    );
+    return {
+      status: result.status,
+      output: String(result.stdout) + String(result.stderr),
+      calls: existsSync(calls)
+        ? readFileSync(calls, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : [],
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function extractAdvisoryPostWindowEvaluator() {
   const block = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Run post-window evaluator");
   const match = String(block).match(/node --input-type=module - post-window <<'NODE'\n([\s\S]*?)\n\s*NODE/u);
@@ -6718,8 +6853,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(stagingCriticalFlowStep).toContain('admin_domain="$(terraform output -raw admin_domain)"');
     expect(stagingCriticalFlowStep).toContain('ADMIN_WEB_URL="https://${admin_domain}"');
     expect(stagingCriticalFlowStep).toContain('MARKETPLACE_WEB_URL="https://${marketplace_domain}"');
-    expect(stagingCriticalFlowStep).toContain('CHASE_SETS_BROWSER_E2E_SYSTEM="$system" timeout --kill-after=10s');
-    expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project"');
+    expect(stagingCriticalFlowStep).toContain(
+      'CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report"',
+    );
+    expect(stagingCriticalFlowStep).toContain('timeout --kill-after=10s "${remaining}s"');
+    expect(stagingCriticalFlowStep).toContain('pnpm exec playwright test "$@" --project="$project" --reporter=json');
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_PASSWORD");
     expect(stagingCriticalFlowStep).toContain("PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL || '' }}");
@@ -7387,36 +7525,82 @@ describe("DigitalOcean platform configuration", () => {
     );
   });
 
-  it("runs each staging host's kept Corten spec list under its Corten gate's system flag", () => {
-    const stagingCriticalFlowStep = workflowStep(
-      platformStagingAdvisoryEvidenceWorkflow,
-      "Staging marketplace critical flows",
-    );
-    const specPaths = (text) => [...text.matchAll(/deployables\/\S+\.spec\.ts/g)].map(([path]) => path);
-    const stagingLists = new Map(
-      [
-        ...stagingCriticalFlowStep.matchAll(
-          /run_kept_specs (corten-[a-z]+) ([a-z-]+) \\\n((?:\s+deployables\/\S+(?: \\)?\n)+)/g,
-        ),
-      ].map(([, system, project, paths]) => [system, { project, paths: specPaths(paths) }]),
-    );
-    const gates = [
-      ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
-      ["corten-admin", "admin-web-chromium", "Run the kept admin specs against the Corten admin"],
-      ["corten-public", "public-web-chromium", "Run the kept public specs against the Corten public app"],
-    ];
+  it("runs each staging host's exact kept Corten spec list under its Corten gate's system flag", () => {
+    const stagingRun = keptSpecsStepRun();
+    const expected = keptSpecGateInvocations();
+    expect(expected.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    const result = executeKeptSpecsStep(stagingRun);
+    expect(result.status, result.output).toBe(0);
+    expect(result.calls).toEqual(expected);
+    expect(stagingRun).not.toContain("test:e2e:deployed");
 
-    expect([...stagingLists.keys()]).toEqual(gates.map(([system]) => system));
-    for (const [system, project, gateStepName] of gates) {
-      const gateStep = workflowStep(platformPrWorkflow, gateStepName);
-      expect(gateStep).toContain(`CHASE_SETS_BROWSER_E2E_SYSTEM: ${system}`);
-      expect(gateStep).toContain(`--project=${project}`);
-      expect(stagingLists.get(system)).toEqual({ project, paths: specPaths(gateStep) });
+    // Each mutation must change the invocations the stubbed step actually makes.
+    const firstAdminSpec = "deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts";
+    const lastAdminSpec = "deployables/corten-pilot/e2e/admin/support-requests.spec.ts";
+    const mutations = {
+      "appended spec": stagingRun.replace(
+        lastAdminSpec + "\n",
+        lastAdminSpec + " \\\n  deployables/admin-web/e2e/ink-foil-visual-identity.evidence.spec.ts\n",
+      ),
+      "dropped spec": stagingRun.replace("  deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \\\n", ""),
+      "missing continuation": stagingRun.replace(firstAdminSpec + " \\\n", firstAdminSpec + "\n"),
+      "extra project": stagingRun.replace(
+        '--project="$project" --reporter=json',
+        '--project="$project" --project=admin-web-tablet --reporter=json',
+      ),
+      "wrong system flag": stagingRun.replace("run_kept_specs corten-public ", "run_kept_specs corten-marketplace "),
+      "wrong project": stagingRun.replace(
+        "run_kept_specs corten-admin admin-web-chromium",
+        "run_kept_specs corten-admin admin-web-tablet",
+      ),
+      "duplicated list": stagingRun.replace(
+        "run_kept_specs corten-public public-web-chromium",
+        "run_kept_specs corten-public public-web-chromium deployables/corten-pilot/e2e/public/privacy-policy.spec.ts\nrun_kept_specs corten-public public-web-chromium",
+      ),
+    };
+    for (const [label, mutated] of Object.entries(mutations)) {
+      expect(mutated, label).not.toBe(stagingRun);
+      expect(executeKeptSpecsStep(mutated).calls, label).not.toEqual(expected);
     }
-    expect(stagingCriticalFlowStep).not.toContain("test:e2e:deployed");
-    // A failed list prints its page snapshots before the next list's run clears them.
-    expect(stagingCriticalFlowStep).toMatch(/failed_lists\+=\("\$system"\)\n\s+print_failed_page_snapshots "\$system"/);
-    expect(stagingCriticalFlowStep).toContain("find artifacts/playwright/test-results -name error-context.md");
+  });
+
+  it("reports a failed staging list by test and location without printing page text or error bodies", () => {
+    const marker = "key_SYNTHETIC_REVIEW_NOT_A_CREDENTIAL";
+    const result = executeKeptSpecsStep(keptSpecsStepRun(), {
+      modes: { "corten-admin": "fail" },
+      marker,
+    });
+    expect(result.status).toBe(1);
+    expect(result.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(result.output).not.toContain(marker);
+    expect(result.output).toContain("corten-admin: 0 passed, 1 failed, 0 flaky, 0 skipped in 4s");
+    expect(result.output).toContain(
+      "failed deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:20 [admin-web-chromium] API keys > shows a created key once: failed after 3 attempt(s); expect(locator).toHaveText(expected) at deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts:39",
+    );
+    expect(result.output).toContain("  run error: message withheld at unknown location");
+    expect(result.output.match(/::error::Staging kept browser specs failed: corten-admin\n/g)).toHaveLength(1);
+  });
+
+  it("keeps running the remaining staging lists when a list ends before writing its report", () => {
+    const early = executeKeptSpecsStep(keptSpecsStepRun(), { modes: { "corten-marketplace": "early" } });
+    expect(early.status).toBe(1);
+    expect(early.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(early.output).toContain("corten-marketplace: no Playwright report");
+    expect(early.output.match(/::error::Staging kept browser specs failed: corten-marketplace\n/g)).toHaveLength(1);
+
+    // A failed list's report and results stay with it; a later list that ends early reports only itself.
+    const stale = executeKeptSpecsStep(keptSpecsStepRun(), {
+      modes: { "corten-marketplace": "fail", "corten-admin": "early" },
+      marker: "SYNTHETIC_PAGE_TEXT",
+    });
+    expect(stale.status).toBe(1);
+    expect(stale.calls.map(([system]) => system)).toEqual(["corten-marketplace", "corten-admin", "corten-public"]);
+    expect(stale.output).toContain("corten-admin: no Playwright report");
+    expect(stale.output.match(/  failed /g)).toHaveLength(1);
+    expect(stale.output).not.toContain("SYNTHETIC_PAGE_TEXT");
+    expect(
+      stale.output.match(/::error::Staging kept browser specs failed: corten-marketplace corten-admin\n/g),
+    ).toHaveLength(1);
   });
 
   it("scopes every staging Buy Now convergence gate to checkout.session-projection and publishes its evidence", () => {

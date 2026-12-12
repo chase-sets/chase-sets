@@ -542,34 +542,92 @@ jobs:
           # browser gate in platform-pr.yml, under that gate's system flag; marketplace-web and admin-web
           # contracts are skipped or not run there. Every list runs even when an earlier one fails.
           # The lists share one deadline inside the step's 10 minutes, so an overrun list is stopped with
-          # time left to print what failed instead of the step timing out silently.
+          # time left to report what failed instead of the step timing out silently.
+          # Staging pages show live values (an admin spec shows a freshly created API key before revoking it),
+          # so this step prints no page text, snapshots or error bodies. Each list writes a JSON report to its
+          # own file, and the step prints only allowlisted metadata from it: counts, and for each failed test
+          # its spec line, project, title, status, and the assertion or timeout kind and where it was raised.
           lists_deadline=$(( $(date +%s) + 540 ))
+          reports_dir="${RUNNER_TEMP}/staging-kept-specs"
+          rm -rf "$reports_dir"
+          mkdir -p "$reports_dir"
           failed_lists=()
           run_kept_specs() {
-            local system="$1" project="$2" remaining
+            local system="$1" project="$2" remaining report
             shift 2
+            report="${reports_dir}/${system}.json"
             echo "::group::Staging ${system} kept specs"
             remaining=$(( lists_deadline - $(date +%s) ))
             if [ "$remaining" -le 0 ]; then
               echo "Staging ${system} kept specs did not start: the shared deadline had passed." >&2
               failed_lists+=("$system")
-            elif ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" timeout --kill-after=10s "${remaining}s" \
-              pnpm exec playwright test "$@" --project="$project"; then
-              failed_lists+=("$system")
-              print_failed_page_snapshots "$system"
+            else
+              if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
+                timeout --kill-after=10s "${remaining}s" \
+                pnpm exec playwright test "$@" --project="$project" --reporter=json; then
+                failed_lists+=("$system")
+              fi
+              print_kept_spec_report "$system" "$report" || echo "Staging ${system} kept spec report could not be read." >&2
             fi
             echo "::endgroup::"
           }
-          # The advisory uploads no Playwright artifacts, and each run clears the previous run's results, so
-          # a failed list prints its failed tests' page snapshots before the next list starts, as the Corten
-          # browser gates in platform-pr.yml do.
-          print_failed_page_snapshots() {
-            find artifacts/playwright/test-results -name error-context.md -print0 2>/dev/null | sort -z | head -z -n 60 |
-              while IFS= read -r -d '' file; do
-                echo "--- $1: ${file#artifacts/playwright/test-results/}"
-                head -c 16000 "$file"
-                echo
-              done
+          print_kept_spec_report() {
+            node --input-type=module - "$1" "$2" <<'NODE'
+          import { existsSync, readFileSync } from "node:fs";
+          import { relative } from "node:path";
+
+          const [system, reportPath] = process.argv.slice(2);
+          if (!existsSync(reportPath)) {
+            console.log(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
+            process.exit(0);
+          }
+          const report = JSON.parse(readFileSync(reportPath, "utf8"));
+          const stats = report.stats ?? {};
+          const seconds = Math.round(Number(stats.duration ?? 0) / 1000);
+          console.log(
+            `${system}: ${stats.expected ?? 0} passed, ${stats.unexpected ?? 0} failed, ${stats.flaky ?? 0} flaky, ${stats.skipped ?? 0} skipped in ${seconds}s`,
+          );
+          // Only these message prefixes are printed; anything else, including the rest of a matching line, is withheld.
+          const safeKinds = [
+            /^expect\((?:locator|page|received)\)(?:\.not)?\.\w+\((?:expected)?\)/u,
+            /^Test timeout of \d+ms exceeded/u,
+            /^(?:locator|page|frame|apiRequestContext)\.\w+: Timeout \d+ms exceeded/u,
+            /^(?:locator|page|frame|apiRequestContext)\.\w+: net::ERR_[A-Z_]+/u,
+          ];
+          const kind = (error) => {
+            const first = String(error?.message ?? "")
+              .replace(/\u001b\[[0-9;]*m/gu, "")
+              .split("\n")[0]
+              .replace(/^\w*Error: /u, "")
+              .trim();
+            for (const pattern of safeKinds) {
+              const match = first.match(pattern);
+              if (match) return match[0];
+            }
+            return "message withheld";
+          };
+          const where = (location) =>
+            location?.file && Number.isInteger(location.line)
+              ? `${relative(process.cwd(), location.file).replaceAll("\\", "/")}:${location.line}`
+              : "unknown location";
+          const walk = (suite, titles) => {
+            const path = suite.title && suite.title !== suite.file ? [...titles, suite.title] : titles;
+            for (const spec of suite.specs ?? []) {
+              for (const test of spec.tests ?? []) {
+                if (test.status !== "unexpected") continue;
+                const results = test.results ?? [];
+                const last = results.at(-1);
+                const error = last?.errors?.[0] ?? last?.error;
+                console.log(
+                  `  failed ${spec.file}:${spec.line} [${test.projectName}] ${[...path, spec.title].join(" > ")}: ${last?.status ?? "unknown"} after ${results.length} attempt(s); ${kind(error)} at ${where(error?.location)}`,
+                );
+              }
+            }
+            for (const child of suite.suites ?? []) walk(child, path);
+          };
+          for (const suite of report.suites ?? []) walk(suite, []);
+          for (const error of report.errors ?? []) console.log(`  run error: ${kind(error)} at ${where(error?.location)}`);
+          NODE
           }
           run_kept_specs corten-marketplace marketplace-chromium \
             deployables/corten-pilot/e2e/critical-flows.spec.ts \
