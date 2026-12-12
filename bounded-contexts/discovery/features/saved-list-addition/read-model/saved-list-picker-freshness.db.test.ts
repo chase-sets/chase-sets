@@ -26,12 +26,22 @@ import type { SavedListProductSelection } from "@chase-sets/collections/server";
 import { defineBoundedContextModule, type BcApiEntry } from "@chase-sets/bounded-context-module";
 import { contextManifest as collectionsManifest, module as collectionsModule } from "@chase-sets/collections";
 import { contextManifest as discoveryManifest, module as discoveryModule } from "../../../index";
+import type { DiscoveryRecentSavedListsResponse } from "../api/contracts";
+import type { SavedListPickerServices } from "../api/runtime";
+import { assertSavedListPickerParityFixture, readRustSavedListPicker } from "./saved-list-picker-parity.test-support";
 
 // The receipt chain's only test double: helper-side actor resolution reads the
 // same test session cookie that the mounted API actor middleware below reads.
 const testActors = vi.hoisted(() => ({
   a: { sessionId: "ses_picker_a", userId: "usr_picker_a", accountId: "acc_picker_a", membershipId: "mbr_picker_a" },
   b: { sessionId: "ses_picker_b", userId: "usr_picker_b", accountId: "acc_picker_b", membershipId: "mbr_picker_b" },
+  c: {
+    sessionId: "ses_picker_c",
+    userId: "usr_picker_c",
+    accountId: "acc_picker_c",
+    membershipId: "mbr_picker_c",
+    permissions: [],
+  },
 }));
 
 vi.mock("@chase-sets/platform-runtime/auth", async () => {
@@ -54,6 +64,10 @@ import {
 } from "../../../support/request-support/saved-list-addition";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
+const pickerParityExecutable = process.env.DISCOVERY_SAVED_LIST_PICKER_PARITY_BINARY;
+const pickerNonce = process.env.DISCOVERY_SAVED_LIST_PICKER_PARITY_NONCE;
+if (pickerParityExecutable !== undefined || pickerNonce !== undefined)
+  assertSavedListPickerParityFixture(pickerParityExecutable ?? "", databaseBaseUrl, pickerNonce);
 if (!databaseBaseUrl && process.env.CI)
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 const describeDb = databaseBaseUrl ? describe : describe.skip;
@@ -92,7 +106,9 @@ function actorContext(key: ActorKey) {
   return createAccountUserTestRequestContext({ actor: testActors[key] });
 }
 
-function compose(options: Readonly<{ omitPickerDeclaration?: boolean }> = {}) {
+function compose(
+  options: Readonly<{ omitPickerDeclaration?: boolean; savedListPicker?: SavedListPickerServices }> = {},
+) {
   const runtime = createMountedContextTestRuntime([
     ...otherSourceContextNames.map((contextName) => ({
       contextName,
@@ -123,7 +139,10 @@ function compose(options: Readonly<{ omitPickerDeclaration?: boolean }> = {}) {
   const collections = mountedServices("collections") as ReturnType<typeof collectionsModule.createServices>;
   const discovery = mountedServices("discovery") as ReturnType<typeof discoveryModule.createServices>;
   const collectionsMounts = resolveModuleApiMounts(collectionsModule, collections);
-  const discoveryMounts = resolveModuleApiMounts(discoveryModule, discovery).map((mount) =>
+  const discoveryForApi = options.savedListPicker
+    ? { ...discovery, savedListPicker: options.savedListPicker }
+    : discovery;
+  const discoveryMounts = resolveModuleApiMounts(discoveryModule, discoveryForApi).map((mount) =>
     options.omitPickerDeclaration
       ? {
           ...mount,
@@ -135,7 +154,7 @@ function compose(options: Readonly<{ omitPickerDeclaration?: boolean }> = {}) {
   const pickerReads: Request[] = [];
   const app = new Hono<{ Variables: { actor: unknown; context: unknown } }>();
   app.use("*", async (c, next) => {
-    const key = /(?:^|;\s*)picker_test_actor=([ab])/.exec(c.req.header("cookie") ?? "")?.[1] as ActorKey | undefined;
+    const key = /(?:^|;\s*)picker_test_actor=([abc])/.exec(c.req.header("cookie") ?? "")?.[1] as ActorKey | undefined;
     const requestContext = key ? actorContext(key) : null;
     c.set("actor", requestContext?.actor ?? null);
     c.set("context", requestContext?.context ?? null);
@@ -155,7 +174,7 @@ function compose(options: Readonly<{ omitPickerDeclaration?: boolean }> = {}) {
   expect(picker).toBeDefined();
   // The helpers' forwarded-auth clients reach only this composed app.
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init));
-  return { collections, picker, audits, pickerReads };
+  return { app, collections, picker, audits, pickerReads };
 }
 
 async function prepare(actor: ActorKey, postWriteToken: string | null = null) {
@@ -210,6 +229,28 @@ function recentLists(body: unknown) {
 
 describeDb("Collections receipt to Discovery Saved List picker on independent stores", () => {
   beforeAll(async () => {
+    if (pickerParityExecutable !== undefined) {
+      const base = createMultiContextTestPools({ fixture: databaseBaseUrl! });
+      try {
+        const admitted = async (marker: string | null) => {
+          const result = await base.fixture.query<{ admitted: boolean }>(
+            `SELECT current_database() = 'discovery_picker_parity' AND current_user = 'discovery_picker_parity'
+             AND d.datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+             AND current_setting('server_version_num')::int / 10000 = 18
+             AND coalesce(shobj_description(d.oid, 'pg_database') = $1, false)
+             AND NOT EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public') AS admitted
+             FROM pg_database d WHERE d.datname = current_database()`,
+            [marker],
+          );
+          return result.rows.length === 1 && result.rows[0]?.admitted === true;
+        };
+        expect(await admitted(null)).toBe(false);
+        expect(await admitted("saved-list-picker-parity:wrong")).toBe(false);
+        expect(await admitted("saved-list-picker-parity:" + pickerNonce)).toBe(true);
+      } finally {
+        await closeMultiContextTestPools(base);
+      }
+    }
     const urls = createMultiContextTestDatabaseUrls(
       databaseBaseUrl!,
       ["collections", "discovery", "sources"],
@@ -391,4 +432,101 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
       expect(recentLists(otherActorRead.body)).toEqual([]);
     }
   });
+
+  it.skipIf(!pickerParityExecutable)(
+    "gates the Rust-backed picker on the exact receipt, then matches incumbent ordering and isolation",
+    async () => {
+      if (!pickerParityExecutable) throw new Error("Expected the Saved List parity executable.");
+      const executable = pickerParityExecutable;
+      const incumbent = compose();
+      const saved = await commit("a", await readyPreparation("a"), "Fresh Favorites");
+      const rustRead = vi.fn(async ({ ownerAccountId }: { ownerAccountId: string }) => {
+        const response = (await readRustSavedListPicker(
+          executable,
+          pools.discovery,
+          ownerAccountId,
+        )) as DiscoveryRecentSavedListsResponse;
+        expect(response).toEqual({
+          items: expect.any(Array),
+          total: response.items.length,
+          count: response.items.length,
+        });
+        return response.items;
+      });
+      const candidate = compose({ savedListPicker: { listRecent: rustRead } });
+      const path = `/api/marketplace${pickerRoutePath}`;
+      const read = (app: typeof candidate.app, actor: ActorKey) =>
+        app.request(path, { headers: { cookie: `picker_test_actor=${actor}` } });
+
+      for (const app of [incumbent.app, candidate.app]) {
+        expect((await app.request(path)).status).toBe(401);
+        expect((await read(app, "c")).status).toBe(403);
+      }
+      expect(rustRead).not.toHaveBeenCalled();
+      candidate.audits.length = 0;
+      expect((await prepare("a", saved.token)).status).toBe(503);
+      expect(rustRead).not.toHaveBeenCalled();
+      expect(candidate.audits).toEqual([
+        expect.objectContaining({
+          waitMode: "exact-dependency",
+          dependencies: exactPickerDependency,
+          outcome: "timeout",
+        }),
+      ]);
+      await candidate.picker.runOnce();
+
+      candidate.audits.length = 0;
+      const released = await prepare("a", saved.token);
+      expect(released.status).toBe(200);
+      expect(rustRead).toHaveBeenCalledExactlyOnceWith({ ownerAccountId: testActors.a.accountId });
+      expect(candidate.audits).toEqual([
+        expect.objectContaining({
+          waitMode: "exact-dependency",
+          dependencies: exactPickerDependency,
+          outcome: "fresh",
+        }),
+      ]);
+      const firstRead = recentLists(released.body);
+      expect(firstRead.map(({ listId }) => listId)).toEqual([saved.body.result.listId]);
+      const firstIncumbentRead = await read(incumbent.app, "a");
+      expect(firstIncumbentRead.status).toBe(200);
+      await expect(firstIncumbentRead.json()).resolves.toEqual({ items: firstRead, total: 1, count: 1 });
+      const beforeOtherAccountSeed = await read(candidate.app, "b");
+      expect(beforeOtherAccountSeed.status).toBe(200);
+      const empty = await read(incumbent.app, "b");
+      expect(empty.status).toBe(200);
+      const emptyBody: unknown = await empty.json();
+      expect(emptyBody).toEqual({ items: [], total: 0, count: 0 });
+      await expect(beforeOtherAccountSeed.json()).resolves.toEqual(emptyBody);
+
+      await pools.discovery.query(
+        `INSERT INTO discovery_saved_list_picker
+           (list_id, owner_account_id, title, lifecycle, line_count, tracked_unit_count, list_version, created_at, changed_at)
+         SELECT 'lst_picker_tie_' || n, $1::text, 'Tied List ' || n, 'active', 2, 4, 7,
+           '2200-01-01T00:00:00Z'::timestamptz, '2200-01-01T00:00:00Z'::timestamptz
+         FROM generate_series(1, 9) AS n
+         UNION ALL
+         VALUES
+           ('lst_picker_archived', $1, 'Archived List', 'archived', 2, 4, 7,
+             '2200-01-01T00:00:00Z', '2201-01-01T00:00:00Z'),
+           ('lst_picker_other', $2::text, 'Other Account List', 'active', 2, 4, 7,
+             '2200-01-01T00:00:00Z', '2201-01-01T00:00:00Z')`,
+        [testActors.a.accountId, testActors.b.accountId],
+      );
+
+      for (const [actor, expectedIds] of [
+        ["a", [9, 8, 7, 6, 5, 4, 3, 2].map((n) => `lst_picker_tie_${n}`)],
+        ["b", ["lst_picker_other"]],
+      ] as const) {
+        const response = await read(incumbent.app, actor);
+        expect(response.status).toBe(200);
+        const expected = (await response.json()) as DiscoveryRecentSavedListsResponse;
+        expect(expected.items.map(({ listId }) => listId)).toEqual(expectedIds);
+        expect([expected.total, expected.count]).toEqual([expectedIds.length, expectedIds.length]);
+        const actual = await read(candidate.app, actor);
+        expect(actual.status).toBe(200);
+        await expect(actual.json()).resolves.toEqual(expected);
+      }
+    },
+  );
 });
