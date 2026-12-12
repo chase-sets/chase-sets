@@ -221,6 +221,8 @@
     "bounded-contexts/customer-feedback/features/csat/read-model/queries.ts",
     "bounded-contexts/customer-feedback/features/privacy/api/runtime.ts",
     "bounded-contexts/discovery/features/browse/read-model/queries.ts",
+    "bounded-contexts/discovery/features/categories/read-model/category-native-runner-parity.test-support.ts",
+    "bounded-contexts/discovery/features/categories/read-model/category-projection-replay.test-support.ts",
     "bounded-contexts/discovery/features/categories/read-model/projection.ts",
     "bounded-contexts/discovery/features/categories/read-model/queries.ts",
     "bounded-contexts/discovery/features/google-shopping-operations/api/feed-row-projection.ts",

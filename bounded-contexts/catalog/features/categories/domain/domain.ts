@@ -100,10 +100,29 @@ export type CategoryEvent =
   | CategoryDeprecatedEvent
   | CategoryArchivedEvent;
 
+const INT32_MIN = -2_147_483_648;
+const INT32_MAX = 2_147_483_647;
+
+/**
+ * Display order is stored in an int32 column by every reader. Absent and null keep their
+ * existing meaning (0 on create, unchanged on revise); any other value must be an int32.
+ */
+function categoryDisplayOrder(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  assert(
+    typeof value === "number" && Number.isInteger(value) && value >= INT32_MIN && value <= INT32_MAX,
+    "displayOrder must be a whole number between -2147483648 and 2147483647.",
+  );
+  return value;
+}
+
 export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, CategoryEvent> = (state, command) => {
   switch (command.type) {
     case "CreateCategory":
       assert(state.id === null, "Category has already been created.");
+      const createdOrder = categoryDisplayOrder(command.displayOrder);
 
       return [
         {
@@ -116,13 +135,14 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
               ? normalizeLocalizedTextMap(command.description)
               : localizedTextMapFromEnglish(""),
             parentCategoryId: command.parentCategoryId ?? null,
-            displayOrder: command.displayOrder ?? 0,
+            displayOrder: createdOrder ?? 0,
           },
         },
       ];
     case "ReviseCategory":
       requireCreatedCategory(state);
       assert(state.status !== "archived", "Archived categories cannot be revised.");
+      const revisedOrder = categoryDisplayOrder(command.displayOrder);
 
       return [
         {
@@ -132,7 +152,7 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
             name: normalizeLocalizedTextMap(command.name, { requiredEnglish: true }),
             description: command.description ? normalizeLocalizedTextMap(command.description) : state.description,
             parentCategoryId: command.parentCategoryId ?? null,
-            displayOrder: command.displayOrder ?? state.displayOrder,
+            displayOrder: revisedOrder ?? state.displayOrder,
           },
         },
       ];

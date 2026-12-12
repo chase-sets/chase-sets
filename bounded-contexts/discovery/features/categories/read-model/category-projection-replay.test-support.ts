@@ -8,7 +8,7 @@ import {
   resolveModuleProjectionGroups,
 } from "@chase-sets/bounded-context-runtime";
 import type { ProjectorHandler } from "@chase-sets/event-core/projector";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization";
 import { module as discovery } from "../../../index";
 import { createMarketplaceSlug } from "../../../support/runtime-support/slugs";
@@ -17,6 +17,67 @@ export const name = "category_projection_parity";
 export const identity = "discovery-category-projection";
 export const key = identity + ":catalog:v2";
 export const schemas = ["category_events", "category_incumbent", "category_native", "category_clean"] as const;
+
+export const parent = "category_parent",
+  child = "category_child",
+  item = "item_fixture";
+export const category = (id: string) => "catalog.category-" + id;
+export const itemStream = "catalog.item-" + item;
+export const fields = (name: string, parentCategoryId: string | null) => ({
+  key: name,
+  name: { defaultLocale: "en", values: { en: name } },
+  description: "fixture-description",
+  parentCategoryId,
+  displayOrder: 3,
+});
+
+export function schemaPool(
+  raw: PgTransactionalPool,
+  schema: (typeof schemas)[number] | "category_control" | "incumbent_control",
+): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+export async function data(db: NonNullable<NonNullable<Parameters<ProjectorHandler>[1]>["db"]>) {
+  return {
+    categories: (await db.query("SELECT * FROM discovery_category_catalog_categories ORDER BY category_id")).rows,
+    items: (await db.query("SELECT * FROM discovery_category_catalog_items ORDER BY catalog_item_id")).rows,
+    output: (await db.query("SELECT * FROM discovery_categories ORDER BY category_id")).rows,
+    redirects: (await db.query("SELECT * FROM discovery_slug_redirects WHERE entity_kind='category' ORDER BY slug"))
+      .rows,
+  };
+}
+export async function untouched(db: PgQueryable) {
+  expect((await db.query("SELECT * FROM discovery_slug_redirects WHERE entity_kind <> 'category'")).rows).toEqual([
+    {
+      entity_kind: "item",
+      slug: "retained",
+      entity_id: item,
+      target_slug: "original",
+      updated_at: new Date("2020-01-01T00:00:00Z"),
+    },
+  ]);
+}
 
 export function configure(url?: string, marker?: string, binary?: string) {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
