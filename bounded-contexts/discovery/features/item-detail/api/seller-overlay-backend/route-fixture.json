@@ -1,0 +1,83 @@
+{
+  "actorAccount": "acct_signed_in",
+  "catalogItemId": "cat_canonical",
+  "reference": "public-slug",
+  "present": {
+    "accountOfferMatches": [{ "offer_id": "offer_visible_to_viewer" }],
+    "sellerInventoryItems": [{ "item_id": "inventory_visible_to_seller" }],
+    "hasListingStockLocation": true,
+    "selectedSellerListing": { "listing_id": "lst_selected" }
+  },
+  "cases": [
+    {
+      "name": "guest does not resolve the item",
+      "permissions": null,
+      "exists": true,
+      "query": "?selectedListingId=lst_forged",
+      "selected": "lst_forged",
+      "status": 401,
+      "error": "unauthenticated",
+      "key": "discovery.features.itemDetail.api.route.auth.required"
+    },
+    {
+      "name": "an authenticated missing item is not found before permission checks",
+      "permissions": [],
+      "exists": false,
+      "query": "",
+      "selected": null,
+      "status": 404,
+      "error": "not_found",
+      "key": "discovery.features.itemDetail.api.route.item.not.found"
+    },
+    {
+      "name": "offer and manage permission without listings view is refused",
+      "permissions": ["offers.view", "listings.manage"],
+      "exists": true,
+      "query": "",
+      "selected": null,
+      "status": 403,
+      "error": "forbidden",
+      "key": "discovery.features.itemDetail.api.route.forbidden"
+    },
+    {
+      "name": "listings view alone cannot read seller data",
+      "permissions": ["listings.view"],
+      "exists": true,
+      "query": "",
+      "selected": null,
+      "status": 403,
+      "error": "forbidden",
+      "key": "discovery.features.itemDetail.api.route.forbidden"
+    },
+    {
+      "name": "offer review only hides all seller fields",
+      "permissions": ["listings.view", "offers.view"],
+      "exists": true,
+      "query": "?selectedListingId=&selectedListingId=lst_later",
+      "selected": "",
+      "status": 200,
+      "offers": true,
+      "seller": false
+    },
+    {
+      "name": "sell only hides offer matches and preserves an absent selection",
+      "permissions": ["listings.view", "listings.manage"],
+      "exists": true,
+      "query": "",
+      "selected": null,
+      "status": 200,
+      "offers": false,
+      "seller": true
+    },
+    {
+      "name": "combined permissions keep both sets and bind the resolved account",
+      "permissions": ["listings.view", "listings.manage", "offers.view"],
+      "exists": true,
+      "query": "?accountId=acct_other&selectedListingId=lst%3Afirst&selectedListingId=lst_second",
+      "selected": "lst:first",
+      "status": 200,
+      "offers": true,
+      "seller": true
+    }
+  ]
+}
