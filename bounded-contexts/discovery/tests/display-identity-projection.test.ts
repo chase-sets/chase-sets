@@ -7,8 +7,9 @@ import {
   buildDiscoverySearchItemProjectionHandlers,
   rebuildDiscoverySearchIndex,
 } from "../features/search/read-model/projection";
+import { similarItemsReaderViewSql } from "../features/search/read-model/similar-items-reader-views";
 import {
-  discoverySuggestionReaderViewExistsSql,
+  discoverySearchReaderViewsInstalledSql,
   discoverySuggestionReaderViewSql,
   lockDiscoverySuggestionReaderViewLifecycleSql,
   lockDiscoverySuggestionReaderViewSql,
@@ -24,6 +25,7 @@ class DiscoveryProjectionDb implements PgTransactionalPool {
   public readonly queries: string[] = [];
   public readonly identityTerms = new Map<string, string[]>();
   public suggestionReaderViewInstalled = false;
+  public similarItemsReaderViewInstalled = false;
 
   constructor() {
     this.searchCatalogItems.set("cat_1", catalogItemRow("old-title-cat-1"));
@@ -43,10 +45,15 @@ class DiscoveryProjectionDb implements PgTransactionalPool {
   ): Promise<PgQueryResult<Row>> {
     this.queries.push(sql);
 
-    if (sql === discoverySuggestionReaderViewExistsSql) {
-      return { rows: [{ installed: this.suggestionReaderViewInstalled }] as Row[] };
+    if (sql === discoverySearchReaderViewsInstalledSql) {
+      return {
+        rows: [
+          { suggestions: this.suggestionReaderViewInstalled, similar: this.similarItemsReaderViewInstalled },
+        ] as Row[],
+      };
     }
     if (
+      sql === similarItemsReaderViewSql ||
       sql === discoverySuggestionReaderViewSql ||
       sql === lockDiscoverySuggestionReaderViewLifecycleSql ||
       sql === lockDiscoverySuggestionReaderViewSql
@@ -354,16 +361,25 @@ function dimensionOptionsReorderedEvent(): TransportEvent {
 }
 
 describe("Discovery display identity projection", () => {
-  it.each([false, true])("rebinds the reader view after both swaps only if installed: %s", async (installed) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])("locks and rebinds installed views: suggestions=%s similar=%s", async (suggestions, similar) => {
     const db = new DiscoveryProjectionDb();
-    db.suggestionReaderViewInstalled = installed;
+    db.suggestionReaderViewInstalled = suggestions;
+    db.similarItemsReaderViewInstalled = similar;
 
     await rebuildDiscoverySearchIndex(db);
 
+    expect(db.queries.filter((sql) => sql === lockDiscoverySuggestionReaderViewLifecycleSql)).toHaveLength(1);
+    expect(db.queries.filter((sql) => sql.includes("to_regclass("))).toEqual([discoverySearchReaderViewsInstalledSql]);
     const beforeSwap = [
       lockDiscoverySuggestionReaderViewLifecycleSql,
-      discoverySuggestionReaderViewExistsSql,
-      ...(installed ? [lockDiscoverySuggestionReaderViewSql] : []),
+      discoverySearchReaderViewsInstalledSql,
+      ...(similar ? [similarItemsReaderViewSql] : []),
+      ...(suggestions ? [lockDiscoverySuggestionReaderViewSql] : []),
       "LOCK TABLE discovery_search_items, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE",
     ];
     const lockStart = db.queries.indexOf(lockDiscoverySuggestionReaderViewLifecycleSql);
@@ -374,7 +390,8 @@ describe("Discovery display identity projection", () => {
       "ALTER TABLE discovery_search_item_identity_terms RENAME TO discovery_search_item_identity_terms_previous",
       "ALTER TABLE discovery_search_item_identity_terms_rebuild RENAME TO discovery_search_item_identity_terms",
       "ALTER TABLE discovery_search_item_identity_terms_previous RENAME TO discovery_search_item_identity_terms_rebuild",
-      ...(installed ? [discoverySuggestionReaderViewSql] : []),
+      ...(suggestions ? [discoverySuggestionReaderViewSql] : []),
+      ...(similar ? [similarItemsReaderViewSql] : []),
     ];
     expect(db.queries.slice(-tail.length)).toEqual(tail);
   });
