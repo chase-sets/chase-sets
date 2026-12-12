@@ -18,8 +18,8 @@ CREATE TABLE IF NOT EXISTS payments_payment_pages (
   seller_payouts jsonb NOT NULL DEFAULT '[]'::jsonb,
   currency_code text NOT NULL,
   processor_name text NOT NULL,
-  processor_payment_kind text NOT NULL DEFAULT 'payment-intent',
-  processor_payment_reference text NOT NULL,
+  processor_payment_kind text NULL DEFAULT 'payment-intent',
+  processor_payment_reference text NULL,
   processor_client_secret text NULL,
   processor_redirect_url text NULL,
   processor_status text NOT NULL,
@@ -112,7 +112,11 @@ CREATE TABLE IF NOT EXISTS payments_provider_operations (
   error_message text NULL,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
-  completed_at timestamptz NULL
+  completed_at timestamptz NULL,
+  creation_protocol text NULL,
+  inline_dispatched_at timestamptz NULL,
+  creation_replay_blocked_at timestamptz NULL,
+  creation_failures integer NOT NULL DEFAULT 0 CHECK (creation_failures BETWEEN 0 AND 3)
 );
 
 CREATE INDEX IF NOT EXISTS payments_provider_operations_status_idx
@@ -241,6 +245,14 @@ ALTER TABLE payments_payment_creation_reservations
   ADD COLUMN IF NOT EXISTS hold_intent_at timestamptz NULL,
   ADD COLUMN IF NOT EXISTS release_pending boolean NULL,
   ADD COLUMN IF NOT EXISTS release_failures integer CHECK (release_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0;
+`;
+
+export const paymentsProviderOperationsExpansionSchemaSql = `
+ALTER TABLE payments_provider_operations
+  ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
+  ADD COLUMN IF NOT EXISTS inline_dispatched_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS creation_replay_blocked_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS creation_failures integer CHECK (creation_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0;
 `;
 
 export const paymentsAccountRiskSourceExpansionSchemaSql = `
@@ -411,6 +423,20 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_pending_release_idx
   ON payments_payment_creation_reservations (updated_at, payment_id)
   WHERE creation_protocol IS NOT NULL AND status = 'failed' AND release_pending IS TRUE`,
+    ],
+  },
+  {
+    migrationId: "20261209_payments_creation_recovery",
+    description: "Keep unattached Payment projections and fenced creation recovery work.",
+    statements: [
+      `ALTER TABLE payments_payment_pages
+         ALTER COLUMN processor_payment_kind DROP NOT NULL,
+         ALTER COLUMN processor_payment_reference DROP NOT NULL`,
+      `ALTER TABLE payments_provider_operations
+         ADD COLUMN IF NOT EXISTS creation_protocol text NULL,
+         ADD COLUMN IF NOT EXISTS inline_dispatched_at timestamptz NULL,
+         ADD COLUMN IF NOT EXISTS creation_replay_blocked_at timestamptz NULL,
+         ADD COLUMN IF NOT EXISTS creation_failures integer CHECK (creation_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0`,
     ],
   },
 ] as const;

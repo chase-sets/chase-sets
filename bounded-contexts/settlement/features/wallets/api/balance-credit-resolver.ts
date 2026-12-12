@@ -75,6 +75,8 @@ export type SettlementBalanceCreditResolver = Readonly<{
     context: EventStoreContext,
   ): Promise<Awaited<ReturnType<WalletSpendHoldPort["retireSpendHold"]>> | "unwired">;
   setSpendHoldExpiry(input: PaymentSpendHold, context: EventStoreContext): Promise<void>;
+  hasCapturedSpendHold(input: PaymentSpendHold): Promise<boolean>;
+  hasReleasedSpendHold(input: PaymentSpendHold, reason: WalletSpendHoldReleaseReason): Promise<boolean>;
 }>;
 
 /**
@@ -121,6 +123,15 @@ export function createSettlementBalanceCreditResolver(
   db: PgQueryable,
   deps: SettlementBalanceCreditResolverDeps = {},
 ): SettlementBalanceCreditResolver {
+  async function hasReleasedSpendHold(input: PaymentSpendHold, reason: WalletSpendHoldReleaseReason) {
+    const result = await db.query(
+      `SELECT hold_id FROM settlement_wallet_spend_holds
+       WHERE hold_id = $1 AND account_id = $2 AND payment_id = $3
+         AND status = 'released' AND release_reason = $4`,
+      [balanceCreditHoldId(input.paymentId), input.buyerAccountId, input.paymentId, reason],
+    );
+    return result.rows.length === 1;
+  }
   return {
     async resolveBalanceCredit(input) {
       normalizeCurrencyCode(String(input.currencyCode));
@@ -237,5 +248,7 @@ export function createSettlementBalanceCreditResolver(
         context,
       );
     },
+    hasCapturedSpendHold: (input) => hasReleasedSpendHold(input, "payment-captured"),
+    hasReleasedSpendHold,
   };
 }

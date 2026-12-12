@@ -338,6 +338,7 @@ describe("payments atomic webhook inbox (real Postgres)", () => {
     const refund = event({
       kind: "payment-refunded",
       amount: "1.00",
+      currencyCode: "usd",
       refundedAmount: "1.00",
       processorRefundReference: "re_webhook",
       orderIds: ["ord_webhook" as never],
