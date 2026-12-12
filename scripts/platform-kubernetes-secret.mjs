@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import process from "node:process";
 import {
   buildPlatformHelmValues,
+  managedPostgresCaDigestAnnotation,
   managedPostgresCaItemPath,
   managedPostgresCaMountPath,
   platformEnvironmentComponents,
   platformHelmPreviewPostgresName,
+  platformWorkSignalScalerDatabaseUrlKey,
 } from "./render-platform-helm-values.mjs";
 import { managedPostgresConnectionUrl } from "./terraform-state-database-urls.mjs";
 
@@ -25,6 +27,17 @@ const platformRuntimeSecretFieldManager = "chase-sets-platform-runtime";
 export const managedPostgresCaSecretName = "chase-sets-platform-runtime";
 export const managedPostgresCaSecretKey = "managed-postgres-ca.crt";
 export const managedPostgresCaFieldManager = "chase-sets-managed-postgres-ca";
+
+// KEDA opens the staging worker scaler's Postgres connection from its own operator pod. That pod gets
+// a copy of the public cluster CA only (never the runtime Secret), mounted read-only at a fixed path
+// that the scaler connection value names.
+export const kedaNamespace = "keda";
+export const kedaOperatorDeploymentName = "keda-operator";
+export const kedaOperatorContainerName = "keda-operator";
+export const kedaManagedPostgresCaName = "chase-sets-managed-postgres-ca";
+export const kedaManagedPostgresCaMountPath = "/etc/chase-sets/managed-postgres";
+export const kedaManagedPostgresCaPath = posix.join(kedaManagedPostgresCaMountPath, managedPostgresCaItemPath);
+export const kedaManagedPostgresCaFieldManager = "chase-sets-keda-managed-postgres-ca";
 
 // Without explicit values, the key set also covers the components only this environment deploys,
 // so a key that no base component reads (the public app's Discord invite) is still written. A caller
@@ -115,13 +128,13 @@ export function buildManagedPostgresDatabaseEnv(options) {
     );
   }
 
-  const directUrlFor = (contextName, users) => {
+  const directUrlFor = (contextName, users, buildUrl = managedPostgresPodUrl) => {
     const database = databases.get(contextName);
     const user = users.get(contextName);
     if (!database?.name || !user?.name || !user?.password) {
       throw new Error(`${capitalize(environment)} Terraform state is missing database/user data for '${contextName}'.`);
     }
-    return managedPostgresPodUrl({
+    return buildUrl({
       username: user.name,
       password: user.password,
       host: clusterAttrs.host,
@@ -193,6 +206,11 @@ export function buildManagedPostgresDatabaseEnv(options) {
 
     if (key === "PLATFORM_WORK_SIGNAL_DATABASE_URL") {
       result[key] = directUrlFor("control", contextUsers);
+      continue;
+    }
+
+    if (key === platformWorkSignalScalerDatabaseUrlKey) {
+      result[key] = directUrlFor("control", contextUsers, kedaScalerPostgresUrl);
     }
   }
 
@@ -438,6 +456,126 @@ async function readManagedPostgresCaSecretResourceVersion(options) {
   return resourceVersion;
 }
 
+export function buildKedaManagedPostgresCaManifests(options = {}) {
+  const certificate = options.certificate;
+  const digest = options.managedPostgresCaSha256;
+  if (!Buffer.isBuffer(certificate) || certificate.length === 0) {
+    throw new Error("Managed Postgres CA certificate bytes are required.");
+  }
+  if (!/^[0-9a-f]{64}$/.test(digest ?? "")) {
+    throw new Error("The managed Postgres CA digest must be a lowercase SHA-256 digest.");
+  }
+  if (createHash("sha256").update(certificate).digest("hex") !== digest) {
+    throw new Error("The managed Postgres CA certificate does not match the reconciled digest.");
+  }
+
+  const configMap = {
+    apiVersion: "v1",
+    kind: "ConfigMap",
+    metadata: {
+      name: kedaManagedPostgresCaName,
+      namespace: kedaNamespace,
+      labels: { "app.kubernetes.io/managed-by": "github-actions" },
+      annotations: { [managedPostgresCaDigestAnnotation]: digest },
+    },
+    data: { [managedPostgresCaItemPath]: certificate.toString("utf8") },
+  };
+  // A partial server-side apply under its own field manager: it owns only this volume, mount and
+  // digest annotation, so re-applying the pinned KEDA manifest leaves them in place, and a changed
+  // digest rolls the operator onto the new CA.
+  const operatorPatch = {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: { name: kedaOperatorDeploymentName, namespace: kedaNamespace },
+    spec: {
+      template: {
+        metadata: { annotations: { [managedPostgresCaDigestAnnotation]: digest } },
+        spec: {
+          containers: [
+            {
+              name: kedaOperatorContainerName,
+              volumeMounts: [
+                { name: kedaManagedPostgresCaName, mountPath: kedaManagedPostgresCaMountPath, readOnly: true },
+              ],
+            },
+          ],
+          volumes: [
+            {
+              name: kedaManagedPostgresCaName,
+              configMap: {
+                name: kedaManagedPostgresCaName,
+                items: [{ key: managedPostgresCaItemPath, path: managedPostgresCaItemPath }],
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+  return { configMap, operatorPatch };
+}
+
+export async function applyKedaManagedPostgresCa(options = {}) {
+  const kubectlPath = options.kubectlPath ?? "kubectl";
+  if (!options.namespace) {
+    throw new Error("The namespace holding the managed Postgres CA Secret is required.");
+  }
+  const certificate =
+    options.certificate ??
+    (await readManagedPostgresCaCertificate({ namespace: options.namespace, kubectlPath, spawn: options.spawn }));
+  const { configMap, operatorPatch } = buildKedaManagedPostgresCaManifests({
+    certificate,
+    managedPostgresCaSha256: options.managedPostgresCaSha256,
+  });
+  const args = ["apply", "--server-side", "--field-manager", kedaManagedPostgresCaFieldManager, "-f", "-"];
+  await applyManifest({ manifest: configMap, kubectlPath, spawn: options.spawn, args });
+  await applyManifest({ manifest: operatorPatch, kubectlPath, spawn: options.spawn, args });
+  return {
+    namespace: kedaNamespace,
+    configMap: kedaManagedPostgresCaName,
+    deployment: kedaOperatorDeploymentName,
+    caPath: kedaManagedPostgresCaPath,
+    managedPostgresCaSha256: options.managedPostgresCaSha256,
+  };
+}
+
+// Reads only the CA key of the runtime Secret; no other key leaves the cluster.
+async function readManagedPostgresCaCertificate(options) {
+  const spawnImpl = options.spawn ?? spawn;
+  const jsonPathKey = managedPostgresCaSecretKey.replaceAll(".", "\\.");
+  const args = [
+    "get",
+    "secret",
+    managedPostgresCaSecretName,
+    "--namespace",
+    options.namespace,
+    "--output",
+    `jsonpath={.data.${jsonPathKey}}`,
+  ];
+  const encoded = await new Promise((resolve, reject) => {
+    const child = spawnImpl(options.kubectlPath, args, {
+      stdio: ["ignore", "pipe", "inherit"],
+      windowsHide: true,
+    });
+    let stdout = "";
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0 && stdout.trim()) {
+        resolve(stdout.trim());
+        return;
+      }
+      reject(new Error("The managed Postgres CA could not be read from its Secret."));
+    });
+  });
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw new Error("The managed Postgres CA Secret value was not base64.");
+  }
+  return Buffer.from(encoded, "base64");
+}
+
 function buildPreviewPostgresSecretMaterial(options) {
   const environment = options.deploymentEnvironment ?? options.env.DEPLOYMENT_ENVIRONMENT;
   if (environment !== "preview") {
@@ -534,7 +672,11 @@ function contextNameForDatabaseSecretKey(key) {
     return contextNameFromEnvToken(match[1]);
   }
 
-  if (key === "PLATFORM_CONTROL_DATABASE_URL" || key === "PLATFORM_WORK_SIGNAL_DATABASE_URL") {
+  if (
+    key === "PLATFORM_CONTROL_DATABASE_URL" ||
+    key === "PLATFORM_WORK_SIGNAL_DATABASE_URL" ||
+    key === platformWorkSignalScalerDatabaseUrlKey
+  ) {
     return "control";
   }
 
@@ -581,6 +723,18 @@ function managedPostgresPodUrl({ username, password, host, port, database }) {
     `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}`,
     managedPostgresPodCaPath,
   );
+}
+
+// KEDA's pgx client verifies the same host against the same CA, but it reads the copy mounted into the
+// KEDA operator and must not receive uselibpqcompat: pgx forwards unknown URL parameters to Postgres
+// as startup runtime parameters, which the server rejects.
+export function kedaScalerPostgresUrl({ username, password, host, port, database }) {
+  const url = new URL(
+    `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}`,
+  );
+  url.searchParams.set("sslmode", "verify-full");
+  url.searchParams.set("sslrootcert", kedaManagedPostgresCaPath);
+  return url.toString();
 }
 
 function capitalize(value) {
@@ -657,6 +811,7 @@ function parseArgs(argv, env = process.env) {
     databaseEnvironment: env.DEPLOYMENT_ENVIRONMENT,
     queryConnectionMode: "direct",
     kubectlPath: env.KUBECTL_PATH ?? "kubectl",
+    kedaManagedPostgresCaSha256: undefined,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -666,6 +821,8 @@ function parseArgs(argv, env = process.env) {
     } else if (arg === "--export-database-urls") {
       options.exportDatabaseUrls = true;
       options.terraformStatePath = readNextArg(argv, ++index, arg);
+    } else if (arg === "--keda-managed-postgres-ca-sha256") {
+      options.kedaManagedPostgresCaSha256 = readNextArg(argv, ++index, arg);
     } else if (arg === "--database-environment") {
       options.databaseEnvironment = readNextArg(argv, ++index, arg);
     } else if (arg === "--query-connection-mode") {
@@ -682,7 +839,7 @@ function parseArgs(argv, env = process.env) {
       options.kubectlPath = readNextArg(argv, ++index, arg);
     } else {
       throw new Error(
-        "Usage: node ./scripts/platform-kubernetes-secret.mjs [--dry-run] [--namespace <name>] [--secret-name <name>] [--kubectl <path>] [--export-database-urls <terraform-state-path> --database-environment <name> --query-connection-mode <direct|pooled>]",
+        "Usage: node ./scripts/platform-kubernetes-secret.mjs [--dry-run] [--namespace <name>] [--secret-name <name>] [--kubectl <path>] [--export-database-urls <terraform-state-path> --database-environment <name> --query-connection-mode <direct|pooled>] [--keda-managed-postgres-ca-sha256 <digest> --namespace <ca-secret-namespace>]",
       );
     }
   }
@@ -700,6 +857,18 @@ function readNextArg(argv, index, name) {
 
 async function main(argv, env = process.env) {
   const options = parseArgs(argv, env);
+  if (options.kedaManagedPostgresCaSha256 !== undefined) {
+    if (options.dryRun || options.exportDatabaseUrls) {
+      throw new Error("--keda-managed-postgres-ca-sha256 cannot be combined with --dry-run or --export-database-urls.");
+    }
+    const result = await applyKedaManagedPostgresCa({
+      namespace: options.namespace,
+      managedPostgresCaSha256: options.kedaManagedPostgresCaSha256,
+      kubectlPath: options.kubectlPath,
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  }
   if (options.exportDatabaseUrls) {
     if (options.dryRun) {
       throw new Error("--dry-run and --export-database-urls cannot be combined.");

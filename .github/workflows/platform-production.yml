@@ -1203,6 +1203,19 @@ jobs:
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
 
+      # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
+      # so it gets a read-only copy of the rotated CA certificate (and nothing else).
+      - name: Reconcile day-after staging KEDA managed Postgres CA
+        if: env.ARGO_ROLLOUTS_ENABLED == 'true'
+        env:
+          MANAGED_POSTGRES_CA_SHA256: ${{ steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
+        run: |
+          set -euo pipefail
+          node ./scripts/platform-kubernetes-secret.mjs \
+            --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
+          kubectl -n keda rollout status deployment/keda-operator --timeout=300s
+
       - name: Evaluate managed Postgres CA pod-template reconciliation
         id: managed_postgres_ca_rollout
         run: |
@@ -2262,6 +2275,19 @@ jobs:
           mode: trust-only-kubernetes-secret
           environment: staging
           namespace: ${{ env.CHASE_SETS_KUBERNETES_NAMESPACE }}
+
+      # KEDA opens the staging worker scaler's verify-full connection from its own operator pod,
+      # so it gets a read-only copy of the reconciled CA certificate (and nothing else).
+      - name: Reconcile staging KEDA managed Postgres CA
+        if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
+        env:
+          MANAGED_POSTGRES_CA_SHA256: ${{ steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}
+        run: |
+          set -euo pipefail
+          node ./scripts/platform-kubernetes-secret.mjs \
+            --keda-managed-postgres-ca-sha256 "$MANAGED_POSTGRES_CA_SHA256" \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
+          kubectl -n keda rollout status deployment/keda-operator --timeout=300s
 
       - name: Deploy staging Kubernetes release
         id: staging_kubernetes_deploy

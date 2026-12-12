@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { Writable } from "node:stream";
 import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
@@ -9,7 +9,9 @@ import { createStripePaymentProcessorGateway } from "../infrastructure/stripe-pa
 import registry from "../infrastructure/stripe-config/webhook-events.json" with { type: "json" };
 import {
   applyPlatformSecretManifest,
+  applyKedaManagedPostgresCa,
   applyManagedPostgresCaSecret,
+  buildKedaManagedPostgresCaManifests,
   buildManagedPostgresCaSecretManifest,
   buildManagedPostgresDatabaseEnv,
   buildNamespaceManifest,
@@ -17,6 +19,7 @@ import {
   buildPlatformSecretManifest,
   collectPlatformSecretKeys,
   deriveOtlpWriteToken,
+  kedaManagedPostgresCaPath,
   managedPostgresPodCaPath,
   summarizePlatformSecret,
 } from "./platform-kubernetes-secret.mjs";
@@ -26,6 +29,7 @@ import {
   buildPlatformHelmValues,
   isDatabaseSecretKey,
   platformHelmPreviewPostgresName,
+  platformWorkSignalScalerDatabaseUrlKey,
 } from "./render-platform-helm-values.mjs";
 import {
   admitPostgresClientConnection,
@@ -764,6 +768,173 @@ describe("platform Kubernetes secret", () => {
       ],
       ["apply", "--server-side", "--field-manager", "chase-sets-managed-postgres-ca", "-f", "-"],
     ]);
+  });
+});
+
+describe("staging KEDA scaler managed Postgres trust", () => {
+  const certificate = Buffer.from("-----BEGIN CERTIFICATE-----\nsynthetic-ca\n-----END CERTIFICATE-----\n", "utf8");
+  const digest = createHash("sha256").update(certificate).digest("hex");
+
+  it("adds the scaler connection key to the staging Secret only", () => {
+    const stagingKeys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: "staging", env: {} });
+    const productionKeys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: "production", env: {} });
+    const previewKeys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: "preview", env: {} });
+
+    expect(stagingKeys).toContain(platformWorkSignalScalerDatabaseUrlKey);
+    expect(productionKeys).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
+    expect(previewKeys).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
+    expect(isDatabaseSecretKey(platformWorkSignalScalerDatabaseUrlKey)).toBe(true);
+  });
+
+  it("exports the scaler value on the work-signal credentials with KEDA's CA path and no Node-only parameter", () => {
+    const databaseEnv = buildManagedPostgresDatabaseEnv({
+      terraformState: managedPostgresTerraformState(),
+      environment: "staging",
+      queryConnectionMode: "pooled",
+      secretKeys: ["PLATFORM_WORK_SIGNAL_DATABASE_URL", platformWorkSignalScalerDatabaseUrlKey],
+    });
+    const application = new URL(databaseEnv.PLATFORM_WORK_SIGNAL_DATABASE_URL);
+    const scaler = new URL(databaseEnv[platformWorkSignalScalerDatabaseUrlKey]);
+
+    expect(kedaManagedPostgresCaPath).toBe("/etc/chase-sets/managed-postgres/ca.crt");
+    expect(databaseEnv[platformWorkSignalScalerDatabaseUrlKey]).toBe(
+      `postgresql://cs_staging_control:control-direct-password@staging-db.example:25060/chase_sets_staging_control?sslmode=verify-full&sslrootcert=${encodeURIComponent(kedaManagedPostgresCaPath)}`,
+    );
+    for (const field of ["username", "password", "host", "port", "pathname"]) {
+      expect(scaler[field]).toBe(application[field]);
+    }
+    expect([...scaler.searchParams.keys()]).toEqual(["sslmode", "sslrootcert"]);
+    expect(scaler.searchParams.get("sslmode")).toBe("verify-full");
+    expect(application.searchParams.get("uselibpqcompat")).toBe("true");
+    expect(application.searchParams.get("sslrootcert")).toBe(managedPostgresPodCaPath);
+  });
+
+  it("copies only the CA certificate to KEDA and owns only its read-only volume on the operator", () => {
+    const { configMap, operatorPatch } = buildKedaManagedPostgresCaManifests({
+      certificate,
+      managedPostgresCaSha256: digest,
+    });
+
+    expect(configMap).toMatchObject({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: "chase-sets-managed-postgres-ca", namespace: "keda" },
+    });
+    expect(Object.keys(configMap)).not.toContain("binaryData");
+    expect(configMap.data).toEqual({ "ca.crt": certificate.toString("utf8") });
+
+    expect(operatorPatch).toEqual({
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: { name: "keda-operator", namespace: "keda" },
+      spec: {
+        template: {
+          metadata: { annotations: { "chase-sets.com/managed-postgres-ca-sha256": digest } },
+          spec: {
+            containers: [
+              {
+                name: "keda-operator",
+                volumeMounts: [
+                  {
+                    name: "chase-sets-managed-postgres-ca",
+                    mountPath: "/etc/chase-sets/managed-postgres",
+                    readOnly: true,
+                  },
+                ],
+              },
+            ],
+            volumes: [
+              {
+                name: "chase-sets-managed-postgres-ca",
+                configMap: { name: "chase-sets-managed-postgres-ca", items: [{ key: "ca.crt", path: "ca.crt" }] },
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(operatorPatch)).not.toMatch(/secret/i);
+  });
+
+  it("refuses a CA that does not match the reconciled digest", () => {
+    expect(() => buildKedaManagedPostgresCaManifests({ certificate, managedPostgresCaSha256: "0".repeat(64) })).toThrow(
+      "does not match the reconciled digest",
+    );
+    expect(() =>
+      buildKedaManagedPostgresCaManifests({ certificate, managedPostgresCaSha256: digest.toUpperCase() }),
+    ).toThrow("lowercase SHA-256");
+    expect(() =>
+      buildKedaManagedPostgresCaManifests({ certificate: Buffer.alloc(0), managedPostgresCaSha256: digest }),
+    ).toThrow("certificate bytes are required");
+  });
+
+  it("reads only the CA key of the runtime Secret, then applies under the KEDA field manager", async () => {
+    const calls = [];
+    const writes = [];
+    const spawn = (command, args, options) => {
+      calls.push({ command, args, options });
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stdin = new Writable({
+        write(chunk, _encoding, callback) {
+          writes.push(JSON.parse(chunk.toString("utf8")));
+          callback();
+        },
+      });
+      queueMicrotask(() => {
+        if (args[0] === "get") child.stdout.emit("data", certificate.toString("base64"));
+        child.emit("close", 0);
+      });
+      return child;
+    };
+
+    const result = await applyKedaManagedPostgresCa({
+      namespace: "chase-sets-platform",
+      managedPostgresCaSha256: digest,
+      kubectlPath: "C:/synthetic/kubectl-double.exe",
+      spawn,
+    });
+
+    const apply = ["apply", "--server-side", "--field-manager", "chase-sets-keda-managed-postgres-ca", "-f", "-"];
+    expect(calls.map(({ args }) => args)).toEqual([
+      [
+        "get",
+        "secret",
+        "chase-sets-platform-runtime",
+        "--namespace",
+        "chase-sets-platform",
+        "--output",
+        "jsonpath={.data.managed-postgres-ca\\.crt}",
+      ],
+      apply,
+      apply,
+    ]);
+    expect(writes.map(({ kind, metadata }) => `${kind}/${metadata.namespace}/${metadata.name}`)).toEqual([
+      "ConfigMap/keda/chase-sets-managed-postgres-ca",
+      "Deployment/keda/keda-operator",
+    ]);
+    expect(writes[0].data).toEqual({ "ca.crt": certificate.toString("utf8") });
+    expect(result).toMatchObject({ caPath: kedaManagedPostgresCaPath, managedPostgresCaSha256: digest });
+  });
+
+  it("applies nothing when the Secret's CA differs from the reconciled digest", async () => {
+    const calls = [];
+    const spawn = (command, args) => {
+      calls.push(args);
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stdin = new Writable({ write: (_chunk, _encoding, callback) => callback() });
+      queueMicrotask(() => {
+        child.stdout.emit("data", Buffer.from("rotated-ca", "utf8").toString("base64"));
+        child.emit("close", 0);
+      });
+      return child;
+    };
+
+    await expect(
+      applyKedaManagedPostgresCa({ namespace: "chase-sets-platform", managedPostgresCaSha256: digest, spawn }),
+    ).rejects.toThrow("does not match the reconciled digest");
+    expect(calls.map((args) => args[0])).toEqual(["get"]);
   });
 });
 
