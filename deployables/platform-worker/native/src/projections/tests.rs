@@ -113,18 +113,18 @@ async fn overlapping(name: &str, count: usize, shutdown: bool, error: Option<Err
         &admitted,
     );
     let client = async {
-        let submit = async || {
-            let stream = UnixStream::connect(&path).await.unwrap();
-            let task = tokio::spawn(send(stream, "category.run\n"));
-            // A completed socket write alone doesn't prove admission to the group.
-            admitted.notified().await;
-            task
-        };
-        let first = submit().await;
+        let first = tokio::spawn(send(
+            UnixStream::connect(&path).await.unwrap(),
+            "category.run\n",
+        ));
+        admitted.notified().await;
         started.notified().await;
         let mut queued = Vec::new();
         for _ in 0..count {
-            queued.push(submit().await);
+            let stream = UnixStream::connect(&path).await.unwrap();
+            queued.push(tokio::spawn(send(stream, "category.run\n")));
+            // A completed socket write alone doesn't prove admission to the group.
+            admitted.notified().await;
         }
         let before_release = starts.get();
         if shutdown {

@@ -290,7 +290,7 @@ const categoryHost = {
   consumers: {
     "src/bin/discovery-projections.rs": "b00302cfde20950e8d788baff4b7d23d1e91b61581cb54e945f7ffc55c79353a",
     "src/projections/config.rs": "7c3614502e4d34f23a108117ae5de82eb06b5b70e71fbb683046264754cc92f9",
-    "src/projections/tests.rs": "c3620b03f63216940dadc3819fbe496e725a696122a6904616550731157613e5",
+    "src/projections/tests.rs": "90bd69414a19468104d34c4cd2949228b52b04e1ab09bf288de9b938005e8d83",
   },
 };
 const rustDriver =
