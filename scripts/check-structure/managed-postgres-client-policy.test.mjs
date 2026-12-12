@@ -473,6 +473,18 @@ describe("managed Postgres Rust client recognition", () => {
   });
 
   const writerDir = "bounded-contexts/discovery/features/categories/read-model/category-projection-runner";
+  const runnerRelative = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner";
+  const runnerDir = posix.join(writerDir, runnerRelative);
+  const runnerPaths = [
+    "Cargo.toml",
+    "src/lib.rs",
+    "src/pass.rs",
+    "src/postgres.rs",
+    "src/postgres/source.rs",
+    "src/postgres/target.rs",
+    "src/postgres/lease.rs",
+    "src/postgres/handler.rs",
+  ];
   function writerFiles() {
     const files = nativeFiles();
     for (const target of [
@@ -505,11 +517,8 @@ describe("managed Postgres Rust client recognition", () => {
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/held_worker_lease.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease_session.rs",
-      "src/pass.rs",
       "src/postgres.rs",
-      "src/postgres/source.rs",
-      "src/postgres/target.rs",
-      "src/postgres/lease.rs",
+      ...runnerPaths.map((path) => posix.join(runnerRelative, path)),
       "examples/category_projection_runner_parity.rs",
     ]) {
       const p = posix.join(writerDir, target);
@@ -522,14 +531,10 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    for (const target of [
-      "src/pass.rs",
-      "src/postgres.rs",
-      "src/postgres/source.rs",
-      "src/postgres/target.rs",
-      "src/postgres/lease.rs",
-      "examples/category_projection_runner_parity.rs",
-    ])
+    expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    for (const target of runnerPaths.slice(2))
+      expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
+    for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
       expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
     const raw = writerDir + "/src/other.rs";
     expect(Object.hasOwn(files, raw)).toBe(false);
@@ -547,12 +552,10 @@ describe("managed Postgres Rust client recognition", () => {
       "stream_id = ANY($2::text[])",
       "stream_id <> ALL($2::text[])",
     ],
-    ["src/postgres/lease.rs", "ttl_ms: 10_000", "ttl_ms: 20_000"],
-    [
-      "Cargo.toml",
-      '../../../../../../infrastructure/event-core-postgres/native"',
-      '../../../../../../infrastructure/other/native"',
-    ],
+    [runnerRelative + "/src/postgres/handler.rs", "SET cursor_id", "SET completed"],
+    ["src/lib.rs", "revision: 1", "revision: 2"],
+    [runnerRelative + "/src/postgres/lease.rs", "ttl_ms: 10_000", "ttl_ms: 20_000"],
+    [runnerRelative + "/Cargo.toml", '../../event-core-postgres/native"', '../../other/native"'],
   ])("refuses the category writer after one change to %s", (target, before, after) => {
     const files = writerFiles(),
       p = posix.join(writerDir, target);
@@ -584,10 +587,24 @@ describe("managed Postgres Rust client recognition", () => {
       expect(member(bad, movedOwner)?.class).toBe("rust-validated-seam-owner");
       expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
       expect(writerClasses(bad)).toEqual([]);
-      for (const path of ["Cargo.toml", "src/postgres.rs", "src/postgres/target.rs"])
-        expectUnrecognizedRust(bad, writerDir + "/" + path);
+      expectUnrecognizedRust(bad, runnerDir + "/src/postgres/target.rs");
+      for (const path of ["Cargo.toml", "src/postgres.rs"]) expectUnrecognizedRust(bad, writerDir + "/" + path);
     },
   );
+  it("does not lend the bound runner to another projection or an extra executable", () => {
+    const manifest = "unbound/Cargo.toml";
+    const sibling = writerDir + "/examples/unbound.rs";
+    const report = scanNativeFixture({
+      ...writerFiles(),
+      [manifest]:
+        '[dependencies]\nother = { package = "chase-sets-projection-runner", path = "../infrastructure/bounded-context-runtime/native-projection-runner" }',
+      [sibling]: "use chase_sets_projection_runner::postgres::run_once;",
+    });
+    expect(member(report, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
+    expect(managedPostgresClientPolicyFailures(report)).toEqual(["indeterminate-members"]);
+    expectUnrecognizedRust(report, manifest);
+    expectUnrecognizedRust(report, sibling);
+  });
   const itemPageDir = "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend";
   const itemPageManifest = `${itemPageDir}/Cargo.toml`;
   const itemPageSource = `${itemPageDir}/src/postgres.rs`;

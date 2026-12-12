@@ -1,78 +1,78 @@
-use chase_sets_managed_postgres::{ManagedClient, connect};
-use std::time::Duration;
-use tokio::task::JoinHandle;
+use crate::{REPLAY, envelope::plan};
+use chase_sets_discovery_category_projection::apply::{Bind, apply};
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, Receipt};
+use chase_sets_projection_runner::{
+    Fact, Replay,
+    postgres::{self, Handler, Projection},
+};
+use chrono::{DateTime, Utc};
+use tokio_postgres::types::{ToSql, Type};
 
-mod lease;
-pub(crate) mod source;
-pub(crate) mod target;
-pub use lease::run_once;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    Identity,
-    Session,
-    Lease,
-    Source,
-    Generation,
-    Recovery,
-    State,
-    Handler,
-    Database,
-    Cursor,
-    Drain,
-}
-
-pub struct Endpoint<'a> {
-    pub url: &'a str,
-    pub database: &'a str,
-    pub role: &'a str,
-    pub schema: &'a str,
-    pub database_comment: Option<&'a str>,
-}
 pub struct Endpoints<'a> {
     pub catalog: Endpoint<'a>,
     pub discovery: Endpoint<'a>,
     pub control: Endpoint<'a>,
 }
-#[derive(Debug, PartialEq, Eq)]
-pub enum Receipt {
-    Contended,
-    Applied { checkpoint: i64, processed: u64 },
+
+pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
+    postgres::run_once(
+        Category,
+        postgres::Endpoints {
+            source: endpoints.catalog,
+            target: endpoints.discovery,
+            control: endpoints.control,
+        },
+        owner,
+    )
+    .await
 }
 
-struct Session {
-    db: ManagedClient,
-    driver: JoinHandle<()>,
-}
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.driver.abort();
-    }
-}
-impl Session {
-    async fn open(e: Endpoint<'_>) -> Result<Self, Error> {
-        let (db, driver) = tokio::time::timeout(Duration::from_secs(5), connect(e.url))
-            .await
-            .map_err(|_| Error::Session)?
-            .map_err(|_| Error::Session)?;
-        let s = Self {
-            db,
-            driver: tokio::spawn(async move {
-                let _ = driver.await;
-            }),
-        };
-        let row=s.db.client().query_one("SELECT current_database()::text=$1 AND current_user::text=$2 AND session_user=current_user AND current_schema()::text=$3 AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) AND ($4::text IS NULL OR shobj_description(d.oid,'pg_database')=$4) FROM pg_catalog.pg_roles JOIN pg_catalog.pg_database d ON d.datname=current_database() WHERE rolname=current_user",
-            &[&e.database,&e.role,&e.schema,&e.database_comment]).await.map_err(|_|Error::Identity)?;
-        if row.try_get::<_, bool>(0).ok() != Some(true) {
-            return Err(Error::Identity);
+struct Category;
+impl Projection for Category {
+    const REPLAY: Replay = REPLAY;
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let plan = plan(row).map_err(|_| Error::Handler)?;
+        enum Value {
+            Text(String),
+            Nullable(Option<String>),
+            Integer(i32),
         }
-        s.db.client()
-            .query_one(
-                "SELECT set_config('search_path',format('pg_catalog,%I',$1::text),false)",
-                &[&e.schema],
-            )
-            .await
-            .map_err(|_| Error::Identity)?;
-        Ok(s)
+        let mut commands = Vec::new();
+        apply(&plan, |s, args| {
+            commands.push((
+                s,
+                args.iter()
+                    .map(|arg| match arg {
+                        Bind::Text(v) => Value::Text((*v).to_owned()),
+                        Bind::Nullable(v) => Value::Nullable(v.map(str::to_owned)),
+                        Bind::Integer(i) => Value::Integer(*i),
+                    })
+                    .collect::<Vec<_>>(),
+            ));
+            Ok::<_, Error>(())
+        })?;
+        for (sql, values) in commands {
+            let stmt = handler.prepare(sql).await?;
+            if stmt.params().len() != values.len() {
+                return Err(Error::State);
+            }
+            let time: DateTime<Utc> = row.recorded_at.parse().map_err(|_| Error::State)?;
+            let params = values
+                .iter()
+                .zip(stmt.params())
+                .map(|(v, t)| -> Result<&(dyn ToSql + Sync), Error> {
+                    match (v, t) {
+                        (Value::Text(s), &Type::TIMESTAMPTZ) if s == &row.recorded_at => Ok(&time),
+                        (Value::Text(s), &Type::TEXT) => Ok(s),
+                        (Value::Nullable(s), &Type::TEXT) => Ok(s),
+                        (Value::Integer(i), &Type::INT4) => Ok(i),
+                        _ => Err(Error::State),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            handler.execute(&stmt, &params).await?;
+        }
+        Ok(())
     }
 }

@@ -15,6 +15,21 @@ fn binds_the_registered_manifest_and_checkpoint() {
             .or_else(|| v.as_object().and_then(|o| o.values().find_map(find)))
     }
     let sub = find(&manifest).unwrap();
+    assert!(REPLAY.valid());
+    assert_eq!(sub["subscriptionVersion"], REPLAY.version);
+    assert_eq!(sub["sourceContextName"], REPLAY.source);
+    assert_eq!(sub["projectionName"], REPLAY.projection);
+    assert_eq!(REPLAY.checkpoint_stride.get(), 100);
+    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    assert_eq!(REPLAY.pass_timeout, Duration::from_secs(40));
+    assert_eq!(
+        REPLAY.begin_sql(),
+        "BEGIN; SET LOCAL statement_timeout='5s'; SET LOCAL idle_in_transaction_session_timeout='8s'"
+    );
+    assert_eq!(
+        REPLAY.generation_sql().unwrap(),
+        "SELECT g.active_generation FROM event_projection_group_generations g JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE g.target_context_name='discovery' AND g.projection_name='discovery-category-projection' AND r.projection_revision=1 AND g.state='active' AND g.rebuilding_generation IS NULL FOR SHARE OF g,r"
+    );
     let mut actual: Vec<_> = sub["eventTypes"]
         .as_array()
         .unwrap()
@@ -44,52 +59,7 @@ fn keeps_bigint_identity_and_does_not_coerce_a_malformed_assignment() {
         f.application_identity().global_position,
         9_007_199_254_740_993
     );
-    assert!(f.plan().is_ok());
+    assert!(envelope::plan(&f).is_ok());
     f.payload = json!({"categoryId":1});
-    assert!(f.plan().is_err());
-}
-
-#[test]
-fn quarantines_every_confirmed_rejection_the_incumbent_does_not_retry() {
-    use chase_sets_bounded_context_runtime::SubscriptionHandlerFailureKind::{
-        Permanent, Transient,
-    };
-    // infrastructure/event-core-postgres/types.ts: POSTGRES_RETRYABLE_TRANSIENT_CODES
-    // plus isPgConnectionLevelError; subscriptions.ts poisons every other rejection.
-    for (code, message, expected) in [
-        ("23514", "check constraint violated", Permanent),
-        ("23505", "duplicate key", Permanent),
-        ("P0001", "raised", Permanent),
-        ("22003", "numeric field overflow", Permanent),
-        ("22001", "value too long", Permanent),
-        ("54000", "index row size exceeds maximum", Permanent),
-        ("42501", "permission denied", Permanent),
-        ("25P02", "current transaction is aborted", Permanent),
-        ("40001", "could not serialize access", Transient),
-        ("40P01", "deadlock detected", Transient),
-        ("55P03", "could not obtain lock", Transient),
-        (
-            "57014",
-            "canceling statement due to statement timeout",
-            Transient,
-        ),
-        ("08006", "connection failure", Transient),
-        (
-            "57P01",
-            "terminating connection due to administrator command",
-            Transient,
-        ),
-        (
-            "25P03",
-            "terminating connection due to idle-in-transaction timeout",
-            Transient,
-        ),
-        (
-            "57P05",
-            "terminating connection due to idle-session timeout",
-            Transient,
-        ),
-    ] {
-        assert_eq!(rejection_kind(code, message), expected, "{code}");
-    }
+    assert!(envelope::plan(&f).is_err());
 }
