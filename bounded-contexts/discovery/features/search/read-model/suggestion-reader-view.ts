@@ -1,7 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
-export const discoverySuggestionReaderViewExistsSql =
-  "SELECT to_regclass('public.discovery_suggestion_items') IS NOT NULL AS installed";
+export const discoverySearchReaderViewsInstalledSql = `SELECT
+  to_regclass('public.discovery_suggestion_items') IS NOT NULL AS suggestions,
+  to_regclass('public.discovery_similar_items_reader') IS NOT NULL AS similar`;
 export const lockDiscoverySuggestionReaderViewSql =
   "LOCK TABLE public.discovery_suggestion_items IN ACCESS EXCLUSIVE MODE";
 export const discoverySuggestionReaderViewLockKey = "discovery-suggestion-reader-view-lifecycle";
@@ -35,15 +36,4 @@ export async function lockDiscoverySuggestionReaderViewLifecycle(db: PgQueryable
 export async function installDiscoverySuggestionReaderView(db: PgQueryable): Promise<void> {
   await lockDiscoverySuggestionReaderViewLifecycle(db);
   await db.query(discoverySuggestionReaderViewSql);
-}
-
-/** Run inside the rebuild transaction before taking its final table locks. */
-export async function lockDiscoverySuggestionReaderView(db: PgQueryable): Promise<boolean> {
-  // Serialize even if the view is absent. Otherwise it can first appear in
-  // another transaction after this check while still bound to the old table.
-  await lockDiscoverySuggestionReaderViewLifecycle(db);
-  const { rows } = await db.query<{ installed: boolean }>(discoverySuggestionReaderViewExistsSql);
-  if (!rows[0]?.installed) return false;
-  await db.query(lockDiscoverySuggestionReaderViewSql);
-  return true;
 }
