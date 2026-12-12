@@ -133,7 +133,7 @@ const reviewedSiteContexts = {
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
   "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
-  "scripts/next-work.mjs": "0e5faa744dfcfe74d72930ca37f06a1842072c6cf7a9c234f54870f45b2b2174",
+  "scripts/next-work.mjs": "2cd7a6f3d4cf63a6b6f275af82173844e2a46b0858312eb80dbdc74a8985f05b",
   "scripts/platform-pr-scope.mjs": "9d3522578401d01f7bbb9f98b07a33c82620665aaa2e2a21913e7502a85be3b1",
   "scripts/platform-risk-review.mjs": "629eb54a9b60db5d97b3c3026c494cd1a9483cf6601fa73289eef97fa55577c2",
   "scripts/platform-smoke.mjs": "689ca0421b5f5492427c5e9bba9b5e1393fc506e39e3556c5a30d9ad5a3abe8c",
