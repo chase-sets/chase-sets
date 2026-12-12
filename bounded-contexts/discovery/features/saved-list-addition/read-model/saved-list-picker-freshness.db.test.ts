@@ -508,9 +508,9 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
          UNION ALL
          VALUES
            ('lst_picker_archived', $1, 'Archived List', 'archived', 2, 4, 7,
-             '2200-01-01T00:00:00Z', '2201-01-01T00:00:00Z'),
+             '2200-01-01T00:00:00Z'::timestamptz, '2201-01-01T00:00:00Z'::timestamptz),
            ('lst_picker_other', $2::text, 'Other Account List', 'active', 2, 4, 7,
-             '2200-01-01T00:00:00Z', '2201-01-01T00:00:00Z')`,
+             '2200-01-01T00:00:00Z'::timestamptz, '2201-01-01T00:00:00Z'::timestamptz)`,
         [testActors.a.accountId, testActors.b.accountId],
       );
 
