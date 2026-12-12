@@ -111,17 +111,17 @@ impl<T: Transaction> Pass<'_, T> {
                     let text = content_text(self.item(&line.contained_item)?.as_ref());
                     self.query(
                         sql::LINE,
-                        &binds![
-                            line.line_id,
-                            line.container_item,
-                            line.container_product,
-                            line.contained_item,
-                            line.contained_product,
-                            line.content_type,
-                            line.weight,
-                            text.content_search_text,
-                            text.content_search_text_simple,
-                            at
+                        &[
+                            json!(line.line_id),
+                            json!(line.container_item),
+                            json!(line.container_product),
+                            json!(line.contained_item),
+                            json!(line.contained_product),
+                            json!(line.content_type),
+                            json!(line.weight),
+                            json!(text.content_search_text),
+                            json!(text.content_search_text_simple),
+                            json!(at),
                         ],
                     )?;
                 }
@@ -135,14 +135,14 @@ impl<T: Transaction> Pass<'_, T> {
                 for r in rules {
                     self.query(
                         sql::RULE,
-                        &binds![
-                            id,
-                            r.dimension_id,
-                            r.required,
-                            stringify(&json!(r.allowed_option_ids)),
-                            stringify(&json!(r.applies_when)),
-                            r.display_order,
-                            at
+                        &[
+                            json!(id),
+                            json!(r.dimension_id),
+                            json!(r.required),
+                            json!(stringify(&json!(r.allowed_option_ids))),
+                            json!(stringify(&json!(r.applies_when))),
+                            json!(r.display_order),
+                            json!(at),
                         ],
                     )?;
                 }
@@ -206,7 +206,15 @@ impl<T: Transaction> Pass<'_, T> {
             ),
             Write::ReorderOptions(orders) => {
                 for o in orders {
-                    self.query(sql::REORDER, &binds![o.display_order, at, id, o.option_id])?;
+                    self.query(
+                        sql::REORDER,
+                        &[
+                            json!(o.display_order),
+                            json!(at),
+                            json!(id),
+                            json!(o.option_id),
+                        ],
+                    )?;
                 }
                 return Ok(());
             }
@@ -235,12 +243,12 @@ impl<T: Transaction> Pass<'_, T> {
         if let Some(r) = p.redirect(slug, result.count > 0) {
             self.query(
                 sql::REDIRECT,
-                &binds![
-                    r.entity_kind,
-                    r.previous_slug,
-                    r.entity_id,
-                    r.next_slug,
-                    r.updated_at
+                &[
+                    json!(r.entity_kind),
+                    json!(r.previous_slug),
+                    json!(r.entity_id),
+                    json!(r.next_slug),
+                    json!(r.updated_at),
                 ],
             )?;
         }
