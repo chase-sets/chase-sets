@@ -12,12 +12,14 @@ describe("channels-services-production-ports", () => {
   it("wires the Inventory authority beside the sale recorder in API and worker; bootstrap and seed inherit the API host", () => {
     for (const file of ["deployables/platform-api/src/app.ts", "deployables/platform-worker/src/main.ts"]) {
       const text = source(file);
-      expect(text).toContain("storageLocationAuthority:");
       expect(text).toMatch(
-        /createStorageLocationAuthority\((?:inventoryPool|pools.inventory)\)\.resolveStorageLocationAuthority/,
+        /\bstorageLocationAuthority: createStorageLocationAuthorityBinding\((?:inventoryPool|pools\.inventory)\),/,
       );
       expect(text).toContain("channelSaleRecorder");
     }
+    expect(source("bounded-contexts/inventory/features/storage-locations/api/authority.ts")).toMatch(
+      /export function createStorageLocationAuthorityBinding\(pool: PgTransactionalPool \| undefined\) \{\s*return \{\s*resolve: pool \? createStorageLocationAuthority\(pool\)\.resolveStorageLocationAuthority : async \(\) => null,\s*\};\s*\}/,
+    );
     for (const file of [
       "deployables/platform-api/src/bootstrap.ts",
       "deployables/platform-api/src/admin-qa-actor-fixtures.ts",
