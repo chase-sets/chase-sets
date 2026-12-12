@@ -20,6 +20,12 @@ pub struct DetailResponse {
     body: Value,
 }
 
+impl DetailResponse {
+    pub fn into_parts(self) -> (u16, Value) {
+        (self.status, self.body)
+    }
+}
+
 pub fn category_detail_response(winner: Option<CategoryListRow>) -> DetailResponse {
     let (status, body) = match winner.filter(|row| row.item_count > 0) {
         Some(row) => (200, json!(row)),
