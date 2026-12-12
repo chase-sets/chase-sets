@@ -83,6 +83,7 @@ it.skipIf(!config)(
         await untouched(inc);
       }
       await withProbe(config, fixture, async (probe) => {
+        expect(await probe(0, 0)).toBe("matched");
         // The batch blocks inside its last handler, not between commits.
         await native.query(`CREATE FUNCTION pause_revision() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
                 PERFORM pg_advisory_xact_lock(199351);RETURN NEW; END $$;
@@ -99,7 +100,12 @@ it.skipIf(!config)(
         let running: Promise<string> | undefined;
         await holdGate(native, async () => {
           running = probe(pageEnd, 100);
-          await waitFor(native, gateWaiting);
+          await Promise.race([
+            waitFor(native, gateWaiting),
+            running.then((receipt) => {
+              throw new Error("batch ended before gate: " + receipt);
+            }),
+          ]);
           expect((await data(native)).items).toHaveLength(0);
           expect(await ledger(native)).toEqual([]);
         });
