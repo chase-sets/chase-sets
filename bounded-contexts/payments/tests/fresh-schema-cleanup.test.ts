@@ -64,6 +64,28 @@ describe("fresh payments schemas", () => {
     expect(expansion).toBeGreaterThan(tableDefinition);
   });
 
+  it("expands retained provider operations after the base schema with the same recovery columns as the ledger", () => {
+    const expansion = paymentsSchemaSql.indexOf("ALTER TABLE payments_provider_operations");
+    expect(paymentsPaymentSchemaSql).toContain("CREATE TABLE IF NOT EXISTS payments_provider_operations");
+    expect(paymentsSchemaSql).toContain(paymentsPaymentSchemaSql);
+    expect(expansion).toBeGreaterThan(
+      paymentsSchemaSql.indexOf(paymentsPaymentSchemaSql) + paymentsPaymentSchemaSql.length,
+    );
+    const bootSql = paymentsSchemaSql.slice(expansion, paymentsSchemaSql.indexOf(";", expansion));
+    const migrationSql = paymentsPaymentSchemaMigrations
+      .flatMap(({ statements }) => [...statements])
+      .find((sql) => sql.startsWith("ALTER TABLE payments_provider_operations"));
+    for (const column of [
+      "creation_protocol text NULL",
+      "inline_dispatched_at timestamptz NULL",
+      "creation_replay_blocked_at timestamptz NULL",
+      "creation_failures integer CHECK (creation_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0",
+    ]) {
+      expect(bootSql).toContain(`ADD COLUMN IF NOT EXISTS ${column}`);
+      expect(migrationSql).toContain(`ADD COLUMN IF NOT EXISTS ${column}`);
+    }
+  });
+
   it("keeps additive migrations for stale checkout payment read-model tables", () => {
     const migrationSql = [...paymentsOrderInputSchemaMigrations, ...paymentsPaymentSchemaMigrations]
       .flatMap((migration) => migration.statements)

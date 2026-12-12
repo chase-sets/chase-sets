@@ -97,6 +97,8 @@ export type PaymentDisputeEvidenceSummary = Readonly<{
 }>;
 
 export type PaymentState = Readonly<{
+  creation: PaymentCreationRecordedEvent["data"] | null;
+  providerAttachedAt: string | null;
   paymentId: PaymentId | null;
   buyerAccountId: AccountId | null;
   orderIds: readonly OrderId[];
@@ -161,6 +163,8 @@ export type SellerPayoutComponent = Readonly<{
 }>;
 
 export const initialPaymentState: PaymentState = {
+  creation: null,
+  providerAttachedAt: null,
   paymentId: null,
   buyerAccountId: null,
   orderIds: [],
@@ -241,6 +245,60 @@ export type CreatePaymentCommand = Readonly<{
   threeDSecureRequest?: ThreeDSecureRequest | null;
   threeDSecureReasonCodes?: readonly string[];
   createdAt: string;
+}>;
+
+type ProcessorAttachmentFields =
+  | "processorPaymentKind"
+  | "processorPaymentReference"
+  | "processorClientSecret"
+  | "processorRedirectUrl"
+  | "processorStatus";
+
+export type PaymentCreationRecipe = Readonly<{
+  returnTarget: "account" | "guest";
+  publicOrigin: string | null;
+  providerCustomerReference: string | null;
+  saveConsentId: string | null;
+  ipCollected: boolean;
+  userAgentCollected: boolean;
+  savedInstrument: Readonly<{
+    instrumentId: string;
+    providerCustomerReference: string | null;
+    providerReference: string;
+    confirmationExperience: "trusted-payment-step" | "off-session-token";
+    consentId: string | null;
+    agentGrantId: string | null;
+  }> | null;
+  marketplaceRiskMetadata: Readonly<Record<string, string | number | boolean | null>>;
+}>;
+
+export type PaymentCreationAttempt = Readonly<{
+  branch: "balance" | "checkout-session" | "saved" | "agentic" | "buyer-inline";
+  operationKey: string;
+  idempotencyKey: string;
+  wireKey: string;
+  providerRequestedAt: string;
+  window: Readonly<{ windowId: string; expiresAt: string }> | null;
+  journalDeadline: string | null;
+  providerRequestDigest: string | null;
+  recipe: PaymentCreationRecipe | null;
+}>;
+
+export type RecordPaymentCreationCommand = Omit<CreatePaymentCommand, "type" | ProcessorAttachmentFields> &
+  Readonly<{ type: "RecordPaymentCreation"; attempt: PaymentCreationAttempt }>;
+
+type AttachPaymentProviderSessionCommand = Pick<PaymentCreatedEvent["data"], ProcessorAttachmentFields> &
+  Readonly<{
+    type: "AttachPaymentProviderSession";
+    attachedAt: string;
+    outcome: "pending" | "authorized" | "captured";
+  }>;
+
+type RejectPaymentProviderCreationCommand = Readonly<{
+  type: "RejectPaymentProviderCreation";
+  proof: "provider-rejection" | "local-preflight";
+  processorPaymentReference: string | null;
+  rejectedAt: string;
 }>;
 
 export type RecordPaymentAuthorizationCommand = Readonly<{
@@ -361,6 +419,9 @@ export type RecordPaymentLiabilityShiftOutcomeCommand = Readonly<{
 }>;
 
 export type PaymentCommand =
+  | RecordPaymentCreationCommand
+  | AttachPaymentProviderSessionCommand
+  | RejectPaymentProviderCreationCommand
   | CreatePaymentCommand
   | RecordPaymentAuthorizationCommand
   | RecordPaymentCaptureCommand
@@ -408,6 +469,21 @@ export type PaymentCreatedEvent = DomainEvent<
       threeDSecureRequest: ThreeDSecureRequest | null;
       threeDSecureReasonCodes: string[];
     }>
+>;
+
+export type PaymentCreationRecordedEvent = DomainEvent<
+  "payments.payment.creation-recorded.v1",
+  Omit<PaymentCreatedEvent["data"], ProcessorAttachmentFields> & PaymentCreationAttempt
+>;
+
+type PaymentProviderSessionAttachedEvent = DomainEvent<
+  "payments.payment.provider-session-attached.v1",
+  Pick<PaymentCreatedEvent["data"], ProcessorAttachmentFields> & Readonly<{ paymentId: PaymentId; attachedAt: string }>
+>;
+
+type PaymentProviderRejectedEvent = DomainEvent<
+  "payments.payment.provider-rejected.v1",
+  Omit<RejectPaymentProviderCreationCommand, "type"> & Readonly<{ paymentId: PaymentId }>
 >;
 
 export type PaymentAuthorizedEvent = DomainEvent<
@@ -633,6 +709,9 @@ const paymentsCsatOutcomeFactEventType = "payments.csat-outcome-fact.v1" as cons
 export type PaymentsCsatOutcomeFactPublishedEvent = DomainEvent<typeof paymentsCsatOutcomeFactEventType, JsonObject>;
 
 export type PaymentEvent =
+  | PaymentCreationRecordedEvent
+  | PaymentProviderSessionAttachedEvent
+  | PaymentProviderRejectedEvent
   | PaymentCreatedEvent
   | PaymentAuthorizedEvent
   | PaymentCapturedEvent
@@ -852,7 +931,8 @@ function findIssuedRefund(state: PaymentState, refundId: RefundId | null, proces
 
 export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, PaymentEvent> = (state, command) => {
   switch (command.type) {
-    case "CreatePayment":
+    case "RecordPaymentCreation":
+    case "CreatePayment": {
       assert(state.paymentId === null, "Payment has already been created.");
       const sellerPayouts = normalizeSellerPayoutComponents(command.sellerPayouts ?? []);
       const orderRefundCaps = normalizeOrderMoneyAmounts(
@@ -866,51 +946,62 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
           allowZero: true,
         },
       );
+      const facts = {
+        paymentId: command.paymentId,
+        buyerAccountId: command.buyerAccountId,
+        orderIds: normalizeOrderIds(command.orderIds),
+        amount: normalizeMoneyAmount(command.amount, {
+          fieldName: "Payment amount",
+        }),
+        balanceCreditAmount: normalizeMoneyAmount(command.balanceCreditAmount ?? "0.00", {
+          fieldName: "Balance credit amount",
+          allowZero: true,
+        }),
+        processorAmount: normalizeMoneyAmount(command.processorAmount ?? command.amount, {
+          fieldName: "External payment amount",
+          allowZero: true,
+        }),
+        marketplaceSalesFeeAmount: normalizeMoneyAmount(command.marketplaceSalesFeeAmount, {
+          fieldName: "Marketplace sales fee amount",
+          allowZero: true,
+        }),
+        authenticityFeeAmount: normalizeMoneyAmount(command.authenticityFeeAmount ?? "0.00", {
+          fieldName: "Authenticity check fee amount",
+          allowZero: true,
+        }),
+        marketplaceCheckoutFeeAmount: normalizeMoneyAmount(command.marketplaceCheckoutFeeAmount, {
+          fieldName: "Marketplace checkout fee amount",
+          allowZero: true,
+        }),
+        marketplaceCheckoutFeePolicyVersion: normalizeOptionalText(command.marketplaceCheckoutFeePolicyVersion),
+        marketplaceCheckoutFeeQuoteFingerprint: normalizeOptionalText(command.marketplaceCheckoutFeeQuoteFingerprint),
+        paymentMethodCategory: normalizeOptionalText(command.paymentMethodCategory),
+        savedCheckoutInstrumentId: normalizeOptionalText(command.savedCheckoutInstrumentId),
+        sellerNetAmount: normalizeMoneyAmount(command.sellerNetAmount, {
+          fieldName: "Seller net amount",
+          allowZero: true,
+        }),
+        sellerPayoutAmount,
+        sellerPayouts,
+        orderRefundCaps,
+        currencyCode: normalizeCurrencyCode(command.currencyCode),
+        processorName: normalizeProcessorName(command.processorName),
+        sourceContext: normalizeOptionalText(command.sourceContext),
+        sourceReferenceId: normalizeOptionalText(command.sourceReferenceId),
+        threeDSecureRequest: command.threeDSecureRequest ?? null,
+        threeDSecureReasonCodes: [...(command.threeDSecureReasonCodes ?? [])]
+          .map((reason) => normalizeOptionalText(reason))
+          .filter((reason): reason is string => Boolean(reason)),
+        createdAt: ensureIsoTimestamp(command.createdAt, "Payment creation must include a timestamp."),
+      };
+      if (command.type === "RecordPaymentCreation") {
+        return [{ type: "payments.payment.creation-recorded.v1", data: { ...facts, ...command.attempt } }];
+      }
       return [
         {
           type: "payments.payment-created",
           data: {
-            paymentId: command.paymentId,
-            buyerAccountId: command.buyerAccountId,
-            orderIds: normalizeOrderIds(command.orderIds),
-            amount: normalizeMoneyAmount(command.amount, {
-              fieldName: "Payment amount",
-            }),
-            balanceCreditAmount: normalizeMoneyAmount(command.balanceCreditAmount ?? "0.00", {
-              fieldName: "Balance credit amount",
-              allowZero: true,
-            }),
-            processorAmount: normalizeMoneyAmount(command.processorAmount ?? command.amount, {
-              fieldName: "External payment amount",
-              allowZero: true,
-            }),
-            marketplaceSalesFeeAmount: normalizeMoneyAmount(command.marketplaceSalesFeeAmount, {
-              fieldName: "Marketplace sales fee amount",
-              allowZero: true,
-            }),
-            authenticityFeeAmount: normalizeMoneyAmount(command.authenticityFeeAmount ?? "0.00", {
-              fieldName: "Authenticity check fee amount",
-              allowZero: true,
-            }),
-            marketplaceCheckoutFeeAmount: normalizeMoneyAmount(command.marketplaceCheckoutFeeAmount, {
-              fieldName: "Marketplace checkout fee amount",
-              allowZero: true,
-            }),
-            marketplaceCheckoutFeePolicyVersion: normalizeOptionalText(command.marketplaceCheckoutFeePolicyVersion),
-            marketplaceCheckoutFeeQuoteFingerprint: normalizeOptionalText(
-              command.marketplaceCheckoutFeeQuoteFingerprint,
-            ),
-            paymentMethodCategory: normalizeOptionalText(command.paymentMethodCategory),
-            savedCheckoutInstrumentId: normalizeOptionalText(command.savedCheckoutInstrumentId),
-            sellerNetAmount: normalizeMoneyAmount(command.sellerNetAmount, {
-              fieldName: "Seller net amount",
-              allowZero: true,
-            }),
-            sellerPayoutAmount,
-            sellerPayouts,
-            orderRefundCaps,
-            currencyCode: normalizeCurrencyCode(command.currencyCode),
-            processorName: normalizeProcessorName(command.processorName),
+            ...facts,
             processorPaymentKind: command.processorPaymentKind,
             processorPaymentReference: normalizeRequiredText(
               command.processorPaymentReference,
@@ -919,18 +1010,64 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
             processorClientSecret: normalizeOptionalText(command.processorClientSecret),
             processorRedirectUrl: normalizeOptionalText(command.processorRedirectUrl),
             processorStatus: normalizeRequiredText(command.processorStatus, "Processor status is required."),
-            sourceContext: normalizeOptionalText(command.sourceContext),
-            sourceReferenceId: normalizeOptionalText(command.sourceReferenceId),
-            threeDSecureRequest: command.threeDSecureRequest ?? null,
-            threeDSecureReasonCodes: [...(command.threeDSecureReasonCodes ?? [])]
-              .map((reason) => normalizeOptionalText(reason))
-              .filter((reason): reason is string => Boolean(reason)),
-            createdAt: ensureIsoTimestamp(command.createdAt, "Payment creation must include a timestamp."),
+          },
+        },
+      ];
+    }
+    case "AttachPaymentProviderSession": {
+      assert(state.status === "provider-pending" && state.creation, "Payment creation is not pending.");
+      const {
+        branch,
+        operationKey,
+        idempotencyKey,
+        wireKey,
+        providerRequestedAt,
+        window,
+        journalDeadline,
+        providerRequestDigest,
+        recipe,
+        ...facts
+      } = state.creation;
+      const { type, outcome, attachedAt, ...provider } = command;
+      const attached: PaymentProviderSessionAttachedEvent = {
+        type: "payments.payment.provider-session-attached.v1",
+        data: { ...provider, paymentId: facts.paymentId, attachedAt },
+      };
+      const created: PaymentCreatedEvent = { type: "payments.payment-created", data: { ...facts, ...provider } };
+      const next = evolvePayment(state, attached);
+      return [
+        attached,
+        created,
+        ...(outcome === "pending"
+          ? []
+          : decidePayment(
+              next,
+              outcome === "captured"
+                ? { type: "RecordPaymentCapture", processorStatus: provider.processorStatus, capturedAt: attachedAt }
+                : {
+                    type: "RecordPaymentAuthorization",
+                    processorStatus: provider.processorStatus,
+                    authorizedAt: attachedAt,
+                  },
+            )),
+      ];
+    }
+    case "RejectPaymentProviderCreation":
+      assert(state.status === "provider-pending" && state.paymentId, "Payment creation is not pending.");
+      return [
+        {
+          type: "payments.payment.provider-rejected.v1",
+          data: {
+            paymentId: state.paymentId,
+            proof: command.proof,
+            processorPaymentReference: command.processorPaymentReference,
+            rejectedAt: command.rejectedAt,
           },
         },
       ];
     case "RecordPaymentAuthorization":
       assert(state.paymentId !== null, "Payment must be created first.");
+      assert(state.status !== "provider-pending", "Payment provider session must be attached first.");
       if (state.capturedAt !== null || state.status === "cancelled") {
         return [];
       }
@@ -953,6 +1090,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
       ];
     case "RecordPaymentCapture": {
       assert(state.paymentId !== null, "Payment must be created first.");
+      assert(state.status !== "provider-pending", "Payment provider session must be attached first.");
       if (state.status === "captured") {
         return [];
       }
@@ -993,6 +1131,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
     }
     case "RecordPaymentFailure":
       assert(state.paymentId !== null, "Payment must be created first.");
+      assert(state.status !== "provider-pending", "Payment provider session must be attached first.");
       if (state.status === "failed") {
         return [];
       }
@@ -1027,6 +1166,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         },
       ];
     case "CancelPayment":
+      assert(state.status !== "provider-pending", "Payment provider session must be attached first.");
       assert(state.paymentId !== null, "Payment must be created first.");
       if (state.status === "cancelled") {
         return [];
@@ -1403,8 +1543,14 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
 
 export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (state, event) => {
   switch (event.type) {
+    case "payments.payment.creation-recorded.v1":
     case "payments.payment-created":
+      if (event.type === "payments.payment-created" && state.creation && state.providerAttachedAt) return state;
+      assert(!state.paymentId, "Payment creation history has a duplicate root.");
+      const pending = event.type === "payments.payment.creation-recorded.v1";
       return {
+        creation: pending ? event.data : null,
+        providerAttachedAt: null,
         paymentId: event.data.paymentId,
         buyerAccountId: event.data.buyerAccountId,
         orderIds: [...event.data.orderIds],
@@ -1424,16 +1570,16 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
         sellerPayouts: [...(event.data.sellerPayouts ?? [])],
         currencyCode: event.data.currencyCode,
         processorName: event.data.processorName,
-        processorPaymentKind: event.data.processorPaymentKind,
-        processorPaymentReference: event.data.processorPaymentReference,
-        processorClientSecret: event.data.processorClientSecret,
-        processorRedirectUrl: event.data.processorRedirectUrl,
-        processorStatus: event.data.processorStatus,
+        processorPaymentKind: pending ? null : event.data.processorPaymentKind,
+        processorPaymentReference: pending ? null : event.data.processorPaymentReference,
+        processorClientSecret: pending ? null : event.data.processorClientSecret,
+        processorRedirectUrl: pending ? null : event.data.processorRedirectUrl,
+        processorStatus: pending ? "provider-pending" : event.data.processorStatus,
         sourceContext: event.data.sourceContext,
         sourceReferenceId: event.data.sourceReferenceId,
         threeDSecureRequest: event.data.threeDSecureRequest ?? null,
         threeDSecureReasonCodes: [...(event.data.threeDSecureReasonCodes ?? [])],
-        status: "pending-confirmation",
+        status: pending ? "provider-pending" : "pending-confirmation",
         failureCode: null,
         failureMessage: null,
         createdAt: event.data.createdAt,
@@ -1452,6 +1598,35 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
         earlyFraudWarningIds: [],
         fraudReviews: [],
         liabilityShiftOutcomes: [],
+      };
+    case "payments.payment.provider-session-attached.v1":
+      assert(
+        state.status === "provider-pending" && state.paymentId === event.data.paymentId,
+        "Unexpected Payment attachment.",
+      );
+      return {
+        ...state,
+        status: "pending-confirmation",
+        processorPaymentKind: event.data.processorPaymentKind,
+        processorPaymentReference: event.data.processorPaymentReference,
+        processorClientSecret: event.data.processorClientSecret,
+        processorRedirectUrl: event.data.processorRedirectUrl,
+        processorStatus: event.data.processorStatus,
+        providerAttachedAt: event.data.attachedAt,
+      };
+    case "payments.payment.provider-rejected.v1":
+      assert(
+        state.status === "provider-pending" && state.paymentId === event.data.paymentId,
+        "Unexpected Payment rejection.",
+      );
+      return {
+        ...state,
+        status: "failed",
+        processorPaymentReference: event.data.processorPaymentReference,
+        processorPaymentKind: event.data.processorPaymentReference ? "payment-intent" : null,
+        processorStatus: "creation-rejected",
+        failureCode: "payment_creation_rejected",
+        failedAt: event.data.rejectedAt,
       };
     case "payments.payment-authorized":
       return {
