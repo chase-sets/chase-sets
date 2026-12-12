@@ -881,6 +881,9 @@ describe("checkout-closed-session-lifecycle", () => {
     const orders = realOrdering.orders;
     let orderIds: readonly string[] = [];
     let paymentRow: Awaited<ReturnType<PaymentRuntime["createAccountPayment"]>> | undefined;
+    let reservation: Record<string, unknown> | undefined;
+    let creation: Record<string, unknown> | undefined;
+    let claim: { operation_key: unknown; owner_id: unknown; claim_expires_at: Date } | undefined;
     const inbox = new Set<string>();
     const paymentQuery = vi.fn<PgQueryable["query"]>().mockImplementation(async (sql, values = []) => {
       if (sql.includes("FROM payments_order_inputs"))
@@ -907,22 +910,70 @@ describe("checkout-closed-session-lifecycle", () => {
             status: "pending-payment",
           })),
         };
-      if (sql.includes("INSERT INTO payments_payment_creation_reservations"))
-        return {
-          rows: [
-            {
-              payment_id: values[0],
-              buyer_account_id: values[1],
-              order_set_key: values[2],
-              order_ids: values[3],
-              source_context: values[4],
-              source_reference_id: values[5],
-              status: "active",
-              created_at: values[6],
-              updated_at: values[6],
-            },
-          ],
+      if (sql.includes("INSERT INTO payments_payment_creation_reservations")) {
+        reservation = {
+          payment_id: values[0],
+          buyer_account_id: values[1],
+          order_set_key: values[2],
+          order_ids: values[3],
+          source_context: values[4],
+          source_reference_id: values[5],
+          status: "active",
+          created_at: values[6],
+          updated_at: values[6],
+          creation_protocol: values[7],
         };
+        return { rows: [reservation] };
+      }
+      if (sql.includes("FROM payments_payment_creation_reservations") && sql.includes("FOR UPDATE"))
+        return {
+          rows: reservation?.creation_protocol && reservation.payment_id === values[0] ? [reservation] : [],
+        };
+      if (sql.includes("UPDATE payments_payment_creation_reservations") && sql.includes("SET status =")) {
+        if (reservation?.status === "active" && reservation.payment_id === values[0]) reservation.status = values[1];
+        return { rows: [] };
+      }
+      if (sql.includes("INSERT INTO payments_provider_operations") && values[7] === "record-before-send") {
+        creation = {
+          operation_key: values[0],
+          provider_name: values[1],
+          operation_kind: values[2],
+          payment_id: values[4],
+          idempotency_key: values[5],
+          status: "pending",
+          inline_dispatched_at: null,
+          creation_replay_blocked_at: null,
+          creation_failures: 0,
+        };
+        return { rows: [] };
+      }
+      if (sql.includes("INSERT INTO payments_work_claims") && sql.includes("'payment-creation'")) {
+        claim = { operation_key: values[0], owner_id: values[1], claim_expires_at: new Date(Date.now() + 60_000) };
+        return { rows: [] };
+      }
+      if (sql.includes("SELECT operation.operation_key, operation.payment_id")) {
+        if (
+          creation?.status !== "pending" ||
+          creation.operation_key !== values[0] ||
+          !claim ||
+          claim.operation_key !== values[0] ||
+          claim.owner_id !== values[1] ||
+          claim.claim_expires_at.getTime() <= Date.now()
+        )
+          return { rows: [] };
+        return { rows: [{ ...creation, ...claim }] };
+      }
+      if (sql.includes("RETURNING creation_failures")) {
+        if (creation?.status !== "pending" || creation.operation_key !== values[0]) return { rows: [] };
+        if (values[1] === "retry") creation.creation_failures = Math.min(3, Number(creation.creation_failures) + 1);
+        else creation.status = values[1];
+        creation.provider_object_reference = values[2];
+        return { rows: [creation] };
+      }
+      if (sql.includes("UPDATE payments_work_claims SET claim_expires_at") && sql.includes("'payment-creation'")) {
+        if (claim && claim.operation_key === values[0]) claim.claim_expires_at = new Date();
+        return { rows: [] };
+      }
       if (sql.includes("FROM payments_provider_customers"))
         return {
           rows: [
@@ -1062,6 +1113,11 @@ describe("checkout-closed-session-lifecycle", () => {
     expect(payment.status, await payment.clone().text()).toBe(201);
     if (!paymentRow) throw new Error("Synthetic C payment did not start");
     expect(paymentRow.status).toBe("pending-confirmation");
+    expect(creation).toMatchObject({
+      status: "succeeded",
+      payment_id: paymentRow.payment_id,
+      provider_object_reference: paymentRow.processor_payment_reference,
+    });
     // Payments' own services pass the Card Authentication Policy resolver to the payment runtime.
     expect(
       paymentQuery.mock.calls.filter(
