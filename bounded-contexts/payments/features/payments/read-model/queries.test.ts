@@ -32,7 +32,7 @@ describe("payment read-model queries", () => {
     expect(values).toEqual([
       JSON.stringify(["ord_2", "ord_1"]),
       "acc_buyer",
-      ["pending-confirmation", "captured", "partially-refunded", "refunded", "disputed"],
+      ["provider-pending", "pending-confirmation", "captured", "partially-refunded", "refunded", "disputed"],
       [],
     ]);
 
