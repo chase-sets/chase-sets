@@ -1,4 +1,4 @@
-use super::{Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target};
+use super::{Applied, Endpoints, Error, Projection, Receipt, Session, source::Source, target::Target};
 use crate::pass::pass;
 use chase_sets_platform_runtime::{
     WorkerLeaseRelease, WorkerLeaseRequest, WorkerLeaseRow, WorkerLeaseSession, WorkerLeaseStop,
@@ -64,6 +64,22 @@ pub async fn run_once<P: Projection>(
     endpoints: Endpoints<'_>,
     owner: &str,
 ) -> Result<Receipt, Error> {
+    Ok(match run_fenced(projection, endpoints, owner).await? {
+        None => Receipt::Contended,
+        Some(pass) => Receipt::Applied {
+            checkpoint: pass.checkpoint,
+            processed: pass.processed,
+        },
+    })
+}
+
+/// None means contention. Capture the actual acquisition before release,
+/// but only return the receipt once both drain and release are confirmed.
+pub async fn run_fenced<P: Projection>(
+    projection: P,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Option<Applied>, Error> {
     let config = P::REPLAY;
     if !config.valid()
         || endpoints.source.role == endpoints.target.role
@@ -104,14 +120,24 @@ pub async fn run_once<P: Projection>(
                     pass(
                         &source,
                         &mut target,
-                        owner,
+                        &held.receipt().owner_id,
                         held.receipt().fencing_token,
                         &active,
                     ),
                 )
                 .await;
                 match r {
-                    Ok(out) if target.drained() => WorkerLeaseWork::Drained(out),
+                    Ok(out) if target.drained() => WorkerLeaseWork::Drained(out.and_then(|receipt| {
+                        let Receipt::Applied { checkpoint, processed } = receipt else {
+                            return Err(Error::State);
+                        };
+                        Ok(Some(Applied {
+                            owner_id: held.receipt().owner_id.clone(),
+                            fencing_token: held.receipt().fencing_token,
+                            checkpoint,
+                            processed,
+                        }))
+                    })),
                     _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
                 }
             },
@@ -121,7 +147,7 @@ pub async fn run_once<P: Projection>(
     .map_err(|_| Error::Drain)?
     .map_err(|_| Error::Lease)?;
     match result {
-        WorkerLeaseSession::Contended => Ok(Receipt::Contended),
+        WorkerLeaseSession::Contended => Ok(None),
         WorkerLeaseSession::Held {
             stop: WorkerLeaseStop::WorkFinished,
             work: Some(r),

@@ -21,7 +21,7 @@ pub trait Projection {
 mod lease;
 pub(crate) mod source;
 pub(crate) mod target;
-pub use lease::run_once;
+pub use lease::{run_fenced, run_once};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -50,6 +50,19 @@ pub struct Endpoints<'a> {
     pub source: Endpoint<'a>,
     pub target: Endpoint<'a>,
     pub control: Endpoint<'a>,
+}
+impl Endpoint<'_> {
+    /// Startup check only. Every pass reopens and revalidates its sessions.
+    pub async fn verify(self) -> Result<(), Error> {
+        Session::open(self).await.map(drop)
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub owner_id: String,
+    pub fencing_token: i64,
+    pub checkpoint: i64,
+    pub processed: u64,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Receipt {

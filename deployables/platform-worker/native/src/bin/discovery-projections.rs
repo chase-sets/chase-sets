@@ -1,0 +1,156 @@
+//! Private Unix socket. One exact ASCII line followed by EOF per connection.
+//! Readiness is local admission after startup verification, not projection freshness.
+use chase_sets_discovery_category_runner::postgres::{self, Applied, Error};
+use std::{future::Future, os::unix::fs::MetadataExt, path::Path, process::ExitCode, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    signal::unix::{SignalKind, signal},
+    task::JoinSet,
+    time::timeout,
+};
+
+#[path = "../projections/config.rs"]
+mod config;
+#[cfg(test)]
+#[path = "../projections/tests.rs"]
+mod tests;
+
+const IO_LIMIT: Duration = Duration::from_secs(2);
+const CLIENTS: usize = 32;
+type Outcome = Result<Option<Applied>, Error>;
+
+fn reply(result: Outcome) -> String {
+    match result {
+        Ok(Some(pass)) => format!(
+            "applied {} {} {} {}\n",
+            pass.owner_id, pass.fencing_token, pass.checkpoint, pass.processed
+        ),
+        Ok(None) => "contended\n".into(),
+        Err(_) => "failed\n".into(),
+    }
+}
+
+async fn write(mut stream: UnixStream, response: String) {
+    let _ = timeout(IO_LIMIT, stream.write_all(response.as_bytes())).await;
+}
+
+async fn request(mut stream: UnixStream) -> Option<UnixStream> {
+    let mut buf = Vec::new();
+    // The extra byte rejects trailing input without waiting for an unbounded EOF.
+    let mut frame = (&mut stream).take(14);
+    let read = timeout(IO_LIMIT, frame.read_to_end(&mut buf)).await;
+    let response = match (read, buf.as_slice()) {
+        (Ok(Ok(_)), b"category.run\n") => return Some(stream),
+        (Ok(Ok(_)), b"live\n") => "live\n",
+        (Ok(Ok(_)), b"ready\n") => "ready\n",
+        _ => "refused\n",
+    };
+    write(stream, response.into()).await;
+    None
+}
+
+fn coalesce<F: Future<Output = Outcome>>(
+    flight: &mut Option<std::pin::Pin<Box<F>>>,
+    run: &impl Fn() -> F,
+) {
+    flight.get_or_insert_with(|| Box::pin(run()));
+}
+
+async fn serve<F: Future<Output = Outcome>>(
+    listener: UnixListener,
+    run: impl Fn() -> F,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), ()> {
+    let mut clients = JoinSet::new();
+    let mut waiters = Vec::new();
+    let mut flight = None;
+    let mut shutdown = std::pin::pin!(shutdown);
+    let mut stopped = false;
+    let mut status = Ok(());
+    loop {
+        if stopped && flight.is_none() {
+            break;
+        }
+        tokio::select! {
+            biased;
+            () = &mut shutdown, if !stopped => stopped = true,
+            result = async { flight.as_mut().unwrap().await }, if flight.is_some() => {
+                flight = None;
+                let response = reply(result);
+                for stream in waiters.drain(..) {
+                    let response = response.clone();
+                    clients.spawn(async move {
+                        write(stream, response).await;
+                        None
+                    });
+                }
+            }
+            Some(client) = clients.join_next(), if !clients.is_empty() => {
+                if let Ok(Some(stream)) = client && !stopped {
+                    // Only one group exists. Never cancel work on a peer disconnect.
+                    coalesce(&mut flight, &run);
+                    waiters.push(stream);
+                }
+            }
+            accepted = listener.accept(), if !stopped && clients.len() + waiters.len() < CLIENTS => {
+                match accepted {
+                    Ok((stream, _)) => { clients.spawn(request(stream)); }
+                    Err(_) => {
+                        status = Err(());
+                        stopped = true;
+                    }
+                }
+            }
+        }
+    }
+    drop(listener);
+    while clients.join_next().await.is_some() {}
+    status
+}
+
+async fn host() -> Result<(), ()> {
+    let mut term = signal(SignalKind::terminate()).map_err(|_| ())?;
+    let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let path = Path::new(&config.socket);
+    let parent = path.parent().ok_or(())?;
+    let dir = std::fs::symlink_metadata(parent).map_err(|_| ())?;
+    if !dir.is_dir() || dir.mode() & 0o007 != 0 {
+        return Err(());
+    }
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|_| ())?;
+    let owner = format!("native-category-{:032x}", u128::from_be_bytes(nonce));
+    tokio::select! {
+        biased;
+        _ = term.recv() => return Ok(()),
+        result = config.verify() => result?,
+    }
+    // Never unlink a preexisting socket (another process may still be draining).
+    let listener = UnixListener::bind(path).map_err(|_| ())?;
+    let bound = std::fs::symlink_metadata(path).map_err(|_| ())?;
+    let result = serve(
+        listener,
+        || async {
+            timeout(Duration::from_secs(75), postgres::run_fenced(config.endpoints(), &owner))
+                .await
+                .unwrap_or(Err(Error::Drain))
+        },
+        async { term.recv().await; },
+    ).await;
+    let current = std::fs::symlink_metadata(path).map_err(|_| ())?;
+    if (bound.dev(), bound.ino()) != (current.dev(), current.ino()) {
+        return Err(());
+    }
+    std::fs::remove_file(path).map_err(|_| ())?;
+    result
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|_| {}));
+    match host().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(()) => ExitCode::FAILURE,
+    }
+}
