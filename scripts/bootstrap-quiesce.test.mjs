@@ -353,6 +353,47 @@ describe("Kubernetes replica wait diagnostics", () => {
   });
 });
 
+describe("scenario-seed drain deadline", () => {
+  it.each([
+    ["on time", 0, true],
+    ["after the deadline", 6, false],
+  ])("accepts a zero-replica observation that arrives %s only within the budget", async (_label, lateMs, accepted) => {
+    vi.useFakeTimers();
+    try {
+      const drained = { metadata: { generation: 3 }, spec: { replicas: 0 }, status: { observedGeneration: 3 } };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({
+          metadata: { generation: 3 },
+          spec: { replicas: 1 },
+          status: { replicas: 1, observedGeneration: 3 },
+        })
+        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(drained), lateMs)));
+      const client = createKubernetesClient({
+        mode: "scenario-seed",
+        request,
+        namespace: "test",
+        host: "synthetic.invalid",
+        token: "synthetic",
+        ca: "synthetic",
+      });
+      const result = client.waitForReplicas("worker", 0, { timeoutMs: 12, pollIntervalMs: 10 }).then(
+        () => "ready",
+        (error) => error.message,
+      );
+      await vi.advanceTimersByTimeAsync(30);
+      expect(await result).toBe(
+        accepted
+          ? "ready"
+          : "Timed out waiting for worker to reach 0 replicas. Last Deployment observation: desired=0, reported=unknown, available=unknown, generation=3, observedGeneration=3.",
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("synthetic mode-specific Kubernetes request deadlines", () => {
   async function requestHarness(mode, responseDelayMs) {
     const https = await import("node:https");

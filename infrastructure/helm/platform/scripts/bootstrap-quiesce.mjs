@@ -456,6 +456,8 @@ export function createKubernetesClient(options = {}) {
             : Number(status.readyReplicas ?? 0) >= replicas;
 
         if (ready) {
+          // A seed must not start on an observation that arrived after its drain budget.
+          if (options.mode === "scenario-seed" && replicas === 0 && Date.now() > deadline) break;
           return;
         }
 

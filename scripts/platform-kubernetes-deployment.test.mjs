@@ -937,6 +937,41 @@ describe("platform Kubernetes deployment", () => {
     },
   );
 
+  const bootstrapPayload = "synthetic-payload-".repeat(500);
+  it.each([
+    [
+      "a worker timeout beside a bootstrap failure",
+      `Platform API bootstrap failed. ${bootstrapPayload}\n${workerTimeout}`,
+      workerTimeout,
+    ],
+    [
+      "a long bootstrap failure",
+      `Platform API bootstrap failed. ${bootstrapPayload}`,
+      `${`Platform API bootstrap failed. ${bootstrapPayload}`.slice(0, 500)} [truncated]`,
+    ],
+  ])("scenario seed failure keeps the incident line bounded: %s", async (_label, logText, expected) => {
+    const failure = await runScenarioSeedOnKubernetes({
+      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
+      jobName: "synthetic-seed",
+      quiesceWorkers: true,
+      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
+      spawn: completedSpawn(
+        [],
+        [
+          { code: 0 },
+          { code: 0 },
+          { code: 0 },
+          { code: 0, stdout: JSON.stringify({ status: { failed: 1 } }) },
+          { code: 0, stderr: `${logText}\n` },
+          { code: 0 },
+        ],
+      ),
+    }).catch((error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.evidence.bootstrapError).toBe(expected);
+    expect(failure.evidence.bootstrapError.length).toBeLessThanOrEqual(512);
+  });
+
   it.each(["helm-hook:pod", "scenario-seed:foreign", null])(
     "cleanup refuses foreign/unowned authority %s",
     async (owner) => {

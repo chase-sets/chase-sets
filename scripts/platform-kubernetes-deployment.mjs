@@ -41,6 +41,8 @@ export const PLATFORM_KUBERNETES_DEPLOY_ATTEMPTS_VERSION = "platform-kubernetes-
 export const managedRegistryPullSecretName = "chase-sets";
 export const SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX = "Platform API bootstrap failed";
 const SCENARIO_SEED_BOOTSTRAP_LOG_TAIL_LINES = 50;
+// The bootstrap line reaches an incident comment, so keep it to one bounded sentence.
+const SCENARIO_SEED_BOOTSTRAP_ERROR_MAX_LENGTH = 500;
 const scenarioSeedReplicaObservation =
   /^ Last Deployment observation: desired=(?:[0-9]{1,16}|unknown), reported=(?:[0-9]{1,16}|unknown), available=(?:[0-9]{1,16}|unknown), generation=(?:[0-9]{1,16}|unknown), observedGeneration=(?:[0-9]{1,16}|unknown)\.$/;
 export const scenarioSeedMaxActiveDeadlineSeconds = 3_300;
@@ -3569,16 +3571,20 @@ export function extractScenarioSeedBootstrapError(logText, workerDeployment) {
   const workerTimeout = workerDeployment
     ? `[bootstrap-quiesce] Error: Timed out waiting for ${workerDeployment} to reach 0 replicas.`
     : null;
+  const bootstrapFailure = lines.find((line) => line.startsWith(SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX));
   return (
     lines.find((line) => /^\[bootstrap-quiesce\] scenario-seed result=(refused|preempted)$/.test(line)) ??
-    lines.find((line) => line.startsWith(SCENARIO_SEED_BOOTSTRAP_ERROR_PREFIX)) ??
     lines.find(
       (line) =>
         workerTimeout &&
         (line === workerTimeout ||
           (line.startsWith(workerTimeout) && scenarioSeedReplicaObservation.test(line.slice(workerTimeout.length)))),
     ) ??
-    null
+    (bootstrapFailure === undefined
+      ? null
+      : bootstrapFailure.length <= SCENARIO_SEED_BOOTSTRAP_ERROR_MAX_LENGTH
+        ? bootstrapFailure
+        : `${bootstrapFailure.slice(0, SCENARIO_SEED_BOOTSTRAP_ERROR_MAX_LENGTH)} [truncated]`)
   );
 }
 
