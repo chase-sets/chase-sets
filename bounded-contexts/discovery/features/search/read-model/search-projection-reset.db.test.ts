@@ -51,7 +51,7 @@ async function seedEvents(source: PgTransactionalPool) {
     audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
   } as EventStoreContext;
   for (const [itemId, title] of [
-    ["a", "Amber"],
+    ["a", "Ruby"],
     ["b", "Blue"],
     ["z", "Box"],
   ] as const) {
@@ -83,10 +83,14 @@ async function populate(target: PgTransactionalPool, source: PgTransactionalPool
 
   const subscription = runner(target, source);
   await expect(subscription.runOnce()).resolves.toMatchObject({ processed: 6, blockedStreams: 0 });
+  // Only the serving generation is stale. The mirror and the source events
+  // must agree so the second rebuild's full replay also ends on Ruby.
   await target.query(`UPDATE discovery_search_items SET
     search_embedding=array_fill(0.25::real,ARRAY[1024])::halfvec(1024),
     embedding_updated_at='2025-01-01Z',embedding_model='fixture';
-    UPDATE discovery_search_catalog_items SET title='Ruby', title_i18n='{"defaultLocale":"en","values":{"en":"Ruby"}}' WHERE catalog_item_id='a';
+    UPDATE discovery_search_items SET title='Amber', title_i18n='{"defaultLocale":"en","values":{"en":"Amber"}}',
+      embedded_text_hash=repeat('0',64) WHERE catalog_item_id='a';
+    UPDATE discovery_search_item_identity_terms SET term='amber' WHERE catalog_item_id='a' AND term='ruby';
     INSERT INTO discovery_search_product_contents
       (line_id,container_catalog_item_id,contained_catalog_item_id,content_type_id,content_search_text,updated_at)
       VALUES ('line','z','a','insert','stale','2025-01-01Z');
@@ -200,7 +204,7 @@ function comparable(s: Awaited<ReturnType<typeof snapshot>>) {
   };
 }
 
-type Stage = "swap" | "progress" | "first" | "dependent" | "second";
+type Stage = "swap" | "progress" | "first" | "second";
 async function run(
   target: PgTransactionalPool,
   source: PgTransactionalPool,
@@ -225,6 +229,35 @@ async function run(
   ]);
   const ids = original.bindings.map((b) => b.view_oid);
   const rust = binary && replay(binary);
+
+  function assertLive(views: typeof original) {
+    expect(views.bindings.map((b) => b.view_oid)).toEqual(ids);
+    expect(views.bindings).toMatchObject([
+      { reader: "discovery_similar_items_reader", relation: "discovery_search_items", target_oid: views.oids.live },
+      { reader: "discovery_suggestion_items", relation: "discovery_search_items", target_oid: views.oids.live },
+      {
+        reader: "discovery_suggestion_vocabulary_candidates",
+        relation: "platform_policy_documents",
+        target_oid: original.oids.policy,
+      },
+    ]);
+    expect(views.bindings.map((b) => b.definition)).toEqual(original.bindings.map((b) => b.definition));
+    expect(views.rows).toEqual([{ live: "Ruby", similar: "Ruby", suggestion: "Ruby", vocabulary: "word" }]);
+    console.info(
+      "reset bindings",
+      JSON.stringify({
+        engine: rust ? "native" : "incumbent",
+        ...views.oids,
+        views: views.bindings.map(({ reader, view_oid, target_oid, relation }) => ({
+          reader,
+          view_oid,
+          target_oid,
+          relation,
+        })),
+        rows: views.rows,
+      }),
+    );
+  }
 
   function attempt(stage: Stage) {
     if (!rust) traces.set(stage, []);
@@ -292,35 +325,7 @@ async function run(
   expect(first.views.oids.terms).not.toEqual(original.oids.terms);
   expect(first.views.oids.retired).toEqual(original.oids.live);
   expect(first.retired).toEqual(before.data.filter((row) => row.kind === "items" || row.kind === "terms"));
-  expect(first.views.bindings.map((b) => b.view_oid)).toEqual(ids);
-  expect(first.views.bindings).toMatchObject([
-    {
-      reader: "discovery_similar_items_reader",
-      relation: "discovery_search_items_rebuild",
-      target_oid: original.oids.live,
-    },
-    { reader: "discovery_suggestion_items", relation: "discovery_search_items", target_oid: first.views.oids.live },
-    {
-      reader: "discovery_suggestion_vocabulary_candidates",
-      relation: "platform_policy_documents",
-      target_oid: original.oids.policy,
-    },
-  ]);
-  expect(first.views.rows).toEqual([{ live: "Ruby", similar: "Amber", suggestion: "Ruby", vocabulary: "word" }]);
-  console.info(
-    "reset bindings",
-    JSON.stringify({
-      engine: rust ? "native" : "incumbent",
-      ...first.views.oids,
-      views: first.views.bindings.map(({ reader, view_oid, target_oid, relation }) => ({
-        reader,
-        view_oid,
-        target_oid,
-        relation,
-      })),
-      rows: first.views.rows,
-    }),
-  );
+  assertLive(first.views);
   expect(
     (
       await target.query(`SELECT catalog_item_id,search_embedding IS NOT NULL AS embedded, embedding_model,
@@ -357,15 +362,7 @@ async function run(
     ).rows,
   ).toEqual([{ line: "Ruby", folded: true, term: "ruby", redirect: "new" }]);
 
-  // Characterize the incumbent defect, not a desired lifecycle. No CASCADE:
-  // the stale view both serves retired data and blocks the next DROP.
-  await expect(resetProjectionGroup(attempt("dependent"))).rejects.toMatchObject({ code: "2BP01" });
-  expect(await snapshot(target)).toEqual(first);
-  // Explicit fixture-only owner action to allow another complete generation.
-  await withPgTransaction(target, installSimilarItemsReaderView);
-  const rebound = await readers(target);
-  expect(rebound.bindings.map((b) => b.view_oid)).toEqual(ids);
-  expect(rebound.rows).toEqual([{ live: "Ruby", similar: "Ruby", suggestion: "Ruby", vocabulary: "word" }]);
+  // The next DROP must succeed without reinstalling either reader.
   await rebuildProjectionGroup(attempt("second"));
   const second = await snapshot(target);
   expect(second.generation).toEqual([{ active_generation: "3", rebuilding_generation: null, state: "active" }]);
@@ -375,17 +372,12 @@ async function run(
   expect(second.views.oids.retired).toBe(first.views.oids.live);
   expect(second.retired).toEqual(first.data.filter((row) => row.kind === "items" || row.kind === "terms"));
   expect(second.views.oids.live).not.toBe(first.views.oids.live);
-  expect(second.views.bindings.map((b) => b.view_oid)).toEqual(ids);
-  expect(second.views.bindings.map((b) => b.target_oid)).toEqual([
-    first.views.oids.live,
-    second.views.oids.live,
-    original.oids.policy,
-  ]);
+  assertLive(second.views);
   return [before, first, second].map(comparable);
 }
 
 it.skipIf(!settings)(
-  "resets populated search generations atomically and characterizes reader bindings across swaps",
+  "resets populated search generations atomically and keeps both readers live across consecutive swaps",
   async () => {
     if (!settings) throw new Error("Missing reset settings");
     const raw = createPgPool(settings.url.href, {

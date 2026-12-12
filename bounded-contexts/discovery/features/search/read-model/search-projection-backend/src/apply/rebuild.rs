@@ -64,7 +64,22 @@ const SWAP: &[&str] = &[
     "ALTER TABLE discovery_search_item_identity_terms_previous RENAME TO discovery_search_item_identity_terms_rebuild",
 ];
 
-const REBIND: &str = "CREATE OR REPLACE VIEW public.discovery_suggestion_items
+const LIFECYCLE: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))";
+const INSTALLED: &str = "SELECT
+  to_regclass('public.discovery_suggestion_items') IS NOT NULL AS suggestions,
+  to_regclass('public.discovery_similar_items_reader') IS NOT NULL AS similar";
+const LOCK_SUGGESTIONS: &str =
+    "LOCK TABLE public.discovery_suggestion_items IN ACCESS EXCLUSIVE MODE";
+const LOCK_TABLES: &str = "LOCK TABLE discovery_search_items, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE";
+
+const SIMILAR: &str = "CREATE OR REPLACE VIEW public.discovery_similar_items_reader
+WITH (security_invoker = false, security_barrier = true) AS
+SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
+       category_slugs, category_names, search_embedding
+FROM public.discovery_search_items
+WHERE status = 'active'";
+
+const SUGGESTIONS: &str = "CREATE OR REPLACE VIEW public.discovery_suggestion_items
 WITH (security_invoker = false, security_barrier = true) AS
 SELECT catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple
 FROM public.discovery_search_items
@@ -81,12 +96,12 @@ GROUP BY hidden.set_code";
 
 named_row! {
     pub struct Presence {
-        pub installed: bool,
+        pub suggestions: bool,
+        pub similar: bool,
     }
 }
 
-/// Match the incumbent lifecycle, including the known missing rebind for
-/// discovery_similar_items_reader. Do not deploy with that view installed.
+/// Keep installed reader identities bound to the serving table across the swap.
 pub fn rebuild<T: Transaction>(tx: &mut T, aliases: bool) -> Applied<T> {
     let mut pass = Pass { tx, aliases };
     for sql in CREATE {
@@ -100,37 +115,36 @@ pub fn rebuild<T: Transaction>(tx: &mut T, aliases: bool) -> Applied<T> {
     }
     pass.query(MARKET, &[])?;
 
-    // Serialize even an absent view against first installation. Acquire the
-    // view before the underlying table, in the same order as a reader.
+    // Probe in a fresh snapshot after any concurrent installer has committed.
     pass.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        LIFECYCLE,
         &[json!("discovery-suggestion-reader-view-lifecycle")],
     )?;
-    let mut rows = pass
-        .query(
-            "SELECT to_regclass('public.discovery_suggestion_items') IS NOT NULL AS installed",
-            &[],
-        )?
-        .rows;
+    let mut rows = pass.query(INSTALLED, &[])?.rows;
     if rows.len() != 1 {
         return Err(Error::InvalidRow);
     }
     let presence: Presence =
         serde_json::from_value(rows.remove(0)).map_err(|_| Error::InvalidRow)?;
-    if presence.installed {
-        pass.query(
-            "LOCK TABLE public.discovery_suggestion_items IN ACCESS EXCLUSIVE MODE",
-            &[],
-        )?;
+    // LOCK TABLE on suggestions also locks the base table. Take the similar
+    // view lock first by replacing its definition against the current table.
+    if presence.similar {
+        pass.query(SIMILAR, &[])?;
     }
-    pass.query("LOCK TABLE discovery_search_items, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE", &[])?;
+    if presence.suggestions {
+        pass.query(LOCK_SUGGESTIONS, &[])?;
+    }
+    pass.query(LOCK_TABLES, &[])?;
     pass.query(PRESERVE, &[])?;
     pass.query(MARKET, &[])?;
     for sql in SWAP {
         pass.query(sql, &[])?;
     }
-    if presence.installed {
-        pass.query(REBIND, &[])?;
+    if presence.suggestions {
+        pass.query(SUGGESTIONS, &[])?;
+    }
+    if presence.similar {
+        pass.query(SIMILAR, &[])?;
     }
     Ok(())
 }
@@ -150,7 +164,7 @@ mod tests {
         type Error = ();
         fn query(&mut self, sql: &'static str, _: &[serde_json::Value]) -> Result<Reply, ()> {
             self.seen.push(sql);
-            let rows = if sql.contains("to_regclass") {
+            let rows = if sql == INSTALLED {
                 std::mem::take(&mut self.presence)
             } else {
                 vec![]
@@ -169,27 +183,52 @@ mod tests {
     }
 
     #[test]
-    fn only_explicit_absence_skips_the_view_lock_and_rebind() {
+    fn require_one_named_boolean_for_each_reader_before_locking() {
         for presence in [
             vec![],
-            vec![json!([false])],
-            vec![json!({"installed":null})],
-            vec![json!({"installed":false}); 2],
+            vec![json!([false, false])],
+            vec![json!({"suggestions":true})],
+            vec![json!({"similar":true})],
+            vec![json!({"suggestions":null,"similar":false})],
+            vec![json!({"suggestions":false,"similar":null})],
+            vec![json!({"suggestions":"false","similar":false})],
+            vec![json!({"suggestions":false,"similar":0})],
+            vec![json!({"suggestions":false,"similar":false}); 2],
         ] {
             let mut tx = Probe {
                 presence,
                 ..Probe::default()
             };
             assert_eq!(rebuild(&mut tx, false), Err(Error::InvalidRow));
-            assert!(!tx.seen.contains(&PRESERVE));
+            assert!(tx.seen.ends_with(&[LIFECYCLE, INSTALLED]));
         }
-        let mut tx = Probe {
-            presence: vec![json!({"installed":false})],
-            ..Probe::default()
-        };
-        rebuild(&mut tx, false).unwrap();
-        assert!(tx.seen.iter().any(|s| s.contains("pg_advisory_xact_lock")));
-        assert!(!tx.seen.iter().any(|s| s.starts_with("LOCK TABLE public.")));
-        assert!(tx.seen.ends_with(SWAP));
+    }
+
+    #[test]
+    fn lock_and_rebind_only_installed_readers_in_incumbent_order() {
+        for (suggestions, similar) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut tx = Probe {
+                presence: vec![json!({"suggestions": suggestions, "similar": similar})],
+                ..Probe::default()
+            };
+            rebuild(&mut tx, false).unwrap();
+            let mut expected = vec![LIFECYCLE, INSTALLED];
+            if similar {
+                expected.push(SIMILAR);
+            }
+            if suggestions {
+                expected.push(LOCK_SUGGESTIONS);
+            }
+            expected.extend([LOCK_TABLES, PRESERVE, MARKET]);
+            expected.extend_from_slice(SWAP);
+            if suggestions {
+                expected.push(SUGGESTIONS);
+            }
+            if similar {
+                expected.push(SIMILAR);
+            }
+            let first_market = tx.seen.iter().position(|&s| s == MARKET).unwrap();
+            assert_eq!(tx.seen[first_market + 1..], expected);
+        }
     }
 }
