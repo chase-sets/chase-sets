@@ -79,6 +79,12 @@ async fn serve<F: Future<Output = Outcome>>(
             () = &mut shutdown, if !stopped => stopped = true,
             result = async { flight.as_mut().unwrap().await }, if flight.is_some() => {
                 flight = None;
+                // Control allows immediate reacquisition by the same owner. Never
+                // reuse it after an uncertain drain or an unconfirmed release.
+                if matches!(result, Err(Error::Drain | Error::Lease)) {
+                    stopped = true;
+                    status = Err(());
+                }
                 let response = reply(result);
                 for stream in waiters.drain(..) {
                     let response = response.clone();

@@ -86,6 +86,26 @@ async fn overlapping_requests_share_one_pass_until_completion() {
 }
 
 #[tokio::test]
+async fn uncertain_drain_retires_the_owner_instead_of_readmitting_it() {
+    let path = std::env::temp_dir().join(format!("category-drain-{}.sock", std::process::id()));
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = serve(
+        listener,
+        || async { Err(Error::Drain) },
+        std::future::pending(),
+    );
+    let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run\n").await };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client)
+    })
+    .await;
+    std::fs::remove_file(path).unwrap();
+    let (done, response) = result.unwrap();
+    assert_eq!(response, "failed\n");
+    assert_eq!(done, Err(()));
+}
+
+#[tokio::test]
 async fn stop_drains_and_delivers_the_acquired_receipt() {
     let path = std::env::temp_dir().join(format!("category-test-{}.sock", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();

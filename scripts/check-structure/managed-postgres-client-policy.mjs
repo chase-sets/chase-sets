@@ -288,7 +288,7 @@ const categoryHost = {
   dir: "deployables/platform-worker/native",
   manifest: "8ac54a763a61b7d7554fd05133eb940495bb73ae599bfc778ea284f8fc4c3e5b",
   consumers: {
-    "src/bin/discovery-projections.rs": "ef5e02ea47f7d159f092b1730ea3c82c941f5219f0818d75fdb5a4f69d8c3a53",
+    "src/bin/discovery-projections.rs": "ee8906bef69fafb44c80c26f1aa0b02a624960cdef4d81f4ed40f692972e9cdc",
     "src/projections/config.rs": "7c3614502e4d34f23a108117ae5de82eb06b5b70e71fbb683046264754cc92f9",
   },
 };
