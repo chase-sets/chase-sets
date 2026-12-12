@@ -57,7 +57,7 @@ fn actual_typescript_refresh_binds_including_json_bytes() {
     .unwrap() else {
         panic!("expected contents")
     };
-    assert_eq!(lines.clone().count(), 6);
+    assert_eq!(lines.clone().count(), 11);
     for (case, line) in lines.enumerate() {
         let row: Value = serde_json::from_str(line).unwrap();
         let item: ItemRow = serde_json::from_value(row["item"].clone()).unwrap();

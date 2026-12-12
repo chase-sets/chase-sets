@@ -174,8 +174,14 @@ async function record(item: Item, enabled: boolean) {
       else if (q.includes("FROM discovery_search_catalog_categories")) return read(rows.categories);
       else if (q.includes("FROM discovery_search_product_contents")) return read(contents);
       else if (q.startsWith("UPDATE discovery_search_catalog_items")) writes.push(["categories", ...values]);
-      else if (q.startsWith("INSERT INTO discovery_search_items")) writes.push(["document", ...values]);
-      else if (q.includes("INSERT INTO discovery_search_item_identity_terms")) writes.push(["terms", ...values]);
+      else if (q.startsWith("INSERT INTO discovery_search_items")) {
+        // Record the UTF-8 text binds, not JS strings containing unpaired
+        // surrogates. Facets have already gone through JSON.stringify here.
+        const encoded = values.map((value) =>
+          typeof value === "string" ? Buffer.from(value, "utf8").toString() : value,
+        );
+        writes.push(["document", ...encoded]);
+      } else if (q.includes("INSERT INTO discovery_search_item_identity_terms")) writes.push(["terms", ...values]);
       else throw new Error("Unexpected search document statement: " + q);
       return { rows: [], rowCount: 1 };
     },
@@ -233,28 +239,41 @@ it("records the incumbent search document, identity and product content binds fr
     const options = JSON.parse(String(document(enabled)[20])) as { numericValue: number | null }[];
     expect(options.map((option) => option.numericValue)).toEqual([2.5, null, 0, 42, 2.5]);
     const records = [{ ...rows, children, lines }, enabled, disabled, switched, sparse];
-    for (const [values, text, label] of [
-      [["Foil", 2], "Foil 2", "Foil"],
-      ["AB", "A B", "A"],
+    const fieldItem = { ...base, blueprint_id: null, category_ids: [], resolved_aliases: {}, tags: [], image_urls: [] };
+    for (const [fieldId, values, text, label] of [
+      ["json", ["Foil", 2], "Foil 2", "Foil"],
+      ["json", "AB", "A B", "A"],
+      ["json", "A😀B", "A \ufffd \ufffd B", "A"],
+      ["json", "😀", "\ufffd \ufffd", "\ud83d"],
+      ["json", " 😀", "  \ufffd \ufffd", "\ud83d"],
+      ["json", ["😀"], "😀", "😀"],
+      // The filterable-only definition query returns no row for this field.
+      ["unfiltered", "😀", "\ufffd \ufffd", null],
     ] as const) {
-      const result = await record({ ...base, field_values: [{ fieldId: "json", value: { values } }] }, true);
+      const result = await record({ ...fieldItem, field_values: [{ fieldId, value: { values } }] }, true);
       const binds = document(result);
       expect(binds[17]).toBe(text);
       expect(binds[18]).toBe(
-        JSON.stringify([
-          {
-            fieldId: "json",
-            label: "Finish",
-            value: label.toLowerCase(),
-            valueLabel: label,
-            valueType: "json",
-            sortKind: null,
-            sortValue: null,
-          },
-        ]),
+        JSON.stringify(
+          label === null
+            ? []
+            : [
+                {
+                  fieldId,
+                  label: "Finish",
+                  value: label.toLowerCase(),
+                  valueLabel: label,
+                  valueType: "json",
+                  sortKind: null,
+                  sortValue: null,
+                },
+              ],
+        ),
       );
-      const plain = await record({ ...base, field_values: [{ fieldId: "json", value: text }] }, true);
-      expect(binds[34]).toBe(document(plain)[34]);
+      const plain = await record({ ...fieldItem, field_values: [{ fieldId, value: text }] }, true);
+      // English C, simple C and the embedding hash all consume field text.
+      for (const index of [28, 32, 34]) expect(binds[index]).toBe(document(plain)[index]);
+      if (values === "A😀B") expect(binds[34]).toBe("b88d02b7ca12fff6fbc5173a74dc14c1da56505a1c82e0f02aae4cef928ae4b6");
       records.push(result);
     }
     await expect(records.map((row) => JSON.stringify(row)).join("\n") + "\n").toMatchFileSnapshot(
