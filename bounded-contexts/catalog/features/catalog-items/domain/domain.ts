@@ -514,6 +514,14 @@ export type CatalogItemEvent =
   | ItemArchivedEvent
   | ItemDraftRemovedEvent;
 
+/**
+ * Membership events carry the category identity every reader keys on. A missing or non-string
+ * id would be stored as-is, and a removal without one clears the whole membership downstream.
+ */
+function assertMembershipCategoryId(categoryId: unknown): void {
+  assert(typeof categoryId === "string" && categoryId.trim() !== "", "categoryId must be a category id.");
+}
+
 export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCommand, CatalogItemEvent> = (
   state,
   command,
@@ -593,6 +601,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
     case "AssignCatalogItemToCategory":
       requireCreatedItem(state);
       assertCatalogItemCanBeModified(state);
+      assertMembershipCategoryId(command.categoryId);
       assert(!state.categoryIds.includes(command.categoryId), "Item already belongs to that category.");
 
       return [
@@ -606,6 +615,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
     case "RemoveCatalogItemFromCategory":
       requireCreatedItem(state);
       assertCatalogItemCanBeModified(state);
+      assertMembershipCategoryId(command.categoryId);
       assert(state.categoryIds.includes(command.categoryId), "Item does not belong to that category.");
 
       return [
