@@ -127,7 +127,11 @@ async function observe(input: Fixture): Promise<Result> {
       return { rows: [] };
     },
   };
-  const { facets } = await searchDiscoveryItems(db, input.request, { loadFacets: true, loadMarketSummaries: false });
+  const { facets } = await searchDiscoveryItems(db, input.request, {
+    queryVocabulary: { expansions: {} },
+    loadFacets: true,
+    loadMarketSummaries: false,
+  });
   return { reads, facets };
 }
 
