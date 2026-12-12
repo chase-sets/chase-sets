@@ -50,7 +50,8 @@ it("keeps the relocated Channels sale-recorder owner under persistent release qu
   });
   expect(record.class).toBe("persistent_required");
   expect(record.reasonCodes).toContain("seed_bootstrap_import_reconciliation");
-});const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
+});
+const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
 const git = (args) => execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 
 const DUMMY_BASE = Object.freeze({
