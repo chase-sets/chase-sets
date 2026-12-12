@@ -8,8 +8,12 @@ publish.workspace = true
 [dependencies]
 chase-sets-discovery-item-page = { path = "../../../bounded-contexts/discovery/features/item-detail/read-model/item-page-backend", features = ["native-postgres"] }
 chase-sets-discovery-item-page-http = { path = "../../../bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/http" }
+# Preserve the existing host's serde_json object ordering even when these crates are linked.
+chase-sets-discovery-similar-items = { path = "../../../bounded-contexts/discovery/features/search/read-model/similar-items-backend", default-features = false, features = ["native-postgres"] }
+chase-sets-discovery-similar-items-http = { path = "../../../bounded-contexts/discovery/features/search/read-model/similar-items-backend/http", default-features = false }
 chase-sets-discovery-suggestions = { path = "../../../bounded-contexts/discovery/features/search/read-model/suggestion-backend", features = ["native-postgres"] }
 corten.workspace = true
+futures-util.workspace = true
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
 opentelemetry.workspace = true
