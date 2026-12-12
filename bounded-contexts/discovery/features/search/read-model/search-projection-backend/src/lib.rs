@@ -1,4 +1,6 @@
-//! Pure Catalog event planning and document construction. No target reads or writes.
+//! Catalog planning, documents and search writes on a caller-owned transaction.
+
+pub mod apply;
 
 mod aliases;
 mod contents;
