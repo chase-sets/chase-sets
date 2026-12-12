@@ -1,4 +1,4 @@
-/* corten ui 0.1.0: dialog 02db69b3aa90bef2 */
+/* corten ui 0.3.0: dialog 02db69b3aa90bef2 */
 .dialog {
   --kit-dialog-inset: 1.5rem;
   box-sizing: border-box; width: calc(100% - 2rem); max-height: calc(100% - 2rem); overflow-y: auto; padding: var(--kit-dialog-inset);

@@ -1,4 +1,4 @@
-/* corten ui 0.1.0: alert 38b6530926f52677 */
+/* corten ui 0.3.0: alert 38b6530926f52677 */
 .alert {
   display: grid; gap: .25rem; padding: .75rem 1rem; font-size: .875rem;
   border: 1px solid var(--border); border-radius: var(--radius);
