@@ -1,7 +1,9 @@
-//! Pure write and refresh plans for Discovery's Catalog category projection.
-//! The caller owns storage, source-row lookups, ordering and checkpointing.
+//! Plans and fixed statements for Discovery's Catalog category projection.
+//! The caller owns the target transaction, ordering and checkpointing.
 
+pub mod apply;
 mod envelope;
+mod items;
 mod localized;
 
 pub use envelope::{CatalogTransportEvent, DecodeError};
