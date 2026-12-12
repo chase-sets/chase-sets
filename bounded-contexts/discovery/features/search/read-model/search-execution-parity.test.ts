@@ -1020,6 +1020,10 @@ const responseFixtures = (() => {
       },
     ),
   }));
+  const rankBoundary = [
+    ["incumbent decimal rank", 0.1],
+    ["raw float4 widened to float8", Math.fround(0.1)],
+  ] as const;
   const failedQuery =
     "search=Private+query&sort=custom-sort&category=singles&tag=private-tag&blueprintId=private-id&language=ja" +
     "&marketActivity=listings&priceMin=1.25&priceMax=7&inStock=true&field.finish=foil&reference.set=sv" +
@@ -1030,6 +1034,17 @@ const responseFixtures = (() => {
       rawQuery: failedQuery,
       input: fixture("required list failure on a restarted read", {}, { hybrid: true, rows: data, failure: "list" }),
     },
+    ...rankBoundary.map(([label, rank]) => ({
+      rawQuery: search,
+      input: fixture(
+        label,
+        {},
+        {
+          hybrid: true,
+          rows: { ...data, list: data.list.map((row) => ({ ...row, search_rank: rank })) },
+        },
+      ),
+    })),
   ];
 })();
 
@@ -1045,8 +1060,9 @@ async function incumbentResponses() {
 }
 
 it("exercises distinct lexical, restart, continuation and structured responses on the mounted route", async () => {
-  const [fresh, restarted, interpreted, continued, structured, failure] = await incumbentResponses();
-  assert(fresh && restarted && interpreted && continued && structured && failure);
+  const [fresh, restarted, interpreted, continued, structured, failure, rankText, rankWidened] =
+    await incumbentResponses();
+  assert(fresh && restarted && interpreted && continued && structured && failure && rankText && rankWidened);
   assert(fresh.trace.some(({ phase }) => phase === "count"));
   assert(restarted.trace.some(({ phase }) => phase === "count"));
   assert(!continued.trace.some(({ phase }) => phase === "count"));
@@ -1073,6 +1089,17 @@ it("exercises distinct lexical, restart, continuation and structured responses o
   expect(JSON.stringify(failure.observation)).not.toMatch(
     /Private query|private-tag|private-id|custom-sort|fixture list refusal/,
   );
+
+  function emittedCursor(response: unknown) {
+    assert(response && typeof response === "object" && "nextCursor" in response);
+    assert(typeof response.nextCursor === "string");
+    return Buffer.from(response.nextCursor, "base64url").toString("utf8");
+  }
+  const decimal = emittedCursor(rankText.response);
+  const widened = emittedCursor(rankWidened.response);
+  expect(JSON.parse(decimal)).toMatchObject({ id: "cat_b", rank: 0.1 });
+  expect(JSON.parse(widened)).toMatchObject({ id: "cat_b", rank: Math.fround(0.1) });
+  assert.notEqual(decimal, widened);
 });
 
 it("refuses a database replay if any candidate phase, statement or binding differs", () => {
@@ -1335,7 +1362,7 @@ it.skipIf(!binary)("matches mounted item-search responses and their SQL traces i
   assert.equal(actual.length, responseFixtures.length);
   expected.forEach(({ trace, observations, observation, response }, index) => {
     const candidate = actual[index];
-    const label = responseFixtures[index]?.rawQuery;
+    const label = responseFixtures[index]?.input.name;
     assert(candidate, label);
     assert.equal(candidate.error, response === null ? "fixture list refusal" : null, label);
     assert.deepEqual(candidate.response ?? null, response, label);

@@ -106,6 +106,10 @@ composes native text preparation, the initial read, interpretation and correctio
 and optional rescue through typed ports. The recording fixture exercises the
 combined boundary, including restarted cursors, raw offsets and failures. The
 caller still owns the vocabulary source, embedding, collation and database execution.
+In the mounted response fixture, supplying `0.1` and supplying its widened
+binary `real` value yield different relevance cursor bytes. The future native
+row decoder must preserve the incumbent rank representation, not simply widen
+an `f32`; verify that with real PostgreSQL rows and emitted cursor equality.
 
 The lexical read port defaults to the incumbent statement. An adapter using
 binary PostgreSQL results can opt in to `LexicalRankTransport::PostgresText`

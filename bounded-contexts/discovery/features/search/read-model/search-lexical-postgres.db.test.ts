@@ -275,6 +275,8 @@ it.skipIf(!enabled)(
           await reader.query("SET LOCAL search_path TO discovery_lexical_parity, public, pg_catalog");
           await reader.query("SET LOCAL statement_timeout = '5s'");
           expect((await reader.query("SHOW transaction_read_only")).rows).toEqual([{ transaction_read_only: "on" }]);
+          const driverRank = await reader.query("SELECT '0.1'::real AS search_rank");
+          expect(driverRank.rows).toEqual([{ search_rank: 0.1 }]);
           expect(await compareLexicalDatabase(binary, reader, probes)).toBe(19);
           const query = "search=Charizard&limit=2";
           const fresh = await compareDatabaseSearchResponse(responseBinary, `${query}&includeTotal=true`, reader);
