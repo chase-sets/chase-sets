@@ -1265,7 +1265,10 @@ function executeAdvisoryAwait({
   const executableScript =
     deadlineSeconds === null
       ? script
-      : script.replace("deadline=$(( $(date +%s) + 540 ))", `deadline=$(( $(date +%s) + ${deadlineSeconds} ))`);
+      : script.replace(
+          /deadline=\$\(\( \$\(date \+%s\) \+ \d+ \)\)/u,
+          `deadline=$(( $(date +%s) + ${deadlineSeconds} ))`,
+        );
   writeFileSync(
     kubectl,
     `#!/bin/sh\nprintf '%s\\n' "$*" >> "$TRACE"\nif [ "$1" = get ] && [ "$2" = job ]; then\n  case "$MODE" in deleted|owned-deleted) exit 0;; active) printf '%s\\n' '{"status":{}}';; *) printf '%s\\n' '{"status":{"succeeded":1}}';; esac\n  exit 0\nfi\nif [ "$1" = get ] && [ "$2" = pods ]; then\n  if [ "$MODE" = active ]; then printf '%s\\n' 'pod/scenario-seed'; fi\n  exit 0\nfi\nif [ "$1" = get ] && [ "$2" = scaledobject ]; then\n  case "$MODE" in owned|owned-deleted|active) printf '%s\\n' 'scenario-seed:chase-sets-platform-scenario-seed-123-1';; helm-hook) printf '%s\\n' 'helm-hook:pod-x';; esac\n  exit 0\nfi\nif [ "$1" = delete ]; then exit 0; fi\nexit 1\n`,
@@ -6856,7 +6859,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(deployStagingJob.indexOf("- name: Dispatch advisory staging evidence")).toBeLessThan(
       deployStagingJob.indexOf("- name: Smoke check"),
     );
-    expect(advisoryEvidenceJob).toContain("timeout-minutes: 90");
+    expect(advisoryEvidenceJob).toContain("timeout-minutes: 100");
     expect(advisoryEvidenceJob).toContain("environment: staging");
     expect(advisoryEvidenceJob).not.toContain("group: platform-deploy-staging");
     expect(advisoryEvidenceJob).not.toContain("cancel-in-progress: false");
@@ -6865,6 +6868,9 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("cancel-in-progress: false");
     expect(stagingScenarioSeedStep).toContain("continue-on-error: true");
     expect(stagingScenarioSeedStep).toContain("artifacts/staging-advisory-evidence/scenario-seed.json");
+    // Leave headroom over the 7 to 8 minute seed: the Job's active deadline is the CLI timeout less 60 seconds.
+    expect(stagingScenarioSeedStep).toContain("--timeout 14m");
+    expect(stagingScenarioSeedStep).toContain("timeout-minutes: 15");
     expect(stagingCriticalFlowStep).toContain("continue-on-error: true");
     expect(advisoryEvidenceJob).toContain("Upload staging advisory evidence");
     expect(advisoryEvidenceJob).toContain("staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
@@ -7504,7 +7510,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(executeAdvisoryMarker("owner-fenced-seed-yield/v1").status).toBe(0);
   });
 
-  it("keeps every advisory deadline inside the complete 90-minute job budget", () => {
+  it("keeps every advisory deadline inside the complete 100-minute job budget", () => {
     const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
@@ -7528,7 +7534,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(605 + consumer["timeout-minutes"] * 60 + 55).toBeLessThanOrEqual(job["timeout-minutes"] * 60);
     const laterTimeoutTotal = later.reduce((sum, step) => sum + step["timeout-minutes"], 0);
     expect(cap + laterTimeoutTotal).toBeLessThanOrEqual(job["timeout-minutes"]);
-    expect(job["timeout-minutes"]).toBe(90);
+    expect(job["timeout-minutes"]).toBe(100);
     const awaitStep = later.find((step) => step.id === "await_scenario_seed");
     const deadline = Number(awaitStep.run.match(/deadline=\$\(\( \$\(date \+%s\) \+ (\d+) \)\)/u)?.[1]);
     expect(deadline).toBeLessThan(60 * awaitStep["timeout-minutes"] - cleanupBoundSeconds);
