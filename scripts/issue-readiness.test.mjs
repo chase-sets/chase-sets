@@ -2714,6 +2714,9 @@ describe("slice form and trusted-base workflow integration", () => {
     );
     expect(form.type).toBe("Slice");
     expect(fields["Acceptance criteria"].attributes.description).toMatch(/observable result.*how to verify/i);
+    expect(fields["Acceptance criteria"].attributes.description).toContain(
+      "provider test-mode surface and required evidence",
+    );
     const epic = parseYaml(readFileSync(path.join(repoRoot, ".github/ISSUE_TEMPLATE/epic.yml"), "utf8"));
     expect(epic.type).toBe("Epic");
     expect(fieldRequiredMap(epic)).toEqual({ outcome: true });

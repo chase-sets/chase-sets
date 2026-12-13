@@ -76,7 +76,7 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: What observable result proves this works? Include how to verify it and any important limits.
+      description: What observable result proves this works? Include how to verify it and any important limits. For external provider contracts, name the provider test-mode surface and required evidence.
     validations:
       required: true
   - type: textarea

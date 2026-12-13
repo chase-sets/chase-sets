@@ -41,6 +41,9 @@ describe("retired controller entry points", () => {
     expect(direct).toContain("require green checks on the actual head and land through the merge queue");
     expect(direct).toContain("Never count a skipped check as a pass");
     expect(direct).toContain("Respect publication permissions");
+    expect(direct).toContain("verify against it when available and authorized");
+    expect(direct).toContain("Mocks alone do not prove compatibility");
+    expect(direct).toContain("not permission to use a live service");
   });
 });
 
