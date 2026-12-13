@@ -260,8 +260,8 @@ mod tests {
             ]})
         );
         let text = report.to_string();
-        for secret in ["Secret Name", "zq-secret", "\"k\""] {
-            assert!(!text.contains(secret), "{secret} leaked");
+        for fragment in ["Secret Name", "zq-secret", "\"k\""] {
+            assert!(!text.contains(fragment), "input fragment {fragment} reached the report");
         }
     }
 
