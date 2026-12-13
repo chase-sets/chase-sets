@@ -11,7 +11,7 @@ import { registerMarketplaceInteractionTests } from "./support/marketplace-inter
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
 import { settleSearchResults } from "./support/search-settle";
 import { hasIdentifierSubmitHandler } from "./support/sign-in-readiness";
-import { onCortenMarketplace } from "./support/system";
+import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // The required Corten browser gate runs an explicit list of specs that includes this file.
 registerMarketplaceInkFoilTests();
@@ -701,6 +701,10 @@ test.describe("marketplace critical flows", () => {
   });
 
   test("account can authenticate and review cart @marketplace-checkout", async ({ page }, testInfo) => {
+    test.skip(
+      onDeployedMarketplace && !configuredMarketplaceAccount.email,
+      "deployed registration is invitation-only, so a deployed run needs MARKETPLACE_E2E_EMAIL and MARKETPLACE_E2E_PASSWORD",
+    );
     test.setTimeout(120_000);
 
     await page.goto("/sign-in?returnTo=%2Faccount%2Fcart");

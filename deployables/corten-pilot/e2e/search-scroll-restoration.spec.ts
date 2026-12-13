@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { marketplaceBrowserE2eSeedContract } from "./support/seed-contract";
-import { onCortenMarketplace } from "./support/system";
+import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 const searchQuery = process.env.MARKETPLACE_E2E_SEARCH_QUERY ?? "charizard";
 const searchRestorationStorageKey = "discovery.search.restoration.v2";
@@ -163,6 +163,10 @@ test.describe("marketplace search scroll restoration", () => {
 
   test("restores loaded Result Set context after an item-detail roundtrip @marketplace-browse", async ({ page }) => {
     if (onCortenMarketplace) {
+      test.skip(
+        onDeployedMarketplace,
+        "pages through the browse pagination fixtures, which only the local and dev catalog seeds include",
+      );
       const { searchQuery, pageSize, resultCount } = marketplaceBrowserE2eSeedContract.browsePagination;
       const searchPath = `/search?q=${encodeURIComponent(searchQuery)}`;
       await page.goto(searchPath);
