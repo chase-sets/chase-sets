@@ -209,7 +209,15 @@ export function buildDiscoveryCategoryDecodeCensus({ environment, checkedAt, dec
     },
     decoder: { sha256: decoderSha256 ?? null },
     redaction: {
-      excludes: ["payload values", "stream ids", "event ids", "tenant ids", "user ids", "connection strings", "secrets"],
+      excludes: [
+        "payload values",
+        "stream ids",
+        "event ids",
+        "tenant ids",
+        "user ids",
+        "connection strings",
+        "secrets",
+      ],
     },
     summary: {
       events,

@@ -78,7 +78,9 @@ describe("discovery category decode census", () => {
     expect(sql[0]).toBe("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     expect(sql[1]).toBe("SET LOCAL statement_timeout = '120s'");
     expect(sql.at(-1)).toBe("ROLLBACK");
-    expect(client.queries.filter((query) => query.sql.startsWith("SELECT global_position")).map((q) => q.params)).toEqual([
+    expect(
+      client.queries.filter((query) => query.sql.startsWith("SELECT global_position")).map((q) => q.params),
+    ).toEqual([
       [CATEGORY_EVENT_TYPES, "0", 2],
       [CATEGORY_EVENT_TYPES, "7", 2],
     ]);
@@ -104,13 +106,23 @@ describe("discovery category decode census", () => {
       JSON.stringify(valid).replace('"events":3', '"events":4'),
       JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], events: 3, value: "leak" }] }),
       JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], eventType: "catalog.other", events: 3 }] }),
-      JSON.stringify({ ...valid, classes: [valid.classes[0], { ...valid.classes[1], outcome: "refused:x:Leaked Value" }] }),
+      JSON.stringify({
+        ...valid,
+        classes: [valid.classes[0], { ...valid.classes[1], outcome: "refused:x:Leaked Value" }],
+      }),
       JSON.stringify({ ...valid, classes: [valid.classes[0], { ...valid.classes[1], streams: 2 }] }),
       JSON.stringify({ ...valid, classes: [valid.classes[0], { ...valid.classes[1], streams: undefined }] }),
-      JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], events: 1 }, { ...valid.classes[0], events: 2 }] }),
+      JSON.stringify({
+        ...valid,
+        classes: [
+          { ...valid.classes[0], events: 1 },
+          { ...valid.classes[0], events: 2 },
+        ],
+      }),
       JSON.stringify({ ...valid, classes: [{ ...valid.classes[0], events: 2 }] }),
     ];
-    for (const text of variants) expect(() => parseDecoderReport(text, 3), text).toThrow("census decoder report invalid");
+    for (const text of variants)
+      expect(() => parseDecoderReport(text, 3), text).toThrow("census decoder report invalid");
   });
 
   it("reports clean, refusals-found and failure results", () => {
@@ -135,7 +147,10 @@ describe("discovery category decode census", () => {
         { eventType: CATEGORY_EVENT_TYPES[7], outcome: "refused:categoryId:absent", events: 1, streams: 1 },
       ],
     });
-    expect(refused).toMatchObject({ summary: { accepted: 1, refused: 1, refusedClassCount: 1 }, result: "refusals-found" });
+    expect(refused).toMatchObject({
+      summary: { accepted: 1, refused: 1, refusedClassCount: 1 },
+      result: "refusals-found",
+    });
     const failed = buildDiscoveryCategoryDecodeCensus({ ...base, error: { classification: "postgres-query-failed" } });
     expect(failed).toMatchObject({ result: "failure", error: { classification: "postgres-query-failed" } });
   });
@@ -170,7 +185,10 @@ describe("discovery category decode census", () => {
       readDecoder: async () => Buffer.from("binary"),
       startDecoder: () => ({ ...fakeDecoder, abort: () => (aborted = true) }),
     });
-    expect(failure).toMatchObject({ result: "failure", error: { classification: "postgres-query-failed", code: "57014" } });
+    expect(failure).toMatchObject({
+      result: "failure",
+      error: { classification: "postgres-query-failed", code: "57014" },
+    });
     expect(JSON.stringify(failure)).not.toContain("boom");
     expect(aborted).toBe(true);
     expect(failing.ended).toBe(true);
@@ -185,7 +203,9 @@ describe("discovery category decode census", () => {
     try {
       counting = startDecoder(
         decoder,
-        node(`let n=0;process.stdin.on("data",c=>{n+=String(c).split("\\n").length-1});process.stdin.on("end",()=>process.stdout.write(JSON.stringify({events:n,leaked:["CENSUS_TEST_SENTINEL","DATABASE_URL_CATALOG"].filter(k=>k in process.env)})))`),
+        node(
+          `let n=0;process.stdin.on("data",c=>{n+=String(c).split("\\n").length-1});process.stdin.on("end",()=>process.stdout.write(JSON.stringify({events:n,leaked:["CENSUS_TEST_SENTINEL","DATABASE_URL_CATALOG"].filter(k=>k in process.env)})))`,
+        ),
       );
     } finally {
       delete process.env.CENSUS_TEST_SENTINEL;
