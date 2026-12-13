@@ -127,7 +127,7 @@ test("tcgplayer-live-export-capability-omitted-chromium gets no member and no po
     server.claims.push(syntheticLiveExportClaim());
     await wake(f.worker);
     await expect.poll(() => server.withheld(), { timeout: 60_000 }).toBeGreaterThan(0);
-    const expected = bundle === "capability-omitted" ? { readyToShipCanary: true } : {};
+    const expected = bundle === "capability-omitted" ? { readyToShipCanary: true } : { capabilities: ["publish"] };
     for (const body of server.claimBodies) expect(body).toEqual(expected);
     expect(server.provider.exports).toBe(0);
     expect(server.ingests).toEqual([]);
