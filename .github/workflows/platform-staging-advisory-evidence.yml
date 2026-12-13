@@ -793,12 +793,22 @@ jobs:
             }
             throw new Error(`GitHub authority census is incomplete for ${workflow}`);
           };
+          // Read every attempt: a re-run's latest attempt can report an unchanged CA reconcile and a skipped deploy
+          // while an earlier attempt of the same run changed staging inside the window.
           const jobsFor = async (run, workflow) => {
-            const body = await api(`actions/runs/${run.id}/attempts/${run.run_attempt ?? run.runAttempt ?? 1}/jobs?per_page=100&page=1`);
-            if (!Array.isArray(body.jobs) || !Number.isSafeInteger(body.total_count) || body.total_count < 0 || body.total_count > 100 || body.jobs.length !== body.total_count) {
+            const latestAttempt = run.run_attempt ?? run.runAttempt ?? 1;
+            if (!Number.isSafeInteger(latestAttempt) || latestAttempt < 1) {
               throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
             }
-            return scopeJobs(workflow, body.jobs);
+            const jobs = [];
+            for (let attempt = 1; attempt <= latestAttempt; attempt += 1) {
+              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
+              if (!Array.isArray(body.jobs) || !Number.isSafeInteger(body.total_count) || body.total_count < 0 || body.total_count > 100 || body.jobs.length !== body.total_count) {
+                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
+              }
+              jobs.push(...body.jobs);
+            }
+            return scopeJobs(workflow, jobs);
           };
           const observedIdentity = async () => {
             const requested = parsePlatformImageRef(process.env.PLATFORM_IMAGE);
@@ -861,6 +871,8 @@ jobs:
                   const completed = parseTime(job.completed_at);
                   const nonExecuting = job.status === "completed" && nonExecutingTerminalConclusions.has(job.conclusion);
                   if (!nonExecuting && (started === null || (completed !== null && completed < started))) throw new Error(`GitHub authority job census returned unsafe timestamps for ${workflow} run ${run.id}`);
+                  // A skipped job never ran; GitHub still stamps it with a zero-length span when its run reaches it.
+                  if (nonExecuting) continue;
                   const active = activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && completed === null && !job.conclusion);
                   const overlap = started < to && (completed === null || completed > from);
                   if (overlap && isUnchangedCaReconcile(workflow, job)) {

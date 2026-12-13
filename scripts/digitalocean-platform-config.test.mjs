@@ -44,6 +44,19 @@ const skippedTimestampRunFixture = JSON.parse(
     "utf8",
   ),
 );
+// The deploy run whose skipped Deploy Staging job failed advisory run 49051118603 as an overlap.
+const skippedOverlapJobsFixture = JSON.parse(
+  readFileSync(
+    resolve("scripts/fixtures/platform-staging-advisory-evidence/platform-production-49050475652-jobs.json"),
+    "utf8",
+  ),
+);
+const skippedOverlapRunFixture = JSON.parse(
+  readFileSync(
+    resolve("scripts/fixtures/platform-staging-advisory-evidence/platform-production-49050475652-run.json"),
+    "utf8",
+  ),
+);
 
 // These are the finite input contracts in #8993, executed by Bash's own ERE
 // implementation, not a second regex classifier or a provider integration.
@@ -474,6 +487,7 @@ function caReconcileJob({ podTemplates = "skipped", confirmed = "success", concl
 
 async function executeAdvisoryPostWindow({
   caJob,
+  attemptJobs,
   token = true,
   overlap = false,
   superseded = false,
@@ -486,6 +500,7 @@ async function executeAdvisoryPostWindow({
   unsafeTimestamp = false,
   executedReversedTimestamp = false,
   skippedTimestampFixture = false,
+  skippedOverlapFixture = false,
   cancelledReversedTimestamp = false,
   skippedNoncompletedTimestamp = false,
   admissionAt,
@@ -610,11 +625,13 @@ async function executeAdvisoryPostWindow({
       if (driftOnly && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
       if (completedOverlap && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
-      if (skippedTimestampFixture && workflow[1] !== "platform-production.yml")
+      if ((skippedTimestampFixture || skippedOverlapFixture) && workflow[1] !== "platform-production.yml")
         return send({ total_count: 0, workflow_runs: [] });
-      if (caJob && workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
+      if ((caJob || attemptJobs) && workflow[1] !== "platform-production.yml")
+        return send({ total_count: 0, workflow_runs: [] });
       if (
         !caJob &&
+        !attemptJobs &&
         !overlap &&
         !cancelled &&
         !unsafeTimestamp &&
@@ -624,6 +641,7 @@ async function executeAdvisoryPostWindow({
         !mutator &&
         !completedOverlap &&
         !skippedTimestampFixture &&
+        !skippedOverlapFixture &&
         !cancelledReversedTimestamp &&
         !skippedNoncompletedTimestamp
       )
@@ -640,21 +658,25 @@ async function executeAdvisoryPostWindow({
           }
         : skippedTimestampFixture
           ? skippedTimestampRunFixture
-          : {
-              id: 2001,
-              path: `.github/workflows/${workflow[1]}`,
-              run_attempt: 1,
-              status: "completed",
-              created_at: new Date(Date.now() - 60_000).toISOString(),
-              updated_at: new Date().toISOString(),
-              run_started_at: new Date(Date.now() - 60_000).toISOString(),
-            };
+          : skippedOverlapFixture
+            ? skippedOverlapRunFixture
+            : {
+                id: 2001,
+                path: `.github/workflows/${workflow[1]}`,
+                run_attempt: attemptJobs ? attemptJobs.length : 1,
+                status: "completed",
+                created_at: new Date(Date.now() - 60_000).toISOString(),
+                updated_at: new Date().toISOString(),
+                run_started_at: new Date(Date.now() - 60_000).toISOString(),
+              };
       return send({
         total_count: 1,
         workflow_runs: [workflowRun],
       });
     }
-    const jobs = route.match(/^actions\/runs\/(2001|2002|3001|3\d{3}|5200|40605810706)\/attempts\/(1|2)\/jobs\?/u);
+    const jobs = route.match(
+      /^actions\/runs\/(2001|2002|3001|3\d{3}|5200|40605810706|49050475652)\/attempts\/(1|2)\/jobs\?/u,
+    );
     if (jobs) {
       if (activeCompleted && jobs[1] === "3001") {
         return send({
@@ -680,7 +702,14 @@ async function executeAdvisoryPostWindow({
       if (skippedTimestampFixture && jobs[1] === "40605810706") {
         return send(skippedTimestampJobsFixture);
       }
+      if (skippedOverlapFixture && jobs[1] === "49050475652") {
+        return send(skippedOverlapJobsFixture);
+      }
       if (caJob) return send({ total_count: 1, jobs: [caJob] });
+      if (attemptJobs) {
+        const attemptJobList = attemptJobs[Number(jobs[2]) - 1] ?? [];
+        return send({ total_count: attemptJobList.length, jobs: attemptJobList });
+      }
       return send({
         total_count: 1,
         jobs: [
@@ -7251,6 +7280,41 @@ describe("DigitalOcean platform configuration", () => {
     expect(skippedTimestamp.outputs.freshness_status).toBe("fresh");
     expect(JSON.parse(skippedTimestamp.outputs.window_census)).toMatchObject({ admissionAt, overlaps: [] });
 
+    // GitHub records a skipped job with a zero-length span at the instant its run reached it. Deploy Staging never
+    // executed in deploy run 49050475652, yet that span sat inside advisory run 49051118603's evidence window.
+    const skippedDeployStaging = skippedOverlapJobsFixture.jobs.find((job) => job.name === "Deploy Staging");
+    expect(skippedDeployStaging).toMatchObject({ status: "completed", conclusion: "skipped", steps: [] });
+    expect(skippedOverlapJobsFixture.total_count).toBe(17);
+    expect(skippedOverlapJobsFixture.jobs).toHaveLength(17);
+    expect(skippedOverlapRunFixture).toMatchObject({
+      id: 49050475652,
+      path: ".github/workflows/platform-production.yml",
+      run_attempt: 1,
+      status: "completed",
+      conclusion: "success",
+    });
+    const skippedOverlapAdmissionAt = "2026-12-13T01:30:55.726Z";
+    expect(Date.parse(skippedDeployStaging.started_at)).toBeGreaterThan(Date.parse(skippedOverlapAdmissionAt));
+    const skippedOverlap = await executeAdvisoryPostWindow({
+      skippedOverlapFixture: true,
+      admissionAt: skippedOverlapAdmissionAt,
+    });
+    expect(skippedOverlap.status, skippedOverlap.stderr).toBe(0);
+    expect(skippedOverlap.outputs.freshness_status).toBe("fresh");
+    expect(JSON.parse(skippedOverlap.outputs.window_census)).toMatchObject({
+      admissionAt: skippedOverlapAdmissionAt,
+      overlaps: [
+        {
+          workflow: "platform-production.yml",
+          runId: 49050475652,
+          job: "Reconcile Managed Postgres CA (staging)",
+          conclusion: "success",
+          status: "completed",
+          unchanged: true,
+        },
+      ],
+    });
+
     const executedReversedTimestamp = await executeAdvisoryPostWindow({ executedReversedTimestamp: true });
     expect(executedReversedTimestamp.status).not.toBe(0);
     expect(executedReversedTimestamp.outputs.freshness_status).toBe("unknown");
@@ -7326,6 +7390,39 @@ describe("DigitalOcean platform configuration", () => {
       expect(result.outputs.freshness_status, label).toBe("stale");
       expect(result.outputs.freshness_reason, label).toContain("Reconcile Managed Postgres CA (staging)");
     }
+
+    // Re-run all jobs: attempt 1 changed staging CA state, so attempt 2 finds nothing left to change and skips its deploy.
+    const skippedDeploy = () => {
+      const at = new Date(Date.now() - 30_000).toISOString();
+      return {
+        name: "Deploy Staging",
+        status: "completed",
+        conclusion: "skipped",
+        started_at: at,
+        completed_at: at,
+        steps: [],
+      };
+    };
+    const rerunOverMutation = await executeAdvisoryPostWindow({
+      attemptJobs: [
+        [caReconcileJob({ confirmed: "skipped" }), skippedDeploy()],
+        [caReconcileJob(), skippedDeploy()],
+      ],
+    });
+    expect(rerunOverMutation.status).not.toBe(0);
+    expect(rerunOverMutation.outputs.freshness_status).toBe("stale");
+    expect(rerunOverMutation.outputs.freshness_reason).toContain(
+      "job Reconcile Managed Postgres CA (staging) mutated staging",
+    );
+
+    const rerunUnchanged = await executeAdvisoryPostWindow({
+      attemptJobs: [
+        [caReconcileJob(), skippedDeploy()],
+        [caReconcileJob(), skippedDeploy()],
+      ],
+    });
+    expect(rerunUnchanged.status, rerunUnchanged.stderr).toBe(0);
+    expect(rerunUnchanged.outputs.freshness_status).toBe("fresh");
   });
 
   it("publishes a parseable v2 summary for every post-window outcome", () => {
