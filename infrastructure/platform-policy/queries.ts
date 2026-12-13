@@ -50,6 +50,7 @@ type ActivePolicyDocumentDatabaseRow = Omit<
     effective_until: DatabaseTimestamp | null;
     created_at: DatabaseTimestamp;
     updated_at: DatabaseTimestamp;
+    stream_version: string;
   }>;
 
 export type PolicyDocumentWindowCheck = Readonly<{
@@ -59,8 +60,7 @@ export type PolicyDocumentWindowCheck = Readonly<{
   excludeDocumentId?: string | null;
 }>;
 
-const policyDocumentSelect = `
-  SELECT
+const policyDocumentColumns = `
     document_id,
     policy_key,
     context_name,
@@ -71,7 +71,6 @@ const policyDocumentSelect = `
     effective_until,
     created_at,
     updated_at
-  FROM platform_policy_documents
 `;
 
 function timestampToIso(value: DatabaseTimestamp): string {
@@ -82,7 +81,9 @@ function optionalTimestampToIso(value: DatabaseTimestamp | null): string | null 
   return value === null ? null : timestampToIso(value);
 }
 
-function normalizeActivePolicyDocumentRow(row: ActivePolicyDocumentDatabaseRow): PolicyDocumentRow {
+function normalizeActivePolicyDocumentRow(
+  row: ActivePolicyDocumentDatabaseRow,
+): PolicyDocumentRow & Readonly<{ stream_version: string }> {
   return {
     ...row,
     effective_from: timestampToIso(row.effective_from),
@@ -99,7 +100,7 @@ function normalizeActivePolicyDocumentRow(row: ActivePolicyDocumentDatabaseRow):
  */
 export async function listActivePolicyDocuments(db: PgQueryable, policyKey: string) {
   const result = await db.query<ActivePolicyDocumentDatabaseRow>(
-    `${policyDocumentSelect}
+    `SELECT ${policyDocumentColumns}, stream_version::text FROM platform_policy_documents
      WHERE policy_key = $1
        AND status = 'active'
      ORDER BY effective_from DESC, updated_at DESC, document_id DESC`,
@@ -111,7 +112,7 @@ export async function listActivePolicyDocuments(db: PgQueryable, policyKey: stri
 
 export async function getPolicyDocument(db: PgQueryable, documentId: string) {
   const result = await db.query<PolicyDocumentRow>(
-    `${policyDocumentSelect}
+    `SELECT ${policyDocumentColumns} FROM platform_policy_documents
      WHERE document_id = $1`,
     [documentId],
   );

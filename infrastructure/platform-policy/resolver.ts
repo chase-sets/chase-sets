@@ -156,10 +156,9 @@ export function createFreshPolicyWindowSource<Value>(db: PgQueryable, definition
 }
 
 /** Candidates are ordered `effectiveFrom` DESC, so the first window match is the latest applicable revision. */
-function pickEffectiveCandidate(
-  candidates: readonly PolicyDocumentCandidate[],
-  at: string,
-): PolicyDocumentCandidate | null {
+export function pickEffectiveCandidate<
+  Candidate extends Pick<PolicyDocumentCandidate, "effectiveFrom" | "effectiveUntil">,
+>(candidates: readonly Candidate[], at: string): Candidate | null {
   const atMs = Date.parse(at);
 
   for (const candidate of candidates) {

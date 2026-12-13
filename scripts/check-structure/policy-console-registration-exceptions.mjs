@@ -113,6 +113,11 @@ export const policyConsoleRegistrationExceptions = [
     reason: neverResolvedEbayPolicy,
   },
   {
+    file: "bounded-contexts/channels/features/ebay-connection/domain/setup-reconciliation.ts",
+    symbol: "ebaySellerSetupReconciliationPolicy",
+    reason: noChannelsConsoleSource,
+  },
+  {
     file: "bounded-contexts/channels/features/ebay-account-deletion/domain/policy.ts",
     symbol: "ebayReceiptRetentionPolicy",
     reason: neverResolvedEbayPolicy,

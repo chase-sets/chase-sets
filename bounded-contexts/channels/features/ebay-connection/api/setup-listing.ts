@@ -13,8 +13,21 @@ export type SetupList =
 export type SetupLists = Readonly<Record<PolicyType | "locations", SetupList>>;
 export type SetupRead = (url: string, accessToken: string, signal: AbortSignal) => Promise<unknown>;
 const origin = "https://api.sandbox.ebay.com";
-export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => {
-  const response = await fetch(url, {
+const locationPath = "/sell/inventory/v1/location";
+export function selectedLocationUrl(key: string): string {
+  if (key === "." || key === "..") throw new Error("incomplete");
+  return `${origin}${locationPath}/${encodeURIComponent(key)}`;
+}
+export class EbaySelectedLocationAbsent extends Error {}
+export class EbaySetupAuthenticationDenied extends Error {}
+
+export async function readEbaySetupJson(
+  url: string,
+  accessToken: string,
+  signal: AbortSignal,
+  beforeSend?: () => void,
+): Promise<unknown> {
+  const init: RequestInit = {
     signal,
     redirect: "error",
     cache: "no-store",
@@ -23,9 +36,21 @@ export const readEbaySetupJson: SetupRead = async (url, accessToken, signal) => 
       "Accept-Language": "en-US",
       "Content-Language": "en-US",
     },
-  });
+  };
+  beforeSend?.();
+  const response = await fetch(url, init);
+  if (response.status === 401) throw new EbaySetupAuthenticationDenied();
+  if (response.status === 404 && url.startsWith(`${origin}${locationPath}/`)) {
+    const document = record(await readEbayProviderJson(response, 65536, true), ["errors"]);
+    if (Array.isArray(document.errors) && document.errors.length === 1) {
+      const item = record(document.errors[0], ["errorId", "domain", "category", "message", "parameters"]);
+      if (item.errorId === 25805 && item.domain === "API_INVENTORY" && item.category === "REQUEST")
+        throw new EbaySelectedLocationAbsent();
+    }
+    throw new Error("incomplete");
+  }
   return readEbayProviderJson(response, 1048576);
-};
+}
 function record(value: unknown, allowed: readonly string[]): Record<string, unknown> {
   if (
     !value ||
@@ -45,7 +70,7 @@ function locationUrl(value: unknown, offset: number, limit: number) {
   const url = new URL(value);
   if (
     url.origin !== origin ||
-    url.pathname !== "/sell/inventory/v1/location" ||
+    url.pathname !== locationPath ||
     url.username ||
     url.password ||
     url.hash ||
@@ -59,8 +84,12 @@ function locationUrl(value: unknown, offset: number, limit: number) {
   return url.toString();
 }
 
-export async function readSetupLists(accessToken: string, read: SetupRead = readEbaySetupJson): Promise<SetupLists> {
-  const signal = AbortSignal.timeout(20000);
+export async function readSetupLists(
+  accessToken: string,
+  read: SetupRead = readEbaySetupJson,
+  signal: AbortSignal = AbortSignal.timeout(20000),
+  locationPageLimit = 50,
+): Promise<SetupLists> {
   const incomplete = { status: "incomplete", items: [] } as const;
   async function policy(type: PolicyType): Promise<SetupList> {
     try {
@@ -69,7 +98,8 @@ export async function readSetupLists(accessToken: string, read: SetupRead = read
         await read(`${origin}/sell/account/v1/${type}_policy?marketplace_id=EBAY_US`, accessToken, signal),
         [key, "total"],
       );
-      if (!Array.isArray(page[key]) || count(page.total) !== page[key].length) throw new Error();
+      if (!Array.isArray(page[key]) || page[key].length > 1000 || count(page.total) !== page[key].length)
+        throw new Error();
       const items = page[key].map((item) => parsePolicyItem(type, item));
       if (new Set(items.map((item) => item[`${type}PolicyId`])).size !== items.length) throw new Error();
       return { status: "complete", items };
@@ -80,9 +110,10 @@ export async function readSetupLists(accessToken: string, read: SetupRead = read
   async function locations(): Promise<SetupList> {
     try {
       const items: SetupItem[] = [];
-      let url = `${origin}/sell/inventory/v1/location?offset=0&limit=100`;
+      let url = `${origin}${locationPath}?offset=0&limit=100`;
       let total: number | undefined;
-      for (let pages = 0; pages < 50; pages++) {
+      const keys = new Set();
+      for (let pages = 0; pages < locationPageLimit; pages++) {
         const page = record(await read(url, accessToken, signal), [
           "locations",
           "total",
@@ -108,9 +139,13 @@ export async function readSetupLists(accessToken: string, read: SetupRead = read
         const observedTotal = count(page.total);
         if (total !== undefined && total !== observedTotal) throw new Error();
         total = observedTotal;
-        items.push(...page.locations.map(parseLocationItem));
-        if (items.length > total || new Set(items.map((item) => item.merchantLocationKey)).size !== items.length)
-          throw new Error();
+        for (const value of page.locations) {
+          const item = parseLocationItem(value);
+          if (keys.has(item.merchantLocationKey)) throw new Error();
+          keys.add(item.merchantLocationKey);
+          items.push(item);
+        }
+        if (items.length > total) throw new Error();
         if (page.next === undefined) {
           if (items.length !== total) throw new Error();
           return { status: "complete", items };

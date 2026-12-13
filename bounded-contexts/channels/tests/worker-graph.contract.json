@@ -66,6 +66,33 @@
       "order": 0
     },
     {
+      "subscriptionName": "channels.ebay-seller-setup-reconciliation",
+      "handlerKind": "projection",
+      "projectionName": "ebay-seller-setup-reconciliation",
+      "sourceContextName": "channels",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ebay-seller-setup-reconciliation:channels:v1",
+      "handlers": {
+        "channels.ebay-seller-setup.selected": "<function>",
+        "channels.connection.activated": "<function>",
+        "channels.connection.disconnected": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "channels.connection.activated",
+        "channels.connection.disconnected",
+        "channels.ebay-seller-setup.selected"
+      ],
+      "streamPrefixes": ["channels."],
+      "order": 1
+    },
+    {
       "subscriptionName": "channels.channel-connection-publication-facts",
       "handlerKind": "projection",
       "projectionName": "channel-connection-publication-facts",
@@ -94,7 +121,7 @@
         "channels.connection.resumed"
       ],
       "streamPrefixes": ["channels."],
-      "order": 4
+      "order": 5
     },
     {
       "subscriptionName": "channels.channel-fulfillment-item-facts",
@@ -395,7 +422,7 @@
         "channels.channel-publication-configuration.settings-replaced"
       ],
       "streamPrefixes": ["channels."],
-      "order": 5
+      "order": 6
     },
     {
       "subscriptionName": "channels.channel-marketplace-publication-facts",
@@ -507,7 +534,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 6
+      "order": 7
     },
     {
       "subscriptionName": "channels.tcgplayer-csv-projection",

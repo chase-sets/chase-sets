@@ -1,6 +1,7 @@
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EbayConnectionServices } from "../../features/ebay-connection/api/runtime";
 import type { EbaySellerSetupServices } from "../../features/ebay-connection/api/setup-runtime";
+import type { createEbaySellerSetupReconciliation } from "../../features/ebay-connection/api/setup-reconciliation";
 import type { EbayAccountDeletionOptions } from "../../features/ebay-account-deletion/api/route";
 import type { EbayAccountDeletionServices } from "../../features/ebay-account-deletion/api/runtime";
 import type { createEbayReceiptExpiryStore } from "../../features/ebay-account-deletion/read-model/expiry";
@@ -30,6 +31,10 @@ import type { FulfillmentObservationServices } from "../../features/order-fulfil
 export type ChannelsServices = Readonly<{
   ebayConnection?: EbayConnectionServices;
   ebaySellerSetup?: EbaySellerSetupServices;
+  ebaySellerSetupReconciliation: Pick<
+    ReturnType<typeof createEbaySellerSetupReconciliation>,
+    "sweep" | "readEligibility"
+  >;
   ebayAccountDeletion: EbayAccountDeletionOptions;
   ebayAccountDeletionReceipts: EbayAccountDeletionServices;
   ebayReceiptExpiry: ReturnType<typeof createEbayReceiptExpiryStore>;
@@ -73,6 +78,7 @@ function isConnectionAuthority(value: unknown): value is ChannelsServices["conne
 export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayConnection",
   "ebaySellerSetup",
+  "ebaySellerSetupReconciliation",
   "ebayAccountDeletion",
   "ebayAccountDeletionReceipts",
   "ebayReceiptExpiry",
@@ -105,6 +111,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
   const credentials = Reflect.get(value, "credentials");
   const ebayAccountDeletionReceipts = Reflect.get(value, "ebayAccountDeletionReceipts");
   const ebayReceiptExpiry = Reflect.get(value, "ebayReceiptExpiry");
+  const ebaySellerSetupReconciliation = Reflect.get(value, "ebaySellerSetupReconciliation");
   const connectionHealth = Reflect.get(value, "connectionHealth");
   const connectionAttention = Reflect.get(value, "connectionAttention");
   const listingComposition = Reflect.get(value, "listingComposition");
@@ -123,6 +130,9 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "ebaySellerSetup")) &&
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "load") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebaySellerSetup"), "select") === "function" &&
+    isObject(ebaySellerSetupReconciliation) &&
+    typeof Reflect.get(ebaySellerSetupReconciliation, "sweep") === "function" &&
+    typeof Reflect.get(ebaySellerSetupReconciliation, "readEligibility") === "function" &&
     isObject(Reflect.get(value, "ebayAccountDeletion")) &&
     isObject(ebayAccountDeletionReceipts) &&
     typeof Reflect.get(ebayAccountDeletionReceipts, "recordEbayAccountDeletionReceipt") === "function" &&

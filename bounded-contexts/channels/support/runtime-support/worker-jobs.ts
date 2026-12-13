@@ -16,6 +16,24 @@ import {
 } from "@chase-sets/inventory/server";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
+export function createChannelsEbaySellerSetupReconciliationRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels)) return [];
+  return [
+    {
+      name: "channels.ebay-seller-setup-reconciliation",
+      kind: "job",
+      // The host still holds the job lease; the schedule CAS is the only time gate.
+      runOnce: async () => ({
+        processed: await channels.ebaySellerSetupReconciliation.sweep(),
+        lastGlobalPosition: "0" as never,
+      }),
+    },
+  ];
+}
+
 export function createChannelsEbayCredentialRefreshRunners({
   services,
   controlPlane,

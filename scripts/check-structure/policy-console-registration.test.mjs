@@ -232,7 +232,7 @@ describe("policy console registration guard", () => {
         declarations: result.declarations.length,
         registered: result.registered.length,
         excepted: result.excepted.length,
-      }).toEqual({ declarations: 56, registered: 37, excepted: 19 });
+      }).toEqual({ declarations: 57, registered: 37, excepted: 20 });
       expect(result.excepted).toHaveLength(policyConsoleRegistrationExceptions.length);
     });
 

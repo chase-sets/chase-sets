@@ -8,8 +8,13 @@ export interface EbayOAuthProvider {
   identity(accessToken: string, signal: AbortSignal): Promise<string>;
   revoke(refreshToken: string, signal: AbortSignal): Promise<number>;
 }
-export async function readEbayProviderJson(response: Response, maximumBytes = 65536): Promise<unknown> {
-  if (!response.ok || !response.body) throw new EbayConnectionError("provider-unavailable");
+export async function readEbayProviderJson(
+  response: Response,
+  maximumBytes = 65536,
+  // Callers that already matched an expected error status may read its bounded body.
+  acceptErrorBody = false,
+): Promise<unknown> {
+  if ((!response.ok && !acceptErrorBody) || !response.body) throw new EbayConnectionError("provider-unavailable");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;

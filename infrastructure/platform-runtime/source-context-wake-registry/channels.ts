@@ -14,6 +14,7 @@ export const channelsWakeRegistryEntry = registryEntry({
     "channels:channel-fulfillment-observation-retry",
     "channels:channel-listing-desired-state-reaction",
     "channels:channel-owned-publication-state",
+    "channels:ebay-seller-setup-reconciliation",
     "channels:platform-policy-document-projection",
     "channels:tcgplayer-csv-projection",
   ],

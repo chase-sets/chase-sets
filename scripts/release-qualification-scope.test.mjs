@@ -1051,8 +1051,8 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
       // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
       // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names.
-      discovered: 170,
-      persistentCount: 165,
+      discovered: 176,
+      persistentCount: 171,
       ruledCount: 5,
     });
   });
