@@ -165,6 +165,58 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
     expect(operations).toHaveLength(value.reservation.operations.length);
     return { ...value.reservation, operations };
   }
+  it("serializes two profiles, fences stale completions and retains the seller cooldown across pairing replacement", async () => {
+    await h.enqueue("dispatch_window");
+    const reservation = await claim();
+    if (!reservation) throw new Error("missing-window-reservation");
+    const before = Date.now();
+    const control = (
+      phase: "begin" | "complete",
+      nonce: string,
+      token = h.token,
+      reservationId = reservation.reservationId,
+    ) => h.request("claim", { providerWindow: { phase, nonce, reservationId } }, { token });
+    const nonce = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    const granted = (response: Response) => response.headers.get("X-Channel-Provider-Window");
+    expect(granted(await control("begin", nonce, h.token, "stale-reservation"))).toBeNull();
+    const attempts = await Promise.all([control("begin", nonce), control("begin", other)]);
+    expect(attempts.map((response) => response.status)).toEqual([200, 200]);
+    const winners = attempts.map(granted).filter((value) => value !== null);
+    expect(winners).toHaveLength(1);
+    const winner = winners[0]!;
+    const loser = winner === nonce ? other : nonce;
+    h.restart();
+    expect(granted(await control("complete", loser))).toBeNull();
+    expect(granted(await control("begin", loser))).toBeNull();
+    const window = async () =>
+      (
+        await h.db.query<{ not_before: Date; completed: boolean }>(
+          "SELECT not_before, completed FROM channel_connector_dispatch_windows WHERE connection_id = $1",
+          [target.connectionId],
+        )
+      ).rows[0]!;
+    const held = await window();
+    expect(held.completed).toBe(false);
+    expect(new Date(held.not_before).getTime()).toBeGreaterThanOrEqual(Date.parse(reservation.leaseExpiresAt) + 60_000);
+    expect(granted(await control("complete", winner))).toBe(winner);
+    const cooled = await window();
+    expect(cooled.completed).toBe(true);
+    expect(new Date(cooled.not_before).getTime()).toBeGreaterThanOrEqual(before + 10_000);
+    expect(granted(await control("complete", winner))).toBeNull();
+    expect(granted(await control("begin", loser))).toBeNull();
+    vi.setSystemTime(before + 9_999);
+    expect(granted(await control("begin", loser))).toBeNull();
+    vi.setSystemTime(before + 10_000);
+    expect(granted(await control("begin", loser))).toBe(loser);
+    expect(granted(await control("complete", winner))).toBeNull();
+    const interrupted = await window();
+    expect(interrupted.completed).toBe(false);
+    const replacement = await h.pair();
+    expect((await control("begin", loser)).status).toBe(401);
+    expect(granted(await control("begin", loser, replacement.token))).toBeNull();
+    expect(await window()).toEqual(interrupted);
+  });
   async function stagedBasis() {
     await h.db.query(
       `INSERT INTO channels_listing_publication_facts

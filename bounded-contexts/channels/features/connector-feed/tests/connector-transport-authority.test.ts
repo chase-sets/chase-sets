@@ -87,6 +87,23 @@ function harness(paused = false, member = true, remainingMs = 3_600_000) {
 }
 
 describe("connector authority and producer boundary", () => {
+  it("authorizes a provider window without taking another reservation, and denies a paused profile", async () => {
+    const providerWindow = { phase: "begin", reservationId: "r1", nonce: crypto.randomUUID() };
+    const h = harness();
+    const response = await h.services.claim(h.input, { providerWindow }, h.identify);
+    expect(response.reservation).toBeNull();
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.calls).toEqual(["authority", "pairing-fence", "commit"]);
+    const paused = harness(true);
+    await expect(paused.services.claim(paused.input, { providerWindow }, paused.identify)).rejects.toMatchObject({
+      code: "authorization-refused",
+    });
+    expect(paused.reserve).not.toHaveBeenCalled();
+    await expect(h.services.claim(h.input, { providerWindow, capabilities: [] }, h.identify)).rejects.toThrow();
+    await expect(
+      h.services.claim(h.input, { providerWindow: { ...providerWindow, nonce: "not-a-nonce" } }, h.identify),
+    ).rejects.toThrow();
+  });
   it.each([0, 61_000])("rechecks the expiry ceiling after a %i ms hold read before reserving", async (delay) => {
     let time = Date.parse("2026-10-07T12:00:00Z");
     const query = vi.fn<PgTransactionalPool["query"]>().mockImplementation(async (sql) => ({

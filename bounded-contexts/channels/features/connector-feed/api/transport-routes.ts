@@ -158,6 +158,8 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
   const { reservation, pollWindowSeconds } = result;
   if (!reservation) {
     const response = Response.json({ reservation: null, pollWindowSeconds });
+    if ("providerWindow" in result && result.providerWindow)
+      response.headers.set("X-Channel-Provider-Window", result.providerWindow);
     if (result.requiredLeaseMs !== undefined)
       response.headers.set("X-Channel-Required-Lease-Ms", String(result.requiredLeaseMs));
     return response;

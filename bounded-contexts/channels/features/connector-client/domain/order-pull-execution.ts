@@ -22,6 +22,7 @@ type Ports = Readonly<{
   current(): PullAttempt;
   save(handoff: OrderPullHandoff): Promise<void>;
   fence(): Promise<boolean>;
+  recoverRead<T>(read: () => Promise<T>): Promise<T>;
   now(): number;
   signal: AbortSignal;
   postCanary?(bytes: string, signal: AbortSignal): Promise<Response>;
@@ -80,7 +81,11 @@ export function createOrderPullExecution(ports: Ports) {
         ...handoff.usage,
         [kind]: handoff.usage[kind] + 1,
         ...(kind === "providerCalls"
-          ? { providerNotBefore: new Date(ports.now() + handoff.authority.providerCadenceMs).toISOString() }
+          ? {
+              providerNotBefore: new Date(
+                ports.now() + Math.max(10_000, handoff.authority.providerCadenceMs),
+              ).toISOString(),
+            }
           : {}),
       },
     });
@@ -181,10 +186,15 @@ export function createOrderPullExecution(ports: Ports) {
         const handoff = member.handoff;
         if (!handoff) refuse();
         await check(handoff.authority.providerCallTimeoutMs + handoff.authority.reportTimeoutMs);
-        await consume("providerCalls");
-        const signal = AbortSignal.any([ports.signal, AbortSignal.timeout(handoff.authority.providerCallTimeoutMs)]);
-        const result = await read(signal);
-        if (signal.aborted) throw new OperationProtocolError("stale-fence");
+        const providerRead = async () => {
+          await consume("providerCalls");
+          const signal = AbortSignal.any([ports.signal, AbortSignal.timeout(handoff.authority.providerCallTimeoutMs)]);
+          const result = await read(signal);
+          if (signal.aborted) throw new OperationProtocolError("stale-fence");
+          return result;
+        };
+        const result =
+          member.state === "outcome-unknown" ? await ports.recoverRead(providerRead) : await providerRead();
         await check(handoff.authority.reportTimeoutMs);
         return result;
       }),
@@ -220,14 +230,20 @@ export function createOrderPullExecution(ports: Ports) {
             handoff.authority.postTimeoutMs +
             handoff.authority.reportTimeoutMs,
         );
-        if (recovery) await consume("providerCalls");
         const signal = AbortSignal.any([ports.signal, AbortSignal.timeout(handoff.authority.providerCallTimeoutMs)]);
         let bytes: string | null;
         try {
           const observation =
-            typeof observationOrReread === "function" ? await observationOrReread(signal) : observationOrReread;
+            typeof observationOrReread === "function"
+              ? await ports.recoverRead(async () => {
+                  if (signal.aborted) throw new OperationProtocolError("stale-fence");
+                  await consume("providerCalls");
+                  return observationOrReread(signal);
+                })
+              : observationOrReread;
           bytes = await reconstructFulfillmentPost(reference, selectedPost, observation);
-        } catch {
+        } catch (error) {
+          if (error instanceof OperationProtocolError) throw error;
           bytes = null;
         }
         if (!bytes || signal.aborted) {

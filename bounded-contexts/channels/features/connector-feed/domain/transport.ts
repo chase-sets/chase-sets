@@ -24,7 +24,17 @@ export type ConnectorInbound = Readonly<{ externalReference: string; canaryReser
       }>
     | Readonly<{ inboundKind: "export"; payload: DerivedTcgplayerSnapshot }>
   );
-export type ConnectorClaim = Readonly<{ capabilities?: readonly ConnectorClaimCapability[]; readyToShipCanary?: true }>;
+export type ProviderWindow = Readonly<{
+  reservationId: string;
+  nonce: string;
+  phase: "begin" | "complete";
+  cooldownMs?: number;
+}>;
+export type ConnectorClaim = Readonly<{
+  capabilities?: readonly ConnectorClaimCapability[];
+  readyToShipCanary?: true;
+  providerWindow?: ProviderWindow;
+}>;
 export type ConnectorReport = Readonly<{
   reservationId: string;
   outcomes: readonly ClaimedSubjectOutcome[];
@@ -79,6 +89,25 @@ export function assertConnectorInbound(value: unknown, policy: ConnectorPolicy):
 
 /** An empty claim is incapable; only a declared capability admits connection-subject pull members. */
 export function assertConnectorClaim(value: unknown): asserts value is ConnectorClaim {
+  if (value && typeof value === "object" && Object.hasOwn(value, "providerWindow")) {
+    assertClosedRecord(value, ["providerWindow"], "provider control");
+    const window = value.providerWindow;
+    assertClosedRecord(window, ["reservationId", "nonce", "phase", "cooldownMs"], "provider window");
+    text(window.reservationId);
+    text(window.nonce);
+    if (
+      window.reservationId.startsWith(canaryReservationPrefix) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(window.nonce) ||
+      (window.phase !== "begin" && window.phase !== "complete") ||
+      (Object.hasOwn(window, "cooldownMs") &&
+        (typeof window.cooldownMs !== "number" ||
+          !Number.isSafeInteger(window.cooldownMs) ||
+          window.cooldownMs < 10_000 ||
+          window.cooldownMs > 600_000))
+    )
+      invalid();
+    return;
+  }
   assertClosedRecord(value, ["capabilities", "readyToShipCanary"], "connector claim");
   if (Object.hasOwn(value, "readyToShipCanary") && value.readyToShipCanary !== true) invalid();
   if (!Object.hasOwn(value, "capabilities")) return;

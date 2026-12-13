@@ -167,6 +167,14 @@ export async function startLoopback() {
             reply.writeHead(ingestStatus, { "Content-Type": "application/json" }).end("{}");
           } else if (action === "claim") {
             assertConnectorClaim(input);
+            if (input.providerWindow) {
+              const { reservationId, nonce } = input.providerWindow;
+              if (!admitted.has(reservationId)) throw new Error("synthetic-window-refused");
+              reply
+                .writeHead(200, { "Content-Type": "application/json", "X-Channel-Provider-Window": nonce })
+                .end(JSON.stringify({ reservation: null, pollWindowSeconds }));
+              return true;
+            }
             claimCount++;
             claimBodies.push(input);
             // Mirrors #9285: export members are withheld from a claim that does not advertise the capability.

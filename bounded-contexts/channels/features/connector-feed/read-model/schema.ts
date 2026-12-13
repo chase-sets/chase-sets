@@ -37,7 +37,16 @@ const statements = [
 ] as const;
 const actorCodeIndex = `CREATE INDEX IF NOT EXISTS channel_connector_pairings_actor_code_idx
   ON channel_connector_pairings (account_id, user_id, created_sequence DESC) WHERE state = 'code'`;
-export const connectorFeedSchemaSql = [...statements, actorCodeIndex].join(";\n") + ";";
+const dispatchWindows = `CREATE TABLE IF NOT EXISTS channel_connector_dispatch_windows (
+  connection_id text PRIMARY KEY,
+  pairing_id text NOT NULL,
+  reservation_id text NOT NULL,
+  nonce uuid NOT NULL,
+  cooldown_ms integer NOT NULL CHECK (cooldown_ms BETWEEN 10000 AND 600000),
+  not_before timestamptz NOT NULL,
+  completed boolean NOT NULL
+)`;
+export const connectorFeedSchemaSql = [...statements, actorCodeIndex, dispatchWindows].join(";\n") + ";";
 export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260914_channels_connector_pairing",
@@ -61,5 +70,10 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
       `ALTER TABLE channel_connector_audit ADD CONSTRAINT channel_connector_audit_route_check
        CHECK (route IN (${connectorAuditRoutes.map((route) => `'${route}'`).join(",")}))`,
     ],
+  },
+  {
+    migrationId: "20261213_channels_connector_dispatch_windows",
+    description: "Fence concurrent connector dispatches and carry cooldown across pairing replacement.",
+    statements: [dispatchWindows],
   },
 ];

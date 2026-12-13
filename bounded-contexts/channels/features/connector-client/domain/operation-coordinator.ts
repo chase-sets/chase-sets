@@ -54,6 +54,7 @@ export type CoordinatorResult = Readonly<{
     | "cleanup-failed";
   pollWindowSeconds?: number;
   requiredLeaseMs?: number;
+  waitingForWindow?: true;
   refusal?: StagedImportDispatchError["code"];
 }>;
 type Ports = Readonly<{
@@ -170,6 +171,38 @@ export function createConnectorOperationCoordinator(ports: Ports) {
   }
   async function authority(input: CoordinatorInput) {
     return input.authority ? input.authority() : "absent";
+  }
+  async function beginDispatch(input: CoordinatorInput, reservation: OperationReservation, member: OperationAttempt) {
+    const nonce = crypto.randomUUID();
+    const cooldownMs = Math.max(
+      10_000,
+      reservation.stagedImport?.intervalMs ?? 0,
+      member.operationKind === "tcgplayer-order-pull" ? member.payload.bounds.providerCadenceMs : 0,
+    );
+    const control = (phase: "begin" | "complete", minimum: number) =>
+      request(
+        input,
+        "claim",
+        {
+          providerWindow: {
+            phase,
+            nonce,
+            reservationId: reservation.reservationId,
+            cooldownMs: Math.max(minimum, cooldownMs),
+          },
+        },
+        AbortSignal.timeout(10_000),
+      );
+    const response = await control("begin", 10_000);
+    if (response.status === 401) return { outcome: "invalid-credential" } as const;
+    if (response.status === 403) return { outcome: "authorization-refused" } as const;
+    if (!response.ok) throw new OperationProtocolError("incomplete-authority");
+    if (response.headers.get("X-Channel-Provider-Window") !== nonce)
+      return { outcome: "ok", waitingForWindow: true } as const;
+    // Missing completion deliberately leaves the server's lease-length fence in place.
+    return async (uncertain: boolean) => {
+      await control("complete", uncertain ? 60_000 : 10_000).catch(() => false);
+    };
   }
   function select(claim: ClaimedOperationReservation<ClaimedSubjectOperation>): ConnectorExecutor | undefined {
     return [...executors.values()].find((executor) =>
@@ -470,6 +503,20 @@ export function createConnectorOperationCoordinator(ports: Ports) {
       return createOrderPullExecution({
         current,
         signal,
+        recoverRead: async (read) => {
+          const complete = await beginDispatch(input, reservation, current());
+          if (
+            typeof complete !== "function" ||
+            signal.aborted ||
+            (await authority(input)) !== "paired-idle" ||
+            ports.clock.now() >= Date.parse(reservation.leaseExpiresAt) ||
+            canonicalJson(await journal.read(input.connectionId)) !== canonicalJson(state)
+          )
+            throw new OperationProtocolError("stale-fence");
+          const result = await read();
+          await complete(false);
+          return result;
+        },
         now: () => ports.clock.now(),
         postCanary: (bytes, postSignal) =>
           request(
@@ -711,6 +758,9 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           })
         : undefined;
     for (const members of groups) {
+      if ((await authority(input)) !== "paired-idle") return { outcome: "unknown" };
+      const complete = executor.readyToShipCanary ? undefined : await beginDispatch(input, reservation, members[0]!);
+      if (complete && typeof complete !== "function") return complete;
       if (
         (await authority(input)) !== "paired-idle" ||
         ports.clock.now() + executor.dispatchDeadlineMs + 30000 >= Date.parse(reservation.leaseExpiresAt)
@@ -786,6 +836,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         revise(reservation, { phase: "receipt-captured" }),
         dispatched.map((member) => revise(member, { state: "receipt-captured", receipt: receiptFor(member, result) })),
       );
+      await complete?.(result.outcomes.some(({ outcome }) => outcome.kind.endsWith("unknown")));
       reservation = state.reservations.find((row) => row.reservationId === reservation.reservationId)!;
     }
     return process(input, state, reservation);
@@ -821,6 +872,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
         const reservation = state.reservations.find((row) => row.reservationId === pending.reservationId);
         if (!reservation) return { outcome: "unknown" };
         const result = await process(input, state, reservation);
+        if (result.waitingForWindow) return result;
         if (result.outcome !== "ok" && result.outcome !== "unknown") return result;
       }
       let pollWindowSeconds: number | undefined;
@@ -876,7 +928,7 @@ export function createConnectorOperationCoordinator(ports: Ports) {
           state,
           state.reservations.find((row) => row.reservationId === claim.reservationId)!,
         );
-        if (result.outcome !== "ok") return result;
+        if (result.outcome !== "ok" || result.waitingForWindow) return result;
       }
       const remaining = await journal.read(input.connectionId);
       return {

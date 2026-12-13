@@ -6,6 +6,7 @@ import { ConnectorPairingError, type ConnectorIdentity } from "../domain/contrac
 import type { ConnectorPolicy } from "../domain/policy";
 import { decodeServedConnectorPolicy, deriveServedPolicyIdentity } from "../domain/served-policy-identity";
 import { recordConnectorHeartbeat } from "../read-model/liveness";
+import { changeDispatchWindow } from "../read-model/dispatch-window";
 import {
   assertConnectorClaim,
   assertConnectorInbound,
@@ -49,6 +50,24 @@ export function createConnectorTransport(
       assertConnectorClaim(value);
       const admittedPolicy = await snapshot();
       const resolved = admittedPolicy.value;
+      const window = value.providerWindow;
+      if (window) {
+        const granted = await deps.authority.withAuthority(
+          { ...input, operation: "claim" },
+          async (authority, db) => {
+            if (!authority.pairingId || !authority.grant || authority.connectionState !== "active")
+              throw new ConnectorPairingError("authorization-refused");
+            return changeDispatchWindow(db, input.connectionId, authority.pairingId, window, now());
+          },
+          identify,
+        );
+        return {
+          reservation: null,
+          pollWindowSeconds: resolved.pollWindowSeconds,
+          providerWindow: granted ? window.nonce : undefined,
+          requiredLeaseMs: undefined,
+        };
+      }
       const policyIdentity = deriveServedPolicyIdentity(admittedPolicy);
       const admission = await deps.authority.withAuthority(
         { ...input, operation: "claim" },

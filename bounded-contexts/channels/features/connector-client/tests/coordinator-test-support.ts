@@ -97,8 +97,15 @@ export async function coordinatorFixture(
     dispatchOnce,
   };
   const request = vi.fn(async (request: Request) => {
-    if (new URL(request.url).pathname.endsWith("/claim"))
+    if (new URL(request.url).pathname.endsWith("/claim")) {
+      const window = (await request.clone().json()).providerWindow;
+      if (window)
+        return Response.json(
+          { reservation: null, pollWindowSeconds: 60 },
+          { headers: { "X-Channel-Provider-Window": window.nonce } },
+        );
       return Response.json({ reservation: claims.shift() ?? null, pollWindowSeconds: 60 });
+    }
     reports.push(await request.text());
     return new Response("{}", { status: 200 });
   });

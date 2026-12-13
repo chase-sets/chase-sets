@@ -124,6 +124,7 @@
     "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
     "bounded-contexts/channels/features/connector-feed/api/staged-import-dispatch-policy.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/audit.ts",
+    "bounded-contexts/channels/features/connector-feed/read-model/dispatch-window.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/inbound.ts",
     "bounded-contexts/channels/features/connector-feed/read-model/liveness.ts",
     "bounded-contexts/channels/features/credentials/api/runtime.ts",
