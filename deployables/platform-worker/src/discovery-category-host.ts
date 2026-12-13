@@ -238,3 +238,33 @@ export function createDiscoveryCategoryDispatch(
     host: { build: input.host.build, databases: input.host.databases },
   });
 }
+
+/**
+ * Starts the native host and its dispatcher when selected, or returns null. A
+ * dispatcher the live projection groups refuse stops the host before failing.
+ */
+export async function startDiscoveryCategoryNative(
+  input: Readonly<{
+    mode: "off" | "native";
+    projectionGroups: readonly ContextProjectionGroup[];
+    urls: DiscoveryCategoryHostUrls;
+    control: PgQueryable;
+    logger: HostLogger;
+    /** Test seams only; deployed wiring uses the image paths. */
+    launch?: Pick<DiscoveryCategoryHostOptions, "buildFile" | "spawnProcess" | "socketRoot">;
+  }>,
+) {
+  if (input.mode !== "native") return null;
+  const host = await startDiscoveryCategoryHost({ ...input.launch, urls: input.urls, logger: input.logger });
+  try {
+    const dispatch = createDiscoveryCategoryDispatch({
+      projectionGroups: input.projectionGroups,
+      host,
+      control: input.control,
+    });
+    return { host, dispatch };
+  } catch (error) {
+    await host.stop();
+    throw error;
+  }
+}

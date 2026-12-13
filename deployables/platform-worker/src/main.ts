@@ -128,7 +128,7 @@ import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
 import { resolveOrderRecipient, resolveShipmentOrderId } from "@chase-sets/ordering/server";
 import { closePlatformWorkerPools, createPlatformWorkerPools, createSettlementBootstrapPool } from "./database-pools";
-import { createDiscoveryCategoryDispatch, startDiscoveryCategoryHost } from "./discovery-category-host";
+import { startDiscoveryCategoryNative } from "./discovery-category-host";
 import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
@@ -379,33 +379,22 @@ if (config.runtimeProfile === "landing") {
   runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
 }
 
-// Default off. When native, the image's Rust host serves the Discovery category
-// projection on a private socket, and every TypeScript path to that group (polling,
-// operations and wakes) goes through one fenced dispatcher instead (#12455).
-const discoveryCategoryHost =
-  config.discoveryCategoryHost === "native"
-    ? await startDiscoveryCategoryHost({
-        urls: {
-          catalog: config.contextDatabaseUrls.catalog,
-          discovery: config.contextDatabaseUrls.discovery,
-          control: config.controlDatabaseUrl,
-        },
-        logger,
-      })
-    : null;
-let discoveryCategoryDispatch: ReturnType<typeof createDiscoveryCategoryDispatch> | undefined;
-if (discoveryCategoryHost) {
-  try {
-    discoveryCategoryDispatch = createDiscoveryCategoryDispatch({
-      projectionGroups: runtime.projectionGroups,
-      host: discoveryCategoryHost,
-      control: pools.control,
-    });
-  } catch (error) {
-    await discoveryCategoryHost.stop();
-    throw error;
-  }
-}
+const discoveryCategory = await startDiscoveryCategoryNative({
+  // Default off. When native, the image's Rust host serves the Discovery category
+  // projection on a private socket, and every TypeScript path to that group
+  // (polling, operations and wakes) goes through one fenced dispatcher (#12455).
+  mode: config.discoveryCategoryHost,
+  projectionGroups: runtime.projectionGroups,
+  urls: {
+    catalog: config.contextDatabaseUrls.catalog,
+    discovery: config.contextDatabaseUrls.discovery,
+    control: config.controlDatabaseUrl,
+  },
+  control: pools.control,
+  logger,
+});
+const discoveryCategoryDispatch = discoveryCategory?.dispatch;
+const discoveryCategoryHost = discoveryCategory?.host;
 const projectionRunners = collectWorkerRunners(runtime, {
   ...(discoveryCategoryDispatch ? { dispatch: discoveryCategoryDispatch } : {}),
   workSignalStore,

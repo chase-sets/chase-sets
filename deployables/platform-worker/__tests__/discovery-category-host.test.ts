@@ -15,6 +15,7 @@ import {
   createDiscoveryCategoryDispatch,
   readDeployedCategoryHostBuild,
   startDiscoveryCategoryHost,
+  startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
 
 const url = (role: string, db: string, host = "private-db.example.ondigitalocean.com:25060") =>
@@ -205,6 +206,31 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     expect(children).toHaveLength(1);
+  });
+
+  it("starts nothing when off and stops the host when the dispatcher is refused", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const control = { query: async () => ({ rows: [] }) } as never;
+    const launch = { spawnProcess, socketRoot: root, buildFile: await buildFile(root) };
+    await expect(
+      startDiscoveryCategoryNative({ mode: "off", projectionGroups: [], urls, control, logger, launch }),
+    ).resolves.toBeNull();
+    expect(children).toHaveLength(0);
+
+    const starting = startDiscoveryCategoryNative({
+      mode: "native",
+      projectionGroups: [],
+      urls,
+      control,
+      logger,
+      launch,
+    });
+    await waitFor(() => children.length === 1 && children[0]!.signals.length === 1, 5_000);
+    expect(children[0]!.signals).toEqual(["SIGTERM"]);
+    children[0]!.exit(0);
+    await expect(starting).rejects.toThrow("Unverified projection dispatch");
+    expect((await promisify(readdir)(root)).filter((name) => name !== "build")).toEqual([]);
   });
 
   it("refuses to start without a deployed build or with unusable bindings", async () => {
