@@ -13,6 +13,8 @@ import { buildScenarioSeedJobManifest } from "./platform-kubernetes-deployment.m
 
 const stagingGroup = "platform-deploy-staging";
 const CONNECTION_LEDGER_PATH = "docs/architecture/push-wake-connection-budget.md";
+// A killed pod still takes a few seconds to leave the pod list.
+const QUIESCE_POD_REMOVAL_MARGIN_SECONDS = 15;
 
 /** The ledger row that records the named staging allowance; the envelope trusts no other source. */
 export function pendingRegistrationLockAllowanceLedgerRow(allowance = AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE) {
@@ -133,14 +135,31 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
         "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
       ) &&
       categoryHostSource.includes("logger: input.logger, admission });") &&
-      categoryHostSource.includes("const end = await admission.start(() => Date.now() >= deadline);") &&
+      categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
+      // Every mode waits, so a rollout that turns the host off stays inside the bound.
+      categoryHostSource.includes(
+        'return input.mode === "native" ? { mode: "native", admission, end } : { mode: "off", end };',
+      ) &&
+      categoryHostSource.includes(
+        'if (busy !== "idle" || signal.aborted || Date.now() < cooldownUntil) return false;',
+      ) &&
       categoryHostSource.includes(
         "} finally { // The first verification is over, or the host is stopped. await startup.end(); }",
       ) &&
       workerStartupSource.indexOf("await admitDiscoveryCategoryStartup(") > 0 &&
       workerStartupSource.indexOf("await admitDiscoveryCategoryStartup(") <
         workerStartupSource.indexOf("createSettlementBootstrapPool(config)") &&
-      workerStartupSource.includes("startup: discoveryCategoryStartup,"),
+      workerStartupSource.includes("startup: discoveryCategoryStartup,") &&
+      /\}\s*catch \(error\) \{\s*\/\/[^\n]*\n\s*await discoveryCategoryStartup\.end\(\);\s*throw error;\s*\}/u.test(
+        workerStartupSource,
+      ),
+    // Kubernetes' default when a component sets none.
+    workerTerminationGraceSeconds: stagingWorker.terminationGracePeriodSeconds ?? 30,
+    productionWorkerTerminationGraceSeconds: values.components["platform-worker"].terminationGracePeriodSeconds ?? 30,
+    bootstrapQuiesceTimeoutSeconds: Number(bootstrap.job?.quiesce?.timeoutSeconds),
+    scenarioQuiesceTimeoutSeconds: Number(
+      seedEnv.find((entry) => entry.name === "CHASE_SETS_QUIESCE_TIMEOUT_SECONDS")?.value,
+    ),
     scenarioRestoresWorkers: seedEnv.some(
       (entry) => entry.name === "CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS" && entry.value === "true",
     ),
@@ -271,10 +290,44 @@ export function enforceStagingConnectionEnvelope(input) {
       "The native Discovery category host needs one fleet-wide admission for its direct sessions, held by each starting worker across its Settlement bootstrap pool and the host's first verification.",
     );
   }
+  if (
+    ![
+      input.workerTerminationGraceSeconds,
+      input.productionWorkerTerminationGraceSeconds,
+      input.bootstrapQuiesceTimeoutSeconds,
+      input.scenarioQuiesceTimeoutSeconds,
+    ].every((seconds) => Number.isInteger(seconds) && seconds > 0)
+  ) {
+    throw new Error("Staging worker termination grace and quiesce timeouts must be positive whole seconds.");
+  }
   // One admitted holder across the fleet: a host pass (three sessions) or a starting
-  // worker's direct Settlement bootstrap session. Workers are quiesced in bootstrap
+  // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
   // and advisory phases.
-  const categoryHost = input.nativeCategoryHost ? 3 : 0;
+  const categoryHost = input.nativeCategoryHost ? Math.max(3, input.workerSettlementBootstrapPoolMax) : 0;
+  // A quiesce stops waiting for pods at its timeout and starts its Job anyway. If
+  // that can come before a draining worker's grace ends, the Job can run beside the
+  // old generation's listener relays and its admitted host pass.
+  const drainOverlap = (quiesceTimeoutSeconds, graceSeconds, overlap) =>
+    quiesceTimeoutSeconds >= graceSeconds + QUIESCE_POD_REMOVAL_MARGIN_SECONDS ? 0 : overlap;
+  const drains = {
+    advisory: drainOverlap(
+      input.scenarioQuiesceTimeoutSeconds,
+      input.workerTerminationGraceSeconds,
+      input.relays + categoryHost,
+    ),
+    bootstrap: drainOverlap(
+      input.bootstrapQuiesceTimeoutSeconds,
+      input.workerTerminationGraceSeconds,
+      input.relays + categoryHost,
+    ),
+  };
+  const productionDrains = {
+    bootstrap: drainOverlap(
+      input.bootstrapQuiesceTimeoutSeconds,
+      input.productionWorkerTerminationGraceSeconds,
+      input.productionRelays,
+    ),
+  };
   const workerStarts = input.nativeCategoryHost
     ? 0
     : input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
@@ -297,8 +350,8 @@ export function enforceStagingConnectionEnvelope(input) {
     steady: baseline,
     rolling: input.pooled + 2 * input.relays + 2 * input.waiters + categoryHost + workerStarts,
     representative: baseline + seed + workerStarts,
-    advisory: input.pooled + input.waiters + bootstrap,
-    bootstrap: input.pooled + input.waiters + bootstrap,
+    advisory: input.pooled + input.waiters + bootstrap + drains.advisory,
+    bootstrap: input.pooled + input.waiters + bootstrap + drains.bootstrap,
   };
   // Only a rollout runs two API generations; every other phase runs the steady API replicas.
   const phases = Object.fromEntries(
@@ -314,7 +367,7 @@ export function enforceStagingConnectionEnvelope(input) {
       2 * input.productionRelays +
       2 * input.productionWaiters +
       input.productionWorkerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax,
-    bootstrap: input.productionPooled + input.productionWaiters + bootstrap,
+    bootstrap: input.productionPooled + input.productionWaiters + bootstrap + productionDrains.bootstrap,
   };
   const productionPhases = Object.fromEntries(
     Object.entries(nonLockProductionPhases).map(([phase, total]) => [
@@ -358,6 +411,8 @@ export function enforceStagingConnectionEnvelope(input) {
     bootstrap,
     seed,
     categoryHost,
+    drains,
+    productionDrains,
     workerSettlementBootstrapPoolMax: input.workerSettlementBootstrapPoolMax,
     workerMaxConcurrentStarts: input.workerMaxConcurrentStarts,
     productionWorkerMaxConcurrentStarts: input.productionWorkerMaxConcurrentStarts,

@@ -87,6 +87,7 @@ async function nativeStartup() {
     mode: "native",
     control: {} as never,
     ownerId: "worker-a",
+    logger,
     leases: port,
   });
   return { calls, startup };
@@ -378,6 +379,9 @@ describe("Discovery category host admission", () => {
       expect(calls).toEqual([acquire, "renew"]);
       await vi.advanceTimersByTimeAsync(30_000);
       expect(calls).toEqual([acquire, "renew", "release 1"]);
+      // Then the usual pause after this worker's own pass.
+      await expect(failing.run("fp", live())).resolves.toEqual({ kind: "contended" });
+      await vi.advanceTimersByTimeAsync(5_000);
       await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
       expect(sent).toBe(2);
     } finally {
@@ -437,6 +441,43 @@ describe("Discovery category host admission", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("leaves the admission free after its own pass so a waiting start can take it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, port } = leases();
+      const admission = createHostAdmission(port, "worker-a", { cooldownMs: 5_000 });
+      let sent = 0;
+      const admitted = admittedHostPort(
+        socket(async () => ++sent),
+        admission,
+      );
+      await expect(admitted.run("fp", live())).resolves.toBe(1);
+      // A back-to-back pass is refused without touching the lease or the host.
+      await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
+      expect(sent).toBe(1);
+      expect(calls).toEqual([acquire, "release 1"]);
+      // A start is not held back by the pause.
+      const end = await admission.start(() => false);
+      expect(end).not.toBeNull();
+      await end!();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(admitted.run("fp", live())).resolves.toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not pause after a pass cancelled before its request was sent", async () => {
+    const { port } = leases();
+    const admission = createHostAdmission(port, "worker-a", { cooldownMs: 60_000 });
+    const controller = new AbortController();
+    let sent = 0;
+    const work = admission.pass(controller.signal, async () => ++sent);
+    controller.abort();
+    await expect(work).rejects.toThrow("cancelled");
+    await expect(admission.pass(live(), async () => ++sent)).resolves.toEqual({ admitted: true, value: 1 });
+  });
+
   it("admits a restart's verification only when no pass holds the admission, and refuses passes meanwhile", async () => {
     let free = false;
     const { calls, port } = leases({ acquire: () => free });
@@ -465,12 +506,71 @@ describe("Discovery category host admission", () => {
     await expect(admission.start(() => stopping)).resolves.toBeNull();
   });
 
-  it("takes no admission at startup when the host is off", async () => {
+  it("holds startup with the host off too, and ends that hold once the worker is past its bootstrap", async () => {
     const { calls, port } = startupLeases();
+    const startup = await admitDiscoveryCategoryStartup({
+      mode: "off",
+      control: {} as never,
+      ownerId: "worker-a",
+      logger,
+      leases: port,
+    });
+    expect(startup.mode).toBe("off");
+    expect(calls).toEqual(["acquire"]);
     await expect(
-      admitDiscoveryCategoryStartup({ mode: "off", control: {} as never, ownerId: "worker-a", leases: port }),
-    ).resolves.toEqual({ mode: "off" });
-    expect(calls).toEqual([]);
+      startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [],
+        urls,
+        control: {} as never,
+        logger,
+      }),
+    ).resolves.toEqual({ state: "off" });
+    expect(calls).toEqual(["acquire", "release 1"]);
+    // Ending again (a later startup failure) releases nothing more.
+    await startup.end();
+    expect(calls).toEqual(["acquire", "release 1"]);
+  });
+
+  it("starts a worker with the host off when not admitted by the deadline, and says so", async () => {
+    const { port } = startupLeases(() => false);
+    const warnings: unknown[][] = [];
+    const startup = await admitDiscoveryCategoryStartup({
+      mode: "off",
+      control: {} as never,
+      ownerId: "worker-a",
+      logger: { ...logger, warn: (...args: unknown[]) => void warnings.push(args) },
+      leases: port,
+      deadlineMs: 30,
+      retryMs: 10,
+      uptimeMs: (() => {
+        const started = Date.now();
+        return () => Date.now() - started;
+      })(),
+    });
+    expect(startup.mode).toBe("off");
+    await startup.end();
+    expect(warnings).toEqual([
+      [expect.any(String), expect.objectContaining({ type: "discovery-category-host.startup_unadmitted" })],
+    ]);
+  });
+
+  it("measures the startup deadline from process start, not from the first attempt", async () => {
+    const { calls, port } = startupLeases(() => false);
+    await expect(
+      admitDiscoveryCategoryStartup({
+        mode: "native",
+        control: {} as never,
+        ownerId: "worker-a",
+        logger,
+        leases: port,
+        deadlineMs: 150_000,
+        retryMs: 10,
+        uptimeMs: () => 150_000,
+      }),
+    ).rejects.toThrow("not granted before the startup deadline");
+    // One attempt, then the deadline already passed.
+    expect(calls).toEqual(["acquire"]);
   });
 
   it("holds startup until admitted, refuses passes meanwhile, and ends only its own hold", async () => {
@@ -480,6 +580,7 @@ describe("Discovery category host admission", () => {
       mode: "native",
       control: {} as never,
       ownerId: "worker-a",
+      logger,
       leases: port,
       retryMs: 10,
     });
@@ -515,9 +616,14 @@ describe("Discovery category host admission", () => {
         mode: "native",
         control: {} as never,
         ownerId: "worker-a",
+        logger,
         leases: port,
         deadlineMs: 30,
         retryMs: 10,
+        uptimeMs: (() => {
+          const started = Date.now();
+          return () => Date.now() - started;
+        })(),
       }),
     ).rejects.toThrow("not granted before the startup deadline");
   });
@@ -579,7 +685,7 @@ describe("Discovery category host supervisor", () => {
     const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
     await expect(
       startDiscoveryCategoryNative({
-        startup: { mode: "off" },
+        startup: { mode: "off", end: async () => {} },
         projectionGroups: [],
         urls,
         control,
@@ -649,6 +755,32 @@ describe("Discovery category host supervisor", () => {
     expect(errors.map(([, fields]) => (fields as { stage: string }).stage)).toEqual(["host", "host"]);
     expect(JSON.stringify(errors)).not.toContain("s3cret");
   });
+
+  it("frees the startup hold when the host exits during its first boot, and leaves the restart its own", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const { calls, startup } = await nativeStartup();
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger,
+      launch: { spawnProcess, socketRoot: root, buildFile: await buildFile(root), readyTimeoutMs: 3_000 },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    children[0]!.exit(1);
+    // Its sessions are gone, so the startup hold ends now; the restart waits for its own.
+    await waitFor(() => calls.length >= 3, 5_000);
+    expect(calls.slice(0, 3)).toEqual(["acquire", "release 1", "acquire"]);
+    await waitFor(() => children.length === 2, 5_000);
+    await waitFor(() => children[1]!.signals.length > 0, 10_000);
+    children[1]!.exit(0);
+    await expect(starting).resolves.toEqual({ state: "fallback" });
+    // Ending the first boot's hold never releases the restart's.
+    expect(calls.filter((call) => call === "release 1")).toHaveLength(1);
+    expect(calls.at(-1)).toBe("release 2");
+  }, 20_000);
 
   it("falls back after stopping a host that never becomes ready", async () => {
     const root = await socketRoot();
@@ -944,6 +1076,18 @@ describe("platform-worker category host wiring", () => {
     expect(admitted).toBeGreaterThan(0);
     expect(admitted).toBeLessThan(flat.indexOf("createSettlementBootstrapPool(config)"));
     expect(flat).toContain("startup: discoveryCategoryStartup,");
+  });
+
+  it("frees the startup admission when startup fails before the host takes it over", () => {
+    const flat = mainSource.replace(/\s+/gu, " ");
+    const guarded = flat.slice(
+      flat.indexOf("await admitDiscoveryCategoryStartup("),
+      flat.indexOf("startDiscoveryCategoryNative("),
+    );
+    const failed = guarded.indexOf("} catch (error) {");
+    expect(guarded.indexOf("try {")).toBeLessThan(guarded.indexOf("createSettlementBootstrapPool(config)"));
+    expect(guarded.indexOf("constructWorkerRuntime(marketplaceLabelPostageActivation)")).toBeLessThan(failed);
+    expect(guarded.slice(failed)).toMatch(/await discoveryCategoryStartup\.end\(\); throw error; \}/u);
   });
 
   it("admits every host pass and restart through one fleet-wide admission", () => {

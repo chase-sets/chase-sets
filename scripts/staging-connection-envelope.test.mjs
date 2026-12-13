@@ -7,6 +7,13 @@ import {
   pendingRegistrationLockAllowanceLedgerRow,
 } from "./staging-connection-envelope.mjs";
 
+// The fleet before the native host: no host, and Kubernetes' default 30 s grace.
+const incumbent = () => ({
+  ...loadStagingConnectionEnvelopeInputs(),
+  nativeCategoryHost: false,
+  workerTerminationGraceSeconds: 30,
+});
+
 describe("staging aggregate direct backend envelope", () => {
   it("bounds the actual Job pools and separates rollout, seed, and quiesced bootstrap phases", () => {
     const input = loadStagingConnectionEnvelopeInputs();
@@ -22,6 +29,10 @@ describe("staging aggregate direct backend envelope", () => {
     expect(input.workerSettlementBootstrapBound).toBe(true);
     expect(input.nativeCategoryHost).toBe(true);
     expect(input.nativeCategoryHostAdmitted).toBe(true);
+    expect(input.workerTerminationGraceSeconds).toBe(180);
+    expect(input.productionWorkerTerminationGraceSeconds).toBe(30);
+    expect(input.bootstrapQuiesceTimeoutSeconds).toBe(45);
+    expect(input.scenarioQuiesceTimeoutSeconds).toBe(45);
     expect(input.bootstrapUsesFullSpanLock).toBe(true);
     expect(input.serializedGroups).toEqual([
       "platform-staging-advisory-evidence",
@@ -41,6 +52,10 @@ describe("staging aggregate direct backend envelope", () => {
       bootstrap: 22,
       seed: 26,
       categoryHost: 3,
+      // Both quiesces stop waiting before a draining worker's 180 s grace ends, so
+      // their Jobs can start beside its relays and admitted host pass.
+      drains: { advisory: 10, bootstrap: 10 },
+      productionDrains: { bootstrap: 0 },
       trigger: 75,
       limit: 94,
       workerMaxConcurrentStarts: 4,
@@ -48,9 +63,9 @@ describe("staging aggregate direct backend envelope", () => {
       allowance: "Auth pending-registration direct locks",
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
       // One admitted holder: a host pass's three sessions, or one starting worker's.
-      nonLockPhases: { steady: 58, rolling: 73, representative: 84, advisory: 70, bootstrap: 70 },
-      phases: { steady: 62, rolling: 81, representative: 88, advisory: 74, bootstrap: 74 },
-      headroom: { steady: 32, rolling: 13, representative: 6, advisory: 20, bootstrap: 20 },
+      nonLockPhases: { steady: 58, rolling: 73, representative: 84, advisory: 80, bootstrap: 80 },
+      phases: { steady: 62, rolling: 81, representative: 88, advisory: 84, bootstrap: 84 },
+      headroom: { steady: 32, rolling: 13, representative: 6, advisory: 10, bootstrap: 10 },
       rollingTriggerHeadroom: 2,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       nonLockProductionPhases: { steady: 44, rolling: 57, bootstrap: 59 },
@@ -67,7 +82,7 @@ describe("staging aggregate direct backend envelope", () => {
   });
 
   it("counts the incumbent fleet's starting workers without the native host", () => {
-    const input = { ...loadStagingConnectionEnvelopeInputs(), nativeCategoryHost: false };
+    const input = incumbent();
     expect(enforceStagingConnectionEnvelope(input)).toMatchObject({
       categoryHost: 0,
       nonLockPhases: { steady: 55, rolling: 74, representative: 85, advisory: 70, bootstrap: 70 },
@@ -81,6 +96,14 @@ describe("staging aggregate direct backend envelope", () => {
     expect(() => enforceStagingConnectionEnvelope({ ...input, nativeCategoryHostAdmitted: false })).toThrow(
       "one fleet-wide admission",
     );
+    // A starting worker's admitted Settlement bootstrap pool can be the larger holder.
+    expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 3 })).toMatchObject({
+      categoryHost: 3,
+      phases: { rolling: 81 },
+    });
+    expect(() => enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 5 })).toThrow(
+      '"rolling":83',
+    );
     // Starting workers wait for the same admission, so more of them add no direct sessions.
     expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
       nonLockPhases: { rolling: 73 },
@@ -88,9 +111,37 @@ describe("staging aggregate direct backend envelope", () => {
     });
   });
 
+  it("counts a draining worker beside any Job whose quiesce stops waiting before the worker's grace ends", () => {
+    const input = loadStagingConnectionEnvelopeInputs();
+    // 180 s grace plus 15 s for the pod to leave the list.
+    expect(
+      enforceStagingConnectionEnvelope({
+        ...input,
+        bootstrapQuiesceTimeoutSeconds: 195,
+        scenarioQuiesceTimeoutSeconds: 195,
+      }),
+    ).toMatchObject({ drains: { advisory: 0, bootstrap: 0 }, phases: { advisory: 74, bootstrap: 74 } });
+    expect(enforceStagingConnectionEnvelope({ ...input, scenarioQuiesceTimeoutSeconds: 194 })).toMatchObject({
+      drains: { advisory: 10, bootstrap: 10 },
+    });
+    // Production's 45 s quiesce covers its default 30 s grace, but not a longer one.
+    expect(enforceStagingConnectionEnvelope({ ...input, productionWorkerTerminationGraceSeconds: 31 })).toMatchObject({
+      productionDrains: { bootstrap: 7 },
+      productionPhases: { bootstrap: 68 },
+    });
+    for (const [key, value] of [
+      ["workerTerminationGraceSeconds", 0],
+      ["productionWorkerTerminationGraceSeconds", 1.5],
+      ["bootstrapQuiesceTimeoutSeconds", NaN],
+      ["scenarioQuiesceTimeoutSeconds", -1],
+    ]) {
+      expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("positive whole seconds");
+    }
+  });
+
   it("rejects an uncapped Job and lost phase exclusions rather than warning", () => {
     // Without the native host, every starting worker counts its own direct session.
-    const input = { ...loadStagingConnectionEnvelopeInputs(), nativeCategoryHost: false };
+    const input = incumbent();
     expect(() => enforceStagingConnectionEnvelope({ ...input, bootstrapPoolMax: 4, scenarioPoolMax: 4 })).toThrow(
       "exceeds its tier trigger or hard budget",
     );
@@ -146,7 +197,7 @@ describe("staging aggregate direct backend envelope", () => {
   });
 
   it("admits staging rolling demand above the trigger only through the named Auth lock allowance", () => {
-    const input = { ...loadStagingConnectionEnvelopeInputs(), nativeCategoryHost: false };
+    const input = incumbent();
     const enforce = (overrides) => () => enforceStagingConnectionEnvelope({ ...input, ...overrides });
 
     // A third lock connection per API process: 12 rolling locks exceed the allowance's 8.

@@ -360,36 +360,43 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
     },
   });
 
-// With the native category host selected, this worker's direct startup sessions
-// (its Settlement bootstrap pool, then the host's first verification) wait for
-// the fleet-wide host admission; a failed startup leaves it to expire.
+// This worker's direct startup sessions (its Settlement bootstrap pool, then a
+// native category host's first verification) wait for the fleet-wide host
+// admission, whichever host mode is selected.
 const discoveryCategoryStartup = await admitDiscoveryCategoryStartup({
   mode: config.discoveryCategoryHost,
   control: pools.control,
   ownerId: config.workerId,
+  logger,
 });
-if (config.runtimeProfile === "landing") {
-  runtime = constructWorkerRuntime();
-} else {
-  const settlementBootstrapPool = createSettlementBootstrapPool(config);
-  try {
-    await runWorkerStartupDatabaseStep("bootstrap Settlement database", () =>
-      bootstrapContextDatabase(settlementModule, settlementBootstrapPool),
-    );
-  } finally {
-    await closeContextPools({ settlementBootstrapPool });
-  }
-  const marketplaceLabelPostageActivation = await runWorkerStartupDatabaseStep(
-    "activate marketplace label postage",
-    () => activateMarketplaceLabelPostage(pools.settlement),
-  ).catch((error) => {
-    logger.error("Marketplace label postage runner activation refused.", {
-      type: "settlement.marketplace_label_postage.activation_refused",
-      error,
+try {
+  if (config.runtimeProfile === "landing") {
+    runtime = constructWorkerRuntime();
+  } else {
+    const settlementBootstrapPool = createSettlementBootstrapPool(config);
+    try {
+      await runWorkerStartupDatabaseStep("bootstrap Settlement database", () =>
+        bootstrapContextDatabase(settlementModule, settlementBootstrapPool),
+      );
+    } finally {
+      await closeContextPools({ settlementBootstrapPool });
+    }
+    const marketplaceLabelPostageActivation = await runWorkerStartupDatabaseStep(
+      "activate marketplace label postage",
+      () => activateMarketplaceLabelPostage(pools.settlement),
+    ).catch((error) => {
+      logger.error("Marketplace label postage runner activation refused.", {
+        type: "settlement.marketplace_label_postage.activation_refused",
+        error,
+      });
+      throw error;
     });
-    throw error;
-  });
-  runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
+    runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
+  }
+} catch (error) {
+  // A failed startup frees the admission now rather than at its expiry.
+  await discoveryCategoryStartup.end();
+  throw error;
 }
 
 const discoveryCategory = await startDiscoveryCategoryNative({

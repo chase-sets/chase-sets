@@ -205,8 +205,11 @@ export const doksStagingWorkerCategoryHostEnv = [
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
-// before the native host gets its own 85 s drain, so the pod's grace covers the
-// whole sequence rather than Kubernetes' 30 s default.
+// before the native host gets its own 85 s drain. The grace covers that sequence
+// in practice rather than Kubernetes' 30 s default; a worst case of every step
+// timing out runs longer and ends in SIGKILL, which the host's lease and receipt
+// fences make safe. Quiesces that stop waiting sooner start their Jobs beside the
+// draining pod, and the connection envelope counts that overlap.
 export const doksStagingWorkerTerminationGracePeriodSeconds = 180;
 
 export const doksStagingWorkerScalerAutoscaling = {

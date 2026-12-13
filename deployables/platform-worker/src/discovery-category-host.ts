@@ -408,6 +408,12 @@ export const HOST_ADMISSION_TTL_MS = 90_000;
 export const HOST_UNANSWERED_PASS_MS = 90_000;
 const HOST_ADMISSION_RENEW_MS = 10_000;
 const HOST_ADMISSION_RETRY_MS = 2_000;
+/**
+ * After its own pass, a worker leaves the admission free for longer than a
+ * waiting start's retry interval, so back-to-back passes through a backlog
+ * cannot starve a starting worker or a restart.
+ */
+export const HOST_ADMISSION_COOLDOWN_MS = 5_000;
 
 export type HostAdmission = Readonly<{
   /**
@@ -418,8 +424,9 @@ export type HostAdmission = Readonly<{
    */
   pass: <T>(signal: AbortSignal, work: () => Promise<T>) => Promise<HostAdmissionResult<T>>;
   /**
-   * Waits for admission before a supervised restart verifies its bindings, until
-   * admitted or stopping() is true. The returned function ends the hold.
+   * Waits for admission before a supervised restart verifies its bindings: one
+   * attempt, then retries until admitted or stopping() is true. The returned
+   * function ends the hold.
    */
   start: (stopping: () => boolean) => Promise<(() => Promise<void>) | null>;
   /** The host process exited, so none of its sessions remain. */
@@ -435,13 +442,22 @@ export type HostAdmissionResult<T> = Readonly<{ admitted: true; value: T }> | Re
 export function createHostAdmission(
   leases: WorkerLeasePort,
   ownerId: string,
-  options: Readonly<{ ttlMs?: number; renewIntervalMs?: number; unansweredMs?: number; retryMs?: number }> = {},
+  options: Readonly<{
+    ttlMs?: number;
+    renewIntervalMs?: number;
+    unansweredMs?: number;
+    retryMs?: number;
+    cooldownMs?: number;
+  }> = {},
 ): HostAdmission {
   const ttlMs = options.ttlMs ?? HOST_ADMISSION_TTL_MS;
   const renewIntervalMs = options.renewIntervalMs ?? HOST_ADMISSION_RENEW_MS;
   const unansweredMs = options.unansweredMs ?? HOST_UNANSWERED_PASS_MS;
   const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
+  const cooldownMs = options.cooldownMs ?? HOST_ADMISSION_COOLDOWN_MS;
   let lease: PlatformLease | null = null;
+  // This worker's next pass waits until then; starts do not.
+  let cooldownUntil = 0;
   let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
   // The host process exited while a pass was outstanding: its sessions are gone.
   let exitedDuringPass = false;
@@ -478,6 +494,7 @@ export function createHostAdmission(
     return true;
   };
   const release = async () => {
+    if (busy === "pass" || busy === "unanswered") cooldownUntil = Date.now() + cooldownMs;
     busy = "idle";
     clearTimeout(unansweredTimer);
     clearTimeout(renewTimer);
@@ -489,7 +506,7 @@ export function createHostAdmission(
   return {
     async pass<T>(signal: AbortSignal, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
       const admitted = await serial(async () => {
-        if (busy !== "idle" || signal.aborted) return false;
+        if (busy !== "idle" || signal.aborted || Date.now() < cooldownUntil) return false;
         if (!(await acquire())) return false;
         busy = "pass";
         exitedDuringPass = false;
@@ -500,9 +517,11 @@ export function createHostAdmission(
         return { admitted: false };
       }
       if (signal.aborted) {
-        // Nothing was sent, so the host holds nothing for this pass.
+        // Nothing was sent, so the host holds nothing for this pass and nothing waits.
         await serial(async () => {
-          if (busy === "pass") await release();
+          if (busy !== "pass") return;
+          busy = "idle";
+          await release();
         });
         throw new Error("Discovery category host admission cancelled.");
       }
@@ -534,7 +553,6 @@ export function createHostAdmission(
     },
     async start(stopping) {
       for (;;) {
-        if (stopping()) return null;
         const admitted = await serial(async () => {
           if (busy !== "idle") return false;
           if (!(await acquire().catch(() => false))) return false;
@@ -549,6 +567,7 @@ export function createHostAdmission(
               if (busy === "starting" && lease === mine) await release();
             });
         }
+        if (stopping()) return null;
         await new Promise((resolve) => setTimeout(resolve, retryMs));
       }
     },
@@ -583,11 +602,19 @@ export function discoveryCategoryLeaseHeld(control: PgQueryable) {
   return () => probe(runnerName);
 }
 
-/** How long a starting worker waits for admission, inside its startup probe's window. */
-export const STARTUP_ADMISSION_DEADLINE_MS = 180_000;
+/**
+ * How long after the process started a worker may still wait for admission. The
+ * startup probe allows 300 s (10 s period, 30 failures) before the HTTP listener
+ * that follows the rest of startup must answer.
+ */
+export const STARTUP_ADMISSION_DEADLINE_MS = 150_000;
 
 export type DiscoveryCategoryStartup =
-  | Readonly<{ mode: "off" }>
+  | Readonly<{
+      mode: "off";
+      /** Ends the startup hold, if one was granted; idempotent. */
+      end: () => Promise<void>;
+    }>
   | Readonly<{
       mode: "native";
       admission: HostAdmission;
@@ -596,11 +623,13 @@ export type DiscoveryCategoryStartup =
     }>;
 
 /**
- * With the native host selected, a starting worker holds the fleet-wide admission
- * from before it opens its direct Settlement bootstrap pool until its host is
- * ready or refused. The connection budget then counts one admitted holder across
- * the fleet instead of every starting worker beside a pass. A worker not admitted
- * by the deadline fails startup and restarts rather than exceed that bound.
+ * A starting worker holds the fleet-wide admission from before it opens its
+ * direct Settlement bootstrap pool until its host is ready or refused (or, with
+ * the host off, until that bootstrap is over). The connection budget then counts
+ * one admitted holder across the fleet instead of every starting worker beside a
+ * pass, including while a rollout turns the host off. A native worker not
+ * admitted by the deadline fails startup and restarts rather than exceed that
+ * bound; a worker with the host off starts anyway and logs it.
  */
 export async function admitDiscoveryCategoryStartup(
   input: Readonly<{
@@ -608,22 +637,40 @@ export async function admitDiscoveryCategoryStartup(
     control: PgQueryable;
     /** This worker's lease owner id. */
     ownerId: string;
+    logger: HostLogger;
     /** Test seams only. */
     leases?: WorkerLeasePort;
     deadlineMs?: number;
     retryMs?: number;
+    /** Milliseconds since the process started. */
+    uptimeMs?: () => number;
   }>,
 ): Promise<DiscoveryCategoryStartup> {
-  if (input.mode !== "native") return { mode: "off" };
   const admission = createHostAdmission(
     input.leases ?? createPostgresWorkerLeasePort(input.control),
     input.ownerId,
     input.retryMs === undefined ? {} : { retryMs: input.retryMs },
   );
-  const deadline = Date.now() + (input.deadlineMs ?? STARTUP_ADMISSION_DEADLINE_MS);
-  const end = await admission.start(() => Date.now() >= deadline);
-  if (!end) throw new Error("Discovery category host admission was not granted before the startup deadline.");
-  return { mode: "native", admission, end };
+  const uptimeMs = input.uptimeMs ?? (() => process.uptime() * 1_000);
+  const deadlineMs = input.deadlineMs ?? STARTUP_ADMISSION_DEADLINE_MS;
+  const startedAt = Date.now();
+  const end = await admission.start(() => uptimeMs() >= deadlineMs);
+  const waitedMs = Date.now() - startedAt;
+  if (!end) {
+    if (input.mode === "native")
+      throw new Error("Discovery category host admission was not granted before the startup deadline.");
+    input.logger.warn("Starting without the Discovery category host admission after its deadline.", {
+      type: "discovery-category-host.startup_unadmitted",
+      waitedMs,
+    });
+    return { mode: "off", end: async () => {} };
+  }
+  input.logger.info("Discovery category host admission granted for worker startup.", {
+    type: "discovery-category-host.startup_admitted",
+    mode: input.mode,
+    waitedMs,
+  });
+  return input.mode === "native" ? { mode: "native", admission, end } : { mode: "off", end };
 }
 
 /**
@@ -649,7 +696,11 @@ export async function startDiscoveryCategoryNative(
   }>,
 ): Promise<DiscoveryCategoryNative> {
   const startup = input.startup;
-  if (startup.mode !== "native") return { state: "off" };
+  if (startup.mode !== "native") {
+    // Off: the Settlement bootstrap is over and nothing else needs the hold.
+    await startup.end();
+    return { state: "off" };
+  }
   const admission = startup.admission;
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
