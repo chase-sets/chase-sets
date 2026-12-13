@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,8 +22,10 @@ export const leaseName = "projection-group:discovery.discovery-category-projecti
 export function configuration() {
   const url = process.env.DISCOVERY_CATEGORY_RUNNER_URL,
     marker = process.env.DISCOVERY_CATEGORY_RUNNER_MARKER,
-    binary = process.env.DISCOVERY_CATEGORY_RUNNER_BINARY;
-  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+    probe = process.env.DISCOVERY_CATEGORY_RUNNER_BINARY,
+    host = process.env.DISCOVERY_CATEGORY_HOST_BINARY,
+    binary = host ?? probe;
+  if ([url, marker, probe, host].every((v) => v === undefined)) return undefined;
   const u =
     url &&
     /^postgresql:\/\/category_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/category_runner_parity$/u.test(url)
@@ -33,12 +36,13 @@ export function configuration() {
     u.port === "5432" ||
     !marker ||
     !/^[a-f0-9]{64}$/u.test(marker) ||
+    (host !== undefined && probe !== undefined) ||
     !binary ||
     !isAbsolute(binary) ||
     /^[/\\]{2}/u.test(binary)
   )
     throw new Error("invalid category runner fixture");
-  return { url: u, marker, binary };
+  return { url: u, marker, binary, host: host !== undefined };
 }
 export async function setup(raw: PgTransactionalPool, marker: string) {
   const roles = ["category_source_reader", "category_target_writer", "category_lease_writer"] as const;
@@ -99,10 +103,10 @@ export async function setup(raw: PgTransactionalPool, marker: string) {
   );
   return { source, native, inc, control, otherControl, passwords, roles };
 }
-export async function withProbe(
+async function withEndpoints(
   config: NonNullable<ReturnType<typeof configuration>>,
   setupResult: Awaited<ReturnType<typeof setup>>,
-  work: (probe: (checkpoint: number, processed: number) => Promise<string>) => Promise<void>,
+  work: (dir: string, urls: string[], cert: Awaited<ReturnType<typeof createCertificates>>) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "category-runner-"));
   try {
@@ -123,64 +127,138 @@ export async function withProbe(
         }).toString();
         return u.href;
       });
-      async function probe(checkpoint: number, processed: number) {
-        const proc = spawn(config.binary, [], {
-          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
-          stdio: ["pipe", "pipe", "ignore"],
-          timeout: 55_000,
-          windowsHide: true,
-        });
-        let result = "";
-        proc.stdout.setEncoding("utf8");
-        proc.stdout.on("data", (chunk: string) => {
-          result += chunk;
-          if (result.length > 128) proc.kill();
-        });
-        const done = new Promise<boolean>((resolve) => {
-          proc.once("error", () => resolve(false));
-          proc.once("close", (code) => resolve(code === 0));
-        });
-        proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(
-          JSON.stringify({
-            catalog: urls[0],
-            discovery: urls[1],
-            control: urls[2],
-            marker: config.marker,
-            checkpoint,
-            processed,
-          }),
-        );
-        if (!(await done)) throw new Error("category runner exited without receipt");
-        const receipt: unknown = JSON.parse(result);
-        if (
-          typeof receipt !== "string" ||
-          ![
-            "matched",
-            "page refused",
-            "cursor refused",
-            "generation refused",
-            "identity refused",
-            "pass refused",
-            "contended",
-            "lease lost",
-            "drain unconfirmed",
-            "mismatch",
-          ].includes(receipt)
-        )
-          throw new Error("invalid runner receipt");
-        return receipt;
-      }
-      await copyFile(cert.caB, fixtureCaPath(dir));
-      expect(await probe(0, 0)).toBe("pass refused");
-      await copyFile(cert.caA, fixtureCaPath(dir));
-      await work(probe);
+      await work(dir, urls, cert);
     } finally {
       await proxy.close();
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+export async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  setupResult: Awaited<ReturnType<typeof setup>>,
+  work: (probe: (checkpoint: number, processed: number) => Promise<string>) => Promise<void>,
+) {
+  await withEndpoints(config, setupResult, async (dir, urls, cert) => {
+    async function probe(checkpoint: number, processed: number) {
+      const proc = spawn(config.binary, [], {
+        env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+        stdio: ["pipe", "pipe", "ignore"],
+        timeout: 55_000,
+        windowsHide: true,
+      });
+      let result = "";
+      proc.stdout.setEncoding("utf8");
+      proc.stdout.on("data", (chunk: string) => {
+        result += chunk;
+        if (result.length > 128) proc.kill();
+      });
+      const done = new Promise<boolean>((resolve) => {
+        proc.once("error", () => resolve(false));
+        proc.once("close", (code) => resolve(code === 0));
+      });
+      proc.stdin.on("error", () => proc.kill());
+      proc.stdin.end(
+        JSON.stringify({
+          catalog: urls[0],
+          discovery: urls[1],
+          control: urls[2],
+          marker: config.marker,
+          checkpoint,
+          processed,
+        }),
+      );
+      if (!(await done)) throw new Error("category runner exited without receipt");
+      const receipt: unknown = JSON.parse(result);
+      if (
+        typeof receipt !== "string" ||
+        ![
+          "matched",
+          "page refused",
+          "cursor refused",
+          "generation refused",
+          "identity refused",
+          "pass refused",
+          "contended",
+          "lease lost",
+          "drain unconfirmed",
+          "mismatch",
+        ].includes(receipt)
+      )
+        throw new Error("invalid runner receipt");
+      return receipt;
+    }
+    await copyFile(cert.caB, fixtureCaPath(dir));
+    expect(await probe(0, 0)).toBe("pass refused");
+    await copyFile(cert.caA, fixtureCaPath(dir));
+    await work(probe);
+  });
+}
+
+function request(path: string, frame: string) {
+  return new Promise<string>((resolve, reject) => {
+    const peer = createConnection(path);
+    let response = "";
+    peer.setEncoding("utf8");
+    peer.setTimeout(80_000, () => peer.destroy(new Error("host timeout")));
+    peer.on("error", () => reject(new Error("category host unavailable")));
+    peer.on("data", (chunk: string) => {
+      response += chunk;
+      if (response.length > 192) peer.destroy(new Error("oversize receipt"));
+    });
+    peer.on("end", () => resolve(response));
+    peer.end(frame);
+  });
+}
+
+export async function withCategoryHost(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  fixture: Awaited<ReturnType<typeof setup>>,
+  work: (run: () => Promise<string>) => Promise<void>,
+) {
+  await withEndpoints(config, fixture, async (dir, urls) => {
+    const socket = join(dir, "host.sock");
+    const env: NodeJS.ProcessEnv = {
+      GITHUB_ACTIONS: "true",
+      RUNNER_TEMP: dir,
+      DISCOVERY_CATEGORY_SOCKET: socket,
+      DISCOVERY_CATEGORY_MARKER: config.marker,
+    };
+    for (const [i, group] of ["CATALOG", "DISCOVERY", "CONTROL"].entries()) {
+      const prefix = "DISCOVERY_CATEGORY_" + group;
+      env[prefix + "_URL"] = urls[i];
+      env[prefix + "_ROLE"] = fixture.roles[i];
+      env[prefix + "_DATABASE"] = name;
+      env[prefix + "_SCHEMA"] = ["category_events", "category_native", "category_control"][i];
+    }
+    const child = spawn(config.binary, [], { env, stdio: "ignore" });
+    const done = new Promise<boolean>((resolve) => {
+      child.once("error", () => resolve(false));
+      child.once("close", (code) => resolve(code === 0));
+    });
+    try {
+      const deadline = Date.now() + 52_000;
+      while (!(await stat(socket).catch(() => undefined))?.isSocket()) {
+        if (Date.now() >= deadline || child.exitCode !== null || !child.pid)
+          throw new Error("category host did not start");
+        await delay(25);
+      }
+      expect(await request(socket, "live\n")).toBe("live\n");
+      expect(await request(socket, "ready\n")).toBe("ready\n");
+      await work(() => request(socket, "category.run\n"));
+    } finally {
+      child.kill("SIGTERM");
+      const limit = setTimeout(() => child.kill("SIGKILL"), 85_000);
+      try {
+        expect(await done).toBe(true);
+        await expect(stat(socket)).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        clearTimeout(limit);
+      }
+    }
+  });
 }
 export async function leased<T>(control: PgQueryable, work: (context: ProjectionRunContext) => Promise<T>) {
   const result = await tryRunWithRenewedLease(

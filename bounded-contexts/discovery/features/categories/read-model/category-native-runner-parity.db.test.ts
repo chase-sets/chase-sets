@@ -29,6 +29,7 @@ import {
   configuration,
   setup,
   withProbe,
+  withCategoryHost,
   leased,
   token,
   checkpoint,
@@ -39,7 +40,86 @@ import {
 } from "./category-native-runner-parity.test-support";
 
 const config = configuration();
-it.skipIf(!config)(
+it.skipIf(!config?.host)(
+  "hands the category checkpoint from the socket host to the incumbent and back with increasing receipt fences",
+  async () => {
+    if (!config?.host) throw new Error("missing category host fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker);
+      const { source, native, inc, control, otherControl } = fixture;
+      const store = createPostgresEventStore({ pool: source });
+      const context = {
+        tenantId: "tnt_category_fixture",
+        audit: { performedByUserId: "usr_fixture", forAccountId: "acc_fixture" },
+      } as EventStoreContext;
+      const targets = [
+        [native, control],
+        [inc, otherControl],
+      ] as const;
+      for (const [db, lease] of targets)
+        await leased(lease, (ctx) => rebuildProjectionGroup(fixtureRunner(db, source).group, ctx));
+      const ts = (db: PgTransactionalPool, lease: PgQueryable) =>
+        leased(lease, (ctx) => fixtureRunner(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
+      async function append(streamId: string, eventType: string, payload: JsonObject) {
+        const [fact] = await store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context,
+          events: [{ eventType: "catalog." + eventType, payload }],
+        });
+        return String(fact!.globalPosition);
+      }
+      async function compare(position: string, owner: string, fence: bigint) {
+        await ts(inc, otherControl);
+        expect(await checkpoint(native)).toEqual({ pos: position, marker: position, owner, token: String(fence) });
+        expect(await checkpoint(inc)).toMatchObject({ pos: position, marker: position });
+        expect(await data(native)).toEqual(await data(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        await untouched(native);
+      }
+      await withCategoryHost(config, fixture, async (run) => {
+        await leased(control, async () => {
+          expect(await run()).toBe("contended\n");
+        });
+        const receipt = async (position: string, processed: number) => {
+          const match = /^applied (native-category-[a-f0-9]{32}) ([1-9]\d*) (\d+) (\d+)\n$/u.exec(await run());
+          if (!match) throw new Error("expected fenced category receipt");
+          const fence = BigInt(match[2]!);
+          expect(match[3]).toBe(position);
+          expect(match[4]).toBe(String(processed));
+          expect(fence).toBe(await token(control));
+          await compare(position, match[1]!, fence);
+          return { owner: match[1]!, fence };
+        };
+        await append(category(parent), "category.created", { categoryId: parent, ...fields("parent", null) });
+        const first = await receipt(await append(itemStream, "catalog-item.created", { itemId: item }), 2);
+        const middle = await append(itemStream, "catalog-item.category-assigned", { categoryId: parent });
+        const incumbent = await leased(control, async (ctx) => {
+          if (!ctx.fencingToken || ctx.ownerId !== "category-incumbent") throw new Error("missing incumbent fence");
+          const result = await fixtureRunner(native, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true });
+          expect(result.processed).toBe(1);
+          return BigInt(ctx.fencingToken);
+        });
+        expect(incumbent).toBe(await token(control));
+        expect(incumbent).toBeGreaterThan(first.fence);
+        await compare(middle, "category-incumbent", incumbent);
+        const last = await receipt(
+          await append(itemStream, "catalog-item.category-assigned", { categoryId: parent }),
+          1,
+        );
+        expect(last.owner).toBe(first.owner);
+        expect(last.fence).toBeGreaterThan(incumbent);
+        expect((await data(native)).items[0]?.category_ids).toEqual([parent, parent]);
+      });
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  180_000,
+);
+
+it.skipIf(!config || config.host)(
   "replays stored Catalog category facts natively and hands the leased checkpoint back in both directions",
   async () => {
     if (!config) throw new Error("missing category fixture");

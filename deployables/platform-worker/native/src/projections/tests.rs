@@ -1,0 +1,280 @@
+use super::*;
+use std::cell::Cell;
+use tokio::sync::Notify;
+
+#[test]
+fn require_three_distinct_complete_identities() {
+    let input = |s: &str| {
+        if s == "DISCOVERY_CATEGORY_SOCKET" {
+            return Some("/private/test.sock".into());
+        }
+        let (group, key) = s.strip_prefix("DISCOVERY_CATEGORY_")?.split_once('_')?;
+        let name = group.to_ascii_lowercase();
+        Some(match key {
+            "URL" => format!("postgresql://{name}:fixture@localhost:5433/test"),
+            "ROLE" | "SCHEMA" => name,
+            "DATABASE" => "test".into(),
+            _ => return None,
+        })
+    };
+    assert!(config::Config::load(input).is_some());
+    for key in ["URL", "ROLE", "DATABASE", "SCHEMA"] {
+        let omitted = format!("DISCOVERY_CATEGORY_CONTROL_{key}");
+        assert!(config::Config::load(|s| input(s).filter(|_| s != omitted)).is_none());
+    }
+    for (field, value) in [
+        ("CONTROL_SCHEMA", "discovery"),
+        ("CONTROL_DATABASE", "wrong"),
+        ("CATALOG_ROLE", "wrong"),
+        ("DISCOVERY_SCHEMA", "pg_catalog"),
+        ("SOCKET", "relative.sock"),
+        ("MARKER", ""),
+    ] {
+        assert!(
+            config::Config::load(|s| if s == format!("DISCOVERY_CATEGORY_{field}") {
+                Some(value.into())
+            } else {
+                input(s)
+            })
+            .is_none()
+        );
+    }
+    assert!(config::Config::load(|s| input(&s.replace("CONTROL", "CATALOG"))).is_none());
+}
+
+async fn send(mut stream: UnixStream, frame: &str) -> String {
+    stream.write_all(frame.as_bytes()).await.unwrap();
+    stream.shutdown().await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+#[tokio::test]
+async fn probes_and_refusals_never_dispatch() {
+    for (frame, expected) in [
+        ("live\n", "live\n"),
+        ("ready\n", "ready\n"),
+        ("", "refused\n"),
+        ("search.run\n", "refused\n"),
+        ("category.run", "refused\n"),
+        ("category.run\nX", "refused\n"),
+        ("category.run\0", "refused\n"),
+    ] {
+        let (a, b) = UnixStream::pair().unwrap();
+        let (response, dispatch) = tokio::join!(send(a, frame), request(b));
+        assert_eq!(response, expected);
+        assert!(dispatch.is_none());
+    }
+}
+
+#[test]
+fn contention_has_no_applied_receipt() {
+    assert_eq!(reply(Ok(None)), "contended\n");
+}
+
+#[tokio::test]
+async fn socket_requires_a_private_owned_directory_and_enforces_owner_only_mode() {
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+    let dir = std::env::temp_dir().join(format!("category-private-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let path = dir.join("worker.sock");
+    assert!(private_directory(&path, effective_uid() ^ 1).is_err());
+    symlink(&dir, dir.join("alias")).unwrap();
+    assert!(bind_private(&dir.join("alias/worker.sock")).is_err());
+    fs::remove_file(dir.join("alias")).unwrap();
+    for mode in [0o770, 0o707] {
+        fs::set_permissions(&dir, Permissions::from_mode(mode)).unwrap();
+        assert!(bind_private(&path).is_err());
+        assert!(!path.exists());
+    }
+    fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
+    let (_listener, bound) = bind_private(&path).unwrap();
+    assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o7777, 0o600);
+    assert!(bind_private(&path).is_err());
+    remove_bound(&path, &bound).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shutdown {
+    AfterReplies,
+    DuringPass,
+    OnCompletion,
+}
+
+async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option<Error>) {
+    let path = std::env::temp_dir().join(format!("category-{name}-{}.sock", std::process::id()));
+    let listener = UnixListener::bind(&path).unwrap();
+    let starts = Cell::new(0);
+    let admitted = Notify::new();
+    let started = Notify::new();
+    let release = Notify::new();
+    let stop = Notify::new();
+    let stopping = Notify::new();
+    let run = || {
+        let pass = starts.get() + 1;
+        starts.set(pass);
+        let started = &started;
+        let release = &release;
+        let stop = &stop;
+        async move {
+            if pass == 1 {
+                started.notify_one();
+                release.notified().await;
+                if shutdown == Shutdown::OnCompletion {
+                    // Shutdown is ready on the next select, before the promoted
+                    // group has had a chance to poll its pass.
+                    stop.notify_one();
+                }
+                if let Some(error) = error {
+                    return Err(error);
+                }
+            }
+            Ok(Some(Applied {
+                owner_id: "test".into(),
+                fencing_token: pass,
+                checkpoint: pass * 10,
+                processed: 1,
+            }))
+        }
+    };
+    let server = serve(
+        listener,
+        run,
+        async {
+            stop.notified().await;
+            stopping.notify_one();
+        },
+        &admitted,
+    );
+    let client = async {
+        let first = tokio::spawn(send(
+            UnixStream::connect(&path).await.unwrap(),
+            "category.run\n",
+        ));
+        admitted.notified().await;
+        started.notified().await;
+        let mut queued = Vec::new();
+        for _ in 0..count {
+            let stream = UnixStream::connect(&path).await.unwrap();
+            queued.push(tokio::spawn(send(stream, "category.run\n")));
+            // A completed socket write alone doesn't prove admission to the group.
+            admitted.notified().await;
+        }
+        let before_release = starts.get();
+        if shutdown == Shutdown::DuringPass {
+            stop.notify_one();
+            stopping.notified().await;
+        }
+        release.notify_one();
+        let first = first.await.unwrap();
+        let mut replies = Vec::new();
+        for task in queued {
+            replies.push(task.await.unwrap());
+        }
+        stop.notify_one();
+        (before_release, first, replies)
+    };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client)
+    })
+    .await;
+    std::fs::remove_file(path).unwrap();
+    let (done, (before_release, first, replies)) = result.unwrap();
+    assert_eq!(done.is_err(), error.is_some());
+    assert_eq!(before_release, 1);
+    assert_eq!(
+        first,
+        if error.is_some() {
+            "failed\n"
+        } else {
+            "applied test 1 10 1\n"
+        }
+    );
+    let follow_up = shutdown == Shutdown::AfterReplies && error.is_none();
+    let expected = if follow_up {
+        "applied test 2 20 1\n"
+    } else {
+        "failed\n"
+    };
+    assert_eq!(replies, vec![expected; count]);
+    assert_eq!(starts.get(), if follow_up { 2 } else { 1 });
+}
+
+#[tokio::test]
+async fn mid_flight_request_gets_the_next_pass_receipt() {
+    overlapping("later", 1, Shutdown::AfterReplies, None).await;
+}
+
+#[tokio::test]
+async fn mid_flight_requests_share_exactly_one_follow_up() {
+    overlapping("group", 4, Shutdown::AfterReplies, None).await;
+}
+
+#[tokio::test]
+async fn shutdown_fails_the_queued_group_without_starting_it() {
+    overlapping("stop", 2, Shutdown::DuringPass, None).await;
+}
+
+#[tokio::test]
+async fn shutdown_before_first_poll_fails_the_scheduled_group() {
+    overlapping("scheduled", 2, Shutdown::OnCompletion, None).await;
+}
+
+#[tokio::test]
+async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
+    overlapping("drain", 2, Shutdown::AfterReplies, Some(Error::Drain)).await;
+    overlapping("lease", 2, Shutdown::AfterReplies, Some(Error::Lease)).await;
+}
+
+#[tokio::test]
+async fn stop_drains_and_delivers_the_acquired_receipt() {
+    let admitted = Notify::new();
+    let path = std::env::temp_dir().join(format!("category-test-{}.sock", std::process::id()));
+    let listener = UnixListener::bind(&path).unwrap();
+    let started = Notify::new();
+    let release = Notify::new();
+    let stop = Notify::new();
+    let stopping = Notify::new();
+    let server = serve(
+        listener,
+        || async {
+            started.notify_one();
+            release.notified().await;
+            Ok(Some(Applied {
+                owner_id: "native-category-test".into(),
+                fencing_token: i64::MAX,
+                checkpoint: 42,
+                processed: 1,
+            }))
+        },
+        async {
+            stop.notified().await;
+            stopping.notify_one();
+        },
+        &admitted,
+    );
+    let client = async { send(UnixStream::connect(&path).await.unwrap(), "category.run\n").await };
+    let terminate = async {
+        started.notified().await;
+        assert_eq!(
+            send(UnixStream::connect(&path).await.unwrap(), "live\n").await,
+            "live\n"
+        );
+        stop.notify_one();
+        stopping.notified().await;
+        release.notify_one();
+    };
+    let result = timeout(Duration::from_secs(5), async {
+        tokio::join!(server, client, terminate)
+    })
+    .await;
+    std::fs::remove_file(path).unwrap();
+    let (done, response, ()) = result.unwrap();
+    assert_eq!(done, Ok(()));
+    assert_eq!(
+        response,
+        "applied native-category-test 9223372036854775807 42 1\n"
+    );
+}

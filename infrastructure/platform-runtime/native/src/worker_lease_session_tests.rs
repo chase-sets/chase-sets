@@ -179,6 +179,54 @@ fn slow_lease_replies_do_not_defer_the_next_renewal() {
 }
 
 #[test]
+fn drained_work_cannot_mask_an_outstanding_renewal() {
+    for (at, renewal, stop) in [
+        (11, Ok(1), WorkerLeaseStop::WorkFinished),
+        (11, Ok(0), WorkerLeaseStop::RenewalLost),
+        (31, Ok(0), WorkerLeaseStop::RenewalLost),
+        (31, Ok(1), WorkerLeaseStop::RenewalLost),
+        (
+            11,
+            Err("lost reply"),
+            WorkerLeaseStop::RenewalError("lost reply"),
+        ),
+    ] {
+        let store = Store {
+            renewal: Cell::new(None),
+            ..Store::default()
+        };
+        let now = Cell::new(0);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut session = pin!(run_worker_lease_session(
+            &store,
+            request(),
+            10,
+            || now.get(),
+            |delay| timer(&now, delay),
+            pending(),
+            async |_| {
+                timer(&now, 10).await;
+                WorkerLeaseWork::Drained(42)
+            },
+        ));
+        assert!(session.as_mut().poll(&mut cx).is_pending());
+        now.set(10);
+        assert!(session.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(store.steps.borrow().last(), Some(&"renew"));
+        now.set(at);
+        store.renewal.set(Some(renewal));
+        assert_eq!(
+            session.as_mut().poll(&mut cx),
+            Poll::Ready(Ok(WorkerLeaseSession::Held {
+                stop,
+                work: Some(42),
+                release: WorkerLeaseRelease::Attempted(Ok(())),
+            }))
+        );
+    }
+}
+
+#[test]
 fn pre_stopped_and_contended_workers_never_run_or_release() {
     let store = Store {
         contended: true,

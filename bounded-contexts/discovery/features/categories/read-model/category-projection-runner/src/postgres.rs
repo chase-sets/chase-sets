@@ -1,6 +1,6 @@
 use crate::{REPLAY, envelope::plan};
 use chase_sets_discovery_category_projection::apply::{Bind, apply};
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, Receipt};
+pub use chase_sets_projection_runner::postgres::{Applied, Endpoint, Error, Receipt};
 use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection},
@@ -14,17 +14,22 @@ pub struct Endpoints<'a> {
     pub control: Endpoint<'a>,
 }
 
-pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
-    postgres::run_once(
-        Category,
-        postgres::Endpoints {
+impl<'a> From<Endpoints<'a>> for postgres::Endpoints<'a> {
+    fn from(endpoints: Endpoints<'a>) -> Self {
+        Self {
             source: endpoints.catalog,
             target: endpoints.discovery,
             control: endpoints.control,
-        },
-        owner,
-    )
-    .await
+        }
+    }
+}
+
+pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
+    postgres::run_once(Category, endpoints.into(), owner).await
+}
+
+pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
+    postgres::run_fenced(Category, endpoints.into(), owner).await
 }
 
 struct Category;
