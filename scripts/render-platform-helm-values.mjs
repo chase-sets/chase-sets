@@ -165,7 +165,10 @@ export const doksStagingWorkerAutoscaling = {
   // shared work-signal database are intentionally not part of the estate.
   enabled: false,
   minReplicaCount: 1,
-  maxReplicaCount: 4,
+  // Two, as production allows: every starting worker counts one direct session
+  // in the staging connection envelope, and the native category host's admitted
+  // pass needs three more under the rolling-deploy trigger.
+  maxReplicaCount: 2,
   pollingInterval: 15,
   cooldownPeriod: 300,
   triggers: [
@@ -190,6 +193,21 @@ export const doksStagingWorkerScalerEnv = [
     secretKey: platformWorkSignalScalerDatabaseUrlKey,
   },
 ];
+
+// Staging runs the Discovery category projection on the native Rust host. The
+// host reaches its three databases on direct app-role sessions, never the pooled
+// query URLs, and one fleet-wide admission bounds them to one pass at a time.
+export const doksStagingWorkerCategoryHostEnv = [
+  { name: "WORKER_DISCOVERY_CATEGORY_HOST", value: "native" },
+  ...["BOOTSTRAP_DATABASE_URL_CATALOG", "BOOTSTRAP_DATABASE_URL_DISCOVERY", "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL"].map(
+    (name) => ({ name, secret: true, secretKey: name }),
+  ),
+];
+
+// The worker drains its relay, push dispatcher, runner loops and dispatch pump
+// before the native host gets its own 85 s drain, so the pod's grace covers the
+// whole sequence rather than Kubernetes' 30 s default.
+export const doksStagingWorkerTerminationGracePeriodSeconds = 180;
 
 export const doksStagingWorkerScalerAutoscaling = {
   ...doksStagingWorkerAutoscaling,
@@ -405,9 +423,13 @@ export function buildPlatformHelmValues(options = {}) {
       ...components["platform-worker"],
       env: [
         ...(components["platform-worker"].env ?? []).filter(
-          (entry) => !doksStagingWorkerScalerEnv.some((scalerEntry) => scalerEntry.name === entry.name),
+          (entry) =>
+            ![...doksStagingWorkerScalerEnv, ...doksStagingWorkerCategoryHostEnv].some(
+              (stagingEntry) => stagingEntry.name === entry.name,
+            ),
         ),
         ...doksStagingWorkerScalerEnv,
+        ...doksStagingWorkerCategoryHostEnv,
       ],
     };
   }
@@ -503,6 +525,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
       },
       "platform-worker": {
         autoscaling: doksStagingWorkerScalerAutoscaling,
+        terminationGracePeriodSeconds: doksStagingWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
         envOverrides: doksStagingWorkerEnvOverrides,

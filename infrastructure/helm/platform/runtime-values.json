@@ -1721,7 +1721,7 @@
       "autoscaling": {
         "enabled": false,
         "minReplicaCount": 1,
-        "maxReplicaCount": 4,
+        "maxReplicaCount": 2,
         "pollingInterval": 15,
         "cooldownPeriod": 300,
         "triggers": [

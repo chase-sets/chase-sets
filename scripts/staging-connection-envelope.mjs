@@ -22,7 +22,8 @@ export function pendingRegistrationLockAllowanceLedgerRow(allowance = AUTH_PENDI
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
   const readWorkflow = (name) => parseYaml(readFileSync(resolve(repoRoot, `.github/workflows/${name}.yml`), "utf8"));
   const values = buildPlatformHelmValues({ repoRoot });
-  const stagingWorkerAutoscaling = buildPlatformHelmStagingValues().components["platform-worker"].autoscaling;
+  const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
+  const stagingWorkerAutoscaling = stagingWorker.autoscaling;
   const productionWorkerReplicas = values.components["platform-worker"].replicas;
   const bootstrap = values.components["platform-bootstrap"];
   const bootstrapSource = readFileSync(resolve(repoRoot, "deployables/platform-api/src/bootstrap.ts"), "utf8");
@@ -32,6 +33,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
     "utf8",
   );
   const workerStartupSource = readFileSync(resolve(repoRoot, "deployables/platform-worker/src/main.ts"), "utf8");
+  const categoryHostSource = readFileSync(
+    resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
+    "utf8",
+  ).replace(/\s+/gu, " ");
   const manifest = buildScenarioSeedJobManifest({
     repoRoot,
     values,
@@ -113,6 +118,22 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd()) {
       workerStartupSource.includes("createSettlementBootstrapPool(config)") &&
       workerStartupSource.includes("bootstrapContextDatabase(settlementModule, settlementBootstrapPool)") &&
       workerStartupSource.includes("closeContextPools({ settlementBootstrapPool })"),
+    // The native category host holds three direct sessions (Catalog, Discovery,
+    // control) only while admitted, and one admission spans the fleet. Its first
+    // verification opens one session at a time after the worker's Settlement
+    // bootstrap pool closes, inside that starting worker's counted session.
+    nativeCategoryHost: stagingWorker.env.some(
+      (entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST" && entry.value === "native",
+    ),
+    nativeCategoryHostAdmitted:
+      categoryHostSource.includes('export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"') &&
+      categoryHostSource.includes(
+        "port: admittedHostPort(createCategoryProjectionSocket(input.host.socket), input.admission),",
+      ) &&
+      categoryHostSource.includes("logger: input.logger, admission });") &&
+      workerStartupSource.indexOf("closeContextPools({ settlementBootstrapPool })") > 0 &&
+      workerStartupSource.indexOf("closeContextPools({ settlementBootstrapPool })") <
+        workerStartupSource.indexOf("await startDiscoveryCategoryNative("),
     scenarioRestoresWorkers: seedEnv.some(
       (entry) => entry.name === "CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS" && entry.value === "true",
     ),
@@ -238,7 +259,14 @@ export function enforceStagingConnectionEnvelope(input) {
     }
   }
   const bootstrap = input.directUrls * input.bootstrapPoolMax + 1; // Dedicated seed schema-lock pool.
-  const baseline = input.pooled + input.relays + input.waiters;
+  if (input.nativeCategoryHost && !input.nativeCategoryHostAdmitted) {
+    throw new Error(
+      "The native Discovery category host needs one fleet-wide admission for its direct sessions and must start after the Settlement bootstrap pool closes.",
+    );
+  }
+  // One admitted pass across the fleet; workers are quiesced in bootstrap and advisory phases.
+  const categoryHost = input.nativeCategoryHost ? 3 : 0;
+  const baseline = input.pooled + input.relays + input.waiters + categoryHost;
   const seed = 26; // The seed regression pins 25 query URLs and a separate direct lock pool at max 1.
   // Each API process holds up to the lock pool cap; a rolling deploy runs two API generations.
   const locks = {
@@ -259,6 +287,7 @@ export function enforceStagingConnectionEnvelope(input) {
       input.pooled +
       2 * input.relays +
       2 * input.waiters +
+      categoryHost +
       input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax,
     representative: baseline + seed + input.workerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax,
     advisory: input.pooled + input.waiters + bootstrap,
@@ -321,6 +350,7 @@ export function enforceStagingConnectionEnvelope(input) {
     directUrls: input.directUrls,
     bootstrap,
     seed,
+    categoryHost,
     workerSettlementBootstrapPoolMax: input.workerSettlementBootstrapPoolMax,
     workerMaxConcurrentStarts: input.workerMaxConcurrentStarts,
     productionWorkerMaxConcurrentStarts: input.productionWorkerMaxConcurrentStarts,
